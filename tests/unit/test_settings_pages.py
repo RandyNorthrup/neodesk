@@ -10,6 +10,7 @@ from gi.repository import Gio
 from neodesk import config, paths
 from neodesk.compositor.hyprland_settings import Bind, HyprSettings
 from neodesk.desktop_entries import App
+from neodesk.helper import client
 from neodesk.launcher import ranking
 from neodesk.settings import controls as c
 from neodesk.settings.backends.interface import SCHEMA, Interface
@@ -206,21 +207,15 @@ def test_wallpaper_slideshow_and_login_image(
     assert desktop.load().wallpaper.slideshow_folder == ""
     calls: list[list[str]] = []
 
-    class Done:
-        def __init__(self, code: int) -> None:
-            self.returncode, self.stderr = code, "" if code == 0 else "Not authorized"
+    def fake_run(argv: Sequence[str]) -> tuple[int, str]:
+        calls.append(list(argv))
+        return (0, "") if len(calls) == 1 else (126, "")
 
-    import subprocess  # noqa: PLC0415
-
-    def fake_run(argv: list[str], **_kwargs: object) -> Done:
-        calls.append(argv)
-        return Done(0 if len(calls) == 1 else 126)
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(client, "run_status", fake_run)
     assert "next login" in page.set_login_image("~/shows/a.png")
     image = str(xdg_env.home / "shows/a.png")
-    assert calls[0] == [wallpaper_page.PKEXEC, wallpaper_page.HELPER, "sddm-background", image]
-    with pytest.raises(c.SettingError, match="Not authorized"):
+    assert calls[0] == [client.PKEXEC, str(client.HELPER), "sddm-background", image]
+    with pytest.raises(c.SettingError, match="administrator password was not given"):
         page.set_login_image("~/shows/a.png")
     with pytest.raises(c.SettingError, match="does not exist"):
         page.set_lock_image("~/shows/a.png")

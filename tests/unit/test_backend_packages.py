@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 import pytest
 
+from neodesk.helper import client
 from neodesk.settings.backends import packages
 
 QO = """/usr/share/applications/gimp.desktop is owned by gimp 3.2.6-1
@@ -76,7 +77,7 @@ def test_uninstall_uses_the_helper_or_flatpak() -> None:
     packages.uninstall(packages.PackageInfo(packages.Source.REPOSITORY, "gimp", 1, system=False), run)
     packages.uninstall(packages.PackageInfo(packages.Source.FLATPAK, "org.gnome.Maps", None, system=False), run)
     assert run.calls == [
-        [packages.PKEXEC, packages.HELPER, "remove-package", "gimp"],
+        [client.PKEXEC, str(client.HELPER), "remove-package", "gimp"],
         [packages.FLATPAK, "uninstall", "--noninteractive", "--", "org.gnome.Maps"],
     ]
 

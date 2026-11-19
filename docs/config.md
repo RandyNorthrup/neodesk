@@ -54,6 +54,26 @@ Favourites are state, not configuration: `$XDG_STATE_HOME/neodesk/favorites.json
 | `slideshow_folder` | `""` | a folder | Cycle through its images (empty: off) |
 | `slideshow_minutes` | `30` | 1 to 1440 | Minutes per slideshow image |
 
+## `[notifications]`
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `position` | `""` | `top-right`, `top-center`, `top-left`, `bottom-right`, `bottom-center`, `bottom-left` | Where notifications appear (empty: mako's own setting) |
+| `timeout_seconds` | `-1` | -1 to 600 | Seconds before a notification goes away; 0 keeps it; -1 leaves mako's setting |
+| `history` | `-1` | -1 to 500 | Notifications kept in the history (-1: mako's setting) |
+| `muted` | `[]` | app names | Apps whose notifications are not shown |
+
+NeoDesk writes these into mako's configuration between `# >>> NeoDesk notifications` markers (into its themed
+template when NeoDesk themes mako). Do not disturb is a mako mode and lasts until the next login.
+
+Other files Settings owns: `~/.config/hypr/hypridle.conf` (idle, lock and sleep timers; the original is kept as
+`hypridle.conf.before-neodesk`), `~/.config/hypr/hyprsunset.conf` (night light), and
+`~/.config/wireplumber/wireplumber.conf.d/51-neodesk-priority.conf` (sound device priority). With the
+administrator password it writes `/etc/systemd/logind.conf.d/80-neodesk.conf` (lid and power keys),
+`/etc/UPower/UPower.conf.d/80-neodesk.conf` (low-battery action), `/etc/tmpfiles.d/neodesk-charge-limit.conf`
+(charge limit) and the `deny`/`unlock_time` lines of `/etc/security/faillock.conf` (a `.before-neodesk` copy is
+kept).
+
 ## `[network]`
 
 | Key | Default | Values | Meaning |

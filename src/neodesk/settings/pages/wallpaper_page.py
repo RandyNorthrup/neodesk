@@ -1,18 +1,15 @@
 """Settings, Wallpaper page: image or colour and fit; per-monitor images, slideshow, lock and login images."""
 
 import shutil
-import subprocess
 from pathlib import Path
 
 from neodesk import config, paths
+from neodesk.helper import client
 from neodesk.settings import controls as c
 from neodesk.settings.backends import wallpaper as wp
 from neodesk.settings.context import Desktop
 from neodesk.theme import apply, literals, model
 
-HELPER = "/usr/lib/neodesk/neodesk-helper"
-PKEXEC = "/usr/bin/pkexec"
-HELPER_TIMEOUT_S = 120
 FITS = [("fill", "Fill the screen"), ("fit", "Fit inside"), ("centre", "Centre"), ("stretch", "Stretch")]
 
 
@@ -91,16 +88,10 @@ class Wallpaper:
     def set_login_image(self, value: str) -> str:
         """Copy ``value`` into the login screen theme (asks for the administrator password)."""
         image = wp.check_image(value, self.home)
-        proc = subprocess.run(  # noqa: S603 - fixed helper; the path is one argument the helper validates
-            [PKEXEC, HELPER, "sddm-background", str(image)],
-            capture_output=True,
-            text=True,
-            timeout=HELPER_TIMEOUT_S,
-            check=False,
-        )
-        if proc.returncode != 0:
-            msg = f"the login background was not changed: {proc.stderr.strip() or 'authorisation refused'}"
-            raise c.SettingError(msg)
+        try:
+            client.ask(["sddm-background", str(image)], "the login background was not changed")
+        except client.HelperError as err:
+            raise c.SettingError(str(err)) from err
         return "The login screen shows the new image from the next login"
 
     def basic(self) -> list[c.Section]:
@@ -164,20 +155,22 @@ class Wallpaper:
                     ),
                 ],
             ),
-            c.Section(
-                "Lock and login",
-                [
-                    c.Text(
-                        "Lock screen image", self.lock_image, self.set_lock_image, placeholder="~/Pictures/lock.png"
-                    ),
-                    c.Action(
-                        "Use the lock screen image at login",
-                        lambda: self.set_login_image(self.lock_image()),
-                        "Copies it into the login screen theme; asks for the administrator password",
-                    ),
-                ],
-            ),
+            self.lock_and_login(),
         ]
+
+    def lock_and_login(self) -> c.Section:
+        """Lock and login screen images (also shown on the Lock & login page)."""
+        return c.Section(
+            "Lock and login",
+            [
+                c.Text("Lock screen image", self.lock_image, self.set_lock_image, placeholder="~/Pictures/lock.png"),
+                c.Action(
+                    "Use the lock screen image at login",
+                    lambda: self.set_login_image(self.lock_image()),
+                    "Copies it into the login screen theme; asks for the administrator password",
+                ),
+            ],
+        )
 
     def spec(self) -> c.PageSpec:
         """The page."""

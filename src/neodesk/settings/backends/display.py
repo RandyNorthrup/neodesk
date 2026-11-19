@@ -6,9 +6,7 @@ through hyprsunset, whose schedule NeoDesk writes to ``~/.config/hypr/hyprsunset
 """
 
 import re
-import shutil
-import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +17,7 @@ from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_versi
 
 from neodesk.compositor.base import CompositorError, Monitor  # noqa: E402
 from neodesk.compositor.hyprland_settings import LuaValue  # noqa: E402
+from neodesk.settings.backends.tools import Runner, run_tool  # noqa: E402
 from neodesk.settings.controls import SettingError  # noqa: E402
 
 REVERT_S = 15
@@ -31,30 +30,9 @@ TRANSFORMS = {0: "Normal", 1: "90°", 2: "180°", 3: "270°"}
 MIN_KELVIN, MAX_KELVIN = 1_500, 6_500
 SUNSET_FILE = "hyprsunset.conf"
 SUNSET_BACKUP = ".before-neodesk"
-TOOL_TIMEOUT_S = 5
 _TIME = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
 
 type Apply = Callable[[str, Mapping[str, LuaValue]], None]
-type Runner = Callable[[Sequence[str]], str]
-
-
-def run_tool(args: Sequence[str]) -> str:
-    """Run systemctl or hyprctl; a failure becomes a SettingError."""
-    tool = shutil.which(args[0])
-    if tool is None:
-        msg = f"{args[0]} is not installed"
-        raise SettingError(msg)
-    try:
-        proc = subprocess.run(  # noqa: S603 - a fixed tool with separate arguments
-            [tool, *args[1:]], capture_output=True, text=True, timeout=TOOL_TIMEOUT_S, check=False
-        )
-    except subprocess.TimeoutExpired as err:
-        msg = f"{args[0]} did not answer"
-        raise SettingError(msg) from err
-    if proc.returncode != 0:
-        msg = f"{args[0]} failed: {proc.stderr.strip() or proc.stdout.strip()}"
-        raise SettingError(msg)
-    return proc.stdout
 
 
 def mode_text(width: int, height: int, refresh_hz: float) -> str:

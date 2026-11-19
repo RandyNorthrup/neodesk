@@ -1079,7 +1079,210 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 8.4
+    },
+    "test-display-revert": {
+      "name": "test-display-revert",
+      "claim": "AC-DISPLAY-2: a monitor change nobody keeps is undone",
+      "path": "src/neodesk/settings/pages/display.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_display.py",
+        "-k",
+        "unkept"
+      ],
+      "expected": "test_unkept_changes_are_undone",
+      "baseline_exit": 0,
+      "mutated_sha256": "fcc9c1f17980a5a965c76ac9a99ead90d2a901b799a7ef6fd3ae30d5cb0ab125",
+      "mutated_exit": 1,
+      "observed": "test_unkept_changes_are_undone",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.9
+    },
+    "test-display-shared-edge": {
+      "name": "test-display-shared-edge",
+      "claim": "AC-DISPLAY-2: a dragged screen always shares an edge with another",
+      "path": "src/neodesk/settings/arrangement.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_display.py",
+        "-k",
+        "touches or snap"
+      ],
+      "expected": "FAILED tests/unit/test_display\\.py::test_(a_dropped_screen|snap)",
+      "baseline_exit": 0,
+      "mutated_sha256": "dd5d373764a85328e9600bd4606902c4fef92f758c6775c59f68dce8c31219b7",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_display.py::test_snap",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 6.4
+    },
+    "test-sound-balance": {
+      "name": "test-sound-balance",
+      "claim": "AC-SOUND-2: balance shifts one side without changing loudness",
+      "path": "src/neodesk/settings/backends/sound.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_backend_sound.py",
+        "-k",
+        "balance"
+      ],
+      "expected": "test_balance_keeps_loudness_and_shifts_sides",
+      "baseline_exit": 0,
+      "mutated_sha256": "3d165d1029b9334158985008778d5b79fcb7d8cbb49ab132b900c4ce7e3b0e13",
+      "mutated_exit": 1,
+      "observed": "test_balance_keeps_loudness_and_shifts_sides",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.0
+    },
+    "test-meter-sample-split": {
+      "name": "test-meter-sample-split",
+      "claim": "AC-SOUND-1: the input meter keeps samples aligned across reads",
+      "path": "src/neodesk/settings/backends/sound.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_backend_sound.py",
+        "-k",
+        "meter"
+      ],
+      "expected": "test_meter_reads_the_peak_level",
+      "baseline_exit": 0,
+      "mutated_sha256": "6cb7c060a1057f0036d5dbbaa7bd44bd5fdca06bed3a31afd49d20036d774bc3",
+      "mutated_exit": 1,
+      "observed": "test_meter_reads_the_peak_level",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 10.9
+    },
+    "test-helper-logind-keys": {
+      "name": "test-helper-logind-keys",
+      "claim": "AC-SEC-1: the helper writes only the allowed logind keys",
+      "path": "src/neodesk/helper/main.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_helper.py",
+        "-k",
+        "refused"
+      ],
+      "expected": "test_system_settings_outside_the_allowed_values_are_refused\\[args0\\]",
+      "baseline_exit": 0,
+      "mutated_sha256": "0c4601ca9a5f60a9ce04193acaf9c6082091ae335e7b7b80b103636870c7474b",
+      "mutated_exit": 1,
+      "observed": "test_system_settings_outside_the_allowed_values_are_refused[args0]",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.0
+    },
+    "test-logind-order": {
+      "name": "test-logind-order",
+      "claim": "AC-POWER-2: the lid action shown is the one logind uses (later drop-ins win)",
+      "path": "src/neodesk/settings/backends/power.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_backend_power.py"
+      ],
+      "expected": "later drop-ins win, comments ignored: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "279d47acdd06130125bce84e5f40f5db120d984677ee5b8b4af1db0e5d03006c",
+      "mutated_exit": 1,
+      "observed": "later drop-ins win, comments ignored: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 10.5
+    },
+    "test-keep-awake-released": {
+      "name": "test-keep-awake-released",
+      "claim": "AC-POWER-1: switching keep awake off releases logind's lock",
+      "path": "src/neodesk/settings/backends/power.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_backend_power.py"
+      ],
+      "expected": "switching it off releases the lock: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "da984130ee42cff3211b209e94ffa268902773433905272621588fa8bd1b9cc1",
+      "mutated_exit": 1,
+      "observed": "switching it off releases the lock: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 13.6
+    },
+    "test-mako-precedence": {
+      "name": "test-mako-precedence",
+      "claim": "AC-NOTIFY-1: NeoDesk's notification position wins over the user's own global setting",
+      "path": "src/neodesk/settings/backends/notifications.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_backend_idle_notify.py",
+        "-k",
+        "blocks"
+      ],
+      "expected": "test_mako_blocks_go_before_the_first_section_and_at_the_end",
+      "baseline_exit": 0,
+      "mutated_sha256": "95baec985df45e0f05166e23fff4e9c508b00481fadb2fee6e77c08503922b81",
+      "mutated_exit": 1,
+      "observed": "test_mako_blocks_go_before_the_first_section_and_at_the_end",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.2
+    },
+    "test-meter-only-while-shown": {
+      "name": "test-meter-only-while-shown",
+      "claim": "AC-SOUND-1: the microphone meter stops when its page is hidden",
+      "path": "src/neodesk/settings/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_settings.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "the input level meter runs only while shown: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "8fe7872a089463342dc2b4729577c8749387d61829b5380ac37fb218dea7541a",
+      "mutated_exit": 1,
+      "observed": "the input level meter runs only while shown: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 26.2
     }
   },
-  "source_revision": "bb66ff356177267e2915623d95d3056cfad83265"
+  "source_revision": "6243a3832c4bff8bc79afb2b3c2fe632d8461961"
 }

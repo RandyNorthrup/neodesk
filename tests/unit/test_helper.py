@@ -177,3 +177,84 @@ def test_sddm_background_refuses_anything_but_a_small_png_or_jpeg(
     argument = str(path) if absolute else name
     assert helper.main(["sddm-background", argument], env) == helper.EXIT_REFUSED
     assert not list((env.sddm_themes / "arch-black").glob("neodesk-background.*"))
+
+
+def system_env(tmp_path: Path) -> tuple[helper.Environment, list[list[str]]]:
+    calls: list[list[str]] = []
+
+    def run(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    env = helper.Environment(
+        logind_dir=tmp_path / "logind.conf.d",
+        upower_dir=tmp_path / "UPower.conf.d",
+        power_supply=tmp_path / "ps",
+        tmpfiles_dir=tmp_path / "tmpfiles.d",
+        faillock_conf=tmp_path / "faillock.conf",
+        run=run,
+    )
+    return env, calls
+
+
+def test_logind_settings_merge_into_one_drop_in_and_reload(tmp_path: Path) -> None:
+    env, calls = system_env(tmp_path)
+    assert helper.main(["logind", "HandleLidSwitch", "suspend"], env) == helper.EXIT_OK
+    assert helper.main(["logind", "HandlePowerKey", "poweroff"], env) == helper.EXIT_OK
+    assert helper.main(["logind", "HandleLidSwitch", "lock"], env) == helper.EXIT_OK
+    text = (tmp_path / "logind.conf.d" / "80-neodesk.conf").read_text(encoding="utf-8")
+    assert "[Login]\nHandleLidSwitch=lock\nHandlePowerKey=poweroff\n" in text
+    assert calls == [["/usr/bin/systemctl", "kill", "--signal=SIGHUP", "systemd-logind.service"]] * 3
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["logind", "KillUserProcesses", "suspend"],  # an allowed value: only the key is wrong
+        ["logind", "HandleLidSwitch", "rm -rf /"],
+        ["critical-action", "Suspend"],
+        ["charge-limit", "49"],
+        ["charge-limit", "101"],
+        ["charge-limit", "80; reboot"],
+        ["faillock", "11", "600"],
+        ["faillock", "3", "3601"],
+        ["faillock", "-1", "60"],
+        ["logind", "HandleLidSwitch"],
+    ],
+)
+def test_system_settings_outside_the_allowed_values_are_refused(tmp_path: Path, args: list[str]) -> None:
+    env, calls = system_env(tmp_path)
+    assert helper.main(args, env) == helper.EXIT_REFUSED
+    assert calls == []
+    assert not any(tmp_path.rglob("*.conf"))
+
+
+def test_critical_battery_action(tmp_path: Path) -> None:
+    env, calls = system_env(tmp_path)
+    assert helper.main(["critical-action", "Hibernate"], env) == helper.EXIT_OK
+    assert "CriticalPowerAction=Hibernate" in (tmp_path / "UPower.conf.d" / "80-neodesk.conf").read_text(
+        encoding="utf-8"
+    )
+    assert calls == [["/usr/bin/systemctl", "restart", "upower.service"]]
+
+
+def test_charge_limit_needs_a_battery_that_supports_it(tmp_path: Path) -> None:
+    env, _ = system_env(tmp_path)
+    assert helper.main(["charge-limit", "80"], env) == helper.EXIT_REFUSED
+    limit = tmp_path / "ps" / "BAT0" / "charge_control_end_threshold"
+    limit.parent.mkdir(parents=True)
+    limit.write_text("100", encoding="utf-8")
+    assert helper.main(["charge-limit", "80"], env) == helper.EXIT_OK
+    assert limit.read_text(encoding="utf-8") == "80"
+    boot = (tmp_path / "tmpfiles.d" / "neodesk-charge-limit.conf").read_text(encoding="utf-8")
+    assert f"w {limit} - - - - 80" in boot
+
+
+def test_faillock_keeps_other_settings_and_a_backup(tmp_path: Path) -> None:
+    env, _ = system_env(tmp_path)
+    original = "# deny = 3\nsilent\n# unlock_time = 600\naudit\n"
+    (tmp_path / "faillock.conf").write_text(original, encoding="utf-8")
+    assert helper.main(["faillock", "5", "300"], env) == helper.EXIT_OK
+    assert helper.main(["faillock", "0", "0"], env) == helper.EXIT_OK
+    assert (tmp_path / "faillock.conf").read_text(encoding="utf-8") == "silent\naudit\ndeny = 0\nunlock_time = 0\n"
+    assert (tmp_path / "faillock.conf.before-neodesk").read_text(encoding="utf-8") == original

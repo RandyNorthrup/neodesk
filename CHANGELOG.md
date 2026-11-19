@@ -27,7 +27,14 @@ All notable changes to NeoDesk are recorded here. The format follows
   addresses, DNS, metered, hardware-address privacy, proxy, sign-in pages) and Bluetooth (pairing with code
   confirmation, connect, forget, battery, trust, visibility, name). The warm host answers NetworkManager's password
   requests and BlueZ pairing requests in a NeoDesk prompt; saved passwords go to the login keyring.
-- `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen and removing packages.
+- Settings: Sound (devices, volume, mute, input meter, per-app volume, balance, profiles, device priority, alert
+  sounds), Display (resolution, scale, refresh, drag-to-place arrangement, rotation, mirroring, VRR, brightness,
+  night light; monitor changes are undone after 15 s unless kept), Power (battery and health, power mode, keep
+  awake, idle timers, lid and power-button actions, low-battery action, charge limit where supported), Lock &
+  login (lock after idle, lock on sleep, fingerprints, login screen theme and images, wrong-password lockout) and
+  Notifications (do not disturb, position, per-app mute, timeout, history).
+- `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen, removing packages, the
+  lid and power-key actions, the low-battery action, the battery charge limit and the wrong-password lockout.
 
 ### Changed
 

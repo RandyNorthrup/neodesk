@@ -63,6 +63,19 @@ PROTECTED = frozenset(
 )
 
 
+SYSTEMCTL = "/usr/bin/systemctl"
+DROP_IN = "80-neodesk.conf"
+LOGIND_KEYS = frozenset({"HandleLidSwitch", "HandleLidSwitchExternalPower", "HandlePowerKey", "HandleSuspendKey"})
+LOGIND_ACTIONS = frozenset(
+    {"ignore", "poweroff", "reboot", "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate", "lock"}
+)
+CRITICAL_ACTIONS = frozenset({"PowerOff", "Hibernate", "HybridSleep"})
+CHARGE_FILE = "charge_control_end_threshold"
+CHARGE_LIMITS = range(50, 101)
+FAILLOCK_DENY = range(11)  # 0 turns lockout off
+FAILLOCK_UNLOCK_S = range(3601)
+
+
 class Refused(ValueError):  # noqa: N818 - "refused" is the outcome the caller reports
     """The request is invalid; nothing was done."""
 
@@ -84,6 +97,11 @@ class Environment:
         Path("/etc/sddm.conf.d"),
         Path("/etc/sddm.conf"),
     )
+    logind_dir: Path = Path("/etc/systemd/logind.conf.d")
+    upower_dir: Path = Path("/etc/UPower/UPower.conf.d")
+    power_supply: Path = Path("/sys/class/power_supply")
+    tmpfiles_dir: Path = Path("/etc/tmpfiles.d")
+    faillock_conf: Path = Path("/etc/security/faillock.conf")
     run: Runner = _run
 
 
@@ -205,19 +223,100 @@ def remove_package(name: str, env: Environment) -> int:
     return env.run([PACMAN, "-Rns", "--noconfirm", "--", name])
 
 
+def _set_keys(path: Path, section: str, values: dict[str, str]) -> None:
+    """Merge ``values`` into NeoDesk's drop-in ``path`` (one INI section), keeping keys set earlier."""
+    current: dict[str, str] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.partition("=")
+            if sep and not line.startswith(("#", "[")):
+                current[key.strip()] = value.strip()
+    current |= values
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = "".join(f"{key}={value}\n" for key, value in sorted(current.items()))
+    path.write_text(f"# Written by NeoDesk Settings; change it there.\n[{section}]\n{body}", encoding="utf-8")
+
+
+def logind(key: str, value: str, env: Environment) -> None:
+    """Set what the lid, power and suspend keys do (a logind drop-in), then have logind re-read it."""
+    if key not in LOGIND_KEYS or value not in LOGIND_ACTIONS:
+        msg = f"{key}={value} is not an allowed logind setting"
+        raise Refused(msg)
+    _set_keys(env.logind_dir / DROP_IN, "Login", {key: value})
+    env.run([SYSTEMCTL, "kill", "--signal=SIGHUP", "systemd-logind.service"])
+
+
+def critical_action(action: str, env: Environment) -> None:
+    """What UPower does when the battery is critically low."""
+    if action not in CRITICAL_ACTIONS:
+        msg = f"{action!r} is not one of {', '.join(sorted(CRITICAL_ACTIONS))}"
+        raise Refused(msg)
+    _set_keys(env.upower_dir / DROP_IN, "UPower", {"CriticalPowerAction": action})
+    env.run([SYSTEMCTL, "restart", "upower.service"])
+
+
+def charge_limit(percent_text: str, env: Environment) -> None:
+    """Stop charging at ``percent`` (where the battery supports it), now and after every boot."""
+    if not percent_text.isdigit() or int(percent_text) not in CHARGE_LIMITS:
+        msg = f"the charge limit is {CHARGE_LIMITS.start} to {CHARGE_LIMITS.stop - 1} %"
+        raise Refused(msg)
+    batteries = sorted(env.power_supply.glob(f"BAT*/{CHARGE_FILE}"))
+    if not batteries:
+        msg = "this battery has no charge limit"
+        raise Refused(msg)
+    batteries[0].write_text(percent_text, encoding="utf-8")
+    env.tmpfiles_dir.mkdir(parents=True, exist_ok=True)
+    (env.tmpfiles_dir / "neodesk-charge-limit.conf").write_text(
+        f"# Written by NeoDesk Settings (Power > Battery charge limit).\nw {batteries[0]} - - - - {percent_text}\n",
+        encoding="utf-8",
+    )
+
+
+def faillock(deny_text: str, unlock_text: str, env: Environment) -> None:
+    """Lock an account after ``deny`` failed passwords, for ``unlock`` seconds (0 = until an admin unlocks it)."""
+    if not (deny_text.isdigit() and int(deny_text) in FAILLOCK_DENY):
+        msg = f"failed attempts are 0 (off) to {FAILLOCK_DENY.stop - 1}"
+        raise Refused(msg)
+    if not (unlock_text.isdigit() and int(unlock_text) in FAILLOCK_UNLOCK_S):
+        msg = f"the lockout lasts 0 to {FAILLOCK_UNLOCK_S.stop - 1} seconds"
+        raise Refused(msg)
+    conf = env.faillock_conf
+    text = conf.read_text(encoding="utf-8") if conf.exists() else ""
+    backup = conf.with_name(conf.name + BACKUP_SUFFIX)
+    if conf.exists() and not backup.exists():
+        backup.write_text(text, encoding="utf-8")
+    kept = [ln for ln in text.splitlines() if ln.split("=")[0].strip().lstrip("# ") not in {"deny", "unlock_time"}]
+    conf.write_text("\n".join([*kept, f"deny = {deny_text}", f"unlock_time = {unlock_text}"]) + "\n", encoding="utf-8")
+
+
+# Actions that either succeed or raise; each takes its validated text arguments and the environment.
+ACTIONS: dict[str, Callable[..., None]] = {
+    "sddm-theme": sddm_theme,
+    "sddm-restore": sddm_restore,
+    "sddm-background": sddm_background,
+    "logind": logind,
+    "critical-action": critical_action,
+    "charge-limit": charge_limit,
+    "faillock": faillock,
+}
+ARITY = {
+    "sddm-theme": 2,
+    "sddm-restore": 0,
+    "sddm-background": 1,
+    "logind": 2,
+    "critical-action": 1,
+    "charge-limit": 1,
+    "faillock": 2,
+}
+
+
 def _dispatch(args: list[str], env: Environment) -> int:
     match args:
-        case ["sddm-theme", from_key, to_key]:
-            sddm_theme(from_key, to_key, env)
-            return EXIT_OK
-        case ["sddm-restore"]:
-            sddm_restore(env)
-            return EXIT_OK
-        case ["sddm-background", path]:
-            sddm_background(path, env)
-            return EXIT_OK
         case ["remove-package", name]:
             return EXIT_OK if remove_package(name, env) == 0 else EXIT_FAILED
+        case [action, *rest] if action in ACTIONS and len(rest) == ARITY[action]:
+            ACTIONS[action](*rest, env)
+            return EXIT_OK
         case _:
             msg = f"unknown request {args!r}"
             raise Refused(msg)

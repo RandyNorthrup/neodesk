@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from neodesk import config, paths
+from neodesk.helper import client
 from neodesk.theme import apply, model
 
 if TYPE_CHECKING:
@@ -41,7 +42,7 @@ class FakeRunner:
             return apply.Result(0, f"'{self.settings[argv[3]]}'")
         if argv[:2] == ["gsettings", "set"]:
             self.settings[argv[3]] = argv[4]
-        if argv[0] == apply.PKEXEC:
+        if argv[0] == client.PKEXEC:
             return apply.Result(self.sddm_exit, "" if self.sddm_exit == 0 else "dismissed")
         return apply.Result(0, "")
 
@@ -101,7 +102,7 @@ def test_apply_themes_every_surface_and_reloads(desktop: tuple[paths.XdgDirs, Pa
         ["hyprctl", "reload"],
         ["makoctl", "reload"],
         ["pkill", "-USR1", "-x", "kitty"],
-        [apply.PKEXEC, str(apply.HELPER), "sddm-theme", "rose-gold", "slate"],
+        [client.PKEXEC, str(client.HELPER), "sddm-theme", "rose-gold", "slate"],
     ):
         assert expected in runner.calls
     assert runner.settings == {"gtk-theme": "NeoDesk", "icon-theme": "NeoDesk"}
@@ -119,7 +120,7 @@ def test_second_apply_only_rewrites_colours(desktop: tuple[paths.XdgDirs, Path])
     apply.apply_theme(model.builtin("sand"), config.THEMED_SURFACES, ctx2, model.builtin("slate"))
     assert (dirs.config_home / "waybar/style.css").read_text() == style_after_adoption
     assert "#cdab7e" in (dirs.config_home / "neodesk/generated/waybar-colors.css").read_text()
-    assert [apply.PKEXEC, str(apply.HELPER), "sddm-theme", "rose-gold", "sand"] in runner.calls
+    assert [client.PKEXEC, str(client.HELPER), "sddm-theme", "rose-gold", "sand"] in runner.calls
     assert ["gsettings", "set", apply.GSETTINGS_SCHEMA, "gtk-theme", "Adwaita"] in runner.calls, "forced GTK reload"
 
 
@@ -136,7 +137,7 @@ def test_restore_returns_byte_identical_originals(desktop: tuple[paths.XdgDirs, 
     assert not (dirs.data_home / "themes/NeoDesk").exists()
     assert not (dirs.data_home / "icons/NeoDesk").exists()
     assert runner.settings == {"gtk-theme": "RoseGold", "icon-theme": "RoseGold"}
-    assert [apply.PKEXEC, str(apply.HELPER), "sddm-restore"] in runner.calls
+    assert [client.PKEXEC, str(client.HELPER), "sddm-restore"] in runner.calls
     assert apply.load_state(dirs) == {}
 
 

@@ -1,0 +1,82 @@
+power — Power (battery-good-symbolic)
+BASIC
+ Battery
+  Info 'Battery'
+  Info 'Battery health'
+ Power mode
+  Choice 'Power mode' — Power saver gives longer battery life
+    · 'power-saver': Power saver
+    · 'balanced': Balanced
+    · 'performance': Performance
+  Toggle 'Keep awake' — The screen stays on and the computer does not sleep or lock while this is on
+ When idle
+  Choice 'Turn the screen off after'
+    · '0': Never
+    · '1': 1 minute
+    · '2': 2 minutes
+    · '5': 5 minutes
+    · '10': 10 minutes
+    · '15': 15 minutes
+    · '30': 30 minutes
+    · '60': 60 minutes
+    · '120': 120 minutes
+  Choice 'Sleep after'
+    · '0': Never
+    · '1': 1 minute
+    · '2': 2 minutes
+    · '5': 5 minutes
+    · '10': 10 minutes
+    · '15': 15 minutes
+    · '30': 30 minutes
+    · '60': 60 minutes
+    · '120': 120 minutes
+ Lid
+  Choice 'When the lid is closed' — Changing this asks for the administrator password
+    · 'suspend': Sleep
+    · 'lock': Lock the screen
+    · 'hibernate': Hibernate
+    · 'suspend-then-hibernate': Sleep, then hibernate
+    · 'poweroff': Shut down
+    · 'ignore': Do nothing
+  Choice 'When the lid is closed on mains power'
+    · 'suspend': Sleep
+    · 'lock': Lock the screen
+    · 'hibernate': Hibernate
+    · 'suspend-then-hibernate': Sleep, then hibernate
+    · 'poweroff': Shut down
+    · 'ignore': Do nothing
+ADVANCED
+ Buttons
+  Choice 'Power button'
+    · 'custom-thing': custom-thing (set elsewhere)
+    · 'suspend': Sleep
+    · 'lock': Lock the screen
+    · 'hibernate': Hibernate
+    · 'suspend-then-hibernate': Sleep, then hibernate
+    · 'poweroff': Shut down
+    · 'ignore': Do nothing
+  Choice 'Sleep key'
+    · 'suspend': Sleep
+    · 'lock': Lock the screen
+    · 'hibernate': Hibernate
+    · 'suspend-then-hibernate': Sleep, then hibernate
+    · 'poweroff': Shut down
+    · 'ignore': Do nothing
+ Locking
+  Choice 'Lock the screen after' — Also on the Lock & login page
+    · '0': Never
+    · '1': 1 minute
+    · '2': 2 minutes
+    · '5': 5 minutes
+    · '10': 10 minutes
+    · '15': 15 minutes
+    · '30': 30 minutes
+    · '60': 60 minutes
+    · '120': 120 minutes
+ Battery
+  Choice 'When the battery is almost empty'
+    · 'Auto': Auto (set elsewhere)
+    · 'HybridSleep': Hybrid sleep
+    · 'Hibernate': Hibernate
+    · 'PowerOff': Shut down
+  Slider 'Stop charging at' — A lower limit makes the battery last more years [50..100 step 5 %]

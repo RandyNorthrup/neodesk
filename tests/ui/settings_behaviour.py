@@ -109,7 +109,7 @@ def main() -> int:
             f"an invalid value is explained and not saved: {shown and desktop.load().search.indexed_folders == ('~',)}",
             flush=True,
         )
-        settings.list.select_row(settings.list.get_row_at_index(8))
+        settings.list.select_row(settings.list.get_row_at_index(11))
         print(f"the sidebar switches pages: {settings.current == 'about'}", flush=True)
         dock = settings.page("dock")
         dock.expander.set_expanded(True)

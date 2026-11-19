@@ -11,17 +11,24 @@ from neodesk.dock.window import Dock, resolve_pins
 from neodesk.launcher.window import Environment, Launcher
 from neodesk.settings.backends import bluetooth as bt
 from neodesk.settings.backends import display as dsp
+from neodesk.settings.backends import fingerprint as fp
+from neodesk.settings.backends import idle as idl
 from neodesk.settings.backends import network as net
+from neodesk.settings.backends import notifications as nt
+from neodesk.settings.backends import power as pwr
 from neodesk.settings.backends import sound as snd
 from neodesk.settings.backends.interface import Interface
 from neodesk.settings.context import Desktop
 from neodesk.settings.pages import about, appearance, dock_page, privacy, wallpaper_page
 from neodesk.settings.pages import bluetooth as bluetooth_page
 from neodesk.settings.pages import display as display_page
+from neodesk.settings.pages import lock as lock_page
 from neodesk.settings.pages import network as network_page
+from neodesk.settings.pages import notifications as notifications_page
+from neodesk.settings.pages import power as power_page
 from neodesk.settings.pages import sound as sound_page
 from neodesk.settings.window import Settings
-from neodesk.theme import model
+from neodesk.theme import apply, model
 from neodesk.ui import prompt
 from neodesk.ui.style import Stylesheet
 from neodesk.wallpaper.surface import Wallpaper
@@ -75,6 +82,8 @@ class Surfaces:
         self.connectivity = Connectivity(network, bluetooth, self.prompt, self.desktop.changed, self._login_pages)
         sound = sound_page.SoundPage(snd.Sound(xdg.config_home), Interface(Gio.Settings.new(sound_page.SOUND_SCHEMA)))
         self.sound_watch = snd.Watch(self.desktop.changed)
+        idle = idl.Idle(xdg.config_home)
+        wallpaper = wallpaper_page.Wallpaper(self.desktop)
         apply_theme = appearance.apply_in_background(self.desktop)
         self.settings = Settings(
             [
@@ -89,13 +98,35 @@ class Surfaces:
                     self.prompt.ask,
                     self.prompt.withdraw,
                 ).spec(),
-                wallpaper_page.Wallpaper(self.desktop).spec(),
+                power_page.PowerPage(pwr.Power(), idle).spec(),
+                lock_page.LockPage(
+                    lock_page.Sources(
+                        self.desktop,
+                        idle,
+                        fp.Fingerprints(),
+                        wallpaper,
+                        lock_page.apply_login_in_background(self.desktop),
+                    )
+                ).spec(),
+                notifications_page.NotificationsPage(self.desktop, self._mako(xdg)).spec(),
+                wallpaper.spec(),
                 privacy.Privacy(self.desktop).spec(),
                 about.About(self.desktop).spec(),
             ]
         )
         self.desktop.on_message.append(self.settings.show_message)
         self.desktop.on_state_changed.append(self.settings.refresh_current)
+
+    def _mako(self, xdg: paths.XdgDirs) -> nt.Notifications:
+        def rerender() -> None:  # NeoDesk themes mako: render its template with the current theme
+            theme = model.builtin(self.desktop.load().appearance.theme)
+            ctx = apply.Context(xdg, state=apply.load_state(xdg))
+            report = apply.apply_theme(theme, ["mako"], ctx, theme)
+            for problem in report.failed.values():
+                self.desktop.notify(problem)
+
+        templates = xdg.config_home / paths.APP_NAME / "templates"
+        return nt.Notifications(xdg.config_home / "mako" / "config", templates / "mako", rerender)
 
     def _login_pages(self) -> bool:
         return self.desktop.load().network.open_login_pages

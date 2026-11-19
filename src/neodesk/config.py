@@ -107,6 +107,19 @@ class WallpaperConfig:
     slideshow_minutes: int = _setting(30, "Minutes each slideshow image stays", min=1, max=1440)
 
 
+NOTIFICATION_POSITIONS = ("", "top-right", "top-center", "top-left", "bottom-right", "bottom-center", "bottom-left")
+
+
+@dataclass(frozen=True)
+class NotificationsConfig:
+    """``[notifications]``: how mako shows notifications (empty or -1: keep mako's own setting)."""
+
+    position: str = _setting("", "Where notifications appear", choices=NOTIFICATION_POSITIONS)
+    timeout_seconds: int = _setting(-1, "Seconds before a notification goes away (0: stays)", min=-1, max=600)
+    history: int = _setting(-1, "Notifications kept in the history", min=-1, max=500)
+    muted: tuple[str, ...] = _setting((), "Apps whose notifications are not shown (their app name)")
+
+
 @dataclass(frozen=True)
 class NetworkConfig:
     """``[network]``: behaviour NeoDesk adds to NetworkManager."""
@@ -123,6 +136,7 @@ class Config:
     dock: DockConfig = field(default_factory=DockConfig)
     wallpaper: WallpaperConfig = field(default_factory=WallpaperConfig)
     network: NetworkConfig = field(default_factory=NetworkConfig)
+    notifications: NotificationsConfig = field(default_factory=NotificationsConfig)
 
 
 def expand_home(value: str, home: Path) -> Path:

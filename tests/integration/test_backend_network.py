@@ -49,6 +49,8 @@ def run(script: str, address: str, *args: str) -> list[str]:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr[-3000:]
+    failed = [line for line in proc.stdout.splitlines() if not line.endswith("True")]
+    assert not failed, f"{failed}\n{proc.stderr[-3000:]}"  # the scenario's own diagnostics help here
     return proc.stdout.splitlines()
 
 

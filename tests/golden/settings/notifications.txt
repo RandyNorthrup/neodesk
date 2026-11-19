@@ -1,0 +1,29 @@
+notifications — Notifications (preferences-system-notifications-symbolic)
+BASIC
+ Notifications
+  Toggle 'Do not disturb' — Notifications are kept in the history but not shown
+  Choice 'Position'
+    · 'top-right': Top right
+    · 'top-center': Top centre
+    · 'top-left': Top left
+    · 'bottom-right': Bottom right
+    · 'bottom-center': Bottom centre
+    · 'bottom-left': Bottom left
+ADVANCED
+ Apps
+  Rows 'Apps' empty='No app has sent a notification yet'
+ Timing and history
+  Choice 'Notifications go away after'
+    · '3': 3 seconds
+    · '5': 5 seconds
+    · '6': 6 seconds
+    · '10': 10 seconds
+    · '20': 20 seconds
+    · '0': Never
+  Choice 'Keep in history'
+    · '5': 5 notifications
+    · '10': 10 notifications
+    · '20': 20 notifications
+    · '50': 50 notifications
+  Rows 'Recent' empty='Nothing yet'
+  Action 'Show the last one again' destructive=False

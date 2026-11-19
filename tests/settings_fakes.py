@@ -195,3 +195,82 @@ class Recorder:
             return self.dump
         self.calls.append(list(args))
         return ""
+
+
+class FakePower:
+    """Power without a system bus; records what the page changes."""
+
+    def __init__(self, *, battery: bool = True, charge_limit: int | None = 80) -> None:
+        self.calls: list[tuple[str, ...]] = []
+        self.has_battery, self.limit = battery, charge_limit
+        self.active, self.awake = "balanced", False
+        self.buttons = {
+            "HandleLidSwitch": "suspend",
+            "HandleLidSwitchExternalPower": "lock",
+            "HandlePowerKey": "custom-thing",
+            "HandleSuspendKey": "suspend",
+        }
+
+    def battery(self) -> object:
+        from neodesk.settings.backends.power import Battery  # noqa: PLC0415 - keeps this module light
+
+        return Battery(64.0, "On battery", 135, 91.0) if self.has_battery else None
+
+    def profiles(self) -> list[str]:
+        return ["power-saver", "balanced", "performance"]
+
+    def profile(self) -> str:
+        return self.active
+
+    def set_profile(self, name: str) -> None:
+        self.active = name
+
+    def keeping_awake(self) -> bool:
+        return self.awake
+
+    def keep_awake(self, on: bool) -> None:  # noqa: FBT001
+        self.awake = on
+
+    def button(self, key: str) -> str:
+        return self.buttons[key]
+
+    def set_button(self, key: str, action: str) -> None:
+        self.calls.append(("button", key, action))
+
+    def critical_action(self) -> str:
+        return "Auto"
+
+    def set_critical_action(self, action: str) -> None:
+        self.calls.append(("critical", action))
+
+    def charge_limit(self) -> int | None:
+        return self.limit
+
+    def set_charge_limit(self, percent: int) -> None:
+        self.calls.append(("charge", str(percent)))
+
+
+class FakeFingerprints:
+    """A reader with one saved finger; enrolment finishes at once."""
+
+    def __init__(self) -> None:
+        self.saved = ["right-index-finger"]
+        self.cancelled = 0
+
+    def enrolled(self) -> list[str]:
+        return list(self.saved)
+
+    def remove(self, finger: str) -> str:
+        self.saved.remove(finger)
+        return f"{finger} removed"
+
+    def next_finger(self) -> str:
+        return "left-index-finger"
+
+    def enroll(self, finger: str, progress: object, done: object) -> None:
+        progress("Touch the sensor again")  # type: ignore[operator]
+        self.saved.append(finger)
+        done(True, "Fingerprint saved")  # type: ignore[operator]
+
+    def cancel_enroll(self, _path: str | None = None) -> None:
+        self.cancelled += 1

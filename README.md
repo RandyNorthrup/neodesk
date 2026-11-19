@@ -38,7 +38,7 @@ systemctl --user enable --now neodesk-warm.service
 | `neodesk dock wake` | Wake the orb (bind to a tap of Super) |
 | `neodesk dock toggle` | Open or close the dock |
 | `neodesk apps` | Open or close All applications |
-| `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `wallpaper`, `privacy`, `about`) |
+| `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `sound`, `display`, `power`, `lock`, `notifications`, `wallpaper`, `privacy`, `about`) |
 | `neodesk indexer serve` | Run the file index (normally `neodesk-indexer.service`) |
 | `neodesk indexer search WORDS` | Search file and folder names |
 | `neodesk indexer status` / `rebuild` | Show index counts / rebuild it now |

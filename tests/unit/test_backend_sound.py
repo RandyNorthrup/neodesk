@@ -10,6 +10,7 @@ from gi.repository import GLib
 
 from neodesk.settings import controls as c
 from neodesk.settings.backends import sound as snd
+from neodesk.settings.backends import tools
 from tests.settings_fakes import Recorder
 
 
@@ -125,16 +126,16 @@ def tool(folder: Path, name: str, script: str) -> None:
 def test_run_tool_reports_missing_failing_and_hanging_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(c.SettingError, match="wpctl is not installed"):
-        snd.run_tool(["wpctl", "status"])
+        tools.run_tool(["wpctl", "status"])
     tool(tmp_path, "wpctl", 'echo "no such node" >&2; exit 1')
     with pytest.raises(c.SettingError, match="wpctl failed: no such node"):
-        snd.run_tool(["wpctl", "set-volume", "1", "0.5"])
+        tools.run_tool(["wpctl", "set-volume", "1", "0.5"])
     tool(tmp_path, "pw-dump", "echo '[]'")
-    assert snd.run_tool(["pw-dump"]).strip() == "[]"
+    assert tools.run_tool(["pw-dump"]).strip() == "[]"
     tool(tmp_path, "pactl", "exec /usr/bin/sleep 30")
-    monkeypatch.setattr(snd, "TOOL_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(tools, "TOOL_TIMEOUT_S", 0.2)
     with pytest.raises(c.SettingError, match="did not answer"):
-        snd.run_tool(["pactl", "info"])
+        tools.run_tool(["pactl", "info"])
 
 
 def test_meter_reads_the_peak_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

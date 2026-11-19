@@ -15,6 +15,8 @@ from neodesk import paths
 from neodesk.compositor.base import Mode, Monitor
 from neodesk.settings import controls as c
 from neodesk.settings.backends import display as dsp
+from neodesk.settings.backends import idle as idl
+from neodesk.settings.backends import notifications as nt
 from neodesk.settings.backends import sound as snd
 from neodesk.settings.backends.interface import SCHEMA, Interface
 from neodesk.settings.context import Desktop
@@ -24,12 +26,15 @@ from neodesk.settings.pages import (
     bluetooth,
     display,
     dock_page,
+    lock,
     network,
+    notifications,
+    power,
     privacy,
     sound,
     wallpaper_page,
 )
-from tests.settings_fakes import FakeBluetooth, FakeNetwork, Recorder
+from tests.settings_fakes import FakeBluetooth, FakeFingerprints, FakeNetwork, FakePower, Recorder
 from tests.unit.test_settings_pages import FakeHypr
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "settings"
@@ -103,6 +108,7 @@ def pages(xdg: paths.XdgDirs, tmp: Path) -> dict[str, Callable[[], c.PageSpec]]:
     alerts = Interface(Gio.Settings.new_with_backend(sound.SOUND_SCHEMA, Gio.memory_settings_backend_new()))
     audio = sound.SoundPage(snd.Sound(tmp, Recorder()), alerts)
     hypr = FakeHypr()
+    idle = idl.Idle(tmp, lambda _a: "")
     screens = dsp.Display(lambda: [PANEL], lambda _n, _f: None, backlight=tmp / "no-backlight")
     return {
         "appearance": appearance.Appearance(desktop, interface, hypr, lambda _t, _l: None, lambda _t, _p: None).spec,  # type: ignore[arg-type]
@@ -113,6 +119,20 @@ def pages(xdg: paths.XdgDirs, tmp: Path) -> dict[str, Callable[[], c.PageSpec]]:
         "bluetooth-missing": bluetooth.BluetoothPage(None).spec,
         "sound": audio.spec,
         "display": display.DisplayPage(screens, dsp.Sunset(tmp, lambda _a: ""), lambda _q: None, lambda _q: None).spec,
+        "power": power.PowerPage(FakePower(), idle).spec,  # type: ignore[arg-type]
+        "lock": lock.LockPage(
+            lock.Sources(
+                desktop,
+                idle,
+                FakeFingerprints(),  # type: ignore[arg-type]
+                wallpaper_page.Wallpaper(desktop),
+                lambda _t: None,
+                lock.SystemFiles(tmp / "faillock", tmp / "themes"),
+            )
+        ).spec,
+        "notifications": notifications.NotificationsPage(
+            desktop, nt.Notifications(tmp / "mako", tmp / "template", lambda: None, lambda _a: "[]")
+        ).spec,
         "wallpaper": wallpaper_page.Wallpaper(desktop).spec,
         "privacy": privacy.Privacy(desktop).spec,
         "about": about.About(desktop).spec,
@@ -128,6 +148,9 @@ NAMES = (
     "bluetooth-missing",
     "sound",
     "display",
+    "power",
+    "lock",
+    "notifications",
     "wallpaper",
     "privacy",
     "about",

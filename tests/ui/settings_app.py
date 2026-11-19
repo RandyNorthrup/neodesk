@@ -6,6 +6,8 @@ from neodesk import paths
 from neodesk.compositor.base import Mode, Monitor
 from neodesk.compositor.hyprland_settings import HyprSettings
 from neodesk.settings.backends import display as dsp
+from neodesk.settings.backends import idle as idl
+from neodesk.settings.backends import notifications as nt
 from neodesk.settings.backends import sound as snd
 from neodesk.settings.backends.interface import SCHEMA, Interface
 from neodesk.settings.context import Desktop
@@ -15,13 +17,16 @@ from neodesk.settings.pages import (
     bluetooth,
     display,
     dock_page,
+    lock,
     network,
+    notifications,
+    power,
     privacy,
     sound,
     wallpaper_page,
 )
 from neodesk.settings.window import Settings
-from tests.settings_fakes import FakeBluetooth, FakeNetwork, Recorder
+from tests.settings_fakes import FakeBluetooth, FakeFingerprints, FakeNetwork, FakePower, Recorder
 
 
 class FakeHypr:
@@ -47,6 +52,8 @@ def build() -> tuple[Settings, Desktop]:
     desktop = Desktop(paths.resolve())
     interface = Interface(Gio.Settings.new_with_backend(SCHEMA, Gio.memory_settings_backend_new()))
     hypr = FakeHypr()
+    scratch = desktop.dirs.home / "settings-test"
+    idle = idl.Idle(scratch, lambda _a: "")
     screens = dsp.Display(
         lambda: MONITORS,
         lambda name, fields: MOVED.append((name, dict(fields))),
@@ -60,6 +67,20 @@ def build() -> tuple[Settings, Desktop]:
         network.NetworkPage(FakeNetwork()).spec(),  # type: ignore[arg-type]
         bluetooth.BluetoothPage(FakeBluetooth(), audio).spec(),  # type: ignore[arg-type]
         audio.spec(),
+        power.PowerPage(FakePower(), idle).spec(),  # type: ignore[arg-type]
+        lock.LockPage(
+            lock.Sources(
+                desktop,
+                idle,
+                FakeFingerprints(),  # type: ignore[arg-type]
+                wallpaper_page.Wallpaper(desktop),
+                lambda _t: None,
+                lock.SystemFiles(scratch / "faillock", scratch / "themes"),
+            )
+        ).spec(),
+        notifications.NotificationsPage(
+            desktop, nt.Notifications(scratch / "mako", scratch / "template", lambda: None, lambda _a: "[]")
+        ).spec(),
         display.DisplayPage(
             screens, dsp.Sunset(desktop.dirs.config_home, lambda _a: ""), lambda _q: None, lambda _q: None
         ).spec(),

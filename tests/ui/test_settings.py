@@ -20,7 +20,20 @@ HERE = Path(__file__).parent
 ROOT = HERE.parents[1]
 # The helper scripts import tests.ui.*; the package must come from this checkout's src, not an installed copy.
 PYTHONPATH = f"{ROOT / 'src'}:{ROOT}"
-PAGES = ("appearance", "dock", "network", "bluetooth", "sound", "display", "wallpaper", "privacy", "about")
+PAGES = (
+    "appearance",
+    "dock",
+    "network",
+    "bluetooth",
+    "sound",
+    "display",
+    "power",
+    "lock",
+    "notifications",
+    "wallpaper",
+    "privacy",
+    "about",
+)
 
 
 def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:

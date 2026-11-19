@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from neodesk.helper import client
 from neodesk.helper.main import PROTECTED
 
 PACMAN = "/usr/bin/pacman"
@@ -105,11 +106,7 @@ def catalogue(desktop_files: Iterable[str], run: Run = _run) -> dict[str, Packag
     return result
 
 
-HELPER = "/usr/lib/neodesk/neodesk-helper"
-PKEXEC = "/usr/bin/pkexec"
 FLATPAK = "/usr/bin/flatpak"
-UNINSTALL_TIMEOUT_S = 600
-PKEXEC_REASONS = {126: "the administrator password was not given", 127: "authorisation failed"}
 
 
 class UninstallError(RuntimeError):
@@ -121,20 +118,14 @@ def uninstall(info: PackageInfo, run: Callable[[Sequence[str]], tuple[int, str]]
     if not info.removable or info.package is None:
         msg = "this app is part of the system or not installed by a package manager"
         raise UninstallError(msg)
-    runner = run or _run_status
-    if info.source == Source.FLATPAK:
-        argv = [FLATPAK, "uninstall", "--noninteractive", "--", info.package]
-    else:
-        argv = [PKEXEC, HELPER, "remove-package", info.package]
-    code, output = runner(argv)
+    runner = run or client.run_status
+    if info.source != Source.FLATPAK:
+        try:
+            client.ask(["remove-package", info.package], f"{info.package} was not removed", runner)
+        except client.HelperError as err:
+            raise UninstallError(str(err)) from err
+        return
+    code, output = runner([FLATPAK, "uninstall", "--noninteractive", "--", info.package])
     if code != 0:
-        reason = PKEXEC_REASONS.get(code, output.strip())
-        msg = f"{info.package} was not removed: {reason or f'exit {code}'}"
+        msg = f"{info.package} was not removed: {output.strip() or f'exit {code}'}"
         raise UninstallError(msg)
-
-
-def _run_status(argv: Sequence[str]) -> tuple[int, str]:
-    proc = subprocess.run(  # noqa: S603 - fixed programs, validated package name passed as one argument
-        list(argv), capture_output=True, text=True, timeout=UNINSTALL_TIMEOUT_S, check=False
-    )
-    return proc.returncode, proc.stderr or proc.stdout

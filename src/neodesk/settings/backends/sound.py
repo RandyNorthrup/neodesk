@@ -20,9 +20,9 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
+from neodesk.settings.backends.tools import Runner, run_tool  # noqa: E402
 from neodesk.settings.controls import SettingError  # noqa: E402
 
-TOOL_TIMEOUT_S = 5
 MAX_VOLUME = 1.5  # 150 %, as far as GNOME and KDE let a slider go
 OUTPUT, INPUT = "Audio/Sink", "Audio/Source"
 APP_STREAM = "Stream/Output/Audio"
@@ -31,30 +31,10 @@ PRIORITY_FILE = "51-neodesk-priority.conf"
 PRIORITY_BASE = 2000  # above WirePlumber's own device priorities (at most ~1100)
 PRIORITY_STEP = 10
 METER_RATE = 16_000
+METER_STOP_S = 5
 METER_CHUNK_BYTES = 1_600  # 50 ms of 16-bit mono
 SAMPLE_MAX = 32_768
 WATCHED = (" on sink", " on source", " on sink-input", " on card", " on server")
-
-type Runner = Callable[[Sequence[str]], str]
-
-
-def run_tool(args: Sequence[str]) -> str:
-    """Run a PipeWire tool and return its output; a failure becomes a SettingError."""
-    tool = shutil.which(args[0])
-    if tool is None:
-        msg = f"{args[0]} is not installed (it comes with PipeWire)"
-        raise SettingError(msg)
-    try:
-        proc = subprocess.run(  # noqa: S603 - a fixed PipeWire tool with separate arguments
-            [tool, *args[1:]], capture_output=True, text=True, timeout=TOOL_TIMEOUT_S, check=False
-        )
-    except subprocess.TimeoutExpired as err:
-        msg = f"{args[0]} did not answer (is PipeWire running?)"
-        raise SettingError(msg) from err
-    if proc.returncode != 0:
-        msg = f"{args[0]} failed: {proc.stderr.strip() or proc.stdout.strip()}"
-        raise SettingError(msg)
-    return proc.stdout
 
 
 @dataclass(frozen=True)
@@ -367,7 +347,7 @@ class Meter:
         """Stop listening."""
         if self._proc is not None:
             self._proc.terminate()
-            self._proc.wait(timeout=TOOL_TIMEOUT_S)
+            self._proc.wait(timeout=METER_STOP_S)
             self._proc = None
         self.level = 0.0
 
