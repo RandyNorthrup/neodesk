@@ -103,3 +103,17 @@ def test_checker_rejects_invalid_values(value: object, expected: object, meta: d
 def test_unsupported_field_type_is_a_programming_error() -> None:
     with pytest.raises(TypeError, match="unsupported config type"):
         config._check(b"x", bytes, {})
+
+
+def test_list_values_are_checked_against_their_choices() -> None:
+    meta = {config.CHOICES: ("a", "b")}
+    assert config._check(["b", "a"], tuple[str, ...], meta) == ("b", "a")
+    with pytest.raises(config.ConfigError, match=r"unknown values \['c'\]"):
+        config._check(["a", "c"], tuple[str, ...], meta)
+    with pytest.raises(config.ConfigError, match="duplicate values"):
+        config._check(["a", "a"], tuple[str, ...], meta)
+
+
+def test_themed_surfaces_default_to_all_and_render_as_a_list() -> None:
+    assert config.DEFAULT.appearance.themed_surfaces == config.THEMED_SURFACES
+    assert 'themed_surfaces = [\n    "waybar",' in config.render(config.DEFAULT)

@@ -1,0 +1,13 @@
+# NeoDesk theme "Slate". Colours are sRGB hex.
+name = "Slate"
+
+[colors]
+accent = "#8a9db6"       # borders, highlights, active controls
+accent_text = "#bfccdc"  # accent-coloured text on dark glass
+light = "#c9d3df"        # body text
+hi = "#eef2f7"           # headings, strongest text, selection tint
+deep = "#1f2630"         # deep tint (plum for Rose Gold)
+base = "#161b22"         # fields and raised surfaces
+bg = "#0b0e12"           # darkest background
+glass = "#343e4c"        # glass tint (top of the panel gradient)
+orb = ["#8ea6c8", "#6f84a8", "#8f8fe0", "#c3d0e2"]

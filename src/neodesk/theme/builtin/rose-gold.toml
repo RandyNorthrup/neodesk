@@ -1,0 +1,13 @@
+# NeoDesk theme "Rose Gold". Colours are sRGB hex.
+name = "Rose Gold"
+
+[colors]
+accent = "#b76e79"       # borders, highlights, active controls
+accent_text = "#e2b2b7"  # accent-coloured text on dark glass
+light = "#e0bfb8"        # body text
+hi = "#f6e4e0"           # headings, strongest text, selection tint
+deep = "#2b1a1e"         # deep tint (plum for Rose Gold)
+base = "#1a1013"         # fields and raised surfaces
+bg = "#0d0809"           # darkest background
+glass = "#4a2c33"        # glass tint (top of the panel gradient)
+orb = ["#e07a95", "#b76e79", "#9b7ce0", "#f2b49a"]

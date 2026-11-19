@@ -1,0 +1,7 @@
+/* Waybar themed by NeoDesk: colours come from the @neodesk_* names imported above. */
+* { font-family: sans-serif; font-size: 12px; border: none; }
+window#waybar { background: linear-gradient(90deg, @neodesk_accent, @neodesk_light, @neodesk_accent); color: @neodesk_deep; }
+#workspaces button { padding: 0 8px; color: alpha(@neodesk_deep, 0.75); background: transparent; }
+#workspaces button.active { color: #ffffff; background: alpha(@neodesk_deep, 0.35); }
+tooltip { background: alpha(@neodesk_bg, 0.92); border: 1px solid alpha(@neodesk_light, 0.32); border-radius: 14px; }
+tooltip label { color: @neodesk_light; }

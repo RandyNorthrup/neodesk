@@ -9,6 +9,8 @@ from neodesk import __version__, config, ipc, paths
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from neodesk.theme import apply
+
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_NOT_RUNNING = 3
@@ -28,6 +30,51 @@ def _config_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
         for section, key, value in config.entries(loaded):
             print(f"{section}.{key} = {value!r}")
     return EXIT_OK
+
+
+def _theme_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
+    from neodesk.theme import apply, model  # noqa: PLC0415 - keeps `neodesk config` light
+
+    try:
+        cfg = config.load(dirs.config_file)
+    except config.ConfigError as err:
+        print(f"neodesk: {err}", file=sys.stderr)
+        return EXIT_FAILED
+    if args.action == "list":
+        for theme in model.all_builtin():
+            marker = "*" if theme.key == cfg.appearance.theme else " "
+            print(f"{marker} {theme.key:14} {theme.name}")
+        return EXIT_OK
+    ctx = apply.Context(dirs, state=apply.load_state(dirs))
+    if args.action == "status":
+        for name in config.THEMED_SURFACES:
+            enabled = "on " if name in cfg.appearance.themed_surfaces else "off"
+            print(f"{name:12} {enabled} {'adopted' if name in ctx.state else 'not adopted'}")
+        return EXIT_OK
+    return _theme_change(args, dirs, cfg, ctx)
+
+
+def _theme_change(args: argparse.Namespace, dirs: paths.XdgDirs, cfg: config.Config, ctx: apply.Context) -> int:
+    from neodesk.theme import apply, model  # noqa: PLC0415 - keeps `neodesk config` light
+
+    if args.action == "restore":
+        report = apply.restore(ctx)
+    else:
+        key = args.name or cfg.appearance.theme
+        try:
+            theme = model.builtin(key)
+        except model.ThemeError as err:
+            print(f"neodesk: {err}", file=sys.stderr)
+            return EXIT_FAILED
+        report = apply.apply_theme(theme, cfg.appearance.themed_surfaces, ctx, model.builtin(cfg.appearance.theme))
+        if key != cfg.appearance.theme:
+            config.write(config.with_value(cfg, "appearance", "theme", key), dirs.config_file)
+    for name in report.done:
+        print(f"{name:12} ok")
+    for name, error in report.failed.items():
+        print(f"{name:12} FAILED: {error}", file=sys.stderr)
+    print(f"{args.action}: {len(report.done)} done, {len(report.failed)} failed in {report.seconds:.2f} s")
+    return EXIT_FAILED if report.failed else EXIT_OK
 
 
 def _ping_command(dirs: paths.XdgDirs) -> int:
@@ -55,6 +102,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     cfg = sub.add_parser("config", help="create, check or show the config file")
     cfg.add_argument("action", choices=("check", "show", "path"))
+    theme = sub.add_parser("theme", help="list, apply or restore desktop themes")
+    theme.add_argument("action", choices=("list", "apply", "restore", "status"))
+    theme.add_argument("name", nargs="?", help="theme to apply (default: the configured one)")
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
     sub.add_parser("ping", help="check that the warm host answers")
     return parser
@@ -67,6 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands: dict[str, Callable[[], int]] = {
         "config": lambda: _config_command(args, dirs),
         "ping": lambda: _ping_command(dirs),
+        "theme": lambda: _theme_command(args, dirs),
         "warm": lambda: _warm_command(dirs),
     }
     return commands[args.command]()

@@ -1,0 +1,26 @@
+/* NeoDesk — Forest Green */
+window {
+  --neodesk-accent: #6fab83;
+  --neodesk-accent-text: #a0cfaf;
+  --neodesk-light: #bcdac5;
+  --neodesk-hi: #e9f5ec;
+  --neodesk-deep: #172a1f;
+  --neodesk-base: #101d16;
+  --neodesk-bg: #08100c;
+  --neodesk-glass: #243e2e;
+  --neodesk-orb1: #6fc28b;
+  --neodesk-orb2: #3fa37a;
+  --neodesk-orb3: #4fbfb1;
+  --neodesk-orb4: #b6e3a6;
+}
+
+.neodesk-glass {
+  background: linear-gradient(170deg, rgba(36, 62, 46, 0.88) 0%, rgba(23, 42, 31, 0.86) 50%, rgba(8, 16, 12, 0.88) 100%);
+  border: 1px solid rgba(188, 218, 197, 0.32);
+  color: #bcdac5;
+}
+
+.neodesk-glass .heading { color: #e9f5ec; font-weight: bold; }
+.neodesk-glass .accent-text { color: #a0cfaf; }
+.neodesk-field { background: rgba(16, 29, 22, 0.85); color: #e9f5ec; }
+.neodesk-glass *:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }

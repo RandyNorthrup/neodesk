@@ -43,7 +43,7 @@ ignore = [
 # Assertions are allowed in tests, not as production input validation: Python
 # optimization can remove them. Test helpers and fixtures still need types.
 # Test names state the behaviour under test, so per-function docstrings would only repeat them.
-"tests/**" = ["PLR2004", "S101", "S105", "S106", "SLF001", "D103"]
+"tests/**" = ["PLR2004", "S101", "S105", "S106", "SLF001", "D101", "D102", "D103", "D107"]
 # Helper process for UI tests: reports its state on stdout.
 "tests/ui/show_layer.py" = ["T201"]
 # The red-drill harness is a command-line tool that reports progress on stdout.
@@ -53,6 +53,7 @@ ignore = [
 "**/conftest.py" = ["S101"]
 # The CLI's job is to print results and errors for the user.
 "src/neodesk/cli.py" = ["T201"]
+"src/neodesk/helper/main.py" = ["T201"]
 
 [lint.flake8-annotations]
 # `self`/`cls` don't need annotations; everything else does.

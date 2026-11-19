@@ -1,0 +1,136 @@
+"""AC-SEC-1: the root helper acts only on valid requests and refuses everything else, doing nothing."""
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from neodesk.helper import main as helper
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+FIXTURE_QML = (Path(__file__).parents[1] / "fixtures" / "theme" / "Main.qml").read_text(encoding="utf-8")
+
+
+class FakePacman:
+    def __init__(self, installed: set[str], remove_exit: int = 0) -> None:
+        self.installed = installed
+        self.remove_exit = remove_exit
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: Sequence[str]) -> int:
+        self.calls.append(list(argv))
+        if argv[1] == "-Qq":
+            return 0 if argv[-1] in self.installed else 1
+        return self.remove_exit
+
+
+def _env(tmp_path: Path, pacman: FakePacman | None = None, current: str = "arch-black") -> helper.Environment:
+    themes = tmp_path / "themes"
+    (themes / "arch-black").mkdir(parents=True)
+    (themes / "arch-black" / "Main.qml").write_text(FIXTURE_QML, encoding="utf-8")
+    conf = tmp_path / "sddm.conf.d"
+    conf.mkdir()
+    (conf / "10-theme.conf").write_text(f"[Theme]\nCurrent={current}\n", encoding="utf-8")
+    return helper.Environment(sddm_themes=themes, sddm_configs=(conf,), run=pacman or FakePacman(set()))
+
+
+def test_sddm_theme_adopts_once_then_rerenders(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    folder = env.sddm_themes / "arch-black"
+    assert helper.main(["sddm-theme", "rose-gold", "slate"], env) == helper.EXIT_OK
+    qml = (folder / "Main.qml").read_text()
+    assert '"#8a9db6"' in qml
+    assert '"#738a9db6"' in qml, "ARGB alpha is kept"
+    assert (folder / "Main.qml.before-neodesk").read_text() == FIXTURE_QML
+    assert helper.main(["sddm-theme", "slate", "sand"], env) == helper.EXIT_OK  # FROM ignored once adopted
+    assert '"#cdab7e"' in (folder / "Main.qml").read_text()
+    assert (folder / "Main.qml.before-neodesk").read_text() == FIXTURE_QML
+    assert helper.main(["sddm-restore"], env) == helper.EXIT_OK
+    assert (folder / "Main.qml").read_text() == FIXTURE_QML
+    assert not (folder / "Main.qml.neodesk-template").exists()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["sddm-theme", "pink", "slate"],
+        ["sddm-theme", "rose-gold", "../../etc"],
+        ["sddm-theme", "rose-gold"],
+        ["chmod", "777", "/"],
+        [],
+        ["sddm-restore", "extra"],
+    ],
+)
+def test_invalid_requests_are_refused_and_change_nothing(tmp_path: Path, argv: list[str]) -> None:
+    env = _env(tmp_path)
+    before = {p: p.read_bytes() for p in (env.sddm_themes / "arch-black").iterdir()}
+    assert helper.main(argv, env) == helper.EXIT_REFUSED
+    assert {p: p.read_bytes() for p in (env.sddm_themes / "arch-black").iterdir()} == before
+
+
+def test_restore_without_adoption_is_refused(tmp_path: Path) -> None:
+    assert helper.main(["sddm-restore"], _env(tmp_path)) == helper.EXIT_REFUSED
+
+
+def test_unsafe_active_theme_names_are_refused(tmp_path: Path) -> None:
+    assert helper.main(["sddm-theme", "rose-gold", "slate"], _env(tmp_path, current="../x")) == helper.EXIT_REFUSED
+
+
+def test_remove_package_runs_pacman_only_for_valid_installed_unprotected_names(tmp_path: Path) -> None:
+    pacman = FakePacman({"gimp"})
+    env = _env(tmp_path, pacman)
+    assert helper.main(["remove-package", "gimp"], env) == helper.EXIT_OK
+    assert pacman.calls[-1] == ["/usr/bin/pacman", "-Rns", "--noconfirm", "--", "gimp"]
+    for name in ("vlc", "systemd", "gimp; rm -rf /", "-Rdd", "../x", "Gimp"):
+        calls_before = len(pacman.calls)
+        assert helper.main(["remove-package", name], env) == helper.EXIT_REFUSED
+        assert not any("-Rns" in c for c in pacman.calls[calls_before:])
+
+
+def test_pacman_failure_is_reported(tmp_path: Path) -> None:
+    assert helper.main(["remove-package", "gimp"], _env(tmp_path, FakePacman({"gimp"}, remove_exit=1))) == 1
+
+
+@given(st.text(max_size=40))
+def test_no_arbitrary_name_reaches_pacman_remove_unless_it_is_a_valid_package_name(name: str) -> None:
+    pacman = FakePacman({name})
+    try:
+        helper.remove_package(name, helper.Environment(run=pacman))
+    except helper.Refused:
+        assert not any("-Rns" in c for c in pacman.calls)
+        return
+    assert helper.PACKAGE_NAME.fullmatch(name)
+    assert name not in helper.PROTECTED
+
+
+def test_later_sddm_config_files_win_and_a_plain_file_is_read(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    (env.sddm_themes / "other").mkdir()
+    (env.sddm_themes / "other" / "Main.qml").write_text(FIXTURE_QML)
+    conf_dir = env.sddm_configs[0]
+    (conf_dir / "20-later.conf").write_text("[General]\nCurrent=ignored\n[Theme]\nCurrent=other\n")
+    plain = tmp_path / "sddm.conf"
+    plain.write_text("[Theme]\nCurrent=arch-black\n")
+    assert helper.active_sddm_theme(env) == env.sddm_themes / "other"
+    env2 = helper.Environment(sddm_themes=env.sddm_themes, sddm_configs=(conf_dir, plain), run=env.run)
+    assert helper.active_sddm_theme(env2) == env.sddm_themes / "arch-black"
+
+
+def test_theme_without_main_qml_is_refused(tmp_path: Path) -> None:
+    env = _env(tmp_path, current="missing")
+    (env.sddm_themes / "missing").mkdir()
+    assert helper.main(["sddm-theme", "rose-gold", "sand"], env) == helper.EXIT_REFUSED
+
+
+def test_unwritable_theme_folder_is_a_failure_not_a_crash(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    folder = env.sddm_themes / "arch-black"
+    folder.chmod(0o555)
+    try:
+        assert helper.main(["sddm-theme", "rose-gold", "sand"], env) == helper.EXIT_FAILED
+    finally:
+        folder.chmod(0o755)

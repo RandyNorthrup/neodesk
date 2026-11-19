@@ -6,7 +6,7 @@ pkgdesc="Glass desktop components for Hyprland: Arc Burst dock, launcher, file i
 arch=('any')
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
-depends=('python' 'python-gobject' 'gtk4' 'gtk4-layer-shell' 'python-tomli-w')
+depends=('python' 'python-gobject' 'glib2' 'gtk4' 'gtk4-layer-shell' 'python-tomli-w')
 makedepends=('python-build' 'python-installer' 'python-hatchling')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).
@@ -22,5 +22,7 @@ package() {
 	cd "$pkgname-$pkgver" || exit 1
 	python -m installer --destdir="$pkgdir" dist/*.whl
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
+	install -Dm755 data/bin/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
+	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

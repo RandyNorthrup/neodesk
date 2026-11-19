@@ -99,3 +99,6 @@ min_score = 0.80
 
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]
+# B404 (importing subprocess) is advice, not a finding. B603 (subprocess without a shell) duplicates ruff's S603,
+# which is enforced per call site with a stated reason; shell=True (B602) and os.system (B605) stay errors.
+skips = ["B404", "B603"]

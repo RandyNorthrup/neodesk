@@ -1,0 +1,26 @@
+/* NeoDesk — Slate */
+window {
+  --neodesk-accent: #8a9db6;
+  --neodesk-accent-text: #bfccdc;
+  --neodesk-light: #c9d3df;
+  --neodesk-hi: #eef2f7;
+  --neodesk-deep: #1f2630;
+  --neodesk-base: #161b22;
+  --neodesk-bg: #0b0e12;
+  --neodesk-glass: #343e4c;
+  --neodesk-orb1: #8ea6c8;
+  --neodesk-orb2: #6f84a8;
+  --neodesk-orb3: #8f8fe0;
+  --neodesk-orb4: #c3d0e2;
+}
+
+.neodesk-glass {
+  background: linear-gradient(170deg, rgba(52, 62, 76, 0.88) 0%, rgba(31, 38, 48, 0.86) 50%, rgba(11, 14, 18, 0.88) 100%);
+  border: 1px solid rgba(201, 211, 223, 0.32);
+  color: #c9d3df;
+}
+
+.neodesk-glass .heading { color: #eef2f7; font-weight: bold; }
+.neodesk-glass .accent-text { color: #bfccdc; }
+.neodesk-field { background: rgba(22, 27, 34, 0.85); color: #eef2f7; }
+.neodesk-glass *:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }

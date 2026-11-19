@@ -1,0 +1,26 @@
+/* NeoDesk — Sand */
+window {
+  --neodesk-accent: #cdab7e;
+  --neodesk-accent-text: #e2caaa;
+  --neodesk-light: #ecdcc3;
+  --neodesk-hi: #f8f1e6;
+  --neodesk-deep: #2c2419;
+  --neodesk-base: #1e1912;
+  --neodesk-bg: #110e0a;
+  --neodesk-glass: #4a3e2c;
+  --neodesk-orb1: #e0b07a;
+  --neodesk-orb2: #c98c5e;
+  --neodesk-orb3: #e08a6a;
+  --neodesk-orb4: #f3d2a8;
+}
+
+.neodesk-glass {
+  background: linear-gradient(170deg, rgba(74, 62, 44, 0.88) 0%, rgba(44, 36, 25, 0.86) 50%, rgba(17, 14, 10, 0.88) 100%);
+  border: 1px solid rgba(236, 220, 195, 0.32);
+  color: #ecdcc3;
+}
+
+.neodesk-glass .heading { color: #f8f1e6; font-weight: bold; }
+.neodesk-glass .accent-text { color: #e2caaa; }
+.neodesk-field { background: rgba(30, 25, 18, 0.85); color: #f8f1e6; }
+.neodesk-glass *:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }

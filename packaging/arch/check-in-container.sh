@@ -32,5 +32,11 @@ docker run --rm -v "$work:/build" "$image" bash -euo pipefail -c '
 	neodesk --version
 	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp neodesk config check
 	test -f /usr/lib/systemd/user/neodesk-warm.service
+	test -x /usr/lib/neodesk/neodesk-helper
+	test -f /usr/share/polkit-1/actions/org.neodesk.helper.policy
+	# Installed helper refuses a bad request without doing anything (exit 2).
+	set +e; /usr/lib/neodesk/neodesk-helper remove-package "x; rm -rf /"; status=$?; set -e
+	test "$status" -eq 2
+	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp neodesk theme list | grep -q "rose-gold"
 	echo "package check passed"
 '

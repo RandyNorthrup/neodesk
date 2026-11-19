@@ -1,0 +1,26 @@
+/* NeoDesk — Powder Blue */
+window {
+  --neodesk-accent: #92bfe3;
+  --neodesk-accent-text: #aed0eb;
+  --neodesk-light: #cfe4f6;
+  --neodesk-hi: #eef6fd;
+  --neodesk-deep: #172636;
+  --neodesk-base: #111c28;
+  --neodesk-bg: #091019;
+  --neodesk-glass: #28405a;
+  --neodesk-orb1: #7fbdf0;
+  --neodesk-orb2: #5fa3e0;
+  --neodesk-orb3: #a59af0;
+  --neodesk-orb4: #c6e6ff;
+}
+
+.neodesk-glass {
+  background: linear-gradient(170deg, rgba(40, 64, 90, 0.88) 0%, rgba(23, 38, 54, 0.86) 50%, rgba(9, 16, 25, 0.88) 100%);
+  border: 1px solid rgba(207, 228, 246, 0.32);
+  color: #cfe4f6;
+}
+
+.neodesk-glass .heading { color: #eef6fd; font-weight: bold; }
+.neodesk-glass .accent-text { color: #aed0eb; }
+.neodesk-field { background: rgba(17, 28, 40, 0.85); color: #eef6fd; }
+.neodesk-glass *:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }

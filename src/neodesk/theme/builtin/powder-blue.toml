@@ -1,0 +1,13 @@
+# NeoDesk theme "Powder Blue". Colours are sRGB hex.
+name = "Powder Blue"
+
+[colors]
+accent = "#92bfe3"       # borders, highlights, active controls
+accent_text = "#aed0eb"  # accent-coloured text on dark glass
+light = "#cfe4f6"        # body text
+hi = "#eef6fd"           # headings, strongest text, selection tint
+deep = "#172636"         # deep tint (plum for Rose Gold)
+base = "#111c28"         # fields and raised surfaces
+bg = "#091019"           # darkest background
+glass = "#28405a"        # glass tint (top of the panel gradient)
+orb = ["#7fbdf0", "#5fa3e0", "#a59af0", "#c6e6ff"]

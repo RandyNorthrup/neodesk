@@ -24,6 +24,7 @@ CHOICES = "choices"
 
 THEME_NAMES = ("rose-gold", "slate", "powder-blue", "forest-green", "sand")
 ANIMATION_LEVELS = ("full", "reduced", "off")
+THEMED_SURFACES = ("waybar", "gtk", "icons", "hyprland", "mako", "kitty", "hyprlock", "hyprtoolkit", "sddm")
 
 type Scalar = bool | int | float | str
 type Value = Scalar | tuple[str, ...]
@@ -44,6 +45,9 @@ class AppearanceConfig:
     theme: str = _setting("rose-gold", "Desktop theme", choices=THEME_NAMES)
     animations: str = _setting(
         "full", "Animation level; 'reduced' and 'off' also follow the system setting", choices=ANIMATION_LEVELS
+    )
+    themed_surfaces: tuple[str, ...] = _setting(
+        THEMED_SURFACES, "Programs NeoDesk themes ('sddm' asks for the administrator password)", choices=THEMED_SURFACES
     )
 
 
@@ -113,11 +117,22 @@ def _check_str(value: object, _expected: object, meta: Mapping[str, object]) -> 
     return value
 
 
-def _check_str_list(value: object, _expected: object, _meta: Mapping[str, object]) -> Value:
+def _check_str_list(value: object, _expected: object, meta: Mapping[str, object]) -> Value:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         msg = f"expected a list of strings, got {value!r}"
         raise ConfigError(msg)
-    return tuple(typing.cast("list[str]", value))
+    items = tuple(typing.cast("list[str]", value))
+    choices = meta.get(CHOICES)
+    unknown = [item for item in items if isinstance(choices, tuple) and item not in choices]
+    if unknown:
+        msg = (
+            f"unknown values {unknown}; expected any of {', '.join(map(repr, typing.cast('tuple[str, ...]', choices)))}"
+        )
+        raise ConfigError(msg)
+    if len(set(items)) != len(items):
+        msg = f"duplicate values in {list(items)}"
+        raise ConfigError(msg)
+    return items
 
 
 _CHECKERS = {bool: _check_bool, int: _check_number, float: _check_number, str: _check_str, tuple: _check_str_list}

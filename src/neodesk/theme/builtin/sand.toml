@@ -1,0 +1,13 @@
+# NeoDesk theme "Sand". Colours are sRGB hex.
+name = "Sand"
+
+[colors]
+accent = "#cdab7e"       # borders, highlights, active controls
+accent_text = "#e2caaa"  # accent-coloured text on dark glass
+light = "#ecdcc3"        # body text
+hi = "#f8f1e6"           # headings, strongest text, selection tint
+deep = "#2c2419"         # deep tint (plum for Rose Gold)
+base = "#1e1912"         # fields and raised surfaces
+bg = "#110e0a"           # darkest background
+glass = "#4a3e2c"        # glass tint (top of the panel gradient)
+orb = ["#e0b07a", "#c98c5e", "#e08a6a", "#f3d2a8"]

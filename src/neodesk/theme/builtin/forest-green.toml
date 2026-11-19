@@ -1,0 +1,13 @@
+# NeoDesk theme "Forest Green". Colours are sRGB hex.
+name = "Forest Green"
+
+[colors]
+accent = "#6fab83"       # borders, highlights, active controls
+accent_text = "#a0cfaf"  # accent-coloured text on dark glass
+light = "#bcdac5"        # body text
+hi = "#e9f5ec"           # headings, strongest text, selection tint
+deep = "#172a1f"         # deep tint (plum for Rose Gold)
+base = "#101d16"         # fields and raised surfaces
+bg = "#08100c"           # darkest background
+glass = "#243e2e"        # glass tint (top of the panel gradient)
+orb = ["#6fc28b", "#3fa37a", "#4fbfb1", "#b6e3a6"]
