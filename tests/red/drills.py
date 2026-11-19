@@ -285,7 +285,7 @@ DRILLS = [
         "test-address-file-names",
         "AC-LAUNCH-2: file names like notes.md stay file searches",
         "src/neodesk/launcher/sources_web.py",
-        '    if "://" not in text and "/" not in text and text.rsplit(".", 1)[-1].lower() in FILE_SUFFIXES:\n        return None\n',
+        '    if "://" not in text and "/" not in text and text.rsplit(".", 1)[-1].lower() in FILE_SUFFIXES:\n        return None\n',  # noqa: E501
         "",
         _pytest("tests/unit/test_sources_web.py", "-k", "not_addresses"),
         r"test_file_names_and_words_are_not_addresses\[notes\.md\]",

@@ -629,7 +629,79 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 2.9
+    },
+    "test-suggestions-privacy": {
+      "name": "test-suggestions-privacy",
+      "claim": "AC-LAUNCH-5: nothing is sent when web suggestions are off",
+      "path": "src/neodesk/launcher/sources_web.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_sources_web.py",
+        "-k",
+        "disabled"
+      ],
+      "expected": "network access attempted",
+      "baseline_exit": 0,
+      "mutated_sha256": "1ea64343f620df078d4ff807eda0aee888291424045c8a2d3b53fb08b0b98676",
+      "mutated_exit": 1,
+      "observed": "network access attempted",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.3
+    },
+    "test-calculator-exponent": {
+      "name": "test-calculator-exponent",
+      "claim": "AC-LAUNCH-3: huge exponents are refused instead of hanging the launcher",
+      "path": "src/neodesk/launcher/calculator.py",
+      "command": [
+        "timeout",
+        "20",
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_calculator.py",
+        "-k",
+        "not_arithmetic"
+      ],
+      "expected": "test_not_arithmetic_is_none\\[9\\*\\*9\\*\\*9\\]|Timeout|^$",
+      "baseline_exit": 0,
+      "mutated_sha256": "30cc5e1e936c65e3a63366b5d9ef303f8e5ada619925b5ef302f613f463be7ed",
+      "mutated_exit": 124,
+      "observed": null,
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": false,
+      "output": "....",
+      "seconds": 22.0
+    },
+    "test-address-file-names": {
+      "name": "test-address-file-names",
+      "claim": "AC-LAUNCH-2: file names like notes.md stay file searches",
+      "path": "src/neodesk/launcher/sources_web.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_sources_web.py",
+        "-k",
+        "not_addresses"
+      ],
+      "expected": "test_file_names_and_words_are_not_addresses\\[notes\\.md\\]",
+      "baseline_exit": 0,
+      "mutated_sha256": "b4fb912f174f05c7469d96b2f78295930ff9862351628e2020d2f11c592dcf5a",
+      "mutated_exit": 1,
+      "observed": "test_file_names_and_words_are_not_addresses[notes.md]",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.2
     }
   },
-  "source_revision": "a9dacda1eef668504bbd40ab55591e20227b6457"
+  "source_revision": "ac8ad37d495b37e2a25c0db5364d06c9e2c57055"
 }

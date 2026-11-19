@@ -1,8 +1,12 @@
 """AC-LAUNCH-3: arithmetic is answered; anything that is not arithmetic is never evaluated."""
 
+import signal
+
 import pytest
 
 from neodesk.launcher.calculator import calculate
+
+TIME_LIMIT_S = 2.0  # the launcher calculates on every keystroke
 
 
 @pytest.mark.parametrize(
@@ -51,4 +55,14 @@ def test_arithmetic(text: str, answer: str) -> None:
     ],
 )
 def test_not_arithmetic_is_none(text: str) -> None:
-    assert calculate(text) is None
+    def too_slow(_signum: int, _frame: object) -> None:
+        msg = f"calculating {text[:20]!r} did not finish within {TIME_LIMIT_S} s"
+        raise AssertionError(msg)
+
+    previous = signal.signal(signal.SIGALRM, too_slow)
+    signal.setitimer(signal.ITIMER_REAL, TIME_LIMIT_S)
+    try:
+        assert calculate(text) is None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
