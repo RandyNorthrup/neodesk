@@ -1,0 +1,5 @@
+bluetooth — Bluetooth (bluetooth-symbolic)
+BASIC
+ Not available
+  Info 'Status'
+ADVANCED

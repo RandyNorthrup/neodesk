@@ -23,6 +23,10 @@ All notable changes to NeoDesk are recorded here. The format follows
   and uninstalling.
 - Settings (`neodesk settings`): Appearance, Dock, Wallpaper, Search & privacy and About, each with Basic and
   Advanced settings; NeoDesk now draws the wallpaper itself (per monitor, slideshow, lock and login images).
+- Settings: Network (Wi-Fi with in-place passwords, wired, VPN connect and import, hidden networks, fixed
+  addresses, DNS, metered, hardware-address privacy, proxy, sign-in pages) and Bluetooth (pairing with code
+  confirmation, connect, forget, battery, trust, visibility, name). The warm host answers NetworkManager's password
+  requests and BlueZ pairing requests in a NeoDesk prompt; saved passwords go to the login keyring.
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen and removing packages.
 
 ### Changed

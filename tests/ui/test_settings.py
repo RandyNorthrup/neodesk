@@ -20,13 +20,11 @@ HERE = Path(__file__).parent
 ROOT = HERE.parents[1]
 # The helper scripts import tests.ui.*; the package must come from this checkout's src, not an installed copy.
 PYTHONPATH = f"{ROOT / 'src'}:{ROOT}"
-PAGES = ("appearance", "dock", "wallpaper", "privacy", "about")
+PAGES = ("appearance", "dock", "network", "bluetooth", "sound", "display", "wallpaper", "privacy", "about")
 
 
 def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
-    assert run(
-        "settings_behaviour.py", tmp_path, app_env(tmp_path, xdg_env) | {"PYTHONPATH": PYTHONPATH}
-    ) == [
+    assert run("settings_behaviour.py", tmp_path, app_env(tmp_path, xdg_env) | {"PYTHONPATH": PYTHONPATH}) == [
         "opens on the requested page: True",
         "a switch changes the real setting: True",
         "advanced settings are behind an expander: True",
@@ -34,6 +32,13 @@ def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the sidebar switches pages: True",
         "a slider changes the real setting: True",
         "pages re-read values changed elsewhere: True",
+        "the password field stays hidden until needed: True",
+        "Connect on a secured network asks for its password: True",
+        "a refused password is explained: True",
+        "the password connects: True",
+        "a nearby device can be paired: True",
+        "a screen dragged onto the other snaps beside it: True",
+        "the input level meter runs only while shown: True",
         "toggle closes: True",
     ]
 

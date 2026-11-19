@@ -54,6 +54,15 @@ Favourites are state, not configuration: `$XDG_STATE_HOME/neodesk/favorites.json
 | `slideshow_folder` | `""` | a folder | Cycle through its images (empty: off) |
 | `slideshow_minutes` | `30` | 1 to 1440 | Minutes per slideshow image |
 
+## `[network]`
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `open_login_pages` | `true` | `true`, `false` | When NetworkManager detects a sign-in page (hotel, café Wi-Fi), open `http://neverssl.com/` in the browser so the network can redirect to it |
+
+Network and Bluetooth settings themselves live in NetworkManager and BlueZ, not in this file. Wi-Fi and VPN
+passwords you choose to save are kept in your login keyring (the Secret Service, the same entries nm-applet uses).
+
 Settings also changes Hyprland: it keeps its values in `$XDG_STATE_HOME/neodesk/hyprland-settings.json`, renders
 them to `~/.config/neodesk/generated/hyprland-settings.lua`, and appends one `dofile` line to the end of
 `hyprland.lua` (after a one-time `hyprland.lua.before-neodesk-settings` backup).

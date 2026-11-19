@@ -187,6 +187,7 @@ def test_config_has_documented_defaults_for_the_new_sections() -> None:
     assert config.DEFAULT.wallpaper.mode == "colour"
     assert config.DEFAULT.dock.wake_key == "super-tap"
     assert config.DEFAULT.search.browsers == config.BROWSERS
+    assert config.DEFAULT.network.open_login_pages is True
     assert Path(config.render(config.DEFAULT)).name
 
 

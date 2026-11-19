@@ -25,6 +25,7 @@ INTERACTIVE = {
     "menu item",
     "entry",
     "text",
+    "password text",
     "slider",
     "spin button",
     "combo box",

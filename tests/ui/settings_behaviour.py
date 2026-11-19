@@ -1,6 +1,8 @@
 """Drives the Settings overlay inside a real compositor and prints one result per line."""
 
 import sys
+import time
+from collections.abc import Callable
 
 from neodesk.ui import layer_shell
 
@@ -8,9 +10,10 @@ layer_shell.ensure_preloaded()
 
 from gi.repository import GLib, Gtk  # noqa: E402
 
+from neodesk.settings.window import Settings  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
-from tests.ui.settings_app import build  # noqa: E402
+from tests.ui.settings_app import MOVED, build  # noqa: E402
 
 SETTLE_MS = 300
 
@@ -24,6 +27,64 @@ def widgets[W: Gtk.Widget](root: Gtk.Widget, kind: type[W]) -> list[W]:
         found += widgets(child, kind)
         child = child.get_next_sibling()
     return found
+
+
+def settle(ready: Callable[[], bool], seconds: float = 2.0) -> None:
+    """Let GTK lay out and draw until ``ready`` (or the time is up)."""
+    context, deadline = GLib.MainContext.default(), time.monotonic() + seconds
+    while not ready() and time.monotonic() < deadline:
+        context.iteration(False)
+        time.sleep(0.01)
+
+
+def button_labelled(root: Gtk.Widget, label: str) -> Gtk.Button:
+    return next(b for b in widgets(root, Gtk.Button) if b.get_label() == label)
+
+
+def rows(settings: Settings) -> None:
+    """Rows of live state (networks, devices) run their actions; a password is asked for in place."""
+    settings.show_page("network")
+    page = settings.page("network")
+    entry = widgets(page.root, Gtk.PasswordEntry)[0]  # Cafe Secure's, the first secured network not yet saved
+    connect = entry.get_next_sibling()
+    assert isinstance(connect, Gtk.Button), "the row's Connect button follows its password field"
+    print(f"the password field stays hidden until needed: {not entry.get_visible()}", flush=True)
+    connect.emit("clicked")
+    print(f"Connect on a secured network asks for its password: {entry.get_visible()}", flush=True)
+    entry.set_text("short")
+    entry.emit("activate")
+    print(f"a refused password is explained: {'8 to 63' in page.message.get_label()}", flush=True)
+    entry = widgets(page.root, Gtk.PasswordEntry)[0]  # the rows were rebuilt
+    entry.set_text("correct horse")
+    entry.emit("activate")
+    print(f"the password connects: {page.message.get_label() == 'Connecting to Cafe Secure…'}", flush=True)
+    settings.show_page("bluetooth")
+    devices = settings.page("bluetooth")
+    button_labelled(devices.root, "Pair").emit("clicked")
+    print(f"a nearby device can be paired: {devices.message.get_label() == 'Pairing…'}", flush=True)
+    settings.show_page("display")
+    screens = settings.page("display")
+    screens.expander.set_expanded(True)
+    area = widgets(screens.root, Gtk.DrawingArea)[0]
+    settle(lambda: area.get_width() > 0)  # laid out once the expander has opened
+    drag = next(c for c in area.observe_controllers() if isinstance(c, Gtk.GestureDrag))
+    # The TV (right half of the drawing) dragged far to the left of the panel: it must land touching its left edge.
+    drag.emit("drag-begin", area.get_width() * 0.7, area.get_height() / 2)
+    drag.emit("drag-update", -area.get_width() * 0.6, 0.0)
+    drag.emit("drag-end", -area.get_width() * 0.6, 0.0)
+    moved = MOVED[-1] if MOVED else ("", {})
+    snapped = moved[0] == "HDMI-A-1" and moved[1].get("position") == "-1920x0"
+    print(f"a screen dragged onto the other snaps beside it: {snapped}", flush=True)
+    settings.show_page("sound")
+    sound = settings.page("sound")
+    listening = sound.shown
+    settings.show_page("about")
+    stopped = not sound.shown
+    settings.show_page("sound")
+    settings.surface.close()
+    shown_meter = listening and stopped and not sound.shown
+    print(f"the input level meter runs only while shown: {shown_meter}", flush=True)
+    settings.open("sound")
 
 
 def main() -> int:
@@ -48,7 +109,7 @@ def main() -> int:
             f"an invalid value is explained and not saved: {shown and desktop.load().search.indexed_folders == ('~',)}",
             flush=True,
         )
-        settings.list.select_row(settings.list.get_row_at_index(4))
+        settings.list.select_row(settings.list.get_row_at_index(8))
         print(f"the sidebar switches pages: {settings.current == 'about'}", flush=True)
         dock = settings.page("dock")
         dock.expander.set_expanded(True)
@@ -58,6 +119,7 @@ def main() -> int:
         desktop.set_config("dock", "orb_size", 64)
         settings.show_page("dock")
         print(f"pages re-read values changed elsewhere: {sliders[1].get_value() == 64}", flush=True)
+        rows(settings)
         print(f"toggle closes: {not settings.toggle()}", flush=True)
         loop.quit()
         return False

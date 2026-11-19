@@ -1,0 +1,349 @@
+[
+ {
+  "id": 0,
+  "type": "PipeWire:Interface:Core",
+  "info": {
+   "props": {}
+  }
+ },
+ {
+  "id": 40,
+  "type": "PipeWire:Interface:Device",
+  "info": {
+   "props": {
+    "media.class": "Audio/Device",
+    "device.description": "Built-in Audio",
+    "device.api": "alsa"
+   },
+   "params": {
+    "EnumProfile": [
+     {
+      "index": 0,
+      "name": "off",
+      "description": "Off",
+      "available": "yes"
+     },
+     {
+      "index": 1,
+      "name": "HiFi",
+      "description": "HiFi",
+      "available": "yes"
+     },
+     {
+      "index": 2,
+      "name": "pro-audio",
+      "description": "Pro Audio",
+      "available": "unknown"
+     }
+    ],
+    "Profile": [
+     {
+      "index": 1
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 41,
+  "type": "PipeWire:Interface:Device",
+  "info": {
+   "props": {
+    "media.class": "Audio/Device",
+    "device.description": "Unplugged HDMI",
+    "device.api": "alsa"
+   },
+   "params": {
+    "EnumProfile": [
+     {
+      "index": 0,
+      "name": "off",
+      "description": "Off",
+      "available": "yes"
+     },
+     {
+      "index": 1,
+      "name": "output:hdmi",
+      "description": "HDMI",
+      "available": "no"
+     }
+    ],
+    "Profile": [
+     {
+      "index": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 50,
+  "type": "PipeWire:Interface:Device",
+  "info": {
+   "props": {
+    "media.class": "Audio/Device",
+    "device.description": "Headphones",
+    "device.api": "bluez5"
+   },
+   "params": {
+    "EnumProfile": [
+     {
+      "index": 0,
+      "name": "off",
+      "description": "Off",
+      "available": "yes"
+     },
+     {
+      "index": 1,
+      "name": "a2dp-sink-sbc",
+      "description": "High Fidelity (A2DP, SBC)",
+      "available": "yes"
+     },
+     {
+      "index": 2,
+      "name": "a2dp-sink-aac",
+      "description": "High Fidelity (A2DP, AAC)",
+      "available": "yes"
+     },
+     {
+      "index": 3,
+      "name": "headset-head-unit",
+      "description": "Headset (HSP/HFP, mSBC)",
+      "available": "yes"
+     }
+    ],
+    "Profile": [
+     {
+      "index": 2
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 60,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "media.class": "Audio/Sink",
+    "node.name": "alsa_output.speaker",
+    "node.description": "Speakers",
+    "device.id": 40
+   },
+   "params": {
+    "Props": [
+     {
+      "volume": 1.0
+     },
+     {
+      "channelVolumes": [
+       0.064,
+       0.064
+      ],
+      "mute": false
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 61,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "media.class": "Audio/Sink",
+    "node.name": "alsa_output.headphones",
+    "node.description": "Wired headphones",
+    "device.id": 40
+   },
+   "params": {
+    "Props": [
+     {
+      "volume": 1.0
+     },
+     {
+      "channelVolumes": [
+       0.125,
+       0.027
+      ],
+      "mute": true
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 62,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "media.class": "Audio/Source",
+    "node.name": "alsa_input.mic",
+    "node.description": "Microphone",
+    "device.id": 40
+   },
+   "params": {
+    "Props": [
+     {
+      "volume": 1.0
+     },
+     {
+      "channelVolumes": [
+       1.0
+      ],
+      "mute": false
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 63,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "media.class": "Audio/Sink",
+    "node.name": "bluez_output.headphones",
+    "node.description": "Headphones",
+    "device.id": 50
+   },
+   "params": {
+    "Props": [
+     {
+      "volume": 1.0
+     },
+     {
+      "channelVolumes": [
+       0.343,
+       0.343
+      ],
+      "mute": false
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 70,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "media.class": "Stream/Output/Audio",
+    "node.name": "firefox",
+    "application.name": "Firefox"
+   },
+   "params": {
+    "Props": [
+     {
+      "volume": 1.0
+     },
+     {
+      "channelVolumes": [
+       1.0,
+       1.0
+      ],
+      "mute": false
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 71,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "media.class": "Stream/Output/Audio",
+    "node.name": "firefox",
+    "application.name": "Firefox"
+   },
+   "params": {
+    "Props": [
+     {
+      "volume": 1.0
+     },
+     {
+      "channelVolumes": [
+       0.216,
+       0.216
+      ],
+      "mute": true
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 72,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "media.class": "Stream/Output/Audio",
+    "node.name": "mpv",
+    "application.name": "mpv"
+   },
+   "params": {
+    "Props": [
+     {
+      "volume": 1.0
+     },
+     {
+      "channelVolumes": [
+       0.512
+      ],
+      "mute": false
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 80,
+  "type": "PipeWire:Interface:Metadata",
+  "props": {
+   "metadata.name": "settings"
+  },
+  "metadata": [
+   {
+    "key": "clock.rate",
+    "value": 48000
+   }
+  ]
+ },
+ {
+  "id": 81,
+  "type": "PipeWire:Interface:Metadata",
+  "props": {
+   "metadata.name": "default"
+  },
+  "metadata": [
+   {
+    "subject": 0,
+    "key": "default.audio.sink",
+    "type": "Spa:String:JSON",
+    "value": {
+     "name": "alsa_output.speaker"
+    }
+   },
+   {
+    "subject": 0,
+    "key": "default.audio.source",
+    "type": "Spa:String:JSON",
+    "value": {
+     "name": "alsa_input.mic"
+    }
+   },
+   {
+    "subject": 0,
+    "key": "target.node",
+    "value": -1
+   }
+  ]
+ },
+ {
+  "id": 90,
+  "type": "PipeWire:Interface:Node",
+  "info": null
+ },
+ "not an object"
+]

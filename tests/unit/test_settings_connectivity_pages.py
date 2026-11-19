@@ -1,0 +1,208 @@
+"""AC-NETWORK-1/2, AC-BLUETOOTH-1/2: the Network and Bluetooth pages offer the right action for each row.
+
+They edit the chosen connection, and without the service they say so instead of failing.
+"""
+
+from typing import Any
+
+import pytest
+
+from neodesk import launching
+from neodesk.settings import controls as c
+from neodesk.settings.backends import network as net
+from neodesk.settings.pages import bluetooth as bluetooth_page
+from neodesk.settings.pages import network as network_page
+from tests.settings_fakes import HOME_UUID, PHONE, SPEAKER, VPN_UUID, WATCH, FakeBluetooth, FakeNetwork
+
+
+def controls(spec: c.PageSpec) -> dict[str, Any]:
+    return {control.label: control for s in [*spec.basic(), *spec.advanced()] for control in s.controls}
+
+
+def rows(control: c.Rows) -> dict[str, c.Row]:
+    return {row.title: row for row in control.rows()}
+
+
+def actions(row: c.Row) -> dict[str, c.RowAction]:
+    return {a.label: a for a in row.actions}
+
+
+@pytest.fixture
+def network() -> FakeNetwork:
+    return FakeNetwork()
+
+
+@pytest.fixture
+def page(network: FakeNetwork) -> network_page.NetworkPage:
+    return network_page.NetworkPage(network)  # type: ignore[arg-type]
+
+
+def test_each_network_offers_what_fits_its_state(page: network_page.NetworkPage, network: FakeNetwork) -> None:
+    found = rows(controls(page.spec())["Networks"])
+    assert {t: (r.detail, list(actions(r))) for t, r in found.items()} == {
+        "HomeNet": ("Connected", ["Forget"]),
+        "Library": ("Saved · 70%", ["Connect", "Forget"]),
+        "Cafe Secure": ("Secured · 60%", ["Connect"]),
+        "Cafe Free": ("Open · 50%", ["Connect"]),
+    }
+    assert actions(found["HomeNet"])["Forget"].destructive
+    secure = actions(found["Cafe Secure"])["Connect"]
+    assert (secure.text_hint, secure.secret) == ("Password", True)
+    assert actions(found["Cafe Free"])["Connect"].text_hint is None
+    assert secure.run("correct horse") == "Connecting to Cafe Secure…"
+    assert actions(found["Library"])["Connect"].run("ignored") == "Connecting to Library…"
+    actions(found["Library"])["Forget"].run("")
+    assert network.calls == [
+        ("connect_wifi", "Cafe Secure", "correct horse", False),
+        ("connect_wifi", "Library", "", False),
+        ("forget", "Library"),
+    ]
+
+
+def test_wired_vpn_and_wifi_switch(page: network_page.NetworkPage, network: FakeNetwork) -> None:
+    found = controls(page.spec())
+    assert [(r.title, r.detail) for r in found["Wired connections"].rows()] == [("eth0", "Cable unplugged")]
+    office = found["VPNs"].rows()[0]
+    assert (office.detail, list(actions(office))) == ("Not connected", ["Connect"])
+    assert actions(office)["Connect"].run("") == "Connecting Office…"
+    assert network.calls == [("toggle", VPN_UUID)]
+    assert list(actions(found["VPNs"].rows()[0])) == ["Disconnect"]
+    found["Wi-Fi"].set(False)
+    assert found["Wi-Fi"].get() is False
+
+
+def test_login_page_button_opens_the_test_page(
+    page: network_page.NetworkPage, network: FakeNetwork, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(launching, "open_target", opened.append)
+    button = controls(page.spec())["Open the Wi-Fi login page"]
+    assert "No login page detected" in button.run()
+    network.login_page = True
+    assert button.run() == "Opened the login page"
+    assert opened == [net.PORTAL_PAGE, net.PORTAL_PAGE]
+
+
+def test_advanced_needs_a_connection_chosen_first(page: network_page.NetworkPage) -> None:
+    found = controls(page.spec())
+    assert found["Connection to change"].options()[0] == ("", "Choose a connection")
+    assert found["IPv4"].get() == "auto"
+    assert found["Fixed IPv4 address"].get() == ""
+    with pytest.raises(c.SettingError, match="choose a connection first"):
+        found["Join automatically"].set(False)
+
+
+def test_editing_the_chosen_connection(page: network_page.NetworkPage, network: FakeNetwork) -> None:
+    found = controls(page.spec())
+
+    def last_call() -> tuple[object, ...]:  # a function, so each check reads the list afresh
+        return network.calls[-1]
+
+    assert (HOME_UUID, "HomeNet") in found["Connection to change"].options()
+    found["Connection to change"].set(HOME_UUID)
+    found["Fixed IPv4 address"].set("192.168.1.20/24, 192.168.1.1, 1.1.1.1, 9.9.9.9")
+    assert last_call() == (
+        "set_ip",
+        HOME_UUID,
+        4,
+        "manual",
+        net.ManualIp("192.168.1.20/24", "192.168.1.1", "1.1.1.1 9.9.9.9"),
+    )
+    assert found["IPv4"].get() == "manual"
+    assert found["Fixed IPv4 address"].get() == "192.168.1.20/24, 192.168.1.1, 1.1.1.1, 9.9.9.9"
+    found["Fixed IPv4 address"].set("  ")
+    assert last_call() == ("set_ip", HOME_UUID, 4, "auto", None)
+    with pytest.raises(c.SettingError, match="type the fixed address below"):
+        found["IPv6"].set("manual")
+    found["IPv6"].set("disabled")
+    assert found["IPv6"].get() == "disabled"
+    found["Fixed IPv6 address"].set("2001:db8::20/64")
+    assert last_call() == ("set_ip", HOME_UUID, 6, "manual", net.ManualIp("2001:db8::20/64", "", ""))
+    for label, value in (("Metered", "yes"), ("Wi-Fi hardware address", "random")):
+        assert value in dict(found[label].options())
+        found[label].set(value)
+        assert found[label].get() == value
+    found["Join automatically"].set(False)
+    assert found["Join automatically"].get() is False
+    found["Proxy configuration URL"].set("http://proxy.example/p.pac")
+    assert found["Proxy configuration URL"].get() == "http://proxy.example/p.pac"
+
+
+def test_hidden_network_and_vpn_import(page: network_page.NetworkPage, network: FakeNetwork) -> None:
+    found = controls(page.spec())
+    join = actions(found["Join it"].rows()[0])["Join"]
+    with pytest.raises(c.SettingError, match="hidden network's name first"):
+        join.run("password1")
+    found["Hidden network name"].set("  Attic  ")
+    assert found["Join it"].rows()[0].title == "Attic"
+    assert join.run("password1") == "Connecting to Attic…"
+    assert network.calls[-1] == ("connect_wifi", "Attic", "password1", True)
+    found["Import a VPN file"].set("")
+    found["Import a VPN file"].set("~/office.ovpn")
+    assert [call for call in network.calls if call[0] == "import_vpn"] == [("import_vpn", "~/office.ovpn")]
+
+
+def test_fixed_address_text_round_trips() -> None:
+    manual = net.ManualIp("10.0.0.2/8", "10.0.0.1", "1.1.1.1 8.8.8.8")
+    assert network_page.parse_fixed(network_page.format_fixed(manual)) == manual
+    assert network_page.parse_fixed("10.0.0.2/8") == net.ManualIp("10.0.0.2/8", "", "")
+    assert network_page.format_fixed(None) == ""
+
+
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        (lambda: network_page.NetworkPage(None), network_page.SERVICE_MISSING),
+        (lambda: bluetooth_page.BluetoothPage(None), bluetooth_page.SERVICE_MISSING),
+    ],
+)
+def test_without_the_service_the_page_says_so(make: Any, message: str) -> None:  # noqa: ANN401
+    page = make()
+    spec = page.spec()
+    assert [s.title for s in spec.basic()] == ["Not available"]
+    assert spec.basic()[0].controls[0].get() == message
+    assert list(spec.advanced()) == []
+    with pytest.raises(c.SettingError, match=message.split(" (", maxsplit=1)[0]):
+        _ = page.service
+
+
+@pytest.fixture
+def bluetooth() -> FakeBluetooth:
+    return FakeBluetooth()
+
+
+def test_each_device_offers_what_fits_its_state(bluetooth: FakeBluetooth) -> None:
+    found = controls(bluetooth_page.BluetoothPage(bluetooth).spec())  # type: ignore[arg-type]
+    devices = rows(found["Devices"])
+    assert {t: (r.detail, list(actions(r))) for t, r in devices.items()} == {
+        "Speaker": ("Connected · battery 80%", ["Disconnect", "Forget"]),
+        "Phone": ("Paired", ["Connect", "Forget"]),
+        "Watch": ("Nearby", ["Pair"]),
+    }
+    assert devices["Speaker"].icon == "audio-speakers-symbolic"
+    assert actions(devices["Phone"])["Forget"].destructive
+    for title, label in (("Speaker", "Disconnect"), ("Phone", "Connect"), ("Watch", "Pair"), ("Phone", "Forget")):
+        actions(devices[title])[label].run("")
+    assert bluetooth.calls == [("disconnect", SPEAKER), ("connect", PHONE), ("pair", WATCH), ("forget", PHONE)]
+
+
+def test_bluetooth_switches_name_and_scanning(bluetooth: FakeBluetooth) -> None:
+    found = controls(bluetooth_page.BluetoothPage(bluetooth).spec())  # type: ignore[arg-type]
+    found["Bluetooth"].set(False)
+    found["Visible to other devices"].set(True)
+    found["Bluetooth name"].set("desk")
+    assert (bluetooth.on, bluetooth.visible, bluetooth.alias) == (False, True, "desk")
+    assert "Looking for devices" in found["Look for devices"].run()
+    assert bluetooth.looking
+    assert found["Look for devices"].run() == "Stopped looking"
+    assert not bluetooth.looking
+
+
+def test_trust_is_toggled_per_paired_device(bluetooth: FakeBluetooth) -> None:
+    found = controls(bluetooth_page.BluetoothPage(bluetooth).spec())  # type: ignore[arg-type]
+    trust = rows(found["Paired devices"])
+    assert set(trust) == {"Speaker", "Phone"}  # nearby devices cannot be trusted yet
+    assert (trust["Speaker"].detail, list(actions(trust["Speaker"]))) == ("Connects automatically", ["Don't trust"])
+    assert actions(trust["Phone"])["Trust"].run("") == "Trusted"
+    assert actions(trust["Speaker"])["Don't trust"].run("") == "No longer trusted"
+    assert bluetooth.trusted == {PHONE}

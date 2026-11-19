@@ -855,7 +855,231 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 4.7
+    },
+    "test-agent-answers-once": {
+      "name": "test-agent-answers-once",
+      "claim": "AC-NETWORK-3: the password agent answers NetworkManager exactly once",
+      "path": "src/neodesk/settings/backends/password_agent.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_password_agent.py"
+      ],
+      "expected": "test_dismissing_cancels_and_answers_once",
+      "baseline_exit": 0,
+      "mutated_sha256": "ddc5ad984124d4b0cd1cbb4ab00924fe80193427db3966265a77c2724126273c",
+      "mutated_exit": 1,
+      "observed": "test_dismissing_cancels_and_answers_once",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.1
+    },
+    "test-agent-rejected-password": {
+      "name": "test-agent-rejected-password",
+      "claim": "AC-NETWORK-3: a password NetworkManager rejected is asked again, not re-sent from the keyring",
+      "path": "src/neodesk/settings/backends/password_agent.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_password_agent.py"
+      ],
+      "expected": "test_ask_every_time_clears_an_old_saved_password",
+      "baseline_exit": 0,
+      "mutated_sha256": "95f989e1c9e9f292368586653cfe825286d4aa404134a8a2fada1de051e1c540",
+      "mutated_exit": 1,
+      "observed": "test_ask_every_time_clears_an_old_saved_password",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.8
+    },
+    "test-agent-keyring": {
+      "name": "test-agent-keyring",
+      "claim": "AC-NETWORK-3: a saved password reaches the real keyring through the registered agent",
+      "path": "src/neodesk/settings/backends/password_agent.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_backend_network.py",
+        "-k",
+        "agents"
+      ],
+      "expected": "the password is in the keyring: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "dfd8ef081aeb6390faca8f5b2f62c211adeaff17bd9789a1a9ffd39bc9f7fe17",
+      "mutated_exit": 1,
+      "observed": "the password is in the keyring: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 13.5
+    },
+    "test-network-gateway-cleared": {
+      "name": "test-network-gateway-cleared",
+      "claim": "AC-NETWORK-2: switching back to automatic addressing drops the fixed gateway",
+      "path": "src/neodesk/settings/backends/network.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_backend_network.py",
+        "-k",
+        "network_backend"
+      ],
+      "expected": "gateway cannot be set if there are no addresses",
+      "baseline_exit": 0,
+      "mutated_sha256": "c35ec1636708f23313485886d381fbfc88c7cb14be4cf7f8b785e984f27e262c",
+      "mutated_exit": 1,
+      "observed": "gateway cannot be set if there are no addresses",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 9.5
+    },
+    "test-network-details-read-back": {
+      "name": "test-network-details-read-back",
+      "claim": "AC-NETWORK-2: Settings shows a connection's saved metered value, not a default",
+      "path": "src/neodesk/settings/backends/network.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_backend_network.py",
+        "-k",
+        "network_backend"
+      ],
+      "expected": "metered is saved: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "7420b088eb9adbcfabf70a24377e3e282f154e52ac5b9c20f2cc218a3b5370cb",
+      "mutated_exit": 1,
+      "observed": "metered is saved: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 12.9
+    },
+    "test-bluetooth-beacons": {
+      "name": "test-bluetooth-beacons",
+      "claim": "AC-BLUETOOTH-1: nearby devices without a name are not listed",
+      "path": "src/neodesk/settings/backends/bluetooth.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_backend_network.py",
+        "-k",
+        "bluetooth"
+      ],
+      "expected": "paired first, unnamed beacons hidden: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "1e85cf1a50d3d40435d764998f511fccf31db224b4991b8c92d1b2936287cd92",
+      "mutated_exit": 1,
+      "observed": "paired first, unnamed beacons hidden: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 9.5
+    },
+    "test-network-page-password": {
+      "name": "test-network-page-password",
+      "claim": "AC-NETWORK-4: a secured network not yet saved asks for its password in place",
+      "path": "src/neodesk/settings/pages/network.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_settings_connectivity_pages.py"
+      ],
+      "expected": "test_each_network_offers_what_fits_its_state",
+      "baseline_exit": 0,
+      "mutated_sha256": "33a81f4db406894f515d8ccf82fc3c07a50d5c0e7eaaad78639f6201fa1321c4",
+      "mutated_exit": 1,
+      "observed": "test_each_network_offers_what_fits_its_state",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.1
+    },
+    "test-prompt-queue": {
+      "name": "test-prompt-queue",
+      "claim": "AC-NETWORK-3: requests arriving while the prompt is open wait their turn",
+      "path": "src/neodesk/ui/prompt.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_prompt.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "later requests wait their turn: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "84fdebe7a2c10ed9ba467cf9fadb761d808411ce71b6337bf55399f457208ed8",
+      "mutated_exit": 1,
+      "observed": "later requests wait their turn: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 17.8
+    },
+    "test-prompt-names": {
+      "name": "test-prompt-names",
+      "claim": "AC-A11Y-1: prompt fields, password fields included, have accessible names",
+      "path": "src/neodesk/ui/prompt.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_prompt.py",
+        "-k",
+        "named"
+      ],
+      "expected": "Extra items in the left set",
+      "baseline_exit": 0,
+      "mutated_sha256": "98c66547adb37c66077d13c3f570016137f449d3e083267d34cb155a0af116ca",
+      "mutated_exit": 1,
+      "observed": "Extra items in the left set",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 44.5
+    },
+    "test-fast-url-split": {
+      "name": "test-fast-url-split",
+      "claim": "AC-LAUNCH-7: the fast URL parser agrees with urllib on every generated URL",
+      "path": "src/neodesk/launcher/sources_web.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_sources_web.py",
+        "-k",
+        "agrees"
+      ],
+      "expected": "FAILED tests/unit/test_sources_web\\.py::test_fast_url_split_agrees_with_urlsplit",
+      "baseline_exit": 0,
+      "mutated_sha256": "afe4a5b196953b8335aa6fdbfb1cb5b3a3fedcfe50726328d447115644db395c",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_sources_web.py::test_fast_url_split_agrees_with_urlsplit",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 8.4
     }
   },
-  "source_revision": "3f101cced9ac0443627e971058cb22c45a2b4649"
+  "source_revision": "bb66ff356177267e2915623d95d3056cfad83265"
 }

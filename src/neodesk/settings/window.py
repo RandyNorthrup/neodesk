@@ -35,7 +35,7 @@ class Settings:
             raise ValueError(msg)
         self.specs = list(specs)
         self.pages: dict[str, page_view.Page] = {}
-        self.surface = overlay.Overlay("neodesk-settings", "Settings")
+        self.surface = overlay.Overlay("neodesk-settings", "Settings", on_closed=self._closed)
         provider = Gtk.CssProvider()
         provider.load_from_string(CSS)
         display = Gdk.Display.get_default()
@@ -97,7 +97,11 @@ class Settings:
         """Show ``page_id`` (values re-read) and select it in the sidebar."""
         shown = self.page(page_id)
         shown.refresh()
+        previous = self.stack.get_visible_child_name()
+        if previous != page_id and previous in self.pages:
+            self.pages[previous].set_shown(False)
         self.stack.set_visible_child_name(page_id)
+        shown.set_shown(self.is_open)
         index = next(i for i, s in enumerate(self.specs) if s.id == page_id)
         row = self.list.get_row_at_index(index)
         if row is not None and self.list.get_selected_row() is not row:
@@ -105,8 +109,18 @@ class Settings:
 
     def open(self, page_id: str | None = None) -> None:
         """Open Settings on ``page_id`` (default: the page shown last, or the first)."""
-        self.show_page(page_id or self.current)
         self.surface.open()
+        self.show_page(page_id or self.current)
+
+    def show_message(self, text: str) -> None:
+        """Show ``text`` on the page on show (an operation that finished later)."""
+        if self.current in self.pages:
+            self.pages[self.current].show_message(text)
+
+    def refresh_current(self) -> None:
+        """Re-read the page on show (the system changed under it)."""
+        if self.is_open and self.current in self.pages:
+            self.pages[self.current].refresh()
 
     def toggle(self, page_id: str | None = None) -> bool:
         """Open (on ``page_id``) or close; returns whether it is now open."""
@@ -115,6 +129,10 @@ class Settings:
             return False
         self.open(page_id)
         return True
+
+    def _closed(self) -> None:
+        if self.current in self.pages:
+            self.pages[self.current].set_shown(False)
 
     def _selected(self, _list: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
         if row is not None:

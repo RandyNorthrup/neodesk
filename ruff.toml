@@ -55,6 +55,8 @@ ignore = [
 # Helper processes for UI tests report their state on stdout.
 # Their main() is a scripted sequence of steps; splitting it would only scatter the scenario.
 "tests/ui/*.py" = ["T201", "PLR0915"]
+# Service scenarios (run against mocked D-Bus services) are helper processes of the same kind.
+"tests/integration/*_scenario.py" = ["T201", "PLR0915"]
 # The red-drill harness is a command-line tool that reports progress on stdout.
 "tests/red/drills.py" = ["T201"]
 "tests/red/check_mutants.py" = ["T201"]

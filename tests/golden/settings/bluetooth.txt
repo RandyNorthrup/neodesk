@@ -1,0 +1,24 @@
+bluetooth — Bluetooth (bluetooth-symbolic)
+BASIC
+ Bluetooth
+  Toggle 'Bluetooth'
+  Rows 'Devices' empty='No devices; look for devices below'
+    · Speaker | Connected · battery 80% | audio-speakers-symbolic | Disconnect, Forget (danger)
+    · Phone | Paired | phone-symbolic | Connect, Forget (danger)
+    · Watch | Nearby | watch-symbolic | Pair
+  Action 'Look for devices' — Press again to stop destructive=False
+ADVANCED
+ This computer
+  Toggle 'Visible to other devices'
+  Text 'Bluetooth name' placeholder=''
+ Audio
+  Group 'Audio quality' — Higher quality codecs, or headset mode to use the device's microphone empty='Connect headphones or a speaker to choose its codec or headset mode'
+      Choice 'Headphones profile'
+        · '0': Off
+        · '1': High Fidelity (A2DP, SBC)
+        · '2': High Fidelity (A2DP, AAC)
+        · '3': Headset (HSP/HFP, mSBC)
+ Trust
+  Rows 'Paired devices' — Trusted devices connect without asking and reconnect on their own empty='No paired devices'
+    · Speaker | Connects automatically |  | Don't trust
+    · Phone | Asks first |  | Trust

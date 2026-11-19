@@ -1,0 +1,197 @@
+"""In-memory Network and Bluetooth backends for page and UI tests (the real ones are tested against mocks)."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from neodesk.settings import controls as c
+from neodesk.settings.backends import bluetooth as bt
+from neodesk.settings.backends import network as net
+
+HOME_UUID = "11111111-1111-4111-8111-111111111111"
+VPN_UUID = "22222222-2222-4222-8222-222222222222"
+
+
+@dataclass
+class FakeNetwork:
+    """Records what the page asks for; refuses what the real backend refuses."""
+
+    calls: list[tuple[object, ...]] = field(default_factory=list)
+    enabled: bool = True
+    login_page: bool = False
+    vpn_active: bool = False
+    saved: dict[str, net.Details] = field(
+        default_factory=lambda: {
+            HOME_UUID: net.Details(True, "unknown", "", "", net.IpConfig("auto"), net.IpConfig("auto")),
+        }
+    )
+
+    def wifi_enabled(self) -> bool:
+        return self.enabled
+
+    def set_wifi_enabled(self, enabled: bool) -> None:  # noqa: FBT001
+        self.enabled = enabled
+
+    def networks(self) -> list[net.WifiNetwork]:
+        return [
+            net.WifiNetwork("HomeNet", 80, secured=True, active=True, saved=True),
+            net.WifiNetwork("Library", 70, secured=True, active=False, saved=True),
+            net.WifiNetwork("Cafe Secure", 60, secured=True, active=False, saved=False),
+            net.WifiNetwork("Cafe Free", 50, secured=False, active=False, saved=False),
+        ]
+
+    def wired(self) -> list[tuple[str, str]]:
+        return [("eth0", "Cable unplugged")]
+
+    def vpns(self) -> list[net.Profile]:
+        return [net.Profile(VPN_UUID, "Office", "vpn", self.vpn_active)]
+
+    def portal(self) -> bool:
+        return self.login_page
+
+    def profiles(self) -> list[net.Profile]:
+        return [net.Profile(HOME_UUID, "HomeNet", "802-11-wireless", active=True), *self.vpns()]
+
+    def details(self, uuid: str) -> net.Details:
+        return self.saved[uuid]
+
+    def _change(self, uuid: str, **changes: object) -> None:
+        self.saved[uuid] = replace(self.saved[uuid], **changes)  # type: ignore[arg-type]
+
+    def set_ip(self, uuid: str, family: int, method: str, manual: net.ManualIp | None = None) -> None:
+        self.calls.append(("set_ip", uuid, family, method, manual))
+        self._change(uuid, **{f"ip{family}": net.IpConfig(method, manual)})
+
+    def set_autoconnect(self, uuid: str, enabled: bool) -> None:  # noqa: FBT001
+        self._change(uuid, autoconnect=enabled)
+
+    def set_metered(self, uuid: str, value: str) -> None:
+        self._change(uuid, metered=value)
+
+    def set_mac_policy(self, uuid: str, policy: str) -> None:
+        self._change(uuid, mac_policy=policy)
+
+    def set_proxy(self, uuid: str, url: str) -> None:
+        self._change(uuid, proxy=url)
+
+    def import_vpn(self, path: str) -> str:
+        self.calls.append(("import_vpn", path))
+        return "Imported"
+
+    def connect_wifi(self, ssid: str, password: str = "", *, hidden: bool = False) -> str:
+        if password and len(password) < net.MIN_PSK:
+            msg = "a Wi-Fi password has 8 to 63 characters"
+            raise c.SettingError(msg)
+        self.calls.append(("connect_wifi", ssid, password, hidden))
+        return f"Connecting to {ssid}…"
+
+    def forget(self, ssid: str) -> str:
+        self.calls.append(("forget", ssid))
+        return f"Forgetting {ssid}…"
+
+    def toggle(self, uuid: str) -> str:
+        self.calls.append(("toggle", uuid))
+        self.vpn_active = not self.vpn_active
+        return "Connecting Office…" if self.vpn_active else "Disconnecting Office…"
+
+
+PHONE = "/org/bluez/hci0/dev_AA"
+SPEAKER = "/org/bluez/hci0/dev_BB"
+WATCH = "/org/bluez/hci0/dev_CC"
+
+
+@dataclass
+class FakeBluetooth:
+    """Records what the page asks for."""
+
+    calls: list[tuple[object, ...]] = field(default_factory=list)
+    on: bool = True
+    visible: bool = False
+    alias: str = "laptop"
+    looking: bool = False
+    trusted: set[str] = field(default_factory=lambda: {SPEAKER})
+
+    def powered(self) -> bool:
+        return self.on
+
+    def set_powered(self, on: bool) -> None:  # noqa: FBT001
+        self.on = on
+
+    def discoverable(self) -> bool:
+        return self.visible
+
+    def set_discoverable(self, on: bool) -> None:  # noqa: FBT001
+        self.visible = on
+
+    def name(self) -> str:
+        return self.alias
+
+    def set_name(self, alias: str) -> None:
+        self.alias = alias
+
+    def scanning(self) -> bool:
+        return self.looking
+
+    def scan(self, on: bool) -> None:  # noqa: FBT001
+        self.looking = on
+
+    def devices(self) -> list[bt.Device]:
+        return [
+            bt.Device(
+                SPEAKER,
+                "Speaker",
+                "BB",
+                paired=True,
+                connected=True,
+                trusted=SPEAKER in self.trusted,
+                icon="audio-speakers",
+                battery=80,
+            ),
+            bt.Device(
+                PHONE,
+                "Phone",
+                "AA",
+                paired=True,
+                connected=False,
+                trusted=PHONE in self.trusted,
+                icon="phone",
+                battery=None,
+            ),
+            bt.Device(WATCH, "Watch", "CC", paired=False, connected=False, trusted=False, icon="watch", battery=None),
+        ]
+
+    def _record(self, what: str, path: str, result: str) -> str:
+        self.calls.append((what, path))
+        return result
+
+    def pair(self, path: str) -> str:
+        return self._record("pair", path, "Pairing…")
+
+    def connect(self, path: str) -> str:
+        return self._record("connect", path, "Connecting…")
+
+    def disconnect(self, path: str) -> str:
+        return self._record("disconnect", path, "Disconnecting…")
+
+    def forget(self, path: str) -> str:
+        return self._record("forget", path, "Forgotten")
+
+    def set_trusted(self, path: str, on: bool) -> None:  # noqa: FBT001
+        (self.trusted.add if on else self.trusted.discard)(path)
+
+
+PIPEWIRE_DUMP = (Path(__file__).parent / "fixtures" / "pipewire" / "dump.json").read_text(encoding="utf-8")
+
+
+class Recorder:
+    """Stands in for the PipeWire tools: answers pw-dump from the fixture and records every other command."""
+
+    def __init__(self, dump: str = PIPEWIRE_DUMP) -> None:
+        self.dump = dump
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args: Sequence[str]) -> str:
+        if list(args) == ["pw-dump"]:
+            return self.dump
+        self.calls.append(list(args))
+        return ""

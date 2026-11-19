@@ -11,7 +11,9 @@ app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and Way
 ## Requirements
 
 Arch Linux (or Arch-based) with Hyprland, Python 3.14, GTK 4.24+, `gtk4-layer-shell`, `python-gobject`,
-`python-tomli-w`; optional `papirus-icon-theme` for themed folder icons.
+`python-tomli-w`, `libnm` and `libsecret`; optional `papirus-icon-theme` for themed folder icons, NetworkManager
+for the Network page, BlueZ for the Bluetooth page and a Secret Service (such as `gnome-keyring`) to save Wi-Fi and
+VPN passwords.
 
 ## Install from source
 
@@ -36,7 +38,7 @@ systemctl --user enable --now neodesk-warm.service
 | `neodesk dock wake` | Wake the orb (bind to a tap of Super) |
 | `neodesk dock toggle` | Open or close the dock |
 | `neodesk apps` | Open or close All applications |
-| `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `wallpaper`, `privacy`, `about`) |
+| `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `wallpaper`, `privacy`, `about`) |
 | `neodesk indexer serve` | Run the file index (normally `neodesk-indexer.service`) |
 | `neodesk indexer search WORDS` | Search file and folder names |
 | `neodesk indexer status` / `rebuild` | Show index counts / rebuild it now |
@@ -66,7 +68,9 @@ administrator password each time. Leave programs out with `themed_surfaces` in t
 NeoDesk collects no telemetry and never checks for updates (your package manager handles updates). The only thing
 that ever leaves your machine is what you type into the launcher, sent to Google's suggestion service for live
 suggestions; turn that off with `web_suggestions = false`. Browser history and bookmarks are read locally and only
-while the launcher is open (`browser_history = false` turns that off).
+while the launcher is open (`browser_history = false` turns that off). When NetworkManager detects that a Wi-Fi network wants you
+to sign in, NeoDesk opens `http://neverssl.com/` in your browser so the network can show its sign-in page
+(`[network] open_login_pages = false` turns that off). Saved Wi-Fi and VPN passwords stay in your login keyring.
 
 ### Keybinding (Hyprland Lua config)
 

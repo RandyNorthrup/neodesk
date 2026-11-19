@@ -5,13 +5,15 @@ from collections.abc import Callable, Sequence
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import GLib, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk.settings import controls as c  # noqa: E402
+from neodesk.settings.arrangement_view import ArrangementView  # noqa: E402
 from neodesk.ui import a11y  # noqa: E402
 
 ROW_SPACING = 12
 SLIDER_WIDTH_PX = 220
+METER_INTERVAL_MS = 100
 
 
 class Page:
@@ -21,6 +23,8 @@ class Page:
         """Build the page for ``spec``."""
         self.spec = spec
         self.refreshers: list[Callable[[], None]] = []
+        self.watchers: list[Callable[[bool], None]] = []  # told when the page comes on or goes off screen
+        self.shown = False
         self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ROW_SPACING)
         heading = Gtk.Label(label=spec.title, xalign=0)
         heading.add_css_class("heading")
@@ -41,9 +45,22 @@ class Page:
         self.refresh()
 
     def refresh(self) -> None:
-        """Show every control's current value."""
+        """Show every control's current value; a backend that cannot be read is reported on the page."""
+        problems = []
         for refresh in self.refreshers:
-            refresh()
+            try:
+                refresh()
+            except c.SettingError as err:
+                problems.append(str(err))
+        if problems:
+            self.show_message(problems[0])
+
+    def set_shown(self, shown: bool) -> None:  # noqa: FBT001 - a state
+        """Settings shows or hides this page (live readings such as the input meter run only while shown)."""
+        if shown != self.shown:
+            self.shown = shown
+            for watcher in self.watchers:
+                watcher(shown)
 
     def show_message(self, text: str | None) -> None:
         """Show (or hide) the page's status line."""
@@ -85,7 +102,7 @@ class Page:
         row.append(widget)
         return row
 
-    def _widget(self, control: c.Control) -> Gtk.Widget:  # noqa: PLR0911 - one branch per control kind
+    def _widget(self, control: c.Control) -> Gtk.Widget:  # noqa: PLR0911, C901 - one branch per control kind
         match control:
             case c.Toggle():
                 return self._toggle(control)
@@ -97,6 +114,14 @@ class Page:
                 return self._text(control)
             case c.Items():
                 return self._items(control)
+            case c.Rows():
+                return self._rows(control)
+            case c.Meter():
+                return self._meter(control)
+            case c.Group():
+                return self._group(control)
+            case c.Arrangement():
+                return self._arrangement(control)
             case c.Action():
                 button = Gtk.Button(label=control.label)
                 if control.destructive:
@@ -107,6 +132,59 @@ class Page:
                 value = Gtk.Label(xalign=1, selectable=True, wrap=True)
                 self.refreshers.append(lambda: value.set_label(control.get()))
                 return value
+
+    def _meter(self, control: c.Meter) -> Gtk.Widget:
+        bar = Gtk.LevelBar(min_value=0, max_value=1, valign=Gtk.Align.CENTER)
+        bar.set_size_request(SLIDER_WIDTH_PX, -1)
+        timer: list[int] = []
+
+        def tick() -> bool:
+            bar.set_value(control.level())
+            return True
+
+        def watch(shown: bool) -> None:  # noqa: FBT001 - a state
+            while timer:
+                GLib.source_remove(timer.pop())
+            if shown:
+                control.start()
+                timer.append(GLib.timeout_add(METER_INTERVAL_MS, tick))
+            else:
+                control.stop()
+                bar.set_value(0)
+
+        self.watchers.append(watch)
+        return bar
+
+    def _arrangement(self, control: c.Arrangement) -> Gtk.Widget:
+        view = ArrangementView(control, lambda name, x, y: self._apply(lambda: control.move(name, x, y)))
+        self.refreshers.append(view.refresh)
+        return view.area
+
+    def _group(self, control: c.Group) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        shown: list[str] = []
+        own: list[Callable[[], None]] = []
+
+        def refresh() -> None:
+            controls = list(control.controls())
+            labels = [child.label for child in controls]
+            if labels != shown:  # rebuild only when the set changes, so a slider being dragged survives
+                while (widget := box.get_first_child()) is not None:
+                    box.remove(widget)
+                shown[:] = labels
+                outer, self.refreshers = self.refreshers, []
+                try:
+                    for child in controls:
+                        box.append(self._row(child))
+                    if not controls:
+                        box.append(Gtk.Label(label=control.empty, xalign=0))
+                finally:
+                    own[:], self.refreshers = self.refreshers, outer
+            for child_refresh in own:
+                child_refresh()
+
+        self.refreshers.append(refresh)
+        return box
 
     def _toggle(self, control: c.Toggle) -> Gtk.Widget:
         switch = Gtk.Switch(valign=Gtk.Align.CENTER)
@@ -218,6 +296,71 @@ class Page:
         new = control.add()
         if new is not None and new not in items:
             self._apply(lambda: control.set([*items, new]))
+
+    def _rows(self, control: c.Rows) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+
+        def refresh() -> None:
+            while (child := box.get_first_child()) is not None:
+                box.remove(child)
+            rows = list(control.rows())
+            if not rows:
+                box.append(Gtk.Label(label=control.empty, xalign=0))
+            for row in rows:
+                box.append(self._dynamic_row(row))
+
+        self.refreshers.append(refresh)
+        return box
+
+    def _dynamic_row(self, row: c.Row) -> Gtk.Widget:
+        line = Gtk.Box(spacing=8)
+        if row.icon:
+            line.append(Gtk.Image.new_from_icon_name(row.icon))
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        text.append(Gtk.Label(label=row.title, xalign=0))
+        if row.detail:
+            detail = Gtk.Label(label=row.detail, xalign=0)
+            detail.add_css_class("settings-detail")
+            text.append(detail)
+        line.append(text)
+        for action in row.actions:
+            line.append(self._row_action(row, action))
+        a11y.name(line, f"{row.title}, {row.detail}" if row.detail else row.title)
+        return line
+
+    def _row_action(self, row: c.Row, action: c.RowAction) -> Gtk.Widget:
+        button = Gtk.Button(label=action.label)
+        a11y.name(button, f"{action.label} {row.title}")
+        if action.destructive:
+            button.add_css_class("settings-danger")
+        if action.text_hint is None:
+            button.connect("clicked", lambda *_: self._run_row_action(action, ""))
+            return button
+        holder = Gtk.Box(spacing=4)
+        entry = Gtk.PasswordEntry(show_peek_icon=True) if action.secret else Gtk.Entry()
+        entry.set_visible(False)
+        entry.set_property("placeholder-text", action.text_hint)
+        a11y.name(entry, f"{action.text_hint} for {row.title}")
+
+        def clicked(*_args: object) -> None:
+            if not entry.get_visible():
+                entry.set_visible(True)
+                entry.grab_focus()
+                return
+            self._run_row_action(action, entry.get_text())
+
+        button.connect("clicked", clicked)
+        entry.connect("activate", lambda *_: self._run_row_action(action, entry.get_text()))
+        holder.append(entry)
+        holder.append(button)
+        return holder
+
+    def _run_row_action(self, action: c.RowAction, text: str) -> None:
+        try:
+            self.show_message(action.run(text))
+        except c.SettingError as err:
+            self.show_message(str(err))
+        self.refresh()
 
 
 def _moved(items: list[str], index: int, step: int) -> list[str]:

@@ -1,0 +1,148 @@
+"""Every Settings page's structure (sections, labels, descriptions, ranges, options) against a reviewed golden file.
+
+UI text and limits are part of the contract: a change must show up in review. Regenerate after an intended change
+with NEODESK_UPDATE_GOLDEN=1 and review the diff before committing.
+"""
+
+import os
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from gi.repository import Gio
+
+from neodesk import paths
+from neodesk.compositor.base import Mode, Monitor
+from neodesk.settings import controls as c
+from neodesk.settings.backends import display as dsp
+from neodesk.settings.backends import sound as snd
+from neodesk.settings.backends.interface import SCHEMA, Interface
+from neodesk.settings.context import Desktop
+from neodesk.settings.pages import (
+    about,
+    appearance,
+    bluetooth,
+    display,
+    dock_page,
+    network,
+    privacy,
+    sound,
+    wallpaper_page,
+)
+from tests.settings_fakes import FakeBluetooth, FakeNetwork, Recorder
+from tests.unit.test_settings_pages import FakeHypr
+
+GOLDEN = Path(__file__).parents[1] / "golden" / "settings"
+UPDATE = os.environ.get("NEODESK_UPDATE_GOLDEN") == "1"
+# Their options are whatever this machine has installed (themes, apps); GIO caches the app list per process.
+MACHINE_OPTIONS = {"Icons", "Cursor theme", "Interface font", "Pin an app"}
+PANEL = Monitor(
+    "eDP-1",
+    "Built-in panel",
+    Mode(2560, 1600, 60.0),
+    (Mode(2560, 1600, 60.0), Mode(1280, 800, 60.0)),
+    0,
+    0,
+    2.0,
+    0,
+    True,
+    True,
+    False,
+    None,
+)
+
+
+def describe(control: c.Control, indent: str = "  ") -> list[str]:  # noqa: PLR0911 - one line per control kind
+    head = f"{indent}{type(control).__name__} {control.label!r}"
+    if getattr(control, "description", ""):
+        head += f" — {control.description}"  # type: ignore[union-attr]
+    match control:
+        case c.Slider():
+            return [f"{head} [{control.minimum:g}..{control.maximum:g} step {control.step:g}{control.unit}]"]
+        case c.Choice() if control.label not in MACHINE_OPTIONS:
+            return [head, *(f"{indent}  · {value!r}: {label}" for value, label in control.options())]
+        case c.Text():
+            return [f"{head} placeholder={control.placeholder!r}"]
+        case c.Items():
+            return [f"{head} add={control.add_label!r} reorderable={control.reorderable}"]
+        case c.Rows():
+            lines = [f"{head} empty={control.empty!r}"]
+            for row in control.rows():
+                actions = ", ".join(
+                    f"{a.label}{' (secret)' if a.secret else ''}{' (danger)' if a.destructive else ''}"
+                    + (f" [{a.text_hint}]" if a.text_hint else "")
+                    for a in row.actions
+                )
+                lines.append(f"{indent}  · {row.title} | {row.detail} | {row.icon} | {actions}")
+            return lines
+        case c.Group():
+            return [
+                f"{head} empty={control.empty!r}",
+                *(line for child in control.controls() for line in describe(child, indent + "    ")),
+            ]
+        case c.Action():
+            return [f"{head} destructive={control.destructive}"]
+        case _:
+            return [head]
+
+
+def render(spec: c.PageSpec) -> str:
+    lines = [f"{spec.id} — {spec.title} ({spec.icon})"]
+    for part, sections in (("BASIC", spec.basic()), ("ADVANCED", spec.advanced())):
+        lines.append(part)
+        for section in sections:
+            lines.append(f" {section.title}")
+            for control in section.controls:
+                lines += describe(control)
+    return "\n".join(lines) + "\n"
+
+
+def pages(xdg: paths.XdgDirs, tmp: Path) -> dict[str, Callable[[], c.PageSpec]]:
+    desktop = Desktop(xdg)
+    interface = Interface(Gio.Settings.new_with_backend(SCHEMA, Gio.memory_settings_backend_new()))
+    alerts = Interface(Gio.Settings.new_with_backend(sound.SOUND_SCHEMA, Gio.memory_settings_backend_new()))
+    audio = sound.SoundPage(snd.Sound(tmp, Recorder()), alerts)
+    hypr = FakeHypr()
+    screens = dsp.Display(lambda: [PANEL], lambda _n, _f: None, backlight=tmp / "no-backlight")
+    return {
+        "appearance": appearance.Appearance(desktop, interface, hypr, lambda _t, _l: None, lambda _t, _p: None).spec,  # type: ignore[arg-type]
+        "dock": dock_page.DockPage(desktop, hypr, None).spec,  # type: ignore[arg-type]
+        "network": network.NetworkPage(FakeNetwork()).spec,  # type: ignore[arg-type]
+        "network-missing": network.NetworkPage(None).spec,
+        "bluetooth": bluetooth.BluetoothPage(FakeBluetooth(), audio).spec,  # type: ignore[arg-type]
+        "bluetooth-missing": bluetooth.BluetoothPage(None).spec,
+        "sound": audio.spec,
+        "display": display.DisplayPage(screens, dsp.Sunset(tmp, lambda _a: ""), lambda _q: None, lambda _q: None).spec,
+        "wallpaper": wallpaper_page.Wallpaper(desktop).spec,
+        "privacy": privacy.Privacy(desktop).spec,
+        "about": about.About(desktop).spec,
+    }
+
+
+NAMES = (
+    "appearance",
+    "dock",
+    "network",
+    "network-missing",
+    "bluetooth",
+    "bluetooth-missing",
+    "sound",
+    "display",
+    "wallpaper",
+    "privacy",
+    "about",
+)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_page_structure_matches_golden(name: str, xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    text = render(pages(xdg_env, tmp_path)[name]())
+    golden = GOLDEN / f"{name}.txt"
+    if UPDATE:
+        golden.write_text(text, encoding="utf-8")
+    assert golden.read_text(encoding="utf-8") == text
+
+
+def test_every_page_has_a_golden_file(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    assert set(pages(xdg_env, tmp_path)) == set(NAMES)
+    assert {p.stem for p in GOLDEN.glob("*.txt")} == set(NAMES)

@@ -1,0 +1,15 @@
+about — About (help-about-symbolic)
+BASIC
+ Device
+  Text 'Device name' — How this computer appears on networks (asks for the admin password) placeholder=''
+  Info 'Model'
+  Info 'Processor'
+  Info 'Memory'
+ Software
+  Info 'Operating system'
+  Info 'Kernel'
+  Info 'NeoDesk'
+ Storage
+  Info 'System'
+  Info 'Home'
+ADVANCED

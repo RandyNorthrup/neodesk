@@ -108,6 +108,13 @@ class WallpaperConfig:
 
 
 @dataclass(frozen=True)
+class NetworkConfig:
+    """``[network]``: behaviour NeoDesk adds to NetworkManager."""
+
+    open_login_pages: bool = _setting(True, "Open a network's sign-in page when it needs one (hotel, cafe Wi-Fi)")  # noqa: FBT003
+
+
+@dataclass(frozen=True)
 class Config:
     """The whole config file."""
 
@@ -115,6 +122,7 @@ class Config:
     search: SearchConfig = field(default_factory=SearchConfig)
     dock: DockConfig = field(default_factory=DockConfig)
     wallpaper: WallpaperConfig = field(default_factory=WallpaperConfig)
+    network: NetworkConfig = field(default_factory=NetworkConfig)
 
 
 def expand_home(value: str, home: Path) -> Path:

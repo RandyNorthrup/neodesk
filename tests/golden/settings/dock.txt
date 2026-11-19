@@ -1,0 +1,18 @@
+dock — Dock (view-app-grid-symbolic)
+BASIC
+ Pinned apps
+  Items 'Pinned apps, left to right' add='Add…' reorderable=True
+  Choice 'Pin an app'
+ Waking the orb
+  Choice 'Wake key' — Tapping Super alone wakes the orb; Super used in a shortcut does not
+    · 'super-tap': Tap Super
+    · 'none': None
+  Toggle 'Wake when the pointer comes near'
+ADVANCED
+ Orb and burst
+  Slider 'Wake distance' [40..400 step 10 px]
+  Slider 'Orb size' [48..128 step 4 px]
+  Slider 'Animation speed' [0.25..4 step 0.25x]
+ Placement
+  Choice 'Monitor'
+    · '': Chosen by the compositor

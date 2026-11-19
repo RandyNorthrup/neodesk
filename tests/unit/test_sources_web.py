@@ -1,11 +1,15 @@
 """Websites: typed addresses (AC-LAUNCH-2), privacy of suggestions (AC-LAUNCH-5/6), history and bookmarks."""
 
 import json
+import re
 import socket
 import sqlite3
+import urllib.parse
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from neodesk.launcher import sources_web
 
@@ -171,3 +175,34 @@ def test_missing_browsers_mean_no_profiles(tmp_path: Path) -> None:
 def test_only_the_suggestion_endpoint_can_be_fetched(url: str) -> None:
     with pytest.raises(ValueError, match="refusing to fetch"):
         sources_web.http_get(url, 1.0)
+
+
+URL_PARTS = st.text(alphabet="aZ09.-_~:@!$&'()*+,;=%/?#[] \t\nÄé", max_size=12)
+
+
+@given(
+    scheme=st.sampled_from(["http://", "https://", "HTTP://", "ftp://", "file://", " http://", ""]),
+    userinfo=st.sampled_from(["", "user@", "u:p@"]),
+    host=st.text(alphabet="abcXYZ09.-", min_size=0, max_size=10),
+    port=st.sampled_from(["", ":8080", ":"]),
+    rest=URL_PARTS,
+)
+def test_fast_url_split_agrees_with_urlsplit(scheme: str, userinfo: str, host: str, port: str, rest: str) -> None:
+    url = f"{scheme}{userinfo}{host}{port}{rest}"
+    try:
+        parts = urllib.parse.urlsplit(url)
+        expected = (parts.hostname or "", parts.path, parts.query)
+    except ValueError as err:  # urlsplit refuses some malformed hosts; the fast path must refuse them the same way
+        with pytest.raises(ValueError, match=re.escape(str(err))):
+            sources_web._split.__wrapped__(url)
+        return
+    assert sources_web._split.__wrapped__(url) == expected
+
+
+def test_fast_url_split_examples() -> None:
+    split = sources_web._split.__wrapped__
+    assert split("https://User:pw@WWW.Example.com:8443/a/b?q=1#frag") == ("www.example.com", "/a/b", "q=1")
+    assert split("http://example.com#top?not-a-query") == ("example.com", "", "")
+    assert split("https://example.com?x=1/2") == ("example.com", "", "x=1/2")
+    assert split("http://[::1]:8000/x") == ("::1", "/x", "")  # brackets: urlsplit's path
+    assert sources_web.page_key("https://www.example.com/a/?q#f") == "example.com/a?q"

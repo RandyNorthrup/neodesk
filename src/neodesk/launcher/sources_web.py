@@ -9,6 +9,7 @@ public suggestion endpoint, and only when web suggestions are enabled. Replies a
 parsed defensively; any failure means no suggestions, never an error.
 """
 
+import bisect
 import functools
 import json
 import math
@@ -18,7 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,24 +113,47 @@ def search_url(query: str) -> str:
     return SEARCH_URL.format(urllib.parse.quote_plus(query.strip()))
 
 
+_FAST_SCHEMES = ("http://", "https://")
+_NETLOC_END = re.compile(r"[/?#]")
+_UNSAFE = frozenset("\t\r\n[]")  # urlsplit removes or validates these; such URLs take its slower path
+
+
 @functools.lru_cache(maxsize=URL_CACHE_SIZE)
+def _split(url: str) -> tuple[str, str, str]:
+    """(host, path, query) exactly as ``urllib.parse.urlsplit`` gives them, faster for plain http(s) URLs.
+
+    History has tens of thousands of URLs and each new query reaches hundreds not parsed before; urlsplit was
+    most of a keystroke's time. Anything unusual (another scheme, control characters, IPv6 brackets, non-ASCII
+    hosts) goes to urlsplit itself.
+    """
+    if url.startswith(_FAST_SCHEMES) and url[0] > " " and not _UNSAFE.intersection(url):
+        rest = url.partition("://")[2]
+        end = _NETLOC_END.search(rest)
+        netloc, tail = (rest[: end.start()], rest[end.start() :]) if end else (rest, "")
+        if netloc.isascii():
+            tail = tail.partition("#")[0]
+            path, _, query = tail.partition("?")
+            host = netloc.rpartition("@")[2].partition(":")[0].lower()
+            return host, path, query
+    parts = urllib.parse.urlsplit(url)
+    return parts.hostname or "", parts.path, parts.query
+
+
 def host_of(url: str) -> str:
     """The host without ``www.``."""
-    return (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
+    return _split(url)[0].removeprefix("www.")
 
 
-@functools.lru_cache(maxsize=URL_CACHE_SIZE)
 def page_key(url: str) -> str:
     """The same page whatever the scheme, ``www.``, fragment or trailing slash."""
-    parts = urllib.parse.urlsplit(url)
-    return f"{(parts.hostname or '').removeprefix('www.')}{parts.path.rstrip('/')}?{parts.query}"
+    host, path, query = _split(url)
+    return f"{host.removeprefix('www.')}{path.rstrip('/')}?{query}"
 
 
-@functools.lru_cache(maxsize=URL_CACHE_SIZE)
 def is_search_page(url: str) -> bool:
     """Whether ``url`` is a results page of a search engine (old searches are not "websites")."""
-    parts = urllib.parse.urlsplit(url)
-    return bool(SEARCH_PAGES.match(parts.hostname or "")) and parts.path.rstrip("/") in {"/search", "", "/html"}
+    host, path, _ = _split(url)
+    return bool(SEARCH_PAGES.match(host)) and path.rstrip("/") in {"/search", "", "/html"}
 
 
 def http_get(url: str, timeout: float) -> bytes:
@@ -230,7 +254,10 @@ def _bookmarks(profile: Path) -> list[tuple[str, str]]:
 
 def _match(words: list[str], query: str, title: str, url: str) -> float:
     """How well a page matches: title, then host, then anywhere in the URL; 0 if a word is missing."""
-    title_l, url_l = title.lower(), url.lower()
+    return _match_lowered(words, query, title, title.lower(), url, url.lower())
+
+
+def _match_lowered(words: list[str], query: str, title: str, title_l: str, url: str, url_l: str) -> float:  # noqa: PLR0913, PLR0917 - the hot path takes what it has already lower-cased
     if not all(w in title_l or w in url_l for w in words):
         return 0
     host = host_of(url).lower()
@@ -239,13 +266,16 @@ def _match(words: list[str], query: str, title: str, url: str) -> float:
     return max(by_title, by_host) or PATH_ONLY_MATCH
 
 
-def _frecency(visits: int, typed: int, last_visit: int, now: float) -> float:
+def _weight(visits: int, typed: int) -> float:
+    return min(FRECENCY_CAP, VISIT_WEIGHT * math.log2(1 + visits) + TYPED_WEIGHT * min(typed, TYPED_CAP))
+
+
+def _recency(last_visit: int, now: float) -> float:
     if last_visit:
         age_days = max(0.0, (now - (last_visit / MICROSECONDS - CHROME_EPOCH_S)) / SECONDS_PER_DAY)
     else:
         age_days = NEVER_VISITED_DAYS
-    recency = next((bonus for days, bonus in RECENCY if age_days < days), 0)
-    return min(FRECENCY_CAP, VISIT_WEIGHT * math.log2(1 + visits) + TYPED_WEIGHT * min(typed, TYPED_CAP)) + recency
+    return next((bonus for days, bonus in RECENCY if age_days < days), 0)
 
 
 @dataclass(frozen=True)
@@ -256,6 +286,17 @@ class _Visit:
     typed: int
     last_visit: int
     haystack: str  # lower-case "title url", what words are matched against
+    weight: float  # the part of frecency that does not depend on the time of the search
+
+    @property
+    def title_l(self) -> str:
+        """The lower-case title (the start of the haystack)."""
+        return self.haystack[: len(self.title)]
+
+    @property
+    def url_l(self) -> str:
+        """The lower-case URL (the end of the haystack)."""
+        return self.haystack[len(self.title) + 1 :]
 
 
 HISTORY_SQL = (
@@ -274,9 +315,54 @@ def _load_history(path: Path) -> list[_Visit]:
     except sqlite3.Error:
         return []
     return [
-        _Visit(url, title or "", visits, typed, last, f"{title or ''} {url}".lower())
+        _Visit(
+            url,
+            (title or "").replace(RECORD_END, " "),
+            visits,
+            typed,
+            last,
+            f"{title or ''} {url}".lower().replace(RECORD_END, " "),
+            _weight(visits, typed),
+        )
         for url, title, visits, typed, last in rows
     ]
+
+
+RECORD_END = "\n"  # separates haystacks in a profile's joined text; removed from the haystacks themselves
+
+
+@dataclass(frozen=True)
+class _History:
+    """A profile's visits, most visited first, with every haystack joined into one text for fast scanning."""
+
+    visits: list[_Visit]
+    text: str
+    starts: list[int]  # where each visit's haystack begins in ``text``
+
+    @classmethod
+    def of(cls, visits: list[_Visit]) -> _History:
+        starts, offset = [], 0
+        for visit in visits:
+            starts.append(offset)
+            offset += len(visit.haystack) + len(RECORD_END)
+        return cls(visits, RECORD_END.join(v.haystack for v in visits), starts)
+
+    def containing(self, words: list[str]) -> Iterator[_Visit]:
+        """Visits whose haystack has every word, in order.
+
+        The longest word is found with ``str.find`` over the joined text, so rows without it cost nothing in Python.
+        """
+        first, *rest = sorted(words, key=len, reverse=True)
+        position = self.text.find(first)
+        while position >= 0:
+            index = bisect.bisect_right(self.starts, position) - 1
+            visit = self.visits[index]
+            if all(w in visit.haystack for w in rest):
+                yield visit
+            following = index + 1
+            if following == len(self.starts):
+                return
+            position = self.text.find(first, self.starts[following])
 
 
 class Websites:
@@ -288,22 +374,18 @@ class Websites:
 
     def __init__(self, profile_dirs: list[Path]) -> None:
         """Read the history and bookmarks of each profile (missing files are skipped)."""
-        self.history: dict[Path, list[_Visit]] = {
-            p: _load_history(p / "History") for p in profile_dirs if (p / "History").exists()
+        self.history: dict[Path, _History] = {
+            p: _History.of(_load_history(p / "History")) for p in profile_dirs if (p / "History").exists()
         }
         self.bookmarks = {p: _bookmarks(p) for p in profile_dirs}
 
     def _history(self, words: list[str], joined: str, now: float) -> list[Site]:
         found = []
-        for profile, visits in self.history.items():
-            candidates = 0
-            for visit in visits:
-                if not all(w in visit.haystack for w in words):
-                    continue
-                candidates += 1
-                match = _match(words, joined, visit.title, visit.url)
+        for profile, history in self.history.items():
+            for candidates, visit in enumerate(history.containing(words), start=1):
+                match = _match_lowered(words, joined, visit.title, visit.title_l, visit.url, visit.url_l)
                 if match:
-                    bonus = _frecency(visit.visits, visit.typed, visit.last_visit, now)
+                    bonus = visit.weight + _recency(visit.last_visit, now)
                     found.append(Site(visit.url, visit.title or host_of(visit.url), match, bonus, profile))
                 if candidates >= CANDIDATES:
                     break

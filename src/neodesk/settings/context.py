@@ -13,6 +13,18 @@ class Desktop:
 
     dirs: paths.XdgDirs
     on_config_changed: list[Callable[[config.Config], None]] = field(default_factory=list)
+    on_message: list[Callable[[str], None]] = field(default_factory=list)
+    on_state_changed: list[Callable[[], None]] = field(default_factory=list)
+
+    def notify(self, message: str) -> None:
+        """Show ``message`` on the open Settings page (results of operations that finish later)."""
+        for hook in self.on_message:
+            hook(message)
+
+    def changed(self) -> None:
+        """System state changed (a network appeared, a device connected): re-read the open page."""
+        for hook in self.on_state_changed:
+            hook()
 
     def load(self) -> config.Config:
         """The current config (read fresh: another program may have changed it)."""

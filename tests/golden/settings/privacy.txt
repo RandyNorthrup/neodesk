@@ -1,0 +1,18 @@
+privacy — Search & privacy (system-search-symbolic)
+BASIC
+ Launcher
+  Toggle 'Web suggestions' — While on, what you type in the launcher is sent to Google to suggest searches
+  Toggle 'Websites from browser history' — Read locally, only while the launcher is open
+ADVANCED
+ File index
+  Items 'Indexed folders' add='Add…' reorderable=False
+  Text 'Add an indexed folder' placeholder='~/Projects'
+  Items 'Left out' add='Add…' reorderable=False
+  Text 'Leave a folder out' placeholder='~/Private'
+  Action 'Rebuild the index' destructive=False
+ Browsers
+  Items 'Browsers read' add='Add…' reorderable=False
+  Choice 'Read another browser'
+    · '': —
+ History
+  Action 'Clear usage history' — Results you opened often stop ranking higher destructive=True

@@ -1,0 +1,37 @@
+sound — Sound (audio-volume-high-symbolic)
+BASIC
+ Output
+  Choice 'Output device'
+    · '60': Speakers
+    · '63': Headphones
+    · '61': Wired headphones
+  Slider 'Output volume' [0..150 step 1 %]
+  Toggle 'Mute output'
+ Input
+  Choice 'Input device'
+    · '62': Microphone
+  Slider 'Input volume' [0..150 step 1 %]
+  Toggle 'Mute input'
+  Meter 'Input level' — Speak to check the microphone
+ADVANCED
+ Apps
+  Group 'App volumes' empty='No app is playing sound'
+      Slider 'Firefox 1' [0..150 step 1 %]
+      Toggle 'Mute Firefox 1'
+      Slider 'Firefox 2' [0..150 step 1 %]
+      Toggle 'Mute Firefox 2'
+      Slider 'mpv' [0..150 step 1 %]
+      Toggle 'Mute mpv'
+ Output
+  Slider 'Balance' — Left (-100) to right (100) [-100..100 step 1]
+ Profiles
+  Group 'Device profiles' empty='No device has a choice'
+      Choice 'Built-in Audio profile'
+        · '0': Off
+        · '1': HiFi
+        · '2': Pro Audio
+ Device priority
+  Items 'Preferred outputs' — The first connected one becomes the default (sound restarts briefly) add='Add…' reorderable=True
+ Alert sounds
+  Toggle 'Alert sounds'
+  Toggle 'Sounds for input feedback'

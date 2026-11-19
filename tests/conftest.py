@@ -27,3 +27,11 @@ def xdg_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[paths.X
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
     yield paths.resolve()
     shutil.rmtree(runtime, ignore_errors=True)
+
+
+@pytest.fixture
+def socket_dir() -> Iterator[Path]:
+    """A private folder with a short path, for programs that put sockets in TMPDIR or XDG_RUNTIME_DIR."""
+    folder = Path(tempfile.mkdtemp(prefix="nd-run-", dir=SOCKET_ROOT))
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)

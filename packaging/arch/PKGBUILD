@@ -6,8 +6,10 @@ pkgdesc="Glass desktop components for Hyprland: Arc Burst dock, launcher, file i
 arch=('any')
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
-depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4' 'gtk4-layer-shell' 'python-tomli-w')
-optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links')
+depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4' 'gtk4-layer-shell' 'python-tomli-w' 'libnm' 'libsecret')
+optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links'
+            'networkmanager: the Network page' 'bluez: the Bluetooth page'
+            'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)')
 makedepends=('python-build' 'python-installer' 'python-hatchling')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).

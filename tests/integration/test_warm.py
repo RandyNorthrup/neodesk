@@ -18,13 +18,15 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 READY_TIMEOUT_S = 10.0
+NO_SYSTEM_BUS = "unix:path=/nonexistent/neodesk-test-system-bus"
 POLL_S = 0.05
 
 
 @pytest.fixture
 def warm_host(tmp_path: Path) -> Iterator[tuple[Session, Path]]:
     with headless_sway(tmp_path) as session:
-        env = session.env | {"HOME": str(tmp_path / "home")}
+        # No system bus: the host must not register agents with this computer's NetworkManager or BlueZ.
+        env = session.env | {"HOME": str(tmp_path / "home"), "DBUS_SYSTEM_BUS_ADDRESS": NO_SYSTEM_BUS}
         log = (tmp_path / "warm.log").open("w")
         proc = subprocess.Popen(
             [sys.executable, "-m", "neodesk", "warm"], env=env, stdout=log, stderr=subprocess.STDOUT

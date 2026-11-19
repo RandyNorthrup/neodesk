@@ -75,6 +75,42 @@ class Items:
 
 
 @dataclass(frozen=True)
+class RowAction:
+    """A button on a row; with ``text_hint`` the row first shows a field and passes its text to ``run``."""
+
+    label: str
+    run: Callable[[str], str | None]
+    text_hint: str | None = None
+    secret: bool = False
+    destructive: bool = False
+
+
+def ignoring_text[**P](action: Callable[P, str], *args: P.args, **kwargs: P.kwargs) -> Callable[[str], str]:
+    """A row action that does not use the row's text field."""
+    return lambda _text: action(*args, **kwargs)
+
+
+@dataclass(frozen=True)
+class Row:
+    """One line of a dynamic list (a network, a device): what it is and what can be done with it."""
+
+    title: str
+    detail: str
+    actions: Sequence[RowAction] = ()
+    icon: str = ""
+
+
+@dataclass(frozen=True)
+class Rows:
+    """A list that changes on its own (networks in range, nearby devices); re-read on every refresh."""
+
+    label: str
+    rows: Callable[[], Sequence[Row]]
+    empty: str = "Nothing here"
+    description: str = ""
+
+
+@dataclass(frozen=True)
 class Action:
     """A button that does something now."""
 
@@ -92,7 +128,49 @@ class Info:
     get: Callable[[], str]
 
 
-type Control = Toggle | Choice | Slider | Text | Items | Action | Info
+@dataclass(frozen=True)
+class Meter:
+    """A live level (0 to 1), read only while the page is on screen; ``start``/``stop`` run on show and hide."""
+
+    label: str
+    level: Callable[[], float]
+    start: Callable[[], None]
+    stop: Callable[[], None]
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class Group:
+    """Controls that come and go with the system (one volume slider per playing app); re-read on every refresh."""
+
+    label: str
+    controls: Callable[[], Sequence[Control]]
+    empty: str = "Nothing here"
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class Screen:
+    """One screen in an Arrangement, in logical pixels."""
+
+    name: str
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class Arrangement:
+    """Screens to drag into place; ``move`` gets the new top-left corner of the screen that was dropped."""
+
+    label: str
+    screens: Callable[[], Sequence[Screen]]
+    move: Callable[[str, int, int], None]
+    description: str = ""
+
+
+type Control = Toggle | Choice | Slider | Text | Items | Rows | Action | Info | Meter | Group | Arrangement
 
 
 @dataclass(frozen=True)

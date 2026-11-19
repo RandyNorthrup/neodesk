@@ -1,0 +1,49 @@
+network — Network (network-wireless-symbolic)
+BASIC
+ Wi-Fi
+  Toggle 'Wi-Fi'
+  Rows 'Networks' empty='No networks in range'
+    · HomeNet | Connected | network-wireless-encrypted-symbolic | Forget (danger)
+    · Library | Saved · 70% | network-wireless-encrypted-symbolic | Connect, Forget (danger)
+    · Cafe Secure | Secured · 60% | network-wireless-encrypted-symbolic | Connect (secret) [Password]
+    · Cafe Free | Open · 50% | network-wireless-symbolic | Connect
+ Wired
+  Rows 'Wired connections' empty='No wired adapter'
+    · eth0 | Cable unplugged | network-wired-symbolic | 
+ VPN
+  Rows 'VPNs' empty='No VPN set up'
+    · Office | Not connected | network-vpn-symbolic | Connect
+ Login pages
+  Action 'Open the Wi-Fi login page' — For hotel, café and airport networks that ask you to sign in destructive=False
+ADVANCED
+ Connection
+  Choice 'Connection to change'
+    · '': Choose a connection
+    · '11111111-1111-4111-8111-111111111111': HomeNet
+    · '22222222-2222-4222-8222-222222222222': Office
+  Choice 'IPv4'
+    · 'auto': Automatic (DHCP)
+    · 'manual': Fixed address
+    · 'disabled': Off
+  Text 'Fixed IPv4 address' — Address/prefix, then gateway and DNS servers; empty for automatic placeholder='192.168.1.20/24, 192.168.1.1, 1.1.1.1'
+  Choice 'IPv6'
+    · 'auto': Automatic
+    · 'manual': Fixed address
+    · 'disabled': Off
+  Text 'Fixed IPv6 address' placeholder='2001:db8::20/64, 2001:db8::1'
+  Toggle 'Join automatically'
+  Choice 'Metered'
+    · 'unknown': Decide automatically
+    · 'yes': Metered
+    · 'no': Not metered
+  Choice 'Wi-Fi hardware address' — A random address makes this computer harder to track between networks
+    · '': NetworkManager's default
+    · 'permanent': The adapter's own
+    · 'stable': A fixed random one for this network
+    · 'random': A new random one each time
+  Text 'Proxy configuration URL' — Empty for no proxy placeholder='http://proxy.example/proxy.pac'
+ Hidden and imported networks
+  Text 'Hidden network name' placeholder=''
+  Rows 'Join it' empty='Nothing here'
+    · Type its name above |  |  | Join (secret) [Password (empty if open)]
+  Text 'Import a VPN file' — OpenVPN .ovpn or WireGuard .conf placeholder='~/Downloads/office.ovpn'

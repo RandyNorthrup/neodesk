@@ -1,0 +1,23 @@
+wallpaper — Wallpaper (preferences-desktop-wallpaper-symbolic)
+BASIC
+ Desktop
+  Choice 'Show'
+    · 'image': An image
+    · 'colour': A colour
+  Text 'Image' placeholder='~/Pictures/wallpaper.png'
+  Text 'Colour' placeholder='#0d0809'
+  Choice 'Fit'
+    · 'fill': Fill the screen
+    · 'fit': Fit inside
+    · 'centre': Centre
+    · 'stretch': Stretch
+ADVANCED
+ Monitors
+  Items 'Per-monitor images' add='Add…' reorderable=False
+  Text 'Add a monitor image' placeholder='HDMI-A-1=~/Pictures/wide.png'
+ Slideshow
+  Text 'Slideshow folder' — Empty turns the slideshow off placeholder='~/Pictures/Wallpapers'
+  Slider 'Change every' [1..240 step 1 min]
+ Lock and login
+  Text 'Lock screen image' placeholder='~/Pictures/lock.png'
+  Action 'Use the lock screen image at login' — Copies it into the login screen theme; asks for the administrator password destructive=False

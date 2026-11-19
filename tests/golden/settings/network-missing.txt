@@ -1,0 +1,5 @@
+network — Network (network-wireless-symbolic)
+BASIC
+ Not available
+  Info 'Status'
+ADVANCED
