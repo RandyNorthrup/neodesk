@@ -109,6 +109,17 @@ def main() -> int:
             f"an invalid value is explained and not saved: {shown and desktop.load().search.indexed_folders == ('~',)}",
             flush=True,
         )
+        # A page refreshes when the system changes under it (a Wi-Fi scan, a device event); a field being typed
+        # in keeps what was typed, while one not being edited shows the saved value again.
+        page.refresh()
+        saved = entries[0].get_text()
+        entries[0].grab_focus()
+        entries[0].set_text("~/half-typ")
+        page.refresh()
+        kept = entries[0].get_text() == "~/half-typ"
+        settings.list.grab_focus()
+        page.refresh()
+        print(f"a refresh keeps a field being typed in: {kept and entries[0].get_text() == saved}", flush=True)
         settings.list.select_row(settings.list.get_row_at_index(15))
         print(f"the sidebar switches pages: {settings.current == 'about'}", flush=True)
         dock = settings.page("dock")

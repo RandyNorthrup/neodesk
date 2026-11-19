@@ -1,6 +1,7 @@
 """Drives the dock inside a real compositor and prints one result per line."""
 
 import sys
+from collections.abc import Callable
 
 from neodesk.ui import layer_shell
 
@@ -15,6 +16,19 @@ from neodesk.ui import style  # noqa: E402
 
 SETTLE_MS = 300
 BURST_WAIT_MS = 900
+POLL_MS = 30
+
+
+def when_settled(dock: window.Dock, then: Callable[[], object]) -> None:
+    """Call ``then`` once the orb has finished easing (it grows and dims gradually)."""
+
+    def poll() -> bool:
+        if dock.orb_settling:
+            return True
+        then()
+        return False
+
+    GLib.timeout_add(POLL_MS, poll)
 
 
 def main() -> int:
@@ -34,23 +48,30 @@ def main() -> int:
     def visible_tiles() -> int:
         return sum(1 for tile, _ in dock.tiles if tile.get_visible() and tile.get_opacity() > 0.99)
 
+    far: list[float] = []
+
     def step_rest() -> bool:
-        cx, cy = dock.orb_centre
+        cx, cy = dock.orb_centre_at(wake.REST_SCALE)
         print(f"tiles hidden at rest: {visible_tiles() == 0}", flush=True)
-        far = dock.orb_button.get_opacity()
-        dock._moved(motion, cx, cy - 60)
+        far.append(dock.orb_button.get_opacity())
+        dock._moved(motion, cx + 40, cy)
+        just_after = dock.orb_button.get_opacity()
+        print(f"the orb does not jump when the pointer comes near: {just_after < far[0] + 0.05}", flush=True)
+        when_settled(dock, step_near)
+        return False
+
+    def step_near() -> None:
         near = dock.orb_button.get_opacity()
-        print(
-            f"orb brightens as the pointer approaches: {near > far and abs(far - wake.REST_OPACITY) < 0.01}", flush=True
-        )
+        approached = near > far[0] and abs(far[0] - wake.REST_OPACITY) < 0.01
+        print(f"orb brightens as the pointer approaches: {approached}", flush=True)
         dock._left(motion)
-        print(
-            f"orb rests when the pointer leaves: {abs(dock.orb_button.get_opacity() - wake.REST_OPACITY) < 0.01}",
-            flush=True,
-        )
+        when_settled(dock, step_left)
+
+    def step_left() -> None:
+        rested = abs(dock.orb_button.get_opacity() - wake.REST_OPACITY) < 0.01
+        print(f"orb rests when the pointer leaves: {rested}", flush=True)
         dock.toggle()
         GLib.timeout_add(BURST_WAIT_MS, step_open)
-        return False
 
     def step_open() -> bool:
         print(f"open shows every tile: {visible_tiles() == len(apps) + 1}", flush=True)
@@ -70,6 +91,10 @@ def main() -> int:
         dock.tiles[dock.apex][0].emit("clicked")
         print(f"the apex tile opens All applications: {opened_all == [True]}", flush=True)
         dock.wake()
+        when_settled(dock, step_woken)
+        return False
+
+    def step_woken() -> None:
         print(f"wake makes the orb fully visible: {dock.orb_button.get_opacity() > 0.99}", flush=True)
         dock.set_pins(apps[:1])
         print(f"re-pinning rebuilds the tiles: {len(dock.tiles) == 2}", flush=True)
@@ -91,7 +116,6 @@ def main() -> int:
         orb.reduced_motion = True
         print(f"reduced motion stops the orb: {orb._tick_id is None and orb._timer is None}", flush=True)
         loop.quit()
-        return False
 
     GLib.timeout_add(SETTLE_MS, step_rest)
     loop.run()

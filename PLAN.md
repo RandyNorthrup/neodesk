@@ -135,8 +135,8 @@ rule has no reason below.
 | `PLC0415` | 12 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 11 | subprocess with a fixed program and separate arguments, never a shell | `cli.py`, `compositor/hyprland.py`, `helper/client.py`, `helper/main.py` and 6 more |
 | `FBT003` | 7 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py`, `settings/pages/network.py` |
+| `attr-defined` | 5 | an attribute PyGObject adds at run time | `dock/window.py`, `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py` and 1 more |
 | `PLR2004` | 4 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
-| `attr-defined` | 4 | an attribute PyGObject adds at run time | `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py`, `ui/orb.py` |
 | `RUF001` | 3 | a typographic character shown to people (a multiplication sign, a degree sign) | `all_apps/model.py`, `settings/backends/about.py` |
 | `arg-type` | 3 | mypy cannot see that a fake or a GI value has the needed type | `indexer/service.py`, `settings/backends/power.py`, `settings/pages/privacy.py` |
 | `B310` | 2 | bandit's twin of S310 | `launcher/sources_web.py` |

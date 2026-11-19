@@ -35,6 +35,10 @@ FOLDED_SCALE = 0.35
 LEAVE_CLOSE_MS = 1200
 ICON_FRACTION = 0.6
 MICROSECONDS_PER_MS = 1000
+US_PER_S = 1_000_000
+ORB_EASE_S = 0.12  # the orb covers ~95 % of a change in size or brightness in three of these
+SETTLED = 0.002  # close enough to the target to stop easing
+FALLBACK_FPS = 60  # the first eased frame has no previous frame to measure from
 CSS = """
 .dock-tile { border-radius: 16px; padding: 0; min-width: 0; min-height: 0; }
 .dock-orb { background: none; border: none; padding: 0; border-radius: 999px; }
@@ -106,6 +110,10 @@ class Dock:
         self.tiles: list[tuple[Gtk.Button, desktop_entries.App | None]] = []
         self.pointer: tuple[float, float] | None = None
         self.awake_until = 0.0
+        self._look = wake.Look(wake.REST_SCALE, wake.REST_OPACITY)  # what is shown
+        self._target = self._look  # what the pointer (or the dock's state) asks for
+        self._look_tick: int | None = None
+        self._look_frame_us = 0
         self._animation_start: int | None = None
         self._tick_id: int | None = None
         self._finish_source: int | None = None
@@ -220,19 +228,52 @@ class Dock:
         tile.connect("clicked", functools.partial(self._activated, app))
         return tile
 
+    @property
+    def orb_settling(self) -> bool:
+        """Whether the orb is still easing towards its target size and brightness."""
+        return self._look_tick is not None
+
     def _place_orb(self) -> None:
         look = wake.look(self._distance(), self.settings.wake_distance, self.settings.orb_size / 2)
         if self.is_open or self._awake():
             look = wake.Look(1.0, 1.0)
-        half = self.settings.orb_size / 2
-        cx, cy = self.orb_centre_at(look.scale)
-        transform = placed(cx, cy, look.scale, half)
-        self.fixed.set_child_transform(self.orb_button, transform)
-        self.orb_button.set_opacity(look.opacity)
+        self._target = look
         awake = look.scale > wake.REST_SCALE + 0.1
         if awake != self.orb.awake:
             self.orb.set_awake(awake)
             self._update_input_region()  # the awake orb reaches above the strip and must take its clicks
+        if self.reduced_motion or not self.window.get_mapped():
+            self._show_look(look)
+        elif self._look_tick is None and look != self._look:
+            self._look_frame_us = 0
+            self._look_tick = self.window.add_tick_callback(self._ease_orb)
+
+    def _ease_orb(self, _widget: Gtk.Widget, clock: object) -> bool:
+        """Move the shown look towards the target, a little every frame.
+
+        The pointer is only seen inside the wake strip, so the distance can jump (coming down from above, the
+        first position is already close): easing keeps the growth gradual whatever the pointer does.
+        """
+        now = clock.get_frame_time()  # type: ignore[attr-defined]  # Gdk.FrameClock
+        dt_s = (now - self._look_frame_us) / US_PER_S if self._look_frame_us else 1 / FALLBACK_FPS
+        self._look_frame_us = now
+        step = 1 - math.exp(-dt_s / ORB_EASE_S)
+        current, target = self._look, self._target
+        scale = current.scale + (target.scale - current.scale) * step
+        opacity = current.opacity + (target.opacity - current.opacity) * step
+        settled = abs(target.scale - scale) < SETTLED and abs(target.opacity - opacity) < SETTLED
+        self._show_look(target if settled else wake.Look(scale, opacity))
+        if settled:
+            self._look_tick = None
+            return False
+        return True
+
+    def _show_look(self, look: wake.Look) -> None:
+        self._look = look
+        half = self.settings.orb_size / 2
+        cx, cy = self.orb_centre_at(look.scale)
+        self.fixed.set_child_transform(self.orb_button, placed(cx, cy, look.scale, half))
+        self.orb_button.set_opacity(look.opacity)
 
     def _place_tiles(self, elapsed_ms: float | None) -> None:
         cx, cy = self.orb_centre

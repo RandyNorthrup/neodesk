@@ -46,6 +46,7 @@ def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "a switch changes the real setting: True",
         "advanced settings are behind an expander: True",
         "an invalid value is explained and not saved: True",
+        "a refresh keeps a field being typed in: True",
         "the sidebar switches pages: True",
         "a slider changes the real setting: True",
         "pages re-read values changed elsewhere: True",

@@ -1697,7 +1697,51 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 22.9
+    },
+    "field-refresh": {
+      "name": "field-refresh",
+      "claim": "the Settings test rejects a page refresh that rewrites the field being typed in",
+      "path": "src/neodesk/settings/page.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_settings.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "a refresh keeps a field being typed in: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "4d8cd3d863be10e51e3584bb56f136bcd79b6adf02b851a6101d70f6b36952ec",
+      "mutated_exit": 1,
+      "observed": "a refresh keeps a field being typed in: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 29.0
+    },
+    "orb-easing": {
+      "name": "orb-easing",
+      "claim": "the dock test rejects an orb that jumps to its new size instead of easing there",
+      "path": "src/neodesk/dock/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_dock.py"
+      ],
+      "expected": "the orb does not jump when the pointer comes near: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "4f205a73b0000f518e3c2a236ca3862bba8217f481438683ef57ffb78fe5ee7a",
+      "mutated_exit": 1,
+      "observed": "the orb does not jump when the pointer comes near: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 63.8
     }
   },
-  "source_revision": "f47e7ebaa8bded9582e762fa962f8497a5926c25"
+  "source_revision": "daa592ba2c43bd3b120a033b64a6b35f5f28a265"
 }

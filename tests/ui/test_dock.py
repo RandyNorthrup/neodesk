@@ -47,6 +47,7 @@ def run(script: str, tmp_path: Path, extra: dict[str, str]) -> list[str]:
 def test_dock_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
     assert run("dock_behaviour.py", tmp_path, app_env(tmp_path, xdg_env)) == [
         "tiles hidden at rest: True",
+        "the orb does not jump when the pointer comes near: True",
         "orb brightens as the pointer approaches: True",
         "orb rests when the pointer leaves: True",
         "open shows every tile: True",

@@ -813,6 +813,24 @@ DRILLS = [
         _pytest("tests/ui/test_settings.py", "-k", "behaviour"),
         r"a slider shows its track: False",
     ),
+    Drill(
+        "field-refresh",
+        "the Settings test rejects a page refresh that rewrites the field being typed in",
+        "src/neodesk/settings/page.py",
+        "            if not editing and entry.get_text() != control.get():",
+        "            if entry.get_text() != control.get():",
+        _pytest("tests/ui/test_settings.py", "-k", "behaviour"),
+        r"a refresh keeps a field being typed in: False",
+    ),
+    Drill(
+        "orb-easing",
+        "the dock test rejects an orb that jumps to its new size instead of easing there",
+        "src/neodesk/dock/window.py",
+        "        if self.reduced_motion or not self.window.get_mapped():\n            self._show_look(look)",
+        "        if True:\n            self._show_look(look)",
+        _pytest("tests/ui/test_dock.py"),
+        r"the orb does not jump when the pointer comes near: False",
+    ),
 ]
 
 
