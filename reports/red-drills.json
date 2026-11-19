@@ -512,16 +512,12 @@
         "tests/unit/test_helper.py"
       ],
       "expected": "test_remove_package_runs_pacman_only_for_valid_installed_unprotected_names",
-      "baseline_exit": 0,
-      "mutated_sha256": "77bfbb5fe1a7415d5e7c6a0eb0c49539983723fa6f60656dc79499936e970402",
-      "mutated_exit": 0,
-      "observed": null,
-      "restored_exit": 0,
-      "restored_identical": true,
+      "baseline_exit": 1,
       "ok": false,
-      "output": "...............                                                          [100%]\n15 passed in 0.64s\n",
-      "seconds": 9.3
+      "error": "baseline not green",
+      "output": "...........F...                                                          [100%]\n=================================== FAILURES ===================================\n_ test_no_arbitrary_name_reaches_pacman_remove_unless_it_is_a_valid_package_name _\n\n    @given(st.text(max_size=40))\n>   def test_no_arbitrary_name_reaches_pacman_remove_unless_it_is_a_valid_package_name(name: str) -> None:\n                   ^^^\n\ntests/unit/test_helper.py:102: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\nname = '0'\n\n    @given(st.text(max_size=40))\n    def test_no_arbitrary_name_reaches_pacman_remove_unless_it_is_a_valid_package_name(name: str) -> None:\n        pacman = FakePacman({name})\n        try:\n            helper.remove_package(name, helper.Environment(run=pacman))\n        except helper.Refused:\n            assert not any(\"-Rns\" in c for c in pacman.calls)\n            return\n        # Independent oracle: Arch package names (lower case, digits, @ . _ + -, not starting with - or .).\n>       assert re.fullmatch(r\"[a-z0-9@_+][a-z0-9@._+-]*\", name)\n               ^^\nE       NameError: name 're' is not defined. Did you forget to import 're'?\nE       Failing test case: test_no_arbitrary_name_reaches_pacman_remove_unless_it_is_a_valid_package_name(\nE           name='0',\nE       )\nE       Explanation:\nE           These lines were always and only run by failing test cases:\nE               /tmp/neodesk-drills-5hr9qz51/src/neodesk/helper/main.py:155\n\ntests/unit/test_helper.py:110: NameError\n================================== Hypothesis ==================================\n`git apply .hypothesis/patches/2026-11-18--230fb2c7.patch` to add failing test cases to your code.\n=========================== short test summary info ============================\nFAILED tests/unit/test_helper.py::test_no_arbitrary_name_reaches_pacman_remove_unless_it_is_a_valid_package_name\n1 failed, 14 passed in 6.98s\n",
+      "seconds": 7.7
     }
   },
-  "source_revision": "2e60d5e6d6a915ca6cd91a21e72f2f3245eab140"
+  "source_revision": "5a8d5f4aec5567e4cdb776cedefcd73d210814a3"
 }

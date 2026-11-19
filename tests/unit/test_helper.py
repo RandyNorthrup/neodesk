@@ -1,5 +1,6 @@
 """AC-SEC-1: the root helper acts only on valid requests and refuses everything else, doing nothing."""
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,8 +11,7 @@ from hypothesis import strategies as st
 from neodesk.helper import main as helper
 
 if TYPE_CHECKING:
-    import re
-from collections.abc import Sequence
+    from collections.abc import Sequence
 
 FIXTURE_QML = (Path(__file__).parents[1] / "fixtures" / "theme" / "Main.qml").read_text(encoding="utf-8")
 
