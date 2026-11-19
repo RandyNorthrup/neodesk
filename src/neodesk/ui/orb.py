@@ -1,22 +1,28 @@
-"""The Arc Burst orb, drawn with cairo.
+"""The Arc Burst orb.
 
 A dark disc with a feathered edge, a slowly turning glow, and Siri-style waveform lobes in the theme's orb colours
 that pulse, rotate and twist.
 
-Geometry (``lobes``) is a pure function of time so it can be tested; ``OrbWidget`` only draws it with cairo.
-At rest the orb is drawn at a lower frame rate; with reduced motion it is a still image.
+What is drawn (``lobes``, ``spots``) is a pure function of time so it can be tested. ``OrbWidget`` draws it on the
+GPU in one fragment-shader pass; each frame the CPU only computes the ten spots and hands them over as uniforms.
+(Drawn on the CPU, or as GTK render nodes, the always-visible resting orb cost a third of a core.) At rest it is
+drawn at a lower frame rate; with reduced motion it is a still image.
 """
 
+import logging
 import math
 from dataclasses import dataclass
 
-import cairo
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk.theme.model import Rgb, Theme  # noqa: E402
+from neodesk.ui import gl  # noqa: E402
+
+log = logging.getLogger(__name__)
 
 LOBES_PER_LAYER = 3
 LAYERS = 2
@@ -30,10 +36,61 @@ FEATHER_START = 0.82  # the disc is solid to 82 % of its radius, then fades out
 REST_FPS = 20
 ACTIVE_FPS = 60
 MS_PER_S, US_PER_S = 1000, 1_000_000
-MAX_CACHED_LAYERS = 8  # sizes x states; the dock uses at most a few
 GLOW_ALPHA = 0.55
+GLOW_OFFSET = 0.45  # glow centres sit this far out (of the radius)
+GLOW_REACH = 0.8  # and spread this far
+REST_DIMMING = 0.5  # glow brightness at rest
+REST_LOBES = 0.6  # lobe brightness at rest
 LOBE_ALPHA = 0.85
+MIN_LOBE_HEIGHT = 0.01  # a lobe never collapses to a line (the shader divides by its radii)
 DISC_EDGE = Rgb(5, 4, 5)
+DISC_DROP = 0.1  # the disc is lit this far (of the radius) below its centre
+GLOWS = 4  # one per theme orb colour
+SPOTS = GLOWS + LAYERS * LOBES_PER_LAYER
+GLES_VERSION = (3, 0)
+CHANNEL_MAX = 255
+TRIANGLE = 3  # vertices
+
+VERTEX_SHADER = """#version 300 es
+// One triangle that covers the whole viewport, from the vertex index alone.
+void main() {
+    vec2 corner = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+
+FRAGMENT_SHADER = f"""#version 300 es
+precision highp float;
+uniform vec2 size;            // the widget, in logical pixels
+uniform vec2 buffer_size;     // the framebuffer, in device pixels
+uniform vec3 deep, edge;      // the disc's centre and rim colours
+uniform vec4 where[{SPOTS}];  // each spot's centre x, y and radii x, y (logical pixels)
+uniform float turn[{SPOTS}];  // and how far it is turned (radians, clockwise on screen)
+uniform vec4 look[{SPOTS}];   // and its colour and peak opacity
+out vec4 colour;
+
+// Screen-blend `top` at opacity `alpha` onto an opaque `below` (as GTK's blend nodes do).
+vec3 screen(vec3 below, vec3 top, float alpha) {{
+    return below * (1.0 - alpha) + alpha * (below + top - below * top);
+}}
+
+void main() {{
+    vec2 p = vec2(gl_FragCoord.x, buffer_size.y - gl_FragCoord.y) * size / buffer_size;  // y down, like GTK
+    vec2 centre = size / 2.0;
+    float radius = min(size.x, size.y) / 2.0;
+    float drop = radius * {DISC_DROP};
+    vec3 rgb = mix(deep, edge, clamp(length(p - centre - vec2(0.0, drop)) / (radius + drop), 0.0, 1.0));
+    for (int i = 0; i < {SPOTS}; i++) {{
+        vec2 d = p - where[i].xy;
+        float s = sin(turn[i]), c = cos(turn[i]);
+        vec2 local = vec2(c * d.x + s * d.y, c * d.y - s * d.x);
+        float fade = 1.0 - clamp(length(local / where[i].zw), 0.0, 1.0);
+        rgb = screen(rgb, look[i].rgb, look[i].a * fade);
+    }}
+    float outer = clamp((length(p - centre) / radius - {FEATHER_START}) / (1.0 - {FEATHER_START}), 0.0, 1.0);
+    colour = vec4(rgb, 1.0) * (1.0 - outer);  // premultiplied, as GTK expects
+}}
+"""
 
 
 @dataclass(frozen=True)
@@ -45,34 +102,78 @@ class Lobe:
     colour: Rgb
 
 
+def cycle(t: float, period: float) -> float:
+    """How far through a repeating motion of ``period`` seconds the time ``t`` is, from 0 up to (not including) 1.
+
+    Every motion is computed from this rather than from ``t`` itself, so the orb moves the same however large the
+    clock gets (it counts from boot): angles stay within a turn or two, which any renderer, including a GPU's
+    32-bit floats, handles exactly.
+    """
+    return (t % period) / period
+
+
 def lobes(t: float, theme: Theme) -> list[Lobe]:
     """The lobes at time ``t`` seconds."""
     result = []
     for layer in range(LAYERS):
-        spin = (1 if layer == 0 else -1) * 2 * math.pi * t / SPIN_PERIOD_S[layer]
+        spin = (1 if layer == 0 else -1) * 2 * math.pi * cycle(t, SPIN_PERIOD_S[layer])
         for i in range(LOBES_PER_LAYER):
-            phase = 2 * math.pi * (t / WAVE_PERIOD_S[layer] + i / LOBES_PER_LAYER)
+            phase = 2 * math.pi * (cycle(t, WAVE_PERIOD_S[layer]) + i / LOBES_PER_LAYER)
             height = LOBE_MIN_HEIGHT + (1 - LOBE_MIN_HEIGHT) * (0.5 + 0.5 * math.sin(phase))
             angle = spin + i * math.pi / LOBES_PER_LAYER + layer * math.pi / (2 * LOBES_PER_LAYER)
             result.append(Lobe(angle, height, theme.orb[(i + layer) % len(theme.orb)]))
     return result
 
 
-def _rgba(colour: Rgb, alpha: float) -> tuple[float, float, float, float]:
-    return (colour.r / 255, colour.g / 255, colour.b / 255, alpha)
+@dataclass(frozen=True)
+class Spot:
+    """One soft ellipse screened onto the disc: ``alpha`` at its centre, fading out to nothing at its radii."""
+
+    x: float
+    y: float
+    rx: float
+    ry: float
+    angle: float  # radians, clockwise on screen
+    colour: Rgb
+    alpha: float
 
 
-class OrbWidget(Gtk.DrawingArea):
+def spots(t: float, theme: Theme, width: float, height: float, *, awake: bool) -> list[Spot]:
+    """The glows (one per orb colour, circling slowly) and then the lobes, at time ``t``."""
+    radius = min(width, height) / 2
+    cx, cy = width / 2, height / 2
+    turn = 2 * math.pi * cycle(t, GLOW_PERIOD_S)
+    glow_alpha = GLOW_ALPHA * (1 if awake else REST_DIMMING)
+    spread = radius * GLOW_REACH
+    found = []
+    for i, colour in enumerate(theme.orb):
+        angle = turn + i * math.pi / 2
+        x, y = cx + math.cos(angle) * radius * GLOW_OFFSET, cy + math.sin(angle) * radius * GLOW_OFFSET
+        found.append(Spot(x, y, spread, spread, 0.0, colour, glow_alpha))
+    reach = radius * (1 - WAVE_INSET)
+    lobe_alpha = LOBE_ALPHA * (1 if awake else REST_LOBES)
+    for lobe in lobes(t, theme):
+        ry = reach * max(lobe.height, MIN_LOBE_HEIGHT)
+        found.append(Spot(cx, cy, reach * LOBE_WIDTH, ry, lobe.angle, lobe.colour, lobe_alpha))
+    return found
+
+
+def _rgb(colour: Rgb) -> tuple[float, float, float]:
+    return colour.r / CHANNEL_MAX, colour.g / CHANNEL_MAX, colour.b / CHANNEL_MAX
+
+
+class OrbWidget(Gtk.GLArea):
     """Draws the orb; call ``set_awake`` to switch between the dim resting and the full awake look.
 
-    The disc and the glow never change shape, so they are drawn once per size, theme and state and the glow is
-    painted turned; only the lobes are drawn each frame. At rest a plain timer asks for REST_FPS frames, which
-    lets GTK's frame clock sleep in between; awake, a tick callback follows the display.
+    At rest a plain timer asks for REST_FPS frames, which lets GTK's frame clock sleep in between; awake, a tick
+    callback follows the display.
     """
 
     def __init__(self, theme: Theme) -> None:
         """An orb in ``theme``'s colours (an image to assistive technology; the dock wraps it in a button)."""
-        super().__init__(accessible_role=Gtk.AccessibleRole.IMG)
+        super().__init__(accessible_role=Gtk.AccessibleRole.IMG, has_depth_buffer=False, has_stencil_buffer=False)
+        self.set_allowed_apis(Gdk.GLAPI.GLES)
+        self.set_required_version(*GLES_VERSION)
         self.theme = theme
         self.awake = False
         self._reduced_motion = False
@@ -80,8 +181,12 @@ class OrbWidget(Gtk.DrawingArea):
         self._last_frame_us = 0
         self._tick_id: int | None = None
         self._timer: int | None = None
-        self._layers: dict[tuple[str, int, int, str, bool], cairo.Surface] = {}
-        self.set_draw_func(self._draw)
+        self._program = 0
+        self._vertices = 0
+        self._uniforms: dict[str, int] = {}
+        self.connect("realize", self._realize)
+        self.connect("unrealize", self._unrealize)
+        self.connect("render", self._render)
         self.connect("map", lambda *_: self._schedule())
         self.connect("unmap", lambda *_: self._stop())
 
@@ -98,15 +203,14 @@ class OrbWidget(Gtk.DrawingArea):
     def set_theme(self, theme: Theme) -> None:
         """Recolour."""
         self.theme = theme
-        self._layers.clear()
-        self.queue_draw()
+        self.queue_render()
 
     def set_awake(self, awake: bool) -> None:  # noqa: FBT001 - plain state switch
         """Full brightness and frame rate when awake."""
         if awake != self.awake:
             self.awake = awake
             self._schedule()
-            self.queue_draw()
+            self.queue_render()
 
     def _stop(self) -> None:
         if self._tick_id is not None:
@@ -127,7 +231,7 @@ class OrbWidget(Gtk.DrawingArea):
 
     def _rest_frame(self) -> bool:
         self._t = GLib.get_monotonic_time() / US_PER_S
-        self.queue_draw()
+        self.queue_render()
         return True
 
     def _tick(self, _widget: Gtk.Widget, clock: object) -> bool:
@@ -135,75 +239,46 @@ class OrbWidget(Gtk.DrawingArea):
         if now - self._last_frame_us >= US_PER_S / ACTIVE_FPS:
             self._t = now / US_PER_S
             self._last_frame_us = now
-            self.queue_draw()
+            self.queue_render()
         return True
 
-    def _layer(self, cr: cairo.Context[cairo.Surface], kind: str, width: int, height: int) -> cairo.Surface:
-        key = (kind, width, height, self.theme.key, self.awake)
-        if key not in self._layers:
-            if len(self._layers) > MAX_CACHED_LAYERS:
-                self._layers.clear()
-            surface = cr.get_target().create_similar(cairo.CONTENT_COLOR_ALPHA, width, height)
-            layer = cairo.Context(surface)
-            radius, cx, cy = min(width, height) / 2, width / 2, height / 2
-            if kind == "disc":
-                disc = cairo.RadialGradient(cx, cy * 1.1, 0, cx, cy, radius)
-                disc.add_color_stop_rgba(0, *_rgba(self.theme.deep, 1))
-                disc.add_color_stop_rgba(1, *_rgba(DISC_EDGE, 1))
-                layer.set_source(disc)
-                layer.arc(cx, cy, radius, 0, 2 * math.pi)
-                layer.fill()
-            else:
-                self._draw_glow(layer, cx, cy, radius, turn=0.0)
-            self._layers[key] = surface
-        return self._layers[key]
+    def _realize(self, _area: Gtk.GLArea) -> None:
+        self.make_current()
+        if self.get_error() is not None:
+            log.error("no OpenGL ES %s context for the orb: %s", GLES_VERSION, self.get_error())
+            return  # GTK shows the error in place of the orb
+        try:
+            self._program = gl.program(VERTEX_SHADER, FRAGMENT_SHADER)
+        except gl.GlError as error:
+            log.exception("the orb's shader was rejected by the driver")
+            self.set_error(GLib.Error(f"orb shader: {error}"))
+            return
+        self._vertices = gl.vertex_array()
+        names = ("size", "buffer_size", "deep", "edge", "where", "turn", "look")
+        self._uniforms = {name: gl.gl.glGetUniformLocation(self._program, name.encode()) for name in names}
 
-    def _draw(self, _area: Gtk.DrawingArea, cr: cairo.Context[cairo.Surface], width: int, height: int) -> None:
-        radius = min(width, height) / 2
-        cx, cy = width / 2, height / 2
-        cr.push_group()
-        cr.set_source_surface(self._layer(cr, "disc", width, height), 0, 0)
-        cr.paint()
-        cr.save()
-        cr.translate(cx, cy)
-        cr.rotate(2 * math.pi * self._t / GLOW_PERIOD_S)
-        cr.translate(-cx, -cy)
-        cr.set_operator(cairo.OPERATOR_SCREEN)
-        cr.set_source_surface(self._layer(cr, "glow", width, height), 0, 0)
-        cr.paint()
-        cr.restore()
-        self._draw_lobes(cr, cx, cy, radius)
-        cr.pop_group_to_source()
-        feather = cairo.RadialGradient(cx, cy, radius * FEATHER_START, cx, cy, radius)
-        feather.add_color_stop_rgba(0, 0, 0, 0, 1)
-        feather.add_color_stop_rgba(1, 0, 0, 0, 0)
-        cr.mask(feather)
+    def _unrealize(self, _area: Gtk.GLArea) -> None:
+        self.make_current()
+        if self._program:
+            gl.gl.glDeleteProgram(self._program)
+            gl.delete_vertex_array(self._vertices)
+        self._program = self._vertices = 0
 
-    def _draw_glow(self, cr: cairo.Context[cairo.Surface], cx: float, cy: float, radius: float, turn: float) -> None:
-        cr.set_operator(cairo.OPERATOR_SCREEN)
-        for i, colour in enumerate(self.theme.orb):
-            angle = turn + i * math.pi / 2
-            gx, gy = cx + math.cos(angle) * radius * 0.45, cy + math.sin(angle) * radius * 0.45
-            glow = cairo.RadialGradient(gx, gy, 0, gx, gy, radius * 0.8)
-            glow.add_color_stop_rgba(0, *_rgba(colour, GLOW_ALPHA * (1 if self.awake else 0.5)))
-            glow.add_color_stop_rgba(1, *_rgba(colour, 0))
-            cr.set_source(glow)
-            cr.arc(cx, cy, radius, 0, 2 * math.pi)
-            cr.fill()
-
-    def _draw_lobes(self, cr: cairo.Context[cairo.Surface], cx: float, cy: float, radius: float) -> None:
-        reach = radius * (1 - WAVE_INSET)
-        alpha = LOBE_ALPHA if self.awake else LOBE_ALPHA * 0.6
-        cr.set_operator(cairo.OPERATOR_SCREEN)
-        for lobe in lobes(self._t, self.theme):
-            cr.save()
-            cr.translate(cx, cy)
-            cr.rotate(lobe.angle)
-            cr.scale(LOBE_WIDTH, max(lobe.height, 0.01))
-            shape = cairo.RadialGradient(0, 0, 0, 0, 0, reach)
-            shape.add_color_stop_rgba(0, *_rgba(lobe.colour, alpha))
-            shape.add_color_stop_rgba(1, *_rgba(lobe.colour, 0))
-            cr.set_source(shape)
-            cr.arc(0, 0, reach, 0, 2 * math.pi)
-            cr.fill()
-            cr.restore()
+    def _render(self, _area: Gtk.GLArea, _context: Gdk.GLContext) -> bool:
+        if not self._program:
+            return False
+        width, height = self.get_width(), self.get_height()
+        found = spots(self._t, self.theme, width, height, awake=self.awake)
+        u, call = self._uniforms, gl.gl
+        call.glUseProgram(self._program)
+        call.glUniform2f(u["size"], width, height)
+        call.glUniform2f(u["buffer_size"], *gl.viewport_size())
+        call.glUniform3f(u["deep"], *_rgb(self.theme.deep))
+        call.glUniform3f(u["edge"], *_rgb(DISC_EDGE))
+        call.glUniform4fv(u["where"], SPOTS, gl.floats([v for s in found for v in (s.x, s.y, s.rx, s.ry)]))
+        call.glUniform1fv(u["turn"], SPOTS, gl.floats([s.angle for s in found]))
+        call.glUniform4fv(u["look"], SPOTS, gl.floats([v for s in found for v in (*_rgb(s.colour), s.alpha)]))
+        call.glDisable(gl.BLEND)
+        call.glBindVertexArray(self._vertices)
+        call.glDrawArrays(gl.TRIANGLES, 0, TRIANGLE)
+        return True

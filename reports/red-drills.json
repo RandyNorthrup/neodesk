@@ -1548,7 +1548,70 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 6.7
+    },
+    "orb-clock": {
+      "name": "orb-clock",
+      "claim": "the orb test rejects motion computed from the raw clock (the GPU's 32-bit floats garble it after days)",
+      "path": "src/neodesk/ui/orb.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_orb.py"
+      ],
+      "expected": "test_motion_is_the_same_however_long_the_clock_has_run",
+      "baseline_exit": 0,
+      "mutated_sha256": "61c675e64f4fe43dbe0f3af2a0659157e6bb6b0930ebb3ed442c7a363723ac6e",
+      "mutated_exit": 1,
+      "observed": "test_motion_is_the_same_however_long_the_clock_has_run",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.0
+    },
+    "theme-runner": {
+      "name": "theme-runner",
+      "claim": "the CLI theme test rejects a theme engine that runs the real desktop tools instead of the test's",
+      "path": "src/neodesk/theme/apply.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_cli.py"
+      ],
+      "expected": "test tried to run the real|assert .*makoctl",
+      "baseline_exit": 0,
+      "mutated_sha256": "09bb82a18209e5c8148bb10febf393413c4fe990a3083624249ef0cdecba223d",
+      "mutated_exit": 1,
+      "observed": "assert ran == [[\"makoctl",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.3
+    },
+    "dock-click-away": {
+      "name": "dock-click-away",
+      "claim": "the dock test rejects an open dock without the click catcher",
+      "path": "src/neodesk/dock/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_dock.py"
+      ],
+      "expected": "opening shows the click catcher: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "cb2679e501e9a955078e7841b03ae8e338c78e7f290c4de9cc00cc23dcfeddbb",
+      "mutated_exit": 1,
+      "observed": "opening shows the click catcher: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 57.5
     }
   },
-  "source_revision": "94791ff0ececa2ca5862b2b6dc108e66476820d9"
+  "source_revision": "b73ad413461ae812a40eb0483123a6e6c367d367"
 }

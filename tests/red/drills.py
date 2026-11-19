@@ -747,6 +747,36 @@ DRILLS = [
         ("zizmor", "--offline", "--min-severity=low", ".github/workflows"),
         r"artipacked",
     ),
+    Drill(
+        "orb-clock",
+        "the orb test rejects motion computed from the raw clock (the GPU's 32-bit floats garble it after days)",
+        "src/neodesk/ui/orb.py",
+        "spin = (1 if layer == 0 else -1) * 2 * math.pi * cycle(t, SPIN_PERIOD_S[layer])",
+        "spin = (1 if layer == 0 else -1) * 2 * math.pi * t / SPIN_PERIOD_S[layer]",
+        _pytest("tests/unit/test_orb.py"),
+        r"test_motion_is_the_same_however_long_the_clock_has_run",
+    ),
+    Drill(
+        "theme-runner",
+        "the CLI theme test rejects a theme engine that runs the real desktop tools instead of the test's",
+        "src/neodesk/theme/apply.py",
+        '    def run(self, argv: Sequence[str]) -> Result:\n        """Run a command for a surface."""\n'
+        "        return (self.runner or run_command)(argv)",
+        # The original defect: the real runner captured when the module loads, so replacing it later has no effect.
+        "    def run(self, argv: Sequence[str], real: Runner = run_command) -> Result:\n"
+        '        """Run a command for a surface."""\n        return (self.runner or real)(argv)',
+        _pytest("tests/unit/test_cli.py"),
+        r"test tried to run the real|assert .*makoctl",
+    ),
+    Drill(
+        "dock-click-away",
+        "the dock test rejects an open dock without the click catcher",
+        "src/neodesk/dock/window.py",
+        "        self.catcher.set_visible(True)\n",
+        "",
+        _pytest("tests/ui/test_dock.py"),
+        r"opening shows the click catcher: False",
+    ),
 ]
 
 
