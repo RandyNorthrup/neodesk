@@ -96,6 +96,9 @@ DEP003 = ["gi", "cairo"]
 [tool.mutmut]
 source_paths = ["src/neodesk/"]
 pytest_add_cli_args_test_selection = ["tests/unit/"]
+# The suppression inventory reads src/ and PLAN.md as files: in mutmut's copy src/ is instrumented, so it
+# cannot pass there (and kills no mutant); it runs in the normal test suite.
+pytest_add_cli_args = ["--ignore=tests/unit/test_suppressions.py"]
 
 [tool.neodesk.mutation]
 # Minimum share of mutants (in unit-tested code) the unit tests must kill. Set from the measured baseline

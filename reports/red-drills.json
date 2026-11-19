@@ -1481,7 +1481,74 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 3.9
+    },
+    "test-migrate-rollback-identical": {
+      "name": "test-migrate-rollback-identical",
+      "claim": "AC-MIG-1: rollback restores every file byte-identical",
+      "path": "src/neodesk/migrate.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_migrate.py",
+        "-k",
+        "identical"
+      ],
+      "expected": "test_migrate_then_roll_back_byte_identical",
+      "baseline_exit": 0,
+      "mutated_sha256": "f80b1327f22aa38995f7e558524515bbae4ede21127b7b402672f70c8b561316",
+      "mutated_exit": 1,
+      "observed": "test_migrate_then_roll_back_byte_identical",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.2
+    },
+    "test-migrate-keeps-osd": {
+      "name": "test-migrate-keeps-osd",
+      "claim": "AC-MIG-1: the migration leaves the key OSD running (NeoDesk replaces it in v0.2.0)",
+      "path": "src/neodesk/migrate.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_migrate.py",
+        "-k",
+        "identical"
+      ],
+      "expected": "test_migrate_then_roll_back_byte_identical",
+      "baseline_exit": 0,
+      "mutated_sha256": "55ef4ae525b99d7c8f594628868890ee040e0eec3f2ae078f0f63e893cc85870",
+      "mutated_exit": 1,
+      "observed": "test_migrate_then_roll_back_byte_identical",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.3
+    },
+    "test-suppressions-listed": {
+      "name": "test-suppressions-listed",
+      "claim": "AGENTS.md: a new suppression must be listed with its reason in PLAN.md",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_suppressions.py"
+      ],
+      "expected": "test_every_suppressed_rule_has_a_reason",
+      "baseline_exit": 0,
+      "mutated_sha256": "a2295175d37a8a879996e2d544264d70c8e5d4c2ae2de5a1bf614cb427f13063",
+      "mutated_exit": 1,
+      "observed": "test_every_suppressed_rule_has_a_reason",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 6.7
     }
   },
-  "source_revision": "4296e0e6b162429f824e6e3cbbb8e3aa1715844d"
+  "source_revision": "94791ff0ececa2ca5862b2b6dc108e66476820d9"
 }

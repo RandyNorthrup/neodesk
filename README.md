@@ -15,6 +15,10 @@ Arch Linux (or Arch-based) with Hyprland, Python 3.14, GTK 4.24+, `gtk4-layer-sh
 for the Network page, BlueZ for the Bluetooth page and a Secret Service (such as `gnome-keyring`) to save Wi-Fi and
 VPN passwords.
 
+## Install
+
+See [docs/install.md](docs/install.md) (Arch package, switching from the prototypes, removing).
+
 ## Install from source
 
 ```console
@@ -39,6 +43,7 @@ systemctl --user enable --now neodesk-warm.service
 | `neodesk dock toggle` | Open or close the dock |
 | `neodesk apps` | Open or close All applications |
 | `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `sound`, `display`, `power`, `lock`, `notifications`, `keyboard`, `datetime`, `installed-apps`, `default-apps`, `wallpaper`, `privacy`, `about`) |
+| `neodesk migrate [--rollback]` | Replace the desktop-menus prototypes with NeoDesk, or put them back ([docs/install.md](docs/install.md)) |
 | `neodesk indexer serve` | Run the file index (normally `neodesk-indexer.service`) |
 | `neodesk indexer search WORDS` | Search file and folder names |
 | `neodesk indexer status` / `rebuild` | Show index counts / rebuild it now |

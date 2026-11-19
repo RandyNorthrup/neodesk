@@ -43,6 +43,11 @@ All notable changes to NeoDesk are recorded here. The format follows
   launch at login through a per-user override that never edits the app's own entry, with Reset to original) and
   Default apps (one row per role with Reset, every file type searchable, Reset all), written to `mimeapps.list` the
   standard way; the terminal role uses `xdg-terminals.list`, which the dock's terminal pin now follows.
+- `neodesk migrate [--rollback]`: replaces the desktop-menus prototypes (services, launcher, Waybar menus) with
+  NeoDesk and carries the swaybg wallpaper over, keeping every changed file as `.before-neodesk`; rollback
+  restores them byte-identical.
+- A release workflow (gates, sdist and wheel, checksums, an AUR-ready PKGBUILD, build-provenance attestations, a
+  draft release) and `docs/install.md`.
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen, removing packages, the
   lid and power-key actions, the low-battery action, the battery charge limit, the wrong-password lockout and the time servers.
 

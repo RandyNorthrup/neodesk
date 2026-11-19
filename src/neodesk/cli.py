@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import subprocess
 import sys
 from typing import TYPE_CHECKING
 
@@ -13,7 +14,10 @@ if TYPE_CHECKING:
     from neodesk.theme import apply
 
 EXIT_OK = 0
+DESCRIPTION = "NeoDesk desktop components for Hyprland: launcher, dock, All applications and Settings."
 EXIT_FAILED = 1
+SYSTEMCTL = "/usr/bin/systemctl"
+SYSTEMCTL_TIMEOUT_S = 30
 EXIT_NOT_RUNNING = 3
 UI_REQUEST_TIMEOUT_S = 10.0  # opening a surface may read app lists and browser history first
 
@@ -107,6 +111,28 @@ def _indexer_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
     return EXIT_OK
 
 
+def _systemctl(args: Sequence[str]) -> int:
+    proc = subprocess.run(  # noqa: S603 - systemctl --user with fixed unit names
+        [SYSTEMCTL, "--user", *args], capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT_S, check=False
+    )
+    return proc.returncode
+
+
+def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool) -> int:
+    from neodesk import migrate  # noqa: PLC0415 - keeps other commands light
+
+    work = migrate.Migration(migrate.Layout.of(dirs), _systemctl)
+    try:
+        steps = work.rollback() if rollback else work.run()
+    except migrate.MigrationError as err:
+        print(f"neodesk migrate: {err}", file=sys.stderr)
+        return EXIT_FAILED
+    for step in steps:
+        print(step)
+    print("Rolled back." if rollback else "Migrated. Log out and in once so Waybar and Hyprland reload everything.")
+    return EXIT_OK
+
+
 def _ping_command(dirs: paths.XdgDirs) -> int:
     from neodesk import warm  # noqa: PLC0415 - socket name only; avoids importing GTK for other commands
 
@@ -178,7 +204,7 @@ def _launcher_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """The argument parser for every ``neodesk`` subcommand."""
-    parser = argparse.ArgumentParser(prog="neodesk", description=__doc__)
+    parser = argparse.ArgumentParser(prog="neodesk", description=DESCRIPTION)
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     cfg = sub.add_parser("config", help="create, check or show the config file")
@@ -196,9 +222,13 @@ def build_parser() -> argparse.ArgumentParser:
     dock.add_argument("action", choices=("wake", "toggle"))
     sub.add_parser("apps", help="open or close All applications")
     settings = sub.add_parser("settings", help="open or close Settings (optionally on a page)")
-    settings.add_argument("page", nargs="?", default="", help="appearance, dock, wallpaper, privacy, about, …")
+    settings.add_argument(
+        "page", nargs="?", default="", help="a page: network, bluetooth, sound, display, power, keyboard, …"
+    )
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
     sub.add_parser("ping", help="check that the warm host answers")
+    migrate = sub.add_parser("migrate", help="replace the desktop-menus prototypes with NeoDesk (or undo it)")
+    migrate.add_argument("--rollback", action="store_true", help="put everything back as it was before")
     return parser
 
 
@@ -216,6 +246,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
         "warm": lambda: _warm_command(dirs),
+        "migrate": lambda: _migrate_command(dirs, rollback=args.rollback),
     }
     return commands[args.command]()
 

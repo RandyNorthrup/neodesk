@@ -273,3 +273,57 @@ def test_time_servers(tmp_path: Path) -> None:
     for bad in ("evil;reboot", "a b c d e f g h i", "-x.org", "x=y"):
         assert helper.main(["time-servers", bad], env) == helper.EXIT_REFUSED
     assert calls == [["/usr/bin/systemctl", "try-restart", "systemd-timesyncd.service"]] * 3
+
+
+def test_sddm_background_replaces_an_older_image_and_adds_the_section(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    folder = env.sddm_themes / "arch-black"
+    (folder / "neodesk-background.png").write_bytes(b"old")
+    (folder / "theme.conf.user").write_text("mode=dark\n")
+    jpeg = tmp_path / "login.jpg"
+    jpeg.write_bytes(b"\xff\xd8\xff" + b"jpeg")
+    assert helper.main(["sddm-background", str(jpeg)], env) == helper.EXIT_OK
+    assert not (folder / "neodesk-background.png").exists()
+    target = folder / "neodesk-background.jpg"
+    assert target.read_bytes() == jpeg.read_bytes()
+    assert target.stat().st_mode & 0o777 == 0o644
+    assert (folder / "theme.conf.user").read_text() == "[General]\nbackground=neodesk-background.jpg\nmode=dark\n"
+    assert (folder / "theme.conf.user").stat().st_mode & 0o777 == 0o644
+    assert (folder / "theme.conf.user.before-neodesk").read_text() == "mode=dark\n"
+    (folder / "theme.conf.user").unlink()
+    assert helper.main(["sddm-background", str(jpeg)], env) == helper.EXIT_OK
+    assert (folder / "theme.conf.user").read_text() == "[General]\nbackground=neodesk-background.jpg\n"
+
+
+@pytest.mark.parametrize(
+    ("argument", "message"),
+    [("relative.png", "must be absolute"), ("/nonexistent/x.png", "is not a readable image of at most 20 MiB")],
+)
+def test_sddm_background_explains_why(
+    tmp_path: Path, argument: str, message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert helper.main(["sddm-background", argument], _env(tmp_path)) == helper.EXIT_REFUSED
+    assert message in capsys.readouterr().err
+
+
+def test_system_setting_messages(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    env, _ = system_env(tmp_path)
+    for args, message in (
+        (["charge-limit", "49"], "the charge limit is 50 to 100 %"),
+        (["charge-limit", "80"], "this battery has no charge limit"),
+        (["faillock", "11", "1"], "failed attempts are 0 (off) to 10"),
+        (["faillock", "1", "3601"], "the lockout lasts 0 to 3600 seconds"),
+        (["critical-action", "Suspend"], "is not one of Hibernate, HybridSleep, PowerOff"),
+        (["logind", "HandlePowerKey", "dance"], "HandlePowerKey=dance is not an allowed logind setting"),
+    ):
+        assert helper.main(args, env) == helper.EXIT_REFUSED
+        assert message in capsys.readouterr().err
+
+
+def test_drop_ins_keep_earlier_keys_and_ignore_comments(tmp_path: Path) -> None:
+    conf = tmp_path / "80-neodesk.conf"
+    conf.write_text("# note=1\n[Login]\nA=1\nB = 2\n", encoding="utf-8")
+    helper._set_keys(conf, "Login", {"B": "3", "C": "4"})
+    assert (
+        conf.read_text(encoding="utf-8") == "# Written by NeoDesk Settings; change it there.\n[Login]\nA=1\nB=3\nC=4\n"
+    )

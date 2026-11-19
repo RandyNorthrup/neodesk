@@ -1,0 +1,76 @@
+> note
+  TOP HIT
+    app | Notes | Note taking | Application | /usr/share/notes.desktop
+  APPLICATIONS
+    app | Text Editor |  | Application | /usr/share/text-editor.desktop
+  WEBSITES
+    site | Today's notes | notes.example.org/today | Website | https://notes.example.org/today
+    site | Notes app on GitHub | github.com/notes/app | Website | https://github.com/notes/app
+  FOLDERS
+    dir | Gitlab notes | ~ | Folder | <tmp>/home/Gitlab notes
+  FILES
+    file | notes.md | ~ |  | <tmp>/home/notes.md
+    file | chrome-notes.txt | ~ |  | <tmp>/home/chrome-notes.txt
+  WEB SEARCH
+    search | note | Search Google | Web search | https://www.google.com/search?q=note
+> chrome
+  TOP HIT
+    app | Google Chrome | Web Browser | Application | /usr/share/google-chrome.desktop
+  FILES
+    file | chrome-notes.txt | ~ |  | <tmp>/home/chrome-notes.txt
+  WEB SEARCH
+    search | chrome | Search Google | Web search | https://www.google.com/search?q=chrome
+> pro
+  TOP HIT
+    site | Project board | board.example.com/project | Bookmark | https://board.example.com/project
+  FOLDERS
+    dir | Projects | ~ | Folder | <tmp>/home/Projects
+  FILES
+    file | project-plan.odt | ~ |  | <tmp>/home/project-plan.odt
+  WEB SEARCH
+    search | pro | Search Google | Web search | https://www.google.com/search?q=pro
+> git
+  TOP HIT
+    app | Git GUI | Version control | Application | /usr/share/git-gui.desktop
+  WEBSITES
+    site | Notes app on GitHub | github.com/notes/app | Website | https://github.com/notes/app
+    site | Git docs | git-scm.com/docs | Website | https://git-scm.com/docs
+  FOLDERS
+    dir | git | ~ | Folder | <tmp>/home/git
+    dir | Gitlab notes | ~ | Folder | <tmp>/home/Gitlab notes
+  WEB SEARCH
+    search | git | Search Google | Web search | https://www.google.com/search?q=git
+> calc
+  TOP HIT
+    app | Calculator |  | Application | /usr/share/calculator.desktop
+  WEB SEARCH
+    search | calc | Search Google | Web search | https://www.google.com/search?q=calc
+> 2+3*4
+  CALCULATOR
+    calc | 14 | 2+3*4 = | Calculator | 14
+> example.com
+  TOP HIT
+    url | example.com | https://example.com | Open website | https://example.com
+  WEBSITES
+    site | Example | example.com | Website | https://www.example.com/
+    site | Project board | board.example.com/project | Bookmark | https://board.example.com/project
+  WEB SEARCH
+    search | example.com | Search Google | Web search | https://www.google.com/search?q=example.com
+> photos.txt
+  TOP HIT
+    file | photos.txt | ~ |  | <tmp>/home/photos.txt
+  WEB SEARCH
+    search | photos.txt | Search Google | Web search | https://www.google.com/search?q=photos.txt
+> zz
+  WEB SEARCH
+    search | zz | Search Google | Web search | https://www.google.com/search?q=zz
+> text ed
+  TOP HIT
+    app | Text Editor |  | Application | /usr/share/text-editor.desktop
+  WEB SEARCH
+    search | text ed | Search Google | Web search | https://www.google.com/search?q=text+ed
+> budget 2026
+  TOP HIT
+    file | budget 2026.ods | ~ |  | <tmp>/home/budget 2026.ods
+  WEB SEARCH
+    search | budget 2026 | Search Google | Web search | https://www.google.com/search?q=budget+2026

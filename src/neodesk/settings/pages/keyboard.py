@@ -30,6 +30,11 @@ class KeyboardPage:
         self.kb, self.light = keyboard, light
         self._layout_names = dict(kb.layouts(keyboard.lst))
 
+    def number(self, *path: str, default: float) -> float:
+        """A numeric input option (``default`` when Hyprland reports none)."""
+        value = self.kb.get(*path)
+        return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else default
+
     def option(self, label: str, *path: str, description: str = "") -> c.Toggle:
         """A switch for a boolean input option."""
         return c.Toggle(label, lambda: bool(self.kb.get(*path)), lambda v: self.kb.set(*path, value=v), description)
@@ -108,7 +113,7 @@ class KeyboardPage:
                         100,
                         1000,
                         50,
-                        lambda: float(self.kb.get("input", "repeat_delay") or 600),  # type: ignore[arg-type]
+                        lambda: self.number("input", "repeat_delay", default=600),
                         lambda v: self.kb.set("input", "repeat_delay", value=int(v)),
                         unit=" ms",
                         description="How long to hold a key before it repeats",
@@ -118,7 +123,7 @@ class KeyboardPage:
                         10,
                         80,
                         5,
-                        lambda: float(self.kb.get("input", "repeat_rate") or 25),  # type: ignore[arg-type]
+                        lambda: self.number("input", "repeat_rate", default=25),
                         lambda v: self.kb.set("input", "repeat_rate", value=int(v)),
                         unit=" per second",
                     ),
@@ -140,7 +145,7 @@ class KeyboardPage:
                         -1,
                         1,
                         0.1,
-                        lambda: float(self.kb.get("input", "sensitivity") or 0),  # type: ignore[arg-type]
+                        lambda: self.number("input", "sensitivity", default=0),
                         lambda v: self.kb.set("input", "sensitivity", value=round(v, 1)),
                     ),
                 ],

@@ -1,0 +1,103 @@
+usage: neodesk [-h] [--version]
+               {config,theme,indexer,launcher,dock,apps,settings,warm,ping,migrate} ...
+
+NeoDesk desktop components for Hyprland: launcher, dock, All applications and Settings.
+
+positional arguments:
+  {config,theme,indexer,launcher,dock,apps,settings,warm,ping,migrate}
+    config              create, check or show the config file
+    theme               list, apply or restore desktop themes
+    indexer             run, query or rebuild the file index
+    launcher            open or close the launcher (the same key closes it)
+    dock                wake the orb (bind to a tap of Super) or open/close the dock
+    apps                open or close All applications
+    settings            open or close Settings (optionally on a page)
+    warm                run the resident host (started by neodesk-warm.service)
+    ping                check that the warm host answers
+    migrate             replace the desktop-menus prototypes with NeoDesk (or undo it)
+
+options:
+  -h, --help            show this help message and exit
+  --version             show program's version number and exit
+
+== config
+usage: neodesk config [-h] {check,show,path}
+
+positional arguments:
+  {check,show,path}
+
+options:
+  -h, --help         show this help message and exit
+
+== theme
+usage: neodesk theme [-h] {list,apply,restore,status} [name]
+
+positional arguments:
+  {list,apply,restore,status}
+  name                  theme to apply (default: the configured one)
+
+options:
+  -h, --help            show this help message and exit
+
+== indexer
+usage: neodesk indexer [-h] {serve,status,rebuild,search} [words ...]
+
+positional arguments:
+  {serve,status,rebuild,search}
+  words                 words to search for (search)
+
+options:
+  -h, --help            show this help message and exit
+
+== launcher
+usage: neodesk launcher [-h] [--print] [query ...]
+
+positional arguments:
+  query       text to search for
+
+options:
+  -h, --help  show this help message and exit
+  --print     print the results for QUERY instead of showing them
+
+== dock
+usage: neodesk dock [-h] {wake,toggle}
+
+positional arguments:
+  {wake,toggle}
+
+options:
+  -h, --help     show this help message and exit
+
+== apps
+usage: neodesk apps [-h]
+
+options:
+  -h, --help  show this help message and exit
+
+== settings
+usage: neodesk settings [-h] [page]
+
+positional arguments:
+  page        a page: network, bluetooth, sound, display, power, keyboard, …
+
+options:
+  -h, --help  show this help message and exit
+
+== warm
+usage: neodesk warm [-h]
+
+options:
+  -h, --help  show this help message and exit
+
+== ping
+usage: neodesk ping [-h]
+
+options:
+  -h, --help  show this help message and exit
+
+== migrate
+usage: neodesk migrate [-h] [--rollback]
+
+options:
+  -h, --help  show this help message and exit
+  --rollback  put everything back as it was before

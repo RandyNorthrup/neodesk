@@ -1,8 +1,13 @@
 """The neodesk command: exit statuses and output for config and ping."""
 
+import argparse
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
 import pytest
 
-from neodesk import cli, config, paths
+from neodesk import cli, config, ipc, paths
 
 
 def test_config_path_prints_the_xdg_location(xdg_env: paths.XdgDirs, capsys: pytest.CaptureFixture[str]) -> None:
@@ -92,3 +97,62 @@ def test_theme_commands_refuse_an_invalid_config(xdg_env: paths.XdgDirs, capsys:
     xdg_env.config_file.write_text("[appearance]\nanimations = 3\n", encoding="utf-8")
     assert cli.main(["theme", "list"]) == cli.EXIT_FAILED
     assert "appearance.animations" in capsys.readouterr().err
+
+
+def test_migrate_command_runs_and_rolls_back(
+    xdg_env: paths.XdgDirs, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hypr = xdg_env.config_home / "hypr"
+    hypr.mkdir(parents=True)
+    (hypr / "hyprland.lua").write_text(
+        'hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("/x/.local/bin/launcher"))\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(cli, "SYSTEMCTL", "/usr/bin/true")  # every unit "exists", nothing is changed
+    assert cli.main(["migrate"]) == cli.EXIT_OK
+    assert "Migrated." in capsys.readouterr().out
+    assert 'exec_cmd("neodesk launcher")' in (hypr / "hyprland.lua").read_text(encoding="utf-8")
+    assert cli.main(["migrate"]) == cli.EXIT_FAILED
+    assert "already migrated" in capsys.readouterr().err
+    assert cli.main(["migrate", "--rollback"]) == cli.EXIT_OK
+    assert "Rolled back." in capsys.readouterr().out
+    assert "/x/.local/bin/launcher" in (hypr / "hyprland.lua").read_text(encoding="utf-8")
+
+
+HELP = Path(__file__).parents[1] / "golden" / "cli" / "help.txt"
+
+
+def test_help_text_matches_golden(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every command's help is part of the documented interface (regenerate with NEODESK_UPDATE_GOLDEN=1)."""
+    monkeypatch.setenv("COLUMNS", "100")  # argparse wraps to the terminal
+    parser = cli.build_parser()
+    pages = [parser.format_help()]
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    pages += [f"== {name}\n{command.format_help()}" for name, command in sub.choices.items()]
+    text = "\n".join(pages).replace("usage: pytest", "usage: neodesk").replace("usage: __main__.py", "usage: neodesk")
+    if os.environ.get("NEODESK_UPDATE_GOLDEN") == "1":
+        HELP.write_text(text, encoding="utf-8")
+    assert HELP.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize(
+    ("argv", "request_name", "args"),
+    [
+        (["dock", "wake"], "dock", {"action": "wake"}),
+        (["dock", "toggle"], "dock", {"action": "toggle"}),
+        (["apps"], "all-apps", {}),
+        (["settings"], "settings", {"page": ""}),
+        (["settings", "sound"], "settings", {"page": "sound"}),
+    ],
+)
+def test_overlay_commands_send_their_request(
+    argv: list[str], request_name: str, args: Mapping[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[object] = []
+
+    def send(_dirs: paths.XdgDirs, request: ipc.Request) -> int:
+        sent.append(request)
+        return cli.EXIT_OK
+
+    monkeypatch.setattr(cli, "_warm_request", send)
+    assert cli.main(argv) == cli.EXIT_OK
+    assert sent == [ipc.Request(request_name, dict(args))]
