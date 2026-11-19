@@ -415,7 +415,113 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 0.4
+    },
+    "test-theme-golden": {
+      "name": "test-theme-golden",
+      "claim": "AC-THEME-1: renderer output is pinned by golden files",
+      "path": "src/neodesk/theme/render/kitty.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_theme_render.py"
+      ],
+      "expected": "test_output_matches_golden\\[\\w+-gold-kitty-theme\\.conf\\]|test_output_matches_golden\\[rose-gold-kitty",
+      "baseline_exit": 0,
+      "mutated_sha256": "afd182916fb9129790bfbf8f3f5a5b7d347865000c800b8d0c89776ba90dbbe1",
+      "mutated_exit": 1,
+      "observed": "test_output_matches_golden[rose-gold-kitty-theme.conf]",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.3
+    },
+    "test-theme-contrast": {
+      "name": "test-theme-contrast",
+      "claim": "AC-THEME-4: glass opacity keeps text at AA over a white wallpaper",
+      "path": "src/neodesk/theme/render/neodesk_css.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_theme_contrast.py"
+      ],
+      "expected": "assert \\{\\('glass', 'white'\\): [\\d.]+\\} == \\{\\}",
+      "baseline_exit": 0,
+      "mutated_sha256": "97547e2ed7e19ad8e12108aea3300083713b37e707300a38737afb441ca1cbe0",
+      "mutated_exit": 1,
+      "observed": "assert {('glass', 'white'): 3.34} == {}",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.0
+    },
+    "test-theme-restore": {
+      "name": "test-theme-restore",
+      "claim": "AC-THEME-3: restore puts originals back byte for byte",
+      "path": "src/neodesk/theme/apply.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_theme_apply.py"
+      ],
+      "expected": "test_restore_returns_byte_identical_originals",
+      "baseline_exit": 0,
+      "mutated_sha256": "b4e8b574106273f6f02f2cc4c4dfb2deca45005b36bdce810251684d840b8bc2",
+      "mutated_exit": 1,
+      "observed": "test_restore_returns_byte_identical_originals",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.3
+    },
+    "test-theme-argb": {
+      "name": "test-theme-argb",
+      "claim": "QML #aarrggbb colours keep their alpha when adopted",
+      "path": "src/neodesk/theme/literals.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_theme_literals.py"
+      ],
+      "expected": "assert 'c: \\\"#\\{\\{accent\\}\\}\\\"' == 'c: \\\"#73\\{\\{accent\\}\\}\\\"'",
+      "baseline_exit": 0,
+      "mutated_sha256": "ee91da5bb609b0b5903f5cd54f39ef873b8e3d4d4de2ae0082fed72a1119ae81",
+      "mutated_exit": 1,
+      "observed": "assert 'c: \"#{{accent}}\"' == 'c: \"#73{{accent}}\"'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.0
+    },
+    "test-helper-validation": {
+      "name": "test-helper-validation",
+      "claim": "AC-SEC-1: the root helper refuses names that are not package names",
+      "path": "src/neodesk/helper/main.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_helper.py"
+      ],
+      "expected": "test_remove_package_runs_pacman_only_for_valid_installed_unprotected_names",
+      "baseline_exit": 0,
+      "mutated_sha256": "77bfbb5fe1a7415d5e7c6a0eb0c49539983723fa6f60656dc79499936e970402",
+      "mutated_exit": 0,
+      "observed": null,
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": false,
+      "output": "...............                                                          [100%]\n15 passed in 0.64s\n",
+      "seconds": 9.3
     }
   },
-  "source_revision": "60f8f89ed0c49df7a59149d4c1371551388cd6ff"
+  "source_revision": "2e60d5e6d6a915ca6cd91a21e72f2f3245eab140"
 }

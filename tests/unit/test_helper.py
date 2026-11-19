@@ -10,7 +10,8 @@ from hypothesis import strategies as st
 from neodesk.helper import main as helper
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    import re
+from collections.abc import Sequence
 
 FIXTURE_QML = (Path(__file__).parents[1] / "fixtures" / "theme" / "Main.qml").read_text(encoding="utf-8")
 
@@ -81,11 +82,13 @@ def test_unsafe_active_theme_names_are_refused(tmp_path: Path) -> None:
 
 
 def test_remove_package_runs_pacman_only_for_valid_installed_unprotected_names(tmp_path: Path) -> None:
-    pacman = FakePacman({"gimp"})
+    hostile = ("systemd", "gimp; rm -rf /", "-Rdd", "../x", "Gimp", "a b", "")
+    pacman = FakePacman({"gimp", *hostile})  # "installed", so only validation can stop them
     env = _env(tmp_path, pacman)
     assert helper.main(["remove-package", "gimp"], env) == helper.EXIT_OK
     assert pacman.calls[-1] == ["/usr/bin/pacman", "-Rns", "--noconfirm", "--", "gimp"]
-    for name in ("vlc", "systemd", "gimp; rm -rf /", "-Rdd", "../x", "Gimp"):
+    assert helper.main(["remove-package", "vlc"], env) == helper.EXIT_REFUSED  # valid but not installed
+    for name in hostile:
         calls_before = len(pacman.calls)
         assert helper.main(["remove-package", name], env) == helper.EXIT_REFUSED
         assert not any("-Rns" in c for c in pacman.calls[calls_before:])
@@ -103,7 +106,8 @@ def test_no_arbitrary_name_reaches_pacman_remove_unless_it_is_a_valid_package_na
     except helper.Refused:
         assert not any("-Rns" in c for c in pacman.calls)
         return
-    assert helper.PACKAGE_NAME.fullmatch(name)
+    # Independent oracle: Arch package names (lower case, digits, @ . _ + -, not starting with - or .).
+    assert re.fullmatch(r"[a-z0-9@_+][a-z0-9@._+-]*", name)
     assert name not in helper.PROTECTED
 
 
