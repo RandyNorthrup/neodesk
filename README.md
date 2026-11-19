@@ -5,7 +5,7 @@ orb, a Spotlight-style launcher backed by a live file index, an All applications
 app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and Waybar as the bar.
 
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
-> host process, the desktop-wide theme engine (five themes), the live file index and the development tooling. The components above are being built milestone by milestone
+> host process, the desktop-wide theme engine (five themes), the live file index, the launcher and the development tooling. The components above are being built milestone by milestone
 > (see [PLAN.md](PLAN.md)); this README lists only what exists.
 
 ## Requirements
@@ -31,6 +31,8 @@ systemctl --user enable --now neodesk-warm.service
 | `neodesk config path` | Print the config file's location |
 | `neodesk warm` | Run the resident host (normally started by `neodesk-warm.service`) |
 | `neodesk ping` | Check that the resident host answers |
+| `neodesk launcher [QUERY]` | Open or close the launcher (bind it to Super+Space; the same key closes it) |
+| `neodesk launcher --print QUERY` | Print the launcher's results as text |
 | `neodesk indexer serve` | Run the file index (normally `neodesk-indexer.service`) |
 | `neodesk indexer search WORDS` | Search file and folder names |
 | `neodesk indexer status` / `rebuild` | Show index counts / rebuild it now |
@@ -57,7 +59,16 @@ administrator password each time. Leave programs out with `themed_surfaces` in t
 
 ## Privacy
 
-NeoDesk collects no telemetry and never checks for updates (your package manager handles updates).
+NeoDesk collects no telemetry and never checks for updates (your package manager handles updates). The only thing
+that ever leaves your machine is what you type into the launcher, sent to Google's suggestion service for live
+suggestions; turn that off with `web_suggestions = false`. Browser history and bookmarks are read locally and only
+while the launcher is open (`browser_history = false` turns that off).
+
+### Keybinding (Hyprland Lua config)
+
+```lua
+hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
+```
 
 ## Development
 

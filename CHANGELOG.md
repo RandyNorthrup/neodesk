@@ -16,6 +16,8 @@ All notable changes to NeoDesk are recorded here. The format follows
 - Live file index (`neodesk indexer`, `neodesk-indexer.service`): names of files and folders in the indexed
   folders, kept current within a second through inotify, rebuilt automatically if missing or corrupt; configurable
   indexed and excluded folders.
+- Launcher (`neodesk launcher`): apps, folders, files, websites from Chromium-family browsers, typed web
+  addresses, a calculator, web search and live suggestions (only sent when enabled).
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen and removing packages.
 
 ### Changed

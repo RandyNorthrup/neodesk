@@ -21,3 +21,5 @@ Check a file with `neodesk config check`; list the effective values with `neodes
 |---|---|---|---|
 | `indexed_folders` | `["~"]` | folders, `~` or absolute | Folders the file index covers |
 | `excluded_folders` | `[]` | folders, `~` or absolute | Folders left out of the index, with everything inside |
+| `web_suggestions` | `true` | `true`, `false` | Live search suggestions in the launcher; what you type is sent to Google |
+| `browser_history` | `true` | `true`, `false` | Websites from Chromium-family browsers' history and bookmarks |
