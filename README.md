@@ -5,13 +5,13 @@ orb, a Spotlight-style launcher backed by a live file index, an All applications
 app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and Waybar as the bar.
 
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
-> host process and the development tooling. The components above are being built milestone by milestone
+> host process, the desktop-wide theme engine (five themes) and the development tooling. The components above are being built milestone by milestone
 > (see [PLAN.md](PLAN.md)); this README lists only what exists.
 
 ## Requirements
 
 Arch Linux (or Arch-based) with Hyprland, Python 3.14, GTK 4.24+, `gtk4-layer-shell`, `python-gobject`,
-`python-tomli-w`.
+`python-tomli-w`; optional `papirus-icon-theme` for themed folder icons.
 
 ## Install from source
 
@@ -31,6 +31,21 @@ systemctl --user enable --now neodesk-warm.service
 | `neodesk config path` | Print the config file's location |
 | `neodesk warm` | Run the resident host (normally started by `neodesk-warm.service`) |
 | `neodesk ping` | Check that the resident host answers |
+| `neodesk theme list` | List the five themes (`*` marks the configured one) |
+| `neodesk theme apply [NAME]` | Theme every enabled program (Waybar, GTK 3 apps, folder icons, Hyprland borders, mako, kitty, hyprlock, hyprtoolkit apps, the SDDM login screen) and reload them |
+| `neodesk theme status` | Show which programs are themed |
+| `neodesk theme restore` | Put back every original file NeoDesk changed |
+
+### How theming changes your files
+
+The first `neodesk theme apply` keeps each original as `<file>.before-neodesk` next to it, then replaces the theme's
+colour values with references NeoDesk can re-render: Waybar's `style.css` imports generated `@neodesk_*` colours,
+`hyprland.lua` reads a generated colour table, kitty includes `neodesk-theme.conf`, and files without variables
+(mako, hyprlock, hyprtoolkit) are rendered from editable templates in `~/.config/neodesk/templates/`. Your layout and
+any colours that are not theme colours stay as they are. NeoDesk installs its own GTK 3 theme (`NeoDesk`, plus
+`NeoDesk-Glass` for file managers) and a `NeoDesk` icon theme made from Papirus-Dark with folders in the accent
+colour (needs `papirus-icon-theme`). The login screen is themed by `neodesk-helper` through polkit and asks for the
+administrator password each time. Leave programs out with `themed_surfaces` in the config.
 
 ## Configuration
 

@@ -10,3 +10,12 @@ All notable changes to NeoDesk are recorded here. The format follows
 - Project foundation: validated TOML config with documented defaults (`neodesk config check|show|path`), XDG paths,
   a private Unix-socket request protocol, the resident `neodesk warm` host (`neodesk ping`), quality gates, CI and an
   Arch package skeleton.
+- Theme engine with five dark-glass themes (Rose Gold, Slate, Powder Blue, Forest Green, Sand) applied to Waybar,
+  GTK 3 apps, folder icons, Hyprland borders, mako, kitty, hyprlock, hyprtoolkit apps and SDDM (`neodesk theme`),
+  with one-time backups and byte-identical `neodesk theme restore`.
+- `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen and removing packages.
+
+### Changed
+
+- Accent text colours are slightly lighter than the design canvas so text keeps WCAG AA contrast on glass over a
+  white wallpaper.
