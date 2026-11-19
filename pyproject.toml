@@ -1,0 +1,101 @@
+[project]
+name = "neodesk"
+version = "0.1.0.dev0"
+description = "Glass desktop components for Hyprland: Arc Burst dock, launcher, file indexer and a complete Settings app"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Randy Northrup" }]
+requires-python = ">=3.14"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: GTK",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Desktop Environment",
+]
+# GTK, PyGObject and gtk4-layer-shell come from the distribution (see packaging/arch/PKGBUILD):
+# they cannot be installed from PyPI with their typelibs, so they are not listed here.
+dependencies = ["tomli-w>=1.2"]
+
+[project.scripts]
+neodesk = "neodesk.cli:main"
+
+[project.urls]
+Source = "https://github.com/RandyNorthrup/neodesk"
+
+[dependency-groups]
+dev = [
+    "bandit==1.9.4",
+    "deptry==0.25.1",
+    "hypothesis==6.170.15",
+    "mutmut==3.8.1",
+    "mypy==2.4.0",
+    "pip-audit==2.10.1",
+    "pre-commit==4.7.0",
+    "pygobject-stubs==2.20.0",
+    "pyperf==2.11.0",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "python-dbusmock==0.38.1",
+    "ruff==0.17.4",
+    "vulture==2.16",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/neodesk"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+xfail_strict = true
+markers = [
+    "ui: needs a headless Wayland compositor (tests/ui)",
+    "integration: talks to real or mocked system services",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["neodesk"]
+# The warm host and UI helpers run in child processes (and re-exec for the layer-shell preload); measure them too.
+parallel = true
+patch = ["subprocess", "execv"]
+# Test helpers are stopped with SIGTERM; save their data instead of losing it.
+sigterm = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+# Set from the measured M0 baseline (PLAN.md, Quality gates); raise as tests improve, never lower.
+fail_under = 93
+
+[tool.vulture]
+paths = ["src", "tests", "vulture_allowlist.py"]
+min_confidence = 60
+# pytest reads module-level `pytestmark` to apply markers.
+ignore_names = ["pytestmark", "LAYERS", "KEYBOARD_MODES", "EDGES", "VFUNCS"]
+
+[tool.deptry]
+known_first_party = ["neodesk"]
+
+[tool.deptry.per_rule_ignores]
+# gi (PyGObject) and cairo are distribution packages declared in the PKGBUILD, not on PyPI.
+DEP001 = ["gi", "cairo"]
+# pygobject-stubs (dev) pulls in a PyPI `gi` stub package; at runtime gi is the distribution's PyGObject.
+DEP003 = ["gi"]
+
+[tool.mutmut]
+source_paths = ["src/neodesk/"]
+pytest_add_cli_args_test_selection = ["tests/unit/"]
+
+[tool.neodesk.mutation]
+# Minimum share of mutants (in unit-tested code) the unit tests must kill. Set from the measured baseline
+# (reports/mutation.json); raise as tests improve, never lower. Remaining survivors are listed in that report.
+min_score = 0.80
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]

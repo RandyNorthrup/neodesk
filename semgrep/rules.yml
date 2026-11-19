@@ -1,0 +1,39 @@
+# Project SAST rules (pinned in-repo so CI is repeatable without fetching a registry ruleset).
+rules:
+  - id: no-shell-true
+    languages: [python]
+    severity: ERROR
+    message: Never run commands through a shell; pass an argument list (AGENTS.md, Security).
+    pattern-either:
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+  - id: no-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: eval/exec on any input is forbidden; the calculator uses an AST whitelist.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+  - id: no-pickle
+    languages: [python]
+    severity: ERROR
+    message: pickle can execute code when loading; use JSON or SQLite.
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+  - id: no-markup-labels
+    languages: [python]
+    severity: ERROR
+    message: Untrusted text must be rendered as plain text; use set_text/set_label, not markup.
+    pattern-either:
+      - pattern: $W.set_markup(...)
+      - pattern: $W.set_use_markup(True)
+  - id: no-production-assert
+    languages: [python]
+    severity: ERROR
+    message: assert is removed under -O; validate explicitly and raise (AGENTS.md, Code standards).
+    pattern: assert $X
+    paths:
+      exclude:
+        - tests/

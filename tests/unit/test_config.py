@@ -1,0 +1,105 @@
+"""AC-CONFIG-1 and AC-CONFIG-2: documented defaults; invalid config rejected with file, line and key."""
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from neodesk import config, paths
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def test_missing_file_is_created_with_defaults_that_parse_back(xdg_env: paths.XdgDirs) -> None:
+    path = xdg_env.config_file
+    assert not path.exists()
+    loaded = config.load(path)
+    assert loaded == config.DEFAULT
+    assert path.exists()
+    assert config.parse(path.read_text(encoding="utf-8"), path) == config.DEFAULT
+
+
+def test_default_file_documents_every_key_and_its_values() -> None:
+    text = config.render(config.DEFAULT)
+    assert "[appearance]" in text
+    assert "# Desktop theme (rose-gold | slate | powder-blue | forest-green | sand)" in text
+    assert 'theme = "rose-gold"' in text
+    for _section, key, _value in config.entries():
+        assert f"\n{key} = " in text
+
+
+def test_values_round_trip_through_the_file(tmp_path: Path) -> None:
+    changed = config.with_value(config.DEFAULT, "appearance", "theme", "sand")
+    path = tmp_path / "config.toml"
+    config.write(changed, path)
+    assert config.load(path).appearance.theme == "sand"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('[appearance]\ncolour = "red"\n', r":2: appearance\.colour: unknown key"),
+        ('[appearance]\n\ntheme = "pink"\n', r":3: appearance\.theme: expected one of 'rose-gold'.*got 'pink'"),
+        ("[appearance]\ntheme = 7\n", r":2: appearance\.theme: expected a string, got 7"),
+        ("[dock]\n", r":1: \[dock\]: unknown section"),
+        ("[appearance\n", r"not valid TOML"),
+    ],
+)
+def test_invalid_config_names_file_line_and_key(tmp_path: Path, text: str, expected: str) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(config.ConfigError, match=expected) as caught:
+        config.load(path)
+    assert str(path) in str(caught.value)
+
+
+def test_with_value_validates_like_the_file() -> None:
+    with pytest.raises(config.ConfigError, match="expected one of"):
+        config.with_value(config.DEFAULT, "appearance", "animations", "sometimes")
+    with pytest.raises(config.ConfigError, match="unknown key"):
+        config.with_value(config.DEFAULT, "appearance", "nope", "x")
+    with pytest.raises(config.ConfigError, match="unknown section"):
+        config.with_value(config.DEFAULT, "nope", "theme", "x")
+    assert config.with_value(config.DEFAULT, "appearance", "animations", "off").appearance.animations == "off"
+
+
+def test_unreadable_file_is_a_config_error(tmp_path: Path) -> None:
+    directory = tmp_path / "config.toml"
+    directory.mkdir()
+    with pytest.raises(config.ConfigError, match="cannot read config"):
+        config.load(directory)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected", "meta", "result"),
+    [
+        (True, bool, {}, True),
+        (3, int, {config.MIN: 1, config.MAX: 5}, 3),
+        (2, float, {}, 2.0),
+        (["a", "b"], tuple[str, ...], {}, ("a", "b")),
+    ],
+)
+def test_checker_accepts_valid_values(value: object, expected: object, meta: dict[str, object], result: object) -> None:
+    assert config._check(value, expected, meta) == result
+
+
+@pytest.mark.parametrize(
+    ("value", "expected", "meta", "error"),
+    [
+        ("yes", bool, {}, "expected true or false"),
+        (True, int, {}, "expected an integer"),
+        (1.5, int, {}, "expected an integer"),
+        ("1", float, {}, "expected a number"),
+        (0, int, {config.MIN: 1, config.MAX: 5}, "from 1 to 5"),
+        (6.0, float, {config.MIN: 1, config.MAX: 5}, "from 1 to 5"),
+        (["a", 1], tuple[str, ...], {}, "list of strings"),
+    ],
+)
+def test_checker_rejects_invalid_values(value: object, expected: object, meta: dict[str, object], error: str) -> None:
+    with pytest.raises(config.ConfigError, match=error):
+        config._check(value, expected, meta)
+
+
+def test_unsupported_field_type_is_a_programming_error() -> None:
+    with pytest.raises(TypeError, match="unsupported config type"):
+        config._check(b"x", bytes, {})

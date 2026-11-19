@@ -1,0 +1,237 @@
+"""NeoDesk's config file: one TOML file with a typed, validated schema and documented defaults.
+
+Each table is a frozen dataclass; each key carries its documentation and valid range in field metadata, so the
+schema, the validation and the commented default file come from one definition. Unknown keys and invalid values
+are rejected with the file, line, key and expected value, and nothing runs on an invalid config.
+"""
+
+import dataclasses
+import tempfile
+import tomllib
+import typing
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import tomli_w
+
+if typing.TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+DOC = "doc"
+MIN = "min"
+MAX = "max"
+CHOICES = "choices"
+
+THEME_NAMES = ("rose-gold", "slate", "powder-blue", "forest-green", "sand")
+ANIMATION_LEVELS = ("full", "reduced", "off")
+
+type Scalar = bool | int | float | str
+type Value = Scalar | tuple[str, ...]
+
+
+class ConfigError(ValueError):
+    """The config file is unreadable, unknown or out of range; the message names file, line and key."""
+
+
+def _setting[T](default: T, doc: str, **limits: object) -> T:
+    return field(default=default, metadata={DOC: doc, **limits})
+
+
+@dataclass(frozen=True)
+class AppearanceConfig:
+    """``[appearance]``: how the desktop looks."""
+
+    theme: str = _setting("rose-gold", "Desktop theme", choices=THEME_NAMES)
+    animations: str = _setting(
+        "full", "Animation level; 'reduced' and 'off' also follow the system setting", choices=ANIMATION_LEVELS
+    )
+
+
+@dataclass(frozen=True)
+class Config:
+    """The whole config file."""
+
+    appearance: AppearanceConfig = field(default_factory=AppearanceConfig)
+
+
+DEFAULT = Config()
+
+
+def _sections(config_type: type[Config] = Config) -> dict[str, type[object]]:
+    hints = typing.get_type_hints(config_type)
+    return {f.name: hints[f.name] for f in dataclasses.fields(config_type)}
+
+
+def _line_of(text: str, section: str, key: str | None) -> int | None:
+    """1-based line of ``key`` in ``[section]`` (or of the section header when ``key`` is None)."""
+    current = None
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = line.strip("[]").strip()
+            if key is None and current == section:
+                return number
+        elif current == section and key is not None and line.split("=", 1)[0].strip() == key:
+            return number
+    return None
+
+
+def _where(path: Path, text: str, section: str, key: str | None = None) -> str:
+    line = _line_of(text, section, key)
+    name = f"[{section}]" if key is None else f"{section}.{key}"
+    return f"{path}:{line}: {name}" if line else f"{path}: {name}"
+
+
+def _check_bool(value: object, _expected: object, _meta: Mapping[str, object]) -> Value:
+    if not isinstance(value, bool):
+        msg = f"expected true or false, got {value!r}"
+        raise ConfigError(msg)
+    return value
+
+
+def _check_number(value: object, expected: object, meta: Mapping[str, object]) -> Value:
+    wrong_kind = isinstance(value, bool) or not isinstance(value, (int, float))
+    if wrong_kind or (expected is int and isinstance(value, float)):
+        msg = f"expected {'an integer' if expected is int else 'a number'}, got {value!r}"
+        raise ConfigError(msg)
+    number = typing.cast("float", value)
+    low, high = meta.get(MIN), meta.get(MAX)
+    if (isinstance(low, (int, float)) and number < low) or (isinstance(high, (int, float)) and number > high):
+        msg = f"expected a value from {low} to {high}, got {value!r}"
+        raise ConfigError(msg)
+    return float(number) if expected is float else typing.cast("int", value)
+
+
+def _check_str(value: object, _expected: object, meta: Mapping[str, object]) -> Value:
+    if not isinstance(value, str):
+        msg = f"expected a string, got {value!r}"
+        raise ConfigError(msg)
+    choices = meta.get(CHOICES)
+    if isinstance(choices, tuple) and value not in choices:
+        msg = f"expected one of {', '.join(map(repr, choices))}, got {value!r}"
+        raise ConfigError(msg)
+    return value
+
+
+def _check_str_list(value: object, _expected: object, _meta: Mapping[str, object]) -> Value:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        msg = f"expected a list of strings, got {value!r}"
+        raise ConfigError(msg)
+    return tuple(typing.cast("list[str]", value))
+
+
+_CHECKERS = {bool: _check_bool, int: _check_number, float: _check_number, str: _check_str, tuple: _check_str_list}
+
+
+def _check(value: object, expected: object, meta: Mapping[str, object]) -> Value:
+    """``value`` converted to the field type, or ConfigError explaining what was expected."""
+    kind = typing.get_origin(expected) or expected
+    checker = _CHECKERS.get(typing.cast("type", kind))
+    if checker is None:
+        msg = f"unsupported config type {expected!r}"
+        raise TypeError(msg)
+    return checker(value, expected, meta)
+
+
+def parse(text: str, path: Path) -> Config:
+    """Build a Config from TOML ``text``; ConfigError names the problem and where it is."""
+    try:
+        raw = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as err:
+        msg = f"{path}: not valid TOML: {err}"
+        raise ConfigError(msg) from err
+    sections = _sections()
+    unknown_sections = sorted(set(raw) - set(sections))
+    if unknown_sections:
+        msg = f"{_where(path, text, unknown_sections[0])}: unknown section (known: {', '.join(sections)})"
+        raise ConfigError(msg)
+    built: dict[str, object] = {}
+    for name, section_type in sections.items():
+        table = raw.get(name, {})
+        if not isinstance(table, dict):
+            msg = f"{path}: [{name}] must be a table"
+            raise ConfigError(msg)
+        section_fields = {f.name: f for f in dataclasses.fields(typing.cast("type[AppearanceConfig]", section_type))}
+        hints = typing.get_type_hints(section_type)
+        unknown = sorted(set(table) - set(section_fields))
+        if unknown:
+            msg = f"{_where(path, text, name, unknown[0])}: unknown key (known: {', '.join(section_fields)})"
+            raise ConfigError(msg)
+        values: dict[str, Value] = {}
+        for key, value in table.items():
+            try:
+                values[key] = _check(value, hints[key], section_fields[key].metadata)
+            except ConfigError as err:
+                msg = f"{_where(path, text, name, key)}: {err}"
+                raise ConfigError(msg) from err
+        built[name] = section_type(**values)
+    return Config(**typing.cast("dict[str, AppearanceConfig]", built))
+
+
+def _describe(meta: Mapping[str, object]) -> str:
+    choices, low, high = meta.get(CHOICES), meta.get(MIN), meta.get(MAX)
+    if isinstance(choices, tuple):
+        return f" ({' | '.join(map(str, choices))})"
+    if low is not None or high is not None:
+        return f" ({low} to {high})"
+    return ""
+
+
+def render(config: Config) -> str:
+    """The config as TOML with each key's documentation and valid values as comments."""
+    lines = ["# NeoDesk configuration. NeoDesk Settings rewrites this file; values you edit are kept.", ""]
+    for name in _sections():
+        section = getattr(config, name)
+        lines.append(f"[{name}]")
+        for item in dataclasses.fields(section):
+            lines.append(f"# {item.metadata[DOC]}{_describe(item.metadata)}")
+            lines.append(tomli_w.dumps({item.name: getattr(section, item.name)}).strip())
+        lines.append("")
+    return "\n".join(lines)
+
+
+def write(config: Config, path: Path) -> None:
+    """Atomically replace ``path`` with the rendered config (parent folders created as needed)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False, prefix=".config-") as tmp:
+        tmp.write(render(config))
+        temp_path = Path(tmp.name)
+    temp_path.replace(path)
+
+
+def load(path: Path) -> Config:
+    """The config at ``path``; a missing file is created with the documented defaults."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        write(DEFAULT, path)
+        return DEFAULT
+    except OSError as err:
+        msg = f"{path}: cannot read config: {err.strerror}"
+        raise ConfigError(msg) from err
+    return parse(text, path)
+
+
+def with_value(config: Config, section: str, key: str, value: Value) -> Config:
+    """A copy of ``config`` with one value changed, validated like the file."""
+    sections = _sections()
+    if section not in sections:
+        msg = f"unknown section {section!r}"
+        raise ConfigError(msg)
+    current = getattr(config, section)
+    section_fields = {f.name: f for f in dataclasses.fields(current)}
+    if key not in section_fields:
+        msg = f"unknown key {section}.{key}"
+        raise ConfigError(msg)
+    raw: object = list(value) if isinstance(value, tuple) else value
+    checked = _check(raw, typing.get_type_hints(sections[section])[key], section_fields[key].metadata)
+    return dataclasses.replace(config, **{section: dataclasses.replace(current, **{key: checked})})
+
+
+def entries(config: Config = DEFAULT) -> Sequence[tuple[str, str, Value]]:
+    """Every (section, key, value), in file order."""
+    return [
+        (name, item.name, getattr(getattr(config, name), item.name))
+        for name in _sections()
+        for item in dataclasses.fields(getattr(config, name))
+    ]

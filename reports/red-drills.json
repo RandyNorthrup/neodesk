@@ -1,0 +1,421 @@
+{
+  "drills": {
+    "format": {
+      "name": "format",
+      "claim": "ruff format --check rejects unformatted code",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        "/usr/bin/just",
+        "format-check"
+      ],
+      "expected": "would be reformatted\\s+--> src/neodesk/paths\\.py",
+      "baseline_exit": 0,
+      "mutated_sha256": "cb50ddfb09884a34f4c821880994aa922824144cff793f09e242a38453202ab6",
+      "mutated_exit": 1,
+      "observed": "would be reformatted\n  --> src/neodesk/paths.py",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 0.1
+    },
+    "lint": {
+      "name": "lint",
+      "claim": "ruff rejects an unused import",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        "/usr/bin/just",
+        "lint"
+      ],
+      "expected": "F401 .*json",
+      "baseline_exit": 0,
+      "mutated_sha256": "4ba7962e5429d83cd1f1a1ea6382557ee71b4e9a0dbf3e1c43c372bbf63bfc21",
+      "mutated_exit": 1,
+      "observed": "F401 [*] `json",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 0.9
+    },
+    "typecheck": {
+      "name": "typecheck",
+      "claim": "mypy rejects a wrong return type",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        "/usr/bin/just",
+        "typecheck"
+      ],
+      "expected": "Incompatible return value type \\(got \"str\",\\s+expected \"Path\"\\)",
+      "baseline_exit": 0,
+      "mutated_sha256": "4d09c2c5c948c8bf25a7cc0338ec0fb3b2fafd23bc64eb25b95f166ff6259050",
+      "mutated_exit": 1,
+      "observed": "Incompatible return value type (got \"str\",\nexpected \"Path\")",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 16.1
+    },
+    "test-config-default": {
+      "name": "test-config-default",
+      "claim": "AC-CONFIG-1: the documented default theme is asserted",
+      "path": "src/neodesk/config.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_config.py"
+      ],
+      "expected": "assert 'theme = \\\"rose-gold\\\"' in",
+      "baseline_exit": 0,
+      "mutated_sha256": "39a17e9a3f7e821b58ec9f6f920fd06ca55aee2913fb3a97a7e10e7b75cafda9",
+      "mutated_exit": 1,
+      "observed": "assert 'theme = \"rose-gold\"' in",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.2
+    },
+    "test-config-line": {
+      "name": "test-config-line",
+      "claim": "AC-CONFIG-2: errors name the line of the offending key",
+      "path": "src/neodesk/config.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_config.py"
+      ],
+      "expected": "Regex pattern did not match",
+      "baseline_exit": 0,
+      "mutated_sha256": "36299f4063729ec04a656fae5ad6a00cdb438cc083b8cf3fa456164bb1dff5c9",
+      "mutated_exit": 1,
+      "observed": "Regex pattern did not match",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.1
+    },
+    "test-xdg-relative": {
+      "name": "test-xdg-relative",
+      "claim": "AC-CONFIG-3: relative XDG values are ignored",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_paths.py"
+      ],
+      "expected": "test_absolute_overrides_are_used_and_relative_ones_ignored",
+      "baseline_exit": 0,
+      "mutated_sha256": "3b82ad94db1a0dd9b8b379feb2699b7c94e8e1738874b3e9c691da59ac4a40c8",
+      "mutated_exit": 1,
+      "observed": "test_absolute_overrides_are_used_and_relative_ones_ignored",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.9
+    },
+    "test-socket-mode": {
+      "name": "test-socket-mode",
+      "claim": "AC-SEC-2: sockets are created 0600",
+      "path": "src/neodesk/ipc.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_ipc.py"
+      ],
+      "expected": "test_listening_socket_is_private_and_removed",
+      "baseline_exit": 0,
+      "mutated_sha256": "869ecbf566f4704b13840bca93ccabdd3bf4b8800364368cf289fef9a00fc434",
+      "mutated_exit": 1,
+      "observed": "test_listening_socket_is_private_and_removed",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.6
+    },
+    "test-protocol-version": {
+      "name": "test-protocol-version",
+      "claim": "Requests with an unknown protocol version are rejected",
+      "path": "src/neodesk/ipc.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_ipc.py"
+      ],
+      "expected": "DID NOT RAISE",
+      "baseline_exit": 0,
+      "mutated_sha256": "619a07514e3f4b69ebc9e8e78e7773b0c279794aa783920b1ca9bb6f305710e6",
+      "mutated_exit": 1,
+      "observed": "DID NOT RAISE",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.6
+    },
+    "test-warm-dispatch": {
+      "name": "test-warm-dispatch",
+      "claim": "The warm host rejects unknown commands by name",
+      "path": "src/neodesk/warm.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_warm.py"
+      ],
+      "expected": "DID NOT RAISE",
+      "baseline_exit": 0,
+      "mutated_sha256": "4eb7f1468ddb909a665c95034dcf9a6ed1dd62389917e349fa104d6a15016f7a",
+      "mutated_exit": 1,
+      "observed": "DID NOT RAISE",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.9
+    },
+    "test-ui-anchor": {
+      "name": "test-ui-anchor",
+      "claim": "Layer surfaces anchored to every edge cover the whole output",
+      "path": "src/neodesk/ui/layer_shell.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_harness.py"
+      ],
+      "expected": "assert \\[\\(255, 0, 0\\),.*\\(0, 0, 0\\)\\] == \\[\\(255, 0, 0\\)",
+      "baseline_exit": 0,
+      "mutated_sha256": "34ebac8e4df58ade5a9536d3797665a87eeea88b02a5481ccc23413f93d396dc",
+      "mutated_exit": 1,
+      "observed": "assert [(255, 0, 0),...0), (0, 0, 0)] == [(255, 0, 0)",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 8.3
+    },
+    "coverage-floor": {
+      "name": "coverage-floor",
+      "claim": "the coverage floor rejects untested code",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        "/usr/bin/just",
+        "test"
+      ],
+      "expected": "FAIL Required test coverage of \\d+% not reached",
+      "baseline_exit": 0,
+      "mutated_sha256": "d33b45508ea7d60bcb3dc3b302a487830d7a523975a89cda2a79335a8d16497d",
+      "mutated_exit": 1,
+      "observed": "FAIL Required test coverage of 93% not reached",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 19.7
+    },
+    "vulture": {
+      "name": "vulture",
+      "claim": "vulture rejects an unused function",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        "/usr/bin/just",
+        "deadcode"
+      ],
+      "expected": "unused function '_never_called'",
+      "baseline_exit": 0,
+      "mutated_sha256": "55d5877b2593e3a7791dd2c84b213f17aa5af522ada82757d37c784742e699e6",
+      "mutated_exit": 3,
+      "observed": "unused function '_never_called'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 1.9
+    },
+    "deptry": {
+      "name": "deptry",
+      "claim": "deptry rejects an undeclared dependency",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        "/usr/bin/just",
+        "deadcode"
+      ],
+      "expected": "DEP00[134] 'yaml'",
+      "baseline_exit": 0,
+      "mutated_sha256": "bc7a987db85e3dee6814cacf4531495efed3142dc0d137fcbb8b71158f694988",
+      "mutated_exit": 1,
+      "observed": "DEP003 'yaml'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.4
+    },
+    "bandit": {
+      "name": "bandit",
+      "claim": "bandit rejects a shell command",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        "/usr/bin/just",
+        "security-audit"
+      ],
+      "expected": "B602",
+      "baseline_exit": 0,
+      "mutated_sha256": "de12f0ab94368409647fc218e92f1f4eb70f3ba6cd670c17a8afdcc77eb4bcfd",
+      "mutated_exit": 1,
+      "observed": "B602",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 18.6
+    },
+    "semgrep": {
+      "name": "semgrep",
+      "claim": "the project semgrep rules reject eval",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        "uvx",
+        "--from",
+        "semgrep==1.185.0",
+        "semgrep",
+        "scan",
+        "--error",
+        "--quiet",
+        "--metrics=off",
+        "--config",
+        "semgrep/rules.yml",
+        "src"
+      ],
+      "expected": "no-eval-exec",
+      "baseline_exit": 0,
+      "mutated_sha256": "b6b5c64ecc6a27568d656f77c245ee9d78b6c9520b548ce7f4621b505abd5c1c",
+      "mutated_exit": 1,
+      "observed": "no-eval-exec",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.4
+    },
+    "gitleaks": {
+      "name": "gitleaks",
+      "claim": "gitleaks rejects a committed AWS key",
+      "path": "src/neodesk/paths.py",
+      "command": [
+        "gitleaks",
+        "git",
+        "--redact",
+        "--no-banner",
+        "."
+      ],
+      "expected": "leaks found: [1-9]",
+      "baseline_exit": 0,
+      "mutated_sha256": "f774e8078322ccce1c5a4e8109935c2a2108bfee26619c547d36dc21f3b2edc0",
+      "mutated_exit": 1,
+      "observed": "leaks found: 1",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.0
+    },
+    "pip-audit": {
+      "name": "pip-audit",
+      "claim": "pip-audit rejects a locked dependency with a known vulnerability",
+      "path": "pyproject.toml",
+      "command": [
+        "bash",
+        "-c",
+        "uv export --locked --format requirements-txt --no-emit-project -q -o .r.txt && .venv/bin/pip-audit -r .r.txt --require-hashes --disable-pip --progress-spinner off"
+      ],
+      "expected": "jinja2\\s+2\\.11\\.2\\s+\\S+",
+      "baseline_exit": 0,
+      "mutated_sha256": "8bc61568be92f01b264350aab9f82c756a37fbb1472f539d2bdb135cd6185200",
+      "mutated_exit": 1,
+      "observed": "jinja2 2.11.2  PYSEC-2021-66",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.3
+    },
+    "osv-scanner": {
+      "name": "osv-scanner",
+      "claim": "osv-scanner rejects a vulnerable package in the lockfile",
+      "path": "pyproject.toml",
+      "command": [
+        "osv-scanner",
+        "scan",
+        "source",
+        "--lockfile",
+        "uv.lock"
+      ],
+      "expected": "jinja2\\s*\\|\\s*2\\.11\\.2",
+      "baseline_exit": 0,
+      "mutated_sha256": "8bc61568be92f01b264350aab9f82c756a37fbb1472f539d2bdb135cd6185200",
+      "mutated_exit": 1,
+      "observed": "jinja2  | 2.11.2",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.3
+    },
+    "shellcheck": {
+      "name": "shellcheck",
+      "claim": "shellcheck rejects an unchecked cd in the PKGBUILD",
+      "path": "packaging/arch/PKGBUILD",
+      "command": [
+        "/usr/bin/just",
+        "lint"
+      ],
+      "expected": "SC2164",
+      "baseline_exit": 0,
+      "mutated_sha256": "5fa0539467580e421245d7c83b3d29660eeec57748b7b653734bf4db2cfffc79",
+      "mutated_exit": 1,
+      "observed": "SC2164",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 1.2
+    },
+    "actionlint": {
+      "name": "actionlint",
+      "claim": "actionlint rejects an invalid workflow expression",
+      "path": ".github/workflows/ci.yml",
+      "command": [
+        "actionlint"
+      ],
+      "expected": "\\[expression\\]",
+      "baseline_exit": 0,
+      "mutated_sha256": "8aa40dc2b36ccbbbba7d0e8cf3ac93958a8bafec2613659ae0311104cca8fd55",
+      "mutated_exit": 1,
+      "observed": "[expression]",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 0.4
+    },
+    "zizmor": {
+      "name": "zizmor",
+      "claim": "zizmor rejects a checkout that keeps credentials",
+      "path": ".github/workflows/ci.yml",
+      "command": [
+        "zizmor",
+        "--offline",
+        "--min-severity=low",
+        ".github/workflows"
+      ],
+      "expected": "artipacked",
+      "baseline_exit": 0,
+      "mutated_sha256": "698757169b765076652c3159fee0765d42bef7a66f5c7b451f1f98ff111e5e18",
+      "mutated_exit": 13,
+      "observed": "artipacked",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 0.4
+    }
+  },
+  "source_revision": "60f8f89ed0c49df7a59149d4c1371551388cd6ff"
+}

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Build the package from the current commit in a clean Arch container, install it, run namcap and smoke-test it.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=archlinux:base-devel
+version=$(sed -n 's/^pkgver=//p' "$here/PKGBUILD")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+cp "$here/PKGBUILD" "$work/"
+git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk-$version.tar.gz" HEAD
+
+docker run --rm -v "$work:/build" "$image" bash -euo pipefail -c '
+	cd /build
+	# shellcheck disable=SC1091
+	deps=$(source PKGBUILD && echo "${depends[*]} ${makedepends[*]}")
+	# shellcheck disable=SC2086
+	pacman -Sy --noconfirm --needed namcap $deps >/dev/null
+	useradd -m builder
+	chown -R builder /build
+	su builder -c "makepkg --noconfirm"
+	pkg=$(ls neodesk-*.pkg.tar.zst)
+	pacman -U --noconfirm "$pkg" >/dev/null
+	namcap PKGBUILD
+	namcap_out=$(namcap "$pkg")
+	echo "$namcap_out"
+	if grep -q " E: " <<<"$namcap_out"; then echo "namcap reported errors" >&2; exit 1; fi
+	neodesk --version
+	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp neodesk config check
+	test -f /usr/lib/systemd/user/neodesk-warm.service
+	echo "package check passed"
+'

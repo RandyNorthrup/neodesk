@@ -1,0 +1,15 @@
+# Configuration
+
+NeoDesk reads one file: `$XDG_CONFIG_HOME/neodesk/config.toml` (normally `~/.config/neodesk/config.toml`). It is
+created with every default the first time any `neodesk` command runs. NeoDesk Settings rewrites it; values you edit
+by hand are kept, comments are regenerated.
+
+An unknown section or key, or a value outside its range, stops NeoDesk with a message naming the file, line and key.
+Check a file with `neodesk config check`; list the effective values with `neodesk config show`.
+
+## `[appearance]`
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `theme` | `"rose-gold"` | `rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand` | Desktop theme |
+| `animations` | `"full"` | `full`, `reduced`, `off` | Animation level; `reduced` and `off` also follow the system setting |

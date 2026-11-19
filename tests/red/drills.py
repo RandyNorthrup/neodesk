@@ -1,0 +1,412 @@
+"""Red drills: prove each gate and key behaviour test rejects a defect it exists to catch.
+
+For every drill, in a disposable copy of the repository (never the working tree):
+baseline green -> inject exactly one defect -> the same command fails with the expected diagnostic ->
+restore the original bytes (verified by hash) -> green again.
+The harness exits non-zero if any defect survives, fails for the wrong reason, or restoration fails.
+Evidence (commands, exit codes, matched diagnostics) is written to reports/red-drills.json.
+
+Usage: python tests/red/drills.py [drill-name ...]
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+ROOT = Path(__file__).resolve().parents[2]
+REPORT = ROOT / "reports" / "red-drills.json"
+COMMAND_TIMEOUT_S = 900
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+GIT = shutil.which("git") or "git"
+JUST = shutil.which("just") or "just"
+
+
+@dataclass(frozen=True)
+class Drill:
+    """One injected defect and the failure it must cause."""
+
+    name: str
+    claim: str
+    path: str
+    old: str
+    new: str
+    command: tuple[str, ...]
+    diagnostic: str
+    prepare: Callable[[Path], None] | None = field(default=None)
+
+
+def _just(recipe: str) -> tuple[str, ...]:
+    return (JUST, recipe)
+
+
+def _pytest(*args: str) -> tuple[str, ...]:
+    return (".venv/bin/pytest", "-p", "no:cacheprovider", "-q", *args)
+
+
+def _commit_all(copy: Path) -> None:
+    subprocess.run([GIT, "add", "-A"], cwd=copy, check=True, capture_output=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        [GIT, "-c", "user.name=drill", "-c", "user.email=drill@invalid", "commit", "-qm", "drill"],
+        cwd=copy,
+        check=True,
+        capture_output=True,
+    )
+
+
+def _relock(copy: Path) -> None:
+    subprocess.run(["uv", "lock", "-q"], cwd=copy, check=True, capture_output=True)  # noqa: S607
+
+
+FAKE_KEY = "AKIA" + "Q3EGRT7UMPBZ6XWN"  # synthetic, split so the real repository never contains it
+
+DRILLS = [
+    Drill(
+        "format",
+        "ruff format --check rejects unformatted code",
+        "src/neodesk/paths.py",
+        'APP_NAME = "neodesk"',
+        'APP_NAME   =   "neodesk"',
+        _just("format-check"),
+        r"would be reformatted\s+--> src/neodesk/paths\.py",
+    ),
+    Drill(
+        "lint",
+        "ruff rejects an unused import",
+        "src/neodesk/paths.py",
+        "import os\n",
+        "import os\nimport json\n",
+        _just("lint"),
+        r"F401 .*json",
+    ),
+    Drill(
+        "typecheck",
+        "mypy rejects a wrong return type",
+        "src/neodesk/paths.py",
+        "        return self.config_home / APP_NAME / CONFIG_FILE_NAME",
+        "        return str(self.config_home / APP_NAME / CONFIG_FILE_NAME)",
+        _just("typecheck"),
+        r'Incompatible return value type \(got "str",\s+expected "Path"\)',
+    ),
+    Drill(
+        "test-config-default",
+        "AC-CONFIG-1: the documented default theme is asserted",
+        "src/neodesk/config.py",
+        'theme: str = _setting("rose-gold",',
+        'theme: str = _setting("slate",',
+        _pytest("tests/unit/test_config.py"),
+        r"assert 'theme = \"rose-gold\"' in",
+    ),
+    Drill(
+        "test-config-line",
+        "AC-CONFIG-2: errors name the line of the offending key",
+        "src/neodesk/config.py",
+        "    for number, raw in enumerate(text.splitlines(), start=1):",
+        "    for number, raw in enumerate(text.splitlines(), start=2):",
+        _pytest("tests/unit/test_config.py"),
+        r"Regex pattern did not match",
+    ),
+    Drill(
+        "test-xdg-relative",
+        "AC-CONFIG-3: relative XDG values are ignored",
+        "src/neodesk/paths.py",
+        "    return path if path.is_absolute() else None",
+        "    return path",
+        _pytest("tests/unit/test_paths.py"),
+        r"test_absolute_overrides_are_used_and_relative_ones_ignored",
+    ),
+    Drill(
+        "test-socket-mode",
+        "AC-SEC-2: sockets are created 0600",
+        "src/neodesk/ipc.py",
+        "SOCKET_MODE = 0o600",
+        "SOCKET_MODE = 0o666",
+        _pytest("tests/unit/test_ipc.py"),
+        r"test_listening_socket_is_private_and_removed",
+    ),
+    Drill(
+        "test-protocol-version",
+        "Requests with an unknown protocol version are rejected",
+        "src/neodesk/ipc.py",
+        '    if payload.get("v") != PROTOCOL_VERSION:',
+        '    if payload.get("v") not in (PROTOCOL_VERSION, 2):',
+        _pytest("tests/unit/test_ipc.py"),
+        r"DID NOT RAISE",
+    ),
+    Drill(
+        "test-warm-dispatch",
+        "The warm host rejects unknown commands by name",
+        "src/neodesk/warm.py",
+        'return ipc.reply_error(f"unknown command {request.cmd!r}")',
+        "return ipc.reply_ok(None)",
+        _pytest("tests/integration/test_warm.py"),
+        r"DID NOT RAISE",
+    ),
+    Drill(
+        "test-ui-anchor",
+        "Layer surfaces anchored to every edge cover the whole output",
+        "src/neodesk/ui/layer_shell.py",
+        "getattr(_lib.Edge, edge.value), edge in edges)",
+        "getattr(_lib.Edge, edge.value), False)",
+        _pytest("tests/ui/test_harness.py"),
+        r"assert \[\(255, 0, 0\),.*\(0, 0, 0\)\] == \[\(255, 0, 0\)",
+    ),
+    Drill(
+        "coverage-floor",
+        "the coverage floor rejects untested code",
+        "src/neodesk/paths.py",
+        'SOCKET_SUFFIX = ".sock"\n',
+        'SOCKET_SUFFIX = ".sock"\n\n\ndef untested(n: int) -> int:\n'
+        + "".join(f"    n += {i}\n" for i in range(60))
+        + "    return n\n",
+        _just("test"),
+        r"FAIL Required test coverage of \d+% not reached",
+    ),
+    Drill(
+        "vulture",
+        "vulture rejects an unused function",
+        "src/neodesk/paths.py",
+        'SOCKET_SUFFIX = ".sock"\n',
+        'SOCKET_SUFFIX = ".sock"\n\n\ndef _never_called() -> None:\n    """Unused."""\n',
+        _just("deadcode"),
+        r"unused function '_never_called'",
+    ),
+    Drill(
+        "deptry",
+        "deptry rejects an undeclared dependency",
+        "src/neodesk/paths.py",
+        "import os\n",
+        "import os\n\nimport yaml  # noqa: F401\n",
+        _just("deadcode"),
+        r"DEP00[134] 'yaml'",
+    ),
+    Drill(
+        "bandit",
+        "bandit rejects a shell command",
+        "src/neodesk/paths.py",
+        'SOCKET_SUFFIX = ".sock"\n',
+        'SOCKET_SUFFIX = ".sock"\n\n\ndef _run(cmd: str) -> None:\n    """Run."""\n'
+        "    import subprocess  # noqa: PLC0415\n\n    subprocess.run(cmd, shell=True, check=False)  # noqa: S602\n",
+        _just("security-audit"),
+        r"B602",
+    ),
+    Drill(
+        "semgrep",
+        "the project semgrep rules reject eval",
+        "src/neodesk/paths.py",
+        "    path = Path(value)\n",
+        "    path = Path(eval(value))  # noqa: S307  # nosec B307\n",
+        (
+            "uvx",
+            "--from",
+            "semgrep==1.185.0",
+            "semgrep",
+            "scan",
+            "--error",
+            "--quiet",
+            "--metrics=off",
+            "--config",
+            "semgrep/rules.yml",
+            "src",
+        ),
+        r"no-eval-exec",
+    ),
+    Drill(
+        "gitleaks",
+        "gitleaks rejects a committed AWS key",
+        "src/neodesk/paths.py",
+        'SOCKET_SUFFIX = ".sock"\n',
+        f'SOCKET_SUFFIX = ".sock"\nAWS_KEY = "{FAKE_KEY}"\n',
+        ("gitleaks", "git", "--redact", "--no-banner", "."),
+        r"leaks found: [1-9]",
+        prepare=_commit_all,
+    ),
+    Drill(
+        "pip-audit",
+        "pip-audit rejects a locked dependency with a known vulnerability",
+        "pyproject.toml",
+        '    "bandit==1.9.4",\n',
+        '    "bandit==1.9.4",\n    "jinja2==2.11.2",\n',
+        (
+            "bash",
+            "-c",
+            (
+                "uv export --locked --format requirements-txt --no-emit-project -q -o .r.txt && "
+                ".venv/bin/pip-audit -r .r.txt --require-hashes --disable-pip --progress-spinner off"
+            ),
+        ),
+        r"jinja2\s+2\.11\.2\s+\S+",
+        prepare=_relock,
+    ),
+    Drill(
+        "osv-scanner",
+        "osv-scanner rejects a vulnerable package in the lockfile",
+        "pyproject.toml",
+        '    "bandit==1.9.4",\n',
+        '    "bandit==1.9.4",\n    "jinja2==2.11.2",\n',
+        ("osv-scanner", "scan", "source", "--lockfile", "uv.lock"),
+        r"jinja2\s*\|\s*2\.11\.2",
+        prepare=_relock,
+    ),
+    Drill(
+        "shellcheck",
+        "shellcheck rejects an unchecked cd in the PKGBUILD",
+        "packaging/arch/PKGBUILD",
+        '\tcd "$pkgname-$pkgver" || exit 1\n\tpython -m build',
+        '\tcd "$pkgname-$pkgver"\n\tpython -m build',
+        _just("lint"),
+        r"SC2164",
+    ),
+    Drill(
+        "actionlint",
+        "actionlint rejects an invalid workflow expression",
+        ".github/workflows/ci.yml",
+        "group: ci-${{ github.ref }}",
+        "group: ci-${{ github.nonexistent_context_key( }}",
+        ("actionlint",),
+        r"\[expression\]",
+    ),
+    Drill(
+        "zizmor",
+        "zizmor rejects a checkout that keeps credentials",
+        ".github/workflows/ci.yml",
+        "        with:\n          persist-credentials: false\n          fetch-depth: 0\n",
+        "        with:\n          fetch-depth: 0\n",
+        ("zizmor", "--offline", "--min-severity=low", ".github/workflows"),
+        r"artipacked",
+    ),
+]
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _copy_repo(dest: Path) -> None:
+    files = subprocess.run(  # noqa: S603
+        [GIT, "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    ).stdout.split(b"\0")
+    for raw in filter(None, files):
+        rel = Path(os.fsdecode(raw))
+        src = ROOT / rel
+        if src.is_file():
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest / rel)
+    (dest / ".venv").symlink_to(ROOT / ".venv")
+    subprocess.run([GIT, "init", "-q", "-b", "main"], cwd=dest, check=True)  # noqa: S603
+    _commit_all(dest)
+
+
+def _run(command: tuple[str, ...], cwd: Path) -> tuple[int, str]:
+    env = dict(os.environ) | {"PYTHONPATH": f"{cwd / 'src'}:{cwd}", "NO_COLOR": "1"}
+    proc = subprocess.run(  # noqa: S603
+        command, cwd=cwd, env=env, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False
+    )
+    return proc.returncode, ANSI.sub("", proc.stdout + proc.stderr)
+
+
+def _restore_git(copy: Path) -> None:
+    subprocess.run([GIT, "reset", "-q", "--soft", "HEAD~1"], cwd=copy, check=False, capture_output=True)  # noqa: S603
+
+
+def run_drill(drill: Drill, copy: Path) -> dict[str, object]:
+    """Execute one drill in ``copy``; the returned record has ok=True only for a correct red and restored green."""
+    target = copy / drill.path
+    original = target.read_bytes()
+    before = _sha(target)
+    record: dict[str, object] = {
+        "name": drill.name,
+        "claim": drill.claim,
+        "path": drill.path,
+        "command": list(drill.command),
+        "expected": drill.diagnostic,
+    }
+    base_exit, base_out = _run(drill.command, copy)
+    record["baseline_exit"] = base_exit
+    if base_exit != 0:
+        record |= {"ok": False, "error": "baseline not green", "output": base_out[-3000:]}
+        return record
+    text = original.decode()
+    if text.count(drill.old) != 1:
+        record |= {"ok": False, "error": f"mutation anchor found {text.count(drill.old)} times, expected 1"}
+        return record
+    lock = copy / "uv.lock"
+    lock_bytes = lock.read_bytes()
+    committed = False
+    try:
+        target.write_text(text.replace(drill.old, drill.new), encoding="utf-8")
+        record["mutated_sha256"] = _sha(target)
+        if drill.prepare is not None:
+            drill.prepare(copy)
+            committed = drill.prepare is _commit_all
+        mutated_exit, mutated_out = _run(drill.command, copy)
+    finally:
+        if committed:
+            _restore_git(copy)
+        target.write_bytes(original)
+        lock.write_bytes(lock_bytes)
+        (copy / ".r.txt").unlink(missing_ok=True)
+    record["mutated_exit"] = mutated_exit
+    match = re.search(drill.diagnostic, mutated_out)
+    record["observed"] = match.group(0) if match else None
+    restored = _sha(target) == before
+    after_exit, after_out = _run(drill.command, copy)
+    record |= {"restored_exit": after_exit, "restored_identical": restored}
+    record["ok"] = mutated_exit > 0 and match is not None and restored and after_exit == 0
+    if not record["ok"]:
+        record["output"] = (mutated_out if match is None else after_out)[-3000:]
+    return record
+
+
+def main() -> int:
+    """Run the selected drills (default: all) and write the report."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("names", nargs="*", help="drills to run (default: all)")
+    args = parser.parse_args()
+    selected = [d for d in DRILLS if not args.names or d.name in args.names]
+    unknown = set(args.names) - {d.name for d in DRILLS}
+    if unknown or not selected:
+        print(f"unknown drills: {sorted(unknown)}" if unknown else "no drills selected", file=sys.stderr)
+        return 2
+    results = []
+    with tempfile.TemporaryDirectory(prefix="neodesk-drills-") as tmp:
+        copy = Path(tmp)
+        _copy_repo(copy)
+        for drill in selected:
+            started = time.monotonic()
+            record = run_drill(drill, copy)
+            record["seconds"] = round(time.monotonic() - started, 1)
+            results.append(record)
+            status = "caught" if record["ok"] else "FAILED"
+            print(f"{status:7} {drill.name:24} {record.get('observed') or record.get('error', '')}", flush=True)
+    source = subprocess.run([GIT, "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False)  # noqa: S603
+    REPORT.parent.mkdir(exist_ok=True)
+    existing = json.loads(REPORT.read_text()) if REPORT.exists() and args.names else {"drills": {}}
+    existing["drills"] |= {r["name"]: r for r in results}
+    existing["source_revision"] = source.stdout.strip() or None
+    REPORT.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
+    failed = [r["name"] for r in results if not r["ok"]]
+    print(
+        f"{len(results) - len(failed)}/{len(results)} drills caught their defect"
+        + (f"; failed: {failed}" if failed else "")
+    )
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
