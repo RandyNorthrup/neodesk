@@ -17,12 +17,15 @@ from tests.ui.test_uikit import accessible_tree
 pytestmark = pytest.mark.ui
 
 HERE = Path(__file__).parent
+ROOT = HERE.parents[1]
+# The helper scripts import tests.ui.*; the package must come from this checkout's src, not an installed copy.
+PYTHONPATH = f"{ROOT / 'src'}:{ROOT}"
 PAGES = ("appearance", "dock", "wallpaper", "privacy", "about")
 
 
 def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
     assert run(
-        "settings_behaviour.py", tmp_path, app_env(tmp_path, xdg_env) | {"PYTHONPATH": str(HERE.parents[1])}
+        "settings_behaviour.py", tmp_path, app_env(tmp_path, xdg_env) | {"PYTHONPATH": PYTHONPATH}
     ) == [
         "opens on the requested page: True",
         "a switch changes the real setting: True",
@@ -41,7 +44,7 @@ def test_every_settings_control_is_named(
 ) -> None:
     for key, value in app_env(tmp_path, xdg_env).items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setenv("PYTHONPATH", str(HERE.parents[1]))
+    monkeypatch.setenv("PYTHONPATH", PYTHONPATH)
     nodes = accessible_tree(HERE / "settings_a11y.py", tmp_path, [page])
     interactive = [n for n in nodes if n["interactive"] and n["showing"]]
     assert interactive, "the page has controls"

@@ -765,7 +765,94 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 3.2
+    },
+    "test-settings-rejects-invalid": {
+      "name": "test-settings-rejects-invalid",
+      "claim": "AC-SHELL-1: an invalid value is explained and never saved",
+      "path": "src/neodesk/settings/context.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_settings_backends.py",
+        "-k",
+        "context"
+      ],
+      "expected": "DID NOT RAISE",
+      "baseline_exit": 0,
+      "mutated_sha256": "9f017fedcd1d97eb9f5fb158175533dd6c32d0305e03df94441bcaac1b6e2e9e",
+      "mutated_exit": 1,
+      "observed": "DID NOT RAISE",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.6
+    },
+    "test-settings-sidebar-names": {
+      "name": "test-settings-sidebar-names",
+      "claim": "AC-A11Y-1: Settings pages in the sidebar are named",
+      "path": "src/neodesk/settings/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_settings.py",
+        "-k",
+        "named and about"
+      ],
+      "expected": "'role': 'list item', 'name': ''",
+      "baseline_exit": 0,
+      "mutated_sha256": "1df3fd219559e43f671bcccc3da3eb57f0563915f526298650d0cd9d05e46b65",
+      "mutated_exit": 0,
+      "observed": null,
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": false,
+      "output": ".                                                                        [100%]\n1 passed, 6 deselected in 14.44s\n",
+      "seconds": 46.0
+    },
+    "test-hypr-include-last": {
+      "name": "test-hypr-include-last",
+      "claim": "NeoDesk's Hyprland settings are loaded last so they win",
+      "path": "src/neodesk/compositor/hyprland_settings.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_hyprland_settings.py"
+      ],
+      "expected": "the include is last so NeoDesk's values win|AssertionError",
+      "baseline_exit": 0,
+      "ok": false,
+      "error": "mutation anchor found 0 times, expected 1",
+      "seconds": 1.5
+    },
+    "test-helper-image-magic": {
+      "name": "test-helper-image-magic",
+      "claim": "AC-SEC-1: the login background must really be a PNG or JPEG",
+      "path": "src/neodesk/helper/main.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_helper.py",
+        "-k",
+        "sddm_background"
+      ],
+      "expected": "test_sddm_background_refuses_anything_but_a_small_png_or_jpeg\\[fake\\.png",
+      "baseline_exit": 0,
+      "mutated_sha256": "5248b80f79b46f5833352c898e668d8676049d5b14d5ab311e96e048eb53fbf4",
+      "mutated_exit": 1,
+      "observed": "test_sddm_background_refuses_anything_but_a_small_png_or_jpeg[fake.png",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.7
     }
   },
-  "source_revision": "ff21808202335b1fb6d93b9dbbf6d9822aeb3ab2"
+  "source_revision": "5b4ec32181276b40bb91459d9cd22d3472deea63"
 }
