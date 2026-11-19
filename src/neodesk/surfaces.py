@@ -1,11 +1,13 @@
 """Every resident NeoDesk surface, created once in the warm host, and the requests that drive them."""
 
+import logging
 from pathlib import Path
 
 from gi.repository import Gio, GLib
 
 from neodesk import app_overrides, config, desktop_entries, ipc, launching, paths
 from neodesk.all_apps.window import AllApps
+from neodesk.compositor.base import CompositorError
 from neodesk.compositor.hyprland import Hyprland
 from neodesk.compositor.hyprland_settings import Store as HyprStore
 from neodesk.connectivity import Connectivity
@@ -40,6 +42,8 @@ from neodesk.theme import apply, model
 from neodesk.ui import prompt
 from neodesk.ui.style import Stylesheet
 from neodesk.wallpaper.surface import Wallpaper
+
+log = logging.getLogger(__name__)
 
 
 def _text(args: dict[str, ipc.JsonValue], key: str) -> str:
@@ -85,6 +89,10 @@ class Surfaces:
         self.desktop = Desktop(xdg)
         self.desktop.on_config_changed.append(self._config_changed)
         hypr = HyprStore(xdg, self.compositor.eval_lua, self.compositor.reload)
+        try:
+            dock_page.apply_wake_key(hypr, cfg.dock.wake_key)
+        except CompositorError:
+            log.exception("could not bind the dock key in Hyprland; tapping Super will not open the dock")
         self.prompt = prompt.Prompt()
         network, bluetooth = _network(self.desktop), _bluetooth(self.desktop)
         self.connectivity = Connectivity(network, bluetooth, self.prompt, self.desktop.changed, self._login_pages)

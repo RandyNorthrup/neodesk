@@ -4,7 +4,7 @@ BASIC
   Items 'Pinned apps, left to right' add='Add…' reorderable=True
   Choice 'Pin an app'
  Waking the orb
-  Choice 'Wake key' — Tapping Super alone wakes the orb; Super used in a shortcut does not
+  Choice 'Wake key' — Tapping Super alone opens the dock; Super used in a shortcut does not
     · 'super-tap': Tap Super
     · 'none': None
   Toggle 'Wake when the pointer comes near'

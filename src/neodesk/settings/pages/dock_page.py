@@ -12,7 +12,24 @@ from neodesk.settings import controls as c
 from neodesk.settings.context import Desktop
 
 APPS_TTL_S = 5.0
-WAKE_BIND = Bind("SUPER + SUPER_L", "neodesk dock wake", release=True)
+WAKE_BIND = Bind("SUPER + SUPER_L", "neodesk dock toggle", release=True)
+WAKE_COMMANDS = ("neodesk dock wake", WAKE_BIND.command)  # earlier versions bound the tap to only wake the orb
+
+
+def apply_wake_key(hypr: HyprStore, key: str) -> bool:
+    """Make Hyprland's key bindings match the ``[dock] wake_key`` setting; returns whether they changed.
+
+    The setting is the source of truth: the warm host calls this when it starts (so the default "super-tap"
+    works without ever opening Settings), and Settings calls it when the setting changes. Hyprland reloads its
+    configuration when the bindings change, so the tap works at once.
+    """
+    others = [b for b in hypr.settings.binds if b.command not in WAKE_COMMANDS]
+    wanted = [*others, WAKE_BIND] if key == "super-tap" else others
+    if wanted == hypr.settings.binds:
+        return False
+    hypr.set_binds(wanted)
+    hypr.reload()
+    return True
 
 
 class DockPage:
@@ -66,13 +83,12 @@ class DockPage:
             self.set_pins(pins.pin(self.dock().pinned, app_id, self.installed()))
 
     def set_wake_key(self, key: str) -> None:
-        """Bind (or unbind) the wake key in the compositor."""
+        """Bind (or unbind) the dock key in the compositor."""
         if self.hypr is None:
             msg = "the wake key needs Hyprland"
             raise c.SettingError(msg)
-        binds = [b for b in self.hypr.settings.binds if b.command != WAKE_BIND.command]
         try:
-            self.hypr.set_binds([*binds, WAKE_BIND] if key == "super-tap" else binds)
+            apply_wake_key(self.hypr, key)
         except CompositorError as err:
             raise c.SettingError(str(err)) from err
         self.desktop.set_config("dock", "wake_key", key)
@@ -111,7 +127,7 @@ class DockPage:
                         lambda: [("super-tap", "Tap Super"), ("none", "None")],
                         lambda: self.dock().wake_key,
                         self.set_wake_key,
-                        "Tapping Super alone wakes the orb; Super used in a shortcut does not",
+                        "Tapping Super alone opens the dock; Super used in a shortcut does not",
                     ),
                     c.Toggle(
                         "Wake when the pointer comes near",

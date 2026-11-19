@@ -80,10 +80,10 @@ class DockConfig:
         DEFAULT_PINS,
         "Pinned apps, left to right: desktop file ids, or @file-manager @web-browser @terminal @text-editor",
     )
-    wake_key: str = _setting("super-tap", "Key that wakes the orb", choices=WAKE_KEYS)
+    wake_key: str = _setting("super-tap", "Key that opens the dock (tap Super)", choices=WAKE_KEYS)
     wake_on_approach: bool = _setting(True, "Wake the orb when the pointer comes near")  # noqa: FBT003
     wake_distance: int = _setting(
-        140, "How near (logical pixels) the pointer must come to wake the orb", min=40, max=400
+        90, "How near (logical pixels) the pointer must come to the resting orb to wake it", min=40, max=400
     )
     orb_size: int = _setting(72, "Diameter of the awake orb in logical pixels", min=48, max=128)
     animation_speed: float = _setting(1.0, "Burst animation speed (2 = twice as fast)", min=0.25, max=4.0)

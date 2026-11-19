@@ -14,6 +14,15 @@ GLASS_ANGLE_DEG = 170
 RIM_ALPHA = 0.32
 FIELD_ALPHA = 0.85
 FOCUS_RING = Rgb(255, 255, 255)
+FOCUS_ALPHA = 0.6  # a focused field's outline
+SELECTION_ALPHA = 0.45  # selected text in fields
+HOVER_ALPHA = 0.06  # a list row under the pointer
+SELECTED_ALPHA = 0.28  # the selected row, a pressed or toggled button (accent)
+CONTROL_ALPHA = 0.08  # a button's fill (body-text colour)
+CONTROL_HOVER_ALPHA = 0.14
+CONTROL_RIM_ALPHA = 0.16  # a button's or field's edge
+TRACK_ALPHA = 0.16  # an off switch, a slider's or meter's empty track
+POPOVER_ALPHA = 0.97  # menus float over anything, so they are nearly opaque
 
 
 def _rgba(colour: Rgb, alpha: float) -> str:
@@ -53,4 +62,52 @@ window {{
 .neodesk-sheet {{ border-radius: {radius_px}px; }}
 .neodesk-field {{ background: {_rgba(theme.base, FIELD_ALPHA)}; color: {theme.hi.hex}; }}
 .neodesk-glass *:focus-visible {{ outline: 2px solid {FOCUS_RING.hex}; outline-offset: 2px; }}
+
+/* GTK's built-in style paints its own greys and blue on every control; on NeoDesk's glass the controls are tints
+   of the theme instead, so nothing reads as a grey block. */
+.neodesk-glass list, .neodesk-glass listview, .neodesk-glass gridview, .neodesk-glass scrolledwindow,
+.neodesk-glass viewport {{ background: transparent; color: inherit; }}
+.neodesk-glass row {{ background: transparent; }}
+.neodesk-glass row:hover {{ background: {_rgba(theme.light, HOVER_ALPHA)}; }}
+.neodesk-glass row:selected {{ background: {_rgba(theme.accent, SELECTED_ALPHA)}; color: {theme.hi.hex}; }}
+.neodesk-glass button {{
+  background: {_rgba(theme.light, CONTROL_ALPHA)}; border: 1px solid {_rgba(theme.light, CONTROL_RIM_ALPHA)};
+  color: {theme.light.hex}; box-shadow: none; text-shadow: none;
+}}
+.neodesk-glass button:hover {{ background: {_rgba(theme.light, CONTROL_HOVER_ALPHA)}; }}
+.neodesk-glass button:active, .neodesk-glass button:checked {{ background: {_rgba(theme.accent, SELECTED_ALPHA)}; }}
+.neodesk-glass button:disabled {{ opacity: 0.5; }}
+.neodesk-glass entry, .neodesk-glass spinbutton {{
+  background: {_rgba(theme.base, FIELD_ALPHA)}; border: 1px solid {_rgba(theme.light, CONTROL_RIM_ALPHA)};
+  color: {theme.hi.hex}; box-shadow: none;
+}}
+.neodesk-glass entry image {{ color: {theme.light.hex}; }}
+.neodesk-glass popover > contents, .neodesk-glass popover > arrow {{
+  background: {_rgba(theme.deep, POPOVER_ALPHA)}; border: 1px solid {_rgba(theme.light, RIM_ALPHA)};
+  color: {theme.light.hex}; box-shadow: none;
+}}
+.neodesk-glass popover modelbutton:hover, .neodesk-glass popover row:hover {{
+  background: {_rgba(theme.light, CONTROL_HOVER_ALPHA)};
+}}
+.neodesk-glass switch {{ background: {_rgba(theme.light, TRACK_ALPHA)}; border-color: transparent; }}
+.neodesk-glass switch slider {{ background: {theme.hi.hex}; border-color: transparent; box-shadow: none; }}
+.neodesk-glass scale trough, .neodesk-glass progressbar trough, .neodesk-glass levelbar trough {{
+  background: {_rgba(theme.light, TRACK_ALPHA)}; border-color: transparent;
+}}
+.neodesk-glass levelbar block.empty {{ background: transparent; }}
+.neodesk-glass scale slider {{  /* GTK sizes the track from the knob: keep its border, only hide it */
+  background: {theme.hi.hex}; border-color: transparent; box-shadow: none;
+}}
+.neodesk-glass separator {{ background: {_rgba(theme.light, CONTROL_RIM_ALPHA)}; }}
+
+/* GTK's built-in style hard-codes its blue for active controls; on NeoDesk's glass they take the theme accent. */
+.neodesk-glass switch:checked {{ background-color: {theme.accent.hex}; border-color: {theme.accent.hex}; }}
+.neodesk-glass scale highlight, .neodesk-glass progressbar progress, .neodesk-glass levelbar block.filled {{
+  background-color: {theme.accent.hex}; border-color: {theme.accent.hex};
+}}
+.neodesk-glass check:checked, .neodesk-glass radio:checked {{
+  background-color: {theme.accent.hex}; border-color: {theme.accent.hex}; color: {theme.bg.hex};
+}}
+.neodesk-glass entry:focus-within {{ outline-color: {_rgba(theme.accent, FOCUS_ALPHA)}; }}
+.neodesk-glass selection {{ background-color: {_rgba(theme.accent, SELECTION_ALPHA)}; color: {theme.hi.hex}; }}
 """

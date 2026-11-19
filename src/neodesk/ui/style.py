@@ -14,22 +14,25 @@ from neodesk.theme.render import neodesk_css  # noqa: E402
 if TYPE_CHECKING:
     from neodesk.theme import model
 
-# Shared widget styling that does not depend on the theme's colours.
+# Shared widget styling that does not depend on the theme's colours. Rules for buttons on the glass start with
+# .neodesk-glass so they outrank the theme stylesheet's general `.neodesk-glass button` (same provider).
 BASE_CSS = """
 window.neodesk-surface { background: transparent; }
 .neodesk-scrim { background: rgba(0, 0, 0, 0.35); }
 .neodesk-sheet { padding: 24px 28px; }
-.neodesk-tile { border-radius: 16px; padding: 8px; min-width: 96px; background: transparent; border: none; }
-.neodesk-tile:hover, .neodesk-tile:focus-visible { background: rgba(255, 255, 255, 0.08); }
+.neodesk-glass .neodesk-tile {
+  border-radius: 16px; padding: 8px; min-width: 96px; background: transparent; border: none;
+}
+.neodesk-glass .neodesk-tile:hover, .neodesk-glass .neodesk-tile:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+}
 .neodesk-tile label { font-size: 12px; }
-.neodesk-chip { border-radius: 999px; padding: 4px 12px; font-size: 12px; background: transparent; }
-.neodesk-chip:checked { font-weight: bold; }
+.neodesk-glass .neodesk-chip { border-radius: 999px; padding: 4px 12px; font-size: 12px; background: transparent; }
+.neodesk-glass .neodesk-chip:checked { font-weight: bold; }
 .neodesk-menu { border-radius: 14px; padding: 6px; }
-.neodesk-menu button { border-radius: 9px; padding: 8px 10px; background: transparent; border: none; }
-.neodesk-menu button:hover { background: rgba(255, 255, 255, 0.08); }
-.flip-out { transition: transform 220ms ease-in; transform: perspective(1400px) rotateY(90deg); }
-.flip-in { transition: transform 220ms ease-out; transform: perspective(1400px) rotateY(0deg); }
-.flip-start { transform: perspective(1400px) rotateY(-90deg); }
+.neodesk-glass.neodesk-menu button { border-radius: 9px; padding: 8px 10px; background: transparent; border: none; }
+.neodesk-glass.neodesk-menu button:hover { background: rgba(255, 255, 255, 0.08); }
+.flip-turning .neodesk-glass { backdrop-filter: none; }
 .reduced-motion, .reduced-motion * { transition: none; animation: none; }
 """
 
@@ -43,6 +46,11 @@ class Stylesheet:
         if display is None:
             msg = "no display: NeoDesk surfaces need the graphical session"
             raise RuntimeError(msg)
+        # Every NeoDesk theme is light text on dark glass, so GTK's own widget styling (buttons, entries, menus)
+        # must be its dark variant whatever the desktop's colour scheme is; with the light variant, button and
+        # label text is dark on the dark glass and entries are white.
+        settings = Gtk.Settings.get_for_display(display)
+        settings.props.gtk_interface_color_scheme = Gtk.InterfaceColorScheme.DARK
         self.provider = Gtk.CssProvider()
         self.theme = theme
         self.look = look or config.AppearanceConfig()

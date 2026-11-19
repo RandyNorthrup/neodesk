@@ -777,6 +777,42 @@ DRILLS = [
         _pytest("tests/ui/test_dock.py"),
         r"opening shows the click catcher: False",
     ),
+    Drill(
+        "dark-widgets",
+        "the All applications test rejects GTK's light style for its own parts (scrollbars, checks) on the glass",
+        "src/neodesk/ui/style.py",
+        "        settings.props.gtk_interface_color_scheme = Gtk.InterfaceColorScheme.DARK\n",
+        "",
+        _pytest("tests/ui/test_all_apps.py"),
+        r"GTK draws its own parts dark: False",
+    ),
+    Drill(
+        "search-typing",
+        "the All applications test rejects the hidden side's search overwriting what is typed (cursor jumps back)",
+        "src/neodesk/all_apps/window.py",
+        "        if self is not self.owner.shown:\n            return\n        self.owner.query = entry.get_text()",
+        "        self.owner.query = entry.get_text()",
+        _pytest("tests/ui/test_all_apps.py"),
+        r"typing keeps every letter in order: False",
+    ),
+    Drill(
+        "dock-key",
+        "the settings test rejects a dock key that is saved but never bound in Hyprland",
+        "src/neodesk/settings/pages/dock_page.py",
+        "    hypr.set_binds(wanted)\n    hypr.reload()\n",
+        "    hypr.set_binds(wanted)\n",
+        _pytest("tests/unit/test_settings_pages.py"),
+        r"a new binding takes effect at once|assert 0 == 1",
+    ),
+    Drill(
+        "slider-track",
+        "the Settings test rejects slider knobs styled without a border (GTK then draws no track)",
+        "src/neodesk/theme/render/neodesk_css.py",
+        "  background: {theme.hi.hex}; border-color: transparent; box-shadow: none;\n}}",
+        "  background: {theme.hi.hex}; border: none; box-shadow: none;\n}}",
+        _pytest("tests/ui/test_settings.py", "-k", "behaviour"),
+        r"a slider shows its track: False",
+    ),
 ]
 
 

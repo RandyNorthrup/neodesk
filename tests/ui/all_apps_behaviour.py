@@ -1,6 +1,7 @@
 """Drives the All applications overlay inside a real compositor and prints one result per line."""
 
 import sys
+from collections.abc import Callable
 
 from neodesk.ui import layer_shell
 
@@ -17,8 +18,55 @@ from neodesk.ui import flip, style  # noqa: E402
 SETTLE_MS = 300
 
 
+LIGHT_TEXT = 0.6  # relative luminance; the themes' body text is 0.7-0.9
+TYPED = "brow"
+KEY_INTERVAL_MS = 300  # longer than GTK's ~150 ms search delay, so every letter runs a search (as "abc" became "cab")
+SEARCH_SETTLE_MS = 600  # past GTK's search delay and the refresh it triggers
+POLL_MS = 50
+
+
 def labels(face: object) -> list[str]:
     return [app.name for _tile, app in face.tiles]  # type: ignore[attr-defined]
+
+
+def type_slowly(entry: Gtk.SearchEntry, letters: str, then: Callable[[], object]) -> None:
+    """Type ``letters`` into ``entry`` one at a time at the cursor, then call ``then``.
+
+    Like a keyboard, each letter comes after the previous search has run. (The hidden side's delayed copy used
+    to overwrite the text and send the cursor back to the start: "abc" became "cab".)
+    """
+    text = entry.get_delegate()
+    assert isinstance(text, Gtk.Text), "a search entry edits through its Gtk.Text"
+    left = list(letters)
+
+    def key() -> bool:
+        if not left:
+            then()
+            return False
+        position = text.get_position()
+        text.get_buffer().insert_text(position, left.pop(0), 1)
+        text.set_position(position + 1)
+        return True
+
+    GLib.timeout_add(KEY_INTERVAL_MS, key)
+
+
+def flip_to_front(overlay: window.AllApps, then: Callable[[], object]) -> None:
+    """Turn the card to the front, then call ``then`` once no flip is running.
+
+    A flip is ignored while one is running, so this waits for the card rather than guessing how long a flip takes.
+    """
+
+    def poll() -> bool:
+        if overlay.card.busy:
+            return True
+        if overlay.card.showing_back:
+            overlay.flip()
+            return True
+        then()
+        return False
+
+    GLib.timeout_add(POLL_MS, poll)
 
 
 def main() -> int:
@@ -42,6 +90,16 @@ def main() -> int:
     def step_open() -> bool:
         front = overlay.front
         print(f"grid lists every app by name: {labels(front) == ['Calculator', 'Test Browser']}", flush=True)
+        # The test desktop's colour scheme is GTK's default (light), as on a fresh install: text on the dark
+        # glass must still be light. With GTK's light style it was dark grey, barely visible.
+        tile_box = front.tiles[0][0].get_child()
+        tile_label = tile_box.get_last_child() if tile_box is not None else None
+        assert isinstance(tile_label, Gtk.Label), "a tile is its icon above its name"
+        text = tile_label.get_color()
+        light = 0.2126 * text.red + 0.7152 * text.green + 0.0722 * text.blue
+        print(f"tile names are light text on the glass: {light > LIGHT_TEXT}", flush=True)
+        scheme = Gtk.Settings.get_default().props.gtk_interface_color_scheme  # type: ignore[union-attr]
+        print(f"GTK draws its own parts dark: {scheme == Gtk.InterfaceColorScheme.DARK}", flush=True)
         overlay.query = "brow"
         overlay.refresh()
         print(f"search filters: {labels(front) == ['Test Browser']}", flush=True)
@@ -66,9 +124,30 @@ def main() -> int:
         return False
 
     def step_back() -> bool:
+        if overlay.card.busy:  # the test compositor draws slowly; wait for the card rather than a fixed time
+            return True
         print(f"star flips to favorites: {overlay.card.showing_back}", flush=True)
-        overlay.flip()
-        GLib.timeout_add(2 * flip.HALF_TURN_MS + 100, step_uninstall)
+        GLib.timeout_add(POLL_MS, step_flip_to_front)
+        return False
+
+    def step_flip_to_front() -> bool:
+        flip_to_front(overlay, then=lambda: type_slowly(overlay.front.search, TYPED, then=after_typing))
+        return False
+
+    def after_typing() -> None:
+        GLib.timeout_add(SEARCH_SETTLE_MS, step_typed)
+
+    def step_typed() -> bool:
+        front = overlay.front
+        text = front.search.get_text()
+        print(f"typing keeps every letter in order: {text == TYPED}", flush=True)
+        print(f"the cursor stays after the last letter: {front.search.get_position() == len(TYPED)}", flush=True)
+        print(f"the typed search filters: {labels(front) == ['Test Browser']}", flush=True)
+        overlay.surface.close()
+        overlay.open()
+        print(f"opening again starts with an empty search: {front.search.get_text() == ''}", flush=True)
+        front.search.set_text("")
+        GLib.timeout_add(SEARCH_SETTLE_MS, step_uninstall)
         return False
 
     def step_uninstall() -> bool:

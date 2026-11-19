@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gio, GLib, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk.settings import controls as c  # noqa: E402
 from neodesk.settings.arrangement_view import ArrangementView  # noqa: E402
@@ -14,6 +14,8 @@ from neodesk.ui import a11y  # noqa: E402
 ROW_SPACING = 12
 SLIDER_WIDTH_PX = 220
 METER_INTERVAL_MS = 100
+APP_ICON_PX = 32
+TEXT_WIDTH_CHARS = 34
 
 
 class Page:
@@ -87,7 +89,11 @@ class Page:
         return box
 
     def _row(self, control: c.Control) -> Gtk.Widget:
+        # A live list (networks, devices, apps) can be taller than the window: its label goes above it, where
+        # it stays in view, and the list takes the full width.
         row = Gtk.Box(spacing=ROW_SPACING)
+        if isinstance(control, c.Rows):
+            row.set_orientation(Gtk.Orientation.VERTICAL)
         row.add_css_class("settings-row")
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
         text.append(Gtk.Label(label=control.label, xalign=0))
@@ -248,8 +254,17 @@ class Page:
         return scale
 
     def _text(self, control: c.Text) -> Gtk.Widget:
-        entry = Gtk.Entry(placeholder_text=control.placeholder, valign=Gtk.Align.CENTER)
-        self.refreshers.append(lambda: entry.set_text(control.get()))
+        # Wide enough for a path or a font name to be read whole (GTK's default shows ~20 characters).
+        entry = Gtk.Entry(placeholder_text=control.placeholder, valign=Gtk.Align.CENTER, width_chars=TEXT_WIDTH_CHARS)
+
+        def refresh() -> None:
+            # Pages refresh when the system changes under them (a Wi-Fi scan, a device event); rewriting a
+            # field the user is typing in would undo their typing and put the cursor back at the start.
+            editing = bool(entry.get_state_flags() & Gtk.StateFlags.FOCUS_WITHIN)
+            if not editing and entry.get_text() != control.get():
+                entry.set_text(control.get())
+
+        self.refreshers.append(refresh)
         entry.connect("activate", lambda *_: self._apply(lambda: control.set(entry.get_text())))
         return entry
 
@@ -316,6 +331,10 @@ class Page:
         line = Gtk.Box(spacing=8)
         if row.icon:
             line.append(Gtk.Image.new_from_icon_name(row.icon))
+        if row.app_icon:
+            image = Gtk.Image.new_from_gicon(Gio.Icon.new_for_string(row.app_icon))
+            image.set_pixel_size(APP_ICON_PX)
+            line.append(image)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         text.append(Gtk.Label(label=row.title, xalign=0))
         if row.detail:

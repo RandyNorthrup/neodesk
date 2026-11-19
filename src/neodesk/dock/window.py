@@ -27,7 +27,10 @@ from neodesk.ui import a11y, layer_shell, orb  # noqa: E402
 BURST_MS = 380
 STAGGER_MS = 45
 SURFACE_MARGIN_PX = 24
-BOTTOM_MARGIN_PX = 12
+BOTTOM_MARGIN_PX = 4  # the orb grows up from just above the screen edge
+# While the dock is closed it takes pointer input only in a strip along the bottom of the screen this tall (a
+# window's status line), so it never takes a click meant for a window's input line just above.
+WAKE_STRIP_PX = 44
 FOLDED_SCALE = 0.35
 LEAVE_CLOSE_MS = 1200
 ICON_FRACTION = 0.6
@@ -172,9 +175,13 @@ class Dock:
 
     @property
     def orb_centre(self) -> tuple[float, float]:
-        """The orb's centre in surface coordinates."""
+        """The awake orb's centre in surface coordinates (the tiles burst from here)."""
+        return self.orb_centre_at(1.0)
+
+    def orb_centre_at(self, scale: float) -> tuple[float, float]:
+        """The orb's centre at ``scale``: it sits on the bottom margin and grows upwards."""
         width, height = self.size
-        return width / 2, height - BOTTOM_MARGIN_PX - self.settings.orb_size / 2
+        return width / 2, height - BOTTOM_MARGIN_PX - scale * self.settings.orb_size / 2
 
     def set_pins(self, apps: Sequence[desktop_entries.App]) -> None:
         """Rebuild the tiles for ``apps`` (All applications is added at the apex)."""
@@ -214,15 +221,18 @@ class Dock:
         return tile
 
     def _place_orb(self) -> None:
-        cx, cy = self.orb_centre
         look = wake.look(self._distance(), self.settings.wake_distance, self.settings.orb_size / 2)
         if self.is_open or self._awake():
             look = wake.Look(1.0, 1.0)
         half = self.settings.orb_size / 2
+        cx, cy = self.orb_centre_at(look.scale)
         transform = placed(cx, cy, look.scale, half)
         self.fixed.set_child_transform(self.orb_button, transform)
         self.orb_button.set_opacity(look.opacity)
-        self.orb.set_awake(look.scale > wake.REST_SCALE + 0.1)
+        awake = look.scale > wake.REST_SCALE + 0.1
+        if awake != self.orb.awake:
+            self.orb.set_awake(awake)
+            self._update_input_region()  # the awake orb reaches above the strip and must take its clicks
 
     def _place_tiles(self, elapsed_ms: float | None) -> None:
         cx, cy = self.orb_centre
@@ -248,11 +258,15 @@ class Dock:
         if self.is_open:
             region = cairo.Region(cairo.RectangleInt(0, 0, width, height))
         else:
-            cx, cy = self.orb_centre
-            reach = self.settings.wake_distance if self.settings.wake_on_approach else self.settings.orb_size / 2
+            cx, _cy = self.orb_centre
+            half = self.settings.orb_size / 2
+            reach = self.settings.wake_distance if self.settings.wake_on_approach else half
             region = cairo.Region(
-                cairo.RectangleInt(round(cx - reach), round(cy - reach), round(2 * reach), round(height - cy + reach))
+                cairo.RectangleInt(round(cx - reach), height - WAKE_STRIP_PX, round(2 * reach), WAKE_STRIP_PX)
             )
+            if self.orb.awake:
+                top = round(height - BOTTOM_MARGIN_PX - 2 * half)
+                region.union(cairo.RectangleInt(round(cx - half), top, round(2 * half), height - top))
         surface.set_input_region(region)
 
     # State --------------------------------------------------------------------------------------------------
@@ -362,7 +376,7 @@ class Dock:
     def _distance(self) -> float | None:
         if self.pointer is None:
             return None
-        cx, cy = self.orb_centre
+        cx, cy = self.orb_centre_at(wake.REST_SCALE)  # from the resting orb, the one the pointer approaches
         return math.hypot(self.pointer[0] - cx, self.pointer[1] - cy)
 
     def _moved(self, _controller: Gtk.EventControllerMotion, x: float, y: float) -> None:

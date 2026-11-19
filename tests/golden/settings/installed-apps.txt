@@ -3,7 +3,7 @@ BASIC
  Apps
   Text 'Search apps' placeholder='Name or keyword'
   Rows 'Installed apps' empty='No app matches'
-    · Viewer | Arch repositories · 2 MB | application-x-executable-symbolic | Modify, Uninstall (danger)
+    · Viewer | Arch repositories · 2 MB |  | Modify, Uninstall (danger)
  Modify
   Info 'App'
   Text 'Name' placeholder=''

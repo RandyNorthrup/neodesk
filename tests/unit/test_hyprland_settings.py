@@ -22,7 +22,7 @@ def test_lua_literals_escape_and_nest() -> None:
 
 
 def test_render_lists_every_kind_of_setting() -> None:
-    wake = hs.Bind("SUPER + SUPER_L", "neodesk dock wake", release=True)
+    wake = hs.Bind("SUPER + SUPER_L", "neodesk dock toggle", release=True)
     settings = hs.HyprSettings(
         config={"input": {"kb_layout": "us,de"}},
         monitors={"eDP-1": {"scale": 1.5}},
@@ -33,7 +33,7 @@ def test_render_lists_every_kind_of_setting() -> None:
     assert 'hl.env("XCURSOR_SIZE", "32")' in text
     assert 'hl.monitor({\n    output = "eDP-1",\n    scale = 1.5,\n})' in text
     assert 'kb_layout = "us,de"' in text
-    assert 'hl.bind("SUPER + SUPER_L", hl.dsp.exec_cmd("neodesk dock wake"), { release = true })' in text
+    assert 'hl.bind("SUPER + SUPER_L", hl.dsp.exec_cmd("neodesk dock toggle"), { release = true })' in text
 
 
 @pytest.fixture

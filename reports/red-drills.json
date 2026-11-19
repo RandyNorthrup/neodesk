@@ -1568,7 +1568,7 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 4.0
+      "seconds": 4.1
     },
     "theme-runner": {
       "name": "theme-runner",
@@ -1611,7 +1611,93 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 57.5
+    },
+    "dark-widgets": {
+      "name": "dark-widgets",
+      "claim": "the All applications test rejects GTK's light style for its own parts (scrollbars, checks) on the glass",
+      "path": "src/neodesk/ui/style.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_all_apps.py"
+      ],
+      "expected": "GTK draws its own parts dark: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "b6634387c0ae0133e24ce458ca990479240ad13b1b5dd7f1ee745c065c543703",
+      "mutated_exit": 1,
+      "observed": "GTK draws its own parts dark: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 36.7
+    },
+    "search-typing": {
+      "name": "search-typing",
+      "claim": "the All applications test rejects the hidden side's search overwriting what is typed (cursor jumps back)",
+      "path": "src/neodesk/all_apps/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_all_apps.py"
+      ],
+      "expected": "typing keeps every letter in order: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "3444ca83940fddcbca8b61cad6cff3e36d05ba866a2586fdd4c7353440841e7f",
+      "mutated_exit": 1,
+      "observed": "typing keeps every letter in order: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 39.6
+    },
+    "dock-key": {
+      "name": "dock-key",
+      "claim": "the settings test rejects a dock key that is saved but never bound in Hyprland",
+      "path": "src/neodesk/settings/pages/dock_page.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_settings_pages.py"
+      ],
+      "expected": "a new binding takes effect at once|assert 0 == 1",
+      "baseline_exit": 0,
+      "mutated_sha256": "1c1503bcfc074471629dd3a44f851b1741f01098470de75b2b187521cf764dd3",
+      "mutated_exit": 1,
+      "observed": "a new binding takes effect at once",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.0
+    },
+    "slider-track": {
+      "name": "slider-track",
+      "claim": "the Settings test rejects slider knobs styled without a border (GTK then draws no track)",
+      "path": "src/neodesk/theme/render/neodesk_css.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_settings.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "a slider shows its track: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "1a006c444319f0f5d4623fc93841c6db513388a04710743b160636a70c0021b4",
+      "mutated_exit": 1,
+      "observed": "a slider shows its track: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 22.9
     }
   },
-  "source_revision": "b73ad413461ae812a40eb0483123a6e6c367d367"
+  "source_revision": "f47e7ebaa8bded9582e762fa962f8497a5926c25"
 }

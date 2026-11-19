@@ -25,12 +25,16 @@ class FakeHypr:
     def __init__(self) -> None:
         self.settings = HyprSettings()
         self.env: dict[str, str] = {}
+        self.reloads = 0
 
     def set_env(self, name: str, value: str) -> None:
         self.env[name] = value
 
     def set_binds(self, binds: Sequence[Bind]) -> None:
         self.settings.binds = list(binds)
+
+    def reload(self) -> None:
+        self.reloads += 1
 
 
 def controls(spec: c.PageSpec) -> dict[str, Any]:  # each test knows which kind of control it reads
@@ -101,6 +105,9 @@ def test_dock_controls(desktop: Desktop) -> None:
     assert page.describe("@terminal") == "not installed (default terminal)"
     ctl["Wake key"].set("super-tap")
     assert hypr.settings.binds == [dock_page.WAKE_BIND]
+    assert hypr.reloads == 1, "a new binding takes effect at once"
+    ctl["Wake key"].set("super-tap")
+    assert hypr.reloads == 1, "an unchanged binding does not reload Hyprland"
     ctl["Wake key"].set("none")
     assert hypr.settings.binds == []
     assert desktop.load().dock.wake_key == "none"
@@ -236,3 +243,19 @@ def test_dock_page_lists_monitors(desktop: Desktop) -> None:
 
     offline = dock_page.DockPage(desktop, None, hyprland.Hyprland(broken), installed=list)
     assert offline.monitors() == [("", "Chosen by the compositor")]
+
+
+def test_the_configured_dock_key_is_applied_and_replaces_the_old_wake_binding() -> None:
+    # The warm host applies the setting when it starts: the default "super-tap" must work without Settings
+    # ever being opened, and a binding from an earlier version (the tap only woke the orb) is replaced.
+    hypr = FakeHypr()
+    old = Bind("SUPER + SUPER_L", "neodesk dock wake", release=True)
+    other = Bind("SUPER + B", "firefox")
+    hypr.settings.binds = [other, old]
+    assert dock_page.apply_wake_key(hypr, "super-tap")  # type: ignore[arg-type]
+    assert hypr.settings.binds == [other, dock_page.WAKE_BIND]
+    assert dock_page.WAKE_BIND.command == "neodesk dock toggle"
+    assert not dock_page.apply_wake_key(hypr, "super-tap")  # type: ignore[arg-type]
+    assert hypr.reloads == 1
+    assert dock_page.apply_wake_key(hypr, "none")  # type: ignore[arg-type]
+    assert hypr.settings.binds == [other]

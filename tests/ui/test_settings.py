@@ -56,6 +56,7 @@ def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "a nearby device can be paired: True",
         "a screen dragged onto the other snaps beside it: True",
         "the input level meter runs only while shown: True",
+        "a slider shows its track: True",
         "toggle closes: True",
     ]
 

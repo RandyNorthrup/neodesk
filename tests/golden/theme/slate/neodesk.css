@@ -26,3 +26,51 @@ window {
 .neodesk-sheet { border-radius: 24px; }
 .neodesk-field { background: rgba(22, 27, 34, 0.85); color: #eef2f7; }
 .neodesk-glass *:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+
+/* GTK's built-in style paints its own greys and blue on every control; on NeoDesk's glass the controls are tints
+   of the theme instead, so nothing reads as a grey block. */
+.neodesk-glass list, .neodesk-glass listview, .neodesk-glass gridview, .neodesk-glass scrolledwindow,
+.neodesk-glass viewport { background: transparent; color: inherit; }
+.neodesk-glass row { background: transparent; }
+.neodesk-glass row:hover { background: rgba(201, 211, 223, 0.06); }
+.neodesk-glass row:selected { background: rgba(138, 157, 182, 0.28); color: #eef2f7; }
+.neodesk-glass button {
+  background: rgba(201, 211, 223, 0.08); border: 1px solid rgba(201, 211, 223, 0.16);
+  color: #c9d3df; box-shadow: none; text-shadow: none;
+}
+.neodesk-glass button:hover { background: rgba(201, 211, 223, 0.14); }
+.neodesk-glass button:active, .neodesk-glass button:checked { background: rgba(138, 157, 182, 0.28); }
+.neodesk-glass button:disabled { opacity: 0.5; }
+.neodesk-glass entry, .neodesk-glass spinbutton {
+  background: rgba(22, 27, 34, 0.85); border: 1px solid rgba(201, 211, 223, 0.16);
+  color: #eef2f7; box-shadow: none;
+}
+.neodesk-glass entry image { color: #c9d3df; }
+.neodesk-glass popover > contents, .neodesk-glass popover > arrow {
+  background: rgba(31, 38, 48, 0.97); border: 1px solid rgba(201, 211, 223, 0.32);
+  color: #c9d3df; box-shadow: none;
+}
+.neodesk-glass popover modelbutton:hover, .neodesk-glass popover row:hover {
+  background: rgba(201, 211, 223, 0.14);
+}
+.neodesk-glass switch { background: rgba(201, 211, 223, 0.16); border-color: transparent; }
+.neodesk-glass switch slider { background: #eef2f7; border-color: transparent; box-shadow: none; }
+.neodesk-glass scale trough, .neodesk-glass progressbar trough, .neodesk-glass levelbar trough {
+  background: rgba(201, 211, 223, 0.16); border-color: transparent;
+}
+.neodesk-glass levelbar block.empty { background: transparent; }
+.neodesk-glass scale slider {  /* GTK sizes the track from the knob: keep its border, only hide it */
+  background: #eef2f7; border-color: transparent; box-shadow: none;
+}
+.neodesk-glass separator { background: rgba(201, 211, 223, 0.16); }
+
+/* GTK's built-in style hard-codes its blue for active controls; on NeoDesk's glass they take the theme accent. */
+.neodesk-glass switch:checked { background-color: #8a9db6; border-color: #8a9db6; }
+.neodesk-glass scale highlight, .neodesk-glass progressbar progress, .neodesk-glass levelbar block.filled {
+  background-color: #8a9db6; border-color: #8a9db6;
+}
+.neodesk-glass check:checked, .neodesk-glass radio:checked {
+  background-color: #8a9db6; border-color: #8a9db6; color: #0b0e12;
+}
+.neodesk-glass entry:focus-within { outline-color: rgba(138, 157, 182, 0.6); }
+.neodesk-glass selection { background-color: rgba(138, 157, 182, 0.45); color: #eef2f7; }

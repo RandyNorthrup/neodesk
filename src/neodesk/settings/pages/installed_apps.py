@@ -8,6 +8,7 @@ from neodesk.settings import controls as c
 from neodesk.settings.backends import packages
 
 APPS_SHOWN = 40
+FALLBACK_ICON = "application-x-executable"  # an app whose entry names no icon
 CATALOGUE_TTL_S = 30.0
 SORTS = {"name": "Name", "size": "Size (largest first)", "source": "Where it came from"}
 FILTERS = {
@@ -95,7 +96,8 @@ class InstalledAppsPage:
             if meta is not None and meta.removable:
                 label = "Really uninstall" if self.confirming == app.id else "Uninstall"
                 actions.append(c.RowAction(label, c.ignoring_text(self.remove, app.id), destructive=True))
-            rows.append(c.Row(app.name, detail.lstrip(" ·"), actions, "application-x-executable-symbolic"))
+            icon = app.icon.to_string() if app.icon is not None else None
+            rows.append(c.Row(app.name, detail.lstrip(" ·"), actions, app_icon=icon or FALLBACK_ICON))
         return rows
 
     def select(self, app_id: str) -> str:

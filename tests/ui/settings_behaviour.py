@@ -120,6 +120,18 @@ def main() -> int:
         settings.show_page("dock")
         print(f"pages re-read values changed elsewhere: {sliders[1].get_value() == 64}", flush=True)
         rows(settings)
+        settings.show_page("dock")
+        GLib.timeout_add(SETTLE_MS, lambda: step_drawn(sliders[1]))
+        return False
+
+    def step_drawn(slider: Gtk.Scale) -> bool:
+        # GTK sizes a slider's track from its knob's border; styling the knob without one collapsed the track
+        # to nothing, leaving a bare knob.
+        parts = [slider.get_first_child()]
+        while parts[-1] is not None:
+            parts.append(parts[-1].get_next_sibling())
+        troughs = [part for part in parts if part is not None and part.get_css_name() == "trough"]
+        print(f"a slider shows its track: {len(troughs) == 1 and troughs[0].get_height() > 0}", flush=True)
         print(f"toggle closes: {not settings.toggle()}", flush=True)
         loop.quit()
         return False

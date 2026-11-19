@@ -97,7 +97,8 @@ class Row:
     title: str
     detail: str
     actions: Sequence[RowAction] = ()
-    icon: str = ""
+    icon: str = ""  # a symbolic icon name, at text size
+    app_icon: str = ""  # an app's own icon (a Gio icon string: a name or an image file), at app size
 
 
 @dataclass(frozen=True)

@@ -75,8 +75,11 @@ class AllApps:
         return self.surface.is_open
 
     def open(self) -> None:
-        """Show the All applications side with a fresh app list."""
+        """Show the All applications side with a fresh app list and an empty search."""
         self.apps = desktop_entries.installed()
+        self.query = ""
+        for face in (self.front, self.back):
+            face.search.set_text("")  # last time's search would otherwise filter the new list
         self.card.reduced_motion = config.load(self.dirs.config_file).appearance.animations != "full"
         if self.card.showing_back:
             self.card.reduced_motion, motion = True, self.card.reduced_motion
@@ -107,6 +110,11 @@ class AllApps:
         if self.sort == model.Sort.LARGEST:
             self.refresh()
         return False
+
+    @property
+    def shown(self) -> _Face:
+        """The side of the card that is facing the user (the one being typed in)."""
+        return self.back if self.card.showing_back else self.front
 
     def refresh(self) -> None:
         """Rebuild both faces from the current search, category, sort and favourites."""
@@ -185,7 +193,9 @@ class _Face:
         body.append(self.empty)
         footer = Gtk.Box(halign=Gtk.Align.CENTER)
         footer.add_css_class("allapps-footer")
-        star = Gtk.Button(icon_name="starred-symbolic" if favorites_only else "non-starred-symbolic")
+        # Where the button goes: back to all apps, or to the favourites (a solid star in every icon theme; some
+        # themes draw "non-starred" at a third of the opacity, which is near-invisible on glass).
+        star = Gtk.Button(icon_name="view-app-grid-symbolic" if favorites_only else "starred-symbolic")
         star.add_css_class("allapps-star")
         star.add_css_class("accent-text")
         a11y.name(star, "Show all applications" if favorites_only else "Show favorites")
@@ -195,6 +205,11 @@ class _Face:
         self.tiles: list[tuple[Gtk.Button, desktop_entries.App]] = []
 
     def _searched(self, entry: Gtk.SearchEntry) -> None:
+        # Only the side being typed in sets the query. The hidden side's entry is a copy (see sync), and GTK
+        # reports its change ~150 ms later; letting that through wrote an older query back over the entry
+        # being typed in, which also put the cursor back at the start.
+        if self is not self.owner.shown:
+            return
         self.owner.query = entry.get_text()
         self.owner.refresh()
 

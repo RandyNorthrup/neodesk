@@ -21,10 +21,11 @@ def main() -> int:
     loop = GLib.MainLoop()
     closed: list[bool] = []
     surface = overlay.Overlay("neodesk-kit-test", "Kit test", on_closed=lambda: closed.append(True))
-    sheet, _body = glass.sheet("Sheet")
+    sheet, body = glass.sheet("Sheet")
     sheet.set_size_request(400, 300)
     surface.set_child(sheet)
     card = flip.FlipCard(Gtk.Label(label="front"), Gtk.Label(label="back"))
+    body.append(card)  # on screen: a card nobody can see flips at once
     card.reduced_motion = True
     click = Gtk.GestureClick()
 
@@ -45,13 +46,17 @@ def main() -> int:
         card.flip()
         print(f"reduced-motion flip is instant: {card.showing_back}", flush=True)
         card.reduced_motion = False
+        surface.open()  # the flip animates only on screen
         card.flip()  # back -> front, animated
         card.flip()  # ignored while busy
         GLib.timeout_add(FLIP_WAIT_MS, step_flip_done)
         return False
 
     def step_flip_done() -> bool:
+        if card.busy:  # the test compositor draws slowly; wait for the card rather than a fixed time
+            return True
         print(f"animated flip returns to the front, second flip ignored: {not card.showing_back}", flush=True)
+        surface.close()
         surface.toggle()
         opened = surface.is_open
         surface.toggle()

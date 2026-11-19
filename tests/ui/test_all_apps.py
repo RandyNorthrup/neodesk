@@ -13,6 +13,8 @@ pytestmark = pytest.mark.ui
 def test_all_apps_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
     assert run("all_apps_behaviour.py", tmp_path, app_env(tmp_path, xdg_env)) == [
         "grid lists every app by name: True",
+        "tile names are light text on the glass: True",
+        "GTK draws its own parts dark: True",
         "search filters: True",
         "category chip filters: True",
         "menu entries: True",
@@ -21,6 +23,10 @@ def test_all_apps_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "pin updates the config and the dock: True",
         "menu reflects the pin: True",
         "star flips to favorites: True",
+        "typing keeps every letter in order: True",
+        "the cursor stays after the last letter: True",
+        "the typed search filters: True",
+        "opening again starts with an empty search: True",
         "a refused uninstall says why and keeps the app: True",
         "uninstall removes the app: True",
         "system apps cannot be uninstalled: True",
