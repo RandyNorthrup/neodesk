@@ -52,6 +52,11 @@ class Overlay:
         self.window.connect("close-request", self._close_request)
         self._was_active = False
 
+    def place_at_top(self, margin_px: int) -> None:
+        """Put the child ``margin_px`` below the top edge instead of centring it (the launcher's search pill)."""
+        self.content.set_valign(Gtk.Align.START)
+        self.content.set_margin_top(margin_px)
+
     def set_child(self, child: Gtk.Widget) -> None:
         """Put ``child`` (normally a glass sheet) in the centre."""
         while (old := self.content.get_first_child()) is not None:

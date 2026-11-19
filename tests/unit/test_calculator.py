@@ -1,0 +1,54 @@
+"""AC-LAUNCH-3: arithmetic is answered; anything that is not arithmetic is never evaluated."""
+
+import pytest
+
+from neodesk.launcher.calculator import calculate
+
+
+@pytest.mark.parametrize(
+    ("text", "answer"),
+    [
+        ("2*(3+4)", "14"),
+        ("2^10", "1024"),
+        ("7/2", "3.5"),
+        ("1/3", "0.3333333333"),
+        ("sqrt(16)", "4"),
+        ("15%", "0.15"),
+        ("80*15%", "12"),
+        ("-3+1", "-2"),
+        ("2 \u00d7 3", "6"),
+        ("9 \u00f7 3", "3"),
+        ("1,000*2", "2000"),
+        ("pi*2", "6.283185307"),
+        ("10//3", "3"),
+        ("2**0.5", "1.414213562"),
+        ("round(2.6)", "3"),
+    ],
+)
+def test_arithmetic(text: str, answer: str) -> None:
+    assert calculate(text) == answer
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "42",
+        "firefox",
+        "",
+        "1/0",
+        "9**9**9",
+        "__import__('os').system('true')",
+        "().__class__",
+        "open('x')",
+        "2+",
+        "sqrt(-1)",
+        "e",
+        "1e999*10",
+        "True+1",
+        "x" * 300,
+        "pi.real*2",
+        "abs(1, 2)",
+    ],
+)
+def test_not_arithmetic_is_none(text: str) -> None:
+    assert calculate(text) is None

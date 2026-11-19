@@ -1,6 +1,7 @@
 """The ``neodesk`` command."""
 
 import argparse
+import contextlib
 import sys
 from typing import TYPE_CHECKING
 
@@ -69,6 +70,9 @@ def _theme_change(args: argparse.Namespace, dirs: paths.XdgDirs, cfg: config.Con
         report = apply.apply_theme(theme, cfg.appearance.themed_surfaces, ctx, model.builtin(cfg.appearance.theme))
         if key != cfg.appearance.theme:
             config.write(config.with_value(cfg, "appearance", "theme", key), dirs.config_file)
+        # Restyle NeoDesk's own surfaces if they are running; if not, they read the configured theme at start.
+        with contextlib.suppress(OSError):
+            ipc.call(dirs.socket("warm"), ipc.Request("theme", {"theme": key}))
     for name in report.done:
         print(f"{name:12} ok")
     for name, error in report.failed.items():
@@ -115,9 +119,46 @@ def _ping_command(dirs: paths.XdgDirs) -> int:
 
 
 def _warm_command(dirs: paths.XdgDirs) -> int:
-    from neodesk import warm  # noqa: PLC0415 - imports GTK; only this command needs it
+    from neodesk.ui import layer_shell  # noqa: PLC0415 - imports GTK; only this command needs it
+
+    layer_shell.ensure_preloaded()
+    from neodesk import warm  # noqa: PLC0415
 
     return warm.serve(dirs)
+
+
+def _print_results(query: str, dirs: paths.XdgDirs) -> int:
+    from neodesk import desktop_entries  # noqa: PLC0415 - Gio only, no display needed
+    from neodesk.indexer import store  # noqa: PLC0415
+    from neodesk.launcher import ranking, sources_web  # noqa: PLC0415
+
+    cfg = config.load(dirs.config_file)
+    websites = sources_web.Websites(sources_web.profiles(dirs.config_home)) if cfg.search.browser_history else None
+    sources = ranking.Sources(
+        desktop_entries.installed(),
+        dirs.cache_dir / store.DB_NAME,
+        dirs.home,
+        websites,
+        ranking.Usage(dirs.state_dir / ranking.USAGE_FILE),
+    )
+    suggested = sources_web.suggestions(query, enabled=cfg.search.web_suggestions)
+    for title, items in ranking.results(query, sources, suggested):
+        print(title)
+        for row in items:
+            print(f"   {row.title:<40.40} {row.kind_label:<20.20} {row.detail}")
+    return EXIT_OK
+
+
+def _launcher_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
+    query = " ".join(args.query)
+    if args.print:
+        return _print_results(query, dirs)
+    try:
+        ipc.call(dirs.socket("warm"), ipc.Request("launcher", {"query": query}))
+    except OSError:
+        print("neodesk: the warm host is not running (systemctl --user start neodesk-warm)", file=sys.stderr)
+        return EXIT_NOT_RUNNING
+    return EXIT_OK
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -133,6 +174,9 @@ def build_parser() -> argparse.ArgumentParser:
     indexer = sub.add_parser("indexer", help="run, query or rebuild the file index")
     indexer.add_argument("action", choices=("serve", "status", "rebuild", "search"))
     indexer.add_argument("words", nargs="*", help="words to search for (search)")
+    launcher = sub.add_parser("launcher", help="open or close the launcher (the same key closes it)")
+    launcher.add_argument("--print", action="store_true", help="print the results for QUERY instead of showing them")
+    launcher.add_argument("query", nargs="*", help="text to search for")
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
     sub.add_parser("ping", help="check that the warm host answers")
     return parser
@@ -145,6 +189,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands: dict[str, Callable[[], int]] = {
         "config": lambda: _config_command(args, dirs),
         "ping": lambda: _ping_command(dirs),
+        "launcher": lambda: _launcher_command(args, dirs),
         "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
         "warm": lambda: _warm_command(dirs),

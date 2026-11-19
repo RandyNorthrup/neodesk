@@ -16,7 +16,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, GLibUnix, Gtk  # noqa: E402 - must follow gi.require_version
 
-from neodesk import __version__, ipc, paths  # noqa: E402 - keeps first-party imports after the gi block
+from neodesk import __version__, config, ipc, paths  # noqa: E402 - keeps first-party imports after the gi block
 
 if TYPE_CHECKING:
     import socket
@@ -48,6 +48,37 @@ class WarmHost(Gtk.Application):
         self.hold()  # resident: stay alive with no windows
 
 
+def install_surfaces(host: WarmHost, xdg: paths.XdgDirs) -> None:
+    """Create the resident surfaces and route their commands (needs a display)."""
+    from neodesk.compositor.hyprland import Hyprland  # noqa: PLC0415 - surfaces load only inside the session
+    from neodesk.launcher.window import Environment, Launcher  # noqa: PLC0415
+    from neodesk.theme import model  # noqa: PLC0415
+    from neodesk.ui.style import Stylesheet  # noqa: PLC0415
+
+    cfg = config.load(xdg.config_file)
+    stylesheet = Stylesheet(model.builtin(cfg.appearance.theme))
+    launcher = Launcher(Environment(xdg, cfg.search, Hyprland()))
+
+    def restyle(args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
+        key = args.get("theme")
+        if not isinstance(key, str):
+            msg = "theme: expected a theme name"
+            raise ValueError(msg)  # noqa: TRY004 - a bad request argument; ipc.dispatch reports ValueErrors
+        try:
+            stylesheet.use(model.builtin(key))
+        except model.ThemeError as err:
+            raise ValueError(str(err)) from err
+        return {"theme": key}
+
+    host.handlers["theme"] = restyle
+
+    def toggle_launcher(args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
+        query = args.get("query", "")
+        return {"open": launcher.toggle(query if isinstance(query, str) else "")}
+
+    host.handlers["launcher"] = toggle_launcher
+
+
 def serve(dirs: paths.XdgDirs | None = None) -> int:
     """Run the warm host until SIGTERM/SIGINT or until the display closes; returns the exit status."""
     xdg = dirs or paths.resolve()
@@ -71,4 +102,5 @@ def serve(dirs: paths.XdgDirs | None = None) -> int:
             msg = "no Wayland display: the warm host must run inside the graphical session"
             raise RuntimeError(msg)
         display.connect("closed", lambda *_: host.quit())
+        install_surfaces(host, xdg)
         return host.run([])

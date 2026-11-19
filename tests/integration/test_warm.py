@@ -63,3 +63,60 @@ def test_unknown_commands_and_malformed_requests_are_rejected(warm_host: tuple[S
         raw.sendall(ipc.encode({"v": 99, "cmd": "ping"}))
         reply = ipc.receive(raw)
     assert reply == {"ok": False, "error": "unsupported protocol version 99"}
+
+
+def test_theme_requests_restyle_or_are_rejected(warm_host: tuple[Session, Path]) -> None:
+    _session, sock = warm_host
+    assert ipc.call(sock, ipc.Request("theme", {"theme": "slate"})) == {"theme": "slate"}
+    with pytest.raises(ipc.RemoteError, match="unknown theme 'pink'"):
+        ipc.call(sock, ipc.Request("theme", {"theme": "pink"}))
+    with pytest.raises(ipc.RemoteError, match="expected a theme name"):
+        ipc.call(sock, ipc.Request("theme", {"theme": 3}))
+
+
+def test_launcher_command_toggles_through_the_host(warm_host: tuple[Session, Path], tmp_path: Path) -> None:
+    session, _sock = warm_host
+    env = session.env | {"HOME": str(tmp_path / "home")}
+    first = subprocess.run(
+        [sys.executable, "-m", "neodesk", "launcher", "calc"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert first.returncode == 0, first.stderr
+    second = subprocess.run(
+        [sys.executable, "-m", "neodesk", "launcher"], env=env, capture_output=True, text=True, timeout=20, check=False
+    )
+    assert second.returncode == 0, second.stderr
+    sock = session.runtime_dir / "neodesk-warm.sock"
+    assert ipc.call(sock, ipc.Request("launcher", {})) == {"open": True}, "two toggles closed it; a third opens"
+
+
+def test_launcher_without_host_reports_not_running(tmp_path: Path) -> None:
+    runtime = tmp_path / "r"
+    runtime.mkdir()
+    env = dict(os.environ) | {"HOME": str(tmp_path / "home"), "XDG_RUNTIME_DIR": str(runtime)}
+    proc = subprocess.run(
+        [sys.executable, "-m", "neodesk", "launcher"], env=env, capture_output=True, text=True, timeout=20, check=False
+    )
+    assert proc.returncode == 3
+    assert "not running" in proc.stderr
+
+
+def test_launcher_print_lists_sections(tmp_path: Path) -> None:
+    runtime = tmp_path / "r"
+    runtime.mkdir()
+    env = dict(os.environ) | {"HOME": str(tmp_path / "home"), "XDG_RUNTIME_DIR": str(runtime)}
+    (tmp_path / "home").mkdir()
+    proc = subprocess.run(
+        [sys.executable, "-m", "neodesk", "launcher", "--print", "2*21"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines()[:2] == ["CALCULATOR", "   " + f"{'42':<40} {'Calculator':<20} 2*21 ="]

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Exec=/usr/bin/true
+Icon=accessories-calculator
+Categories=Utility;Calculator;

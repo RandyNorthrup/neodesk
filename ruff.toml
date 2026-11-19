@@ -35,6 +35,14 @@ ignore = [
     # correctness rule. Keep ownership/licensing in LICENSE and package metadata.
     "CPY001",
 
+    # Moving typing-only imports under TYPE_CHECKING conflicts with PyGObject's required pattern
+    # (gi.require_version() must run before `from gi.repository import …`, so every such module already carries
+    # E402 exemptions and the autofix keeps inserting imports in between). Python 3.14 evaluates annotations
+    # lazily, so these imports cost nothing at runtime anyway.
+    "TC001",
+    "TC002",
+    "TC003",
+
 ]
 
 [lint.per-file-ignores]
@@ -43,12 +51,9 @@ ignore = [
 # Assertions are allowed in tests, not as production input validation: Python
 # optimization can remove them. Test helpers and fixtures still need types.
 # Test names state the behaviour under test, so per-function docstrings would only repeat them.
-"tests/**" = ["PLR2004", "S101", "S105", "S106", "SLF001", "D101", "D102", "D103", "D107"]
+"tests/**" = ["PLR2004", "S101", "S105", "S106", "SLF001", "D101", "D102", "D103", "D107", "FBT003"]
 # Helper processes for UI tests report their state on stdout.
-"tests/ui/show_layer.py" = ["T201"]
-"tests/ui/kit_demo.py" = ["T201"]
-"tests/ui/kit_behaviour.py" = ["T201"]
-"tests/ui/atspi_probe.py" = ["T201"]
+"tests/ui/*.py" = ["T201"]
 # The red-drill harness is a command-line tool that reports progress on stdout.
 "tests/red/drills.py" = ["T201"]
 "tests/red/check_mutants.py" = ["T201"]
