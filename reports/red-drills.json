@@ -658,8 +658,6 @@
       "claim": "AC-LAUNCH-3: huge exponents are refused instead of hanging the launcher",
       "path": "src/neodesk/launcher/calculator.py",
       "command": [
-        "timeout",
-        "20",
         ".venv/bin/pytest",
         "-p",
         "no:cacheprovider",
@@ -668,16 +666,15 @@
         "-k",
         "not_arithmetic"
       ],
-      "expected": "test_not_arithmetic_is_none\\[9\\*\\*9\\*\\*9\\]|Timeout|^$",
+      "expected": "calculating '9\\*\\*9\\*\\*9' did not finish within 2.0 s",
       "baseline_exit": 0,
       "mutated_sha256": "30cc5e1e936c65e3a63366b5d9ef303f8e5ada619925b5ef302f613f463be7ed",
-      "mutated_exit": 124,
-      "observed": null,
+      "mutated_exit": 1,
+      "observed": "calculating '9**9**9' did not finish within 2.0 s",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": "....",
-      "seconds": 22.0
+      "ok": true,
+      "seconds": 4.9
     },
     "test-address-file-names": {
       "name": "test-address-file-names",
@@ -703,5 +700,5 @@
       "seconds": 3.2
     }
   },
-  "source_revision": "ac8ad37d495b37e2a25c0db5364d06c9e2c57055"
+  "source_revision": "d933a7f6d49da332d7c14f34b8509d1df1ddbc3c"
 }
