@@ -4,7 +4,8 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
-image=archlinux:base-devel
+# Pinned by digest (same image as CI); refresh deliberately with the CI workflow.
+image=archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
 version=$(sed -n 's/^pkgver=//p' "$here/PKGBUILD")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -17,7 +18,8 @@ docker run --rm -v "$work:/build" "$image" bash -euo pipefail -c '
 	# shellcheck disable=SC1091
 	deps=$(source PKGBUILD && echo "${depends[*]} ${makedepends[*]}")
 	# shellcheck disable=SC2086
-	pacman -Sy --noconfirm --needed namcap $deps >/dev/null
+	# Full upgrade inside the disposable container: Arch does not support partial upgrades.
+	pacman -Syu --noconfirm --needed namcap $deps >/dev/null
 	useradd -m builder
 	chown -R builder /build
 	su builder -c "makepkg --noconfirm"
