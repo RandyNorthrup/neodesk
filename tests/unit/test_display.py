@@ -219,7 +219,7 @@ def test_brightness_reads_sysfs_and_sets_through_logind(tmp_path: Path) -> None:
         display.set_brightness(0)
     nothing = dsp.Display(list, lambda _n, _f: None, Bus(), tmp_path / "none")  # type: ignore[arg-type]
     assert nothing.brightness() is None
-    with pytest.raises(c.SettingError, match="cannot be changed"):
+    with pytest.raises(c.SettingError, match="cannot be adjusted"):
         nothing.set_brightness(50)
 
 

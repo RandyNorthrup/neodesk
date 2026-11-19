@@ -258,3 +258,18 @@ def test_faillock_keeps_other_settings_and_a_backup(tmp_path: Path) -> None:
     assert helper.main(["faillock", "0", "0"], env) == helper.EXIT_OK
     assert (tmp_path / "faillock.conf").read_text(encoding="utf-8") == "silent\naudit\ndeny = 0\nunlock_time = 0\n"
     assert (tmp_path / "faillock.conf.before-neodesk").read_text(encoding="utf-8") == original
+
+
+def test_time_servers(tmp_path: Path) -> None:
+    env, calls = system_env(tmp_path)
+    env = helper.Environment(timesyncd_dir=tmp_path / "timesyncd.conf.d", run=env.run)
+    assert helper.main(["time-servers", "0.pool.ntp.org time.example.org"], env) == helper.EXIT_OK
+    assert "NTP=0.pool.ntp.org time.example.org" in (tmp_path / "timesyncd.conf.d" / "80-neodesk.conf").read_text(
+        encoding="utf-8"
+    )
+    assert helper.main(["time-servers", ""], env) == helper.EXIT_OK  # back to the distribution's servers
+    assert helper.main(["time-servers", "a.org\nb.org"], env) == helper.EXIT_OK  # a newline only separates names
+    assert "NTP=a.org b.org\n" in (tmp_path / "timesyncd.conf.d" / "80-neodesk.conf").read_text(encoding="utf-8")
+    for bad in ("evil;reboot", "a b c d e f g h i", "-x.org", "x=y"):
+        assert helper.main(["time-servers", bad], env) == helper.EXIT_REFUSED
+    assert calls == [["/usr/bin/systemctl", "try-restart", "systemd-timesyncd.service"]] * 3

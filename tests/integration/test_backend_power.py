@@ -1,4 +1,4 @@
-"""AC-POWER-1/2, AC-LOCK-1 (fingerprints): the Power and fingerprint backends against mocked system services."""
+"""AC-POWER-1/2, AC-LOCK-1 (fingerprints), AC-TIME-1/2: backends against mocked system services."""
 
 import os
 import subprocess
@@ -12,7 +12,7 @@ from tests.integration.test_backend_network import run
 
 pytestmark = pytest.mark.integration
 
-TEMPLATES = ("upower", "upower_power_profiles_daemon", "logind")
+TEMPLATES = ("upower", "upower_power_profiles_daemon", "logind", "timedated")
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ def power_bus(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         DBusTestCase.tearDownClass()
 
 
-def test_power_and_fingerprints(power_bus: str, tmp_path: Path) -> None:
+def test_power_fingerprints_and_time(power_bus: str, tmp_path: Path) -> None:
     lines = run("power_scenario.py", power_bus, str(tmp_path))
     assert [line for line in lines if not line.endswith("True")] == []
-    assert len(lines) == 23
+    assert len(lines) == 35

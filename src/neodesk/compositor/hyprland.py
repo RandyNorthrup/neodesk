@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from typing import override
 
 from neodesk.compositor.base import Backend, CompositorError, Mode, Monitor
+from neodesk.compositor.hyprland_settings import LuaValue
 
 HYPRCTL = "hyprctl"
 INSTANCE_VARIABLE = "HYPRLAND_INSTANCE_SIGNATURE"
@@ -93,3 +94,24 @@ class Hyprland(Backend):
         if out and out.lower() != "ok":
             msg = f"Hyprland rejected the change: {out}"
             raise CompositorError(msg)
+
+    def reload(self) -> None:
+        """Re-read Hyprland's configuration (key bindings and gestures take effect)."""
+        out = self.hyprctl(["reload"]).strip()
+        if out and out.lower() != "ok":
+            msg = f"Hyprland did not reload: {out}"
+            raise CompositorError(msg)
+
+    def option(self, name: str) -> LuaValue | None:
+        """A configuration value as the running Hyprland has it (``input:kb_layout``); None when unknown."""
+        try:
+            answer = json.loads(self.hyprctl(["-j", "getoption", name]))
+        except CompositorError, ValueError:
+            return None
+        if not isinstance(answer, dict):
+            return None
+        for key in ("str", "int", "float", "bool"):
+            if key in answer:
+                value = answer[key]
+                return value.strip('"') if isinstance(value, str) else value
+        return None

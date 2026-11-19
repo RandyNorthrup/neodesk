@@ -1,0 +1,53 @@
+keyboard — Keyboard & touchpad (input-keyboard-symbolic)
+BASIC
+ Keyboard
+  Choice 'Layout'
+    · 'us': English (US)
+    · 'fr': French
+    · 'de': German
+  Slider 'Repeat delay' — How long to hold a key before it repeats [100..1000 step 50 ms]
+  Slider 'Repeat rate' [10..80 step 5 per second]
+ Touchpad and mouse
+  Toggle 'Natural scrolling' — Content moves with your fingers
+  Toggle 'Tap to click'
+  Slider 'Pointer speed' [-1..1 step 0.1]
+ADVANCED
+ Layouts
+  Items 'Layouts in use' — The first is used when you log in add='Add…' reorderable=True
+  Choice 'Add a layout'
+    · '': —
+    · 'us': English (US)
+    · 'fr': French
+    · 'de': German
+  Choice 'Switch layout with'
+    · '': None
+    · 'grp:win_space_toggle': Super+Space
+    · 'grp:alt_shift_toggle': Alt+Shift
+    · 'grp:ctrl_space_toggle': Ctrl+Space
+    · 'grp:caps_toggle': Caps Lock
+  Choice 'Caps Lock acts as'
+    · '': Caps Lock
+    · 'caps:escape': Escape
+    · 'ctrl:nocaps': Control
+    · 'caps:backspace': Backspace
+    · 'caps:none': Nothing
+  Choice 'Compose key' — Type accented letters: Compose, then ' and e
+    · '': None
+    · 'compose:ralt': Right Alt
+    · 'compose:rctrl': Right Ctrl
+    · 'compose:menu': Menu
+ Touchpad
+  Toggle 'Disable while typing'
+  Toggle 'Swipe three fingers to switch workspaces'
+  Choice 'Pointer acceleration'
+    · 'adaptive': Adaptive
+    · 'flat': Flat (none)
+ Keyboard shortcuts
+  Rows 'Shortcuts' — Shortcuts in hyprland.lua stay there: changing one overrides it, and Reset gives it back empty='No shortcuts'
+    · SUPER + E | notify-send "hi there" | input-keyboard-symbolic | Command [notify-send "hi there"], Keys [New keys, e.g. SUPER + B], Remove (danger)
+    · SUPER + G | Lua | input-keyboard-symbolic | Remove (danger)
+    · SUPER + R | papers | input-keyboard-symbolic | Command [papers], Keys [New keys, e.g. SUPER + B], Remove (danger)
+    · SUPER + Return | kitty | input-keyboard-symbolic | Command [kitty], Keys [New keys, e.g. SUPER + B], Remove (danger)
+    · SUPER + left | focus | input-keyboard-symbolic | Remove (danger)
+    · New shortcut |  |  | Add [SUPER + B = firefox]
+  Rows 'Changed shortcuts' empty='None of your shortcuts are changed'

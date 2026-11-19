@@ -61,6 +61,19 @@ class Bind:
         return f"hl.bind({lua(self.keys)}, hl.dsp.exec_cmd({lua(self.command)}){options})"
 
 
+@dataclass(frozen=True)
+class Gesture:
+    """A touchpad gesture (e.g. three fingers sideways switch workspaces)."""
+
+    fingers: int
+    direction: str
+    action: str
+
+    def render(self) -> str:
+        """The hl.gesture call."""
+        return f"hl.gesture({lua({'fingers': self.fingers, 'direction': self.direction, 'action': self.action})})"
+
+
 @dataclass
 class HyprSettings:
     """Everything NeoDesk sets in Hyprland."""
@@ -68,7 +81,10 @@ class HyprSettings:
     config: dict[str, LuaValue] = field(default_factory=dict)  # merged into hl.config({...})
     monitors: dict[str, dict[str, LuaValue]] = field(default_factory=dict)  # output name -> hl.monitor fields
     env: dict[str, str] = field(default_factory=dict)
-    binds: list[Bind] = field(default_factory=list)
+    binds: list[Bind] = field(default_factory=list)  # the dock's wake key
+    unbinds: list[str] = field(default_factory=list)  # key combos taken away from hyprland.lua (shortcut editor)
+    shortcuts: list[Bind] = field(default_factory=list)  # bindings from the shortcut editor
+    gestures: list[Gesture] = field(default_factory=list)
 
     def render(self) -> str:
         """The generated Lua file."""
@@ -77,7 +93,9 @@ class HyprSettings:
         lines += [f"hl.monitor({lua({'output': name, **fields})})" for name, fields in sorted(self.monitors.items())]
         if self.config:
             lines.append(f"hl.config({lua(self.config)})")
-        lines += [bind.render() for bind in self.binds]
+        lines += [f"hl.unbind({lua(keys)})" for keys in self.unbinds]
+        lines += [bind.render() for bind in [*self.binds, *self.shortcuts]]
+        lines += [gesture.render() for gesture in self.gestures]
         return "\n".join(lines) + "\n"
 
 
@@ -104,10 +122,11 @@ def _nested(path: Sequence[str], value: LuaValue) -> dict[str, LuaValue]:
 class Store:
     """Loads, changes, saves and applies the NeoDesk Hyprland settings."""
 
-    def __init__(self, dirs: paths.XdgDirs, apply_now: Eval) -> None:
-        """``apply_now`` runs Lua in the running Hyprland (``Hyprland.eval_lua``)."""
+    def __init__(self, dirs: paths.XdgDirs, apply_now: Eval, reload: Callable[[], None] = lambda: None) -> None:
+        """``apply_now`` runs Lua in the running Hyprland; ``reload`` re-reads its whole configuration."""
         self.dirs = dirs
         self.apply_now = apply_now
+        self.reload = reload
         self.settings = self._load()
 
     @property
@@ -135,6 +154,9 @@ class Store:
             monitors=raw.get("monitors", {}),
             env=raw.get("env", {}),
             binds=[Bind(**b) for b in raw.get("binds", [])],
+            unbinds=[str(k) for k in raw.get("unbinds", [])],
+            shortcuts=[Bind(**b) for b in raw.get("shortcuts", [])],
+            gestures=[Gesture(**g) for g in raw.get("gestures", [])],
         )
 
     def _save(self) -> None:
@@ -143,6 +165,13 @@ class Store:
             "monitors": self.settings.monitors,
             "env": self.settings.env,
             "binds": [{"keys": b.keys, "command": b.command, "release": b.release} for b in self.settings.binds],
+            "unbinds": self.settings.unbinds,
+            "shortcuts": [
+                {"keys": b.keys, "command": b.command, "release": b.release} for b in self.settings.shortcuts
+            ],
+            "gestures": [
+                {"fingers": g.fingers, "direction": g.direction, "action": g.action} for g in self.settings.gestures
+            ],
         }
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         self.state_path.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
@@ -196,3 +225,15 @@ class Store:
         """Replace NeoDesk's key bindings (they take effect at Hyprland's next config reload)."""
         self.settings.binds = list(binds)
         self._save()
+
+    def set_shortcuts(self, shortcuts: Sequence[Bind], unbinds: Sequence[str]) -> None:
+        """Replace the shortcut editor's bindings and taken-away keys, and reload Hyprland so they apply now."""
+        self.settings.shortcuts, self.settings.unbinds = list(shortcuts), list(dict.fromkeys(unbinds))
+        self._save()
+        self.reload()
+
+    def set_gestures(self, gestures: Sequence[Gesture]) -> None:
+        """Replace NeoDesk's touchpad gestures and reload Hyprland."""
+        self.settings.gestures = list(gestures)
+        self._save()
+        self.reload()

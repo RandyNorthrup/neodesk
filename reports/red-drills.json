@@ -1282,7 +1282,120 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 26.2
+    },
+    "test-shortcut-unbind": {
+      "name": "test-shortcut-unbind",
+      "claim": "AC-KEYS-2: changing one of the user's shortcuts takes its keys away first",
+      "path": "src/neodesk/settings/backends/keyboard.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_backend_keyboard.py",
+        "-k",
+        "overrides"
+      ],
+      "expected": "test_editing_a_user_shortcut_overrides_it_and_reset_gives_it_back",
+      "baseline_exit": 0,
+      "mutated_sha256": "298261877a54507cacb70daced860568715aa3a08732020ccf94bd7e4380389a",
+      "mutated_exit": 1,
+      "observed": "test_editing_a_user_shortcut_overrides_it_and_reset_gives_it_back",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.2
+    },
+    "test-shortcut-letter-case": {
+      "name": "test-shortcut-letter-case",
+      "claim": "AC-KEYS-2: a shortcut typed in lower case matches the user's own (no duplicate binding)",
+      "path": "src/neodesk/settings/backends/keyboard.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_backend_keyboard.py",
+        "-k",
+        "overrides"
+      ],
+      "expected": "test_editing_a_user_shortcut_overrides_it_and_reset_gives_it_back",
+      "baseline_exit": 0,
+      "mutated_sha256": "e16cf23939cf62237f0cb8c7b77bf658aebc6e53773bf68f9c495e341a6ca959",
+      "mutated_exit": 1,
+      "observed": "test_editing_a_user_shortcut_overrides_it_and_reset_gives_it_back",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.3
+    },
+    "test-xkb-keeps-options": {
+      "name": "test-xkb-keeps-options",
+      "claim": "AC-KEYS-1: choosing a Caps Lock action keeps the user's other XKB options",
+      "path": "src/neodesk/settings/backends/keyboard.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_backend_keyboard.py",
+        "-k",
+        "groups"
+      ],
+      "expected": "test_xkb_groups_replace_only_their_own_option",
+      "baseline_exit": 0,
+      "mutated_sha256": "bdf90fd473daaccc63234d05a0439ce9fb73f8bfd09569b9292667916eee88c8",
+      "mutated_exit": 1,
+      "observed": "test_xkb_groups_replace_only_their_own_option",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.4
+    },
+    "test-helper-time-servers": {
+      "name": "test-helper-time-servers",
+      "claim": "AC-SEC-1: the helper accepts only host names as time servers",
+      "path": "src/neodesk/helper/main.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_helper.py",
+        "-k",
+        "time_servers"
+      ],
+      "expected": "test_time_servers",
+      "baseline_exit": 0,
+      "mutated_sha256": "66513922f166f1bd48898ee7b5cad4f0e86289cba18d34142fd36e7fc4c84d98",
+      "mutated_exit": 1,
+      "observed": "test_time_servers",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.5
+    },
+    "test-manual-time-guard": {
+      "name": "test-manual-time-guard",
+      "claim": "AC-TIME-2: the clock is not set by hand while automatic time is on",
+      "path": "src/neodesk/settings/backends/datetime_backend.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_backend_power.py"
+      ],
+      "expected": "manual time refused while automatic: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "1fdca1f357d0e4ce031a2379156ec7f8ca87fe939696870bb12516961edbac16",
+      "mutated_exit": 1,
+      "observed": "manual time refused while automatic: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 8.8
     }
   },
-  "source_revision": "6243a3832c4bff8bc79afb2b3c2fe632d8461961"
+  "source_revision": "f6caf9ff23cb8c00aac87b840cb02f3b628f5ddf"
 }

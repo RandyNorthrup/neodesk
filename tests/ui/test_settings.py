@@ -30,6 +30,8 @@ PAGES = (
     "power",
     "lock",
     "notifications",
+    "keyboard",
+    "datetime",
     "wallpaper",
     "privacy",
     "about",

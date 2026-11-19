@@ -74,6 +74,8 @@ CHARGE_FILE = "charge_control_end_threshold"
 CHARGE_LIMITS = range(50, 101)
 FAILLOCK_DENY = range(11)  # 0 turns lockout off
 FAILLOCK_UNLOCK_S = range(3601)
+TIME_SERVER = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*")
+MAX_TIME_SERVERS = 8
 
 
 class Refused(ValueError):  # noqa: N818 - "refused" is the outcome the caller reports
@@ -102,6 +104,7 @@ class Environment:
     power_supply: Path = Path("/sys/class/power_supply")
     tmpfiles_dir: Path = Path("/etc/tmpfiles.d")
     faillock_conf: Path = Path("/etc/security/faillock.conf")
+    timesyncd_dir: Path = Path("/etc/systemd/timesyncd.conf.d")
     run: Runner = _run
 
 
@@ -289,6 +292,16 @@ def faillock(deny_text: str, unlock_text: str, env: Environment) -> None:
     conf.write_text("\n".join([*kept, f"deny = {deny_text}", f"unlock_time = {unlock_text}"]) + "\n", encoding="utf-8")
 
 
+def time_servers(servers_text: str, env: Environment) -> None:
+    """Use these NTP servers (space-separated host names; empty: the distribution's defaults)."""
+    servers = servers_text.split()
+    if len(servers) > MAX_TIME_SERVERS or not all(TIME_SERVER.fullmatch(s) for s in servers):
+        msg = f"time servers are up to {MAX_TIME_SERVERS} host names separated by spaces"
+        raise Refused(msg)
+    _set_keys(env.timesyncd_dir / DROP_IN, "Time", {"NTP": " ".join(servers)})
+    env.run([SYSTEMCTL, "try-restart", "systemd-timesyncd.service"])
+
+
 # Actions that either succeed or raise; each takes its validated text arguments and the environment.
 ACTIONS: dict[str, Callable[..., None]] = {
     "sddm-theme": sddm_theme,
@@ -298,6 +311,7 @@ ACTIONS: dict[str, Callable[..., None]] = {
     "critical-action": critical_action,
     "charge-limit": charge_limit,
     "faillock": faillock,
+    "time-servers": time_servers,
 }
 ARITY = {
     "sddm-theme": 2,
@@ -307,6 +321,7 @@ ARITY = {
     "critical-action": 1,
     "charge-limit": 1,
     "faillock": 2,
+    "time-servers": 1,
 }
 
 

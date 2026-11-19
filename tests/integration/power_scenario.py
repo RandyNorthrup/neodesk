@@ -4,15 +4,20 @@ Prints one result per line for tests/integration/test_backend_power.py; argv[1] 
 """
 
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import dbus
+from gi.repository import Gio
 
+from neodesk.compositor.hyprland_settings import HyprSettings
 from neodesk.helper import client
 from neodesk.settings import controls as c
+from neodesk.settings.backends import datetime_backend as dtb
 from neodesk.settings.backends import fingerprint as fpr
 from neodesk.settings.backends import power as pwr
+from neodesk.settings.backends.interface import Interface
 from tests.integration.nm_mock import report, spin
 
 FPRINT_DEVICE = "/net/reactivated/Fprint/Device/0"
@@ -137,9 +142,63 @@ def fingerprints() -> None:
     report("the reader is claimed and freed", calls[-2:] == ["EnrollStop", "Release"] and "Claim" in calls)
 
 
+def date_time(scratch: Path) -> None:
+    timedate = mock("org.freedesktop.timedate1", "/org/freedesktop/timedate1")
+    # The mock lacks ListTimezones, which timedated has.
+    timedate.AddMethod(
+        "org.freedesktop.timedate1",
+        "ListTimezones",
+        "",
+        "as",
+        "ret = ['America/Los_Angeles', 'Europe/Berlin', 'Etc/UTC']",
+    )
+    (scratch / "timesyncd.conf").write_text("[Time]\n#NTP=\nNTP=a.example b.example\n", encoding="utf-8")
+    hypr = HyprSettings()
+    asked: list[list[str]] = []
+
+    class Env:
+        settings = hypr
+
+        def set_env(self, name: str, value: str) -> None:
+            hypr.env[name] = value
+
+    def helper(argv: Any) -> tuple[int, str]:  # noqa: ANN401
+        asked.append(list(argv)[2:])
+        return 0, ""
+
+    gtk = Interface(Gio.Settings.new_with_backend("org.gnome.desktop.interface", Gio.memory_settings_backend_new()))
+    backend = dtb.DateTime(gtk, Env(), helper=helper, timesyncd=(scratch / "timesyncd.conf",))
+    report("time zone read", backend.timezone() == "Etc/Utc")
+    backend.set_timezone("Europe/Berlin")
+    report("time zone set", backend.timezone() == "Europe/Berlin")
+    report("unknown time zone refused", refused(lambda: backend.set_timezone("Mars/Base"), "not a time zone"))
+    report("automatic time read", backend.automatic())
+    report(
+        "manual time refused while automatic",
+        refused(lambda: backend.set_time(datetime.now(UTC)), "automatic time off"),
+    )
+    backend.set_automatic(False)
+    report("automatic time off", not backend.automatic())
+    backend.set_time(datetime(2026, 12, 31, 21, 30, tzinfo=UTC))
+    calls = [(str(c[1]), [int(a) if isinstance(a, dbus.Int64) else a for a in c[2]]) for c in timedate.GetCalls()]
+    report("manual time sent in microseconds", ("SetTime", [1798752600000000, False, True]) in calls)
+    report("time servers read", backend.time_servers() == "a.example b.example")
+    backend.set_time_servers("  0.pool.ntp.org   1.pool.ntp.org ")
+    report("time servers go through the helper", asked == [["time-servers", "0.pool.ntp.org 1.pool.ntp.org"]])
+    backend.set_clock_format("12h")
+    report(
+        "clock style",
+        backend.clock_format() == "12h" and refused(lambda: backend.set_clock_format("13h"), "12h or 24h"),
+    )
+    backend.set_time_locale("C.UTF-8")
+    report("date format applies to programs Hyprland starts", hypr.env == {"LC_TIME": "C.UTF-8"})
+    report("an uninstalled locale is refused", refused(lambda: backend.set_time_locale("xx_YY.UTF-8"), "not installed"))
+
+
 def main() -> int:
     power(Path(sys.argv[1]))
     fingerprints()
+    date_time(Path(sys.argv[1]))
     return 0
 
 

@@ -33,8 +33,13 @@ All notable changes to NeoDesk are recorded here. The format follows
   awake, idle timers, lid and power-button actions, low-battery action, charge limit where supported), Lock &
   login (lock after idle, lock on sleep, fingerprints, login screen theme and images, wrong-password lockout) and
   Notifications (do not disturb, position, per-app mute, timeout, history).
+- Settings: Keyboard & touchpad (layouts and the switch key, key repeat, Caps Lock and Compose, keyboard
+  backlight, natural scrolling, tap to click, pointer speed and acceleration, disable while typing, the three-finger
+  workspace swipe, and a shortcut editor that overrides shortcuts in `hyprland.lua` without editing it, with Reset)
+  and Date & time (time zone, automatic or manual time, time servers, 12/24-hour clock, date format and first day
+  of the week).
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen, removing packages, the
-  lid and power-key actions, the low-battery action, the battery charge limit and the wrong-password lockout.
+  lid and power-key actions, the low-battery action, the battery charge limit, the wrong-password lockout and the time servers.
 
 ### Changed
 

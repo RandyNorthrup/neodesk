@@ -13,18 +13,15 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gio  # noqa: E402 - must follow gi.require_version
 
 from neodesk.compositor.base import CompositorError, Monitor  # noqa: E402
 from neodesk.compositor.hyprland_settings import LuaValue  # noqa: E402
+from neodesk.settings.backends.backlight import Backlight  # noqa: E402
 from neodesk.settings.backends.tools import Runner, run_tool  # noqa: E402
 from neodesk.settings.controls import SettingError  # noqa: E402
 
 REVERT_S = 15
-BACKLIGHT = Path("/sys/class/backlight")
-LOGIND = "org.freedesktop.login1"
-SESSION_PATH = "/org/freedesktop/login1/session/auto"
-CALL_TIMEOUT_MS = 5_000
 SCALES = (1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
 TRANSFORMS = {0: "Normal", 1: "90°", 2: "180°", 3: "270°"}
 MIN_KELVIN, MAX_KELVIN = 1_500, 6_500
@@ -72,11 +69,11 @@ class Display:
         monitors: Callable[[], list[Monitor]],
         apply: Apply,
         bus: Gio.DBusConnection | None = None,
-        backlight: Path = BACKLIGHT,
+        backlight: Path = Path("/sys/class/backlight"),
     ) -> None:
         """``monitors`` and ``apply`` come from the compositor and the Hyprland settings store."""
         self._monitors, self._apply = monitors, apply
-        self.bus, self.backlight = bus, backlight
+        self.screen_light = Backlight("backlight", backlight, bus=bus, minimum=1)
 
     def monitors(self) -> list[Monitor]:
         """Every output (enabled first, then by position)."""
@@ -136,51 +133,15 @@ class Display:
         except CompositorError as err:
             raise SettingError(str(err)) from err
 
-    # Brightness -----------------------------------------------------------------------------------------------
-
-    def _panel(self) -> Path | None:
-        panels = sorted(self.backlight.glob("*/max_brightness")) if self.backlight.is_dir() else []
-        return panels[0].parent if panels else None
+    # Brightness ---------------------------------------------------------------------------------------------
 
     def brightness(self) -> int | None:
         """Screen brightness in percent (None: no adjustable backlight)."""
-        panel = self._panel()
-        if panel is None:
-            return None
-        try:
-            top = int((panel / "max_brightness").read_text(encoding="utf-8"))
-            now = int((panel / "brightness").read_text(encoding="utf-8"))
-        except OSError, ValueError:
-            return None
-        return round(now * 100 / top) if top else None
+        return self.screen_light.percent()
 
     def set_brightness(self, percent: float) -> None:
-        """Set the screen brightness through logind (allowed for the user at the seat)."""
-        panel = self._panel()
-        if panel is None:
-            msg = "this screen's brightness cannot be changed"
-            raise SettingError(msg)
-        if not 1 <= percent <= 100:  # noqa: PLR2004 - percent; 0 would turn the panel off
-            msg = "brightness is 1 to 100 %"
-            raise SettingError(msg)
-        top = int((panel / "max_brightness").read_text(encoding="utf-8"))
-        value = max(1, round(top * percent / 100))
-        bus = self.bus or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        try:
-            bus.call_sync(
-                LOGIND,
-                SESSION_PATH,
-                "org.freedesktop.login1.Session",
-                "SetBrightness",
-                GLib.Variant("(ssu)", ("backlight", panel.name, value)),
-                None,
-                Gio.DBusCallFlags.NONE,
-                CALL_TIMEOUT_MS,
-                None,
-            )
-        except GLib.Error as err:
-            msg = f"brightness was not changed: {err.message}"
-            raise SettingError(msg) from err
+        """Set the screen brightness (1 to 100 %: 0 would turn the panel off)."""
+        self.screen_light.set_percent(percent)
 
 
 @dataclass(frozen=True)

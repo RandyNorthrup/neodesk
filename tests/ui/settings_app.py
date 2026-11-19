@@ -9,12 +9,14 @@ from neodesk.settings.backends import display as dsp
 from neodesk.settings.backends import idle as idl
 from neodesk.settings.backends import notifications as nt
 from neodesk.settings.backends import sound as snd
+from neodesk.settings.backends.backlight import Backlight
 from neodesk.settings.backends.interface import SCHEMA, Interface
 from neodesk.settings.context import Desktop
 from neodesk.settings.pages import (
     about,
     appearance,
     bluetooth,
+    datetime_page,
     display,
     dock_page,
     lock,
@@ -25,8 +27,11 @@ from neodesk.settings.pages import (
     sound,
     wallpaper_page,
 )
+from neodesk.settings.pages import keyboard as keyboard_page
 from neodesk.settings.window import Settings
 from tests.settings_fakes import FakeBluetooth, FakeFingerprints, FakeNetwork, FakePower, Recorder
+from tests.unit.test_settings_golden import keyboard_backend
+from tests.unit.test_settings_m9_pages import FakeDateTime
 
 
 class FakeHypr:
@@ -53,6 +58,7 @@ def build() -> tuple[Settings, Desktop]:
     interface = Interface(Gio.Settings.new_with_backend(SCHEMA, Gio.memory_settings_backend_new()))
     hypr = FakeHypr()
     scratch = desktop.dirs.home / "settings-test"
+    scratch.mkdir(parents=True, exist_ok=True)
     idle = idl.Idle(scratch, lambda _a: "")
     screens = dsp.Display(
         lambda: MONITORS,
@@ -81,6 +87,8 @@ def build() -> tuple[Settings, Desktop]:
         notifications.NotificationsPage(
             desktop, nt.Notifications(scratch / "mako", scratch / "template", lambda: None, lambda _a: "[]")
         ).spec(),
+        keyboard_page.KeyboardPage(keyboard_backend(desktop.dirs, scratch), Backlight("leds", scratch / "leds")).spec(),
+        datetime_page.DateTimePage(FakeDateTime()).spec(),  # type: ignore[arg-type]
         display.DisplayPage(
             screens, dsp.Sunset(desktop.dirs.config_home, lambda _a: ""), lambda _q: None, lambda _q: None
         ).spec(),

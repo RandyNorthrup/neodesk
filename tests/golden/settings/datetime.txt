@@ -1,0 +1,16 @@
+datetime — Date & time (preferences-system-time-symbolic)
+BASIC
+ Date and time
+  Choice 'Time zone' — Changing it may ask for the administrator password
+    · 'Etc/UTC': Etc/UTC
+    · 'America/New_York': America/New York
+  Toggle 'Set the time automatically' — From time servers on the internet
+  Choice 'Clock' — In apps that follow the desktop setting
+    · '24h': 24-hour (21:30)
+    · '12h': 12-hour (9:30 PM)
+ADVANCED
+ Time
+  Text 'Time servers' — Separated by spaces; empty uses your distribution's servers placeholder='0.pool.ntp.org 1.pool.ntp.org'
+  Text 'Date and time' — Only when automatic time is off placeholder='2026-12-31 21:30'
+ Formats
+  Choice 'Date format and first day of the week' — For programs started from now on; generate more with locale-gen

@@ -1,5 +1,7 @@
 """Every resident NeoDesk surface, created once in the warm host, and the requests that drive them."""
 
+from pathlib import Path
+
 from gi.repository import Gio, GLib
 
 from neodesk import config, desktop_entries, ipc, launching, paths
@@ -10,18 +12,22 @@ from neodesk.connectivity import Connectivity
 from neodesk.dock.window import Dock, resolve_pins
 from neodesk.launcher.window import Environment, Launcher
 from neodesk.settings.backends import bluetooth as bt
+from neodesk.settings.backends import datetime_backend as dtb
 from neodesk.settings.backends import display as dsp
 from neodesk.settings.backends import fingerprint as fp
 from neodesk.settings.backends import idle as idl
+from neodesk.settings.backends import keyboard as kb
 from neodesk.settings.backends import network as net
 from neodesk.settings.backends import notifications as nt
 from neodesk.settings.backends import power as pwr
 from neodesk.settings.backends import sound as snd
+from neodesk.settings.backends.backlight import Backlight
 from neodesk.settings.backends.interface import Interface
 from neodesk.settings.context import Desktop
-from neodesk.settings.pages import about, appearance, dock_page, privacy, wallpaper_page
+from neodesk.settings.pages import about, appearance, datetime_page, dock_page, privacy, wallpaper_page
 from neodesk.settings.pages import bluetooth as bluetooth_page
 from neodesk.settings.pages import display as display_page
+from neodesk.settings.pages import keyboard as keyboard_page
 from neodesk.settings.pages import lock as lock_page
 from neodesk.settings.pages import network as network_page
 from neodesk.settings.pages import notifications as notifications_page
@@ -76,7 +82,7 @@ class Surfaces:
         self.dock.show()
         self.desktop = Desktop(xdg)
         self.desktop.on_config_changed.append(self._config_changed)
-        hypr = HyprStore(xdg, self.compositor.eval_lua)
+        hypr = HyprStore(xdg, self.compositor.eval_lua, self.compositor.reload)
         self.prompt = prompt.Prompt()
         network, bluetooth = _network(self.desktop), _bluetooth(self.desktop)
         self.connectivity = Connectivity(network, bluetooth, self.prompt, self.desktop.changed, self._login_pages)
@@ -109,6 +115,11 @@ class Surfaces:
                     )
                 ).spec(),
                 notifications_page.NotificationsPage(self.desktop, self._mako(xdg)).spec(),
+                keyboard_page.KeyboardPage(
+                    kb.Keyboard(hypr, self.compositor.option, xdg.config_home / "hypr" / "hyprland.lua"),
+                    Backlight("leds", Path("/sys/class/leds"), "kbd_backlight"),
+                ).spec(),
+                datetime_page.DateTimePage(dtb.DateTime(Interface(), hypr)).spec(),
                 wallpaper.spec(),
                 privacy.Privacy(self.desktop).spec(),
                 about.About(self.desktop).spec(),

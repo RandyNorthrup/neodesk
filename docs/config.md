@@ -83,6 +83,10 @@ kept).
 Network and Bluetooth settings themselves live in NetworkManager and BlueZ, not in this file. Wi-Fi and VPN
 passwords you choose to save are kept in your login keyring (the Secret Service, the same entries nm-applet uses).
 
+The keyboard shortcut editor never edits `hyprland.lua`: a changed or removed shortcut is taken away with
+`hl.unbind` in NeoDesk's generated file (which loads last) and Reset gives it back. The date format is
+`LC_TIME` in the same file, for programs Hyprland starts afterwards.
+
 Settings also changes Hyprland: it keeps its values in `$XDG_STATE_HOME/neodesk/hyprland-settings.json`, renders
 them to `~/.config/neodesk/generated/hyprland-settings.lua`, and appends one `dofile` line to the end of
 `hyprland.lua` (after a one-time `hyprland.lua.before-neodesk-settings` backup).

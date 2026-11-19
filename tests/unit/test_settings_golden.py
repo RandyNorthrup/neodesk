@@ -13,17 +13,21 @@ from gi.repository import Gio
 
 from neodesk import paths
 from neodesk.compositor.base import Mode, Monitor
+from neodesk.compositor.hyprland_settings import Store as HyprStore
 from neodesk.settings import controls as c
 from neodesk.settings.backends import display as dsp
 from neodesk.settings.backends import idle as idl
+from neodesk.settings.backends import keyboard as kb
 from neodesk.settings.backends import notifications as nt
 from neodesk.settings.backends import sound as snd
+from neodesk.settings.backends.backlight import Backlight
 from neodesk.settings.backends.interface import SCHEMA, Interface
 from neodesk.settings.context import Desktop
 from neodesk.settings.pages import (
     about,
     appearance,
     bluetooth,
+    datetime_page,
     display,
     dock_page,
     lock,
@@ -34,13 +38,16 @@ from neodesk.settings.pages import (
     sound,
     wallpaper_page,
 )
+from neodesk.settings.pages import keyboard as keyboard_page
 from tests.settings_fakes import FakeBluetooth, FakeFingerprints, FakeNetwork, FakePower, Recorder
+from tests.unit.keyboard_data import LST, USER_LUA
+from tests.unit.test_settings_m9_pages import FakeDateTime
 from tests.unit.test_settings_pages import FakeHypr
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "settings"
 UPDATE = os.environ.get("NEODESK_UPDATE_GOLDEN") == "1"
 # Their options are whatever this machine has installed (themes, apps); GIO caches the app list per process.
-MACHINE_OPTIONS = {"Icons", "Cursor theme", "Interface font", "Pin an app"}
+MACHINE_OPTIONS = {"Icons", "Cursor theme", "Interface font", "Pin an app", "Date format and first day of the week"}
 PANEL = Monitor(
     "eDP-1",
     "Built-in panel",
@@ -102,6 +109,14 @@ def render(spec: c.PageSpec) -> str:
     return "\n".join(lines) + "\n"
 
 
+def keyboard_backend(xdg: paths.XdgDirs, tmp: Path) -> kb.Keyboard:
+    (xdg.config_home / "hypr").mkdir(parents=True, exist_ok=True)
+    (xdg.config_home / "hypr" / "hyprland.lua").write_text(USER_LUA, encoding="utf-8")
+    (tmp / "evdev.lst").write_text(LST, encoding="utf-8")
+    store = HyprStore(xdg, lambda _code: None)
+    return kb.Keyboard(store, lambda _name: None, xdg.config_home / "hypr" / "hyprland.lua", tmp / "evdev.lst")
+
+
 def pages(xdg: paths.XdgDirs, tmp: Path) -> dict[str, Callable[[], c.PageSpec]]:
     desktop = Desktop(xdg)
     interface = Interface(Gio.Settings.new_with_backend(SCHEMA, Gio.memory_settings_backend_new()))
@@ -133,6 +148,8 @@ def pages(xdg: paths.XdgDirs, tmp: Path) -> dict[str, Callable[[], c.PageSpec]]:
         "notifications": notifications.NotificationsPage(
             desktop, nt.Notifications(tmp / "mako", tmp / "template", lambda: None, lambda _a: "[]")
         ).spec,
+        "keyboard": keyboard_page.KeyboardPage(keyboard_backend(xdg, tmp), Backlight("leds", tmp / "no-leds")).spec,
+        "datetime": datetime_page.DateTimePage(FakeDateTime()).spec,  # type: ignore[arg-type]
         "wallpaper": wallpaper_page.Wallpaper(desktop).spec,
         "privacy": privacy.Privacy(desktop).spec,
         "about": about.About(desktop).spec,
@@ -151,6 +168,8 @@ NAMES = (
     "power",
     "lock",
     "notifications",
+    "keyboard",
+    "datetime",
     "wallpaper",
     "privacy",
     "about",
