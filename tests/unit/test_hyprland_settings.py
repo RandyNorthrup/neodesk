@@ -52,6 +52,7 @@ def test_changes_apply_now_persist_and_include_once(store: tuple[hs.Store, list[
     s.set_monitor("eDP-1", {"mode": "2560x1600@60", "scale": 2})
     assert applied[0] == "hl.config(" + hs.lua({"input": {"touchpad": {"natural_scroll": False}}}) + ")"
     hypr = (xdg_env.config_home / "hypr" / "hyprland.lua").read_text()
+    assert hypr.startswith('hl.config({ input = { kb_layout = "us" } })\n'), "the user's config is kept, first"
     assert hypr.count(hs.INCLUDE_MARKER) == 1
     assert hypr.rstrip().endswith(hs.INCLUDE_MARKER), "the include is last so NeoDesk's values win"
     backup = xdg_env.config_home / "hypr" / ("hyprland.lua" + hs.BACKUP_SUFFIX)

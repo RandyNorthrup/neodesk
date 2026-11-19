@@ -805,13 +805,12 @@
       "expected": "'role': 'list item', 'name': ''",
       "baseline_exit": 0,
       "mutated_sha256": "1df3fd219559e43f671bcccc3da3eb57f0563915f526298650d0cd9d05e46b65",
-      "mutated_exit": 0,
-      "observed": null,
+      "mutated_exit": 1,
+      "observed": "'role': 'list item', 'name': ''",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": ".                                                                        [100%]\n1 passed, 6 deselected in 14.44s\n",
-      "seconds": 46.0
+      "ok": true,
+      "seconds": 46.4
     },
     "test-hypr-include-last": {
       "name": "test-hypr-include-last",
@@ -826,9 +825,14 @@
       ],
       "expected": "the include is last so NeoDesk's values win|AssertionError",
       "baseline_exit": 0,
+      "mutated_sha256": "2e3b695eef145b6d52c4ff4337df1cb1b557729ed0320173d298067b75a5ba55",
+      "mutated_exit": 0,
+      "observed": null,
+      "restored_exit": 0,
+      "restored_identical": true,
       "ok": false,
-      "error": "mutation anchor found 0 times, expected 1",
-      "seconds": 1.5
+      "output": ".......                                                                  [100%]\n7 passed in 0.53s\n",
+      "seconds": 4.2
     },
     "test-helper-image-magic": {
       "name": "test-helper-image-magic",
@@ -854,5 +858,5 @@
       "seconds": 4.7
     }
   },
-  "source_revision": "5b4ec32181276b40bb91459d9cd22d3472deea63"
+  "source_revision": "2927e8e0b9264c2a83ce4e6dd8f8b6e4df83e1f3"
 }

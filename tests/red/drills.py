@@ -332,7 +332,7 @@ DRILLS = [
         'target.write_text(f"{text}{separator}dofile(',
         'target.write_text(f"dofile(',
         _pytest("tests/unit/test_hyprland_settings.py"),
-        r"the include is last so NeoDesk's values win|AssertionError",
+        r"the user's config is kept, first",
     ),
     Drill(
         "test-helper-image-magic",
