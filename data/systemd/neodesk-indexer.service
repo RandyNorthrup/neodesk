@@ -1,0 +1,14 @@
+[Unit]
+Description=NeoDesk file index (live file and folder names for the launcher)
+Documentation=https://github.com/RandyNorthrup/neodesk
+
+[Service]
+ExecStart=/usr/bin/neodesk indexer serve
+Restart=on-failure
+RestartSec=5
+# Low priority: indexing never competes with what you are doing.
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=default.target

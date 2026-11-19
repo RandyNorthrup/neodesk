@@ -6,10 +6,8 @@ Commands reach it over the ``warm`` socket (see ``neodesk.ipc``); each surface r
 If the compositor goes away, GTK closes the display and the process exits so systemd starts a fresh one.
 """
 
-import contextlib
 import os
 import signal
-from collections.abc import Callable
 from typing import TYPE_CHECKING, override
 
 import gi
@@ -25,9 +23,6 @@ if TYPE_CHECKING:
 
 APP_ID = "org.neodesk.Warm"
 SOCKET_NAME = "warm"
-CLIENT_TIMEOUT_S = 1.0
-
-type Handler = Callable[[dict[str, ipc.JsonValue]], ipc.JsonValue]
 
 
 class WarmHost(Gtk.Application):
@@ -37,37 +32,15 @@ class WarmHost(Gtk.Application):
         """Create the host with only the built-in ``ping`` handler."""
         # Single instance is enforced by the socket, not D-Bus.
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
-        self.handlers: dict[str, Handler] = {"ping": self._ping}
+        self.handlers: dict[str, ipc.Handler] = {"ping": self._ping}
 
     @staticmethod
     def _ping(_args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
         return {"pid": os.getpid(), "version": __version__}
 
-    def dispatch(self, raw: dict[str, ipc.JsonValue]) -> bytes:
-        """The framed reply for one decoded request."""
-        try:
-            request = ipc.parse_request(raw)
-        except ipc.ProtocolError as err:
-            return ipc.reply_error(str(err))
-        handler = self.handlers.get(request.cmd)
-        if handler is None:
-            return ipc.reply_error(f"unknown command {request.cmd!r}")
-        try:
-            return ipc.reply_ok(handler(request.args))
-        except (ValueError, LookupError, OSError) as err:
-            return ipc.reply_error(f"{request.cmd}: {err}")
-
     def serve_connection(self, server: socket.socket) -> bool:
-        """Accept one client, answer its request; keeps the GLib watch installed."""
-        conn, _ = server.accept()
-        with conn:
-            conn.settimeout(CLIENT_TIMEOUT_S)
-            try:
-                reply = self.dispatch(ipc.receive(conn))
-            except (ipc.ProtocolError, OSError) as err:
-                reply = ipc.reply_error(str(err))
-            with contextlib.suppress(OSError):  # the client gave up waiting; nothing else to tell it
-                conn.sendall(reply)
+        """Answer one client; keeps the GLib watch installed."""
+        ipc.answer_one(server, self.handlers)
         return True
 
     @override

@@ -52,11 +52,16 @@ ignore = [
 # The red-drill harness is a command-line tool that reports progress on stdout.
 "tests/red/drills.py" = ["T201"]
 "tests/red/check_mutants.py" = ["T201"]
+# Benchmarks print their measurements as JSON for the tests that read them.
+"benchmarks/*.py" = ["T201"]
 "**/test_*.py" = ["PLR2004", "S101", "S105", "S106", "SLF001"]
 "**/conftest.py" = ["S101"]
 # The CLI's job is to print results and errors for the user.
 "src/neodesk/cli.py" = ["T201"]
 "src/neodesk/helper/main.py" = ["T201"]
+# The indexer walks hundreds of thousands of names: plain string paths and os.scandir avoid creating a Path
+# object per entry in the hot loop (measured in benchmarks/bench_indexer.py).
+"src/neodesk/indexer/*.py" = ["PTH112", "PTH114", "PTH119", "PTH120", "PTH208"]
 
 [lint.flake8-annotations]
 # `self`/`cls` don't need annotations; everything else does.

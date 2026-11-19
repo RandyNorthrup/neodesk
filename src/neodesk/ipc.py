@@ -11,6 +11,7 @@ import json
 import os
 import socket
 import struct
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -24,8 +25,10 @@ HEADER = struct.Struct(">I")
 DEFAULT_TIMEOUT_S = 2.0
 SOCKET_MODE = 0o600
 LISTEN_BACKLOG = 16
+CLIENT_TIMEOUT_S = 1.0
 
 type JsonValue = bool | int | float | str | list[JsonValue] | dict[str, JsonValue] | None
+type Handler = Callable[[dict[str, JsonValue]], JsonValue]
 
 
 class ProtocolError(ValueError):
@@ -160,3 +163,31 @@ def listening(path: Path) -> Iterator[socket.socket]:
         server.close()
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
+
+
+def dispatch(raw: dict[str, JsonValue], handlers: Mapping[str, Handler]) -> bytes:
+    """The framed reply to one decoded request; handler errors become error replies."""
+    try:
+        request = parse_request(raw)
+    except ProtocolError as err:
+        return reply_error(str(err))
+    handler = handlers.get(request.cmd)
+    if handler is None:
+        return reply_error(f"unknown command {request.cmd!r}")
+    try:
+        return reply_ok(handler(request.args))
+    except (ValueError, LookupError, OSError) as err:
+        return reply_error(f"{request.cmd}: {err}")
+
+
+def answer_one(server: socket.socket, handlers: Mapping[str, Handler]) -> None:
+    """Accept one client on ``server`` and answer its request."""
+    conn, _ = server.accept()
+    with conn:
+        conn.settimeout(CLIENT_TIMEOUT_S)
+        try:
+            reply = dispatch(receive(conn), handlers)
+        except (ProtocolError, OSError) as err:
+            reply = reply_error(str(err))
+        with contextlib.suppress(OSError):  # the client gave up waiting; nothing else to tell it
+            conn.sendall(reply)

@@ -33,6 +33,7 @@ class RuntimeDirMissingError(RuntimeError):
 class XdgDirs:
     """Resolved XDG base directories for one environment."""
 
+    home: Path
     config_home: Path
     cache_home: Path
     state_home: Path
@@ -86,6 +87,7 @@ def resolve(environ: Mapping[str, str] | None = None) -> XdgDirs:
         return _absolute(env.get(var)) or home / _DEFAULTS[var]
 
     return XdgDirs(
+        home=home,
         config_home=base("XDG_CONFIG_HOME"),
         cache_home=base("XDG_CACHE_HOME"),
         state_home=base("XDG_STATE_HOME"),

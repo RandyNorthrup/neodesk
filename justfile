@@ -16,13 +16,13 @@ setup:
     {{venv}}/pre-commit install
 
 format:
-    {{venv}}/ruff format src tests vulture_allowlist.py
+    {{venv}}/ruff format src tests benchmarks vulture_allowlist.py
 
 format-check:
-    {{venv}}/ruff format --check src tests vulture_allowlist.py
+    {{venv}}/ruff format --check src tests benchmarks vulture_allowlist.py
 
 lint:
-    {{venv}}/ruff check src tests vulture_allowlist.py
+    {{venv}}/ruff check src tests benchmarks vulture_allowlist.py
     shellcheck --shell=bash --exclude=SC2034,SC2154 packaging/arch/PKGBUILD
     actionlint
     zizmor --offline --min-severity=low .github/workflows

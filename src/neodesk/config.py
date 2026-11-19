@@ -52,10 +52,34 @@ class AppearanceConfig:
 
 
 @dataclass(frozen=True)
+class SearchConfig:
+    """``[search]``: what the launcher searches and what leaves the machine."""
+
+    indexed_folders: tuple[str, ...] = _setting(("~",), "Folders the file index covers (~ is your home folder)")
+    excluded_folders: tuple[str, ...] = _setting((), "Folders the file index leaves out, with everything inside")
+    web_suggestions: bool = _setting(True, "Live search suggestions; what you type is sent to Google")  # noqa: FBT003
+    browser_history: bool = _setting(True, "Show websites from your Chromium-family browsers' history and bookmarks")  # noqa: FBT003
+
+
+@dataclass(frozen=True)
 class Config:
     """The whole config file."""
 
     appearance: AppearanceConfig = field(default_factory=AppearanceConfig)
+    search: SearchConfig = field(default_factory=SearchConfig)
+
+
+def expand_home(value: str, home: Path) -> Path:
+    """A configured folder: ``~`` and ``~/…`` are relative to ``home``; other values must be absolute."""
+    if value == "~":
+        return home
+    if value.startswith("~/"):
+        return home / value[2:]
+    path = Path(value)
+    if not path.is_absolute():
+        msg = f"folder {value!r} must be absolute or start with ~"
+        raise ConfigError(msg)
+    return path
 
 
 DEFAULT = Config()
@@ -180,7 +204,7 @@ def parse(text: str, path: Path) -> Config:
                 msg = f"{_where(path, text, name, key)}: {err}"
                 raise ConfigError(msg) from err
         built[name] = section_type(**values)
-    return Config(**typing.cast("dict[str, AppearanceConfig]", built))
+    return Config(**typing.cast("dict[str, typing.Any]", built))
 
 
 def _describe(meta: Mapping[str, object]) -> str:

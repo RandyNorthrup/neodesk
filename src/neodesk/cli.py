@@ -77,6 +77,31 @@ def _theme_change(args: argparse.Namespace, dirs: paths.XdgDirs, cfg: config.Con
     return EXIT_FAILED if report.failed else EXIT_OK
 
 
+def _indexer_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
+    from neodesk.indexer import store  # noqa: PLC0415 - only this command needs the index
+
+    if args.action == "serve":
+        from neodesk.indexer import service  # noqa: PLC0415 - imports GLib
+
+        return service.serve(dirs)
+    if args.action == "search":
+        try:
+            hits = store.search(dirs.cache_dir / store.DB_NAME, " ".join(args.words))
+        except store.IndexUnavailableError as err:
+            print(f"neodesk: {err}", file=sys.stderr)
+            return EXIT_NOT_RUNNING
+        for hit in hits:
+            print(f"{hit.score:6.1f}  {'dir ' if hit.is_dir else 'file'}  {hit.path}")
+        return EXIT_OK
+    try:
+        result = ipc.call(dirs.socket("indexer"), ipc.Request(args.action))
+    except OSError:
+        print("neodesk: the indexer is not running (systemctl --user start neodesk-indexer)", file=sys.stderr)
+        return EXIT_NOT_RUNNING
+    print(result)
+    return EXIT_OK
+
+
 def _ping_command(dirs: paths.XdgDirs) -> int:
     from neodesk import warm  # noqa: PLC0415 - socket name only; avoids importing GTK for other commands
 
@@ -105,6 +130,9 @@ def build_parser() -> argparse.ArgumentParser:
     theme = sub.add_parser("theme", help="list, apply or restore desktop themes")
     theme.add_argument("action", choices=("list", "apply", "restore", "status"))
     theme.add_argument("name", nargs="?", help="theme to apply (default: the configured one)")
+    indexer = sub.add_parser("indexer", help="run, query or rebuild the file index")
+    indexer.add_argument("action", choices=("serve", "status", "rebuild", "search"))
+    indexer.add_argument("words", nargs="*", help="words to search for (search)")
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
     sub.add_parser("ping", help="check that the warm host answers")
     return parser
@@ -117,6 +145,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands: dict[str, Callable[[], int]] = {
         "config": lambda: _config_command(args, dirs),
         "ping": lambda: _ping_command(dirs),
+        "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
         "warm": lambda: _warm_command(dirs),
     }
