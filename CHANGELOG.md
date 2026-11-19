@@ -21,6 +21,8 @@ All notable changes to NeoDesk are recorded here. The format follows
 - Arc Burst dock (`neodesk dock`): a Siri-style orb that wakes as the pointer approaches and bursts the pinned
   apps onto an arc; All applications (`neodesk apps`) with search, sort, category filters, favourites, pinning
   and uninstalling.
+- Settings (`neodesk settings`): Appearance, Dock, Wallpaper, Search & privacy and About, each with Basic and
+  Advanced settings; NeoDesk now draws the wallpaper itself (per monitor, slideshow, lock and login images).
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen and removing packages.
 
 ### Changed

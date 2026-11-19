@@ -13,6 +13,9 @@ Check a file with `neodesk config check`; list the effective values with `neodes
 |---|---|---|---|
 | `theme` | `"rose-gold"` | `rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand` | Desktop theme |
 | `animations` | `"full"` | `full`, `reduced`, `off` | Animation level; `reduced` and `off` also follow the system setting |
+| `glass_opacity` | `0.88` | 0.88 to 1.0 | Glass opacity; the minimum keeps text readable over a white wallpaper |
+| `glass_blur` | `22` | 0 to 48 | Blur behind glass panels (px) |
+| `corner_radius` | `24` | 6 to 36 | Corner radius of NeoDesk panels (px) |
 | `themed_surfaces` | all | any of `waybar`, `gtk`, `icons`, `hyprland`, `mako`, `kitty`, `hyprlock`, `hyprtoolkit`, `sddm` (no duplicates) | Programs NeoDesk themes; `sddm` asks for the administrator password |
 
 ## `[search]`
@@ -23,15 +26,34 @@ Check a file with `neodesk config check`; list the effective values with `neodes
 | `excluded_folders` | `[]` | folders, `~` or absolute | Folders left out of the index, with everything inside |
 | `web_suggestions` | `true` | `true`, `false` | Live search suggestions in the launcher; what you type is sent to Google |
 | `browser_history` | `true` | `true`, `false` | Websites from Chromium-family browsers' history and bookmarks |
+| `browsers` | all | any of `google-chrome`, `chromium`, `brave`, `vivaldi`, `microsoft-edge` | Browsers whose history is read |
 
 ## `[dock]`
 
 | Key | Default | Values | Meaning |
 |---|---|---|---|
 | `pinned` | `["@file-manager", "@web-browser", "@terminal", "@text-editor"]` | desktop file ids or the role tokens shown | Pinned apps, left to right (at most 16) |
+| `wake_key` | `"super-tap"` | `super-tap`, `none` | Key that wakes the orb (bound in Hyprland by Settings) |
 | `wake_on_approach` | `true` | `true`, `false` | Wake the orb when the pointer comes near |
 | `wake_distance` | `140` | 40 to 400 | How near (logical pixels) the pointer must come |
 | `orb_size` | `72` | 48 to 128 | Diameter of the awake orb |
 | `animation_speed` | `1.0` | 0.25 to 4.0 | Burst animation speed |
+| `monitor` | `""` | an output name | Output that shows the dock (empty: the compositor chooses) |
 
 Favourites are state, not configuration: `$XDG_STATE_HOME/neodesk/favorites.json`.
+
+## `[wallpaper]`
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `mode` | `"colour"` | `image`, `colour` | Show an image or a plain colour |
+| `image` | `""` | image path | Image for every monitor |
+| `colour` | `"#0d0809"` | `#rrggbb` | Background colour |
+| `fit` | `"fill"` | `fill`, `fit`, `centre`, `stretch` | How the image fits |
+| `per_monitor` | `[]` | `OUTPUT=path` entries | Different images per monitor |
+| `slideshow_folder` | `""` | a folder | Cycle through its images (empty: off) |
+| `slideshow_minutes` | `30` | 1 to 1440 | Minutes per slideshow image |
+
+Settings also changes Hyprland: it keeps its values in `$XDG_STATE_HOME/neodesk/hyprland-settings.json`, renders
+them to `~/.config/neodesk/generated/hyprland-settings.lua`, and appends one `dofile` line to the end of
+`hyprland.lua` (after a one-time `hyprland.lua.before-neodesk-settings` backup).

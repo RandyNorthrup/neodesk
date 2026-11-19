@@ -823,15 +823,14 @@
         "-q",
         "tests/unit/test_hyprland_settings.py"
       ],
-      "expected": "the include is last so NeoDesk's values win|AssertionError",
+      "expected": "the user's config is kept, first",
       "baseline_exit": 0,
       "mutated_sha256": "2e3b695eef145b6d52c4ff4337df1cb1b557729ed0320173d298067b75a5ba55",
-      "mutated_exit": 0,
-      "observed": null,
+      "mutated_exit": 1,
+      "observed": "the user's config is kept, first",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": ".......                                                                  [100%]\n7 passed in 0.53s\n",
+      "ok": true,
       "seconds": 4.2
     },
     "test-helper-image-magic": {
@@ -858,5 +857,5 @@
       "seconds": 4.7
     }
   },
-  "source_revision": "2927e8e0b9264c2a83ce4e6dd8f8b6e4df83e1f3"
+  "source_revision": "3f101cced9ac0443627e971058cb22c45a2b4649"
 }
