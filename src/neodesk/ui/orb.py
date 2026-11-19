@@ -14,7 +14,7 @@ import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import GLib, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk.theme.model import Rgb, Theme  # noqa: E402
 
@@ -29,6 +29,8 @@ WAVE_INSET = 0.18  # lobes stay inside the disc
 FEATHER_START = 0.82  # the disc is solid to 82 % of its radius, then fades out
 REST_FPS = 20
 ACTIVE_FPS = 60
+MS_PER_S, US_PER_S = 1000, 1_000_000
+MAX_CACHED_LAYERS = 8  # sizes x states; the dock uses at most a few
 GLOW_ALPHA = 0.55
 LOBE_ALPHA = 0.85
 DISC_EDGE = Rgb(5, 4, 5)
@@ -61,51 +63,115 @@ def _rgba(colour: Rgb, alpha: float) -> tuple[float, float, float, float]:
 
 
 class OrbWidget(Gtk.DrawingArea):
-    """Draws the orb; call ``set_awake`` to switch between the dim resting and the full awake look."""
+    """Draws the orb; call ``set_awake`` to switch between the dim resting and the full awake look.
+
+    The disc and the glow never change shape, so they are drawn once per size, theme and state and the glow is
+    painted turned; only the lobes are drawn each frame. At rest a plain timer asks for REST_FPS frames, which
+    lets GTK's frame clock sleep in between; awake, a tick callback follows the display.
+    """
 
     def __init__(self, theme: Theme) -> None:
         """An orb in ``theme``'s colours (an image to assistive technology; the dock wraps it in a button)."""
         super().__init__(accessible_role=Gtk.AccessibleRole.IMG)
         self.theme = theme
         self.awake = False
-        self.reduced_motion = False
+        self._reduced_motion = False
         self._t = 0.0
         self._last_frame_us = 0
+        self._tick_id: int | None = None
+        self._timer: int | None = None
+        self._layers: dict[tuple[str, int, int, str, bool], cairo.Surface] = {}
         self.set_draw_func(self._draw)
-        self.add_tick_callback(self._tick)
+        self.connect("map", lambda *_: self._schedule())
+        self.connect("unmap", lambda *_: self._stop())
+
+    @property
+    def reduced_motion(self) -> bool:
+        """A still orb (no animation at all)."""
+        return self._reduced_motion
+
+    @reduced_motion.setter
+    def reduced_motion(self, still: bool) -> None:
+        self._reduced_motion = still
+        self._schedule()
 
     def set_theme(self, theme: Theme) -> None:
         """Recolour."""
         self.theme = theme
+        self._layers.clear()
         self.queue_draw()
 
     def set_awake(self, awake: bool) -> None:  # noqa: FBT001 - plain state switch
         """Full brightness and frame rate when awake."""
-        self.awake = awake
+        if awake != self.awake:
+            self.awake = awake
+            self._schedule()
+            self.queue_draw()
+
+    def _stop(self) -> None:
+        if self._tick_id is not None:
+            self.remove_tick_callback(self._tick_id)
+            self._tick_id = None
+        if self._timer is not None:
+            GLib.source_remove(self._timer)
+            self._timer = None
+
+    def _schedule(self) -> None:
+        self._stop()
+        if self._reduced_motion or not self.get_mapped():
+            return
+        if self.awake:
+            self._tick_id = self.add_tick_callback(self._tick)
+        else:
+            self._timer = GLib.timeout_add(round(MS_PER_S / REST_FPS), self._rest_frame)
+
+    def _rest_frame(self) -> bool:
+        self._t = GLib.get_monotonic_time() / US_PER_S
         self.queue_draw()
+        return True
 
     def _tick(self, _widget: Gtk.Widget, clock: object) -> bool:
-        if self.reduced_motion:
-            return True
         now = clock.get_frame_time()  # type: ignore[attr-defined]  # Gdk.FrameClock
-        fps = ACTIVE_FPS if self.awake else REST_FPS
-        if now - self._last_frame_us >= 1_000_000 / fps:
-            self._t = now / 1_000_000
+        if now - self._last_frame_us >= US_PER_S / ACTIVE_FPS:
+            self._t = now / US_PER_S
             self._last_frame_us = now
             self.queue_draw()
         return True
+
+    def _layer(self, cr: cairo.Context[cairo.Surface], kind: str, width: int, height: int) -> cairo.Surface:
+        key = (kind, width, height, self.theme.key, self.awake)
+        if key not in self._layers:
+            if len(self._layers) > MAX_CACHED_LAYERS:
+                self._layers.clear()
+            surface = cr.get_target().create_similar(cairo.CONTENT_COLOR_ALPHA, width, height)
+            layer = cairo.Context(surface)
+            radius, cx, cy = min(width, height) / 2, width / 2, height / 2
+            if kind == "disc":
+                disc = cairo.RadialGradient(cx, cy * 1.1, 0, cx, cy, radius)
+                disc.add_color_stop_rgba(0, *_rgba(self.theme.deep, 1))
+                disc.add_color_stop_rgba(1, *_rgba(DISC_EDGE, 1))
+                layer.set_source(disc)
+                layer.arc(cx, cy, radius, 0, 2 * math.pi)
+                layer.fill()
+            else:
+                self._draw_glow(layer, cx, cy, radius, turn=0.0)
+            self._layers[key] = surface
+        return self._layers[key]
 
     def _draw(self, _area: Gtk.DrawingArea, cr: cairo.Context[cairo.Surface], width: int, height: int) -> None:
         radius = min(width, height) / 2
         cx, cy = width / 2, height / 2
         cr.push_group()
-        disc = cairo.RadialGradient(cx, cy * 1.1, 0, cx, cy, radius)
-        disc.add_color_stop_rgba(0, *_rgba(self.theme.deep, 1))
-        disc.add_color_stop_rgba(1, *_rgba(DISC_EDGE, 1))
-        cr.set_source(disc)
-        cr.arc(cx, cy, radius, 0, 2 * math.pi)
-        cr.fill()
-        self._draw_glow(cr, cx, cy, radius)
+        cr.set_source_surface(self._layer(cr, "disc", width, height), 0, 0)
+        cr.paint()
+        cr.save()
+        cr.translate(cx, cy)
+        cr.rotate(2 * math.pi * self._t / GLOW_PERIOD_S)
+        cr.translate(-cx, -cy)
+        cr.set_operator(cairo.OPERATOR_SCREEN)
+        cr.set_source_surface(self._layer(cr, "glow", width, height), 0, 0)
+        cr.paint()
+        cr.restore()
         self._draw_lobes(cr, cx, cy, radius)
         cr.pop_group_to_source()
         feather = cairo.RadialGradient(cx, cy, radius * FEATHER_START, cx, cy, radius)
@@ -113,8 +179,7 @@ class OrbWidget(Gtk.DrawingArea):
         feather.add_color_stop_rgba(1, 0, 0, 0, 0)
         cr.mask(feather)
 
-    def _draw_glow(self, cr: cairo.Context[cairo.Surface], cx: float, cy: float, radius: float) -> None:
-        turn = 2 * math.pi * self._t / GLOW_PERIOD_S
+    def _draw_glow(self, cr: cairo.Context[cairo.Surface], cx: float, cy: float, radius: float, turn: float) -> None:
         cr.set_operator(cairo.OPERATOR_SCREEN)
         for i, colour in enumerate(self.theme.orb):
             angle = turn + i * math.pi / 2

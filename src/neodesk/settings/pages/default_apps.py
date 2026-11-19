@@ -97,7 +97,7 @@ class DefaultAppsPage:
         return c.PageSpec(
             "default-apps",
             "Default apps",
-            "preferences-desktop-default-applications-symbolic",
+            "applications-system-symbolic",
             self.basic,
             self.advanced,
         )

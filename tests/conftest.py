@@ -1,5 +1,6 @@
 """Shared fixtures: an isolated XDG environment so tests never touch the real home folder."""
 
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -35,3 +36,42 @@ def socket_dir() -> Iterator[Path]:
     folder = Path(tempfile.mkdtemp(prefix="nd-run-", dir=SOCKET_ROOT))
     yield folder
     shutil.rmtree(folder, ignore_errors=True)
+
+
+# Tools that change the running desktop. Tests use fakes for them; a test that reaches the real one would change
+# the developer's own session (it happened: the icon and GTK themes were switched by a test whose fake runner
+# was never used). Each is shadowed by a stub that fails loudly instead.
+DESKTOP_TOOLS = (
+    "gsettings",
+    "dconf",
+    "makoctl",
+    "hyprctl",
+    "systemctl",
+    "loginctl",
+    "wpctl",
+    "pactl",
+    "nmcli",
+    "brightnessctl",
+    "notify-send",
+    "swaymsg",
+    "powerprofilesctl",
+    "timedatectl",
+    "localectl",
+)
+GUARD_EXIT = 97
+
+
+@pytest.fixture(autouse=True)
+def _never_touch_the_real_desktop(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GSettings in memory, and stubs in front of every desktop-changing tool, for every test and its children."""
+    stubs = tmp_path_factory.getbasetemp() / "desktop-tool-stubs"
+    if not stubs.is_dir():
+        stubs.mkdir()
+        for tool in DESKTOP_TOOLS:
+            stub = stubs / tool
+            stub.write_text(
+                f'#!/bin/sh\necho "test tried to run the real {tool} $*" >&2\nexit {GUARD_EXIT}\n', encoding="utf-8"
+            )
+            stub.chmod(0o755)
+    monkeypatch.setenv("GSETTINGS_BACKEND", "memory")
+    monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}")

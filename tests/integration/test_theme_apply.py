@@ -71,7 +71,7 @@ def _snapshot(root: Path) -> dict[str, bytes]:
 def test_apply_themes_every_surface_and_reloads(desktop: tuple[paths.XdgDirs, Path]) -> None:
     dirs, icons = desktop
     runner = FakeRunner()
-    ctx = apply.Context(dirs, run=runner, icon_source=icons, state=apply.load_state(dirs))
+    ctx = apply.Context(dirs, runner=runner, icon_source=icons, state=apply.load_state(dirs))
     rose, slate = model.builtin("rose-gold"), model.builtin("slate")
     report = apply.apply_theme(slate, config.THEMED_SURFACES, ctx, rose)
     assert report.failed == {}
@@ -110,13 +110,13 @@ def test_apply_themes_every_surface_and_reloads(desktop: tuple[paths.XdgDirs, Pa
 
 def test_second_apply_only_rewrites_colours(desktop: tuple[paths.XdgDirs, Path]) -> None:
     dirs, icons = desktop
-    ctx = apply.Context(dirs, run=FakeRunner(), icon_source=icons)
+    ctx = apply.Context(dirs, runner=FakeRunner(), icon_source=icons)
     rose = model.builtin("rose-gold")
     apply.apply_theme(model.builtin("slate"), config.THEMED_SURFACES, ctx, rose)
     style_after_adoption = (dirs.config_home / "waybar/style.css").read_text()
     runner = FakeRunner()
     runner.settings = {"gtk-theme": "NeoDesk", "icon-theme": "NeoDesk"}  # as the first apply left them
-    ctx2 = apply.Context(dirs, run=runner, icon_source=icons, state=apply.load_state(dirs))
+    ctx2 = apply.Context(dirs, runner=runner, icon_source=icons, state=apply.load_state(dirs))
     apply.apply_theme(model.builtin("sand"), config.THEMED_SURFACES, ctx2, model.builtin("slate"))
     assert (dirs.config_home / "waybar/style.css").read_text() == style_after_adoption
     assert "#cdab7e" in (dirs.config_home / "neodesk/generated/waybar-colors.css").read_text()
@@ -128,10 +128,10 @@ def test_restore_returns_byte_identical_originals(desktop: tuple[paths.XdgDirs, 
     dirs, icons = desktop
     before = _snapshot(dirs.config_home)
     runner = FakeRunner()
-    ctx = apply.Context(dirs, run=runner, icon_source=icons)
+    ctx = apply.Context(dirs, runner=runner, icon_source=icons)
     apply.apply_theme(model.builtin("forest-green"), config.THEMED_SURFACES, ctx, model.builtin("rose-gold"))
     assert _snapshot(dirs.config_home) != before
-    report = apply.restore(apply.Context(dirs, run=runner, icon_source=icons, state=apply.load_state(dirs)))
+    report = apply.restore(apply.Context(dirs, runner=runner, icon_source=icons, state=apply.load_state(dirs)))
     assert report.failed == {}
     assert _snapshot(dirs.config_home) == before
     assert not (dirs.data_home / "themes/NeoDesk").exists()
@@ -142,11 +142,11 @@ def test_restore_returns_byte_identical_originals(desktop: tuple[paths.XdgDirs, 
 
 
 def test_missing_files_get_packaged_defaults_and_are_removed_on_restore(xdg_env: paths.XdgDirs) -> None:
-    ctx = apply.Context(xdg_env, run=FakeRunner())
+    ctx = apply.Context(xdg_env, runner=FakeRunner())
     report = apply.apply_theme(model.builtin("sand"), ["mako", "waybar", "kitty"], ctx, model.builtin("rose-gold"))
     assert report.failed == {}
     assert "border-color=#cdab7e" in (xdg_env.config_home / "mako/config").read_text()
-    apply.restore(apply.Context(xdg_env, run=FakeRunner(), state=apply.load_state(xdg_env)))
+    apply.restore(apply.Context(xdg_env, runner=FakeRunner(), state=apply.load_state(xdg_env)))
     assert not (xdg_env.config_home / "mako/config").exists()
     assert not (xdg_env.config_home / "waybar/style.css").exists()
     assert not (xdg_env.config_home / "kitty/kitty.conf").exists()
@@ -154,7 +154,7 @@ def test_missing_files_get_packaged_defaults_and_are_removed_on_restore(xdg_env:
 
 def test_one_failing_surface_does_not_stop_the_others(desktop: tuple[paths.XdgDirs, Path], tmp_path: Path) -> None:
     dirs, _icons = desktop
-    ctx = apply.Context(dirs, run=FakeRunner(sddm_exit=126), icon_source=tmp_path / "absent")
+    ctx = apply.Context(dirs, runner=FakeRunner(sddm_exit=126), icon_source=tmp_path / "absent")
     report = apply.apply_theme(model.builtin("slate"), config.THEMED_SURFACES, ctx, model.builtin("rose-gold"))
     assert set(report.failed) == {"icons", "sddm"}
     assert "papirus-icon-theme" in report.failed["icons"]

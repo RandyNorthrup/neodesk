@@ -2,7 +2,7 @@
 
 import argparse
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -67,10 +67,17 @@ def test_theme_apply_updates_config_and_reports(
 ) -> None:
     from neodesk.theme import apply  # noqa: PLC0415
 
-    monkeypatch.setattr(apply, "run_command", lambda _argv: apply.Result(0, ""))
+    ran: list[list[str]] = []
+
+    def fake(argv: Sequence[str]) -> apply.Result:
+        ran.append(list(argv))
+        return apply.Result(0, "")
+
+    monkeypatch.setattr(apply, "run_command", fake)
     xdg_env.config_file.parent.mkdir(parents=True)
     config.write(config.with_value(config.DEFAULT, "appearance", "themed_surfaces", ("mako",)), xdg_env.config_file)
     assert cli.main(["theme", "apply", "sand"]) == cli.EXIT_OK
+    assert ran == [["makoctl", "reload"]]  # the fake ran, not the real tool against this desktop
     assert config.load(xdg_env.config_file).appearance.theme == "sand"
     assert "border-color=#cdab7e" in (xdg_env.config_home / "mako/config").read_text()
     assert "apply: 1 done, 0 failed" in capsys.readouterr().out

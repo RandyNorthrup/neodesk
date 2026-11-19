@@ -95,6 +95,11 @@ def set_keyboard(window: Gtk.Window, keyboard: Keyboard) -> None:
     _lib.set_keyboard_mode(window, getattr(_lib.KeyboardMode, keyboard.value))
 
 
+def set_layer(window: Gtk.Window, layer: Layer) -> None:
+    """Move a layer surface to another layer (e.g. above a full-screen click catcher)."""
+    _lib.set_layer(window, getattr(_lib.Layer, layer.value))
+
+
 def set_monitor(window: Gtk.Window, monitor: object) -> None:
     """Put ``window`` on ``monitor`` (a Gdk.Monitor)."""
     _lib.set_monitor(window, monitor)

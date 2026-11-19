@@ -235,4 +235,6 @@ class Appearance:
 
     def spec(self) -> c.PageSpec:
         """The page."""
-        return c.PageSpec("appearance", "Appearance", "preferences-desktop-theme-symbolic", self.basic, self.advanced)
+        return c.PageSpec(
+            "appearance", "Appearance", "preferences-desktop-appearance-symbolic", self.basic, self.advanced
+        )

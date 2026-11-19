@@ -56,6 +56,11 @@ def test_dock_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the apex tile opens All applications: True",
         "wake makes the orb fully visible: True",
         "re-pinning rebuilds the tiles: True",
+        "opening shows the click catcher: True",
+        "a click away from the dock closes it: True",
+        "the resting orb uses a timer, not the frame clock: True",
+        "the awake orb follows the frame clock: True",
+        "reduced motion stops the orb: True",
     ]
 
 

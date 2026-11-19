@@ -223,7 +223,7 @@ def results(query: str, src: Sources, suggested: Sequence[str] = ()) -> Sections
         sections.append(address)
     value = calculator.calculate(query)
     if value is not None:
-        icon = Gio.ThemedIcon.new("accessories-calculator")
+        icon = Gio.ThemedIcon.new("accessories-calculator-symbolic")
         sections.append(("CALCULATOR", [Result("calc", value, f"{query} =", "Calculator", "calc", value, icon)]))
     scored = [(s + APP_BONUS, app_result(a)) for s, a in match_apps(query, src.apps, src.usage)[: LIMITS["app"] + 1]]
     file_rows, notice = _file_rows(query, src)

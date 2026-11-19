@@ -73,6 +73,23 @@ def main() -> int:
         print(f"wake makes the orb fully visible: {dock.orb_button.get_opacity() > 0.99}", flush=True)
         dock.set_pins(apps[:1])
         print(f"re-pinning rebuilds the tiles: {len(dock.tiles) == 2}", flush=True)
+        dock.open()
+        print(f"opening shows the click catcher: {dock.catcher.get_visible()}", flush=True)
+        click = next(c for c in dock.catcher.observe_controllers() if isinstance(c, Gtk.GestureClick))
+        click.emit("pressed", 1, 10.0, 10.0)
+        print(
+            f"a click away from the dock closes it: {not dock.is_open and not dock.catcher.get_visible()}", flush=True
+        )
+        orb = dock.orb
+        orb.set_awake(False)  # still awake from the wake() above
+        print(
+            f"the resting orb uses a timer, not the frame clock: {orb._timer is not None and orb._tick_id is None}",
+            flush=True,
+        )
+        orb.set_awake(True)
+        print(f"the awake orb follows the frame clock: {orb._tick_id is not None and orb._timer is None}", flush=True)
+        orb.reduced_motion = True
+        print(f"reduced motion stops the orb: {orb._tick_id is None and orb._timer is None}", flush=True)
         loop.quit()
         return False
 

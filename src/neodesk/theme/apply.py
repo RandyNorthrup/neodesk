@@ -72,9 +72,13 @@ class Context:
     """Everything a surface needs: where files live, how to run commands, and the persisted adoption state."""
 
     dirs: paths.XdgDirs
-    run: Runner = run_command
+    runner: Runner | None = None  # None: run_command, looked up when used (so tests can replace it)
     icon_source: Path = PAPIRUS
     state: dict[str, dict[str, object]] = field(default_factory=dict)
+
+    def run(self, argv: Sequence[str]) -> Result:
+        """Run a command for a surface."""
+        return (self.runner or run_command)(argv)
 
     @property
     def generated_dir(self) -> Path:

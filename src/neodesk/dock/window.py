@@ -36,6 +36,7 @@ CSS = """
 .dock-tile { border-radius: 16px; padding: 0; min-width: 0; min-height: 0; }
 .dock-orb { background: none; border: none; padding: 0; border-radius: 999px; }
 .dock-orb:focus-visible { box-shadow: 0 0 0 2px #ffffff; }
+.dock-catcher { background: transparent; }
 """
 
 
@@ -134,7 +135,21 @@ class Dock:
         keys.connect("key-pressed", self._key_pressed)
         self.window.add_controller(keys)
         self.window.connect("realize", lambda *_: self._update_input_region())
+        self.catcher = self._click_catcher()
         self.set_pins([])
+
+    def _click_catcher(self) -> Gtk.Window:
+        """An invisible full-screen surface under the open dock: a click anywhere else on screen closes it."""
+        catcher = Gtk.Window(title="Dock outside")
+        catcher.add_css_class("dock-catcher")
+        layer_shell.init(catcher, "neodesk-dock-outside", layer_shell.Layer.TOP, layer_shell.Keyboard.NONE)
+        layer_shell.anchor(catcher, set(layer_shell.Edge))
+        layer_shell.cover_others(catcher)
+        click = Gtk.GestureClick(button=0)  # any button
+        click.connect("pressed", lambda *_: self.close())
+        catcher.add_controller(click)
+        catcher.set_child(Gtk.Box())
+        return catcher
 
     def apply_settings(self, settings: config.DockConfig, apps: Sequence[desktop_entries.App]) -> None:
         """Use new dock settings (sizes, wake behaviour, pins, monitor) at once."""
@@ -277,6 +292,8 @@ class Dock:
         if self.is_open:
             return
         self.is_open = True
+        self.catcher.set_visible(True)
+        layer_shell.set_layer(self.window, layer_shell.Layer.OVERLAY)  # stays above the catcher
         layer_shell.set_keyboard(self.window, layer_shell.Keyboard.ON_DEMAND)
         self._update_input_region()
         self._animate(opening=True)
@@ -287,6 +304,8 @@ class Dock:
         if not self.is_open:
             return
         self.is_open = False
+        self.catcher.set_visible(False)
+        layer_shell.set_layer(self.window, layer_shell.Layer.TOP)
         layer_shell.set_keyboard(self.window, layer_shell.Keyboard.NONE)
         self._animate(opening=False)
         self._update_input_region()

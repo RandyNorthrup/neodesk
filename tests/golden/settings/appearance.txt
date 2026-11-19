@@ -1,4 +1,4 @@
-appearance — Appearance (preferences-desktop-theme-symbolic)
+appearance — Appearance (preferences-desktop-appearance-symbolic)
 BASIC
  Theme
   Choice 'Theme' — Recolours the whole desktop: NeoDesk, the bar, apps, borders, lock and login
