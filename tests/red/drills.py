@@ -215,7 +215,7 @@ DRILLS = [
         "    a11y.name(button, label)\n    return button",
         "    return button",
         _pytest("tests/ui/test_uikit.py", "-k", "named"),
-        r"assert \{'All', 'Browser', 'Files', 'Internet', 'Show favorites'\} <= |Files",
+        r"Extra items in the left set:\s+E\s+'Files'",
     ),
     Drill(
         "test-overlay-outside-click",

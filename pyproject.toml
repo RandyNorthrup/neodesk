@@ -86,7 +86,7 @@ known_first_party = ["neodesk"]
 # gi (PyGObject) and cairo are distribution packages declared in the PKGBUILD, not on PyPI.
 DEP001 = ["gi", "cairo"]
 # pygobject-stubs (dev) pulls in a PyPI `gi` stub package; at runtime gi is the distribution's PyGObject.
-DEP003 = ["gi"]
+DEP003 = ["gi", "cairo"]
 
 [tool.mutmut]
 source_paths = ["src/neodesk/"]

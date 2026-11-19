@@ -520,7 +520,53 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 10.4
+    },
+    "test-a11y-names": {
+      "name": "test-a11y-names",
+      "claim": "AC-A11Y-1: UI-kit tiles expose their accessible name",
+      "path": "src/neodesk/ui/glass.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_uikit.py",
+        "-k",
+        "named"
+      ],
+      "expected": "Extra items in the left set:\\s+E\\s+'Files'",
+      "baseline_exit": 0,
+      "mutated_sha256": "0cb60b4ced0187de911bf6246f5156fd3b9db21897ae48cf4c9b944741632db0",
+      "mutated_exit": 1,
+      "observed": "Extra items in the left set:\nE         'Files'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 33.9
+    },
+    "test-overlay-outside-click": {
+      "name": "test-overlay-outside-click",
+      "claim": "Overlays close on a click outside the sheet but not inside",
+      "path": "src/neodesk/ui/overlay.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_uikit.py",
+        "-k",
+        "escape"
+      ],
+      "expected": "click inside keeps open: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "2883b502059e2c796685ed155e1c0d80decaaa64e4afd5e7e384092a4bcbbd14",
+      "mutated_exit": 1,
+      "observed": "click inside keeps open: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 10.0
     }
   },
-  "source_revision": "b1940cbfc9433b2a4d84bc948e3d19ce15ed2fcc"
+  "source_revision": "fbce87b948e0e7f119ac9ab35b962768d771c85b"
 }
