@@ -1,0 +1,388 @@
+# Project brief — NeoDesk
+
+| Field | Value |
+|---|---|
+| Status | Confirmed |
+| Product owner | Randy Northrup (GitHub: RandyNorthrup) |
+| Technical owner | Randy Northrup; implementation by the coding agent under owner review |
+| Last confirmed | 2026-11-19 |
+| Decision authority | Randy Northrup resolves scope, security and release conflicts |
+
+## Executive contract
+
+- **Problem:** Randy's Hyprland desktop on Arch (a T2 MacBook Air) depends on a set of custom desktop components —
+  a Spotlight-style launcher, a file-name indexer, a window switcher, on-screen key overlays, Waybar flyout menus
+  and an image viewer — that exist only as Python prototypes in `~/.local/lib/desktop-menus` and
+  `~/.local/lib/image-viewer`. They hard-code his home paths and call Hyprland-only commands, live outside version
+  control, have no tests, and cannot be installed on his other Linux PCs or by anyone else.
+- **Why now:** the prototypes have proven the designs in daily use; the owner wants to reuse them on his other
+  machines and publish them, and each further feature added to the prototypes increases the cost of moving later.
+- **First useful release (v0.1.0):** installed from a package and replacing the prototypes it covers:
+  - the **theme engine** with five dark-glass themes (Rose Gold default, Slate, Powder Blue, Forest Green, Sand)
+    applied desktop-wide;
+  - the **Arc Burst dock / start menu**: a Siri-waveform orb at the bottom centre that wakes on approach or a wake
+    key and bursts the pinned apps out onto an arc, with **All applications** as a centred overlay;
+  - the **launcher** (the dock's search; also Super+Space / F4) — apps, files and folders, websites from browser
+    history and bookmarks, typed web addresses, Google web search with live suggestions, calculator, usage ranking —
+    backed by the **file indexer**;
+  - **Settings** as a centred overlay with **every page fully built** (see "Settings contents" below), each with
+    Basic settings shown first and Advanced settings in an expandable section, replacing the Waybar flyout
+    prototypes (Wi-Fi/VPN with password agent, Bluetooth, audio, battery/power, clock/time);
+  - one config file for all of it.
+- **Success measures** (all measured on the owner's T2 MacBook Air, the reference machine):
+  - launcher window visible ≤ 150 ms after the key press (p95, built-in timing over 50 opens);
+  - results updated ≤ 50 ms after a keystroke (p95, benchmark with ≥ 20 000 history rows and ≥ 10 000 files);
+  - a created/renamed/deleted file is searchable/gone ≤ 1 s later (integration test);
+  - the dock's burst animation and overlays hold ≥ 55 fps on the reference machine (frame timing during the
+    animation) and the orb's idle animation stays under 5 % of one CPU core;
+  - switching theme restyles every themed surface listed under Experience, without logging out, in ≤ 3 s;
+  - v0.1.0 installs from its PKGBUILD on a clean Arch + Hyprland machine by following only the README;
+  - the prototype launcher is removed from the owner's machine and Super+Space/F4 run NeoDesk;
+  - every quality gate passes in CI on the release tag.
+- **Non-goals:** writing a compositor (Hyprland stays); replacing Waybar itself (NeoDesk provides components Waybar
+  launches); Firefox support in v0.1.0; non-Arch distributions and non-Hyprland compositors being tested or
+  promised in v0.1.0; light themes; Shift+click quick-action menus on dock
+  icons (rejected in design review); telemetry of any kind.
+- **Failure conditions:** slower or less reliable than the prototype it replaces; Super+Space left without a
+  working launcher; installation that only works on the owner's machine; browser data or typed queries leaving
+  the machine other than the documented Google suggestion requests.
+
+## People
+
+- Primary and secondary users: primary — the owner, on his Arch + Hyprland PCs. Secondary — other Linux users who
+  find the public repository and install it themselves (public-friendly, no support promise).
+- Excluded users: users of other compositors/distros in v0.1.0 (code must not preclude them later); users wanting a
+  full desktop environment.
+- Accessibility, language, device, and connectivity needs: keyboard-only operation; screen-reader names; WCAG AA
+  contrast; reduced-motion respect; English UI only; works offline (web features degrade quietly); laptop and
+  desktop screens at 1× and 2× scale.
+- Product, engineering, design, security, operations, support, and release owners: all the owner; the agent
+  implements, the owner reviews and merges.
+- Approvers and external stakeholders: none. The AUR package listing requires the owner's AUR account (see ledger).
+
+## Scope and journeys
+
+- Critical journeys, in priority order:
+  1. Press Super+Space (or F4), type part of an app name, Enter → the app launches; same key again closes.
+  2. Type part of a file or folder name → it opens in its default app; Ctrl+Enter shows it in the file manager.
+  3. Type a site name, address or search → open a site from history/bookmarks, a typed address, a Google search
+     or a live suggestion in the default browser; Ctrl+Enter copies the link.
+  4. Type arithmetic → the answer shows; Enter copies it.
+  5. Create, rename or delete a file → the launcher reflects it within 1 s, with no manual reindex.
+  6. Move the pointer toward the bottom centre or press the wake key → the orb grows; click it → the apps burst out
+     onto the arc; click an app → it launches and the dock folds back into the orb.
+  7. Click All applications → a centred overlay lists every app; search, sort and filter by category; right-click an
+     app to favourite, pin/unpin or uninstall it; the star flips to Favorites; click an app to launch it.
+  8. Open Settings → Appearance, pick a theme → the whole desktop restyles; Settings → Apps → Installed apps →
+     Uninstall → Confirm removes an app (administrator prompt when required); Modify changes its name, icon or
+     command, and Reset to original undoes it; Apps → Default apps sets or resets the app for a role or file type.
+  9. Every Settings page changes the real system setting it shows, and the change survives a reboot.
+  10. Install NeoDesk on another Arch + Hyprland machine from the package and bind the keys from the README.
+- Must-have capabilities (v0.1.0): launcher; indexer service; theme system with rose gold default; TOML config with
+  documented defaults; warm-start service so the launcher opens within budget; systemd user units; PKGBUILD;
+  Hyprland binding instructions; Chromium-family browser data (Chrome, Chromium, Brave, Edge, Vivaldi).
+- Settings contents (all in v0.1.0; Basic first, Advanced expandable on each page):
+  - **Appearance** — Basic: theme (five built-in), icon theme, font and text size, animations on/reduced/off.
+    Advanced: glass blur strength and transparency, corner radius, cursor theme and size, per-surface theming
+    toggles (Waybar, GTK apps, terminal, lock and login screens).
+  - **Dock** — Basic: pinned apps and their order, wake key, wake on approach on/off. Advanced: wake distance, orb
+    size, arc spacing and magnification, animation speed, which monitor shows the dock.
+  - **Wallpaper** — Basic: image or colour, fit. Advanced: per-monitor wallpaper, slideshow folder and interval,
+    separate lock-screen and login-screen wallpaper.
+  - **Network** — Basic: Wi-Fi on/off, available networks (connect, forget, password prompt), wired status, VPN list
+    with connect/disconnect. Advanced: per-connection IPv4/IPv6 (DHCP or manual address, gateway, DNS), metered
+    connection, MAC address randomisation, hidden networks, auto-connect, proxy, VPN import (.ovpn and NetworkManager
+    VPN types), captive-portal login.
+  - **Bluetooth** — Basic: on/off, paired and nearby devices (pair with code confirmation, connect, disconnect,
+    forget), battery level where reported. Advanced: discoverable, adapter name, auto-connect per device, trusted
+    devices, audio profile/codec per device.
+  - **Sound** — Basic: output and input device, volumes, mute, input level meter. Advanced: per-app volume, balance,
+    device profiles, device priority (which device is default when several are connected), alert sounds.
+  - **Display** — Basic: resolution, scale, brightness, night light on/off. Advanced: refresh rate, arrangement of
+    several monitors (drag to place), rotation, mirroring, variable refresh rate, night light schedule and colour
+    temperature. Applied through the compositor backend; changes revert automatically after 15 s unless kept.
+  - **Power & battery** — Basic: battery status and health, power profile, keep awake, lid-close action, screen-off
+    and sleep timers. Advanced: power-button action, idle-lock timeout, suspend behaviour, battery charge limit where
+    the hardware supports it, low-battery action.
+  - **Lock & login** — Basic: lock after idle, lock on suspend, fingerprint enrolment and removal. Advanced: login
+    screen theme and wallpaper, failed-attempt lockout, show user list.
+  - **Notifications** — Basic: do not disturb, notification position. Advanced: per-app allow/mute, timeout, history.
+  - **Keyboard & touchpad** — Basic: keyboard layout, key repeat delay and rate, natural scrolling, tap to click,
+    pointer speed. Advanced: multiple layouts and the switch shortcut, Caps Lock and Compose key options, keyboard
+    backlight, disable touchpad while typing, gestures, acceleration profile, keyboard shortcuts editor.
+  - **Date & time** — Basic: time zone, automatic time, 12/24-hour clock. Advanced: time servers, manual date and time
+    when automatic is off, first day of week, date format.
+  - **Search & privacy** — Basic: web suggestions on/off (states that typed text goes to Google), browser history on
+    /off. Advanced: indexed folders and exclusions, browsers to read, clear launcher usage history, rebuild the index.
+  - **Apps** — a submenu with two pages:
+    - **Installed apps**: search, sort and filter; per app **Uninstall** (as designed: confirmation, admin prompt) and
+      **Modify**, which edits the app's properties through a per-user override of its desktop entry (the original is
+      never edited, so "Reset to original" removes the override): display name, icon, command and arguments,
+      working folder, environment variables, run in a terminal, categories and search keywords, hide from menus,
+      launch at login.
+    - **Default apps**: Basic — one row per role (web browser, mail, calendar, music, video, images, PDF and
+      documents, text editor, code editor, file manager, terminal, archives) with a dropdown of capable apps and a
+      Reset button (back to the system default). Advanced — every file type, searchable, each with set/reset, and
+      Reset all. Writes `mimeapps.list` the standard way, so every app respects it.
+  - **About** — device name, OS and kernel, hardware, storage use, NeoDesk version.
+- Later capabilities: **v0.2.0** — window switcher (grid/list/gallery), key OSD (brightness, keyboard
+  backlight, volume, media), image viewer with Edit in GIMP (these prototypes keep running until then). **Later
+  milestones** — Firefox history, other compositors via standard
+  Wayland protocols, other distributions.
+- Inputs, outputs, imports, exports, and integrations: reads installed `.desktop` entries, the home folder tree,
+  Chromium-family `History`, `Favicons`, `Bookmarks`/`AccountBookmarks`; sends typed text to Google's suggestion
+  endpoint when enabled; launches apps/files/URLs through GIO defaults (`mimeapps.list`); copies to the clipboard
+  via `wl-copy`; shows files via `org.freedesktop.FileManager1`.
+- Offline and degraded-mode behavior: everything except suggestions works offline; a failed suggestion request shows
+  no suggestions and no error; a missing browser profile or locked database is skipped; if the indexer is not
+  running the launcher still searches the last index and says nothing is wrong unless the index is missing, in
+  which case it states that file search is unavailable.
+- Migration and compatibility commitments: on v0.1.0 acceptance the prototype launcher, `file_index.py`,
+  `web_index.py` and `file-index.service` are removed and keybindings point at NeoDesk (owner chose immediate
+  replacement; rollback below). Other prototypes keep running from `~/.local/lib/desktop-menus` until their
+  milestone. Config format and command names are versioned from v0.1.0 (see Architecture).
+- Canonical scoped plans, existing requirement/task IDs, and acceptance obligations: `PLAN.md` in this repository is
+  the single plan; requirement IDs are created there. No prior IDs exist.
+
+## Experience and brand
+
+- Product name and brand voice: **NeoDesk**; plain, calm, precise wording; no marketing language in the UI.
+- Design references and prohibited directions: macOS Spotlight (search), Windows search (web section), the macOS
+  dock (magnifying icons), Siri's waveform (the orb), Lucas Bebber's "Gooey Menu" (the burst); the owner's rose gold
+  glass flyouts are the visual reference. Approved dock design ("Arc Burst"), on the owner's design canvas
+  https://claude.ai/artifact/NHUB7fhNB2GdmSmwwP1bjb: the orb is a dark round disc with a slowly turning glow of
+  theme colours and Siri-style waveform lobes that pulse, rotate and twist, with no outline or ring; it rests small
+  and dim and grows on approach or the wake key; app tiles are frosted glass on an arc with no shelf behind them;
+  All applications sits at the arc's apex; All applications and Settings open as centred glass overlays over a
+  blurred backdrop. The orb's disc has a feathered edge (no hard outline). App icons are full-colour (each app's own
+  icon from the icon theme), never tinted by the NeoDesk theme; the theme colours only NeoDesk's own chrome, with a
+  single accent. All applications: search, sort (name A–Z/Z–A, most used, recently used, largest), category filter
+  chips, a right-click menu per app (Open, Add/Remove favorites, Pin/Unpin from dock, Uninstall…), and one themed
+  star at the bottom that flips the card to an identical Favorites view. Pinning changes the arc live; its overall
+  width stays fixed and spacing tightens, symmetric around All applications. Rejected in review: orbiting-ring "atom" orbs, a glass shelf behind the icons, a curved band
+  ("Crescent"), Shift+click pop-out menus. Avoid flat opaque panels, stock blue accents, and animations without a
+  reduced-motion fallback.
+- Existing brand assets: no logo, icon, wordmark or brand guide exists. Visual tokens exist in the prototypes'
+  CSS (`~/.local/lib/desktop-menus/dropdown.py`, `launcher.py`) and the owner's GTK theme
+  (`~/.local/share/themes/RoseGold`) — authoritative source of the palette; owner-made, MIT-compatible.
+- Missing brand assets and creation/approval owner: app icon and README screenshots — created during v0.1.0, owner
+  approves. README screenshots must show no personal data (stage neutral demo content).
+- Color tokens; light, dark, high-contrast behavior: five built-in dark-glass themes, approved on the design
+  canvas (accent / text / highlight / deep / base / background, plus four orb colours each):
+  Rose Gold `#b76e79 #e0bfb8 #f6e4e0 #2b1a1e #1a1013 #0d0809`; Slate `#8a9db6 #c9d3df #eef2f7 #1f2630 #161b22 #0b0e12`;
+  Powder Blue `#92bfe3 #cfe4f6 #eef6fd #172636 #111c28 #091019`; Forest Green `#6fab83 #bcdac5 #e9f5ec #172a1f #101d16
+  #08100c`; Sand `#cdab7e #ecdcc3 #f8f1e6 #2c2419 #1e1912 #110e0a`. Selection is champagne glass, not the accent
+  (rose selection washed out rose folders). A theme is one token file; NeoDesk renders it to every themed surface:
+  NeoDesk's own UI, Waybar CSS, the GTK 3 theme and Thunar's glass variant, the folder colours of the icon theme,
+  Hyprland borders/glow, mako, kitty, hyprlock, and SDDM (the login screen needs one administrator prompt per
+  change). No light themes in v0.1.0. High-contrast: a theme variant meeting AAA for text is a later capability;
+  v0.1.0 meets AA.
+- Typography, icons, density, and navigation model: system UI font; icon theme from the desktop (Papirus/RoseGold on
+  the owner's machine); one search field, sectioned result list, keyboard-first.
+- Accessibility target and required evidence: keyboard-complete; WCAG 2.2 AA text contrast (4.5:1) measured over a
+  bright and a dark backdrop; reduced-motion honored; every interactive element has an accessible name verified via
+  AT-SPI in tests; manual Orca spot-check per milestone.
+- Responsive devices, widths, orientations, and input modes: screens from 1280×720 logical up to 4K at 1× and 2×
+  scale; keyboard, mouse, touchpad.
+- Localization and content requirements: English only; strings kept in one place so translation is possible later.
+- Design approver: the owner.
+
+## Product shape and supported environments
+
+- Product type and service model: installable local desktop software (user-session services + on-demand windows);
+  no hosted service.
+- Supported environments (v0.1.0): Arch Linux and Arch-based distributions, x86_64; Hyprland; Wayland only; GTK 4
+  with gtk4-layer-shell. Browsers: Chrome, Chromium, Brave, Edge, Vivaldi. Assistive tech: Orca.
+- Hosting, regions, data residency, and network constraints: N/A — runs locally; the only network use is the
+  optional Google suggestion request over HTTPS.
+- Development, test, staging, production, and recovery environments: development and production are the owner's
+  machine; CI runs on GitHub-hosted Linux runners with a headless Wayland compositor for UI tests.
+- Tenant, account, and offline model: single user per session, no accounts, fully offline-capable except
+  suggestions.
+
+## Distribution, signing, and updates
+
+- Distribution channels: GitHub releases (tagged source archive + built artifacts) and an AUR package; the PKGBUILD
+  lives in the repo from the start.
+- Installation, configuration, update, rollback, repair, and uninstall path: install via AUR helper or `makepkg -si`
+  from the repo; config in `$XDG_CONFIG_HOME/neodesk/config.toml` (created with documented defaults on first run if
+  absent); update via the package manager; rollback by installing the previous package version (pacman cache or
+  previous release); uninstall via the package manager plus documented removal of user data directories.
+- Artifacts requiring signatures, notarization, or store approval: none required by Arch/AUR. Owner chose
+  checksums + GitHub build attestations instead of personal signing keys.
+- Signing identity owner, key custody, authorized CI, rotation, and revocation: no personal signing key. Release
+  attestations are produced by the repository's GitHub Actions release workflow under the owner's GitHub account;
+  revocation = deleting the release and attestation and publishing a notice.
+- Checksum, signature, SBOM, provenance, and offline-verification requirements: SHA-256 checksums for every release
+  artifact; GitHub artifact attestation (provenance); SBOM attached to releases; verifiable with `sha256sum` offline
+  and `gh attestation verify` online.
+- Telemetry, crash reporting, update checks, and opt-out behavior: none. No update checks; updates come from the
+  package manager.
+
+## Data, security, privacy, and compliance
+
+- Data classes and authoritative sources: file and folder names/paths under the home folder (personal); browser
+  history titles/URLs, bookmarks and favicons (personal, read-only, the browser is authoritative); launch-usage
+  counts (personal, created by NeoDesk); typed queries (personal, transient).
+- Authentication, roles, permissions, sessions, and recovery: N/A — runs as the logged-in user with that user's
+  permissions; no accounts.
+- Privileged actions: uninstalling repository packages and applying the SDDM theme need root. They go through polkit
+  (an action shipped by the package, administrator authentication each time, no stored rule granting it) running a
+  fixed helper that accepts only a package name validated against the installed-package list (removal = `pacman -Rns`
+  of that package) or a theme name — never a command line built from user input. Flatpak apps are removed per user
+  without root.
+- Trust boundaries and highest-impact abuse cases: the session bus and Unix sockets (only the user's own processes may
+  talk to NeoDesk services: sockets mode 0600 in `$XDG_RUNTIME_DIR`); launching arbitrary commands (only `.desktop`
+  entries, GIO defaults and URLs — never shell strings built from typed text); malicious file names or page titles
+  (rendered as plain text, never markup); the Google suggestion response (untrusted JSON, size-limited, parsed
+  defensively).
+- Encryption, secrets, audit, retention, deletion, backup, and restore: no secrets. The file index and usage counts
+  are stored in `$XDG_CACHE_HOME/neodesk` and `$XDG_STATE_HOME/neodesk`; the index is fully rebuildable; usage counts
+  are capped in size; uninstall docs explain deleting both. No backups required.
+- Privacy, legal, licensing, and qualified-review dependencies: live suggestions are **on by default** (owner
+  decision): the README and default config state that every typed query is sent to Google, how to turn it off, and
+  that browser history is read locally and never sent anywhere. MIT licence; all dependencies must be MIT-compatible
+  for redistribution. No qualified legal review required for a personal open-source project.
+- Vulnerability reporting, patching, and incident ownership: `SECURITY.md` with GitHub private vulnerability
+  reporting; the owner patches and publishes a fixed release.
+
+## Architecture and dependencies
+
+- Architectural constraints and selected style: one Python package `neodesk` with entry-point commands per
+  component; a shared core (config, theme, paths, launching, warm-start service, protocol helpers); a compositor
+  backend interface with a Hyprland implementation, so later compositors plug in without touching components.
+- Existing work to reuse or extend (behaviour reference, migrated into the package, then removed from `~/.local`):
+  `launcher.py`, `file_index.py`, `web_index.py`, `menud.py` + `menu-launch.sh` + `menu_protocol.py` (warm start),
+  `dropdown.py` (shared CSS/flyout helpers), `window_switcher.py` (`focused_monitor`), the RoseGold GTK palette;
+  for later milestones the remaining prototypes and the `waybar-workspace-preview` repository's capture and
+  app-matching logic.
+- Approved new implementations: config loading/validation, the theme engine and its renderers for each themed
+  surface, the dock (orb, burst, wake), the All applications and Settings overlays, the uninstall helper and its
+  polkit action, compositor backend interface, packaging, tests — none of these exist today. The dock's search pill
+  is the launcher (one implementation, two entry points).
+- Public APIs, schemas, events, file formats, and versioning promises: command names, config file keys, theme
+  variable names and the socket protocol are public from v0.1.0; semantic versioning; breaking changes only with a
+  major (or, before 1.0, minor) bump and a CHANGELOG migration note.
+- Required integrations, quotas, sandboxes, and failure behavior: GIO/desktop entries, Chromium SQLite files read with
+  immutable read-only access, Google suggestions (unauthenticated, rate-limited by debounce, 2 s timeout, silent
+  failure), D-Bus FileManager1, wl-copy, systemd user units, Hyprland (keybinding docs; IPC only behind the backend
+  interface).
+- Expected and upper-bound scale: ~10 000 indexed entries and ~20 000 history rows today; must stay within budgets up
+  to 200 000 indexed entries and 100 000 history rows.
+- Build-versus-buy decisions and evidence: build — no existing launcher combines this feature set with this look on
+  Hyprland (the owner previously replaced hyprlauncher for that reason).
+- Selected stack: **Python** with PyGObject (GTK 4, gtk4-layer-shell), SQLite (stdlib), systemd user units — owner
+  decision after comparing a Rust rewrite (rejected for v0.1.0: rewrite cost vs. working prototypes; individual
+  services may move to Rust later if budgets demand). Exact versions are verified and pinned in `PLAN.md`.
+
+## Quality and reliability contract
+
+- Acceptance evidence for each critical journey: an automated test per journey (unit or integration, UI tests under a
+  headless compositor) plus a manual check on the reference machine recorded in `PLAN.md`.
+- Requirements-readiness review owner and canonical delivery-plan location: the owner; `PLAN.md`.
+- Required test levels and supported-platform matrix: unit, integration (indexer + filesystem, browser fixtures,
+  config), UI (GTK under headless Wayland), performance benchmarks; matrix = Arch Linux x86_64 + the pinned Python.
+- Red-drill scope: every gate (lint, types, tests, security, secrets) and each critical journey's tests must be shown
+  to fail on an injected defect and pass after restoration; drills run in CI on release and at each milestone;
+  evidence recorded in `PLAN.md`; owner: the agent, reviewed by the owner.
+- Accessibility and visual checks: AT-SPI name test, contrast check on theme tokens, reduced-motion test,
+  screenshots of each state at 1× and 2× for milestone sign-off.
+- Performance budgets: see success measures; plus resident memory of the indexer ≤ 80 MB at 200 000 entries and idle
+  CPU ≈ 0 between filesystem events.
+- Availability, durability, recovery, and graceful-degradation targets: services restart on failure via systemd; the
+  index is rebuilt automatically if missing or corrupt; the launcher never blocks on the network.
+- Certification criteria: a milestone is complete when its checklist in `PLAN.md` passes; a release when all gates
+  and drills pass in CI on the tag and the reference-machine checks are recorded.
+
+## Release pipeline
+
+- Source host, branching, review, ownership, and protected-change rules: GitHub `RandyNorthrup/neodesk`, public;
+  work on branches, merged to a protected `main` through pull requests only when CI passes.
+- CI runners and trusted environments: GitHub-hosted `ubuntu-latest` with an Arch Linux container for the matrix;
+  workflows pinned by commit SHA, read-only permissions by default.
+- Commit, pull-request, merge, release, and promotion gates: pre-commit (format, lint, secrets); PR (all `quality:ci`
+  gates); release tag (all gates, red drills, package build, checksums, attestation, SBOM).
+- Artifact registry, retention, reproducibility, and traceability: GitHub releases; artifacts built only from the
+  annotated tag; versions in the package metadata, CHANGELOG heading and tag must agree.
+- Versioning, changelog, release notes, compatibility, and deprecation: SemVer starting at 0.1.0; Keep a Changelog.
+- Deployment and environment-promotion strategy: N/A beyond tagging a release and updating the AUR PKGBUILD.
+- Migration ordering, verification, and rollback: per component — install, verify on the reference machine, switch
+  keybinding/units, remove the prototype. Rollback = install the previous release or, for v0.1.0, restore the
+  prototype launcher: before removal the prototype files and units are archived under the owner's backup
+  convention (`<file>.before-neodesk`, next to each original) and `hyprland.lua` is backed up as
+  `hyprland.lua.before-neodesk`; restoring those and restarting the services returns the old launcher.
+- Release approval, signing approval, rollback authority, and last-known-good artifact: the owner approves each
+  release and rollback; the last-known-good artifact is the previous GitHub release.
+
+## Operations, support, and lifecycle
+
+- Logs, metrics, traces, audit events, health checks, dashboards, and alerts: services log to the systemd journal;
+  optional debug timing via an environment variable/config flag; no remote telemetry.
+- On-call, escalation, incident, and runbook ownership: N/A — personal open-source software; the owner fixes issues
+  on his schedule.
+- Support channels, severity levels, and response targets: GitHub issues, best effort, no response targets.
+- Backup-restore and disaster-recovery exercise schedule: N/A — no irreplaceable data (index rebuildable, usage
+  counts non-critical).
+- Capacity, cost, quota, certificate, domain, and dependency-lifecycle alerts: Dependabot/Renovate for dependency
+  and action updates; no domains or certificates.
+- Maintenance window, support lifetime, deprecation, export, deletion, and retirement plan: maintained while the owner
+  uses it; retirement = archive the repository and orphan the AUR package with a notice.
+
+## Delivery constraints
+
+- Milestones and real deadlines: no deadline (owner); milestones are defined in `PLAN.md`.
+- Team size, skills, availability, and ownership gaps: one owner plus the coding agent across sessions.
+- Budget and procurement limits: $0 — free GitHub plan, free CI minutes for public repositories.
+- External approvals and dependencies: AUR account and SSH key, owned by the owner, created at first release.
+
+## Decision ledger
+
+| Decision | State | Choice or question | Why / evidence | Owner | Due | Blocking impact |
+|---|---|---|---|---|---|---|
+| Compositor | Confirmed | Keep Hyprland; no custom compositor | Reliability; owner decision 2026-11-18 | Owner | — | none |
+| Audience | Confirmed | Owner first, public-friendly | Interview round 1 | Owner | — | none |
+| Language | Confirmed | Python, restructured (Rust later per component if budgets demand) | Reuse working prototypes; interview | Owner | — | none |
+| Name | Confirmed | NeoDesk | Free on PyPI, crates.io, AUR; GitHub overlap accepted | Owner | — | none |
+| First release | Confirmed | Launcher + file indexer | Most-used pieces, proves foundation | Owner | — | none |
+| Theming | Confirmed | Themeable, rose gold default | Public-friendly | Owner | — | none |
+| Platforms | Confirmed | Arch + Hyprland first | Interview round 2 | Owner | — | none |
+| Distribution | Confirmed | AUR + GitHub releases | Interview round 2 | Owner | — | none |
+| Licence | Confirmed | MIT | Matches owner's repos | Owner | — | none |
+| Web defaults | Confirmed | History and live suggestions on by default, disclosed in README/config | Owner choice over recommended opt-in | Owner | — | none |
+| Browsers | Confirmed | Chromium family (Chrome, Chromium, Brave, Edge, Vivaldi) | Shared file format | Owner | — | none |
+| Speed | Confirmed | Open ≤150 ms, results ≤50 ms, index ≤1 s | Matches today | Owner | — | none |
+| Release trust | Confirmed | SHA-256 + GitHub attestations + SBOM, no personal key | No key custody burden | Owner | — | none |
+| Switch-over | Confirmed | Replace prototype immediately after tests pass | Owner choice | Owner | — | none |
+| Accessibility | Confirmed | Keyboard + WCAG AA contrast + screen reader + reduced motion | Interview round 4 | Owner | — | none |
+| AUR account | Open (non-blocking) | Owner creates AUR account + SSH key | Only owner can hold the credential | Owner | v0.1.0 release | Blocks AUR publication only |
+| Workflow | Confirmed | Branches + PRs, protected main, CI required | Interview round 4 | Owner | — | none |
+| Schedule | Confirmed | No deadline | Interview round 4 | Owner | — | none |
+| Settings | Confirmed | Settings app in v0.1.0 (centred overlay) | Interview round 5 | Owner | — | none |
+| Settings pages | Confirmed | All pages in v0.1.0, Basic + Advanced (see Settings contents) | Owner, 2026-11-19 | Owner | — | v0.1.0 is large |
+| Apps submenu | Confirmed | Installed apps (Uninstall, Modify via per-user desktop-entry override, Reset) + Default apps (roles, file types, set/reset) | Owner, 2026-11-19 | Owner | — | none |
+| Themes | Confirmed | Five dark-glass themes, desktop-wide incl. SDDM | Interview round 5; palettes approved on canvas | Owner | — | none |
+| Dock | Confirmed | Arc Burst (see Experience) | Design canvas review 2026-11-18 | Owner | — | none |
+| Wake key | Confirmed | Super tap by default, configurable | Owner said "a wake key" | Owner | — | none |
+| Uninstall | Confirmed | polkit-gated helper, admin prompt each time | Least privilege | Owner | — | none |
+| Telemetry | Confirmed | None, no update checks | Consistent with local, private tool | Owner | — | none |
+| Data locations | Confirmed | XDG config/cache/state/runtime dirs under `neodesk/` | Portability; no home paths | Owner | — | none |
+| Exact dependency versions | Open (non-blocking) | Verified and pinned in PLAN.md before install | Compatibility check step | Agent | before scaffold | Blocks install only |
+
+## Readiness confirmation
+
+- [x] Primary user, problem, first release, success measures, and non-goals are confirmed.
+- [x] Critical journeys and supported environments are confirmed.
+- [x] Existing branding items and authoritative originals are inventoried; missing assets, accessibility, and
+      responsive targets are confirmed or N/A.
+- [x] Existing code, components, configuration, documentation, and assets have been scanned; reuse/extension
+      decisions and justified new work are recorded.
+- [x] Service, distribution, signing, and update models are confirmed or N/A.
+- [x] Data, authentication, security, privacy, and compliance boundaries are confirmed or assigned to qualified
+      review.
+- [x] Release, promotion, rollback, operations, support, and retirement owners are confirmed or N/A.
+- [x] Test evidence and red-drill scope, environments, and ownership are defined; unimplemented or deferred checks
+      remain open verification work.
+- [x] No open decision blocks stack selection or initial implementation.
+
+**Confirmation:** Randy Northrup (owner), 2026-11-19 — scope: all of Settings in v0.1.0; window switcher, key OSD and
+image viewer in v0.2.0; defaults (Super-tap wake key, admin prompt per uninstall, no telemetry, XDG data dirs) confirmed.

@@ -1,0 +1,2259 @@
+# NeoDesk delivery plan
+
+The product contract is [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md) (confirmed 2026-11-19). This plan says how v0.1.0 is
+built: architecture, technical decisions, milestones and the gates each must pass. Requirements, acceptance criteria
+and task status live only in the ledger at the end; prose refers to their IDs.
+
+## Implementation assumptions
+
+- The owner's T2 MacBook Air (Arch, Hyprland 0.57.1) is the reference machine for performance and manual checks.
+- Runtime libraries come from Arch packages (the AUR package depends on them); only development tools are pinned in
+  `uv.lock`. The development venv uses `--system-site-packages` so it sees the system PyGObject/GTK.
+- The current Python prototypes (`~/.local/lib/desktop-menus`, `~/.local/lib/image-viewer`) are behaviour references.
+  Their logic is ported into the package with tests, not imported; they are removed only by `neodesk migrate`
+  (TASK-M11-RELEASE) with a rollback. The window switcher, key OSD and image viewer prototypes stay until v0.2.0.
+
+## Resolved technical decisions
+
+| Decision | Choice | Why / source |
+|---|---|---|
+| Language/runtime | Python 3.14.9 (system) | Owner decision; `pacman -Q python` 2026-11-19 |
+| Toolkit | GTK 4.24.1 via PyGObject 3.58.1, gtk4-layer-shell 1.3.0 | GTK ≥ 4.24 needed for CSS `backdrop-filter` → ext-background-effect (proven by the clock flyout prototype); `pacman -Q` |
+| Packaging/dev env | uv 0.13.7, `pyproject.toml` (hatchling), `uv.lock` | Lockfile installs with `uv sync --locked` |
+| Lint/format | ruff 0.17.4, `select = ["ALL"]` minus the skill template's justified ignores | skill template `templates/python/ruff.toml` |
+| Types | mypy 2.4.0 strict + template extras; pygobject-stubs 2.20.0 | Compatibility with PyGObject 3.58 verified at install (M0); failure ⇒ recorded deferral, not silent skip |
+| Tests | pytest 9.2.0, coverage 7.17 (branch), Hypothesis 6.170, python-dbusmock 0.38.1 | dbusmock has templates for NetworkManager, BlueZ, UPower, timedated, logind, power-profiles-daemon |
+| UI tests | GTK under headless Sway 1.12 (`WLR_BACKENDS=headless`), AT-SPI via `gi.repository.Atspi`, grim screenshots | Sway supports wlr-layer-shell; Hyprland has no reliable headless CI mode |
+| Mutation testing | mutmut 3.8.1 on changed modules in CI, whole project weekly | skill CODE-QUALITY Python row |
+| Dead code / deps | vulture 2.16, deptry 0.25.1 | skill gate table |
+| Security | bandit 1.9.4, pip-audit 2.10.1, semgrep (pinned rules), gitleaks, osv-scanner | skill gate table |
+| Shell/CI | shellcheck, shfmt, actionlint, zizmor | skill gate table |
+| Packaging check | namcap on the built package in an Arch container | REQ-PACKAGE |
+| Benchmarks | pyperf + hyperfine | skill performance guidance |
+| Privileged actions | `neodesk-helper` behind polkit action `org.neodesk.helper` (auth_admin each time) | brief: Privileged actions |
+| App edits | Per-user override desktop entries in `$XDG_DATA_HOME/applications` (+ autostart entry) | XDG desktop entry spec precedence; original never edited |
+| Default apps | `$XDG_CONFIG_HOME/mimeapps.list` via a round-trip-preserving editor | XDG MIME apps spec; `gio mime` is the oracle in tests |
+| Wake key | Hyprland release bind on `Super_L` that fires only when no other key was pressed, sending `wake` over IPC | brief decision; compositor backend owns the binding |
+| Proximity wake | A transparent layer-shell input surface at the bottom centre sized to the wake distance | keeps the orb's resting surface small |
+
+## Architecture
+
+```
+neodesk (one Python package, entry points per command)
+├── config, paths, ipc            XDG paths, validated TOML config, NUL-framed Unix-socket protocol (0600)
+├── warm                          warm-start service: keeps a GTK process ready; overlays open in it
+├── theme/                        token model + 5 built-in themes; renderers per surface; apply/reload/restore
+├── compositor/                   Backend protocol (outputs, inputs, binds, windows) + Hyprland implementation
+├── ui/                           glass overlay window, tiles, chips, context menu, card flip, orb, a11y helpers
+├── indexer/                      walker, SQLite store (WAL), inotify service      ← separate user service
+├── launcher/                     sources (apps, files, web, calculator), ranking, window
+├── dock/, all_apps/              Arc Burst dock (wake, layout, pins) and the All applications overlay
+├── settings/                     overlay shell, page framework; pages/ (UI) ↔ backends/ (system APIs)
+├── desktop_entries, app_overrides, mime_defaults, launching
+├── helper/                       privileged polkit helper (fixed actions, validated arguments)
+└── migrate                       prototype replacement and rollback
+```
+
+Boundaries that protect real invariants:
+
+- **Pages never touch system APIs**; each page talks to one backend whose methods are unit-tested against fakes
+  (dbusmock services, recorded `hyprctl -j`/`pw-dump` fixtures). Backends parse external data at the boundary and
+  return explicit results or raise typed errors — never an empty result that looks like success.
+- **The compositor backend** is the only code that knows Hyprland; a second compositor later means a second backend.
+- **Theme renderers are pure functions** (tokens → file text); `theme.apply` alone writes files, keeps backups and
+  triggers reloads.
+- **One launcher implementation** serves the dock's search pill and Super+Space/F4.
+
+System integration per Settings page: NetworkManager via libnm (+ secret agent); BlueZ over D-Bus (+ pairing agent);
+PipeWire/WirePlumber via `pw-dump` and `wpctl`; Display and Input via the compositor backend (plus xkb data);
+power via UPower, power-profiles-daemon and logind; lock via hypridle/hyprlock config and fprintd; notifications via
+mako config and `makoctl`; date/time via systemd-timedated/timesyncd; packages via pacman (helper) and flatpak.
+
+## Open non-product questions
+
+| Question | Owner | Due | Impact |
+|---|---|---|---|
+| Does pygobject-stubs 2.20 type-check PyGObject 3.58 cleanly? | Agent | M0 | If not, record a scoped mypy deferral for `gi` |
+| Battery charge limit on the T2 MacBook (applesmc/t2 kernel exposure) | Agent | M8 | Control hidden where unsupported (brief: "where supported") |
+| Hyprland layer-shell blur for GTK 4.24 overlays needs `decoration.blur` on | Agent | M2 | Already true on the reference machine; documented in README |
+
+## Milestones
+
+Each milestone ends with its certification checklist; it is not complete until every item passes with recorded
+evidence in `reports/`. Common checklist for every milestone: all gates green locally and in CI; red drills for the
+milestone's acceptance criteria recorded; no new suppressions without a reason in this plan; README/CHANGELOG updated
+with only what exists; manual checks (where the ledger says `manual`) recorded with date and result.
+
+| Milestone | Task | Goal | Extra certification |
+|---|---|---|---|
+| M0 Foundation | TASK-M0-SCAFFOLD, TASK-M0-CONFIG, TASK-M0-WARM | Repo, gates, CI, UI harness, PKGBUILD skeleton, config, IPC, warm start | Every gate seen failing once (red drill per gate); headless-Sway harness opens a layer-shell window in CI |
+| M1 Theme engine | TASK-M1-THEME, TASK-M1-HELPER | Five themes rendered to every surface; apply/restore; helper | Golden files reviewed; restore byte-identical; helper fuzzed with Hypothesis |
+| M2 UI kit | TASK-M2-UIKIT | Glass components, orb, flip, context menu, compositor backend | AT-SPI names on every component; reduced-motion drill |
+| M3 Indexer | TASK-M3-INDEX | Live file index | ≤ 1 s update test; memory budget measured at 200 000 entries |
+| M4 Launcher | TASK-M4-LAUNCHER | Search over apps, files, web, calculator | Benchmark baseline recorded; socket guard proves no traffic with suggestions off |
+| M5 Dock & All apps | TASK-M5-DOCK, TASK-M5-ALLAPPS | Arc Burst dock and All applications overlay | Frame timing and idle CPU recorded on the reference machine |
+| M6 Settings shell | TASK-M6-SHELL | Overlay shell + Appearance, Dock, Wallpaper, Search & privacy, About | Every control round-trips to its backend |
+| M7 Connectivity | TASK-M7-NETWORK | Network (with VPN and password agent) and Bluetooth | dbusmock suites; live check on reference machine (Home VPN, BT headphones) |
+| M8 Devices | TASK-M8-DEVICES | Sound, Display, Power, Lock & login, Notifications | Display revert timer drill; fingerprint enrolment checked live |
+| M9 Input & time | TASK-M9-INPUT | Keyboard & touchpad, Date & time | Shortcut editor round-trips Hyprland binds without losing unknown ones |
+| M10 Apps | TASK-M10-APPS | Installed apps (uninstall/modify/reset) and Default apps | `gio mime` oracle tests; helper refuses every invalid input class |
+| M11 Release | TASK-M11-RELEASE | Migration, certification, docs, v0.1.0 | Full red-drill set; clean-container install; release dry run; owner sign-off |
+
+Implementation steps per milestone follow the delivery loop in the skill's DELIVERY.md: focused rescan of the
+prototype being ported, tests first from the acceptance criteria, implementation, red drills, reconciliation.
+
+## Quality gates
+
+Exposed as `just` recipes (justfile created in M0) with the conventional names: `format`, `format:check`, `lint`,
+`typecheck`, `test`, `test:unit`, `test:integration`, `test:ui`, `test:red`, `build`, `security:audit`, `deadcode`,
+`quality` (everything, fails on any finding) and `quality:ci`.
+
+| Gate | Command (in M0 justfile) | Fails on |
+|---|---|---|
+| Format | `ruff format --check` | any diff |
+| Lint | `ruff check` | any finding |
+| Types | `mypy src tests` | any error |
+| Tests | `pytest` with coverage `fail_under` set from the M0 baseline, branch coverage on | failure, below floor |
+| UI tests | `pytest tests/ui` under headless Sway | failure |
+| Mutation | `mutmut run` on changed modules | surviving mutants |
+| Dead code | `vulture src`, `deptry .` | any finding |
+| Security | `bandit -r src`, `pip-audit`, `semgrep scan --error`, `gitleaks git --redact`, `osv-scanner scan source -r .` | any finding |
+| Shell/CI | `shellcheck`, `shfmt -d`, `actionlint`, `zizmor` | any finding |
+| Package | `makepkg` + `namcap` in an Arch container | build failure, namcap error |
+
+## Security gates
+
+- Privileged helper: fixed action set, arguments validated against installed packages / known theme names, no shell,
+  polkit `auth_admin` per call (AC-SEC-1); Hypothesis fuzzing of its argument parser.
+- Sockets 0600 in `$XDG_RUNTIME_DIR`, framed protocol, size limits (AC-SEC-2).
+- Untrusted text (file names, page titles, desktop entries, suggestion JSON) rendered as plain text, never markup.
+- Launch only desktop entries, GIO defaults and URLs — never a shell string built from typed text.
+- CI: actions pinned by SHA, read-only permissions, `persist-credentials: false`, timeouts; secrets scanning in
+  pre-commit and CI. Residual risk accepted: Google receives typed queries when suggestions are on (disclosed).
+
+## Performance gates
+
+| Budget | Workload | Machine | Gate |
+|---|---|---|---|
+| Launcher visible ≤ 150 ms p95 | 50 key presses, warm service | reference | manual record (AC-LAUNCH-8) |
+| Result update ≤ 50 ms p95 | 20 000 history rows, 10 000 files | reference; CI relative | benchmark (AC-LAUNCH-7) |
+| Index update ≤ 1 s | create/rename/delete | CI | integration test (AC-INDEX-1) |
+| Indexer RSS ≤ 80 MB | 200 000 entries | CI | benchmark (AC-INDEX-4) |
+| Dock ≥ 55 fps, orb idle < 5 % CPU | 50 open/close, 60 s idle | reference | manual record (AC-DOCK-6) |
+| Theme switch ≤ 3 s | all surfaces | reference + CI | integration test (AC-THEME-2) |
+
+## Documentation requirements
+
+README (install, keybindings, commands, config, privacy statement, troubleshooting — every command run before it
+is documented), `docs/config.md` (every key with default and range), `docs/install.md`, CHANGELOG (Keep a
+Changelog), SECURITY.md, AGENTS.md/CLAUDE.md (canonical rules: scan → reuse → create, gates, red drills, brief
+updates). README screenshots use staged neutral content, never personal data.
+
+## Definition of done (v0.1.0)
+
+Every ledger criterion verified with current evidence; all gates and the maintained red-drill set pass in CI on the
+release tag; manual reference-machine checks recorded; the package installs in a clean Arch container and on the
+owner's machine via `neodesk migrate`, with rollback tested; the owner signs off on the brief's success measures.
+
+## Ledger
+
+Structured requirements, acceptance criteria, tasks and evidence live only here.
+
+```quality-ledger
+{
+  "schema_version": 1,
+  "work": {
+    "id": "WORK-V010",
+    "title": "NeoDesk v0.1.0",
+    "scope_revision": 1,
+    "brief": "PROJECT_BRIEF.md",
+    "brief_reason": null,
+    "rules": [
+      {
+        "path": "AGENTS.md",
+        "revision": "1"
+      }
+    ],
+    "inputs": [],
+    "environment": {
+      "platform": "linux-x86_64 (Arch Linux, kernel 7.2.7-arch1-Watanare-T2-2-t2)",
+      "tools": {
+        "python": "3.14.9",
+        "pygobject": "3.58.1",
+        "gtk4": "4.24.1",
+        "gtk4-layer-shell": "1.3.0",
+        "uv": "0.13.7",
+        "ruff": "0.17.4",
+        "mypy": "2.4.0",
+        "pytest": "9.2.0"
+      }
+    }
+  },
+  "requirements": [
+    {
+      "id": "REQ-CONFIG",
+      "statement": "One TOML config at $XDG_CONFIG_HOME/neodesk/config.toml with documented defaults, validated at startup",
+      "priority": "critical",
+      "acceptance": [
+        "AC-CONFIG-1",
+        "AC-CONFIG-2",
+        "AC-CONFIG-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-THEME-APPLY",
+      "statement": "Five dark-glass themes (Rose Gold, Slate, Powder Blue, Forest Green, Sand) applied desktop-wide without logging out",
+      "priority": "critical",
+      "acceptance": [
+        "AC-THEME-1",
+        "AC-THEME-2",
+        "AC-THEME-3",
+        "AC-THEME-4"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-DOCK-WAKE",
+      "statement": "The orb rests small and dim at the bottom centre and wakes on pointer approach or the wake key",
+      "priority": "critical",
+      "acceptance": [
+        "AC-DOCK-1",
+        "AC-DOCK-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-DOCK-BURST",
+      "statement": "Clicking the orb bursts the pinned apps onto an arc with All applications at its apex; pins change it live",
+      "priority": "critical",
+      "acceptance": [
+        "AC-DOCK-3",
+        "AC-DOCK-4",
+        "AC-DOCK-5",
+        "AC-DOCK-6"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-ALLAPPS",
+      "statement": "All applications overlay: search, sort, category filter, right-click actions and a star that flips to Favorites",
+      "priority": "critical",
+      "acceptance": [
+        "AC-ALL-1",
+        "AC-ALL-2",
+        "AC-ALL-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-LAUNCH-RESULTS",
+      "statement": "The launcher finds apps, files, folders, websites, typed addresses, web searches and arithmetic",
+      "priority": "critical",
+      "acceptance": [
+        "AC-LAUNCH-1",
+        "AC-LAUNCH-2",
+        "AC-LAUNCH-3",
+        "AC-LAUNCH-4"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-LAUNCH-PRIVACY",
+      "statement": "Only Google suggestion requests leave the machine, and only when enabled",
+      "priority": "critical",
+      "acceptance": [
+        "AC-LAUNCH-5",
+        "AC-LAUNCH-6"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-LAUNCH-SPEED",
+      "statement": "The launcher opens within 150 ms and updates within 50 ms",
+      "priority": "normal",
+      "acceptance": [
+        "AC-LAUNCH-7",
+        "AC-LAUNCH-8"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-INDEX",
+      "statement": "The file indexer keeps a live name index of the home folder",
+      "priority": "critical",
+      "acceptance": [
+        "AC-INDEX-1",
+        "AC-INDEX-2",
+        "AC-INDEX-3",
+        "AC-INDEX-4"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-APPEARANCE",
+      "statement": "Settings › Appearance is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-APPEARANCE-1",
+        "AC-APPEARANCE-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-DOCKSET",
+      "statement": "Settings › Dock is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-DOCKSET-1",
+        "AC-DOCKSET-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-WALLPAPER",
+      "statement": "Settings › Wallpaper is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-WALLPAPER-1",
+        "AC-WALLPAPER-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-NETWORK",
+      "statement": "Settings › Network is fully built with Basic and Advanced settings",
+      "priority": "critical",
+      "acceptance": [
+        "AC-NETWORK-1",
+        "AC-NETWORK-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-BLUETOOTH",
+      "statement": "Settings › Bluetooth is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-BLUETOOTH-1",
+        "AC-BLUETOOTH-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-SOUND",
+      "statement": "Settings › Sound is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-SOUND-1",
+        "AC-SOUND-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-DISPLAY",
+      "statement": "Settings › Display is fully built with Basic and Advanced settings",
+      "priority": "critical",
+      "acceptance": [
+        "AC-DISPLAY-1",
+        "AC-DISPLAY-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-POWER",
+      "statement": "Settings › Power & battery is fully built with Basic and Advanced settings",
+      "priority": "critical",
+      "acceptance": [
+        "AC-POWER-1",
+        "AC-POWER-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-LOCK",
+      "statement": "Settings › Lock & login is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-LOCK-1",
+        "AC-LOCK-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-NOTIFY",
+      "statement": "Settings › Notifications is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-NOTIFY-1",
+        "AC-NOTIFY-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-INPUT",
+      "statement": "Settings › Keyboard & touchpad is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-INPUT-1",
+        "AC-INPUT-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-DATETIME",
+      "statement": "Settings › Date & time is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-DATETIME-1",
+        "AC-DATETIME-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-PRIVACY",
+      "statement": "Settings › Search & privacy is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-PRIVACY-1",
+        "AC-PRIVACY-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-ABOUT",
+      "statement": "Settings › About is fully built with Basic and Advanced settings",
+      "priority": "normal",
+      "acceptance": [
+        "AC-ABOUT-1"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-SHELL",
+      "statement": "Settings opens as a centred glass overlay with sidebar navigation, Basic-first pages and expandable Advanced sections",
+      "priority": "critical",
+      "acceptance": [
+        "AC-SHELL-1"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-INSTALLED",
+      "statement": "Settings › Apps › Installed apps lists apps with Uninstall, Modify and Reset to original",
+      "priority": "critical",
+      "acceptance": [
+        "AC-APPS-1",
+        "AC-APPS-2",
+        "AC-APPS-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SET-DEFAULTS",
+      "statement": "Settings › Apps › Default apps sets or resets defaults by role and by file type",
+      "priority": "critical",
+      "acceptance": [
+        "AC-DEF-1",
+        "AC-DEF-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-SECURITY",
+      "statement": "Privileged actions run only through a polkit-authorised helper accepting validated arguments",
+      "priority": "critical",
+      "acceptance": [
+        "AC-SEC-1",
+        "AC-SEC-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-A11Y",
+      "statement": "Every NeoDesk surface is keyboard-complete and screen-reader named",
+      "priority": "critical",
+      "acceptance": [
+        "AC-A11Y-1",
+        "AC-A11Y-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-PACKAGE",
+      "statement": "NeoDesk installs on a clean Arch + Hyprland machine from its PKGBUILD by following the README",
+      "priority": "critical",
+      "acceptance": [
+        "AC-PKG-1",
+        "AC-PKG-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-RELEASE",
+      "statement": "Releases are built from the annotated tag with checksums, GitHub attestation and an SBOM",
+      "priority": "normal",
+      "acceptance": [
+        "AC-REL-1"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-MIGRATE",
+      "statement": "NeoDesk replaces the owner's prototypes with a one-step rollback",
+      "priority": "critical",
+      "acceptance": [
+        "AC-MIG-1",
+        "AC-MIG-2"
+      ],
+      "superseded_by": null
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-CONFIG-1",
+      "requirement": "REQ-CONFIG",
+      "given": "No config file exists",
+      "when": "Any NeoDesk command starts",
+      "then": "A config with every documented default is created and parses back to the same values",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-CONFIG-2",
+      "requirement": "REQ-CONFIG",
+      "given": "A config with an unknown key or an out-of-range value",
+      "when": "NeoDesk loads it",
+      "then": "Loading fails with an error naming the key, expected type/range and file line; nothing runs on invalid config",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-CONFIG-3",
+      "requirement": "REQ-CONFIG",
+      "given": "Any HOME or XDG_* environment",
+      "when": "Paths are resolved",
+      "then": "Every config/cache/state/runtime path derives from XDG variables with spec defaults; no literal home path exists in the package (checked by a source scan)",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-THEME-1",
+      "requirement": "REQ-THEME-APPLY",
+      "given": "A built-in theme token file",
+      "when": "Each surface renderer runs",
+      "then": "NeoDesk CSS, Waybar CSS, GTK 3 theme + Thunar glass variant, icon folder colours, Hyprland borders/glow, mako, kitty, hyprlock and SDDM outputs contain that theme's tokens and match golden files",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-THEME-2",
+      "requirement": "REQ-THEME-APPLY",
+      "given": "A running session",
+      "when": "The user applies another theme",
+      "then": "Every surface is rewritten and its reload is triggered (makoctl reload, kitty SIGUSR1, hyprctl reload, Waybar SIGUSR2, GTK settings) within 3 s; SDDM is applied through the privileged helper",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-THEME-3",
+      "requirement": "REQ-THEME-APPLY",
+      "given": "The user's pre-existing Waybar, GTK, mako, kitty, hyprlock and Hyprland files",
+      "when": "NeoDesk applies a theme for the first time",
+      "then": "Each original is kept once as <file>.before-neodesk and `neodesk theme restore` puts them back byte-identical",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-THEME-4",
+      "requirement": "REQ-THEME-APPLY",
+      "given": "Each built-in theme",
+      "when": "Text tokens are checked against their backgrounds",
+      "then": "Body text meets WCAG 2.2 AA contrast (>= 4.5:1) over the glass composited on a bright and a dark backdrop",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-1",
+      "requirement": "REQ-DOCK-WAKE",
+      "given": "The orb at rest",
+      "when": "The pointer moves from far away to within the configured wake distance",
+      "then": "The orb's scale rises monotonically from the rest scale to 1 and its opacity to 1; leaving reverses it",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-2",
+      "requirement": "REQ-DOCK-WAKE",
+      "given": "The default config",
+      "when": "Super is tapped alone (pressed and released without another key)",
+      "then": "The orb wakes for the configured time; Super used in a shortcut (e.g. Super+F) does not wake it",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-3",
+      "requirement": "REQ-DOCK-BURST",
+      "given": "N pinned apps (1 to 16)",
+      "when": "The dock opens",
+      "then": "Tiles land on the arc symmetric around All applications at the apex, within the fixed arc span, never overlapping",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-4",
+      "requirement": "REQ-DOCK-BURST",
+      "given": "The open dock",
+      "when": "An app tile is activated (click or Enter)",
+      "then": "The app launches in its own systemd scope and the dock folds back into the orb",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-5",
+      "requirement": "REQ-DOCK-BURST",
+      "given": "Reduced motion enabled",
+      "when": "The dock opens and closes",
+      "then": "Tiles appear and disappear without the burst/flip animations and the orb animation is static",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-6",
+      "requirement": "REQ-DOCK-BURST",
+      "given": "The reference machine",
+      "when": "The dock opens/closes 50 times and the orb idles for 60 s",
+      "then": "Frame timing holds >= 55 fps during the burst and orb idle CPU stays < 5 % of one core",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Needs the owner's reference machine (T2 MacBook Air) and a human judgement of on-screen result"
+    },
+    {
+      "id": "AC-ALL-1",
+      "requirement": "REQ-ALLAPPS",
+      "given": "The installed desktop entries",
+      "when": "The user types, picks a sort and a category",
+      "then": "The grid shows exactly the visible apps matching all three, ordered by the chosen sort",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ALL-2",
+      "requirement": "REQ-ALLAPPS",
+      "given": "An app tile",
+      "when": "It is right-clicked (or Menu key)",
+      "then": "A menu offers Open, Add/Remove favorites, Pin/Unpin from dock and Uninstall… (disabled for system apps), each reflecting current state and taking effect",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ALL-3",
+      "requirement": "REQ-ALLAPPS",
+      "given": "Some favourites",
+      "when": "The footer star is activated",
+      "then": "The card flips to an identical Favorites view listing only favourites; activating it again flips back; favourites persist across restarts",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LAUNCH-1",
+      "requirement": "REQ-LAUNCH-RESULTS",
+      "given": "Fixture desktop entries, an index and Chromium-family History/Bookmarks",
+      "when": "A query is typed",
+      "then": "Results are grouped TOP HIT, APPLICATIONS, WEBSITES, FOLDERS, FILES, WEB SEARCH with the documented ranking",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LAUNCH-2",
+      "requirement": "REQ-LAUNCH-RESULTS",
+      "given": "A typed web address (github.com, localhost:3000) or a file-like name (notes.md)",
+      "when": "It is typed",
+      "then": "Addresses become the 'Open website' top hit; file-like names stay file searches",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LAUNCH-3",
+      "requirement": "REQ-LAUNCH-RESULTS",
+      "given": "An arithmetic expression or a malicious one (__import__, 9**9**9)",
+      "when": "It is typed",
+      "then": "Valid arithmetic shows the result (Enter copies it); anything else is not evaluated",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LAUNCH-4",
+      "requirement": "REQ-LAUNCH-RESULTS",
+      "given": "A result",
+      "when": "Enter or Ctrl+Enter is pressed",
+      "then": "Enter opens it with the GIO default (systemd scope); Ctrl+Enter reveals files in the file manager or copies a link",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LAUNCH-5",
+      "requirement": "REQ-LAUNCH-PRIVACY",
+      "given": "Suggestions disabled",
+      "when": "Queries are typed",
+      "then": "No network request is made (asserted by a socket guard)",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LAUNCH-6",
+      "requirement": "REQ-LAUNCH-PRIVACY",
+      "given": "Suggestions enabled and a slow or hostile endpoint",
+      "when": "Queries are typed",
+      "then": "Requests are debounced, time out after 2 s, are size-limited and parsed defensively; failures show no suggestions and no error",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LAUNCH-7",
+      "requirement": "REQ-LAUNCH-SPEED",
+      "given": "20 000 history rows and 10 000 indexed files",
+      "when": "Search benchmarks run",
+      "then": "p95 result update <= 50 ms on the reference machine class; CI gates relative regressions > 20 %",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LAUNCH-8",
+      "requirement": "REQ-LAUNCH-SPEED",
+      "given": "The warm-start service running on the reference machine",
+      "when": "The launcher key is pressed 50 times",
+      "then": "p95 key-to-visible <= 150 ms (built-in timing log)",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Needs the owner's reference machine (T2 MacBook Air) and a human judgement of on-screen result"
+    },
+    {
+      "id": "AC-INDEX-1",
+      "requirement": "REQ-INDEX",
+      "given": "A running indexer",
+      "when": "Files are created, renamed, moved and deleted",
+      "then": "Searches reflect each change within 1 s",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-INDEX-2",
+      "requirement": "REQ-INDEX",
+      "given": "Hidden paths, node_modules, __pycache__, site-packages, folders with CACHEDIR.TAG/build.ninja/CMakeCache.txt/pyvenv.cfg, GOMODCACHE",
+      "when": "The tree is indexed",
+      "then": "Their contents are absent (the marker folder itself is listed); configured extra exclusions apply",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-INDEX-3",
+      "requirement": "REQ-INDEX",
+      "given": "A missing or corrupt index database",
+      "when": "The indexer starts",
+      "then": "It rebuilds the index and reports that file search is unavailable until done",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-INDEX-4",
+      "requirement": "REQ-INDEX",
+      "given": "200 000 entries",
+      "when": "The indexer is idle",
+      "then": "Resident memory <= 80 MB and no CPU use between filesystem events",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-APPEARANCE-1",
+      "requirement": "REQ-SET-APPEARANCE",
+      "given": "The Appearance page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (theme, icon theme, font and text size, animations) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-APPEARANCE-2",
+      "requirement": "REQ-SET-APPEARANCE",
+      "given": "The Appearance page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (glass blur and transparency, corner radius, cursor theme/size, per-surface theming toggles); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCKSET-1",
+      "requirement": "REQ-SET-DOCKSET",
+      "given": "The Dock page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (pinned apps and order, wake key, wake on approach) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCKSET-2",
+      "requirement": "REQ-SET-DOCKSET",
+      "given": "The Dock page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (wake distance, orb size, arc spacing/magnification, animation speed, dock monitor); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-WALLPAPER-1",
+      "requirement": "REQ-SET-WALLPAPER",
+      "given": "The Wallpaper page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (image or colour and fit) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-WALLPAPER-2",
+      "requirement": "REQ-SET-WALLPAPER",
+      "given": "The Wallpaper page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (per-monitor wallpaper, slideshow folder/interval, lock and login wallpapers); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-NETWORK-1",
+      "requirement": "REQ-SET-NETWORK",
+      "given": "The Network page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (Wi-Fi on/off, networks (connect/forget, password prompt), wired status, VPN connect/disconnect) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-NETWORK-2",
+      "requirement": "REQ-SET-NETWORK",
+      "given": "The Network page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (per-connection IPv4/IPv6 and DNS, metered, MAC randomisation, hidden networks, auto-connect, proxy, VPN import, captive portal); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-BLUETOOTH-1",
+      "requirement": "REQ-SET-BLUETOOTH",
+      "given": "The Bluetooth page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (on/off, paired and nearby devices (pair with code confirmation, connect, disconnect, forget), battery) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-BLUETOOTH-2",
+      "requirement": "REQ-SET-BLUETOOTH",
+      "given": "The Bluetooth page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (discoverable, adapter name, per-device auto-connect and trust, audio profile/codec); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-SOUND-1",
+      "requirement": "REQ-SET-SOUND",
+      "given": "The Sound page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (output/input device, volumes, mute, input meter) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-SOUND-2",
+      "requirement": "REQ-SET-SOUND",
+      "given": "The Sound page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (per-app volume, balance, device profiles, device priority, alert sounds); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DISPLAY-1",
+      "requirement": "REQ-SET-DISPLAY",
+      "given": "The Display page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (resolution, scale, brightness, night light) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DISPLAY-2",
+      "requirement": "REQ-SET-DISPLAY",
+      "given": "The Display page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (refresh rate, multi-monitor arrangement, rotation, mirroring, VRR, night-light schedule and temperature; unconfirmed changes revert after 15 s); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-POWER-1",
+      "requirement": "REQ-SET-POWER",
+      "given": "The Power & battery page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (battery status/health, power profile, keep awake, lid action, screen-off and sleep timers) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-POWER-2",
+      "requirement": "REQ-SET-POWER",
+      "given": "The Power & battery page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (power-button action, idle lock, suspend behaviour, charge limit when supported, low-battery action); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LOCK-1",
+      "requirement": "REQ-SET-LOCK",
+      "given": "The Lock & login page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (lock after idle, lock on suspend, fingerprint enrol/remove) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-LOCK-2",
+      "requirement": "REQ-SET-LOCK",
+      "given": "The Lock & login page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (login screen theme and wallpaper, failed-attempt lockout, user list); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-NOTIFY-1",
+      "requirement": "REQ-SET-NOTIFY",
+      "given": "The Notifications page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (do not disturb, position) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-NOTIFY-2",
+      "requirement": "REQ-SET-NOTIFY",
+      "given": "The Notifications page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (per-app allow/mute, timeout, history); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-INPUT-1",
+      "requirement": "REQ-SET-INPUT",
+      "given": "The Keyboard & touchpad page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (layout, key repeat, natural scrolling, tap to click, pointer speed) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-INPUT-2",
+      "requirement": "REQ-SET-INPUT",
+      "given": "The Keyboard & touchpad page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (multiple layouts and switch shortcut, Caps/Compose options, keyboard backlight, disable-while-typing, gestures, acceleration, shortcuts editor); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DATETIME-1",
+      "requirement": "REQ-SET-DATETIME",
+      "given": "The Date & time page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (time zone, automatic time, 12/24-hour) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DATETIME-2",
+      "requirement": "REQ-SET-DATETIME",
+      "given": "The Date & time page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (time servers, manual date/time, first weekday, date format); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-PRIVACY-1",
+      "requirement": "REQ-SET-PRIVACY",
+      "given": "The Search & privacy page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (web suggestions and browser history toggles (with disclosure)) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-PRIVACY-2",
+      "requirement": "REQ-SET-PRIVACY",
+      "given": "The Search & privacy page's Advanced section",
+      "when": "Each Advanced control is changed",
+      "then": "The real system setting changes (indexed folders and exclusions, browsers to read, clear usage history, rebuild index); invalid input is rejected with a message and leaves the system unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ABOUT-1",
+      "requirement": "REQ-SET-ABOUT",
+      "given": "The About page",
+      "when": "Each Basic control is changed",
+      "then": "The real system setting changes (device name, OS, kernel, hardware, storage, NeoDesk version) through its backend, the page reflects backend state changed elsewhere, and the value survives a reboot or service restart",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-SHELL-1",
+      "requirement": "REQ-SET-SHELL",
+      "given": "Settings closed",
+      "when": "It is opened from the dock, `neodesk settings [page]` or a link",
+      "then": "The overlay opens on the requested page; Esc, × or a click outside closes it; all navigation works by keyboard",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-APPS-1",
+      "requirement": "REQ-SET-INSTALLED",
+      "given": "A repository, AUR or Flatpak app",
+      "when": "Uninstall is confirmed",
+      "then": "Repository/AUR apps are removed by the polkit helper (`pacman -Rns <pkg>`, admin prompt each time); Flatpak apps per user; system apps cannot be uninstalled",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-APPS-2",
+      "requirement": "REQ-SET-INSTALLED",
+      "given": "An app",
+      "when": "Its name, icon, command/arguments, working folder, environment, terminal flag, categories/keywords, hidden flag or launch-at-login is modified",
+      "then": "A per-user override desktop entry carries the change, every menu and the launcher reflect it, and the system entry is untouched",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-APPS-3",
+      "requirement": "REQ-SET-INSTALLED",
+      "given": "A modified app",
+      "when": "Reset to original is chosen",
+      "then": "The override (and autostart entry) is removed and the app shows its original properties",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DEF-1",
+      "requirement": "REQ-SET-DEFAULTS",
+      "given": "The roles browser, mail, calendar, music, video, images, PDF/documents, text editor, code editor, file manager, terminal, archives",
+      "when": "A role's app is chosen or reset",
+      "then": "mimeapps.list gains/loses the role's MIME defaults so `gio mime` reports the choice (or the system default after reset)",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DEF-2",
+      "requirement": "REQ-SET-DEFAULTS",
+      "given": "The Advanced file-type list",
+      "when": "A type is searched, set, reset, or Reset all is used",
+      "then": "Only the targeted [Default Applications] entries change; unrelated entries and [Added Associations] are preserved",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-SEC-1",
+      "requirement": "REQ-SECURITY",
+      "given": "The helper",
+      "when": "It receives a package name not installed, a name with shell metacharacters, an unknown theme, or an unknown action",
+      "then": "It refuses with a non-zero exit and runs nothing; valid requests require polkit authentication each time",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-SEC-2",
+      "requirement": "REQ-SECURITY",
+      "given": "NeoDesk's sockets",
+      "when": "They are created",
+      "then": "They live in $XDG_RUNTIME_DIR with mode 0600 and reject malformed requests",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-A11Y-1",
+      "requirement": "REQ-A11Y",
+      "given": "Each overlay, the dock and every Settings page under a headless compositor",
+      "when": "The AT-SPI tree is walked",
+      "then": "Every interactive element has a role and a non-empty accessible name; every action is reachable by keyboard",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-A11Y-2",
+      "requirement": "REQ-A11Y",
+      "given": "The reference machine with Orca",
+      "when": "Each surface is used with Orca",
+      "then": "Orca announces controls meaningfully (spot-check recorded per milestone)",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Screen-reader speech quality needs a human listener"
+    },
+    {
+      "id": "AC-PKG-1",
+      "requirement": "REQ-PACKAGE",
+      "given": "A clean Arch container",
+      "when": "`makepkg -si` runs on packaging/arch/PKGBUILD and namcap checks the package",
+      "then": "The package builds and installs, commands run, units load, namcap reports no errors",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-PKG-2",
+      "requirement": "REQ-PACKAGE",
+      "given": "A second Arch + Hyprland machine",
+      "when": "The README install and keybinding steps are followed",
+      "then": "Dock, launcher and Settings work without any other step",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Needs a second real machine and a person following the README"
+    },
+    {
+      "id": "AC-REL-1",
+      "requirement": "REQ-RELEASE",
+      "given": "An annotated tag whose version matches pyproject and the CHANGELOG heading",
+      "when": "The release workflow runs",
+      "then": "Artifacts, SHA-256 sums, an SBOM and a build attestation are published; a mismatch fails the workflow",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-MIG-1",
+      "requirement": "REQ-MIGRATE",
+      "given": "The owner's machine with the Python prototypes",
+      "when": "`neodesk migrate` runs",
+      "then": "Prototype files, units and keybindings are archived as .before-neodesk, NeoDesk units and binds are enabled, and `neodesk migrate --rollback` restores the previous state",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-MIG-2",
+      "requirement": "REQ-MIGRATE",
+      "given": "The migrated reference machine",
+      "when": "The owner uses the desktop for a day",
+      "then": "Every journey in the brief works and nothing from the prototypes is still running",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Needs the owner's reference machine (T2 MacBook Air) and a human judgement of on-screen result"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TASK-M0-SCAFFOLD",
+      "purpose": "M0: repository, tooling, gates, CI with headless-Sway UI harness, packaging skeleton, agent rules",
+      "acceptance": [
+        "AC-PKG-1",
+        "AC-SEC-2"
+      ],
+      "depends_on": [],
+      "changes": [
+        {
+          "path": "pyproject.toml",
+          "action": "create"
+        },
+        {
+          "path": "uv.lock",
+          "action": "create"
+        },
+        {
+          "path": "ruff.toml",
+          "action": "create"
+        },
+        {
+          "path": "mypy.ini",
+          "action": "create"
+        },
+        {
+          "path": ".pre-commit-config.yaml",
+          "action": "create"
+        },
+        {
+          "path": ".gitignore",
+          "action": "create"
+        },
+        {
+          "path": ".github/workflows/ci.yml",
+          "action": "create"
+        },
+        {
+          "path": ".github/dependabot.yml",
+          "action": "create"
+        },
+        {
+          "path": "AGENTS.md",
+          "action": "create"
+        },
+        {
+          "path": "CLAUDE.md",
+          "action": "create"
+        },
+        {
+          "path": "README.md",
+          "action": "create"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "action": "create"
+        },
+        {
+          "path": "SECURITY.md",
+          "action": "create"
+        },
+        {
+          "path": "LICENSE",
+          "action": "create"
+        },
+        {
+          "path": "packaging/arch/PKGBUILD",
+          "action": "create"
+        },
+        {
+          "path": "tests/conftest.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/harness.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/__init__.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/cli.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/ipc.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_ipc.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M0-CONFIG",
+      "purpose": "M0: XDG paths and validated TOML config with documented defaults",
+      "acceptance": [
+        "AC-CONFIG-1",
+        "AC-CONFIG-2",
+        "AC-CONFIG-3"
+      ],
+      "depends_on": [
+        "TASK-M0-SCAFFOLD"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/paths.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/config.py",
+          "action": "create"
+        },
+        {
+          "path": "docs/config.md",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_config.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_paths.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M0-WARM",
+      "purpose": "M0: warm-start service (port of menud) so overlays open within budget",
+      "acceptance": [
+        "AC-LAUNCH-8"
+      ],
+      "depends_on": [
+        "TASK-M0-CONFIG"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/warm.py",
+          "action": "create"
+        },
+        {
+          "path": "data/systemd/neodesk-warm.service",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_warm.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M1-THEME",
+      "purpose": "M1: theme model, five built-in themes, renderers for every surface, apply/reload/restore, contrast checks",
+      "acceptance": [
+        "AC-THEME-1",
+        "AC-THEME-2",
+        "AC-THEME-3",
+        "AC-THEME-4"
+      ],
+      "depends_on": [
+        "TASK-M0-CONFIG"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/theme/model.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/apply.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/builtin/rose-gold.toml",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/builtin/slate.toml",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/builtin/powder-blue.toml",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/builtin/forest-green.toml",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/builtin/sand.toml",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/render/neodesk_css.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/render/waybar.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/render/gtk3.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/render/icons.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/render/hyprland.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/render/mako.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/render/kitty.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/render/hyprlock.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/render/sddm.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_theme_render.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_theme_contrast.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_theme_apply.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M1-HELPER",
+      "purpose": "M1: polkit-authorised privileged helper (package removal, SDDM theme) with strict argument validation",
+      "acceptance": [
+        "AC-SEC-1",
+        "AC-THEME-2"
+      ],
+      "depends_on": [
+        "TASK-M0-SCAFFOLD"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/helper/main.py",
+          "action": "create"
+        },
+        {
+          "path": "data/polkit/org.neodesk.helper.policy",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_helper.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M2-UIKIT",
+      "purpose": "M2: shared glass UI kit (layer-shell overlay, glass tiles, chips, context menu, card flip, orb), reduced motion and AT-SPI test helpers",
+      "acceptance": [
+        "AC-A11Y-1",
+        "AC-DOCK-5"
+      ],
+      "depends_on": [
+        "TASK-M1-THEME"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/ui/overlay.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/ui/glass.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/ui/orb.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/ui/context_menu.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/ui/flip.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/ui/a11y.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/compositor/base.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/compositor/hyprland.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_uikit.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_compositor_hyprland.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M3-INDEX",
+      "purpose": "M3: file indexer service (port of file_index.py) with live updates, exclusions, self-healing store",
+      "acceptance": [
+        "AC-INDEX-1",
+        "AC-INDEX-2",
+        "AC-INDEX-3",
+        "AC-INDEX-4"
+      ],
+      "depends_on": [
+        "TASK-M0-CONFIG"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/indexer/store.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/indexer/walker.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/indexer/service.py",
+          "action": "create"
+        },
+        {
+          "path": "data/systemd/neodesk-indexer.service",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_indexer_walker.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_indexer_live.py",
+          "action": "create"
+        },
+        {
+          "path": "benchmarks/bench_indexer.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M4-LAUNCHER",
+      "purpose": "M4: launcher (port of launcher.py/web_index.py): sources, ranking, calculator, web, privacy guard, benchmarks",
+      "acceptance": [
+        "AC-LAUNCH-1",
+        "AC-LAUNCH-2",
+        "AC-LAUNCH-3",
+        "AC-LAUNCH-4",
+        "AC-LAUNCH-5",
+        "AC-LAUNCH-6",
+        "AC-LAUNCH-7",
+        "AC-LAUNCH-8"
+      ],
+      "depends_on": [
+        "TASK-M2-UIKIT",
+        "TASK-M3-INDEX",
+        "TASK-M0-WARM"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/desktop_entries.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/launching.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/launcher/sources_apps.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/launcher/sources_files.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/launcher/sources_web.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/launcher/calculator.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/launcher/ranking.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/launcher/window.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_launcher_ranking.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_calculator.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_sources_web.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_launcher.py",
+          "action": "create"
+        },
+        {
+          "path": "benchmarks/bench_launcher.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M5-DOCK",
+      "purpose": "M5: Arc Burst dock: orb, proximity and Super-tap wake, burst layout, pins, launching",
+      "acceptance": [
+        "AC-DOCK-1",
+        "AC-DOCK-2",
+        "AC-DOCK-3",
+        "AC-DOCK-4",
+        "AC-DOCK-5",
+        "AC-DOCK-6"
+      ],
+      "depends_on": [
+        "TASK-M4-LAUNCHER"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/dock/wake.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/dock/layout.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/dock/pins.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/dock/window.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_dock_layout.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_dock_wake.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_dock.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M5-ALLAPPS",
+      "purpose": "M5: All applications overlay: search/sort/filter, context menu, favourites flip",
+      "acceptance": [
+        "AC-ALL-1",
+        "AC-ALL-2",
+        "AC-ALL-3"
+      ],
+      "depends_on": [
+        "TASK-M5-DOCK"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/all_apps/model.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/all_apps/window.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_all_apps_model.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_all_apps.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M6-SHELL",
+      "purpose": "M6: Settings overlay shell, page framework (Basic/Advanced), Appearance, Dock, Wallpaper, Search & privacy, About",
+      "acceptance": [
+        "AC-SHELL-1",
+        "AC-APPEARANCE-1",
+        "AC-APPEARANCE-2",
+        "AC-DOCKSET-1",
+        "AC-DOCKSET-2",
+        "AC-WALLPAPER-1",
+        "AC-WALLPAPER-2",
+        "AC-PRIVACY-1",
+        "AC-PRIVACY-2",
+        "AC-ABOUT-1"
+      ],
+      "depends_on": [
+        "TASK-M5-ALLAPPS"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/settings/window.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/page.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/appearance.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/dock.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/wallpaper.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/privacy.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/about.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/wallpaper.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/about.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_settings_shell.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_backend_wallpaper.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M7-NETWORK",
+      "purpose": "M7: Network (libnm, VPN import, password agent, captive portal) and Bluetooth (BlueZ, pairing agent)",
+      "acceptance": [
+        "AC-NETWORK-1",
+        "AC-NETWORK-2",
+        "AC-BLUETOOTH-1",
+        "AC-BLUETOOTH-2"
+      ],
+      "depends_on": [
+        "TASK-M6-SHELL"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/settings/pages/network.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/bluetooth.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/network.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/password_agent.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/bluetooth.py",
+          "action": "create"
+        },
+        {
+          "path": "data/systemd/neodesk-password-agent.service",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_backend_network.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_backend_bluetooth.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M8-DEVICES",
+      "purpose": "M8: Sound (PipeWire/WirePlumber), Display (compositor backend, revert timer), Power & battery, Lock & login, Notifications",
+      "acceptance": [
+        "AC-SOUND-1",
+        "AC-SOUND-2",
+        "AC-DISPLAY-1",
+        "AC-DISPLAY-2",
+        "AC-POWER-1",
+        "AC-POWER-2",
+        "AC-LOCK-1",
+        "AC-LOCK-2",
+        "AC-NOTIFY-1",
+        "AC-NOTIFY-2"
+      ],
+      "depends_on": [
+        "TASK-M6-SHELL"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/settings/pages/sound.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/display.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/power.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/lock.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/notifications.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/sound.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/display.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/power.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/lock.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/notifications.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_backend_sound.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_backend_display.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_backend_power.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_backend_lock.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_backend_notifications.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M9-INPUT",
+      "purpose": "M9: Keyboard & touchpad (compositor input, xkb, shortcuts editor) and Date & time (timedated, timesyncd)",
+      "acceptance": [
+        "AC-INPUT-1",
+        "AC-INPUT-2",
+        "AC-DATETIME-1",
+        "AC-DATETIME-2"
+      ],
+      "depends_on": [
+        "TASK-M6-SHELL"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/settings/pages/input.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/datetime.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/input.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/datetime.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_backend_input.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_backend_datetime.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M10-APPS",
+      "purpose": "M10: Apps submenu: Installed apps (uninstall via helper, modify via per-user overrides, reset) and Default apps (roles, file types)",
+      "acceptance": [
+        "AC-APPS-1",
+        "AC-APPS-2",
+        "AC-APPS-3",
+        "AC-DEF-1",
+        "AC-DEF-2"
+      ],
+      "depends_on": [
+        "TASK-M6-SHELL",
+        "TASK-M1-HELPER"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/settings/pages/installed_apps.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/pages/default_apps.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/packages.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/app_overrides.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/mime_defaults.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_app_overrides.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_mime_defaults.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_backend_packages.py",
+          "action": "create"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-M11-RELEASE",
+      "purpose": "M11: migration with rollback, accessibility and performance certification, docs, v0.1.0 release with attestation and SBOM",
+      "acceptance": [
+        "AC-MIG-1",
+        "AC-MIG-2",
+        "AC-A11Y-2",
+        "AC-PKG-2",
+        "AC-REL-1"
+      ],
+      "depends_on": [
+        "TASK-M7-NETWORK",
+        "TASK-M8-DEVICES",
+        "TASK-M9-INPUT",
+        "TASK-M10-APPS"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/migrate.py",
+          "action": "create"
+        },
+        {
+          "path": ".github/workflows/release.yml",
+          "action": "create"
+        },
+        {
+          "path": "docs/install.md",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_migrate.py",
+          "action": "create"
+        },
+        {
+          "path": "README.md",
+          "action": "modify"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "action": "modify"
+        },
+        {
+          "path": "packaging/arch/PKGBUILD",
+          "action": "modify"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    }
+  ],
+  "evidence": [],
+  "checkpoint": null
+}
+```
