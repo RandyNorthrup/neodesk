@@ -1,0 +1,337 @@
+"""The All applications overlay: search, sort and category chips over a grid of app tiles.
+
+Right-click (or the Menu key) on a tile offers Open, Add to/Remove from favorites, Pin to/Unpin from dock and
+Uninstall… (with a confirmation bar; not offered for system apps). The star at the bottom flips the card to the
+same view showing only favourites, and back.
+"""
+
+import functools
+import threading
+from collections.abc import Callable, Sequence
+
+import gi
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402 - must follow gi.require_version
+
+from neodesk import app_state, config, desktop_entries, launching, paths  # noqa: E402
+from neodesk.all_apps import model  # noqa: E402
+from neodesk.dock import pins  # noqa: E402
+from neodesk.launcher.ranking import USAGE_FILE, Usage  # noqa: E402
+from neodesk.settings.backends import packages  # noqa: E402
+from neodesk.ui import a11y, flip, glass, overlay  # noqa: E402
+
+SHEET_WIDTH_PX = 840
+SHEET_HEIGHT_PX = 620
+GRID_COLUMNS = 6
+SECONDARY_BUTTON = 3
+CSS = """
+.allapps-footer { border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 10px; }
+.allapps-star { background: none; border: none; min-width: 40px; min-height: 40px; }
+.allapps-confirm { border-radius: 14px; padding: 10px 14px; background: rgba(232, 115, 124, 0.14);
+                   border: 1px solid rgba(232, 115, 124, 0.55); }
+.allapps-danger { background: #e8737c; color: #1a0f12; border-radius: 999px; padding: 4px 14px; }
+"""
+
+
+class AllApps:
+    """The overlay; ``open`` refreshes the app list and shows the front (all apps) side."""
+
+    def __init__(
+        self,
+        dirs: paths.XdgDirs,
+        on_pins_changed: Callable[[tuple[str, ...]], None],
+        launch: Callable[[str], None] = launching.launch_app,
+        uninstall: Callable[[packages.PackageInfo], None] = packages.uninstall,
+    ) -> None:
+        """Build the (hidden) overlay; ``on_pins_changed`` is told the new pin list after Pin/Unpin."""
+        self.dirs = dirs
+        self.on_pins_changed = on_pins_changed
+        self.launch = launch
+        self.uninstall_package = uninstall
+        self.favorites = app_state.Favorites(dirs.state_dir / app_state.FAVORITES_FILE)
+        self.usage = Usage(dirs.state_dir / USAGE_FILE)
+        self.apps: list[desktop_entries.App] = []
+        self.packages: dict[str, packages.PackageInfo] = {}
+        self.query = ""
+        self.category = model.ALL
+        self.sort = model.Sort.NAME
+        self.surface = overlay.Overlay("neodesk-all-apps", "All applications")
+        provider = Gtk.CssProvider()
+        provider.load_from_string(CSS)
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.front = _Face(self, favorites_only=False)
+        self.back = _Face(self, favorites_only=True)
+        self.card = flip.FlipCard(self.front.root, self.back.root)
+        self.card.set_size_request(SHEET_WIDTH_PX, SHEET_HEIGHT_PX)
+        self.surface.set_child(self.card)
+
+    @property
+    def is_open(self) -> bool:
+        """Whether the overlay is showing."""
+        return self.surface.is_open
+
+    def open(self) -> None:
+        """Show the All applications side with a fresh app list."""
+        self.apps = desktop_entries.installed()
+        self.card.reduced_motion = config.load(self.dirs.config_file).appearance.animations != "full"
+        if self.card.showing_back:
+            self.card.reduced_motion, motion = True, self.card.reduced_motion
+            self.card.flip()
+            self.card.reduced_motion = motion
+        self.refresh()
+        self.surface.open()
+        self.front.search.grab_focus()
+        files = [a.filename for a in self.apps]
+        threading.Thread(
+            target=lambda: GLib.idle_add(self._packages_ready, packages.catalogue(files)), daemon=True
+        ).start()
+
+    def close(self) -> None:
+        """Hide the overlay."""
+        self.surface.close()
+
+    def toggle(self) -> bool:
+        """Open or close; returns whether it is now open."""
+        if self.is_open:
+            self.close()
+            return False
+        self.open()
+        return True
+
+    def _packages_ready(self, found: dict[str, packages.PackageInfo]) -> bool:
+        self.packages = found
+        if self.sort == model.Sort.LARGEST:
+            self.refresh()
+        return False
+
+    def refresh(self) -> None:
+        """Rebuild both faces from the current search, category, sort and favourites."""
+        for face in (self.front, self.back):
+            face.sync()
+
+    def flip(self) -> None:
+        """Turn the card to the other side."""
+        self.card.flip()
+        target = self.back if not self.card.showing_back else self.front
+        GLib.timeout_add(flip.HALF_TURN_MS, lambda: target.search.grab_focus() or False)
+
+    def pinned(self) -> tuple[str, ...]:
+        """The configured pin list."""
+        return config.load(self.dirs.config_file).dock.pinned
+
+    def set_pinned(self, pinned: Sequence[str]) -> None:
+        """Save a new pin list and tell the dock."""
+        cfg = config.load(self.dirs.config_file)
+        config.write(config.with_value(cfg, "dock", "pinned", tuple(pinned)), self.dirs.config_file)
+        self.on_pins_changed(tuple(pinned))
+
+    def info(self, app: desktop_entries.App) -> packages.PackageInfo | None:
+        """Package details once looked up (None until then)."""
+        return self.packages.get(app.filename)
+
+    def open_app(self, app: desktop_entries.App) -> None:
+        """Launch ``app`` and close the overlay."""
+        self.close()
+        self.launch(app.filename)
+        self.usage.record(f"app:{app.id}")
+
+
+class _Face:
+    """One side of the card: the same controls, showing all apps or only favourites."""
+
+    def __init__(self, owner: AllApps, *, favorites_only: bool) -> None:
+        self.owner = owner
+        self.favorites_only = favorites_only
+        title = "Favorites" if favorites_only else "All applications"
+        self.root, body = glass.sheet(title)
+        controls = Gtk.Box(spacing=12)
+        self.search = Gtk.SearchEntry(placeholder_text=f"Search {title.lower()}", hexpand=True)
+        a11y.name(self.search, f"Search {title.lower()}")
+        self.search.connect("search-changed", self._searched)
+        controls.append(self.search)
+        self.sort_menu = Gtk.DropDown.new_from_strings([s.value for s in model.Sort])
+        a11y.name(self.sort_menu, "Sort")
+        self.sort_menu.connect("notify::selected", self._sorted)
+        controls.append(Gtk.Label(label="Sort"))
+        controls.append(self.sort_menu)
+        body.append(controls)
+        self.chips = Gtk.Box(spacing=6)
+        a11y.name(self.chips, "Filter by category")
+        self.chip_buttons: dict[str, Gtk.ToggleButton] = {}
+        for category in model.CATEGORIES:
+            chip = glass.chip(
+                category, active=category == model.ALL, on_toggled=functools.partial(self._chose, category)
+            )
+            self.chip_buttons[category] = chip
+            self.chips.append(chip)
+        body.append(self.chips)
+        self.confirm = Gtk.Box(spacing=12, visible=False)
+        self.confirm.add_css_class("allapps-confirm")
+        body.append(self.confirm)
+        self.grid = Gtk.FlowBox(
+            max_children_per_line=GRID_COLUMNS,
+            min_children_per_line=GRID_COLUMNS,
+            homogeneous=True,
+            selection_mode=Gtk.SelectionMode.NONE,
+            valign=Gtk.Align.START,
+        )
+        self.empty = Gtk.Label(label="", visible=False)
+        scroller = Gtk.ScrolledWindow(child=self.grid, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        body.append(scroller)
+        body.append(self.empty)
+        footer = Gtk.Box(halign=Gtk.Align.CENTER)
+        footer.add_css_class("allapps-footer")
+        star = Gtk.Button(icon_name="starred-symbolic" if favorites_only else "non-starred-symbolic")
+        star.add_css_class("allapps-star")
+        star.add_css_class("accent-text")
+        a11y.name(star, "Show all applications" if favorites_only else "Show favorites")
+        star.connect("clicked", lambda *_: owner.flip())
+        footer.append(star)
+        body.append(footer)
+        self.tiles: list[tuple[Gtk.Button, desktop_entries.App]] = []
+
+    def _searched(self, entry: Gtk.SearchEntry) -> None:
+        self.owner.query = entry.get_text()
+        self.owner.refresh()
+
+    def _sorted(self, *_args: object) -> None:
+        self.owner.sort = list(model.Sort)[self.sort_menu.get_selected()]
+        self.owner.refresh()
+
+    def _chose(self, category: str) -> None:
+        if self.owner.category == category and not self.chip_buttons[category].get_active():
+            self.chip_buttons[category].set_active(True)  # a chip cannot be turned off by clicking it again
+            return
+        if self.chip_buttons[category].get_active():
+            self.owner.category = category
+            self.owner.refresh()
+
+    def sync(self) -> None:
+        """Show the owner's state on this face and rebuild the grid."""
+        if self.search.get_text() != self.owner.query:
+            self.search.set_text(self.owner.query)
+        index = list(model.Sort).index(self.owner.sort)
+        if self.sort_menu.get_selected() != index:
+            self.sort_menu.set_selected(index)
+        for category, chip in self.chip_buttons.items():
+            if chip.get_active() != (category == self.owner.category):
+                chip.set_active(category == self.owner.category)
+        while (child := self.grid.get_first_child()) is not None:
+            self.grid.remove(child)
+        self.tiles = []
+        shown = model.visible(
+            self.owner.apps,
+            self.owner.query,
+            self.owner.category,
+            favorites_only=self.favorites_only,
+            favorites=lambda app_id: app_id in self.owner.favorites,
+        )
+        for app in model.ordered(shown, self.owner.sort, self.owner.usage, self.owner.packages):
+            tile = glass.tile(app.name, app.icon, functools.partial(self.owner.open_app, app))
+            self._add_menu(tile, app)
+            self.grid.append(tile)
+            self.tiles.append((tile, app))
+        if not shown:
+            no_favorites = self.favorites_only and not self.owner.favorites.ids
+            self.empty.set_label(
+                "No favorites yet: right-click an app and choose Add to favorites"
+                if no_favorites
+                else "No applications match these filters"
+            )
+        self.empty.set_visible(not shown)
+
+    def _add_menu(self, tile: Gtk.Button, app: desktop_entries.App) -> None:
+        click = Gtk.GestureClick(button=SECONDARY_BUTTON)
+        click.connect("released", lambda *_: self.menu_for(tile, app).popup())
+        tile.add_controller(click)
+        keys = Gtk.EventControllerKey()
+
+        def key(_c: Gtk.EventControllerKey, keyval: int, _code: int, state: Gdk.ModifierType) -> bool:
+            shift_f10 = keyval == Gdk.KEY_F10 and bool(state & Gdk.ModifierType.SHIFT_MASK)
+            if keyval == Gdk.KEY_Menu or shift_f10:
+                self.menu_for(tile, app).popup()
+                return True
+            return False
+
+        keys.connect("key-pressed", key)
+        tile.add_controller(keys)
+
+    def menu_items(self, app: desktop_entries.App) -> list[glass.MenuItem]:
+        """The context menu entries for ``app``, reflecting its current state."""
+        owner = self.owner
+        favorite = app.id in owner.favorites
+        pinned_now = pins.is_pinned(owner.pinned(), app.id, owner.apps)
+        info = owner.info(app)
+        removable = info is not None and info.removable
+
+        def toggle_favorite() -> None:
+            owner.favorites.toggle(app.id)
+            owner.refresh()
+
+        def toggle_pin() -> None:
+            current = owner.pinned()
+            owner.set_pinned(
+                pins.unpin(current, app.id, owner.apps) if pinned_now else pins.pin(current, app.id, owner.apps)
+            )
+
+        uninstall_label = "Uninstall…" if info is None or removable else "System app — cannot uninstall"
+        return [
+            glass.MenuItem("Open", "document-open-symbolic", lambda: owner.open_app(app)),
+            glass.MenuItem(
+                "Remove from favorites" if favorite else "Add to favorites",
+                "starred-symbolic" if favorite else "non-starred-symbolic",
+                toggle_favorite,
+            ),
+            glass.MenuItem("Unpin from dock" if pinned_now else "Pin to dock", "view-pin-symbolic", toggle_pin),
+            glass.MenuItem(uninstall_label, "user-trash-symbolic", lambda: self.ask_uninstall(app), enabled=removable),
+        ]
+
+    def menu_for(self, tile: Gtk.Button, app: desktop_entries.App) -> Gtk.Popover:
+        """A fresh context menu for ``app`` under ``tile``."""
+        return glass.context_menu(tile, app.name, self.menu_items(app))
+
+    def ask_uninstall(self, app: desktop_entries.App) -> None:
+        """Show the confirmation bar for removing ``app``."""
+        while (child := self.confirm.get_first_child()) is not None:
+            self.confirm.remove(child)
+        self.confirm.append(Gtk.Label(label=f"Uninstall {app.name}?", hexpand=True, xalign=0))
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda *_: self.confirm.set_visible(False))
+        confirm = Gtk.Button(label="Uninstall")
+        confirm.add_css_class("allapps-danger")
+        confirm.connect("clicked", lambda *_: self._uninstall(app))
+        self.confirm.append(cancel)
+        self.confirm.append(confirm)
+        self.confirm.set_visible(True)
+        confirm.grab_focus()
+
+    def _uninstall(self, app: desktop_entries.App) -> None:
+        owner = self.owner
+        info = owner.info(app)
+        self.confirm.set_visible(False)
+        if info is None:
+            return
+        try:
+            owner.uninstall_package(info)
+        except packages.UninstallError as err:
+            self._show_error(str(err))
+            return
+        owner.favorites.discard(app.id)
+        current = owner.pinned()
+        if pins.is_pinned(current, app.id, owner.apps):
+            owner.set_pinned(pins.unpin(current, app.id, owner.apps))
+        owner.apps = [a for a in owner.apps if a.id != app.id]
+        owner.refresh()
+
+    def _show_error(self, message: str) -> None:
+        while (child := self.confirm.get_first_child()) is not None:
+            self.confirm.remove(child)
+        self.confirm.append(Gtk.Label(label=message, hexpand=True, xalign=0, wrap=True))
+        dismiss = Gtk.Button(label="OK")
+        dismiss.connect("clicked", lambda *_: self.confirm.set_visible(False))
+        self.confirm.append(dismiss)
+        self.confirm.set_visible(True)

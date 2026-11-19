@@ -53,7 +53,8 @@ ignore = [
 # Test names state the behaviour under test, so per-function docstrings would only repeat them.
 "tests/**" = ["PLR2004", "S101", "S105", "S106", "SLF001", "D101", "D102", "D103", "D107", "FBT003"]
 # Helper processes for UI tests report their state on stdout.
-"tests/ui/*.py" = ["T201"]
+# Their main() is a scripted sequence of steps; splitting it would only scatter the scenario.
+"tests/ui/*.py" = ["T201", "PLR0915"]
 # The red-drill harness is a command-line tool that reports progress on stdout.
 "tests/red/drills.py" = ["T201"]
 "tests/red/check_mutants.py" = ["T201"]

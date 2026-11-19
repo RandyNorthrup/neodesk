@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import time
 import urllib.parse
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -65,32 +66,37 @@ type Sections = list[tuple[str, list[Result]]]
 
 
 class Usage:
-    """How often each result was opened (persisted as JSON in the state folder)."""
+    """How often and when each result was opened (persisted as JSON in the state folder)."""
 
     def __init__(self, path: Path) -> None:
-        """Read the counts at ``path`` (missing or unreadable means none yet)."""
+        """Read the record at ``path`` (missing or unreadable means none yet)."""
         self.path = path
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except OSError, ValueError:
             data = {}
-        self.counts: dict[str, int] = (
-            {k: v for k, v in data.items() if isinstance(v, int)} if isinstance(data, dict) else {}
-        )
+        if isinstance(data, dict) and "counts" not in data:
+            data = {"counts": data}  # the first format kept counts only
+        counts = data.get("counts", {}) if isinstance(data, dict) else {}
+        last = data.get("last", {}) if isinstance(data, dict) else {}
+        self.counts: dict[str, int] = {k: v for k, v in counts.items() if isinstance(v, int)}
+        self.last: dict[str, float] = {k: v for k, v in last.items() if isinstance(v, (int, float))}
 
     def boost(self, key: str) -> float:
         """Ranking bonus for a result opened before."""
         count = self.counts.get(key, 0)
         return min(USAGE_CAP, USAGE_WEIGHT * math.log2(1 + count)) if count else 0.0
 
-    def record(self, key: str) -> None:
+    def record(self, key: str, now: float | None = None) -> None:
         """Count one more use and save (keeping the file small)."""
         self.counts[key] = self.counts.get(key, 0) + 1
+        self.last[key] = time.time() if now is None else now
         if len(self.counts) > USAGE_MAX_ENTRIES:
             self.counts = dict(sorted(self.counts.items(), key=lambda kv: -kv[1])[:USAGE_KEEP])
+            self.last = {k: v for k, v in self.last.items() if k in self.counts}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temp = self.path.with_suffix(".tmp")
-        temp.write_text(json.dumps(self.counts), encoding="utf-8")
+        temp.write_text(json.dumps({"counts": self.counts, "last": self.last}), encoding="utf-8")
         temp.replace(self.path)
 
 

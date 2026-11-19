@@ -88,3 +88,8 @@ def anchor(window: Gtk.Window, edges: set[Edge], margins: dict[Edge, int] | None
 def cover_others(window: Gtk.Window) -> None:
     """Ignore other surfaces' reserved zones (the bar) and cover the whole output."""
     _lib.set_exclusive_zone(window, -1)
+
+
+def set_keyboard(window: Gtk.Window, keyboard: Keyboard) -> None:
+    """Change whether ``window`` takes keyboard focus."""
+    _lib.set_keyboard_mode(window, getattr(_lib.KeyboardMode, keyboard.value))

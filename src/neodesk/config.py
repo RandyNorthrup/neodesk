@@ -61,12 +61,32 @@ class SearchConfig:
     browser_history: bool = _setting(True, "Show websites from Chromium-family browsers' history and bookmarks")  # noqa: FBT003
 
 
+DEFAULT_PINS = ("@file-manager", "@web-browser", "@terminal", "@text-editor")
+
+
+@dataclass(frozen=True)
+class DockConfig:
+    """``[dock]``: the Arc Burst dock."""
+
+    pinned: tuple[str, ...] = _setting(
+        DEFAULT_PINS,
+        "Pinned apps, left to right: desktop file ids, or @file-manager @web-browser @terminal @text-editor",
+    )
+    wake_on_approach: bool = _setting(True, "Wake the orb when the pointer comes near")  # noqa: FBT003
+    wake_distance: int = _setting(
+        140, "How near (logical pixels) the pointer must come to wake the orb", min=40, max=400
+    )
+    orb_size: int = _setting(72, "Diameter of the awake orb in logical pixels", min=48, max=128)
+    animation_speed: float = _setting(1.0, "Burst animation speed (2 = twice as fast)", min=0.25, max=4.0)
+
+
 @dataclass(frozen=True)
 class Config:
     """The whole config file."""
 
     appearance: AppearanceConfig = field(default_factory=AppearanceConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
+    dock: DockConfig = field(default_factory=DockConfig)
 
 
 def expand_home(value: str, home: Path) -> Path:

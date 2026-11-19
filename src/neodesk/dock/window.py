@@ -1,0 +1,379 @@
+"""The Arc Burst dock: the orb at the bottom centre and the tiles that burst out of it onto an arc.
+
+At rest only a small zone around the orb receives the pointer (the rest of the surface lets clicks through to the
+windows below), and the orb grows as the pointer approaches. Clicking the orb (or Enter while it has focus) bursts
+the pinned apps out; clicking a tile launches it and folds the dock back. Esc or leaving the dock closes it.
+"""
+
+import functools
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+import cairo
+import gi
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Graphene", "1.0")
+gi.require_version("Gsk", "4.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk  # noqa: E402 - must follow gi.require_version
+
+from neodesk import config, desktop_entries  # noqa: E402
+from neodesk.dock import layout, pins, wake  # noqa: E402
+from neodesk.theme.model import Theme  # noqa: E402
+from neodesk.ui import a11y, layer_shell, orb  # noqa: E402
+
+BURST_MS = 380
+STAGGER_MS = 45
+SURFACE_MARGIN_PX = 24
+BOTTOM_MARGIN_PX = 12
+FOLDED_SCALE = 0.35
+LEAVE_CLOSE_MS = 1200
+ICON_FRACTION = 0.6
+MICROSECONDS_PER_MS = 1000
+CSS = """
+.dock-tile { border-radius: 16px; padding: 0; min-width: 0; min-height: 0; }
+.dock-orb { background: none; border: none; padding: 0; border-radius: 999px; }
+.dock-orb:focus-visible { box-shadow: 0 0 0 2px #ffffff; }
+"""
+
+
+def placed(x: float, y: float, scale: float, half: float) -> Gsk.Transform:
+    """A child transform centring a 2*half square at (x, y), scaled about its centre.
+
+    Gsk returns None for an identity result, which here can only be the untransformed child: Gsk.Transform().
+    """
+    t = Gsk.Transform().translate(Graphene.Point().init(x, y)) or Gsk.Transform()
+    t = t.scale(scale, scale) or Gsk.Transform()
+    return t.translate(Graphene.Point().init(-half, -half)) or Gsk.Transform()
+
+
+def ease_out(t: float) -> float:
+    """Cubic ease-out on 0-1."""
+    return 1 - (1 - t) ** 3
+
+
+@dataclass(frozen=True)
+class TileFrame:
+    """Where a tile is drawn during the burst: offset from the orb centre, scale and opacity."""
+
+    dx: float
+    dy: float
+    scale: float
+    opacity: float
+
+
+def burst_frame(slot: layout.Slot, apex: int, elapsed_ms: float, *, opening: bool, speed: float) -> TileFrame:
+    """A tile's frame ``elapsed_ms`` into opening (or closing) the dock; tiles near the apex move first."""
+    order = abs(slot.index - apex)
+    delay = order * STAGGER_MS / speed
+    duration = BURST_MS / speed
+    t = min(max((elapsed_ms - delay) / duration, 0.0), 1.0)
+    p = ease_out(t) if opening else 1 - ease_out(t)
+    return TileFrame(slot.x * p, slot.y * p, FOLDED_SCALE + (1 - FOLDED_SCALE) * p, p)
+
+
+def burst_total_ms(slots: Sequence[layout.Slot], apex: int, speed: float) -> float:
+    """How long the whole burst takes (the farthest tile starts last)."""
+    longest = max((abs(s.index - apex) for s in slots), default=0)
+    return (longest * STAGGER_MS + BURST_MS) / speed
+
+
+class Dock:
+    """The dock surface. ``set_pins`` rebuilds the tiles; ``toggle`` opens/closes; ``wake`` wakes the orb."""
+
+    def __init__(
+        self,
+        theme: Theme,
+        settings: config.DockConfig,
+        reduced_motion: bool,  # noqa: FBT001
+        launch: Callable[[str], None],
+        open_all_apps: Callable[[], None],
+    ) -> None:
+        """Build the dock for ``settings`` (call ``show`` to put it on screen)."""
+        self.settings = settings
+        self.reduced_motion = reduced_motion
+        self.launch = launch
+        self.open_all_apps = open_all_apps
+        self.is_open = False
+        self.slots: list[layout.Slot] = []
+        self.apex = 0
+        self.tiles: list[tuple[Gtk.Button, desktop_entries.App | None]] = []
+        self.pointer: tuple[float, float] | None = None
+        self.awake_until = 0.0
+        self._animation_start: int | None = None
+        self._tick_id: int | None = None
+        self._finish_source: int | None = None
+        self._opening = False
+        self._leave_source: int | None = None
+        self.window = Gtk.Window(title="Dock")
+        self.window.add_css_class("neodesk-surface")
+        layer_shell.init(self.window, "neodesk-dock", layer_shell.Layer.TOP, layer_shell.Keyboard.NONE)
+        layer_shell.anchor(self.window, {layer_shell.Edge.BOTTOM})
+        provider = Gtk.CssProvider()
+        provider.load_from_string(CSS)
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.fixed = Gtk.Fixed()
+        self.window.set_child(self.fixed)
+        self.orb = orb.OrbWidget(theme)
+        self.orb.reduced_motion = reduced_motion
+        self.orb.set_size_request(settings.orb_size, settings.orb_size)
+        self.orb_button = Gtk.Button(child=self.orb)
+        self.orb_button.add_css_class("dock-orb")
+        a11y.name(self.orb_button, "NeoDesk dock", "Opens the pinned apps and All applications")
+        self.orb_button.connect("clicked", lambda *_: self.toggle())
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", self._moved)
+        motion.connect("leave", self._left)
+        motion.connect("enter", self._entered)
+        self.window.add_controller(motion)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._key_pressed)
+        self.window.add_controller(keys)
+        self.window.connect("realize", lambda *_: self._update_input_region())
+        self.set_pins([])
+
+    # Geometry ---------------------------------------------------------------------------------------------
+
+    @property
+    def size(self) -> tuple[int, int]:
+        """The surface size: room for the arc above the orb."""
+        width, height = layout.extent(self.slots)
+        orb_px = self.settings.orb_size
+        return (
+            math.ceil(max(width, self.settings.wake_distance * 2) + 2 * SURFACE_MARGIN_PX),
+            math.ceil(height + layout.ORB_TO_APEX_PX + orb_px / 2 + BOTTOM_MARGIN_PX + SURFACE_MARGIN_PX),
+        )
+
+    @property
+    def orb_centre(self) -> tuple[float, float]:
+        """The orb's centre in surface coordinates."""
+        width, height = self.size
+        return width / 2, height - BOTTOM_MARGIN_PX - self.settings.orb_size / 2
+
+    def set_pins(self, apps: Sequence[desktop_entries.App]) -> None:
+        """Rebuild the tiles for ``apps`` (All applications is added at the apex)."""
+        for tile, _app in self.tiles:
+            self.fixed.remove(tile)
+        if self.orb_button.get_parent() is not None:
+            self.fixed.remove(self.orb_button)
+        self.slots, self.apex = layout.arc(len(apps))
+        ordered: list[desktop_entries.App | None] = [*apps[: self.apex], None, *apps[self.apex :]]
+        self.tiles = []
+        for slot, app in zip(self.slots, ordered, strict=True):
+            tile = self._tile(app, slot.size)
+            self.fixed.put(tile, 0, 0)
+            self.tiles.append((tile, app))
+        width, height = self.size
+        self.window.set_default_size(width, height)
+        self.fixed.set_size_request(width, height)
+        self.fixed.put(self.orb_button, 0, 0)
+        self._place_orb()
+        self._place_tiles(elapsed_ms=None)
+
+    def _tile(self, app: desktop_entries.App | None, size: float) -> Gtk.Button:
+        label = app.name if app is not None else "All applications"
+        image = (
+            Gtk.Image.new_from_gicon(app.icon)
+            if app is not None and app.icon is not None
+            else Gtk.Image.new_from_icon_name("view-app-grid-symbolic" if app is None else "application-x-executable")
+        )
+        image.set_pixel_size(round(size * ICON_FRACTION))
+        tile = Gtk.Button(child=image)
+        tile.add_css_class("neodesk-glass")
+        tile.add_css_class("dock-tile")
+        tile.set_size_request(round(size), round(size))
+        a11y.name(tile, label)
+        tile.set_tooltip_text(label)
+        tile.connect("clicked", functools.partial(self._activated, app))
+        return tile
+
+    def _place_orb(self) -> None:
+        cx, cy = self.orb_centre
+        look = wake.look(self._distance(), self.settings.wake_distance, self.settings.orb_size / 2)
+        if self.is_open or self._awake():
+            look = wake.Look(1.0, 1.0)
+        half = self.settings.orb_size / 2
+        transform = placed(cx, cy, look.scale, half)
+        self.fixed.set_child_transform(self.orb_button, transform)
+        self.orb_button.set_opacity(look.opacity)
+        self.orb.set_awake(look.scale > wake.REST_SCALE + 0.1)
+
+    def _place_tiles(self, elapsed_ms: float | None) -> None:
+        cx, cy = self.orb_centre
+        for (tile, _app), slot in zip(self.tiles, self.slots, strict=True):
+            if elapsed_ms is None:
+                frame = TileFrame(slot.x, slot.y, 1.0, 1.0) if self.is_open else TileFrame(0, 0, FOLDED_SCALE, 0)
+            else:
+                frame = burst_frame(
+                    slot, self.apex, elapsed_ms, opening=self._opening, speed=self.settings.animation_speed
+                )
+            half = slot.size / 2
+            transform = placed(cx + frame.dx, cy + frame.dy, frame.scale, half)
+            self.fixed.set_child_transform(tile, transform)
+            tile.set_opacity(frame.opacity)
+            tile.set_visible(frame.opacity > 0)
+            tile.set_can_target(self.is_open)
+
+    def _update_input_region(self) -> None:
+        surface = self.window.get_surface()
+        if surface is None:
+            return
+        width, height = self.size
+        if self.is_open:
+            region = cairo.Region(cairo.RectangleInt(0, 0, width, height))
+        else:
+            cx, cy = self.orb_centre
+            reach = self.settings.wake_distance if self.settings.wake_on_approach else self.settings.orb_size / 2
+            region = cairo.Region(
+                cairo.RectangleInt(round(cx - reach), round(cy - reach), round(2 * reach), round(height - cy + reach))
+            )
+        surface.set_input_region(region)
+
+    # State --------------------------------------------------------------------------------------------------
+
+    def show(self) -> None:
+        """Put the dock on screen."""
+        self.window.present()
+
+    def _awake(self) -> bool:
+        return GLib.get_monotonic_time() / 1_000_000 < self.awake_until
+
+    def wake(self) -> None:
+        """Wake the orb (the wake key): full size for a moment and keyboard focus so Enter opens the dock."""
+        self.awake_until = GLib.get_monotonic_time() / 1_000_000 + wake.WAKE_HOLD_S
+        layer_shell.set_keyboard(self.window, layer_shell.Keyboard.ON_DEMAND)
+        self.orb_button.grab_focus()
+        self._place_orb()
+
+        def rest() -> bool:
+            if not self.is_open and not self._awake():
+                layer_shell.set_keyboard(self.window, layer_shell.Keyboard.NONE)
+                self._place_orb()
+            return False
+
+        GLib.timeout_add(round(wake.WAKE_HOLD_S * 1000) + 50, rest)
+
+    def toggle(self) -> bool:
+        """Open or close the dock; returns whether it is now open."""
+        if self.is_open:
+            self.close()
+        else:
+            self.open()
+        return self.is_open
+
+    def open(self) -> None:
+        """Burst the tiles out."""
+        if self.is_open:
+            return
+        self.is_open = True
+        layer_shell.set_keyboard(self.window, layer_shell.Keyboard.ON_DEMAND)
+        self._update_input_region()
+        self._animate(opening=True)
+        self.tiles[self.apex][0].grab_focus()
+
+    def close(self) -> None:
+        """Fold the tiles back into the orb."""
+        if not self.is_open:
+            return
+        self.is_open = False
+        layer_shell.set_keyboard(self.window, layer_shell.Keyboard.NONE)
+        self._animate(opening=False)
+        self._update_input_region()
+
+    def _animate(self, *, opening: bool) -> None:
+        """Run the burst on the frame clock.
+
+        A timer guarantees the final state even if frames stop arriving (an output that sleeps, a compositor that
+        throttles a surface), so the dock is never left half open.
+        """
+        self._opening = opening
+        self._place_orb()
+        self._stop_animation()
+        if self.reduced_motion:
+            self._place_tiles(elapsed_ms=None)
+            return
+        self._animation_start = None
+
+        def tick(_widget: Gtk.Widget, clock: Gdk.FrameClock) -> bool:
+            now = clock.get_frame_time()
+            if self._animation_start is None:
+                self._animation_start = now
+            self._place_tiles((now - self._animation_start) / MICROSECONDS_PER_MS)
+            return True
+
+        def finish() -> bool:
+            self._finish_source = None
+            self._stop_animation()
+            self._place_tiles(elapsed_ms=None)
+            return False
+
+        self._tick_id = self.fixed.add_tick_callback(tick)
+        self._finish_source = GLib.timeout_add(
+            round(burst_total_ms(self.slots, self.apex, self.settings.animation_speed)), finish
+        )
+
+    def _stop_animation(self) -> None:
+        if self._tick_id is not None:
+            self.fixed.remove_tick_callback(self._tick_id)
+            self._tick_id = None
+        if self._finish_source is not None:
+            GLib.source_remove(self._finish_source)
+            self._finish_source = None
+
+    def _activated(self, app: desktop_entries.App | None, _button: Gtk.Button) -> None:
+        self.close()
+        if app is None:
+            self.open_all_apps()
+        else:
+            self.launch(app.filename)
+
+    # Input --------------------------------------------------------------------------------------------------
+
+    def _distance(self) -> float | None:
+        if self.pointer is None:
+            return None
+        cx, cy = self.orb_centre
+        return math.hypot(self.pointer[0] - cx, self.pointer[1] - cy)
+
+    def _moved(self, _controller: Gtk.EventControllerMotion, x: float, y: float) -> None:
+        self.pointer = (x, y) if self.settings.wake_on_approach else None
+        self._place_orb()
+
+    def _entered(self, _controller: Gtk.EventControllerMotion, x: float, y: float) -> None:
+        if self._leave_source is not None:
+            GLib.source_remove(self._leave_source)
+            self._leave_source = None
+        self._moved(_controller, x, y)
+
+    def _left(self, _controller: Gtk.EventControllerMotion) -> None:
+        self.pointer = None
+        self._place_orb()
+        if self.is_open and self._leave_source is None:
+
+            def close_if_still_away() -> bool:
+                self._leave_source = None
+                if self.pointer is None:
+                    self.close()
+                return False
+
+            self._leave_source = GLib.timeout_add(LEAVE_CLOSE_MS, close_if_still_away)
+
+    def _key_pressed(self, _c: Gtk.EventControllerKey, keyval: int, _code: int, _state: Gdk.ModifierType) -> bool:
+        if keyval == Gdk.KEY_Escape and self.is_open:
+            self.close()
+            return True
+        if self.is_open and keyval in (Gdk.KEY_Left, Gdk.KEY_Right):
+            focused = next((i for i, (tile, _) in enumerate(self.tiles) if tile.has_focus()), self.apex)
+            step = -1 if keyval == Gdk.KEY_Left else 1
+            self.tiles[max(0, min(len(self.tiles) - 1, focused + step))][0].grab_focus()
+            return True
+        return False
+
+
+def resolve_pins(settings: config.DockConfig, apps: Sequence[desktop_entries.App]) -> list[desktop_entries.App]:
+    """The pinned apps for ``settings``."""
+    return pins.resolve(settings.pinned, apps)

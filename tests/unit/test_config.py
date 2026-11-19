@@ -41,7 +41,7 @@ def test_values_round_trip_through_the_file(tmp_path: Path) -> None:
         ('[appearance]\ncolour = "red"\n', r":2: appearance\.colour: unknown key"),
         ('[appearance]\n\ntheme = "pink"\n', r":3: appearance\.theme: expected one of 'rose-gold'.*got 'pink'"),
         ("[appearance]\ntheme = 7\n", r":2: appearance\.theme: expected a string, got 7"),
-        ("[dock]\n", r":1: \[dock\]: unknown section"),
+        ("[games]\n", r":1: \[games\]: unknown section"),
         ("[appearance\n", r"not valid TOML"),
     ],
 )

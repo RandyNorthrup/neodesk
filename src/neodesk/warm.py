@@ -72,6 +72,38 @@ def install_surfaces(host: WarmHost, xdg: paths.XdgDirs) -> None:
 
     host.handlers["theme"] = restyle
 
+    from neodesk import desktop_entries, launching  # noqa: PLC0415
+    from neodesk.all_apps.window import AllApps  # noqa: PLC0415
+    from neodesk.dock.window import Dock, resolve_pins  # noqa: PLC0415
+
+    reduced = cfg.appearance.animations != "full"
+
+    def open_all_apps() -> None:
+        all_apps.open()  # defined just below; called only after start-up
+
+    def pins_changed(pinned: tuple[str, ...]) -> None:
+        settings = config.with_value(cfg, "dock", "pinned", pinned).dock
+        dock.set_pins(resolve_pins(settings, desktop_entries.installed()))
+
+    dock = Dock(stylesheet.theme, cfg.dock, reduced, launching.launch_app, open_all_apps)
+    all_apps = AllApps(xdg, on_pins_changed=pins_changed)
+    dock.set_pins(resolve_pins(cfg.dock, desktop_entries.installed()))
+    dock.show()
+
+    def dock_request(args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
+        action = args.get("action")
+        if action == "wake":
+            dock.wake()
+        elif action == "toggle":
+            dock.toggle()
+        else:
+            msg = f"dock: unknown action {action!r} (wake, toggle)"
+            raise ValueError(msg)
+        return {"open": dock.is_open}
+
+    host.handlers["dock"] = dock_request
+    host.handlers["all-apps"] = lambda _args: {"open": all_apps.toggle()}
+
     def toggle_launcher(args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
         query = args.get("query", "")
         return {"open": launcher.toggle(query if isinstance(query, str) else "")}

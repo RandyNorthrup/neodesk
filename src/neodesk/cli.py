@@ -149,6 +149,18 @@ def _print_results(query: str, dirs: paths.XdgDirs) -> int:
     return EXIT_OK
 
 
+def _warm_request(dirs: paths.XdgDirs, request: ipc.Request) -> int:
+    try:
+        ipc.call(dirs.socket("warm"), request)
+    except OSError:
+        print("neodesk: the warm host is not running (systemctl --user start neodesk-warm)", file=sys.stderr)
+        return EXIT_NOT_RUNNING
+    except ipc.RemoteError as err:
+        print(f"neodesk: {err}", file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_OK
+
+
 def _launcher_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
     query = " ".join(args.query)
     if args.print:
@@ -177,6 +189,9 @@ def build_parser() -> argparse.ArgumentParser:
     launcher = sub.add_parser("launcher", help="open or close the launcher (the same key closes it)")
     launcher.add_argument("--print", action="store_true", help="print the results for QUERY instead of showing them")
     launcher.add_argument("query", nargs="*", help="text to search for")
+    dock = sub.add_parser("dock", help="wake the orb (bind to a tap of Super) or open/close the dock")
+    dock.add_argument("action", choices=("wake", "toggle"))
+    sub.add_parser("apps", help="open or close All applications")
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
     sub.add_parser("ping", help="check that the warm host answers")
     return parser
@@ -190,6 +205,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "config": lambda: _config_command(args, dirs),
         "ping": lambda: _ping_command(dirs),
         "launcher": lambda: _launcher_command(args, dirs),
+        "dock": lambda: _warm_request(dirs, ipc.Request("dock", {"action": args.action})),
+        "apps": lambda: _warm_request(dirs, ipc.Request("all-apps")),
         "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
         "warm": lambda: _warm_command(dirs),
