@@ -8,6 +8,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402 - must follow gi.require_version
 
+from neodesk import config  # noqa: E402
 from neodesk.theme.render import neodesk_css  # noqa: E402
 
 if TYPE_CHECKING:
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
 BASE_CSS = """
 window.neodesk-surface { background: transparent; }
 .neodesk-scrim { background: rgba(0, 0, 0, 0.35); }
-.neodesk-sheet { border-radius: 28px; padding: 24px 28px; }
+.neodesk-sheet { padding: 24px 28px; }
 .neodesk-tile { border-radius: 16px; padding: 8px; min-width: 96px; background: transparent; border: none; }
 .neodesk-tile:hover, .neodesk-tile:focus-visible { background: rgba(255, 255, 255, 0.08); }
 .neodesk-tile label { font-size: 12px; }
@@ -36,18 +37,24 @@ window.neodesk-surface { background: transparent; }
 class Stylesheet:
     """The display-wide provider; ``use`` swaps in another theme's colours."""
 
-    def __init__(self, theme: model.Theme) -> None:
-        """Install the stylesheet for ``theme`` on the default display."""
+    def __init__(self, theme: model.Theme, look: config.AppearanceConfig | None = None) -> None:
+        """Install the stylesheet for ``theme`` (and the glass ``look``) on the default display."""
         display = Gdk.Display.get_default()
         if display is None:
             msg = "no display: NeoDesk surfaces need the graphical session"
             raise RuntimeError(msg)
         self.provider = Gtk.CssProvider()
         self.theme = theme
-        self.provider.load_from_string(BASE_CSS + neodesk_css.render(theme))
+        self.look = look or config.AppearanceConfig()
+        self._load()
         Gtk.StyleContext.add_provider_for_display(display, self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-    def use(self, theme: model.Theme) -> None:
-        """Restyle every NeoDesk surface with ``theme``."""
+    def use(self, theme: model.Theme, look: config.AppearanceConfig | None = None) -> None:
+        """Restyle every NeoDesk surface with ``theme`` (and a new glass ``look``, if given)."""
         self.theme = theme
-        self.provider.load_from_string(BASE_CSS + neodesk_css.render(theme))
+        self.look = look or self.look
+        self._load()
+
+    def _load(self) -> None:
+        css = neodesk_css.render(self.theme, self.look.glass_opacity, self.look.glass_blur, self.look.corner_radius)
+        self.provider.load_from_string(BASE_CSS + css)

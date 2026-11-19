@@ -73,7 +73,7 @@ def main() -> int:
     time.sleep(BUS_START_S)
     registry = subprocess.Popen([REGISTRY], env=env)  # noqa: S603
     time.sleep(BUS_START_S)
-    app = subprocess.Popen([sys.executable, sys.argv[1]], env=env, stdout=subprocess.PIPE, text=True)  # noqa: S603
+    app = subprocess.Popen([sys.executable, *sys.argv[1:]], env=env, stdout=subprocess.PIPE, text=True)  # noqa: S603
     try:
         assert app.stdout is not None
         while app.stdout.readline().strip() != "mapped":

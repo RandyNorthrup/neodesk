@@ -138,3 +138,42 @@ def test_unwritable_theme_folder_is_a_failure_not_a_crash(tmp_path: Path) -> Non
         assert helper.main(["sddm-theme", "rose-gold", "sand"], env) == helper.EXIT_FAILED
     finally:
         folder.chmod(0o755)
+
+
+def test_sddm_background_copies_a_real_image_and_selects_it(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    image = tmp_path / "login.png"
+    image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"pixels")
+    folder = env.sddm_themes / "arch-black"
+    (folder / "theme.conf.user").write_text("[General]\nbackground=old.png\nother=1\n")
+    assert helper.main(["sddm-background", str(image)], env) == helper.EXIT_OK
+    assert (folder / "neodesk-background.png").read_bytes() == image.read_bytes()
+    conf = (folder / "theme.conf.user").read_text()
+    assert "background=neodesk-background.png" in conf
+    assert "background=old.png" not in conf
+    assert "other=1" in conf
+    assert (folder / "theme.conf.user.before-neodesk").read_text().startswith("[General]\nbackground=old.png")
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "absolute"),
+    [
+        ("fake.png", b"<svg/>", True),
+        ("big.png", b"\x89PNG\r\n\x1a\n" + b"0" * (helper.MAX_IMAGE_BYTES + 1), True),
+        ("rel.png", b"\x89PNG\r\n\x1a\n", False),
+        ("missing.png", None, True),
+    ],
+)
+def test_sddm_background_refuses_anything_but_a_small_png_or_jpeg(
+    tmp_path: Path,
+    name: str,
+    content: bytes | None,
+    absolute: bool,  # noqa: FBT001
+) -> None:
+    env = _env(tmp_path)
+    path = tmp_path / name
+    if content is not None:
+        path.write_bytes(content)
+    argument = str(path) if absolute else name
+    assert helper.main(["sddm-background", argument], env) == helper.EXIT_REFUSED
+    assert not list((env.sddm_themes / "arch-black").glob("neodesk-background.*"))

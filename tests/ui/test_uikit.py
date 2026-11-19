@@ -16,12 +16,12 @@ HERE = Path(__file__).parent
 PROBE_TIMEOUT_S = 60
 
 
-def accessible_tree(script: Path, tmp_path: Path) -> list[dict[str, object]]:
+def accessible_tree(script: Path, tmp_path: Path, args: list[str] | None = None) -> list[dict[str, object]]:
     dbus = shutil.which("dbus-run-session")
     assert dbus, "dbus-run-session (dbus) is needed for the accessibility bus"
     with headless_sway(tmp_path) as session:
         proc = subprocess.run(  # noqa: S603 - our interpreter and our own probe script
-            [dbus, "--", sys.executable, str(HERE / "atspi_probe.py"), str(script)],
+            [dbus, "--", sys.executable, str(HERE / "atspi_probe.py"), str(script), *(args or [])],
             env=session.env,
             capture_output=True,
             text=True,

@@ -1,6 +1,7 @@
 """The Hyprland backend: queries through ``hyprctl -j``, changes through ``hyprctl eval`` (Lua config)."""
 
 import json
+import os
 import subprocess
 from collections.abc import Callable, Sequence
 from typing import override
@@ -8,13 +9,20 @@ from typing import override
 from neodesk.compositor.base import Backend, CompositorError, Mode, Monitor
 
 HYPRCTL = "hyprctl"
+INSTANCE_VARIABLE = "HYPRLAND_INSTANCE_SIGNATURE"
 TIMEOUT_S = 3
 
 type Hyprctl = Callable[[Sequence[str]], str]
 
 
 def run_hyprctl(args: Sequence[str]) -> str:
-    """Run ``hyprctl args`` and return its output; CompositorError when Hyprland does not answer."""
+    """Run ``hyprctl args`` and return its output; CompositorError when Hyprland does not answer.
+
+    Outside a Hyprland session (no HYPRLAND_INSTANCE_SIGNATURE) it fails at once instead of waiting for a timeout.
+    """
+    if not os.environ.get(INSTANCE_VARIABLE):
+        msg = f"not running under Hyprland ({INSTANCE_VARIABLE} is not set)"
+        raise CompositorError(msg)
     try:
         proc = subprocess.run(  # noqa: S603 - fixed program, arguments built by this module
             [HYPRCTL, *args], capture_output=True, text=True, timeout=TIMEOUT_S, check=False

@@ -76,7 +76,7 @@ def test_uninstall_uses_the_helper_or_flatpak() -> None:
     packages.uninstall(packages.PackageInfo(packages.Source.REPOSITORY, "gimp", 1, system=False), run)
     packages.uninstall(packages.PackageInfo(packages.Source.FLATPAK, "org.gnome.Maps", None, system=False), run)
     assert run.calls == [
-        ["pkexec", packages.HELPER, "remove-package", "gimp"],
+        [packages.PKEXEC, packages.HELPER, "remove-package", "gimp"],
         [packages.FLATPAK, "uninstall", "--noninteractive", "--", "org.gnome.Maps"],
     ]
 

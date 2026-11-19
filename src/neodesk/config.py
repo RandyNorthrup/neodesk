@@ -24,6 +24,7 @@ CHOICES = "choices"
 
 THEME_NAMES = ("rose-gold", "slate", "powder-blue", "forest-green", "sand")
 ANIMATION_LEVELS = ("full", "reduced", "off")
+BROWSERS = ("google-chrome", "chromium", "brave", "vivaldi", "microsoft-edge")
 THEMED_SURFACES = ("waybar", "gtk", "icons", "hyprland", "mako", "kitty", "hyprlock", "hyprtoolkit", "sddm")
 
 type Scalar = bool | int | float | str
@@ -46,6 +47,11 @@ class AppearanceConfig:
     animations: str = _setting(
         "full", "Animation level; 'reduced' and 'off' also follow the system setting", choices=ANIMATION_LEVELS
     )
+    glass_opacity: float = _setting(
+        0.88, "Glass opacity (the minimum keeps text readable over a white wallpaper)", min=0.88, max=1.0
+    )
+    glass_blur: int = _setting(22, "Blur behind glass panels in pixels (0 = none)", min=0, max=48)
+    corner_radius: int = _setting(24, "Corner radius of NeoDesk panels in pixels", min=6, max=36)
     themed_surfaces: tuple[str, ...] = _setting(
         THEMED_SURFACES, "Programs NeoDesk themes ('sddm' asks for the administrator password)", choices=THEMED_SURFACES
     )
@@ -59,9 +65,11 @@ class SearchConfig:
     excluded_folders: tuple[str, ...] = _setting((), "Folders the file index leaves out, with everything inside")
     web_suggestions: bool = _setting(True, "Live search suggestions; what you type is sent to Google")  # noqa: FBT003
     browser_history: bool = _setting(True, "Show websites from Chromium-family browsers' history and bookmarks")  # noqa: FBT003
+    browsers: tuple[str, ...] = _setting(BROWSERS, "Browsers whose history and bookmarks are read", choices=BROWSERS)
 
 
 DEFAULT_PINS = ("@file-manager", "@web-browser", "@terminal", "@text-editor")
+WAKE_KEYS = ("super-tap", "none")
 
 
 @dataclass(frozen=True)
@@ -72,12 +80,31 @@ class DockConfig:
         DEFAULT_PINS,
         "Pinned apps, left to right: desktop file ids, or @file-manager @web-browser @terminal @text-editor",
     )
+    wake_key: str = _setting("super-tap", "Key that wakes the orb", choices=WAKE_KEYS)
     wake_on_approach: bool = _setting(True, "Wake the orb when the pointer comes near")  # noqa: FBT003
     wake_distance: int = _setting(
         140, "How near (logical pixels) the pointer must come to wake the orb", min=40, max=400
     )
     orb_size: int = _setting(72, "Diameter of the awake orb in logical pixels", min=48, max=128)
     animation_speed: float = _setting(1.0, "Burst animation speed (2 = twice as fast)", min=0.25, max=4.0)
+    monitor: str = _setting("", "Output that shows the dock, e.g. eDP-1 (empty: the compositor chooses)")
+
+
+WALLPAPER_MODES = ("image", "colour")
+WALLPAPER_FITS = ("fill", "fit", "centre", "stretch")
+
+
+@dataclass(frozen=True)
+class WallpaperConfig:
+    """``[wallpaper]``: the desktop background, drawn by NeoDesk."""
+
+    mode: str = _setting("colour", "Show an image or a plain colour", choices=WALLPAPER_MODES)
+    image: str = _setting("", "Image file for every monitor (absolute path or ~/...)")
+    colour: str = _setting("#0d0809", "Background colour (#rrggbb)")
+    fit: str = _setting("fill", "How the image fits the screen", choices=WALLPAPER_FITS)
+    per_monitor: tuple[str, ...] = _setting((), "Different images per monitor, as OUTPUT=path (e.g. HDMI-A-1=~/b.png)")
+    slideshow_folder: str = _setting("", "Folder to cycle through instead of one image (empty: off)")
+    slideshow_minutes: int = _setting(30, "Minutes each slideshow image stays", min=1, max=1440)
 
 
 @dataclass(frozen=True)
@@ -87,6 +114,7 @@ class Config:
     appearance: AppearanceConfig = field(default_factory=AppearanceConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     dock: DockConfig = field(default_factory=DockConfig)
+    wallpaper: WallpaperConfig = field(default_factory=WallpaperConfig)
 
 
 def expand_home(value: str, home: Path) -> Path:

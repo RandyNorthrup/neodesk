@@ -18,19 +18,18 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from neodesk.indexer.store import score as name_score
 
-# Browser profile roots relative to $XDG_CONFIG_HOME.
-BROWSERS = {
-    "Google Chrome": "google-chrome",
-    "Chromium": "chromium",
-    "Brave": "BraveSoftware/Brave-Browser",
-    "Vivaldi": "vivaldi",
-    "Microsoft Edge": "microsoft-edge",
+BROWSERS = {  # config name -> (display name, profile root under $XDG_CONFIG_HOME)
+    "google-chrome": ("Google Chrome", "google-chrome"),
+    "chromium": ("Chromium", "chromium"),
+    "brave": ("Brave", "BraveSoftware/Brave-Browser"),
+    "vivaldi": ("Vivaldi", "vivaldi"),
+    "microsoft-edge": ("Microsoft Edge", "microsoft-edge"),
 }
 SEARCH_URL = "https://www.google.com/search?q={}"
 SEARCH_NAME = "Google"
@@ -186,10 +185,11 @@ class Site:
         return self.match + self.bonus
 
 
-def profiles(config_home: Path) -> list[Path]:
-    """Every profile folder of every installed Chromium-family browser, each browser's last used first."""
+def profiles(config_home: Path, browsers: Sequence[str] = tuple(BROWSERS)) -> list[Path]:
+    """Every profile folder of the chosen installed Chromium-family browsers, each browser's last used first."""
     found = []
-    for folder in BROWSERS.values():
+    for name in browsers:
+        folder = BROWSERS[name][1]
         root = config_home / folder
         try:
             state = json.loads((root / "Local State").read_text(encoding="utf-8")).get("profile", {})

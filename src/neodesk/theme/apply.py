@@ -37,6 +37,7 @@ FALLBACK_GTK_THEME = "Adwaita"
 GSETTINGS_SCHEMA = "org.gnome.desktop.interface"
 PAPIRUS = Path("/usr/share/icons/Papirus-Dark")
 HELPER = Path("/usr/lib/neodesk/neodesk-helper")
+PKEXEC = "/usr/bin/pkexec"
 COMMAND_TIMEOUT_S = 10
 SURFACE_NAMES = config.THEMED_SURFACES
 
@@ -451,7 +452,7 @@ class SddmSurface(Surface):
     @override
     def apply(self, ctx: Context, theme: Theme) -> None:
         adopted_from = ctx.state.get(self.name, {}).get("adopted_from", theme.key)
-        result = ctx.run(["pkexec", str(self.helper), "sddm-theme", str(adopted_from), theme.key])
+        result = ctx.run([PKEXEC, str(self.helper), "sddm-theme", str(adopted_from), theme.key])
         if result.code != 0:
             msg = f"login screen not themed (helper exit {result.code}): {result.out or 'authorisation refused'}"
             raise SurfaceError(msg)
@@ -462,7 +463,7 @@ class SddmSurface(Surface):
 
     @override
     def restore(self, ctx: Context) -> None:
-        result = ctx.run(["pkexec", str(self.helper), "sddm-restore"])
+        result = ctx.run([PKEXEC, str(self.helper), "sddm-restore"])
         if result.code != 0:
             msg = f"login screen not restored (helper exit {result.code}): {result.out}"
             raise SurfaceError(msg)

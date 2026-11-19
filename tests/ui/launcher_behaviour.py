@@ -16,6 +16,8 @@ from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
 
 SETTLE_MS = 500
+POLL_MS = 50
+SUGGEST_WAIT_MS = 3000  # suggestions arrive from a thread after the typing pause
 NONE = Gdk.ModifierType(0)
 
 
@@ -81,10 +83,20 @@ def main() -> int:
         print(f"open: {launcher.is_open}", flush=True)
         for text in ("b", "br", "bro", "brow"):
             launcher.entry.set_text(text)  # typing quickly: only the last pause asks for suggestions
-        GLib.timeout_add(SETTLE_MS, step_suggested)
+        waited = [0]
+
+        def until_suggested() -> bool:
+            waited[0] += 1
+            arrived = any(r.title == "brow download" for _, r in launcher.rows)
+            if arrived or waited[0] * POLL_MS >= SUGGEST_WAIT_MS:
+                step_suggested()
+                return False
+            return True
+
+        GLib.timeout_add(POLL_MS, until_suggested)
         return False
 
-    def step_suggested() -> bool:
+    def step_suggested() -> None:
         print(f"suggestions asked once for the last text: {asked == ['brow']}", flush=True)
         titles = [r.title for _, r in launcher.rows]
         print(f"top hit is the app: {titles[0] == 'Test Browser'}", flush=True)
@@ -104,7 +116,6 @@ def main() -> int:
         print(f"toggle twice closes: {launcher.toggle('x') and not launcher.toggle()}", flush=True)
         check_default_opener(dirs)
         loop.quit()
-        return False
 
     launcher.toggle("")
     GLib.timeout_add(SETTLE_MS, step_typed)

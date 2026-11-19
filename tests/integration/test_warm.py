@@ -120,3 +120,26 @@ def test_launcher_print_lists_sections(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.splitlines()[:2] == ["CALCULATOR", "   " + f"{'42':<40} {'Calculator':<20} 2*21 ="]
+
+
+UI_TIMEOUT_S = 10.0  # the first opening of a surface builds it (timing budgets are measured on the reference machine)
+
+
+def timed(sock: Path, request: ipc.Request) -> ipc.JsonValue:
+    return ipc.call(sock, request, timeout=UI_TIMEOUT_S)
+
+
+def test_surface_requests(warm_host: tuple[Session, Path]) -> None:
+    _session, sock = warm_host
+    assert timed(sock, ipc.Request("dock", {"action": "wake"})) == {"open": False}
+    assert timed(sock, ipc.Request("dock", {"action": "toggle"})) == {"open": True}
+    assert timed(sock, ipc.Request("dock", {"action": "toggle"})) == {"open": False}
+    with pytest.raises(ipc.RemoteError, match="unknown action 'fly'"):
+        timed(sock, ipc.Request("dock", {"action": "fly"}))
+    assert timed(sock, ipc.Request("all-apps")) == {"open": True}
+    assert timed(sock, ipc.Request("all-apps")) == {"open": False}
+    assert timed(sock, ipc.Request("settings", {"page": "about"})) == {"open": True}
+    assert timed(sock, ipc.Request("settings", {"page": "dock"})) == {"open": True}, "another page stays open"
+    assert timed(sock, ipc.Request("settings", {})) == {"open": False}
+    with pytest.raises(ipc.RemoteError, match="no Settings page 'games'"):
+        timed(sock, ipc.Request("settings", {"page": "games"}))

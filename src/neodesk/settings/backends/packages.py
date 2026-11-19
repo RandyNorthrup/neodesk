@@ -106,6 +106,7 @@ def catalogue(desktop_files: Iterable[str], run: Run = _run) -> dict[str, Packag
 
 
 HELPER = "/usr/lib/neodesk/neodesk-helper"
+PKEXEC = "/usr/bin/pkexec"
 FLATPAK = "/usr/bin/flatpak"
 UNINSTALL_TIMEOUT_S = 600
 PKEXEC_REASONS = {126: "the administrator password was not given", 127: "authorisation failed"}
@@ -124,7 +125,7 @@ def uninstall(info: PackageInfo, run: Callable[[Sequence[str]], tuple[int, str]]
     if info.source == Source.FLATPAK:
         argv = [FLATPAK, "uninstall", "--noninteractive", "--", info.package]
     else:
-        argv = ["pkexec", HELPER, "remove-package", info.package]
+        argv = [PKEXEC, HELPER, "remove-package", info.package]
     code, output = runner(argv)
     if code != 0:
         reason = PKEXEC_REASONS.get(code, output.strip())

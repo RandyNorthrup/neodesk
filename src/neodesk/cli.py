@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_NOT_RUNNING = 3
+UI_REQUEST_TIMEOUT_S = 10.0  # opening a surface may read app lists and browser history first
 
 
 def _config_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
@@ -133,7 +134,11 @@ def _print_results(query: str, dirs: paths.XdgDirs) -> int:
     from neodesk.launcher import ranking, sources_web  # noqa: PLC0415
 
     cfg = config.load(dirs.config_file)
-    websites = sources_web.Websites(sources_web.profiles(dirs.config_home)) if cfg.search.browser_history else None
+    websites = (
+        sources_web.Websites(sources_web.profiles(dirs.config_home, cfg.search.browsers))
+        if cfg.search.browser_history
+        else None
+    )
     sources = ranking.Sources(
         desktop_entries.installed(),
         dirs.cache_dir / store.DB_NAME,
@@ -151,7 +156,10 @@ def _print_results(query: str, dirs: paths.XdgDirs) -> int:
 
 def _warm_request(dirs: paths.XdgDirs, request: ipc.Request) -> int:
     try:
-        ipc.call(dirs.socket("warm"), request)
+        ipc.call(dirs.socket("warm"), request, timeout=UI_REQUEST_TIMEOUT_S)
+    except TimeoutError:
+        print("neodesk: the warm host did not answer in time", file=sys.stderr)
+        return EXIT_FAILED
     except OSError:
         print("neodesk: the warm host is not running (systemctl --user start neodesk-warm)", file=sys.stderr)
         return EXIT_NOT_RUNNING
@@ -165,12 +173,7 @@ def _launcher_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
     query = " ".join(args.query)
     if args.print:
         return _print_results(query, dirs)
-    try:
-        ipc.call(dirs.socket("warm"), ipc.Request("launcher", {"query": query}))
-    except OSError:
-        print("neodesk: the warm host is not running (systemctl --user start neodesk-warm)", file=sys.stderr)
-        return EXIT_NOT_RUNNING
-    return EXIT_OK
+    return _warm_request(dirs, ipc.Request("launcher", {"query": query}))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -192,6 +195,8 @@ def build_parser() -> argparse.ArgumentParser:
     dock = sub.add_parser("dock", help="wake the orb (bind to a tap of Super) or open/close the dock")
     dock.add_argument("action", choices=("wake", "toggle"))
     sub.add_parser("apps", help="open or close All applications")
+    settings = sub.add_parser("settings", help="open or close Settings (optionally on a page)")
+    settings.add_argument("page", nargs="?", default="", help="appearance, dock, wallpaper, privacy, about, …")
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
     sub.add_parser("ping", help="check that the warm host answers")
     return parser
@@ -207,6 +212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "launcher": lambda: _launcher_command(args, dirs),
         "dock": lambda: _warm_request(dirs, ipc.Request("dock", {"action": args.action})),
         "apps": lambda: _warm_request(dirs, ipc.Request("all-apps")),
+        "settings": lambda: _warm_request(dirs, ipc.Request("settings", {"page": args.page})),
         "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
         "warm": lambda: _warm_command(dirs),

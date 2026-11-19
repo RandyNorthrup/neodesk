@@ -136,6 +136,13 @@ class Dock:
         self.window.connect("realize", lambda *_: self._update_input_region())
         self.set_pins([])
 
+    def apply_settings(self, settings: config.DockConfig, apps: Sequence[desktop_entries.App]) -> None:
+        """Use new dock settings (sizes, wake behaviour, pins, monitor) at once."""
+        self.settings = settings
+        self.orb.set_size_request(settings.orb_size, settings.orb_size)
+        self.set_pins(resolve_pins(settings, apps))
+        self._update_input_region()
+
     # Geometry ---------------------------------------------------------------------------------------------
 
     @property

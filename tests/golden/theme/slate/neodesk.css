@@ -16,11 +16,13 @@ window {
 
 .neodesk-glass {
   background: linear-gradient(170deg, rgba(52, 62, 76, 0.88) 0%, rgba(31, 38, 48, 0.86) 50%, rgba(11, 14, 18, 0.88) 100%);
+  backdrop-filter: blur(22px);
   border: 1px solid rgba(201, 211, 223, 0.32);
   color: #c9d3df;
 }
 
 .neodesk-glass .heading { color: #eef2f7; font-weight: bold; }
 .neodesk-glass .accent-text { color: #bfccdc; }
+.neodesk-sheet { border-radius: 24px; }
 .neodesk-field { background: rgba(22, 27, 34, 0.85); color: #eef2f7; }
 .neodesk-glass *:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }

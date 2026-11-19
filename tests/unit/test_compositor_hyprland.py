@@ -70,7 +70,14 @@ def test_no_enabled_monitor_is_an_error() -> None:
         backend.focused_monitor()
 
 
+def test_outside_hyprland_fails_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(hyprland.INSTANCE_VARIABLE, raising=False)
+    with pytest.raises(base.CompositorError, match="not running under Hyprland"):
+        hyprland.run_hyprctl(["version"])
+
+
 def test_hyprctl_failures_become_compositor_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(hyprland.INSTANCE_VARIABLE, "test")
     monkeypatch.setattr(hyprland, "HYPRCTL", "/nonexistent/hyprctl")
     with pytest.raises(base.CompositorError, match="hyprctl failed"):
         hyprland.run_hyprctl(["version"])

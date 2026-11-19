@@ -93,3 +93,8 @@ def cover_others(window: Gtk.Window) -> None:
 def set_keyboard(window: Gtk.Window, keyboard: Keyboard) -> None:
     """Change whether ``window`` takes keyboard focus."""
     _lib.set_keyboard_mode(window, getattr(_lib.KeyboardMode, keyboard.value))
+
+
+def set_monitor(window: Gtk.Window, monitor: object) -> None:
+    """Put ``window`` on ``monitor`` (a Gdk.Monitor)."""
+    _lib.set_monitor(window, monitor)

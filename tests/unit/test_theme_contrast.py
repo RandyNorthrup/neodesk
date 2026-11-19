@@ -28,3 +28,15 @@ def test_text_meets_aa_on_every_glass_stop(key: str, text_token: str) -> None:
 def test_check_would_catch_a_too_transparent_panel() -> None:
     theme = model.builtin("rose-gold")
     assert model.contrast(theme.light, theme.glass.over(model.WHITE, 0.70)) < AA_TEXT
+
+
+@pytest.mark.parametrize("opacity", [0.88, 0.93, 1.0])
+def test_raising_glass_opacity_keeps_aa(opacity: float) -> None:
+    stops = neodesk_css.stops_for(opacity)
+    assert stops[0][1] == pytest.approx(opacity)
+    assert all(a >= b for (_, a), (_, b) in zip(stops, neodesk_css.GLASS_STOPS, strict=True))
+    assert all(alpha <= 1.0 for _, alpha in stops)
+    for theme in model.all_builtin():
+        tokens = theme.tokens()
+        worst = min(model.contrast(theme.light, tokens[n].over(model.WHITE, a)) for n, a in stops)
+        assert worst >= AA_TEXT

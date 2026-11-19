@@ -122,7 +122,9 @@ class Launcher:
             return False
         self.apps = desktop_entries.installed()
         if self.env.settings.browser_history and self.websites is None:
-            self.websites = sources_web.Websites(sources_web.profiles(self.env.dirs.config_home))
+            self.websites = sources_web.Websites(
+                sources_web.profiles(self.env.dirs.config_home, self.env.settings.browsers)
+            )
         height = FALLBACK_SCREEN_HEIGHT
         if self.env.compositor is not None:
             try:

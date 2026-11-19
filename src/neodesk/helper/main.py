@@ -6,6 +6,8 @@ It accepts a fixed set of actions and validates every argument before acting:
   ``Main.qml.before-neodesk`` and turns the colours of theme FROM into a root-owned template next to it; later runs
   only re-render that template with theme TO. Both names must be NeoDesk's built-in themes.
 * ``sddm-restore`` — put the original ``Main.qml`` back and remove the template.
+* ``sddm-background PATH`` — copy one PNG or JPEG image (at most 20 MiB, checked by its first bytes) into the
+  active SDDM theme and select it in ``theme.conf.user``.
 * ``remove-package NAME`` — ``pacman -Rns`` one installed package that is not protected.
 
 No shell is ever used, no path comes from the caller, and nothing is read from the calling user's files.
@@ -29,6 +31,10 @@ QML = "Main.qml"
 TEMPLATE_SUFFIX = ".neodesk-template"
 BACKUP_SUFFIX = ".before-neodesk"
 PACMAN = "/usr/bin/pacman"
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+IMAGE_MAGIC = {b"\x89PNG\r\n\x1a\n": ".png", b"\xff\xd8\xff": ".jpg"}
+USER_CONF = "theme.conf.user"
+BACKGROUND_NAME = "neodesk-background"
 COMMAND_TIMEOUT_S = 600
 # Packages whose removal would break the system or NeoDesk itself.
 PROTECTED = frozenset(
@@ -147,6 +153,44 @@ def sddm_restore(env: Environment) -> None:
     (folder / (QML + TEMPLATE_SUFFIX)).unlink(missing_ok=True)
 
 
+def sddm_background(path_text: str, env: Environment) -> None:
+    """Copy a validated image into the active SDDM theme and make it the login background."""
+    path = Path(path_text)
+    if not path.is_absolute():
+        msg = "the image path must be absolute"
+        raise Refused(msg)
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_IMAGE_BYTES:
+            msg = f"{path} is not a readable image of at most {MAX_IMAGE_BYTES // 1024**2} MiB"
+            raise Refused(msg)
+        data = path.read_bytes()
+    except OSError as err:
+        msg = f"cannot read {path}: {err.strerror}"
+        raise Refused(msg) from err
+    suffix = next((ext for magic, ext in IMAGE_MAGIC.items() if data.startswith(magic)), None)
+    if suffix is None:
+        msg = f"{path} is not a PNG or JPEG image"
+        raise Refused(msg)
+    folder = active_sddm_theme(env)
+    for old in folder.glob(f"{BACKGROUND_NAME}.*"):
+        old.unlink()
+    target = folder / f"{BACKGROUND_NAME}{suffix}"
+    target.write_bytes(data)
+    target.chmod(0o644)
+    conf = folder / USER_CONF
+    lines = conf.read_text(encoding="utf-8").splitlines() if conf.exists() else []
+    backup = folder / (USER_CONF + BACKUP_SUFFIX)
+    if conf.exists() and not backup.exists():
+        backup.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    lines = [line for line in lines if line.split("=", 1)[0].strip() != "background"]
+    if "[General]" not in [line.strip() for line in lines]:
+        lines.insert(0, "[General]")
+    index = [line.strip() for line in lines].index("[General]")
+    lines.insert(index + 1, f"background={target.name}")
+    conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    conf.chmod(0o644)
+
+
 def remove_package(name: str, env: Environment) -> int:
     """``pacman -Rns`` an installed, unprotected package; returns pacman's exit status."""
     if not PACKAGE_NAME.fullmatch(name):
@@ -168,6 +212,9 @@ def _dispatch(args: list[str], env: Environment) -> int:
             return EXIT_OK
         case ["sddm-restore"]:
             sddm_restore(env)
+            return EXIT_OK
+        case ["sddm-background", path]:
+            sddm_background(path, env)
             return EXIT_OK
         case ["remove-package", name]:
             return EXIT_OK if remove_package(name, env) == 0 else EXIT_FAILED
