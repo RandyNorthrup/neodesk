@@ -698,7 +698,74 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 3.2
+    },
+    "test-dock-symmetry": {
+      "name": "test-dock-symmetry",
+      "claim": "AC-DOCK-3: both halves of the arc span the same angle",
+      "path": "src/neodesk/dock/layout.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_dock_layout.py",
+        "-k",
+        "odd"
+      ],
+      "expected": "test_odd_pin_counts_keep_both_halves_the_same_width",
+      "baseline_exit": 0,
+      "mutated_sha256": "f4eb11aeab295bec29aa714fa506c1aa8cda6d7548460b40ef2e73f35a49c306",
+      "mutated_exit": 1,
+      "observed": "test_odd_pin_counts_keep_both_halves_the_same_width",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.5
+    },
+    "test-dock-burst-finishes": {
+      "name": "test-dock-burst-finishes",
+      "claim": "AC-DOCK-3/4: the burst always ends with every tile in place",
+      "path": "src/neodesk/dock/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_dock.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "open shows every tile: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "7c64c321c90852d0075dc70ec24ea94e82252221ba1c65a92dbd57dffbfca55a",
+      "mutated_exit": 1,
+      "observed": "open shows every tile: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 15.7
+    },
+    "test-allapps-system-apps": {
+      "name": "test-allapps-system-apps",
+      "claim": "AC-ALL-2: system apps are never offered for uninstalling",
+      "path": "src/neodesk/settings/backends/packages.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_backend_packages.py"
+      ],
+      "expected": "test_system_and_unowned_apps_are_never_uninstalled|assert not .*removable",
+      "baseline_exit": 0,
+      "mutated_sha256": "56bdd0cefcc13839631883b0b32a95b848b7876806c54ed040d0db0b163d4647",
+      "mutated_exit": 1,
+      "observed": "assert not found[files[2]].removable",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.2
     }
   },
-  "source_revision": "d933a7f6d49da332d7c14f34b8509d1df1ddbc3c"
+  "source_revision": "ff21808202335b1fb6d93b9dbbf6d9822aeb3ab2"
 }

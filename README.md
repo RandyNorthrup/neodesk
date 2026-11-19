@@ -5,7 +5,7 @@ orb, a Spotlight-style launcher backed by a live file index, an All applications
 app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and Waybar as the bar.
 
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
-> host process, the desktop-wide theme engine (five themes), the live file index, the launcher and the development tooling. The components above are being built milestone by milestone
+> host process, the desktop-wide theme engine (five themes), the live file index, the launcher, the Arc Burst dock, All applications and the development tooling. The components above are being built milestone by milestone
 > (see [PLAN.md](PLAN.md)); this README lists only what exists.
 
 ## Requirements
@@ -33,6 +33,9 @@ systemctl --user enable --now neodesk-warm.service
 | `neodesk ping` | Check that the resident host answers |
 | `neodesk launcher [QUERY]` | Open or close the launcher (bind it to Super+Space; the same key closes it) |
 | `neodesk launcher --print QUERY` | Print the launcher's results as text |
+| `neodesk dock wake` | Wake the orb (bind to a tap of Super) |
+| `neodesk dock toggle` | Open or close the dock |
+| `neodesk apps` | Open or close All applications |
 | `neodesk indexer serve` | Run the file index (normally `neodesk-indexer.service`) |
 | `neodesk indexer search WORDS` | Search file and folder names |
 | `neodesk indexer status` / `rebuild` | Show index counts / rebuild it now |
@@ -68,6 +71,7 @@ while the launcher is open (`browser_history = false` turns that off).
 
 ```lua
 hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
+hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
 ```
 
 ## Development

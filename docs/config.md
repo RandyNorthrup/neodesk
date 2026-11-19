@@ -23,3 +23,15 @@ Check a file with `neodesk config check`; list the effective values with `neodes
 | `excluded_folders` | `[]` | folders, `~` or absolute | Folders left out of the index, with everything inside |
 | `web_suggestions` | `true` | `true`, `false` | Live search suggestions in the launcher; what you type is sent to Google |
 | `browser_history` | `true` | `true`, `false` | Websites from Chromium-family browsers' history and bookmarks |
+
+## `[dock]`
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `pinned` | `["@file-manager", "@web-browser", "@terminal", "@text-editor"]` | desktop file ids or the role tokens shown | Pinned apps, left to right (at most 16) |
+| `wake_on_approach` | `true` | `true`, `false` | Wake the orb when the pointer comes near |
+| `wake_distance` | `140` | 40 to 400 | How near (logical pixels) the pointer must come |
+| `orb_size` | `72` | 48 to 128 | Diameter of the awake orb |
+| `animation_speed` | `1.0` | 0.25 to 4.0 | Burst animation speed |
+
+Favourites are state, not configuration: `$XDG_STATE_HOME/neodesk/favorites.json`.

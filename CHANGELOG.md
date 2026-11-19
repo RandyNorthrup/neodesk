@@ -18,6 +18,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   indexed and excluded folders.
 - Launcher (`neodesk launcher`): apps, folders, files, websites from Chromium-family browsers, typed web
   addresses, a calculator, web search and live suggestions (only sent when enabled).
+- Arc Burst dock (`neodesk dock`): a Siri-style orb that wakes as the pointer approaches and bursts the pinned
+  apps onto an arc; All applications (`neodesk apps`) with search, sort, category filters, favourites, pinning
+  and uninstalling.
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen and removing packages.
 
 ### Changed
