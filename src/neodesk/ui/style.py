@@ -1,0 +1,53 @@
+"""Install NeoDesk's theme stylesheet on the display and swap it when the theme changes."""
+
+from typing import TYPE_CHECKING
+
+import gi
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gtk  # noqa: E402 - must follow gi.require_version
+
+from neodesk.theme.render import neodesk_css  # noqa: E402
+
+if TYPE_CHECKING:
+    from neodesk.theme import model
+
+# Shared widget styling that does not depend on the theme's colours.
+BASE_CSS = """
+window.neodesk-surface { background: transparent; }
+.neodesk-scrim { background: rgba(0, 0, 0, 0.35); }
+.neodesk-sheet { border-radius: 28px; padding: 24px 28px; }
+.neodesk-tile { border-radius: 16px; padding: 8px; min-width: 96px; background: transparent; border: none; }
+.neodesk-tile:hover, .neodesk-tile:focus-visible { background: rgba(255, 255, 255, 0.08); }
+.neodesk-tile label { font-size: 12px; }
+.neodesk-chip { border-radius: 999px; padding: 4px 12px; font-size: 12px; background: transparent; }
+.neodesk-chip:checked { font-weight: bold; }
+.neodesk-menu { border-radius: 14px; padding: 6px; }
+.neodesk-menu button { border-radius: 9px; padding: 8px 10px; background: transparent; border: none; }
+.neodesk-menu button:hover { background: rgba(255, 255, 255, 0.08); }
+.flip-out { transition: transform 220ms ease-in; transform: perspective(1400px) rotateY(90deg); }
+.flip-in { transition: transform 220ms ease-out; transform: perspective(1400px) rotateY(0deg); }
+.flip-start { transform: perspective(1400px) rotateY(-90deg); }
+.reduced-motion, .reduced-motion * { transition: none; animation: none; }
+"""
+
+
+class Stylesheet:
+    """The display-wide provider; ``use`` swaps in another theme's colours."""
+
+    def __init__(self, theme: model.Theme) -> None:
+        """Install the stylesheet for ``theme`` on the default display."""
+        display = Gdk.Display.get_default()
+        if display is None:
+            msg = "no display: NeoDesk surfaces need the graphical session"
+            raise RuntimeError(msg)
+        self.provider = Gtk.CssProvider()
+        self.theme = theme
+        self.provider.load_from_string(BASE_CSS + neodesk_css.render(theme))
+        Gtk.StyleContext.add_provider_for_display(display, self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def use(self, theme: model.Theme) -> None:
+        """Restyle every NeoDesk surface with ``theme``."""
+        self.theme = theme
+        self.provider.load_from_string(BASE_CSS + neodesk_css.render(theme))

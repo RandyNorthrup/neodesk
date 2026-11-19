@@ -44,8 +44,11 @@ ignore = [
 # optimization can remove them. Test helpers and fixtures still need types.
 # Test names state the behaviour under test, so per-function docstrings would only repeat them.
 "tests/**" = ["PLR2004", "S101", "S105", "S106", "SLF001", "D101", "D102", "D103", "D107"]
-# Helper process for UI tests: reports its state on stdout.
+# Helper processes for UI tests report their state on stdout.
 "tests/ui/show_layer.py" = ["T201"]
+"tests/ui/kit_demo.py" = ["T201"]
+"tests/ui/kit_behaviour.py" = ["T201"]
+"tests/ui/atspi_probe.py" = ["T201"]
 # The red-drill harness is a command-line tool that reports progress on stdout.
 "tests/red/drills.py" = ["T201"]
 "tests/red/check_mutants.py" = ["T201"]

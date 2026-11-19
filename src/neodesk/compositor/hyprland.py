@@ -1,0 +1,87 @@
+"""The Hyprland backend: queries through ``hyprctl -j``, changes through ``hyprctl eval`` (Lua config)."""
+
+import json
+import subprocess
+from collections.abc import Callable, Sequence
+from typing import override
+
+from neodesk.compositor.base import Backend, CompositorError, Mode, Monitor
+
+HYPRCTL = "hyprctl"
+TIMEOUT_S = 3
+
+type Hyprctl = Callable[[Sequence[str]], str]
+
+
+def run_hyprctl(args: Sequence[str]) -> str:
+    """Run ``hyprctl args`` and return its output; CompositorError when Hyprland does not answer."""
+    try:
+        proc = subprocess.run(  # noqa: S603 - fixed program, arguments built by this module
+            [HYPRCTL, *args], capture_output=True, text=True, timeout=TIMEOUT_S, check=False
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired) as err:
+        msg = f"hyprctl failed: {err}"
+        raise CompositorError(msg) from err
+    if proc.returncode != 0:
+        msg = f"hyprctl {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}"
+        raise CompositorError(msg)
+    return proc.stdout
+
+
+def parse_mode(text: str) -> Mode:
+    """``"2560x1600@60.00Hz"`` → Mode."""
+    try:
+        size, rate = text.removesuffix("Hz").split("@")
+        width, height = size.split("x")
+        return Mode(int(width), int(height), float(rate))
+    except ValueError as err:
+        msg = f"unexpected mode {text!r}"
+        raise CompositorError(msg) from err
+
+
+def parse_monitors(text: str) -> list[Monitor]:
+    """Monitors from ``hyprctl -j monitors all`` output."""
+    try:
+        raw = json.loads(text)
+        result = []
+        for item in raw:
+            mirror = item.get("mirrorOf", "none")
+            result.append(
+                Monitor(
+                    name=str(item["name"]),
+                    description=str(item.get("description", "")),
+                    mode=Mode(int(item["width"]), int(item["height"]), round(float(item["refreshRate"]), 3)),
+                    available_modes=tuple(parse_mode(m) for m in item.get("availableModes", [])),
+                    x=int(item["x"]),
+                    y=int(item["y"]),
+                    scale=float(item["scale"]),
+                    transform=int(item["transform"]),
+                    focused=bool(item["focused"]),
+                    enabled=not bool(item.get("disabled", False)),
+                    vrr=bool(item.get("vrr", False)),
+                    mirror_of=None if mirror in {"none", ""} else str(mirror),
+                )
+            )
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as err:
+        msg = f"unexpected monitor data from Hyprland: {err}"
+        raise CompositorError(msg) from err
+    return result
+
+
+class Hyprland(Backend):
+    """Talks to the running Hyprland through hyprctl."""
+
+    def __init__(self, hyprctl: Hyprctl = run_hyprctl) -> None:
+        """Use ``hyprctl`` to reach Hyprland (tests pass a fake)."""
+        self.hyprctl = hyprctl
+
+    @override
+    def monitors(self) -> list[Monitor]:
+        return parse_monitors(self.hyprctl(["-j", "monitors", "all"]))
+
+    def eval_lua(self, code: str) -> None:
+        """Run Lua in Hyprland's config environment (applies a setting now, without a reload)."""
+        out = self.hyprctl(["eval", code]).strip()
+        if out and out.lower() != "ok":
+            msg = f"Hyprland rejected the change: {out}"
+            raise CompositorError(msg)

@@ -83,3 +83,8 @@ def anchor(window: Gtk.Window, edges: set[Edge], margins: dict[Edge, int] | None
     for edge in Edge:
         _lib.set_anchor(window, getattr(_lib.Edge, edge.value), edge in edges)
         _lib.set_margin(window, getattr(_lib.Edge, edge.value), (margins or {}).get(edge, 0))
+
+
+def cover_others(window: Gtk.Window) -> None:
+    """Ignore other surfaces' reserved zones (the bar) and cover the whole output."""
+    _lib.set_exclusive_zone(window, -1)
