@@ -1327,7 +1327,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-MIGRATE",
       "given": "The owner's machine with the Python prototypes",
       "when": "`neodesk migrate` runs",
-      "then": "Prototype files, units and keybindings are archived as .before-neodesk, NeoDesk units and binds are enabled, and `neodesk migrate --rollback` restores the previous state",
+      "then": "Prototype files, units, keybindings and Waybar on-click actions are archived as .before-neodesk; Waybar items open the matching Settings pages, the prototype flyout, password-agent, captive-portal and file-index services are disabled, NeoDesk units and binds are enabled; `neodesk migrate --rollback` restores the previous state byte-identical",
       "checks": [
         "behavior",
         "red"
@@ -1370,6 +1370,10 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         },
         {
           "path": "mypy.ini",
+          "action": "create"
+        },
+        {
+          "path": "justfile",
           "action": "create"
         },
         {
@@ -2253,7 +2257,118 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "superseded_by": null
     }
   ],
-  "evidence": [],
+  "evidence": [
+    {
+      "id": "EV-READY-1",
+      "acceptance": [
+        "AC-A11Y-1",
+        "AC-A11Y-2",
+        "AC-ABOUT-1",
+        "AC-ALL-1",
+        "AC-ALL-2",
+        "AC-ALL-3",
+        "AC-APPEARANCE-1",
+        "AC-APPEARANCE-2",
+        "AC-APPS-1",
+        "AC-APPS-2",
+        "AC-APPS-3",
+        "AC-BLUETOOTH-1",
+        "AC-BLUETOOTH-2",
+        "AC-CONFIG-1",
+        "AC-CONFIG-2",
+        "AC-CONFIG-3",
+        "AC-DATETIME-1",
+        "AC-DATETIME-2",
+        "AC-DEF-1",
+        "AC-DEF-2",
+        "AC-DISPLAY-1",
+        "AC-DISPLAY-2",
+        "AC-DOCK-1",
+        "AC-DOCK-2",
+        "AC-DOCK-3",
+        "AC-DOCK-4",
+        "AC-DOCK-5",
+        "AC-DOCK-6",
+        "AC-DOCKSET-1",
+        "AC-DOCKSET-2",
+        "AC-INDEX-1",
+        "AC-INDEX-2",
+        "AC-INDEX-3",
+        "AC-INDEX-4",
+        "AC-INPUT-1",
+        "AC-INPUT-2",
+        "AC-LAUNCH-1",
+        "AC-LAUNCH-2",
+        "AC-LAUNCH-3",
+        "AC-LAUNCH-4",
+        "AC-LAUNCH-5",
+        "AC-LAUNCH-6",
+        "AC-LAUNCH-7",
+        "AC-LAUNCH-8",
+        "AC-LOCK-1",
+        "AC-LOCK-2",
+        "AC-MIG-1",
+        "AC-MIG-2",
+        "AC-NETWORK-1",
+        "AC-NETWORK-2",
+        "AC-NOTIFY-1",
+        "AC-NOTIFY-2",
+        "AC-PKG-1",
+        "AC-PKG-2",
+        "AC-POWER-1",
+        "AC-POWER-2",
+        "AC-PRIVACY-1",
+        "AC-PRIVACY-2",
+        "AC-REL-1",
+        "AC-SEC-1",
+        "AC-SEC-2",
+        "AC-SHELL-1",
+        "AC-SOUND-1",
+        "AC-SOUND-2",
+        "AC-THEME-1",
+        "AC-THEME-2",
+        "AC-THEME-3",
+        "AC-THEME-4",
+        "AC-WALLPAPER-1",
+        "AC-WALLPAPER-2"
+      ],
+      "kind": "readiness",
+      "status": "pass",
+      "command": [],
+      "method": "Manual semantic review of the confirmed brief, rules and ledger against the checks listed in the artifact; two findings fixed before recording",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.7-arch1-Watanare-T2-2-t2)",
+        "tools": {
+          "python": "3.14.9",
+          "pygobject": "3.58.1",
+          "gtk4": "4.24.1",
+          "gtk4-layer-shell": "1.3.0",
+          "uv": "0.13.7",
+          "ruff": "0.17.4",
+          "mypy": "2.4.0",
+          "pytest": "9.2.0"
+        }
+      },
+      "exit_code": null,
+      "artifact": {
+        "path": "reports/readiness-review.md",
+        "sha256": "ec2fdfa173321ed5f238c1a378d18871a8bfe737a73135e190c9295a7b59292b"
+      },
+      "inputs": [
+        {
+          "path": "AGENTS.md",
+          "sha256": "70f514dccc60cf9f8683104a8e36b11a46ad94d26dd67c87ad1a3df8d20f348a"
+        },
+        {
+          "path": "PROJECT_BRIEF.md",
+          "sha256": "4fca3e20757e7f2f91ac36170508b5d546ef11d38da59cada8b5abc341a8691a"
+        }
+      ],
+      "scope_sha256": "789b1e39e24b6c2b7764b6a27b311c49ce733c851da0fc7358a19639cfb72037",
+      "red": null,
+      "reason": null
+    }
+  ],
   "checkpoint": null
 }
 ```

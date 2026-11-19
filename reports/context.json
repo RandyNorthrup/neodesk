@@ -1,0 +1,13 @@
+{
+  "platform": "linux-x86_64 (Arch Linux, kernel 7.2.7-arch1-Watanare-T2-2-t2)",
+  "tools": {
+    "python": "3.14.9",
+    "pygobject": "3.58.1",
+    "gtk4": "4.24.1",
+    "gtk4-layer-shell": "1.3.0",
+    "uv": "0.13.7",
+    "ruff": "0.17.4",
+    "mypy": "2.4.0",
+    "pytest": "9.2.0"
+  }
+}
