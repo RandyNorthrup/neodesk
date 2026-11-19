@@ -5,7 +5,6 @@ measurement covers only the indexer: ``python benchmarks/bench_indexer.py TREE D
 """
 
 import json
-import resource
 import sys
 import time
 from pathlib import Path
@@ -16,6 +15,20 @@ from neodesk.indexer import service, store, walker
 
 IDLE_SECONDS = 3.0
 KIB_PER_MIB = 1024
+STATUS = Path("/proc/self/status")
+
+
+def peak_rss_mb() -> float:
+    """Peak resident memory of this process image.
+
+    VmHWM, not getrusage's ru_maxrss: Linux keeps ru_maxrss across exec, so a benchmark started by a large parent
+    (pytest) would report the parent's size.
+    """
+    for line in STATUS.read_text().splitlines():
+        if line.startswith("VmHWM:"):
+            return int(line.split()[1]) / KIB_PER_MIB
+    msg = "VmHWM missing from /proc/self/status"
+    raise RuntimeError(msg)
 
 
 def main() -> int:
@@ -37,7 +50,7 @@ def main() -> int:
     GLib.timeout_add(int(IDLE_SECONDS * 1000), stop)
     loop.run()  # blocks in poll(): any CPU used here is the indexer reacting to (non-existent) events
     idle_cpu = time.process_time() - cpu_before
-    peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / KIB_PER_MIB
+    peak_mb = peak_rss_mb()
     print(
         json.dumps(
             {

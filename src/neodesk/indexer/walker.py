@@ -68,6 +68,15 @@ def make_entry(path: str, is_dir: bool, mtime: float, root: Path) -> Entry:  # n
     return Entry(path, os.path.basename(path), is_dir, mtime, depth)
 
 
+def _children(folder: str, rules: Rules) -> list[os.DirEntry[str]] | None:
+    """Indexable, non-excluded entries of ``folder``; None if it cannot be read."""
+    try:
+        with os.scandir(folder) as it:
+            return [c for c in it if indexable(c.name) and not (rules.excluded and rules.is_excluded(c.path))]
+    except OSError:
+        return None
+
+
 def walk(top: str, root: Path, rules: Rules, folders: list[str]) -> Iterator[Entry]:
     """Entries below ``top`` (not ``top`` itself); folders that were descended into are appended to ``folders``.
 
@@ -82,17 +91,11 @@ def walk(top: str, root: Path, rules: Rules, folders: list[str]) -> Iterator[Ent
     stack = [top]
     while stack:
         folder = stack.pop()
-        try:
-            with os.scandir(folder) as it:
-                children = [c for c in it if indexable(c.name)]
-        except OSError:
-            continue
-        if folder != top and not descend(folder, {c.name for c in children}, rules):
+        children = _children(folder, rules)
+        if children is None or (folder != top and not descend(folder, {c.name for c in children}, rules)):
             continue
         folders.append(folder)
         for child in children:
-            if rules.excluded and rules.is_excluded(child.path):
-                continue
             try:
                 is_dir = child.is_dir(follow_symlinks=False)
                 mtime = child.stat(follow_symlinks=False).st_mtime

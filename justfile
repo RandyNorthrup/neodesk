@@ -8,6 +8,8 @@ venv := ".venv/bin"
 # pygobject-stubs and python-dbusmock.
 sync := "uv sync --locked --no-install-package pygobject --no-install-package pycairo --no-install-package dbus-python"
 export PYGOBJECT_STUB_CONFIG := "Gtk4,Gdk4"
+# Test trees (one benchmark builds 200 000 files) go to disk, not a size-limited /tmp.
+export TMPDIR := env_var_or_default("NEODESK_TEST_TMP", env_var("HOME") + "/.cache/neodesk-tests")
 
 # Create the development environment (system site packages give access to the distribution's PyGObject/GTK).
 setup:
@@ -30,21 +32,24 @@ lint:
 typecheck:
     {{venv}}/mypy
 
-test-unit:
+_tmpdir:
+    mkdir -p "$TMPDIR"
+
+test-unit: _tmpdir
     {{venv}}/pytest tests/unit
 
-test-integration:
+test-integration: _tmpdir
     {{venv}}/pytest tests/integration
 
-test-ui:
+test-ui: _tmpdir
     {{venv}}/pytest tests/ui
 
 # All tests with branch coverage; fails below the floor in pyproject.toml.
-test:
+test: _tmpdir
     {{venv}}/pytest --cov --cov-report=term-missing --cov-fail-under=$({{venv}}/python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['tool']['coverage']['report']['fail_under'])")
 
 # Mutation testing on the unit-tested modules; any surviving mutant fails.
-mutation:
+mutation: _tmpdir
     rm -rf mutants
     {{venv}}/mutmut run
     {{venv}}/python tests/red/check_mutants.py
@@ -71,7 +76,7 @@ package:
     packaging/arch/check-in-container.sh
 
 # Red drills: every gate and the maintained behaviour drills must fail on an injected defect, then pass again.
-test-red:
+test-red: _tmpdir
     {{venv}}/python tests/red/drills.py
 
 quality: format-check lint typecheck test deadcode security-audit build

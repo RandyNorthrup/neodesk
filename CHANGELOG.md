@@ -13,6 +13,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 - Theme engine with five dark-glass themes (Rose Gold, Slate, Powder Blue, Forest Green, Sand) applied to Waybar,
   GTK 3 apps, folder icons, Hyprland borders, mako, kitty, hyprlock, hyprtoolkit apps and SDDM (`neodesk theme`),
   with one-time backups and byte-identical `neodesk theme restore`.
+- Live file index (`neodesk indexer`, `neodesk-indexer.service`): names of files and folders in the indexed
+  folders, kept current within a second through inotify, rebuilt automatically if missing or corrupt; configurable
+  indexed and excluded folders.
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen and removing packages.
 
 ### Changed

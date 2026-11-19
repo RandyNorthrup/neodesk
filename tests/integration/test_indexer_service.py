@@ -32,7 +32,7 @@ def test_service_indexes_answers_and_rebuilds(xdg_env: paths.XdgDirs, tmp_path: 
     config.write(cfg, xdg_env.config_file)
     assert neodesk(env, "indexer", "search", "tax").returncode == 3, "no index yet: unavailable, not empty"
     log = (tmp_path / "indexer.log").open("w")
-    service = subprocess.Popen([sys.executable, "-m", "neodesk", "indexer", "serve"], env=env, stdout=log, stderr=log)  # noqa: S603
+    service = subprocess.Popen([sys.executable, "-m", "neodesk", "indexer", "serve"], env=env, stdout=log, stderr=log)
     try:
         deadline = time.monotonic() + START_TIMEOUT_S
         while (result := neodesk(env, "indexer", "search", "tax")).returncode != 0:

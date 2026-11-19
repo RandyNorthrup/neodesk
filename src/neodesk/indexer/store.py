@@ -186,7 +186,7 @@ def search(db: Path, query: str, limit: int = 40, now: float | None = None) -> l
             raise IndexUnavailableError(IndexState.BUILDING)
         like = " AND ".join("lname LIKE ? ESCAPE '\\'" for _ in words)
         rows = conn.execute(
-            f"SELECT path, name, is_dir, mtime, depth FROM entries WHERE {like} LIMIT ?",  # noqa: S608 - placeholders only
+            f"SELECT path, name, is_dir, mtime, depth FROM entries WHERE {like} LIMIT ?",  # noqa: S608  # nosec B608 - only "?" placeholders are inserted
             (*map(_escape_like, words), CANDIDATES),
         ).fetchall()
     except sqlite3.Error as err:

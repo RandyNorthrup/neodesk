@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +30,16 @@ def make_tree(root: Path) -> None:
 def test_memory_and_idle_cpu_budget(tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     make_tree(tree)
+    try:
+        result = measure(tree, tmp_path)
+    finally:
+        shutil.rmtree(tree)  # 200 000 files would otherwise linger in pytest's kept temporary folders
+    assert result["entries"] >= ENTRIES * 0.99
+    assert result["peak_rss_mb"] <= RSS_BUDGET_MB, result
+    assert result["idle_cpu_s"] <= IDLE_CPU_BUDGET_S, result
+
+
+def measure(tree: Path, tmp_path: Path) -> dict[str, float]:
     proc = subprocess.run(  # noqa: S603 - our interpreter and our own benchmark script
         [sys.executable, str(BENCH), str(tree), str(tmp_path / "index.db")],
         capture_output=True,
@@ -36,7 +47,5 @@ def test_memory_and_idle_cpu_budget(tmp_path: Path) -> None:
         timeout=600,
         check=True,
     )
-    result = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert result["entries"] >= ENTRIES * 0.99
-    assert result["peak_rss_mb"] <= RSS_BUDGET_MB, result
-    assert result["idle_cpu_s"] <= IDLE_CPU_BUDGET_S, result
+    result: dict[str, float] = json.loads(proc.stdout.strip().splitlines()[-1])
+    return result

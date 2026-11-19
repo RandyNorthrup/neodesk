@@ -8,15 +8,17 @@ import contextlib
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 STARTUP_TIMEOUT_S = 10.0
+SOCKET_ROOT = "/tmp"  # noqa: S108 - private 0700 folder created with mkdtemp
 POLL_INTERVAL_S = 0.05
 SWAY_CONFIG = "output HEADLESS-1 resolution 1280x800 scale 1\n"
 
@@ -40,8 +42,8 @@ def headless_sway(workdir: Path) -> Iterator[Session]:
     if sway is None:
         msg = "sway is not installed"
         raise CompositorUnavailableError(msg)
-    runtime = workdir / "run"
-    runtime.mkdir(mode=0o700)
+    # Socket paths are limited to 108 bytes, so the runtime folder is a short one in /tmp, not under ``workdir``.
+    runtime = Path(tempfile.mkdtemp(prefix="nd-run-", dir=SOCKET_ROOT))
     config_path = workdir / "sway.conf"
     config_path.write_text(SWAY_CONFIG, encoding="utf-8")
     env = {
@@ -75,3 +77,4 @@ def headless_sway(workdir: Path) -> Iterator[Session]:
         except subprocess.TimeoutExpired:
             proc.kill()
         log.close()
+        shutil.rmtree(runtime, ignore_errors=True)

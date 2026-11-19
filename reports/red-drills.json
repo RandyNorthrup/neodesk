@@ -566,7 +566,70 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 10.0
+    },
+    "test-index-live-move": {
+      "name": "test-index-live-move",
+      "claim": "AC-INDEX-1: files moved with their folder stay searchable",
+      "path": "src/neodesk/indexer/service.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_indexer_live.py"
+      ],
+      "expected": "did not reflect the change within the budget",
+      "baseline_exit": 0,
+      "mutated_sha256": "131b40710df421fc0be46ada00615bb16963064f0593246c823c1880264aacea",
+      "mutated_exit": 1,
+      "observed": "did not reflect the change within the budget",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 10.7
+    },
+    "test-index-exclusion": {
+      "name": "test-index-exclusion",
+      "claim": "AC-INDEX-2: configured exclusions leave the folder and its contents out",
+      "path": "src/neodesk/indexer/walker.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_indexer_walker.py"
+      ],
+      "expected": "the folder itself is left out too",
+      "baseline_exit": 0,
+      "mutated_sha256": "683b23d57eab970f32438cee3320cc1a305e20e019fd393a5a037cec8a1ae363",
+      "mutated_exit": 1,
+      "observed": "the folder itself is left out too",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.5
+    },
+    "test-index-unavailable": {
+      "name": "test-index-unavailable",
+      "claim": "AC-INDEX-3: an index being built is unavailable, not an empty result",
+      "path": "src/neodesk/indexer/store.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_indexer_store.py"
+      ],
+      "expected": "DID NOT RAISE",
+      "baseline_exit": 0,
+      "mutated_sha256": "ac5eefdb5f1933de2609135c71b0b3b8dd64ccfe11774b04371d4cbfdbd45a61",
+      "mutated_exit": 1,
+      "observed": "DID NOT RAISE",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.9
     }
   },
-  "source_revision": "fbce87b948e0e7f119ac9ab35b962768d771c85b"
+  "source_revision": "a9dacda1eef668504bbd40ab55591e20227b6457"
 }

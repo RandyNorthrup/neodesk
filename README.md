@@ -5,7 +5,7 @@ orb, a Spotlight-style launcher backed by a live file index, an All applications
 app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and Waybar as the bar.
 
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
-> host process, the desktop-wide theme engine (five themes) and the development tooling. The components above are being built milestone by milestone
+> host process, the desktop-wide theme engine (five themes), the live file index and the development tooling. The components above are being built milestone by milestone
 > (see [PLAN.md](PLAN.md)); this README lists only what exists.
 
 ## Requirements
@@ -31,6 +31,9 @@ systemctl --user enable --now neodesk-warm.service
 | `neodesk config path` | Print the config file's location |
 | `neodesk warm` | Run the resident host (normally started by `neodesk-warm.service`) |
 | `neodesk ping` | Check that the resident host answers |
+| `neodesk indexer serve` | Run the file index (normally `neodesk-indexer.service`) |
+| `neodesk indexer search WORDS` | Search file and folder names |
+| `neodesk indexer status` / `rebuild` | Show index counts / rebuild it now |
 | `neodesk theme list` | List the five themes (`*` marks the configured one) |
 | `neodesk theme apply [NAME]` | Theme every enabled program (Waybar, GTK 3 apps, folder icons, Hyprland borders, mako, kitty, hyprlock, hyprtoolkit apps, the SDDM login screen) and reload them |
 | `neodesk theme status` | Show which programs are themed |

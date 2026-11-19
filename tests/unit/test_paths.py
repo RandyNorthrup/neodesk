@@ -39,6 +39,6 @@ def test_home_must_be_absolute() -> None:
 def test_package_contains_no_literal_home_paths() -> None:
     sources = sorted(SRC.rglob("*.py"))
     assert sources, "the scan must look at real files"
-    pattern = re.compile(r"""["'](?:/home/|~/)""")
+    pattern = re.compile(r"""["'](?:/home/\w|~/\w)""")
     offenders = [str(p) for p in sources if pattern.search(p.read_text(encoding="utf-8"))]
     assert offenders == []

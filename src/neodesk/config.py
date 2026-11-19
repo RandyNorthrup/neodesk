@@ -57,8 +57,6 @@ class SearchConfig:
 
     indexed_folders: tuple[str, ...] = _setting(("~",), "Folders the file index covers (~ is your home folder)")
     excluded_folders: tuple[str, ...] = _setting((), "Folders the file index leaves out, with everything inside")
-    web_suggestions: bool = _setting(True, "Live search suggestions; what you type is sent to Google")  # noqa: FBT003
-    browser_history: bool = _setting(True, "Show websites from your Chromium-family browsers' history and bookmarks")  # noqa: FBT003
 
 
 @dataclass(frozen=True)

@@ -230,7 +230,7 @@ DRILLS = [
         "test-index-live-move",
         "AC-INDEX-1: files moved with their folder stay searchable",
         "src/neodesk/indexer/service.py",
-        "        if path is None or monitor.is_cancelled() or path == folder or self.monitors.get(folder) is not monitor:",
+        "        if path is None or monitor.is_cancelled() or path == folder or self.monitors.get(folder) is not monitor:",  # noqa: E501 - exact source line
         "        if path is None:",
         _pytest("tests/integration/test_indexer_live.py"),
         r"did not reflect the change within the budget",
@@ -239,7 +239,7 @@ DRILLS = [
         "test-index-exclusion",
         "AC-INDEX-2: configured exclusions leave the folder and its contents out",
         "src/neodesk/indexer/walker.py",
-        "            if rules.excluded and rules.is_excluded(child.path):\n                continue\n",
+        " and not (rules.excluded and rules.is_excluded(c.path))",
         "",
         _pytest("tests/unit/test_indexer_walker.py"),
         r"the folder itself is left out too",

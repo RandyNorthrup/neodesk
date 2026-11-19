@@ -53,6 +53,8 @@ packages = ["src/neodesk"]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 xfail_strict = true
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 # PyGObject 3.58 calls an asyncio API deprecated in Python 3.14 (library code, not ours).
 filterwarnings = ["ignore:.*get_event_loop_policy.*:DeprecationWarning:gi.events"]
 markers = [
