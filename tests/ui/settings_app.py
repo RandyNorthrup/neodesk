@@ -17,6 +17,7 @@ from neodesk.settings.pages import (
     appearance,
     bluetooth,
     datetime_page,
+    default_apps,
     display,
     dock_page,
     lock,
@@ -30,8 +31,9 @@ from neodesk.settings.pages import (
 from neodesk.settings.pages import keyboard as keyboard_page
 from neodesk.settings.window import Settings
 from tests.settings_fakes import FakeBluetooth, FakeFingerprints, FakeNetwork, FakePower, Recorder
-from tests.unit.test_settings_golden import keyboard_backend
+from tests.unit.test_settings_golden import installed_apps_page, keyboard_backend
 from tests.unit.test_settings_m9_pages import FakeDateTime
+from tests.unit.test_settings_m10_pages import FakeDefaults
 
 
 class FakeHypr:
@@ -89,6 +91,8 @@ def build() -> tuple[Settings, Desktop]:
         ).spec(),
         keyboard_page.KeyboardPage(keyboard_backend(desktop.dirs, scratch), Backlight("leds", scratch / "leds")).spec(),
         datetime_page.DateTimePage(FakeDateTime()).spec(),  # type: ignore[arg-type]
+        installed_apps_page(desktop.dirs, scratch).spec(),
+        default_apps.DefaultAppsPage(FakeDefaults()).spec(),  # type: ignore[arg-type]
         display.DisplayPage(
             screens, dsp.Sunset(desktop.dirs.config_home, lambda _a: ""), lambda _q: None, lambda _q: None
         ).spec(),

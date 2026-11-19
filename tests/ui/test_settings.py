@@ -32,6 +32,8 @@ PAGES = (
     "notifications",
     "keyboard",
     "datetime",
+    "installed-apps",
+    "default-apps",
     "wallpaper",
     "privacy",
     "about",

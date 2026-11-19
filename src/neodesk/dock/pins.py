@@ -7,8 +7,10 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio  # noqa: E402 - must follow gi.require_version
 
+from neodesk import paths  # noqa: E402 - must follow gi.require_version
 from neodesk.desktop_entries import App  # noqa: E402
 from neodesk.dock import layout  # noqa: E402
+from neodesk.settings.backends.default_apps import DefaultApps  # noqa: E402
 
 TERMINAL_CATEGORY = "TerminalEmulator"
 TEXT_EDITOR_CATEGORY = "TextEditor"
@@ -26,10 +28,16 @@ def _first_with_category(apps: Sequence[App], category: str) -> str | None:
     return next((a.id for a in apps if category in a.categories), None)
 
 
+def _preferred_terminal(apps: Sequence[App]) -> str | None:
+    """The terminal chosen in Settings > Default apps (xdg-terminals.list), if it is installed."""
+    chosen = DefaultApps(paths.resolve().config_home).terminal()
+    return chosen if chosen and any(a.id == chosen for a in apps) else None
+
+
 ROLES: dict[str, Callable[[Sequence[App]], str | None]] = {
     "@file-manager": lambda _apps: _default_id(content_type="inode/directory"),
     "@web-browser": lambda _apps: _default_id(scheme="https"),
-    "@terminal": lambda apps: _first_with_category(apps, TERMINAL_CATEGORY),
+    "@terminal": lambda apps: _preferred_terminal(apps) or _first_with_category(apps, TERMINAL_CATEGORY),
     "@text-editor": lambda apps: (
         _default_id(content_type="text/plain") or _first_with_category(apps, TEXT_EDITOR_CATEGORY)
     ),

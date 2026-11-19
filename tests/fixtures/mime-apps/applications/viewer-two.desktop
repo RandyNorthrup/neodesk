@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Viewer Two
+Exec=true %f
+Categories=Graphics;
+MimeType=image/png;

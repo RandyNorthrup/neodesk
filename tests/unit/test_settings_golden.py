@@ -11,14 +11,16 @@ from pathlib import Path
 import pytest
 from gi.repository import Gio
 
-from neodesk import paths
+from neodesk import app_overrides, paths
 from neodesk.compositor.base import Mode, Monitor
 from neodesk.compositor.hyprland_settings import Store as HyprStore
+from neodesk.desktop_entries import App
 from neodesk.settings import controls as c
 from neodesk.settings.backends import display as dsp
 from neodesk.settings.backends import idle as idl
 from neodesk.settings.backends import keyboard as kb
 from neodesk.settings.backends import notifications as nt
+from neodesk.settings.backends import packages
 from neodesk.settings.backends import sound as snd
 from neodesk.settings.backends.backlight import Backlight
 from neodesk.settings.backends.interface import SCHEMA, Interface
@@ -28,8 +30,10 @@ from neodesk.settings.pages import (
     appearance,
     bluetooth,
     datetime_page,
+    default_apps,
     display,
     dock_page,
+    installed_apps,
     lock,
     network,
     notifications,
@@ -42,6 +46,7 @@ from neodesk.settings.pages import keyboard as keyboard_page
 from tests.settings_fakes import FakeBluetooth, FakeFingerprints, FakeNetwork, FakePower, Recorder
 from tests.unit.keyboard_data import LST, USER_LUA
 from tests.unit.test_settings_m9_pages import FakeDateTime
+from tests.unit.test_settings_m10_pages import FakeDefaults
 from tests.unit.test_settings_pages import FakeHypr
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "settings"
@@ -117,6 +122,12 @@ def keyboard_backend(xdg: paths.XdgDirs, tmp: Path) -> kb.Keyboard:
     return kb.Keyboard(store, lambda _name: None, xdg.config_home / "hypr" / "hyprland.lua", tmp / "evdev.lst")
 
 
+def installed_apps_page(xdg: paths.XdgDirs, tmp: Path) -> installed_apps.InstalledAppsPage:
+    apps = [App("viewer.desktop", "Viewer", "", "", (), "x", (), "/v", None)]
+    info = {"/v": packages.PackageInfo(packages.Source.REPOSITORY, "viewer", 2_000_000, system=False)}
+    return installed_apps.InstalledAppsPage(app_overrides.Overrides(xdg, [tmp]), lambda: apps, lambda _f: info)
+
+
 def pages(xdg: paths.XdgDirs, tmp: Path) -> dict[str, Callable[[], c.PageSpec]]:
     desktop = Desktop(xdg)
     interface = Interface(Gio.Settings.new_with_backend(SCHEMA, Gio.memory_settings_backend_new()))
@@ -150,6 +161,8 @@ def pages(xdg: paths.XdgDirs, tmp: Path) -> dict[str, Callable[[], c.PageSpec]]:
         ).spec,
         "keyboard": keyboard_page.KeyboardPage(keyboard_backend(xdg, tmp), Backlight("leds", tmp / "no-leds")).spec,
         "datetime": datetime_page.DateTimePage(FakeDateTime()).spec,  # type: ignore[arg-type]
+        "installed-apps": installed_apps_page(xdg, tmp).spec,
+        "default-apps": default_apps.DefaultAppsPage(FakeDefaults()).spec,  # type: ignore[arg-type]
         "wallpaper": wallpaper_page.Wallpaper(desktop).spec,
         "privacy": privacy.Privacy(desktop).spec,
         "about": about.About(desktop).spec,
@@ -170,6 +183,8 @@ NAMES = (
     "notifications",
     "keyboard",
     "datetime",
+    "installed-apps",
+    "default-apps",
     "wallpaper",
     "privacy",
     "about",

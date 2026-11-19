@@ -38,6 +38,11 @@ All notable changes to NeoDesk are recorded here. The format follows
   workspace swipe, and a shortcut editor that overrides shortcuts in `hyprland.lua` without editing it, with Reset)
   and Date & time (time zone, automatic or manual time, time servers, 12/24-hour clock, date format and first day
   of the week).
+- Settings: Installed apps (search, sort, filter; Uninstall with a second press and the administrator prompt;
+  Modify name, icon, command, working folder, environment, terminal, categories, keywords, hide from menus and
+  launch at login through a per-user override that never edits the app's own entry, with Reset to original) and
+  Default apps (one row per role with Reset, every file type searchable, Reset all), written to `mimeapps.list` the
+  standard way; the terminal role uses `xdg-terminals.list`, which the dock's terminal pin now follows.
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen, removing packages, the
   lid and power-key actions, the low-battery action, the battery charge limit, the wrong-password lockout and the time servers.
 

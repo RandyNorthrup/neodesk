@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Viewer One
+Name[de]=Betrachter Eins
+Comment=Shows pictures
+Exec=true %f
+Icon=image-viewer
+Categories=Graphics;Viewer;
+Keywords=photo;picture;
+MimeType=image/png;image/jpeg;application/pdf;

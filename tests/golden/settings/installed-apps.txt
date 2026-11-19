@@ -1,0 +1,31 @@
+installed-apps — Installed apps (view-app-grid-symbolic)
+BASIC
+ Apps
+  Text 'Search apps' placeholder='Name or keyword'
+  Rows 'Installed apps' empty='No app matches'
+    · Viewer | Arch repositories · 2 MB | application-x-executable-symbolic | Modify, Uninstall (danger)
+ Modify
+  Info 'App'
+  Text 'Name' placeholder=''
+  Text 'Icon' — An icon name or an image file placeholder=''
+  Text 'Command' — Arguments included, e.g. firefox --private-window %u placeholder=''
+  Toggle 'Hide from menus'
+  Toggle 'Launch at login'
+  Action 'Reset to original' — Removes every change made here destructive=False
+ADVANCED
+ List
+  Choice 'Sort by'
+    · 'name': Name
+    · 'size': Size (largest first)
+    · 'source': Where it came from
+  Choice 'Show'
+    · 'all': All apps
+    · 'removable': Apps you can uninstall
+    · 'modified': Apps you modified
+    · 'flatpak': Flatpak apps
+ More properties
+  Text 'Working folder' placeholder='/srv/projects'
+  Text 'Environment variables' — NAME=value, separated by spaces placeholder=''
+  Toggle 'Run in a terminal'
+  Text 'Categories' — Where menus file it, e.g. Development; Utility placeholder=''
+  Text 'Search keywords' — Extra words the launcher finds it by placeholder=''

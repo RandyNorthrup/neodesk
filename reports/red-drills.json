@@ -1395,7 +1395,93 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 8.8
+    },
+    "test-override-original-untouched": {
+      "name": "test-override-original-untouched",
+      "claim": "AC-APPS-2: Modify never edits the app's own desktop entry",
+      "path": "src/neodesk/app_overrides.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_apps.py"
+      ],
+      "expected": "the original is untouched: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "ade78ba35e9962b7345d70db2ab8d3d046925afd127050fa2190c6c77f2eee48",
+      "mutated_exit": 1,
+      "observed": "the original is untouched: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.4
+    },
+    "test-reset-spares-own-override": {
+      "name": "test-reset-spares-own-override",
+      "claim": "AC-APPS-3: Reset removes only what NeoDesk wrote",
+      "path": "src/neodesk/app_overrides.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_apps.py"
+      ],
+      "expected": "a hand-made override is never removed: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "3b55a91285608f8c1473014da58e45bb805d069a7b73ef17cc9f4a2294184c9c",
+      "mutated_exit": 1,
+      "observed": "a hand-made override is never removed: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.4
+    },
+    "test-default-app-capable": {
+      "name": "test-default-app-capable",
+      "claim": "AC-DEF-1: only an app that opens a file type can become its default",
+      "path": "src/neodesk/settings/backends/default_apps.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_apps.py"
+      ],
+      "expected": "an app that cannot open the type is refused: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "ce878abe0cc712dbda5cf7e5b34c5c41f169a96d2c90ab0e9c8b9c3270199628",
+      "mutated_exit": 1,
+      "observed": "an app that cannot open the type is refused: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.5
+    },
+    "test-uninstall-confirmation": {
+      "name": "test-uninstall-confirmation",
+      "claim": "AC-APPS-1: Uninstall needs a second press",
+      "path": "src/neodesk/settings/pages/installed_apps.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_settings_m10_pages.py",
+        "-k",
+        "twice"
+      ],
+      "expected": "test_uninstall_asks_twice",
+      "baseline_exit": 0,
+      "mutated_sha256": "5ee17e859bd33b1ea3125b383b592dd97e843fe6a42f56a2fd3509971f632227",
+      "mutated_exit": 1,
+      "observed": "test_uninstall_asks_twice",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.9
     }
   },
-  "source_revision": "f6caf9ff23cb8c00aac87b840cb02f3b628f5ddf"
+  "source_revision": "4296e0e6b162429f824e6e3cbbb8e3aa1715844d"
 }

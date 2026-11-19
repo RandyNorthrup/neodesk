@@ -87,6 +87,10 @@ The keyboard shortcut editor never edits `hyprland.lua`: a changed or removed sh
 `hl.unbind` in NeoDesk's generated file (which loads last) and Reset gives it back. The date format is
 `LC_TIME` in the same file, for programs Hyprland starts afterwards.
 
+Installed apps > Modify writes `~/.local/share/applications/<id>.desktop` marked `X-NeoDesk-Override=true`
+(and, for launch at login, a marked copy in `~/.config/autostart`); Reset removes only those marked files. Default
+apps change `~/.config/mimeapps.list` through GIO and the terminal in `~/.config/xdg-terminals.list`.
+
 Settings also changes Hyprland: it keeps its values in `$XDG_STATE_HOME/neodesk/hyprland-settings.json`, renders
 them to `~/.config/neodesk/generated/hyprland-settings.lua`, and appends one `dofile` line to the end of
 `hyprland.lua` (after a one-time `hyprland.lua.before-neodesk-settings` backup).

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib
 
-from neodesk import config, desktop_entries, ipc, launching, paths
+from neodesk import app_overrides, config, desktop_entries, ipc, launching, paths
 from neodesk.all_apps.window import AllApps
 from neodesk.compositor.hyprland import Hyprland
 from neodesk.compositor.hyprland_settings import Store as HyprStore
@@ -13,6 +13,7 @@ from neodesk.dock.window import Dock, resolve_pins
 from neodesk.launcher.window import Environment, Launcher
 from neodesk.settings.backends import bluetooth as bt
 from neodesk.settings.backends import datetime_backend as dtb
+from neodesk.settings.backends import default_apps as da
 from neodesk.settings.backends import display as dsp
 from neodesk.settings.backends import fingerprint as fp
 from neodesk.settings.backends import idle as idl
@@ -24,8 +25,9 @@ from neodesk.settings.backends import sound as snd
 from neodesk.settings.backends.backlight import Backlight
 from neodesk.settings.backends.interface import Interface
 from neodesk.settings.context import Desktop
-from neodesk.settings.pages import about, appearance, datetime_page, dock_page, privacy, wallpaper_page
+from neodesk.settings.pages import about, appearance, datetime_page, dock_page, installed_apps, privacy, wallpaper_page
 from neodesk.settings.pages import bluetooth as bluetooth_page
+from neodesk.settings.pages import default_apps as default_apps_page
 from neodesk.settings.pages import display as display_page
 from neodesk.settings.pages import keyboard as keyboard_page
 from neodesk.settings.pages import lock as lock_page
@@ -120,6 +122,8 @@ class Surfaces:
                     Backlight("leds", Path("/sys/class/leds"), "kbd_backlight"),
                 ).spec(),
                 datetime_page.DateTimePage(dtb.DateTime(Interface(), hypr)).spec(),
+                installed_apps.InstalledAppsPage(app_overrides.Overrides(xdg)).spec(),
+                default_apps_page.DefaultAppsPage(da.DefaultApps(xdg.config_home)).spec(),
                 wallpaper.spec(),
                 privacy.Privacy(self.desktop).spec(),
                 about.About(self.desktop).spec(),

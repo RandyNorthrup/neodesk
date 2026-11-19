@@ -1,0 +1,74 @@
+default-apps — Default apps (preferences-desktop-default-applications-symbolic)
+BASIC
+ Default apps
+  Choice 'Web browser'
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Mail'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Calendar'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Music'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Video'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Images'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'PDF'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Documents'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Text editor'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Code editor'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'File manager'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Archives'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+  Choice 'Terminal'
+    · '': None chosen
+    · 'a.desktop': App A
+    · 'b.desktop': App B
+ Reset
+  Rows 'Back to the system default' empty='Nothing here'
+    · Web browser | a.desktop |  | Reset
+    · Mail | System default |  | Reset
+    · Calendar | System default |  | Reset
+    · Music | System default |  | Reset
+    · Video | System default |  | Reset
+    · Images | System default |  | Reset
+    · PDF | System default |  | Reset
+    · Documents | System default |  | Reset
+    · Text editor | System default |  | Reset
+    · Code editor | System default |  | Reset
+    · File manager | System default |  | Reset
+    · Archives | System default |  | Reset
+    · Terminal | System default |  | Reset
+ADVANCED
+ File types
+  Text 'Search file types' placeholder='pdf, image/png, markdown…'
+  Group 'Matching file types' empty='Type at least two letters to search'
+  Action 'Reset all' — Every role and the file types found above destructive=True
