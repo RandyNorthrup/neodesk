@@ -2091,8 +2091,8 @@
     },
     "bar-text-rendering": {
       "name": "bar-text-rendering",
-      "claim": "the bar test rejects GTK 4's fractional text placement, which drew every item 1-3 px off Waybar's",
-      "path": "src/neodesk/bar/bars.py",
+      "claim": "the bar test rejects GTK 4's fractional glyph placement, which drew every item 1-3 px off Waybar's",
+      "path": "src/neodesk/bar/label.py",
       "command": [
         ".venv/bin/pytest",
         "-p",
@@ -2104,13 +2104,13 @@
       ],
       "expected": "the bar draws text as Waybar's GTK 3 did: False",
       "baseline_exit": 0,
-      "mutated_sha256": "2e47a28c245f6e720100acfa64ce0a5d074b7a9d699237552806ca78fa14c647",
+      "mutated_sha256": "33a28274b0f85833bbc6eaacd63497fc9378b3eae9d8d3d263f0d676544bcf24",
       "mutated_exit": 1,
       "observed": "the bar draws text as Waybar's GTK 3 did: False",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 23.0
+      "seconds": 24.5
     },
     "dock-follows-apps": {
       "name": "dock-follows-apps",
@@ -2283,7 +2283,30 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 14.1
+    },
+    "bar-look": {
+      "name": "bar-look",
+      "claim": "the bar's golden picture rejects text no longer centred as a label centres it",
+      "path": "src/neodesk/bar/label.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "looks"
+      ],
+      "expected": "FAILED .*test_the_bar_looks_as_reviewed",
+      "baseline_exit": 0,
+      "mutated_sha256": "425a91260a2d3a314a0655dd1fdca78aac57785cc35f49eb18c0d23f82070ad9",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/ui/test_bar.py::test_the_bar_looks_as_reviewed",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.9
     }
   },
-  "source_revision": "c0061c852fced6a75695515b0660812723cb23c6"
+  "source_revision": "0746a24afcf4d9dceb29cc92d52b4765d321dead"
 }

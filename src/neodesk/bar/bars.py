@@ -9,8 +9,7 @@ import gi
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gio", "2.0")
-gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Gio, Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gdk, Gio  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config  # noqa: E402
 from neodesk.bar import audio, sources, text, thumbnails, tray, window  # noqa: E402
@@ -30,19 +29,6 @@ class Feeds:
     network: NMClient | None
     system_bus: Gio.DBusConnection | None
     session_bus: Gio.DBusConnection | None
-
-
-def text_like_waybar(display: Gdk.Display) -> None:
-    """Draw text exactly as Waybar (GTK 3) did: glyphs hinted and on whole pixels.
-
-    GTK 4 places glyphs at fractional positions, which drew every item 1-3 px wider or narrower than Waybar's.
-    These settings hold for the whole process, which is why the bar runs in its own (as Waybar did) and the dock,
-    menus and Settings keep GTK 4's rendering. The hinting style itself is the desktop's (font-hinting in
-    GSettings), as it was for Waybar.
-    """
-    settings = Gtk.Settings.get_for_display(display)
-    settings.props.gtk_font_rendering = Gtk.FontRendering.MANUAL
-    settings.props.gtk_hint_font_metrics = True
 
 
 class Bars:

@@ -1,7 +1,7 @@
 """``neodesk bar``: the bar in a process of its own, as Waybar was (started by neodesk-bar.service).
 
-A process of its own because the bar draws text the way GTK 3 did (``bars.text_like_waybar``), a setting that
-holds for a whole process, and so that a problem in the bar never takes the dock and menus with it.
+A process of its own, as Waybar was: a problem in the bar never takes the dock and menus with it, and programs
+started from the bar keep running when it restarts (they run in scopes of their own).
 """
 
 import logging
@@ -57,7 +57,6 @@ def serve(dirs: paths.XdgDirs, settings: config.Config) -> int:
     if display is None:
         log.error("no Wayland display: the bar must run inside the graphical session")
         return 1
-    bars.text_like_waybar(display)
     Stylesheet(model.builtin(settings.appearance.theme), settings.appearance)  # the tray menus' glass
     shown = bars.Bars(settings.bar, display, feeds(), dirs.home)
     shown.show()

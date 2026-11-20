@@ -13,7 +13,8 @@ from neodesk.ui import layer_shell
 
 layer_shell.ensure_preloaded()
 
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+import cairo  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, PangoCairo  # noqa: E402
 
 from neodesk import config  # noqa: E402
 from neodesk.bar import bars, sources, tray, window  # noqa: E402
@@ -77,7 +78,6 @@ def main() -> int:
     style.Stylesheet(model.builtin("rose-gold"))
     display = Gdk.Display.get_default()
     assert display is not None
-    bars.text_like_waybar(display)
     assert display is not None
     monitor = display.get_monitors().get_item(0)
     assert isinstance(monitor, Gdk.Monitor)
@@ -97,10 +97,21 @@ def main() -> int:
 
     def step_shown() -> bool:
         say("one bar per monitor", list(manager.bars) == [connector])
-        own = Gtk.Settings.get_for_display(display).props
+        clock = bar().items["clock"]
+        context = clock.layout().get_context()
+        options = PangoCairo.context_get_font_options(context)
         say(
             "the bar draws text as Waybar's GTK 3 did",
-            (own.gtk_font_rendering == Gtk.FontRendering.MANUAL and own.gtk_hint_font_metrics),
+            (
+                context.get_round_glyph_positions()
+                and options is not None
+                and options.get_hint_metrics() == cairo.HINT_METRICS_ON
+            ),
+        )
+        settings = Gtk.Settings.get_default()
+        say(
+            "the rest of the process keeps GTK 4's text rendering",
+            settings is not None and settings.props.gtk_font_rendering == Gtk.FontRendering.AUTOMATIC,
         )
         say("the workspaces come from Hyprland", list(bar().workspace_buttons) == [1, 2])
         say(

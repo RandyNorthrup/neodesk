@@ -130,7 +130,7 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 131 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 37 more |
+| `E402` | 133 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 38 more |
 | `FBT001` | 23 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 14 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 10 | subprocess with a fixed program and separate arguments, never a shell | `cli.py`, `compositor/hyprland.py`, `helper/client.py`, `helper/main.py` and 6 more |
@@ -1405,7 +1405,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-BAR",
       "given": "Every monitor of the session",
       "when": "NeoDesk's bar is enabled",
-      "then": "`neodesk bar` (its own process, neodesk-bar.service; it exits while the bar is disabled) shows one 30 px bar per monitor that draws text glyph for glyph as Waybar's GTK 3 did, reserves its space and shows the owner's workspaces (special ones hidden), clock, Bluetooth, network, volume and battery with Waybar's exact text and CSS; it follows Hyprland, NetworkManager, BlueZ, PipeWire and UPower without polling, and follows monitors being added and removed",
+      "then": "`neodesk bar` (its own process, neodesk-bar.service; it exits while the bar is disabled) shows one 30 px bar per monitor that draws text glyph for glyph as Waybar's GTK 3 did (golden picture, checked against Waybar), reserves its space and shows the owner's workspaces (special ones hidden), clock, Bluetooth, network, volume and battery with Waybar's exact text and CSS; it follows Hyprland, NetworkManager, BlueZ, PipeWire and UPower without polling, and follows monitors being added and removed",
       "checks": [
         "behavior",
         "red"
@@ -2474,6 +2474,46 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         },
         {
           "path": "tests/golden/cli/help.txt",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/bar/label.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/audio.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_bar_audio.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/fixtures/pipewire/null-sink.conf",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/bar_look.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/golden/bar/bar.png",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/launching.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/unit/test_launching.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/conftest.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/unit/conftest.py",
           "action": "modify"
         }
       ],

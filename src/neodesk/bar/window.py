@@ -22,7 +22,8 @@ from gi.repository import Gdk, Gtk  # noqa: E402 - must follow gi.require_versio
 
 from neodesk import config, launching  # noqa: E402
 from neodesk.bar import sources, text, thumbnails, tray  # noqa: E402
-from neodesk.ui import a11y, layer_shell  # noqa: E402
+from neodesk.bar.label import BarLabel  # noqa: E402
+from neodesk.ui import layer_shell  # noqa: E402
 
 HEIGHT_PX = 30
 NAMESPACE = "neodesk-bar"
@@ -112,7 +113,7 @@ class Bar:
         layer_shell.reserve_space(self.window)
         layer_shell.set_monitor(self.window, monitor)
         self.workspace_box = Gtk.Box(css_classes=["workspaces"])
-        self.items: dict[str, Gtk.Label] = {}
+        self.items: dict[str, BarLabel] = {}
         right = Gtk.Box()
         for name in ("bluetooth", "network", "volume", "battery"):
             right.append(self._item(name))
@@ -126,21 +127,21 @@ class Bar:
         self.workspace_buttons: dict[int, Gtk.Button] = {}
         self.preview = thumbnails.Preview(wiring.previews, monitor) if wiring.previews else None
 
-    def _item(self, name: str) -> Gtk.Label:
-        label = Gtk.Label(css_classes=["item", name])
+    def _item(self, name: str) -> BarLabel:
+        item = BarLabel(css_classes=["item", name])
         click = Gtk.GestureClick(button=0)
-        click.connect("pressed", lambda gesture, *_: self._clicked(name, label, gesture.get_current_button()))
-        label.add_controller(click)
-        self.items[name] = label
-        return label
+        click.connect("pressed", lambda gesture, *_: self._clicked(name, item, gesture.get_current_button()))
+        item.add_controller(click)
+        self.items[name] = item
+        return item
 
-    def _clicked(self, name: str, label: Gtk.Label, button: int) -> None:
+    def _clicked(self, name: str, item: Gtk.Widget, button: int) -> None:
         commands = (
             self.commands.left if button == LEFT_BUTTON else self.commands.right if button == RIGHT_BUTTON else {}
         )
         command = commands.get(name, "")
         if command:
-            self.run(command, self.anchor(label))
+            self.run(command, self.anchor(item))
 
     def anchor(self, widget: Gtk.Widget) -> str:
         """Where ``widget`` is on the bar: "x,width,bar_width" (what the flyouts read from Waybar before)."""
@@ -168,11 +169,9 @@ class Bar:
         self._set("battery", text.battery(state.battery))
 
     def _set(self, name: str, shown: str) -> None:
-        label = self.items[name]
-        if label.get_label() != shown:
-            label.set_label(shown)
-            a11y.name(label, shown)
-        label.set_visible(bool(shown))
+        item = self.items[name]
+        item.set_label(shown)  # names itself for screen readers; nothing is redone when the text is the same
+        item.set_visible(bool(shown))
 
     def _switch(self, number: int) -> None:
         if self.preview is not None:
@@ -196,7 +195,7 @@ class Bar:
                 self.workspace_box.remove(child)
             self.workspace_buttons = {}
             for workspace in wanted:
-                button = Gtk.Button(label=workspace.name, focus_on_click=False)
+                button = Gtk.Button(child=BarLabel(workspace.name), focus_on_click=False)
                 button.connect("clicked", lambda _b, number=workspace.id: self._switch(number))
                 self._hover_preview(button, workspace.name)
                 self.workspace_box.append(button)

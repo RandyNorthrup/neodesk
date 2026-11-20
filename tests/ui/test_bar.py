@@ -1,17 +1,22 @@
 """NeoDesk's bar in a real compositor: the owner's Waybar recreated, with its flyout commands and thumbnails."""
 
+import os
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import gi
 import pytest
 
-from neodesk import config, paths
-from tests.ui.harness import headless_sway
-from tests.ui.test_dock import run
-from tests.ui.test_harness import _pixel
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
+
+from neodesk import config, paths  # noqa: E402
+from tests.ui.harness import headless_sway  # noqa: E402
+from tests.ui.test_dock import run  # noqa: E402
+from tests.ui.test_harness import _pixel  # noqa: E402
 
 START_S = 15.0
 BAR_LEFT_EDGE = (0xB7, 0x6E, 0x79)
@@ -53,6 +58,7 @@ def test_bars_follow_monitors_and_sources(xdg_env: paths.XdgDirs, tmp_path: Path
     assert run("bars_behaviour.py", tmp_path, env) == [
         "one bar per monitor: True",
         "the bar draws text as Waybar's GTK 3 did: True",
+        "the rest of the process keeps GTK 4's text rendering: True",
         "the workspaces come from Hyprland: True",
         "without Bluetooth or NetworkManager the items say so: True",
         "a workspace switch moves the highlight: True",
@@ -91,3 +97,38 @@ def test_neodesk_bar_runs_on_its_own(xdg_env: paths.XdgDirs, tmp_path: Path) -> 
             status = proc.wait(timeout=10)
     assert top == BAR_LEFT_EDGE  # the gradient's first colour, #b76e79
     assert status == 0
+
+
+GOLDEN = Path(__file__).parents[1] / "golden" / "bar" / "bar.png"
+UPDATE = os.environ.get("NEODESK_UPDATE_GOLDEN") == "1"
+NOISE = 8  # largest per-channel difference that is rendering noise (the gradient), out of 255
+
+
+def test_the_bar_looks_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    """The bar at 2x against the reviewed picture.
+
+    The golden was checked against the owner's Waybar on their screen on 2026-11-20: identical, pixel for pixel
+    (largest difference 4/255). Regenerate after an intended change with NEODESK_UPDATE_GOLDEN=1, and review it.
+    """
+    shot = tmp_path / "bar.png"
+    assert run("bar_look.py", tmp_path, {"HOME": str(xdg_env.home), "NEODESK_TEST_SHOT": str(shot)}) == []
+    if UPDATE:
+        GOLDEN.parent.mkdir(parents=True, exist_ok=True)
+        GOLDEN.write_bytes(shot.read_bytes())
+    seen, reviewed = GdkPixbuf.Pixbuf.new_from_file(str(shot)), GdkPixbuf.Pixbuf.new_from_file(str(GOLDEN))
+    assert seen is not None
+    assert reviewed is not None
+    assert (seen.get_width(), seen.get_height()) == (reviewed.get_width(), reviewed.get_height())
+    assert _differing(seen, reviewed) == 0
+
+
+def _differing(a: GdkPixbuf.Pixbuf, b: GdkPixbuf.Pixbuf) -> int:
+    pa, pb = a.get_pixels(), b.get_pixels()
+    stride_a, stride_b, ca, cb = a.get_rowstride(), b.get_rowstride(), a.get_n_channels(), b.get_n_channels()
+    count = 0
+    for y in range(a.get_height()):
+        for x in range(a.get_width()):
+            i, j = y * stride_a + x * ca, y * stride_b + x * cb
+            if max(abs(pa[i + k] - pb[j + k]) for k in range(3)) > NOISE:
+                count += 1
+    return count
