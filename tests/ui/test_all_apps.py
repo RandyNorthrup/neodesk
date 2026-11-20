@@ -11,7 +11,9 @@ pytestmark = pytest.mark.ui
 
 
 def test_all_apps_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
-    assert run("all_apps_behaviour.py", tmp_path, app_env(tmp_path, xdg_env)) == [
+    root = Path(__file__).parents[2]
+    env = app_env(tmp_path, xdg_env) | {"PYTHONPATH": f"{root / 'src'}:{root}"}  # the script imports tests.ui
+    assert run("all_apps_behaviour.py", tmp_path, env) == [
         "grid lists every app by name: True",
         "tile names are light text on the glass: True",
         "GTK draws its own parts dark: True",

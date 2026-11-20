@@ -21,7 +21,12 @@ def test_launcher_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
     for desktop in APPS.iterdir():
         (data / "applications" / desktop.name).write_bytes(desktop.read_bytes())
     with headless_sway(tmp_path) as session:
-        env = session.env | {"HOME": str(xdg_env.home), "XDG_DATA_DIRS": str(data), "XDG_DATA_HOME": str(data)}
+        env = session.env | {
+            "HOME": str(xdg_env.home),
+            "XDG_DATA_DIRS": str(data),
+            "XDG_DATA_HOME": str(data),
+            "PYTHONPATH": f"{HERE.parents[1] / 'src'}:{HERE.parents[1]}",  # the script imports tests.ui
+        }
         proc = subprocess.run(  # noqa: S603 - our interpreter and our own script
             [sys.executable, str(HERE / "launcher_behaviour.py")],
             env=env,

@@ -32,7 +32,6 @@ window.neodesk-surface { background: transparent; }
 .neodesk-menu { border-radius: 14px; padding: 6px; }
 .neodesk-glass.neodesk-menu button { border-radius: 9px; padding: 8px 10px; background: transparent; border: none; }
 .neodesk-glass.neodesk-menu button:hover { background: rgba(255, 255, 255, 0.08); }
-.flip-turning .neodesk-glass { backdrop-filter: none; }
 .reduced-motion, .reduced-motion * { transition: none; animation: none; }
 """
 
@@ -51,6 +50,11 @@ class Stylesheet:
         # label text is dark on the dark glass and entries are white.
         settings = Gtk.Settings.get_for_display(display)
         settings.props.gtk_interface_color_scheme = Gtk.InterfaceColorScheme.DARK
+        # GTK fades the text caret in and out on every display frame, so a window with a focused field (every
+        # NeoDesk panel opens with its search focused) redraws ~55 times a second while nothing changes. On glass
+        # each of those frames makes the compositor re-blur everything behind the panel, which starved scrolling
+        # and opening (frames of 25-50 ms). The caret stays, steady.
+        settings.props.gtk_cursor_blink = False
         self.provider = Gtk.CssProvider()
         self.theme = theme
         self.look = look or config.AppearanceConfig()

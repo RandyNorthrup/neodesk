@@ -25,19 +25,20 @@ asks for your password).
 
 ## Switching from the desktop-menus prototypes
 
-If you used the earlier prototypes (the flyout menus, the launcher script, the password agent, the captive
+If you used the earlier prototypes (the launcher script, the password agent, the captive
 portal helper and the file index), let NeoDesk take over:
 
 ```sh
 neodesk migrate
 ```
 
-It stops and disables the prototypes' services, keeps every file it changes or moves as `<name>.before-neodesk`
-(Hyprland's and Waybar's configuration, the prototypes' unit files and launch scripts), points Waybar's clock,
-Bluetooth, Wi-Fi, sound and battery items at the matching Settings pages, binds `SUPER + SPACE` to
-`neodesk launcher`, carries the wallpaper `swaybg` was showing into NeoDesk's `[wallpaper]` settings (and
-stops starting `swaybg`, since NeoDesk draws the wallpaper), and starts `neodesk-warm` and `neodesk-indexer`.
-The key OSD and the window switcher stay: NeoDesk replaces them in v0.2.0. Log out and in once afterwards.
+It stops and disables the services of the prototypes NeoDesk recreates (the password agent, the captive portal
+helper and the file index), keeps every file it changes or moves as `<name>.before-neodesk` (Hyprland's
+configuration, those unit files and launch scripts), binds `SUPER + SPACE` to `neodesk launcher`, carries the
+wallpaper `swaybg` was showing into NeoDesk's `[wallpaper]` settings (and stops starting `swaybg`, since NeoDesk
+draws the wallpaper), and starts `neodesk-warm` and `neodesk-indexer`. Your Waybar flyouts (the desktop-menus
+service and the `*-menu` scripts), the key OSD and the window switcher stay exactly as they are, and Waybar's
+configuration is not touched.
 
 To go back:
 

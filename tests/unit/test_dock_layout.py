@@ -6,7 +6,7 @@ import math
 import pytest
 
 from neodesk.dock import layout, wake
-from neodesk.dock.window import FOLDED_SCALE, burst_frame, burst_total_ms
+from neodesk.dock.window import burst_frame, burst_total_ms
 
 
 @pytest.mark.parametrize("pinned", range(layout.MAX_PINS + 1))
@@ -57,14 +57,12 @@ def test_wake_grows_monotonically_as_the_pointer_approaches() -> None:
 
 def test_burst_moves_apex_first_and_ends_on_the_slots() -> None:
     slots, apex = layout.arc(6)
-    early = [burst_frame(s, apex, 60, opening=True, speed=1.0) for s in slots]
+    early = [burst_frame(s, apex, 60, speed=1.0) for s in slots]
     assert early[apex].opacity > early[0].opacity, "tiles near the apex move first"
-    final = [burst_frame(s, apex, 10_000, opening=True, speed=1.0) for s in slots]
+    final = [burst_frame(s, apex, 10_000, speed=1.0) for s in slots]
     assert [(f.dx, f.dy, f.scale, f.opacity) for f in final] == [(s.x, s.y, 1.0, 1.0) for s in slots]
-    closed = [burst_frame(s, apex, 10_000, opening=False, speed=1.0) for s in slots]
-    assert all(f.opacity == 0 and f.scale == FOLDED_SCALE and f.dx == 0 for f in closed)
     total = burst_total_ms(slots, apex, 1.0)
     assert total == 3 * 45 + 380, "the farthest tile (3 from the apex) starts last"
     assert burst_total_ms(slots, apex, 4.0) == total / 4, "faster animation finishes sooner"
-    at_end = [burst_frame(s, apex, total, opening=True, speed=1.0) for s in slots]
+    at_end = [burst_frame(s, apex, total, speed=1.0) for s in slots]
     assert all(f.opacity == 1.0 for f in at_end), "every tile has arrived when the burst ends"

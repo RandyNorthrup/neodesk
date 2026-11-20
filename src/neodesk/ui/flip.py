@@ -1,10 +1,14 @@
 """Two faces of one card; ``flip`` turns the card edge-on, swaps the face and turns it back.
 
-The turn is drawn by the card itself (a perspective rotation about its vertical centre line, one step per
-display frame) rather than with CSS transitions: GTK blends a CSS ``perspective() rotateY()`` transition as whole
-matrices, which made the card tilt in its own plane while it turned, or not turn at all.
+The turn is drawn by the card itself, one step per display frame: the face narrows about its vertical centre line
+to nothing and the other face widens back out, the width following the cosine of the turn as a card seen
+head-on does. It stays an upright rectangle throughout, so the glass keeps its backdrop blur (the compositor
+blurs rectangles; under a 3D perspective the blur had to be dropped and the glass changed while it turned).
+CSS transitions are not used: GTK blended a ``perspective() rotateY()`` transition as whole matrices, which made
+the card tilt in its own plane.
 """
 
+import math
 from typing import override
 
 import gi
@@ -14,16 +18,10 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Graphene, Gtk  # noqa: E402 - must follow gi.require_version
 
 HALF_TURN_MS = 220  # edge-on after this long, back flat after twice this
-PERSPECTIVE_PX = 1400  # distance of the eye from the card: larger is a flatter turn
 EDGE_ON_DEG = 90.0
+MIN_WIDTH = 0.01  # of the face: thinner than this is not drawn (edge-on)
 US_PER_MS = 1000
 PENDING = -1  # a flip asked for, not yet drawn
-RESTYLING = -2  # its first frame, which restyles the faces
-# While turning, the faces' glass is not blurred (see .flip-turning in ui.style): re-blurring the backdrop under a
-# 3D transform every frame cut the turn to 5 frames; without it the turn is drawn at the display's rate.
-TURNING = "flip-turning"
-Y_AXIS = Graphene.Vec3()
-Y_AXIS.init(0, 1, 0)
 
 
 def angle_at(elapsed_ms: float) -> float | None:
@@ -39,6 +37,11 @@ def angle_at(elapsed_ms: float) -> float | None:
         return EDGE_ON_DEG * t * t  # ease in
     t = (elapsed_ms - HALF_TURN_MS) / HALF_TURN_MS
     return -EDGE_ON_DEG * (1 - t) * (1 - t)  # ease out
+
+
+def width_at(angle: float) -> float:
+    """How wide (0-1) a face turned by ``angle`` degrees looks from the front."""
+    return abs(math.cos(math.radians(angle)))
 
 
 class FlipCard(Gtk.Stack):
@@ -74,15 +77,11 @@ class FlipCard(Gtk.Stack):
             self.set_visible_child_name(self._target)
             return
         self._started_us = PENDING  # timed from the first frame: an idle frame clock's last time can be old
-        self.add_css_class(TURNING)
         self.add_tick_callback(self._tick)
 
     def _tick(self, _widget: Gtk.Widget, clock: object) -> bool:
         now = clock.get_frame_time()  # type: ignore[attr-defined]  # Gdk.FrameClock
-        if self._started_us == PENDING:  # this frame restyles the faces without blur: slow, so start after it
-            self._started_us = RESTYLING
-            return True
-        if self._started_us == RESTYLING:
+        if self._started_us == PENDING:
             self._started_us = now
         elapsed_ms = (now - (self._started_us or now)) / US_PER_MS
         angle = angle_at(elapsed_ms)
@@ -91,7 +90,6 @@ class FlipCard(Gtk.Stack):
         if angle is None:
             self.set_visible_child_name(self._target)
             self._angle, self._started_us = 0.0, None
-            self.remove_css_class(TURNING)
             self.queue_draw()
             return False
         self._angle = angle
@@ -100,17 +98,17 @@ class FlipCard(Gtk.Stack):
 
     @override
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        """Draw the shown face, turned by the flip's current angle."""
+        """Draw the shown face, narrowed by the flip's current turn."""
         if self._angle == 0:
             Gtk.Stack.do_snapshot(self, snapshot)
             return
-        if abs(self._angle) >= EDGE_ON_DEG - 1:
-            return  # exactly edge-on: nothing to see
-        cx, cy = self.get_width() / 2, self.get_height() / 2
+        width = width_at(self._angle)
+        if width < MIN_WIDTH:
+            return  # edge-on: nothing to see
+        cx = self.get_width() / 2
         snapshot.save()
-        snapshot.translate(Graphene.Point().init(cx, cy))
-        snapshot.perspective(PERSPECTIVE_PX)
-        snapshot.rotate_3d(self._angle, Y_AXIS)
-        snapshot.translate(Graphene.Point().init(-cx, -cy))
+        snapshot.translate(Graphene.Point().init(cx, 0))
+        snapshot.scale(width, 1)
+        snapshot.translate(Graphene.Point().init(-cx, 0))
         Gtk.Stack.do_snapshot(self, snapshot)
         snapshot.restore()

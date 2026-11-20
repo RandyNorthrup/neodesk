@@ -14,6 +14,7 @@ from neodesk.indexer import store, walker  # noqa: E402
 from neodesk.launcher import ranking, sources_web, window  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
+from tests.ui import scratch_home  # noqa: E402
 
 SETTLE_MS = 500
 POLL_MS = 50
@@ -56,7 +57,7 @@ def check_default_opener(dirs: paths.XdgDirs) -> None:
 def main() -> int:
     Gtk.init()
     style.Stylesheet(model.builtin("rose-gold"))
-    dirs = paths.resolve()
+    dirs = scratch_home.test_dirs()
     db = store.Store(dirs.cache_dir / store.DB_NAME)
     db.replace_all([walker.Entry(str(dirs.home / "browser-notes.txt"), "browser-notes.txt", False, 0, 0)])
     db.set_state(store.IndexState.READY)

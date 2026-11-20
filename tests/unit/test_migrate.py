@@ -1,4 +1,7 @@
-"""AC-MIG-1: migrating archives the prototypes and points Waybar and Hyprland at NeoDesk.
+"""AC-MIG-1: migrating archives the prototypes NeoDesk recreates and points Hyprland at NeoDesk.
+
+The Waybar flyouts stay exactly as they are: their service and scripts keep running, and Waybar's configuration is
+never touched (pointing the bar at Settings pages instead was wrong).
 
 Rolling back restores every file byte-identical.
 """
@@ -63,8 +66,8 @@ def layout(tmp_path: Path) -> migrate.Layout:
     lay = migrate.Layout(tmp_path / "home", tmp_path / "config", tmp_path / "state")
     lay.hyprland_lua.parent.mkdir(parents=True)
     lay.hyprland_lua.write_text(HYPRLAND, encoding="utf-8")
-    lay.waybar.parent.mkdir(parents=True)
-    lay.waybar.write_text(WAYBAR, encoding="utf-8")
+    waybar(lay).parent.mkdir(parents=True)
+    waybar(lay).write_text(WAYBAR, encoding="utf-8")
     lay.units.mkdir(parents=True)
     for unit in ("desktop-menus", "password-agent", "captive-portal", "file-index", "desktop-osd"):
         (lay.units / f"{unit}.service").write_text(f"[Service]\nExecStart=/x/{unit}\n", encoding="utf-8")
@@ -72,6 +75,10 @@ def layout(tmp_path: Path) -> migrate.Layout:
     for script in ("launcher", "clock-menu", "wifi-menu", "osd", "window-switcher"):
         (lay.scripts / script).write_text(f"#!/bin/sh\necho {script}\n", encoding="utf-8")
     return lay
+
+
+def waybar(lay: migrate.Layout) -> Path:
+    return lay.config_home / "waybar" / "config.jsonc"
 
 
 def snapshot(root: Path) -> dict[str, bytes]:
@@ -82,10 +89,11 @@ def test_migrate_then_roll_back_byte_identical(layout: migrate.Layout, tmp_path:
     before = snapshot(tmp_path)
     systemd = Systemd()
     done = migrate.Migration(layout, systemd).run()
-    assert "stopped desktop-menus" in done
+    assert "stopped password-agent" in done
+    assert not any("desktop-menus" in step for step in done), "the flyouts' service is left alone"
     assert "started neodesk-warm" in done
     hypr = layout.hyprland_lua.read_text(encoding="utf-8")
-    assert "systemctl --user start hyprpolkitagent desktop-osd neodesk-warm neodesk-indexer" in hypr
+    assert "systemctl --user start hyprpolkitagent desktop-menus desktop-osd neodesk-warm neodesk-indexer" in hypr
     assert 'hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))  -- launcher' in hypr
     assert "window-switcher" in hypr  # v0.2.0 replaces it; it stays
     assert "swaybg" not in hypr  # NeoDesk draws the wallpaper
@@ -96,17 +104,17 @@ def test_migrate_then_roll_back_byte_identical(layout: migrate.Layout, tmp_path:
         "fit",
         "#1a0f12",
     )
-    waybar = layout.waybar.read_text(encoding="utf-8")
-    for page in ("datetime", "bluetooth", "network", "sound", "power"):
-        assert f'"on-click": "neodesk settings {page}"' in waybar
-    assert "power-menu" in waybar  # no Settings page replaces it
-    assert "kitty -e bluetui" in waybar
-    assert not (layout.units / "desktop-menus.service").exists()
-    assert (layout.units / "desktop-menus.service.before-neodesk").exists()
+    assert waybar(layout).read_text(encoding="utf-8") == WAYBAR, "Waybar's configuration is never touched"
+    assert not waybar(layout).with_name("config.jsonc.before-neodesk").exists()
+    assert (layout.units / "desktop-menus.service").exists(), "the flyouts' service stays"
+    assert (layout.scripts / "clock-menu").exists(), "and so do the flyouts"
+    assert (layout.scripts / "wifi-menu").exists()
+    assert not (layout.units / "password-agent.service").exists()
+    assert (layout.units / "password-agent.service.before-neodesk").exists()
     assert (layout.units / "desktop-osd.service").exists()
     assert not (layout.scripts / "launcher").exists()
     assert (layout.scripts / "osd").exists()
-    assert systemd.active == {"desktop-osd", "neodesk-warm", "neodesk-indexer"}
+    assert systemd.active == {"desktop-menus", "desktop-osd", "neodesk-warm", "neodesk-indexer"}
     assert systemd.enabled == {"neodesk-warm", "neodesk-indexer"}
     with pytest.raises(migrate.MigrationError, match="already migrated"):
         migrate.Migration(layout, systemd).run()
@@ -130,7 +138,7 @@ def test_migration_refuses_to_overwrite_a_backup(layout: migrate.Layout, tmp_pat
 def test_rollback_stops_when_a_backup_changed(layout: migrate.Layout) -> None:
     systemd = Systemd()
     migrate.Migration(layout, systemd).run()
-    (layout.waybar.parent / "config.jsonc.before-neodesk").write_text("tampered", encoding="utf-8")
+    (layout.units / "password-agent.service.before-neodesk").write_text("tampered", encoding="utf-8")
     hyprland_after = layout.hyprland_lua.read_text(encoding="utf-8")
     with pytest.raises(migrate.MigrationError, match="nothing was rolled back"):
         migrate.Migration(layout, systemd).rollback()

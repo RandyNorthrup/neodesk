@@ -14,9 +14,6 @@ gi.require_version("Graphene", "1.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Graphene, Gtk  # noqa: E402 - must follow gi.require_version
 
-FADE_MS = 160  # how long a fading overlay takes to appear
-US_PER_MS = 1000
-
 from neodesk.ui import a11y, layer_shell  # noqa: E402
 
 if TYPE_CHECKING:
@@ -54,7 +51,6 @@ class Overlay:
         self.window.connect("notify::is-active", self._focus_changed)
         self.window.connect("close-request", self._close_request)
         self._was_active = False
-        self._fade_start_us = 0
 
     def place_at_top(self, margin_px: int) -> None:
         """Put the child ``margin_px`` below the top edge instead of centring it (the launcher's search pill)."""
@@ -72,24 +68,10 @@ class Overlay:
         """Whether the overlay is showing."""
         return self.window.get_visible()
 
-    def open(self, *, fade: bool = False) -> None:
-        """Show the overlay and take the keyboard; with ``fade`` its content fades in rather than appearing."""
+    def open(self) -> None:
+        """Show the overlay and take the keyboard."""
         self._was_active = False
-        if fade:
-            self.content.set_opacity(0)
-            self._fade_start_us = 0
-            self.content.add_tick_callback(self._fade_in)
-        else:
-            self.content.set_opacity(1)
         self.window.present()
-
-    def _fade_in(self, _widget: Gtk.Widget, clock: Gdk.FrameClock) -> bool:
-        now = clock.get_frame_time()
-        if not self._fade_start_us:
-            self._fade_start_us = now  # from the first frame drawn, not from when open() was called
-        t = min(1.0, (now - self._fade_start_us) / (FADE_MS * US_PER_MS))
-        self.content.set_opacity(1 - (1 - t) ** 2)  # ease out
-        return t < 1
 
     def close(self) -> None:
         """Hide the overlay (it can be opened again)."""

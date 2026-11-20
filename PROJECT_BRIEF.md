@@ -5,7 +5,7 @@
 | Status | Confirmed |
 | Product owner | Randy Northrup (GitHub: RandyNorthrup) |
 | Technical owner | Randy Northrup; implementation by the coding agent under owner review |
-| Last confirmed | 2026-11-19 |
+| Last confirmed | 2026-11-19; scope corrected by the owner 2026-11-20 (own bar replacing Waybar; recreate, never replace) |
 | Decision authority | Randy Northrup resolves scope, security and release conflicts |
 
 ## Executive contract
@@ -26,8 +26,12 @@
     history and bookmarks, typed web addresses, Google web search with live suggestions, calculator, usage ranking —
     backed by the **file indexer**;
   - **Settings** as a centred overlay with **every page fully built** (see "Settings contents" below), each with
-    Basic settings shown first and Advanced settings in an expandable section, replacing the Waybar flyout
-    prototypes (Wi-Fi/VPN with password agent, Bluetooth, audio, battery/power, clock/time);
+    Basic settings shown first and Advanced settings in an expandable section. Settings sits alongside the
+    flyouts; it does not replace them (owner, 2026-11-20);
+  - **NeoDesk's own bar, replacing Waybar**, recreated exactly: the same layout and look, the same flyouts
+    (Wi-Fi/VPN with password agent, Bluetooth, audio, battery/power, clock/time, power menu) and the same
+    workspace hover thumbnails (`waybar-workspace-preview`). Until it exists, Waybar and the desktop-menus flyouts
+    stay untouched (owner, 2026-11-20);
   - one config file for all of it.
 - **Success measures** (all measured on the owner's T2 MacBook Air, the reference machine):
   - launcher window visible ≤ 150 ms after the key press (p95, built-in timing over 50 opens);
@@ -39,8 +43,8 @@
   - v0.1.0 installs from its PKGBUILD on a clean Arch + Hyprland machine by following only the README;
   - the prototype launcher is removed from the owner's machine and Super+Space/F4 run NeoDesk;
   - every quality gate passes in CI on the release tag.
-- **Non-goals:** writing a compositor (Hyprland stays); replacing Waybar itself (NeoDesk provides components Waybar
-  launches); Firefox support in v0.1.0; non-Arch distributions and non-Hyprland compositors being tested or
+- **Non-goals:** writing a compositor (Hyprland stays); redesigning any existing component: NeoDesk recreates what
+  the owner built, same look and behaviour, and changes it only when he asks; Firefox support in v0.1.0; non-Arch distributions and non-Hyprland compositors being tested or
   promised in v0.1.0; light themes; Shift+click quick-action menus on dock
   icons (rejected in design review); telemetry of any kind.
 - **Failure conditions:** slower or less reliable than the prototype it replaces; Super+Space left without a
@@ -357,7 +361,8 @@
 | AUR account | Open (non-blocking) | Owner creates AUR account + SSH key | Only owner can hold the credential | Owner | v0.1.0 release | Blocks AUR publication only |
 | Workflow | Confirmed | Branches + PRs, protected main, CI required | Interview round 4 | Owner | — | none |
 | Schedule | Confirmed | No deadline | Interview round 4 | Owner | — | none |
-| Settings | Confirmed | Settings app in v0.1.0 (centred overlay) | Interview round 5 | Owner | — | none |
+| Settings | Confirmed | Settings app in v0.1.0 (centred overlay), alongside the flyouts, not replacing them | Interview round 5; corrected by owner 2026-11-20 | Owner | — | none |
+| Scope | Confirmed | NeoDesk is the entire desktop: it recreates the owner's components exactly (bar replacing Waybar with the same flyouts and workspace thumbnails, menus, launcher, window switcher, key OSD) and never swaps them for other designs | Owner, 2026-11-20 | Owner | — | the bar is new work |
 | Settings pages | Confirmed | All pages in v0.1.0, Basic + Advanced (see Settings contents) | Owner, 2026-11-19 | Owner | — | v0.1.0 is large |
 | Apps submenu | Confirmed | Installed apps (Uninstall, Modify via per-user desktop-entry override, Reset) + Default apps (roles, file types, set/reset) | Owner, 2026-11-19 | Owner | — | none |
 | Themes | Confirmed | Five dark-glass themes, desktop-wide incl. SDDM | Interview round 5; palettes approved on canvas | Owner | — | none |

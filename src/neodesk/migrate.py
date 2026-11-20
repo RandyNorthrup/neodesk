@@ -1,8 +1,11 @@
-"""Replace the desktop-menus prototypes with NeoDesk, and undo it (``neodesk migrate [--rollback]``).
+"""Move from the desktop-menus prototypes to NeoDesk where NeoDesk recreates them, and undo it.
+
+``neodesk migrate [--rollback]``: NeoDesk's launcher, file index, password prompt and captive-portal helper take
+over from the prototypes'. The Waybar flyouts (desktop-menus and the *-menu scripts), the key OSD and the window
+switcher stay exactly as they are, and Waybar's configuration is never touched.
 
 Every file changed or moved is first kept as ``<name>.before-neodesk``; a manifest in the state folder records
-what was done (with the originals' SHA-256), so a rollback restores the previous state byte-identical. The key
-OSD and window switcher prototypes stay: NeoDesk replaces them in v0.2.0.
+what was done (with the originals' SHA-256), so a rollback restores the previous state byte-identical.
 """
 
 import hashlib
@@ -17,24 +20,9 @@ from neodesk import config, paths
 
 BACKUP = ".before-neodesk"
 MANIFEST = "migration.json"
-REPLACED_UNITS = ("desktop-menus", "password-agent", "captive-portal", "file-index")
+REPLACED_UNITS = ("password-agent", "captive-portal", "file-index")
 NEODESK_UNITS = ("neodesk-warm", "neodesk-indexer")
-REPLACED_SCRIPTS = (
-    "launcher",
-    "clock-menu",
-    "bt-menu",
-    "wifi-menu",
-    "audio-menu",
-    "battery-menu",
-    "captive-portal-helper",
-)
-WAYBAR_ACTIONS = {  # prototype menu -> the Settings page that replaces it
-    "clock-menu": "datetime",
-    "bt-menu": "bluetooth",
-    "wifi-menu": "network",
-    "audio-menu": "sound",
-    "battery-menu": "power",
-}
+REPLACED_SCRIPTS = ("launcher", "captive-portal-helper")
 _SWAYBG = re.compile(r'^\s*hl\.exec_cmd\("(swaybg [^"]*)"\)\s*(--.*)?\n', re.MULTILINE)
 SWAYBG_FITS = {"fill": "fill", "fit": "fit", "center": "centre", "stretch": "stretch", "tile": "fill"}
 _START_LINE = re.compile(r"(systemctl --user start )([^\"']*)")
@@ -65,11 +53,6 @@ class Layout:
     def hyprland_lua(self) -> Path:
         """Hyprland's configuration."""
         return self.config_home / "hypr" / "hyprland.lua"
-
-    @property
-    def waybar(self) -> Path:
-        """Waybar's configuration."""
-        return self.config_home / "waybar" / "config.jsonc"
 
     @property
     def units(self) -> Path:
@@ -126,13 +109,6 @@ def swaybg_wallpaper(text: str) -> dict[str, str]:
     return found
 
 
-def edit_waybar(text: str) -> str:
-    """Waybar's configuration with each prototype menu replaced by its Settings page."""
-    for menu, page in WAYBAR_ACTIONS.items():
-        text = re.sub(rf'("on-click":\s*")[^"]*/{re.escape(menu)}(")', rf"\g<1>neodesk settings {page}\g<2>", text)
-    return text
-
-
 class Migration:
     """Applies and rolls back the migration."""
 
@@ -161,12 +137,12 @@ class Migration:
         wallpaper = self._wallpaper_config()
         if wallpaper is not None and self.layout.config_file.is_file():
             edits.append((self.layout.config_file, wallpaper))
-        for path, edit in ((self.layout.hyprland_lua, edit_hyprland), (self.layout.waybar, edit_waybar)):
-            if path.is_file():
-                before = path.read_text(encoding="utf-8")
-                after = edit(before)
-                if after != before:
-                    edits.append((path, after))
+        path = self.layout.hyprland_lua
+        if path.is_file():
+            before = path.read_text(encoding="utf-8")
+            after = edit_hyprland(before)
+            if after != before:
+                edits.append((path, after))
         return edits
 
     def _check_ready(self, edits: list[tuple[Path, str]], moves: list[Path]) -> None:

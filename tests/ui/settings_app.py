@@ -2,7 +2,6 @@
 
 from gi.repository import Gio
 
-from neodesk import paths
 from neodesk.compositor.base import Mode, Monitor
 from neodesk.compositor.hyprland_settings import HyprSettings
 from neodesk.settings.backends import display as dsp
@@ -32,6 +31,7 @@ from neodesk.settings.pages import (
 from neodesk.settings.pages import keyboard as keyboard_page
 from neodesk.settings.window import Settings
 from tests.settings_fakes import FakeBluetooth, FakeFingerprints, FakeNetwork, FakePower, Recorder
+from tests.ui import scratch_home
 from tests.unit.test_settings_golden import installed_apps_page, keyboard_backend
 from tests.unit.test_settings_m9_pages import FakeDateTime
 from tests.unit.test_settings_m10_pages import FakeDefaults
@@ -67,7 +67,7 @@ LONG_NAMED = net.WifiNetwork(
 
 
 def build() -> tuple[Settings, Desktop]:
-    desktop = Desktop(paths.resolve())
+    desktop = Desktop(scratch_home.test_dirs())
     interface = Interface(Gio.Settings.new_with_backend(SCHEMA, Gio.memory_settings_backend_new()))
     hypr = FakeHypr()
     scratch = desktop.dirs.home / "settings-test"

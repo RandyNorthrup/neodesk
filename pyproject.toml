@@ -81,8 +81,9 @@ fail_under = 93
 paths = ["src", "tests", "vulture_allowlist.py"]
 min_confidence = 60
 # pytest reads module-level `pytestmark` to apply markers. `sound_watch` is held only to keep the PipeWire
-# watcher alive for the session. `_never_touch_the_real_desktop` is an autouse pytest fixture.
-ignore_names = ["pytestmark", "LAYERS", "KEYBOARD_MODES", "EDGES", "VFUNCS", "sound_watch", "_never_touch_the_real_desktop"]
+# watcher alive for the session. `_never_touch_the_real_desktop` is an autouse pytest fixture; `gtk_cursor_blink` is
+# a GTK settings property set in ui.style.
+ignore_names = ["pytestmark", "LAYERS", "KEYBOARD_MODES", "EDGES", "VFUNCS", "sound_watch", "_never_touch_the_real_desktop", "gtk_cursor_blink"]
 
 [tool.deptry]
 known_first_party = ["neodesk"]

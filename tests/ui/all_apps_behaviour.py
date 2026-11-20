@@ -9,11 +9,12 @@ layer_shell.ensure_preloaded()
 
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from neodesk import config, paths  # noqa: E402
+from neodesk import config  # noqa: E402
 from neodesk.all_apps import window  # noqa: E402
 from neodesk.settings.backends import packages  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import flip, style  # noqa: E402
+from tests.ui import scratch_home  # noqa: E402
 
 SETTLE_MS = 300
 
@@ -72,7 +73,7 @@ def flip_to_front(overlay: window.AllApps, then: Callable[[], object]) -> None:
 def main() -> int:
     Gtk.init()
     style.Stylesheet(model.builtin("sand"))
-    dirs = paths.resolve()
+    dirs = scratch_home.test_dirs()
     pins_seen: list[tuple[str, ...]] = []
     launched: list[str] = []
     removed: list[str] = []

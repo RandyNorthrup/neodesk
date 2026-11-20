@@ -842,12 +842,14 @@ DRILLS = [
     ),
     Drill(
         "apex-sequence",
-        "the dock test rejects All applications opening over the dock before its tiles have folded",
+        "the dock test rejects All applications opening while the dock is still showing",
         "src/neodesk/dock/window.py",
-        "            self.close(then=self.open_all_apps)",
-        "            self.close()\n            self.open_all_apps()",
+        "        self.close()  # at once, so All applications never appears over the dock (or moves as it goes)\n"
+        "        if app is None:\n            self.open_all_apps()",
+        "        if app is None:\n            self.open_all_apps()\n        self.close()\n        if app is None:\n"
+        "            pass",
         _pytest("tests/ui/test_dock.py"),
-        r"All applications opens once the dock has folded: False",
+        r"the dock is gone the moment All applications opens: False",
     ),
     Drill(
         "settings-gap",

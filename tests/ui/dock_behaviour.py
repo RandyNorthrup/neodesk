@@ -38,7 +38,13 @@ def main() -> int:
     launched: list[str] = []
     opened_all: list[bool] = []
     apps = desktop_entries.installed()
-    dock = window.Dock(theme, config.DockConfig(), False, launched.append, lambda: opened_all.append(True))
+    tiles_when_opened: list[int] = []
+
+    def open_all() -> None:
+        opened_all.append(True)
+        tiles_when_opened.append(visible_tiles())
+
+    dock = window.Dock(theme, config.DockConfig(), False, launched.append, open_all)
     dock.set_pins(apps)
     dock.show()
     loop = GLib.MainLoop()
@@ -76,11 +82,11 @@ def main() -> int:
     def step_open() -> bool:
         print(f"open shows every tile: {visible_tiles() == len(apps) + 1}", flush=True)
         dock._key_pressed(keys, Gdk.KEY_Escape, 0, Gdk.ModifierType(0))
-        GLib.timeout_add(BURST_WAIT_MS, step_closed)
+        print(f"esc closes the dock at once: {visible_tiles() == 0 and not dock.is_open}", flush=True)
+        GLib.timeout_add(SETTLE_MS, step_closed)
         return False
 
     def step_closed() -> bool:
-        print(f"esc folds the tiles back: {visible_tiles() == 0 and not dock.is_open}", flush=True)
         dock.reduced_motion = True
         dock.open()
         print(f"reduced motion opens instantly: {visible_tiles() == len(apps) + 1}", flush=True)
@@ -96,15 +102,11 @@ def main() -> int:
         return False
 
     def step_apex_animated() -> bool:
-        # The tiles fold back first and All applications appears once they are in, so it never opens over the
-        # folding dock (or moves as the dock goes).
+        # The dock is gone before All applications opens, so the menu never appears over it (or moves as it goes).
+        tiles_when_opened.clear()
         dock.tiles[dock.apex][0].emit("clicked")
-        waited = len(opened_all) == 1
-        GLib.timeout_add(BURST_WAIT_MS, lambda: step_apex_opened(waited=waited))
-        return False
-
-    def step_apex_opened(*, waited: bool) -> bool:
-        print(f"All applications opens once the dock has folded: {waited and opened_all == [True, True]}", flush=True)
+        gone_first = tiles_when_opened == [0] and not dock.is_open
+        print(f"the dock is gone the moment All applications opens: {gone_first}", flush=True)
         dock.reduced_motion = True
         dock.wake()
         when_settled(dock, step_woken)

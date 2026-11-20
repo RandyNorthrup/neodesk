@@ -107,7 +107,7 @@ class AllApps:
             self.card.flip()
             self.card.reduced_motion = motion
         self.refresh()
-        self.surface.open(fade=not self.card.reduced_motion)
+        self.surface.open()
         self.front.search.grab_focus()
         files = [a.filename for a in self.apps]
         threading.Thread(

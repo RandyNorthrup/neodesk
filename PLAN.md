@@ -1369,7 +1369,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-MIGRATE",
       "given": "The owner's machine with the Python prototypes",
       "when": "`neodesk migrate` runs",
-      "then": "Prototype files, units, keybindings and Waybar on-click actions are archived as .before-neodesk; Waybar items open the matching Settings pages, the prototype flyout, password-agent, captive-portal and file-index services are disabled, NeoDesk units and binds are enabled; `neodesk migrate --rollback` restores the previous state byte-identical",
+      "then": "The prototypes NeoDesk recreates (launcher, password agent, captive portal, file index) are archived as .before-neodesk and their services disabled, NeoDesk units and binds are enabled; Waybar's configuration and the desktop-menus flyouts are left untouched (owner, 2026-11-20: until NeoDesk's own bar exists); `neodesk migrate --rollback` restores the previous state byte-identical",
       "checks": [
         "behavior",
         "red"
