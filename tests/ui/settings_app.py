@@ -7,6 +7,7 @@ from neodesk.compositor.base import Mode, Monitor
 from neodesk.compositor.hyprland_settings import HyprSettings
 from neodesk.settings.backends import display as dsp
 from neodesk.settings.backends import idle as idl
+from neodesk.settings.backends import network as net
 from neodesk.settings.backends import notifications as nt
 from neodesk.settings.backends import sound as snd
 from neodesk.settings.backends.backlight import Backlight
@@ -55,6 +56,16 @@ MONITORS = [
 MOVED: list[tuple[str, dict[str, object]]] = []  # what the Display page applied
 
 
+# Names come from the outside world and can be any length: one this long must not stretch or overflow the sheet.
+LONG_NAMED = net.WifiNetwork(
+    "A very long network name from a neighbour's mesh router on the fifth floor",
+    40,
+    secured=True,
+    active=False,
+    saved=False,
+)
+
+
 def build() -> tuple[Settings, Desktop]:
     desktop = Desktop(paths.resolve())
     interface = Interface(Gio.Settings.new_with_backend(SCHEMA, Gio.memory_settings_backend_new()))
@@ -72,7 +83,7 @@ def build() -> tuple[Settings, Desktop]:
     pages = [
         appearance.Appearance(desktop, interface, hypr, lambda _t, _l: None, lambda _t, _p: None).spec(),  # type: ignore[arg-type]
         dock_page.DockPage(desktop, hypr, None).spec(),  # type: ignore[arg-type]
-        network.NetworkPage(FakeNetwork()).spec(),  # type: ignore[arg-type]
+        network.NetworkPage(FakeNetwork(nearby=[LONG_NAMED])).spec(),  # type: ignore[arg-type]
         bluetooth.BluetoothPage(FakeBluetooth(), audio).spec(),  # type: ignore[arg-type]
         audio.spec(),
         power.PowerPage(FakePower(), idle).spec(),  # type: ignore[arg-type]

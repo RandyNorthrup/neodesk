@@ -74,6 +74,27 @@ class AllApps:
         """Whether the overlay is showing."""
         return self.surface.is_open
 
+    def prepare(self) -> None:
+        """Do the first open's slow work in advance (the warm host calls this once it has started).
+
+        Building the grid, realizing the window, loading the app icons and laying it all out took ~0.6 s the
+        first time; done here, opening takes as long as every later open (~50 ms).
+        """
+        self.apps = desktop_entries.installed()
+        self.refresh()
+        self.surface.window.realize()
+        display = self.surface.window.get_display()
+        icons = Gtk.IconTheme.get_for_display(display)
+        scale = self.surface.window.get_scale_factor()
+        for app in self.apps:
+            if app.icon is not None:
+                icons.lookup_by_gicon(
+                    app.icon, glass.TILE_ICON_PX, scale, Gtk.TextDirection.NONE, Gtk.IconLookupFlags.PRELOAD
+                )
+        root = self.surface.window.get_child()
+        if root is not None:
+            root.measure(Gtk.Orientation.HORIZONTAL, -1)
+
     def open(self) -> None:
         """Show the All applications side with a fresh app list and an empty search."""
         self.apps = desktop_entries.installed()
@@ -86,7 +107,7 @@ class AllApps:
             self.card.flip()
             self.card.reduced_motion = motion
         self.refresh()
-        self.surface.open()
+        self.surface.open(fade=not self.card.reduced_motion)
         self.front.search.grab_focus()
         files = [a.filename for a in self.apps]
         threading.Thread(

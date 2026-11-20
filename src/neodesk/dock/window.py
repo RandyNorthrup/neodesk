@@ -354,19 +354,21 @@ class Dock:
         self._animate(opening=True)
         self.tiles[self.apex][0].grab_focus()
 
-    def close(self) -> None:
-        """Fold the tiles back into the orb."""
+    def close(self, then: Callable[[], object] | None = None) -> None:
+        """Fold the tiles back into the orb; ``then`` runs once they are all in (at once under reduced motion)."""
         if not self.is_open:
+            if then is not None:
+                then()
             return
         self.is_open = False
         self.catcher.set_visible(False)
         layer_shell.set_layer(self.window, layer_shell.Layer.TOP)
         layer_shell.set_keyboard(self.window, layer_shell.Keyboard.NONE)
-        self._animate(opening=False)
+        self._animate(opening=False, then=then)
         self._update_input_region()
 
-    def _animate(self, *, opening: bool) -> None:
-        """Run the burst on the frame clock.
+    def _animate(self, *, opening: bool, then: Callable[[], object] | None = None) -> None:
+        """Run the burst on the frame clock, then ``then`` (a new burst before the end cancels it).
 
         A timer guarantees the final state even if frames stop arriving (an output that sleeps, a compositor that
         throttles a surface), so the dock is never left half open.
@@ -376,6 +378,8 @@ class Dock:
         self._stop_animation()
         if self.reduced_motion:
             self._place_tiles(elapsed_ms=None)
+            if then is not None:
+                then()
             return
         self._animation_start = None
 
@@ -390,6 +394,8 @@ class Dock:
             self._finish_source = None
             self._stop_animation()
             self._place_tiles(elapsed_ms=None)
+            if then is not None:
+                then()
             return False
 
         self._tick_id = self.fixed.add_tick_callback(tick)
@@ -406,10 +412,12 @@ class Dock:
             self._finish_source = None
 
     def _activated(self, app: desktop_entries.App | None, _button: Gtk.Button) -> None:
-        self.close()
         if app is None:
-            self.open_all_apps()
+            # The tiles fold back into the orb exactly as they burst out, and All applications appears once
+            # they are in: opening it at once drew it over the folding dock, and it moved as the dock went.
+            self.close(then=self.open_all_apps)
         else:
+            self.close()
             self.launch(app.filename)
 
     # Input --------------------------------------------------------------------------------------------------

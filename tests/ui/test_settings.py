@@ -47,6 +47,8 @@ def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "advanced settings are behind an expander: True",
         "an invalid value is explained and not saved: True",
         "a refresh keeps a field being typed in: True",
+        "the sidebar stands apart from the page: True",
+        "every page fits one fixed sheet: True",
         "the sidebar switches pages: True",
         "a slider changes the real setting: True",
         "pages re-read values changed elsewhere: True",
@@ -58,7 +60,7 @@ def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "a screen dragged onto the other snaps beside it: True",
         "the input level meter runs only while shown: True",
         "a slider shows its track: True",
-        "toggle closes: True",
+        "a dropdown's menu does not close Settings: True",
     ]
 
 

@@ -20,6 +20,7 @@ class FakeNetwork:
     enabled: bool = True
     login_page: bool = False
     vpn_active: bool = False
+    nearby: list[net.WifiNetwork] = field(default_factory=list)  # more networks in range than the usual four
     saved: dict[str, net.Details] = field(
         default_factory=lambda: {
             HOME_UUID: net.Details(True, "unknown", "", "", net.IpConfig("auto"), net.IpConfig("auto")),
@@ -38,6 +39,7 @@ class FakeNetwork:
             net.WifiNetwork("Library", 70, secured=True, active=False, saved=True),
             net.WifiNetwork("Cafe Secure", 60, secured=True, active=False, saved=False),
             net.WifiNetwork("Cafe Free", 50, secured=False, active=False, saved=False),
+            *self.nearby,
         ]
 
     def wired(self) -> list[tuple[str, str]]:

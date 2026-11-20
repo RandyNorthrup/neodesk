@@ -1741,7 +1741,121 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 63.8
+    },
+    "menu-focus": {
+      "name": "menu-focus",
+      "claim": "the Settings test rejects an overlay that closes when its own dropdown menu takes focus",
+      "path": "src/neodesk/ui/overlay.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_settings.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "a dropdown's menu does not close Settings: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "6580dcd0d6fe946ae8df07ef17534efb6fcb809700cb862bd95c12fcdfb0201d",
+      "mutated_exit": 1,
+      "observed": "a dropdown's menu does not close Settings: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 35.3
+    },
+    "apex-sequence": {
+      "name": "apex-sequence",
+      "claim": "the dock test rejects All applications opening over the dock before its tiles have folded",
+      "path": "src/neodesk/dock/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_dock.py"
+      ],
+      "expected": "All applications opens once the dock has folded: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "371bf6797f6ae992ffb291a91180d1788e682d74cece4f953da60f74db3bb4be",
+      "mutated_exit": 1,
+      "observed": "All applications opens once the dock has folded: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 75.3
+    },
+    "settings-gap": {
+      "name": "settings-gap",
+      "claim": "the Settings test rejects a sidebar that touches the page",
+      "path": "src/neodesk/settings/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_settings.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "the sidebar stands apart from the page: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "3d4dc86cef998625a29c1e8fbe69a241e09a8530b868a79d0881c9d809767121",
+      "mutated_exit": 1,
+      "observed": "the sidebar stands apart from the page: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 38.8
+    },
+    "settings-width": {
+      "name": "settings-width",
+      "claim": "the Settings test rejects a sheet too narrow for its widest page (it stretches when that page is shown)",
+      "path": "src/neodesk/settings/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_settings.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "every page fits one fixed sheet: (False|\\[)",
+      "baseline_exit": 0,
+      "mutated_sha256": "5286086589f8b1679c073bb8b09995a41b8dae27edcd5924471856f79112b847",
+      "mutated_exit": 0,
+      "observed": null,
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": false,
+      "output": ".                                                                        [100%]\n1 passed, 17 deselected in 21.01s\n",
+      "seconds": 68.7
+    },
+    "long-names": {
+      "name": "long-names",
+      "claim": "the Settings test rejects a long network name stretching the sheet instead of ending in an ellipsis",
+      "path": "src/neodesk/settings/page.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_settings.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "every page fits one fixed sheet: (False|\\[)",
+      "baseline_exit": 0,
+      "mutated_sha256": "8dd6ca0d76dd222451316f16ee971fe25955de0c7b18b1b10388a59afcc5bc3a",
+      "mutated_exit": 1,
+      "observed": "every page fits one fixed sheet: [",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 71.4
     }
   },
-  "source_revision": "daa592ba2c43bd3b120a033b64a6b35f5f28a265"
+  "source_revision": "202d2d130177fdaed173324e86eba7da0cdd1896"
 }

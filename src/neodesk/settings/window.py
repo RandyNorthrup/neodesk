@@ -14,6 +14,7 @@ from neodesk.ui import a11y, overlay  # noqa: E402
 WIDTH_PX = 940
 HEIGHT_PX = 640
 SIDEBAR_PX = 230
+COLUMN_GAP_PX = 20
 CSS = """
 .settings-sidebar row { border-radius: 10px; padding: 6px 10px; }
 .settings-sidebar row:selected { background: rgba(255, 255, 255, 0.14); }
@@ -41,7 +42,7 @@ class Settings:
         display = Gdk.Display.get_default()
         if display is not None:
             Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
-        sheet = Gtk.Box()
+        sheet = Gtk.Box(spacing=COLUMN_GAP_PX)  # the sidebar, the page and the close button each stand apart
         sheet.add_css_class("neodesk-glass")
         sheet.add_css_class("neodesk-sheet")
         sheet.set_size_request(WIDTH_PX, HEIGHT_PX)

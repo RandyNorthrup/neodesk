@@ -90,6 +90,22 @@ def main() -> int:
         dock.open()
         dock.tiles[dock.apex][0].emit("clicked")
         print(f"the apex tile opens All applications: {opened_all == [True]}", flush=True)
+        dock.reduced_motion = False
+        dock.open()
+        GLib.timeout_add(BURST_WAIT_MS, step_apex_animated)
+        return False
+
+    def step_apex_animated() -> bool:
+        # The tiles fold back first and All applications appears once they are in, so it never opens over the
+        # folding dock (or moves as the dock goes).
+        dock.tiles[dock.apex][0].emit("clicked")
+        waited = len(opened_all) == 1
+        GLib.timeout_add(BURST_WAIT_MS, lambda: step_apex_opened(waited=waited))
+        return False
+
+    def step_apex_opened(*, waited: bool) -> bool:
+        print(f"All applications opens once the dock has folded: {waited and opened_all == [True, True]}", flush=True)
+        dock.reduced_motion = True
         dock.wake()
         when_settled(dock, step_woken)
         return False

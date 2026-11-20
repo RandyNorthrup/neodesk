@@ -55,6 +55,7 @@ def test_dock_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "reduced motion opens instantly: True",
         "a tile launches its app and closes: True",
         "the apex tile opens All applications: True",
+        "All applications opens once the dock has folded: True",
         "wake makes the orb fully visible: True",
         "re-pinning rebuilds the tiles: True",
         "opening shows the click catcher: True",

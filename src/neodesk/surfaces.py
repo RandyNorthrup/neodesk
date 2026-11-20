@@ -84,6 +84,7 @@ class Surfaces:
             self._open_all_apps,
         )
         self.all_apps = AllApps(xdg, on_pins_changed=self._pins_changed)
+        GLib.idle_add(self._prepare_all_apps)  # once the session is up, off the critical path
         self.dock.set_pins(resolve_pins(cfg.dock, desktop_entries.installed()))
         self.dock.show()
         self.desktop = Desktop(xdg)
@@ -156,6 +157,10 @@ class Surfaces:
 
     def _open_all_apps(self) -> None:
         self.all_apps.open()
+
+    def _prepare_all_apps(self) -> bool:
+        self.all_apps.prepare()
+        return False
 
     def _pins_changed(self, pinned: tuple[str, ...]) -> None:
         settings = config.with_value(config.load(self.desktop.dirs.config_file), "dock", "pinned", pinned).dock

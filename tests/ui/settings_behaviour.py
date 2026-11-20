@@ -18,6 +18,9 @@ from tests.ui.settings_app import MOVED, build  # noqa: E402
 SETTLE_MS = 300
 
 
+MIN_COLUMN_GAP_PX = 12  # the selected row's highlight must not touch the page
+
+
 def widgets[W: Gtk.Widget](root: Gtk.Widget, kind: type[W]) -> list[W]:
     found: list[W] = []
     child = root.get_first_child()
@@ -120,6 +123,19 @@ def main() -> int:
         settings.list.grab_focus()
         page.refresh()
         print(f"a refresh keeps a field being typed in: {kept and entries[0].get_text() == saved}", flush=True)
+        sidebar_ok, sidebar = settings.list.compute_bounds(settings.surface.window)
+        page_ok, page_box = settings.scroller.compute_bounds(settings.surface.window)
+        gap = page_box.get_x() - (sidebar.get_x() + sidebar.get_width()) if sidebar_ok and page_ok else 0
+        print(f"the sidebar stands apart from the page: {gap >= MIN_COLUMN_GAP_PX}", flush=True)
+        sheet_widths, too_wide = set(), []
+        for spec in settings.specs:
+            settings.show_page(spec.id)
+            settle(lambda: False, 0.05)
+            sheet_widths.add(settings.scroller.get_parent().get_width())  # type: ignore[union-attr]
+            needed = settings.page(spec.id).root.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+            if needed > settings.scroller.get_width():
+                too_wide.append(spec.id)
+        print(f"every page fits one fixed sheet: {(len(sheet_widths) == 1 and not too_wide) or too_wide}", flush=True)
         settings.list.select_row(settings.list.get_row_at_index(15))
         print(f"the sidebar switches pages: {settings.current == 'about'}", flush=True)
         dock = settings.page("dock")
@@ -135,6 +151,34 @@ def main() -> int:
         GLib.timeout_add(SETTLE_MS, lambda: step_drawn(sliders[1]))
         return False
 
+    def step_menu() -> bool:
+        # Opening a dropdown moves keyboard focus into its menu; the overlay took that for focus leaving and
+        # closed Settings the moment a dropdown was clicked.
+        dropdown = widgets(settings.page("dock").root, Gtk.DropDown)[0]
+        dropdown.activate()
+        GLib.timeout_add(SETTLE_MS, lambda: step_menu_open(dropdown))
+        return False
+
+    def step_menu_open(dropdown: Gtk.DropDown) -> bool:
+        popovers = widgets(dropdown, Gtk.Popover)
+        shown = bool(popovers) and popovers[0].get_visible()
+        # Hyprland moves keyboard focus into the menu, so the Settings window stops being active; the test
+        # compositor does not, so the test makes the window report it.
+        window = settings.surface.window
+        active = [True]
+        window.is_active = lambda: active[0]  # type: ignore[method-assign]
+        window.notify("is-active")  # Settings has had the keyboard
+        active[0] = False
+        window.notify("is-active")  # and now the menu has it
+        kept = settings.is_open
+        if popovers:
+            popovers[0].popdown()
+        window.notify("is-active")  # focus really leaves, no menu open: Settings closes
+        closes_otherwise = not settings.is_open
+        print(f"a dropdown's menu does not close Settings: {shown and kept and closes_otherwise}", flush=True)
+        loop.quit()
+        return False
+
     def step_drawn(slider: Gtk.Scale) -> bool:
         # GTK sizes a slider's track from its knob's border; styling the knob without one collapsed the track
         # to nothing, leaving a bare knob.
@@ -143,8 +187,7 @@ def main() -> int:
             parts.append(parts[-1].get_next_sibling())
         troughs = [part for part in parts if part is not None and part.get_css_name() == "trough"]
         print(f"a slider shows its track: {len(troughs) == 1 and troughs[0].get_height() > 0}", flush=True)
-        print(f"toggle closes: {not settings.toggle()}", flush=True)
-        loop.quit()
+        GLib.timeout_add(SETTLE_MS, step_menu)
         return False
 
     settings.open("privacy")

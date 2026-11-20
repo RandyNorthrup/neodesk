@@ -61,7 +61,13 @@ window {{
 .neodesk-glass .accent-text {{ color: {theme.accent_text.hex}; }}
 .neodesk-sheet {{ border-radius: {radius_px}px; }}
 .neodesk-field {{ background: {_rgba(theme.base, FIELD_ALPHA)}; color: {theme.hi.hex}; }}
-.neodesk-glass *:focus-visible {{ outline: 2px solid {FOCUS_RING.hex}; outline-offset: 2px; }}
+/* The keyboard focus ring, on the controls one tabs between only. On every widget (`*`) it also outlined
+   containers, flickering around the whole sheet as GTK redrew the text caret, and a text field shows its focus
+   with the caret anyway. */
+.neodesk-glass button:focus-visible, .neodesk-glass switch:focus-visible, .neodesk-glass check:focus-visible,
+.neodesk-glass radio:focus-visible, .neodesk-glass scale:focus-visible {{
+  outline: 2px solid {FOCUS_RING.hex}; outline-offset: 2px;
+}}
 
 /* GTK's built-in style paints its own greys and blue on every control; on NeoDesk's glass the controls are tints
    of the theme instead, so nothing reads as a grey block. */

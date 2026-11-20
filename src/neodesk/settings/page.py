@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402 - must follow gi.require_version
 
 from neodesk.settings import controls as c  # noqa: E402
 from neodesk.settings.arrangement_view import ArrangementView  # noqa: E402
@@ -288,7 +288,7 @@ class Page:
 
     def _item_row(self, control: c.Items, items: list[str], index: int, item: str) -> Gtk.Widget:
         row = Gtk.Box(spacing=6)
-        row.append(Gtk.Label(label=control.describe(item), xalign=0, hexpand=True))
+        row.append(Gtk.Label(label=control.describe(item), xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
         buttons: list[tuple[str, str, Callable[[], list[str]]]] = []
         if control.reorderable:
             buttons += [
@@ -336,9 +336,11 @@ class Page:
             image.set_pixel_size(APP_ICON_PX)
             line.append(image)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-        text.append(Gtk.Label(label=row.title, xalign=0))
+        # Names come from the outside world (network names, device and app names) and can be any length: a long
+        # one ends in "…" instead of stretching the sheet or pushing the buttons out of it.
+        text.append(Gtk.Label(label=row.title, xalign=0, ellipsize=Pango.EllipsizeMode.END))
         if row.detail:
-            detail = Gtk.Label(label=row.detail, xalign=0)
+            detail = Gtk.Label(label=row.detail, xalign=0, ellipsize=Pango.EllipsizeMode.END)
             detail.add_css_class("settings-detail")
             text.append(detail)
         line.append(text)

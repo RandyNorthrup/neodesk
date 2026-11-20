@@ -831,6 +831,42 @@ DRILLS = [
         _pytest("tests/ui/test_dock.py"),
         r"the orb does not jump when the pointer comes near: False",
     ),
+    Drill(
+        "menu-focus",
+        "the Settings test rejects an overlay that closes when its own dropdown menu takes focus",
+        "src/neodesk/ui/overlay.py",
+        "        elif self._was_active and not _popover_open(self.window):",
+        "        elif self._was_active:",
+        _pytest("tests/ui/test_settings.py", "-k", "behaviour"),
+        r"a dropdown's menu does not close Settings: False",
+    ),
+    Drill(
+        "apex-sequence",
+        "the dock test rejects All applications opening over the dock before its tiles have folded",
+        "src/neodesk/dock/window.py",
+        "            self.close(then=self.open_all_apps)",
+        "            self.close()\n            self.open_all_apps()",
+        _pytest("tests/ui/test_dock.py"),
+        r"All applications opens once the dock has folded: False",
+    ),
+    Drill(
+        "settings-gap",
+        "the Settings test rejects a sidebar that touches the page",
+        "src/neodesk/settings/window.py",
+        "        sheet = Gtk.Box(spacing=COLUMN_GAP_PX)",
+        "        sheet = Gtk.Box()",
+        _pytest("tests/ui/test_settings.py", "-k", "behaviour"),
+        r"the sidebar stands apart from the page: False",
+    ),
+    Drill(
+        "long-names",
+        "the Settings test rejects a long network name stretching the sheet instead of ending in an ellipsis",
+        "src/neodesk/settings/page.py",
+        "        text.append(Gtk.Label(label=row.title, xalign=0, ellipsize=Pango.EllipsizeMode.END))",
+        "        text.append(Gtk.Label(label=row.title, xalign=0))",
+        _pytest("tests/ui/test_settings.py", "-k", "behaviour"),
+        r"every page fits one fixed sheet: (False|\[)",
+    ),
 ]
 
 
