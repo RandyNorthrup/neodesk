@@ -130,9 +130,9 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 163 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/bars.py`, `bar/sources.py` and 36 more |
+| `E402` | 130 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/bars.py`, `bar/main.py` and 36 more |
 | `FBT001` | 23 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
-| `PLC0415` | 12 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
+| `PLC0415` | 14 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/window.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
 | `FBT003` | 9 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `attr-defined` | 5 | an attribute PyGObject adds at run time | `dock/window.py`, `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py` and 1 more |
@@ -1405,7 +1405,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-BAR",
       "given": "Every monitor of the session",
       "when": "NeoDesk's bar is enabled",
-      "then": "One 30 px bar per monitor reserves its space and shows the owner's workspaces (special ones hidden), clock, Bluetooth, network, volume and battery with Waybar's exact text and CSS; it follows Hyprland, NetworkManager, BlueZ, PipeWire and UPower without polling, and follows monitors being added and removed",
+      "then": "`neodesk bar` (its own process, neodesk-bar.service; it exits while the bar is disabled) shows one 30 px bar per monitor that draws text glyph for glyph as Waybar's GTK 3 did, reserves its space and shows the owner's workspaces (special ones hidden), clock, Bluetooth, network, volume and battery with Waybar's exact text and CSS; it follows Hyprland, NetworkManager, BlueZ, PipeWire and UPower without polling, and follows monitors being added and removed",
       "checks": [
         "behavior",
         "red"
@@ -2449,15 +2449,31 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         },
         {
-          "path": "src/neodesk/surfaces.py",
-          "action": "modify"
-        },
-        {
           "path": "src/neodesk/ui/layer_shell.py",
           "action": "modify"
         },
         {
           "path": "docs/config.md",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/bar/main.py",
+          "action": "create"
+        },
+        {
+          "path": "data/systemd/neodesk-bar.service",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/cli.py",
+          "action": "modify"
+        },
+        {
+          "path": "packaging/arch/PKGBUILD",
+          "action": "modify"
+        },
+        {
+          "path": "tests/golden/cli/help.txt",
           "action": "modify"
         }
       ],

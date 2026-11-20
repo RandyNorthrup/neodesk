@@ -154,6 +154,19 @@ def _warm_command(dirs: paths.XdgDirs) -> int:
     return warm.serve(dirs)
 
 
+def _bar_command(dirs: paths.XdgDirs) -> int:
+    settings = config.load(dirs.config_file)
+    if not settings.bar.enabled:  # Waybar is still the bar: never show a second one
+        print("neodesk: the bar is off ([bar] enabled = false in the config)")
+        return EXIT_OK
+    from neodesk.ui import layer_shell  # noqa: PLC0415 - imports GTK; only this command needs it
+
+    layer_shell.ensure_preloaded()
+    from neodesk.bar import main as bar_main  # noqa: PLC0415
+
+    return bar_main.serve(dirs, settings)
+
+
 def _print_results(query: str, dirs: paths.XdgDirs) -> int:
     from neodesk import desktop_entries  # noqa: PLC0415 - Gio only, no display needed
     from neodesk.indexer import store  # noqa: PLC0415
@@ -226,6 +239,7 @@ def build_parser() -> argparse.ArgumentParser:
         "page", nargs="?", default="", help="a page: network, bluetooth, sound, display, power, keyboard, …"
     )
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
+    sub.add_parser("bar", help="run the bar, in place of Waybar (started by neodesk-bar.service)")
     sub.add_parser("ping", help="check that the warm host answers")
     migrate = sub.add_parser("migrate", help="replace the desktop-menus prototypes with NeoDesk (or undo it)")
     migrate.add_argument("--rollback", action="store_true", help="put everything back as it was before")
@@ -246,6 +260,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
         "warm": lambda: _warm_command(dirs),
+        "bar": lambda: _bar_command(dirs),
         "migrate": lambda: _migrate_command(dirs, rollback=args.rollback),
     }
     return commands[args.command]()

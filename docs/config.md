@@ -90,6 +90,10 @@ network, volume, battery and the tray on the right, with the same text and look.
 shows a thumbnail of that workspace, as the waybar-workspace-preview plugin did. The bar stays off until it takes
 over from Waybar.
 
+The bar is a program of its own, `neodesk bar`, started by `neodesk-bar.service` (as Waybar was its own program).
+It draws text the way GTK 3 did for Waybar, glyph for glyph, and while `enabled` is false it exits at once, so it
+never shows a second bar next to Waybar.
+
 | Key | Default | Values | Meaning |
 |---|---|---|---|
 | `enabled` | `false` | `true`, `false` | Show NeoDesk's bar (in place of Waybar) |

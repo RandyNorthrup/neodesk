@@ -970,6 +970,15 @@ DRILLS = [
         _pytest("tests/ui/test_bar.py", "-k", "bars_follow"),
         r"a new monitor gets its own bar, named for its output: False",
     ),
+    Drill(
+        "bar-text-rendering",
+        "the bar test rejects GTK 4's fractional text placement, which drew every item 1-3 px off Waybar's",
+        "src/neodesk/bar/bars.py",
+        "    settings.props.gtk_font_rendering = Gtk.FontRendering.MANUAL\n",
+        "",
+        _pytest("tests/ui/test_bar.py", "-k", "bars_follow"),
+        r"the bar draws text as Waybar's GTK 3 did: False",
+    ),
 ]
 
 

@@ -1,0 +1,15 @@
+[Unit]
+Description=NeoDesk bar (in place of Waybar: workspaces with thumbnails, clock, status items, tray)
+Documentation=https://github.com/RandyNorthrup/neodesk
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+# Does nothing while [bar] enabled is false in the config, so it never shows a second bar next to Waybar.
+ExecStart=/usr/bin/neodesk bar
+# Exits when the compositor goes away; come back for the next session.
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

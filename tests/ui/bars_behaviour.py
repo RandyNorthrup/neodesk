@@ -77,6 +77,8 @@ def main() -> int:
     style.Stylesheet(model.builtin("rose-gold"))
     display = Gdk.Display.get_default()
     assert display is not None
+    bars.text_like_waybar(display)
+    assert display is not None
     monitor = display.get_monitors().get_item(0)
     assert isinstance(monitor, Gdk.Monitor)
     connector = monitor.get_connector() or ""
@@ -95,6 +97,11 @@ def main() -> int:
 
     def step_shown() -> bool:
         say("one bar per monitor", list(manager.bars) == [connector])
+        own = Gtk.Settings.get_for_display(display).props
+        say(
+            "the bar draws text as Waybar's GTK 3 did",
+            (own.gtk_font_rendering == Gtk.FontRendering.MANUAL and own.gtk_hint_font_metrics),
+        )
         say("the workspaces come from Hyprland", list(bar().workspace_buttons) == [1, 2])
         say(
             "without Bluetooth or NetworkManager the items say so",

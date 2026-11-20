@@ -163,3 +163,11 @@ def test_overlay_commands_send_their_request(
     monkeypatch.setattr(cli, "_warm_request", send)
     assert cli.main(argv) == cli.EXIT_OK
     assert sent == [ipc.Request(request_name, dict(args))]
+
+
+def test_the_bar_does_nothing_while_waybar_is_the_bar(
+    xdg_env: paths.XdgDirs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert not config.load(xdg_env.config_file).bar.enabled
+    assert cli.main(["bar"]) == cli.EXIT_OK  # returns before touching the display or re-executing
+    assert "the bar is off" in capsys.readouterr().out

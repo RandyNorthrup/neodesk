@@ -2088,7 +2088,30 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 37.0
+    },
+    "bar-text-rendering": {
+      "name": "bar-text-rendering",
+      "claim": "the bar test rejects GTK 4's fractional text placement, which drew every item 1-3 px off Waybar's",
+      "path": "src/neodesk/bar/bars.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "bars_follow"
+      ],
+      "expected": "the bar draws text as Waybar's GTK 3 did: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "2e47a28c245f6e720100acfa64ce0a5d074b7a9d699237552806ca78fa14c647",
+      "mutated_exit": 1,
+      "observed": "the bar draws text as Waybar's GTK 3 did: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 23.0
     }
   },
-  "source_revision": "b1d5b5b68c5da4c576e4900b1f405f2a67b7ada4"
+  "source_revision": "a0a68b8919162c7b4bf67945dc494e23422f1ece"
 }
