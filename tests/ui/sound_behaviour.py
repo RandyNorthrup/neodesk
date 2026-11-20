@@ -163,6 +163,13 @@ class Scenario:
         say("the volume item opens the built-in flyout", opened)
         if manager.flyout is not None:
             manager.flyout.menu.close()
+        bar._clicked("battery", bar.items["battery"], window.LEFT_BUTTON)
+        say(
+            "the battery item opens the built-in power flyout",
+            manager.flyout is not None and manager.flyout.menu.is_open and manager.flyout.menu.spec.title == "Power",
+        )
+        if manager.flyout is not None:
+            manager.flyout.menu.close()
         bar.commands = window.Commands(left={"volume": "pavucontrol"}, right={})
         bar.run = lambda command, _anchor: ran.append(command)
         bar._clicked("volume", bar.items["volume"], window.LEFT_BUTTON)

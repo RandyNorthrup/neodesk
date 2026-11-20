@@ -1,9 +1,13 @@
 """The flyouts' frame and the sound flyout's wording, as desktop-menus had them."""
 
+import datetime as dt
+import time
+from pathlib import Path
+
 import pytest
 
-from neodesk.bar import audio
-from neodesk.bar.flyouts import frame, sound
+from neodesk.bar import audio, power
+from neodesk.bar.flyouts import battery, frame, sound
 
 
 def test_long_names_end_in_an_ellipsis() -> None:
@@ -79,3 +83,69 @@ def device(  # noqa: PLR0913 - one argument per property a device can have
 )
 def test_devices_are_named_in_plain_words(node: audio.Device, words: tuple[str, str, str]) -> None:
     assert sound.describe(node) == words
+
+
+def power_with(profile: str | None) -> power.Power:
+    source = power.Power(None)
+    source.profile = profile
+    return source
+
+
+def keep_awake(tmp_path: Path, state: power.Awake | None, *, lid_preference: bool = False) -> power.KeepAwake:
+    awake = power.KeepAwake(None, tmp_path / "state.json", tmp_path / "lid")
+    awake.state = state
+    if lid_preference:
+        (tmp_path / "lid").write_text("on", encoding="utf-8")
+    return awake
+
+
+def rows_of(sections: list[frame.Section]) -> list[tuple[str, str, bool]]:
+    return [
+        (item.cells.get("name", item.cells.get("label", "")), item.cells.get("status", ""), item.active)
+        for section in sections
+        for item in section.items
+    ]
+
+
+def test_power_modes_and_keep_awake_off(tmp_path: Path) -> None:
+    sections = battery.build(power_with("balanced"), keep_awake(tmp_path, None))
+    assert [s.title for s in sections] == ["POWER MODE", "KEEP AWAKE"]
+    assert rows_of(sections) == [
+        ("Power saver", "", False),
+        ("Balanced", "", True),
+        ("Performance", "", False),
+        ("Off", "", True),
+        ("For 1 hour", "", False),
+        ("For 2 hours", "", False),
+        ("Until I turn it off", "", False),
+        ("Also with the lid closed", "off", False),
+    ]
+
+
+def test_without_power_profiles_the_menu_says_so(tmp_path: Path) -> None:
+    modes = battery.build(power_with(None), keep_awake(tmp_path, None))[0]
+    assert [item.cells for item in modes.items] == [
+        {"label": "Power modes unavailable (power-profiles-daemon is not running)"}
+    ]
+
+
+def test_a_timed_keep_awake_shows_when_it_ends(tmp_path: Path) -> None:
+    until = dt.datetime(2026, 11, 20, 15, 25, tzinfo=dt.UTC).timestamp()
+    ends = time.strftime("%-I:%M %p", time.localtime(until))  # in this machine's time zone, as the flyout shows it
+    sections = battery.build(power_with("balanced"), keep_awake(tmp_path, power.Awake(until, lid=True, choice=3600)))
+    awake_rows = rows_of(sections)[3:]
+    assert awake_rows[0] == ("Off", "", False)
+    assert awake_rows[1] == ("For 1 hour", f"until {ends}", True)
+    assert awake_rows[-1] == ("Also with the lid closed", "on", True)
+
+
+def test_the_lid_option_shows_the_saved_preference_while_off(tmp_path: Path) -> None:
+    sections = battery.build(power_with("balanced"), keep_awake(tmp_path, None, lid_preference=True))
+    assert rows_of(sections)[-1] == ("Also with the lid closed", "on", True)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"), [(59, "0 min"), (600, "10 min"), (3600, "1 h 0 min"), (7500, "2 h 5 min")]
+)
+def test_durations(seconds: int, text: str) -> None:
+    assert battery.duration(seconds) == text

@@ -153,5 +153,6 @@ def test_the_sound_flyout(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "and it stops following the devices: True",
         "a click anywhere else closes it: True",
         "the volume item opens the built-in flyout: True",
+        "the battery item opens the built-in power flyout: True",
         "a configured command takes its place: True",
     ]

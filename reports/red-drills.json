@@ -2394,7 +2394,49 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 14.7
+    },
+    "keep-awake-follows": {
+      "name": "keep-awake-follows",
+      "claim": "the power test rejects keep awake that is only read when asked (the flyout opened showing a stale state)",
+      "path": "src/neodesk/bar/power.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_bar_power.py"
+      ],
+      "expected": "FAILED .*test_keep_awake_follows_its_unit_and_starts_and_stops_it",
+      "baseline_exit": 0,
+      "mutated_sha256": "e2ff283c61de2b928a247863e682ccac7765bbecf899f9344c4b79897d5fe22b",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/integration/test_bar_power.py::test_keep_awake_follows_its_unit_and_starts_and_stops_it",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 13.4
+    },
+    "battery-charge-rounding": {
+      "name": "battery-charge-rounding",
+      "claim": "the power test rejects a charge rounded to nearest where Waybar (the kernel) rounds down",
+      "path": "src/neodesk/bar/flyouts/battery.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_bar_power.py"
+      ],
+      "expected": "FAILED .*test_the_battery_and_power_mode_are_read_and_followed",
+      "baseline_exit": 0,
+      "mutated_sha256": "09f7ef173149ddaab33cda4e92f709c830a648bf922af99c30b58a8227172057",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/integration/test_bar_power.py::test_the_battery_and_power_mode_are_read_and_followed",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 10.9
     }
   },
-  "source_revision": "4045ab2125d0210709af3e3c391fa147221505c0"
+  "source_revision": "622cc430b1ffb159036d0a425b53518293274f5d"
 }

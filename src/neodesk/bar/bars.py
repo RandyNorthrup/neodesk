@@ -11,9 +11,9 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gio", "2.0")
 from gi.repository import Gdk, Gio  # noqa: E402 - must follow gi.require_version
 
-from neodesk import config  # noqa: E402
-from neodesk.bar import audio, sources, text, thumbnails, tray, window  # noqa: E402
-from neodesk.bar.flyouts import sound  # noqa: E402
+from neodesk import config, paths  # noqa: E402
+from neodesk.bar import audio, power, sources, text, thumbnails, tray, window  # noqa: E402
+from neodesk.bar.flyouts import battery, sound  # noqa: E402
 from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
 from neodesk.settings.backends import bluetooth as bt  # noqa: E402
 from neodesk.settings.backends.network import NMClient  # noqa: E402
@@ -66,7 +66,13 @@ class Bars:
         sources.watch_bluetooth(bluetooth, self._bluetooth_changed)
         sources.watch_network(network, self._network_changed)
         sources.watch_battery(self._battery_changed, feeds.system_bus)
-        self.flyout: sound.SoundFlyout | None = None
+        self.power = power.Power(feeds.system_bus)
+        xdg = paths.resolve()
+        runtime = xdg.runtime_dir or xdg.state_home  # the state file is only read while the unit runs
+        self.keep_awake = power.KeepAwake(
+            feeds.session_bus, runtime / "keep-awake.json", xdg.state_home / "keep-awake-lid"
+        )
+        self.flyout: sound.SoundFlyout | battery.BatteryFlyout | None = None
         self.wiring = window.Wiring(
             window.Commands.of(settings), self._switch_to, previews=self.previews, flyout=self._open_flyout
         )
@@ -125,9 +131,12 @@ class Bars:
 
         While it is open its click-catcher covers the bar too, so a second click on the item closes it.
         """
-        if item != "volume":
+        if item == "volume":
+            self.flyout = sound.SoundFlyout(self.volume, anchor)
+        elif item == "battery":
+            self.flyout = battery.BatteryFlyout(self.power, self.keep_awake, anchor)
+        else:
             return False
-        self.flyout = sound.SoundFlyout(self.volume, anchor)
         self.flyout.open()
         return True
 

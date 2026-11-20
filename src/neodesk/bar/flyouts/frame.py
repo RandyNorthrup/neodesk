@@ -387,6 +387,7 @@ class Menu:
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
         self.search = Gtk.SearchEntry(placeholder_text=spec.placeholder)
         self.sliders: list[tuple[Control, Gtk.Scale, Gtk.Label]] = []
+        self.info_grid: Gtk.Grid | None = None
         self.panel = self._panel()
 
     @property
@@ -405,9 +406,14 @@ class Menu:
         """Dismiss the menu."""
         self.flyout.close()
 
-    def update(self, sections: list[Section], controls: Sequence[int] = ()) -> None:
-        """Show new ``sections`` (and slider values, unless a slider is being dragged)."""
+    def update(
+        self, sections: list[Section], controls: Sequence[int] = (), info: list[tuple[str, str]] | None = None
+    ) -> None:
+        """Show new ``sections``, ``info`` facts, and slider values (unless a slider is being dragged)."""
         self.populate(sections)
+        if info is not None and info != self.spec.info and self.info_grid is not None:
+            self.spec.info = info
+            self._fill_info(self.info_grid)
         for (control, slider, value_label), value in zip(self.sliders, controls, strict=False):
             if slider.has_focus() or round(slider.get_value()) == value:
                 continue  # never move a slider out from under the pointer or the keyboard
@@ -600,6 +606,14 @@ class Menu:
         self._section_title(panel, self.spec.info_title)
         grid = Gtk.Grid(column_spacing=24, row_spacing=4)
         grid.add_css_class("info")
+        self._fill_info(grid)
+        grid.set_margin_bottom(4)
+        panel.append(grid)
+        self.info_grid = grid
+
+    def _fill_info(self, grid: Gtk.Grid) -> None:
+        while (child := grid.get_first_child()) is not None:
+            grid.remove(child)
         for index, (key, value) in enumerate(self.spec.info):
             key_label = Gtk.Label(label=key, xalign=0.0)
             key_label.add_css_class("info-label")
@@ -607,8 +621,6 @@ class Menu:
             value_label.add_css_class("info-value")
             grid.attach(key_label, 0, index, 1, 1)
             grid.attach(value_label, 1, index, 1, 1)
-        grid.set_margin_bottom(4)
-        panel.append(grid)
 
     def _controls(self, panel: Gtk.Box) -> None:
         self._section_title(panel, self.spec.controls_title)
