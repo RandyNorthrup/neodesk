@@ -12,10 +12,9 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gdk, Gio  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config, paths  # noqa: E402
-from neodesk.bar import audio, power, sources, text, thumbnails, tray, window  # noqa: E402
-from neodesk.bar.flyouts import battery, sound  # noqa: E402
+from neodesk.bar import audio, bluez, power, sources, text, thumbnails, tray, window  # noqa: E402
+from neodesk.bar.flyouts import battery, bluetooth, sound  # noqa: E402
 from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
-from neodesk.settings.backends import bluetooth as bt  # noqa: E402
 from neodesk.settings.backends.network import NMClient  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -27,7 +26,6 @@ class Feeds:
     """Where the bar's state comes from (None: not available here, e.g. no Bluetooth adapter)."""
 
     hyprland: sources.Hyprland | None
-    bluetooth: bt.Bluetooth | None
     network: NMClient | None
     system_bus: Gio.DBusConnection | None
     session_bus: Gio.DBusConnection | None
@@ -39,14 +37,15 @@ class Bars:
     def __init__(self, settings: config.BarConfig, display: Gdk.Display, feeds: Feeds, home: Path) -> None:
         """Read everything once and start following changes (nothing is shown until ``show``)."""
         self.settings, self.display = settings, display
-        hyprland, bluetooth, network = feeds.hyprland, feeds.bluetooth, feeds.network
-        self.hyprland, self.bluetooth, self.network = hyprland, bluetooth, network
+        hyprland, network = feeds.hyprland, feeds.network
+        self.hyprland, self.network = hyprland, network
+        self.bluez = bluez.BlueZ(feeds.system_bus, feeds.session_bus)
         self.css = window.install_css(display)
         self.bars: dict[str, window.Bar] = {}
         self.state = window.State(
             workspaces=self._workspaces(),
             now=dt.datetime.now().astimezone(),
-            bluetooth=sources.bluetooth_state(bluetooth),
+            bluetooth=None,  # known once BlueZ has answered
             network=sources.network_state(network),
             volume=None,
             battery=sources.battery(),
@@ -63,7 +62,7 @@ class Bars:
         if hyprland is not None:
             hyprland.watch(self._workspaces_changed)
         sources.watch_minutes(self._minute)
-        sources.watch_bluetooth(bluetooth, self._bluetooth_changed)
+        self.bluez.listeners.append(self._bluetooth_changed)
         sources.watch_network(network, self._network_changed)
         sources.watch_battery(self._battery_changed, feeds.system_bus)
         self.power = power.Power(feeds.system_bus)
@@ -72,7 +71,7 @@ class Bars:
         self.keep_awake = power.KeepAwake(
             feeds.session_bus, runtime / "keep-awake.json", xdg.state_home / "keep-awake-lid"
         )
-        self.flyout: sound.SoundFlyout | battery.BatteryFlyout | None = None
+        self.flyout: sound.SoundFlyout | battery.BatteryFlyout | bluetooth.BluetoothFlyout | None = None
         self.wiring = window.Wiring(
             window.Commands.of(settings), self._switch_to, previews=self.previews, flyout=self._open_flyout
         )
@@ -135,6 +134,8 @@ class Bars:
             self.flyout = sound.SoundFlyout(self.volume, anchor)
         elif item == "battery":
             self.flyout = battery.BatteryFlyout(self.power, self.keep_awake, anchor)
+        elif item == "bluetooth":
+            self.flyout = bluetooth.BluetoothFlyout(self.bluez, anchor)
         else:
             return False
         self.flyout.open()
@@ -157,7 +158,7 @@ class Bars:
         self._refresh()
 
     def _bluetooth_changed(self) -> None:
-        self.state.bluetooth = sources.bluetooth_state(self.bluetooth)
+        self.state.bluetooth = self.bluez.state()
         self._refresh()
 
     def _network_changed(self) -> None:

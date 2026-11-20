@@ -6,8 +6,7 @@ from typing import Any
 import dbus
 from gi.repository import Gio
 
-from neodesk.bar import sources, text
-from neodesk.settings.backends import bluetooth as bt
+from neodesk.bar import bluez, sources, text
 from neodesk.settings.backends.network import NM
 from tests.integration.nm_mock import mock_object, report, spin
 
@@ -48,24 +47,26 @@ def network() -> None:
 
 def bluetooth() -> None:
     mock = dbus.Interface(dbus.SystemBus().get_object("org.bluez", "/"), "org.bluez.Mock")
-    report("no adapter: no Bluetooth state", sources.bluetooth_state(bt.Bluetooth()) is None)
-    report("no backend: no Bluetooth state", sources.bluetooth_state(None) is None)
-    sources.watch_bluetooth(None, lambda: None)
+    cache = bluez.BlueZ(Gio.bus_get_sync(Gio.BusType.SYSTEM))
+    spin(lambda: False, 0.3)
+    report("no adapter: no Bluetooth state", cache.state() is None)
+    report("no BlueZ: no Bluetooth state", bluez.BlueZ(None).state() is None)
+    changes: list[int] = []
+    cache.listeners.append(lambda: changes.append(1))
     mock.AddAdapter("hci0", "laptop")
     phone = mock.AddDevice("hci0", PHONE, "Phone")
-    backend = bt.Bluetooth()
     report(
-        "an adapter that is on, with nothing connected",
-        sources.bluetooth_state(backend) == text.BluetoothState(powered=True),
+        "an adapter appearing is heard: on, nothing connected",
+        spin(lambda: cache.state() == text.BluetoothState(powered=True)),
     )
-    changes: list[int] = []
-    sources.watch_bluetooth(backend, lambda: changes.append(1))
+    report("the device appeared in the cache", spin(lambda: [d.name for d in cache.devices()] == ["Phone"]))
+    heard = len(changes)
     # The template's Connect announces the change without storing it; BlueZ stores it.
     generic_of("org.bluez", phone).UpdateProperties("org.bluez.Device1", {"Connected": dbus.Boolean(True)})
-    report("a device connecting is heard", spin(lambda: changes))
+    report("a device connecting is heard", spin(lambda: len(changes) > heard))
     report(
         "the connected device is named",
-        spin(lambda: sources.bluetooth_state(backend) == text.BluetoothState(powered=True, device="Phone")),
+        spin(lambda: cache.state() == text.BluetoothState(powered=True, device="Phone")),
     )
 
 

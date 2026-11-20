@@ -130,17 +130,17 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 137 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 40 more |
+| `E402` | 136 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 41 more |
 | `FBT001` | 23 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 14 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 11 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
 | `FBT003` | 9 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `PLR2004` | 5 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `bar/tray.py`, `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
 | `attr-defined` | 5 | an attribute PyGObject adds at run time | `dock/window.py`, `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py` and 1 more |
+| `PLR0913` | 3 | a signature fixed by libnm or GIO | `bar/bluez.py`, `launcher/sources_web.py`, `settings/backends/password_agent.py` |
 | `RUF001` | 3 | a typographic character shown to people (a multiplication sign, a degree sign) | `all_apps/model.py`, `settings/backends/about.py` |
 | `arg-type` | 3 | mypy cannot see that a fake or a GI value has the needed type | `indexer/service.py`, `settings/backends/power.py`, `settings/pages/privacy.py` |
 | `B310` | 2 | bandit's twin of S310 | `launcher/sources_web.py` |
-| `PLR0913` | 2 | a signature fixed by libnm or GIO | `launcher/sources_web.py`, `settings/backends/password_agent.py` |
 | `PLR0917` | 2 | a signature fixed by libnm or GIO | `launcher/sources_web.py`, `settings/backends/password_agent.py` |
 | `S310` | 2 | urlopen of the single allowed suggestion endpoint, checked first | `launcher/sources_web.py` |
 | `B105` | 1 | an on-screen label containing the word 'password', not a secret | `settings/backends/password_agent.py` |
@@ -2546,6 +2546,26 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         },
         {
           "path": "tests/integration/test_bar_power.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/bluez.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/flyouts/bluetooth.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/bluetooth_behaviour.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_bar_bluez.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/test_bar_bluez.py",
           "action": "create"
         }
       ],

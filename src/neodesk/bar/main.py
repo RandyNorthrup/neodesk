@@ -18,34 +18,31 @@ from gi.repository import Gdk, Gio, GLib, GLibUnix, Gtk  # noqa: E402 - must fol
 
 from neodesk import config, paths  # noqa: E402
 from neodesk.bar import bars, sources  # noqa: E402
-from neodesk.settings.backends import bluetooth as bt  # noqa: E402
 from neodesk.settings.backends import network as net  # noqa: E402
 
 log = logging.getLogger(__name__)
 
 
 def feeds() -> bars.Feeds:
-    """The bar's sources on this machine (None where a service is missing, e.g. no Bluetooth)."""
-    try:
-        bluetooth: bt.Bluetooth | None = bt.Bluetooth()
-    except GLib.Error:
-        bluetooth = None
+    """The bar's sources on this machine (None where a service is missing, e.g. no NetworkManager)."""
     try:
         client = net.NM.Client.new(None)
     except GLib.Error:
         client = None
-    try:
-        session: Gio.DBusConnection | None = Gio.bus_get_sync(Gio.BusType.SESSION)
-    except GLib.Error:
-        session = None
     folder = sources.hyprland_dir()
     return bars.Feeds(
         hyprland=sources.Hyprland(folder) if folder is not None and folder.is_dir() else None,
-        bluetooth=bluetooth,
         network=client,
-        system_bus=bluetooth.bus if bluetooth is not None else None,
-        session_bus=session,
+        system_bus=_bus(Gio.BusType.SYSTEM),
+        session_bus=_bus(Gio.BusType.SESSION),
     )
+
+
+def _bus(kind: Gio.BusType) -> Gio.DBusConnection | None:
+    try:
+        return Gio.bus_get_sync(kind)
+    except GLib.Error:
+        return None
 
 
 def serve(dirs: paths.XdgDirs, settings: config.Config) -> int:

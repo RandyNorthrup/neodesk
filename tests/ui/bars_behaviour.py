@@ -89,7 +89,7 @@ def main() -> int:
     atexit.register(daemon.terminate)  # however this script ends: a left-over daemon holds the test's output open
     app = FakeApp(connect())
     app.export()
-    feeds = bars.Feeds(sources.Hyprland(folder), None, None, None, connect())
+    feeds = bars.Feeds(sources.Hyprland(folder), None, None, connect())
     manager = bars.Bars(config.BarConfig(clock_click="clock-menu"), display, feeds, Path.home())
     manager.show()
     loop = GLib.MainLoop()

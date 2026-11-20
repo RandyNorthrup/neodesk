@@ -21,7 +21,6 @@ gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
 from neodesk.bar import text  # noqa: E402
-from neodesk.settings.backends import bluetooth as bt  # noqa: E402
 from neodesk.settings.backends.network import NM, NMClient  # noqa: E402 - libnm's typed boundary
 
 log = logging.getLogger(__name__)
@@ -202,29 +201,6 @@ def watch_battery(changed: Changed, bus: Gio.DBusConnection | None) -> None:
         return True
 
     GLib.timeout_add_seconds(BATTERY_REFRESH_S, every_minute)
-
-
-# Bluetooth ------------------------------------------------------------------------------------------------
-
-
-def bluetooth_state(bluetooth: bt.Bluetooth | None) -> text.BluetoothState | None:
-    """Powered or not, and the first connected device with its battery (None: no adapter)."""
-    if bluetooth is None or bluetooth.adapter() is None:
-        return None
-    connected = [device for device in bluetooth.devices() if device.connected]
-    if not connected:
-        return text.BluetoothState(powered=bluetooth.powered())
-    first = connected[0]
-    return text.BluetoothState(powered=bluetooth.powered(), device=first.name, battery=first.battery)
-
-
-def watch_bluetooth(bluetooth: bt.Bluetooth | None, changed: Changed) -> None:
-    """Call ``changed`` when BlueZ reports a change (power, a device connecting, a battery level)."""
-    if bluetooth is None:
-        return
-    coalesce = Coalesce(changed)
-    for iface, member in ((PROPERTIES, "PropertiesChanged"), (bt.OBJECT_MANAGER, None)):
-        bluetooth.bus.signal_subscribe(bt.BLUEZ, iface, member, None, None, Gio.DBusSignalFlags.NONE, coalesce.poke)
 
 
 # Network --------------------------------------------------------------------------------------------------

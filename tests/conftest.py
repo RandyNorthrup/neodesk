@@ -53,6 +53,7 @@ DESKTOP_TOOLS = (
     "pactl",
     "nmcli",
     "brightnessctl",
+    "rfkill",
     "notify-send",
     "swaymsg",
     "powerprofilesctl",

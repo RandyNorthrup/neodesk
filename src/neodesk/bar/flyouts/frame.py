@@ -190,6 +190,27 @@ def render_text(columns: Sequence[Column], sections: Sequence[Section]) -> str:
     return "\n".join(out[1:])
 
 
+def signature(sections: Sequence[Section]) -> tuple[object, ...]:
+    """What a table shows, to tell whether new sections would look any different (actions are not compared)."""
+    return tuple(
+        (
+            section.title,
+            tuple(sorted((section.headers or {}).items())),
+            tuple(
+                (
+                    item.key,
+                    tuple(sorted(item.cells.items())),
+                    item.active,
+                    item.action is not None,
+                    tuple(sorted(item.meters.items())),
+                )
+                for item in section.items
+            ),
+        )
+        for section in sections
+    )
+
+
 _installed: set[Gdk.Display] = set()
 
 
@@ -409,8 +430,13 @@ class Menu:
     def update(
         self, sections: list[Section], controls: Sequence[int] = (), info: list[tuple[str, str]] | None = None
     ) -> None:
-        """Show new ``sections``, ``info`` facts, and slider values (unless a slider is being dragged)."""
-        self.populate(sections)
+        """Show new ``sections``, ``info`` facts, and slider values (unless a slider is being dragged).
+
+        Rows are rebuilt only when what they show changed: sources that report often (Bluetooth signal strengths
+        while scanning) would otherwise rebuild the table under the pointer several times a second.
+        """
+        if signature(sections) != signature(self.current):
+            self.populate(sections)
         if info is not None and info != self.spec.info and self.info_grid is not None:
             self.spec.info = info
             self._fill_info(self.info_grid)

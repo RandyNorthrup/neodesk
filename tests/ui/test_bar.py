@@ -5,10 +5,13 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
+import dbus
 import gi
 import pytest
+from dbusmock import DBusTestCase
 
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
@@ -155,4 +158,65 @@ def test_the_sound_flyout(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the volume item opens the built-in flyout: True",
         "the battery item opens the built-in power flyout: True",
         "a configured command takes its place: True",
+    ]
+
+
+@pytest.fixture
+def mocked_bluez(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, str]]:
+    """A mocked BlueZ and notification service on private buses.
+
+    BlueZ has an adapter, a paired headset and a speaker nearby. Nothing reaches the real adapter or the owner's
+    notifications.
+    """
+    monkeypatch.delenv("DBUS_SYSTEM_BUS_ADDRESS", raising=False)
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    DBusTestCase.start_system_bus()
+    DBusTestCase.start_session_bus()
+    env = {
+        "DBUS_SYSTEM_BUS_ADDRESS": os.environ["DBUS_SYSTEM_BUS_ADDRESS"],
+        "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
+    }
+    servers = [
+        DBusTestCase.spawn_server_template("bluez5", {}, stdout=subprocess.DEVNULL)[0],
+        DBusTestCase.spawn_server_template("notification_daemon", {}, stdout=subprocess.DEVNULL)[0],
+    ]
+    bluez_mock = dbus.Interface(
+        dbus.bus.BusConnection(env["DBUS_SYSTEM_BUS_ADDRESS"]).get_object("org.bluez", "/"), "org.bluez.Mock"
+    )
+    bluez_mock.AddAdapter("hci0", "laptop")
+    # dbusmock's StartDiscovery reads a DiscoveryFilter that its AddAdapter never sets (real BlueZ has no such need):
+    # without one it fails after setting Discovering and before announcing it.
+    dbus.Interface(
+        dbus.bus.BusConnection(env["DBUS_SYSTEM_BUS_ADDRESS"]).get_object("org.bluez", "/org/bluez/hci0"),
+        "org.bluez.Adapter1",
+    ).SetDiscoveryFilter(dbus.Dictionary({}, signature="sv"))
+    bluez_mock.AddDevice("hci0", "AA:BB:CC:DD:EE:01", "Randy's Headphones")
+    bluez_mock.PairDevice("hci0", "AA:BB:CC:DD:EE:01")
+    bluez_mock.AddDevice("hci0", "AA:BB:CC:DD:EE:02", "Desk Speaker")
+    try:
+        yield env
+    finally:
+        for server in servers:
+            server.terminate()
+            server.wait()
+        DBusTestCase.tearDownClass()
+
+
+def test_the_bluetooth_flyout(xdg_env: paths.XdgDirs, tmp_path: Path, mocked_bluez: dict[str, str]) -> None:
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"} | mocked_bluez
+    assert run("bluetooth_behaviour.py", tmp_path, env) == [
+        "paired and nearby devices are listed: True",
+        "it scans while open: True",
+        "a device found while it is open appears: True",
+        "choosing a paired device connects it: True",
+        "and says so: True",
+        "closing stops the scan: True",
+        "choosing a nearby device pairs and connects it: True",
+        "each step is told: True",
+        "forget a device opens the list of paired devices: True",
+        "choosing one forgets it: True",
+        "turning Bluetooth off is done and told: True",
+        "while off, nothing scans and the menu says so: True",
+        "the bluetooth item opens the built-in flyout: True",
     ]

@@ -2436,7 +2436,53 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 10.9
+    },
+    "bluetooth-scan-stops": {
+      "name": "bluetooth-scan-stops",
+      "claim": "the Bluetooth flyout test rejects a scan left running after the flyout closes",
+      "path": "src/neodesk/bar/flyouts/bluetooth.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "bluetooth"
+      ],
+      "expected": "closing stops the scan: False|while off, nothing scans and the menu says so: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "c7bf033af185ec75a812e641b3a372c0b2e2e21639cb68d8e9474df70a3025f4",
+      "mutated_exit": 1,
+      "observed": "while off, nothing scans and the menu says so: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 35.2
+    },
+    "bluez-cache-follows": {
+      "name": "bluez-cache-follows",
+      "claim": "the Bluetooth flyout test rejects a cache that ignores BlueZ's property changes",
+      "path": "src/neodesk/bar/bluez.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "bluetooth"
+      ],
+      "expected": "choosing a paired device connects it: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "2736681c06de7c86b16603f6ab13c5dee9580ecae925eed094f3d2c1a3f04bba",
+      "mutated_exit": 1,
+      "observed": "choosing a paired device connects it: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 36.5
     }
   },
-  "source_revision": "622cc430b1ffb159036d0a425b53518293274f5d"
+  "source_revision": "66b6cee1c6b2941288814065929e295df17e0e33"
 }

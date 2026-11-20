@@ -154,7 +154,7 @@ class Scenario:
 
     def from_the_bar(self) -> None:
         ran: list[str] = []
-        manager = bars.Bars(config.BarConfig(), self.display, bars.Feeds(None, None, None, None, None), Path.home())
+        manager = bars.Bars(config.BarConfig(), self.display, bars.Feeds(None, None, None, None), Path.home())
         manager.volume = self.output
         manager.show()
         bar = next(iter(manager.bars.values()))
