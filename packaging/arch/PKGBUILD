@@ -31,5 +31,6 @@ package() {
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm755 data/bin/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
+	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

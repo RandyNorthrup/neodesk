@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=NeoDesk Settings
+GenericName=Settings
+Comment=Network, Bluetooth, sound, display, power, dock, appearance and more
+Exec=neodesk settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+Keywords=settings;preferences;control;system;network;bluetooth;sound;display;power;appearance;
+StartupNotify=false

@@ -1855,7 +1855,28 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 71.4
+    },
+    "helper-leak": {
+      "name": "helper-leak",
+      "claim": "the tools test rejects a followed helper that outlives NeoDesk (the leaked pactl watchers)",
+      "path": "src/neodesk/settings/backends/tools.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_tools.py"
+      ],
+      "expected": "the helper outlived its parent",
+      "baseline_exit": 0,
+      "mutated_sha256": "096859d19c087aec1f92496bc3ac3f895ba7c432a09e7b24dcc90c68469aaaec",
+      "mutated_exit": 1,
+      "observed": "the helper outlived its parent",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 9.9
     }
   },
-  "source_revision": "202d2d130177fdaed173324e86eba7da0cdd1896"
+  "source_revision": "4be2bda3f8e446a74e12192eb42776e770a66b10"
 }

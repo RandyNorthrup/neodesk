@@ -869,6 +869,15 @@ DRILLS = [
         _pytest("tests/ui/test_settings.py", "-k", "behaviour"),
         r"every page fits one fixed sheet: (False|\[)",
     ),
+    Drill(
+        "helper-leak",
+        "the tools test rejects a followed helper that outlives NeoDesk (the leaked pactl watchers)",
+        "src/neodesk/settings/backends/tools.py",
+        '[setpriv, "--pdeathsig", "TERM", "--", tool, *argv[1:]]',
+        "[tool, *argv[1:]]",
+        _pytest("tests/unit/test_tools.py"),
+        r"the helper outlived its parent",
+    ),
 ]
 
 

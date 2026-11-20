@@ -18,9 +18,9 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gio  # noqa: E402 - must follow gi.require_version
 
-from neodesk.settings.backends.tools import Runner, run_tool  # noqa: E402
+from neodesk.settings.backends.tools import Runner, follow_lines, run_tool  # noqa: E402
 from neodesk.settings.controls import SettingError  # noqa: E402
 
 MAX_VOLUME = 1.5  # 150 %, as far as GNOME and KDE let a slider go
@@ -358,29 +358,12 @@ class Watch:
     def __init__(self, changed: Callable[[], None]) -> None:
         """Start following PipeWire; does nothing when pactl is missing."""
         self.changed = changed
-        tool = shutil.which("pactl")
-        self.process: Gio.Subprocess | None = None
-        if tool is None:
-            return
-        self.process = Gio.Subprocess.new([tool, "subscribe"], Gio.SubprocessFlags.STDOUT_PIPE)
-        pipe = self.process.get_stdout_pipe()
-        if pipe is not None:  # always set with STDOUT_PIPE
-            self.lines = Gio.DataInputStream.new(pipe)
-            self._next()
+        # Started so that it ends with this process (see follow_lines): a plain child outlived every restart.
+        self.process: Gio.Subprocess | None = follow_lines(["pactl", "subscribe"], self._line)
 
-    def _next(self) -> None:
-        self.lines.read_line_async(GLib.PRIORITY_DEFAULT, None, self._line)
-
-    def _line(self, stream: Gio.DataInputStream, result: Gio.AsyncResult) -> None:
-        try:
-            line, _length = stream.read_line_finish_utf8(result)
-        except GLib.Error:
-            return
-        if line is None:  # pactl ended (PipeWire restarted); Settings still works, it just stops live updates
-            return
+    def _line(self, line: str) -> None:
         if any(kind in line for kind in WATCHED):
             self.changed()
-        self._next()
 
     def stop(self) -> None:
         """Stop following."""
