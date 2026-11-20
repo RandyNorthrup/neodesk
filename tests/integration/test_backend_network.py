@@ -112,3 +112,8 @@ def test_agents_keyring_and_live_refresh(tmp_path: Path, socket_dir: Path) -> No
     lines = proc.stdout.splitlines()
     assert [line for line in lines if not line.endswith("True")] == []
     assert len(lines) == 18
+
+
+def test_bar_network_and_bluetooth_items(mock_system_bus: str) -> None:
+    lines = run("bar_scenario.py", mock_system_bus)
+    assert len(lines) == 10

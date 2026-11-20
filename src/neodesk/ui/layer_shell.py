@@ -90,6 +90,11 @@ def cover_others(window: Gtk.Window) -> None:
     _lib.set_exclusive_zone(window, -1)
 
 
+def reserve_space(window: Gtk.Window) -> None:
+    """Keep windows out of this surface's strip (a bar): the compositor tiles them beside it."""
+    _lib.auto_exclusive_zone_enable(window)
+
+
 def set_keyboard(window: Gtk.Window, keyboard: Keyboard) -> None:
     """Change whether ``window`` takes keyboard focus."""
     _lib.set_keyboard_mode(window, getattr(_lib.KeyboardMode, keyboard.value))

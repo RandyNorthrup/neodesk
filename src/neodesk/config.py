@@ -127,6 +127,30 @@ class NetworkConfig:
     open_login_pages: bool = _setting(True, "Open a network's sign-in page when it needs one (hotel, cafe Wi-Fi)")  # noqa: FBT003
 
 
+PREVIEW_FITS = ("fill", "fit", "center", "stretch")  # waybar-workspace-preview's "wallpaper-fit"
+
+
+@dataclass(frozen=True)
+class BarConfig:
+    """``[bar]``: NeoDesk's bar, the owner's Waybar recreated (off until it takes over from Waybar).
+
+    The click commands run through ``sh -c``, like Waybar's ``on-click``; the migration copies them from Waybar.
+    """
+
+    enabled: bool = _setting(False, "Show NeoDesk's bar (in place of Waybar)")  # noqa: FBT003
+    clock_click: str = _setting("", "Command run when the clock is clicked")
+    bluetooth_click: str = _setting("", "Command run when the Bluetooth item is clicked")
+    bluetooth_right_click: str = _setting("", "Command run when the Bluetooth item is right-clicked")
+    network_click: str = _setting("", "Command run when the network item is clicked")
+    network_right_click: str = _setting("", "Command run when the network item is right-clicked")
+    volume_click: str = _setting("", "Command run when the volume item is clicked")
+    battery_click: str = _setting("", "Command run when the battery item is clicked")
+    preview_width: int = _setting(320, "Width of a workspace's hover thumbnail in logical pixels", min=80, max=1280)
+    preview_wallpaper: str = _setting("", "Image drawn behind the windows in thumbnails (empty: none)")
+    preview_wallpaper_fit: str = _setting("fill", "How that image fills a thumbnail", choices=PREVIEW_FITS)
+    preview_background: str = _setting("#00000000", "Colour behind the windows in thumbnails (#rrggbb or #rrggbbaa)")
+
+
 @dataclass(frozen=True)
 class Config:
     """The whole config file."""
@@ -137,6 +161,7 @@ class Config:
     wallpaper: WallpaperConfig = field(default_factory=WallpaperConfig)
     network: NetworkConfig = field(default_factory=NetworkConfig)
     notifications: NotificationsConfig = field(default_factory=NotificationsConfig)
+    bar: BarConfig = field(default_factory=BarConfig)
 
 
 def expand_home(value: str, home: Path) -> Path:

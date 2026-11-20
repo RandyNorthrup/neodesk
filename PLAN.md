@@ -130,11 +130,11 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 104 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `desktop_entries.py`, `dock/pins.py` and 30 more |
+| `E402` | 123 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/bars.py`, `bar/sources.py` and 35 more |
 | `FBT001` | 23 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 12 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
-| `S603` | 11 | subprocess with a fixed program and separate arguments, never a shell | `cli.py`, `compositor/hyprland.py`, `helper/client.py`, `helper/main.py` and 6 more |
-| `FBT003` | 7 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py`, `settings/pages/network.py` |
+| `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/window.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
+| `FBT003` | 9 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `attr-defined` | 5 | an attribute PyGObject adds at run time | `dock/window.py`, `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py` and 1 more |
 | `PLR2004` | 4 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
 | `RUF001` | 3 | a typographic character shown to people (a multiplication sign, a degree sign) | `all_apps/model.py`, `settings/backends/about.py` |
@@ -547,6 +547,19 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "acceptance": [
         "AC-MIG-1",
         "AC-MIG-2"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-BAR",
+      "statement": "NeoDesk's bar recreates the owner's Waybar exactly (items, look, flyout commands, tray, workspace hover thumbnails) and replaces it",
+      "priority": "critical",
+      "acceptance": [
+        "AC-BAR-1",
+        "AC-BAR-2",
+        "AC-BAR-3",
+        "AC-BAR-4",
+        "AC-BAR-5"
       ],
       "superseded_by": null
     }
@@ -1386,6 +1399,65 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "manual"
       ],
       "manual_reason": "Needs the owner's reference machine (T2 MacBook Air) and a human judgement of on-screen result"
+    },
+    {
+      "id": "AC-BAR-1",
+      "requirement": "REQ-BAR",
+      "given": "Every monitor of the session",
+      "when": "NeoDesk's bar is enabled",
+      "then": "One 30 px bar per monitor reserves its space and shows the owner's workspaces (special ones hidden), clock, Bluetooth, network, volume and battery with Waybar's exact text and CSS; it follows Hyprland, NetworkManager, BlueZ, PipeWire and UPower without polling, and follows monitors being added and removed",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-BAR-2",
+      "requirement": "REQ-BAR",
+      "given": "An item with a Waybar on-click command",
+      "when": "The item is clicked or right-clicked",
+      "then": "The command runs through sh -c without NeoDesk's LD_PRELOAD and with DROPDOWN_ANCHOR=\"x,width,bar_width\", so the owner's flyouts hang from the item",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-BAR-3",
+      "requirement": "REQ-BAR",
+      "given": "A workspace button",
+      "when": "The pointer rests on it",
+      "then": "After GTK 3's tooltip timing (500 ms, restarted by motion; 60 ms while browsing) a glass preview shows the waybar-workspace-preview thumbnail (every window captured with grim -T at its place over the wallpaper, 320 px, drawn 1:1 at the output scale) 4 px under the bar, slid to stay on screen; workspaces are captured at start, 250 ms after being left, and on hover when older than 1.5 s",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-BAR-4",
+      "requirement": "REQ-BAR",
+      "given": "An app with a StatusNotifierItem",
+      "when": "It registers",
+      "then": "Its 16 px icon appears in the tray (passive items hidden); a left click activates it, a middle click is its secondary action, a right click opens its DBusMenu or its own menu; NeoDesk is the watcher when no one else is",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-BAR-5",
+      "requirement": "REQ-BAR",
+      "given": "The owner's desktop",
+      "when": "NeoDesk's bar replaces Waybar",
+      "then": "Side by side with Waybar's screenshots it looks and behaves the same, flyouts and thumbnails included",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Needs the owner's judgement on their own screen"
     }
   ],
   "tasks": [
@@ -2290,6 +2362,102 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         },
         {
           "path": "packaging/arch/PKGBUILD",
+          "action": "modify"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-BAR",
+      "purpose": "The bar: Waybar's items and look, flyout commands with their anchor, SNI tray with DBusMenu, workspace hover thumbnails ported from waybar-workspace-preview; then the flyouts ported and the switch-over migration (owner's approval)",
+      "acceptance": [
+        "AC-BAR-1",
+        "AC-BAR-2",
+        "AC-BAR-3",
+        "AC-BAR-4",
+        "AC-BAR-5"
+      ],
+      "depends_on": [
+        "TASK-M6-SHELL"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/bar/text.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/sources.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/window.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/bars.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/tray.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/thumbnails.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_bar_text.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_bar_sources.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_bar_commands.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_bar_tray.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_bar_thumbnails.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/bar_scenario.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/bar_behaviour.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/bars_behaviour.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_bar.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/config.py",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/surfaces.py",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/ui/layer_shell.py",
+          "action": "modify"
+        },
+        {
+          "path": "docs/config.md",
           "action": "modify"
         }
       ],

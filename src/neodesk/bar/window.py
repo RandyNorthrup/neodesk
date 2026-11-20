@@ -1,0 +1,220 @@
+"""The bar surface: one per monitor, 30 px at the top, the owner's Waybar recreated.
+
+Look (``~/.config/waybar/style.css``): DejaVu Sans 12 px; a rose gold gradient (#b76e79, #e0bfb8, #b76e79) with
+#2b1a1e text; workspace buttons 0 8 px, #5c3a40, the active one white on rgba(43, 26, 30, 0.35); every other item
+padded 0 10 px. Layout: workspaces on the left, the clock in the middle, Bluetooth, network, volume, battery and
+the tray on the right.
+
+Each item runs the command its Waybar ``on-click`` (or ``on-click-right``) ran, with ``DROPDOWN_ANCHOR`` set to
+where the item is so the owner's flyouts hang from it exactly as they did from Waybar.
+"""
+
+import datetime as dt
+import os
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import gi
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gtk  # noqa: E402 - must follow gi.require_version
+
+from neodesk import config  # noqa: E402
+from neodesk.bar import sources, text, thumbnails, tray  # noqa: E402
+from neodesk.ui import a11y, layer_shell  # noqa: E402
+
+HEIGHT_PX = 30
+NAMESPACE = "neodesk-bar"
+LEFT_BUTTON, RIGHT_BUTTON = 1, 3
+ANCHOR_ENV = "DROPDOWN_ANCHOR"  # read by the flyouts' dropdown.py: "x,width,bar_width" of the clicked item
+DROPPED_ENV = ("LD_PRELOAD",)  # NeoDesk's own preload must not reach the commands it starts
+CSS = """
+window.neodesk-bar { background: linear-gradient(90deg, #b76e79, #e0bfb8, #b76e79); color: #2b1a1e; }
+window.neodesk-bar label { font-family: "DejaVu Sans"; font-size: 12px; }
+window.neodesk-bar .workspaces button {
+  padding: 0 8px; color: #5c3a40; background: transparent; border: none; box-shadow: none; outline: none;
+  text-shadow: none; min-height: 0;
+  min-width: 16px; border-radius: 5px;  /* what GTK 3's theme gave Waybar's buttons: 32 px wide, rounded */
+}
+window.neodesk-bar .workspaces button.active { color: #ffffff; background: rgba(43, 26, 30, 0.35); }
+window.neodesk-bar .item { padding: 0 10px; }
+"""
+
+
+@dataclass(frozen=True)
+class Commands:
+    """What clicking each item runs (empty: nothing), from ``[bar]`` in the config."""
+
+    left: dict[str, str]
+    right: dict[str, str]
+
+    @classmethod
+    def of(cls, settings: config.BarConfig) -> Commands:
+        """The commands configured in ``settings``."""
+        return cls(
+            left={
+                "clock": settings.clock_click,
+                "bluetooth": settings.bluetooth_click,
+                "network": settings.network_click,
+                "volume": settings.volume_click,
+                "battery": settings.battery_click,
+            },
+            right={"bluetooth": settings.bluetooth_right_click, "network": settings.network_right_click},
+        )
+
+
+def run_command(command: str, anchor: str) -> None:
+    """Run a configured ``on-click`` command through ``sh -c`` (as Waybar did), detached, with the item's place."""
+    env = {k: v for k, v in os.environ.items() if k not in DROPPED_ENV} | {ANCHOR_ENV: anchor}
+    subprocess.Popen(  # noqa: S603 - the owner's own configured command, run like Waybar's on-click
+        ["/bin/sh", "-c", command],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+@dataclass(frozen=True)
+class Wiring:
+    """What a bar's items do: their click commands, switching workspaces, and the hover thumbnails."""
+
+    commands: Commands
+    switch_to: Callable[[int], None]
+    run: Callable[[str, str], None] = run_command
+    previews: thumbnails.Store | None = None
+
+
+@dataclass
+class State:
+    """Everything the bars show, shared by every monitor's bar."""
+
+    workspaces: sources.Workspaces
+    now: dt.datetime
+    bluetooth: text.BluetoothState | None
+    network: text.NetworkState
+    volume: text.VolumeState | None
+    battery: text.BatteryState | None
+
+
+class Bar:
+    """One monitor's bar."""
+
+    def __init__(self, monitor: Gdk.Monitor, connector: str, wiring: Wiring) -> None:
+        """A bar for ``monitor`` (named ``connector``, e.g. eDP-1), doing what ``wiring`` says."""
+        self.connector, self.commands, self.run = connector, wiring.commands, wiring.run
+        self.switch_to = wiring.switch_to
+        self.window = Gtk.Window(title="Bar", decorated=False)
+        self.window.add_css_class(NAMESPACE)
+        self.window.set_default_size(-1, HEIGHT_PX)
+        layer_shell.init(self.window, NAMESPACE, layer_shell.Layer.TOP, layer_shell.Keyboard.NONE)
+        layer_shell.anchor(self.window, {layer_shell.Edge.TOP, layer_shell.Edge.LEFT, layer_shell.Edge.RIGHT})
+        layer_shell.reserve_space(self.window)
+        layer_shell.set_monitor(self.window, monitor)
+        self.workspace_box = Gtk.Box(css_classes=["workspaces"])
+        self.items: dict[str, Gtk.Label] = {}
+        right = Gtk.Box()
+        for name in ("bluetooth", "network", "volume", "battery"):
+            right.append(self._item(name))
+        self.tray = Gtk.Box(css_classes=["item", "tray"], spacing=tray.SPACING_PX)
+        right.append(self.tray)
+        layout = Gtk.CenterBox(height_request=HEIGHT_PX)
+        layout.set_start_widget(self.workspace_box)
+        layout.set_center_widget(self._item("clock"))
+        layout.set_end_widget(right)
+        self.window.set_child(layout)
+        self.workspace_buttons: dict[int, Gtk.Button] = {}
+        self.preview = thumbnails.Preview(wiring.previews, monitor) if wiring.previews else None
+
+    def _item(self, name: str) -> Gtk.Label:
+        label = Gtk.Label(css_classes=["item", name])
+        click = Gtk.GestureClick(button=0)
+        click.connect("pressed", lambda gesture, *_: self._clicked(name, label, gesture.get_current_button()))
+        label.add_controller(click)
+        self.items[name] = label
+        return label
+
+    def _clicked(self, name: str, label: Gtk.Label, button: int) -> None:
+        commands = (
+            self.commands.left if button == LEFT_BUTTON else self.commands.right if button == RIGHT_BUTTON else {}
+        )
+        command = commands.get(name, "")
+        if command:
+            self.run(command, self.anchor(label))
+
+    def anchor(self, widget: Gtk.Widget) -> str:
+        """Where ``widget`` is on the bar: "x,width,bar_width" (what the flyouts read from Waybar before)."""
+        ok, bounds = widget.compute_bounds(self.window)
+        x, width = (round(bounds.get_x()), round(bounds.get_width())) if ok else (0, 0)
+        return f"{x},{width},{self.window.get_width()}"
+
+    def show(self) -> None:
+        """Put the bar on screen."""
+        self.window.present()
+
+    def close(self) -> None:
+        """Take the bar away (its monitor went away)."""
+        if self.preview is not None:
+            self.preview.close()
+        self.window.destroy()
+
+    def update(self, state: State) -> None:
+        """Show ``state``."""
+        self._update_workspaces(state.workspaces)
+        self._set("clock", text.clock(state.now))
+        self._set("bluetooth", text.bluetooth(state.bluetooth))
+        self._set("network", text.network(state.network))
+        self._set("volume", text.volume(state.volume))
+        self._set("battery", text.battery(state.battery))
+
+    def _set(self, name: str, shown: str) -> None:
+        label = self.items[name]
+        if label.get_label() != shown:
+            label.set_label(shown)
+            a11y.name(label, shown)
+        label.set_visible(bool(shown))
+
+    def _switch(self, number: int) -> None:
+        if self.preview is not None:
+            self.preview.leave()  # a click hides a tooltip, as it hid Waybar's
+        self.switch_to(number)
+
+    def _hover_preview(self, button: Gtk.Button, name: str) -> None:
+        if self.preview is None:
+            return
+        preview = self.preview
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", lambda *_: preview.hover(name, button, self.window))
+        motion.connect("motion", lambda *_: preview.hover(name, button, self.window))
+        motion.connect("leave", lambda *_: preview.leave())
+        button.add_controller(motion)
+
+    def _update_workspaces(self, workspaces: sources.Workspaces) -> None:
+        wanted = workspaces.on(self.connector)
+        if [w.id for w in wanted] != list(self.workspace_buttons):
+            while (child := self.workspace_box.get_first_child()) is not None:
+                self.workspace_box.remove(child)
+            self.workspace_buttons = {}
+            for workspace in wanted:
+                button = Gtk.Button(label=workspace.name, focus_on_click=False)
+                button.connect("clicked", lambda _b, number=workspace.id: self._switch(number))
+                self._hover_preview(button, workspace.name)
+                self.workspace_box.append(button)
+                self.workspace_buttons[workspace.id] = button
+        active = workspaces.active.get(self.connector)
+        for number, button in self.workspace_buttons.items():
+            if number == active:
+                button.add_css_class("active")
+            else:
+                button.remove_css_class("active")
+
+
+def install_css(display: Gdk.Display) -> Gtk.CssProvider:
+    """The bar's look (above NeoDesk's theme, which styles buttons for its glass panels)."""
+    provider = Gtk.CssProvider()
+    provider.load_from_string(CSS)
+    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+    return provider

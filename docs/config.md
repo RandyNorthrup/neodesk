@@ -83,6 +83,29 @@ kept).
 Network and Bluetooth settings themselves live in NetworkManager and BlueZ, not in this file. Wi-Fi and VPN
 passwords you choose to save are kept in your login keyring (the Secret Service, the same entries nm-applet uses).
 
+## `[bar]`
+
+NeoDesk's bar recreates the Waybar setup it replaces: workspaces on the left, the clock in the middle, Bluetooth,
+network, volume, battery and the tray on the right, with the same text and look. Hovering a workspace button
+shows a thumbnail of that workspace, as the waybar-workspace-preview plugin did. The bar stays off until it takes
+over from Waybar.
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `enabled` | `false` | `true`, `false` | Show NeoDesk's bar (in place of Waybar) |
+| `clock_click` | `""` | a shell command | Run when the clock is clicked (Waybar's `on-click`) |
+| `bluetooth_click`, `bluetooth_right_click` | `""` | a shell command | Run when the Bluetooth item is clicked or right-clicked |
+| `network_click`, `network_right_click` | `""` | a shell command | Run when the network item is clicked or right-clicked |
+| `volume_click` | `""` | a shell command | Run when the volume item is clicked |
+| `battery_click` | `""` | a shell command | Run when the battery item is clicked |
+| `preview_width` | `320` | 80 to 1280 | Width of a workspace thumbnail (px) |
+| `preview_wallpaper` | `""` | an image, `~/…` or absolute | Drawn behind the windows in thumbnails (empty: none) |
+| `preview_wallpaper_fit` | `"fill"` | `fill`, `fit`, `center`, `stretch` | How that image fills a thumbnail |
+| `preview_background` | `"#00000000"` | `#rrggbb` or `#rrggbbaa` | Colour behind the windows in thumbnails |
+
+Click commands run through `sh -c`, as Waybar ran them. Each one gets `DROPDOWN_ANCHOR="x,width,bar_width"`, the
+clicked item's place on the bar in logical pixels, so a flyout can hang from the item it belongs to.
+
 The keyboard shortcut editor never edits `hyprland.lua`: a changed or removed shortcut is taken away with
 `hl.unbind` in NeoDesk's generated file (which loads last) and Reset gives it back. The date format is
 `LC_TIME` in the same file, for programs Hyprland starts afterwards.

@@ -1876,7 +1876,219 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 9.9
+    },
+    "bar-hover-wait": {
+      "name": "bar-hover-wait",
+      "claim": "the bar test rejects a workspace preview that shows without GTK 3's 500 ms hover wait",
+      "path": "src/neodesk/bar/thumbnails.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py"
+      ],
+      "expected": "no preview before the hover wait: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "23f978f7c10ab2a3f4bbf043be6704de94aaa54fd67b5bd214c06462cad02c6e",
+      "mutated_exit": 1,
+      "observed": "no preview before the hover wait: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 25.9
+    },
+    "bar-hover-restart": {
+      "name": "bar-hover-restart",
+      "claim": "the bar test rejects a hover wait that moving the pointer does not restart",
+      "path": "src/neodesk/bar/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py"
+      ],
+      "expected": "moving on the button restarts the wait: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "309f4dc58202289c53eda15537a6a403f33c996108c787b015adbb2e25e76927",
+      "mutated_exit": 1,
+      "observed": "moving on the button restarts the wait: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 26.3
+    },
+    "bar-preview-size": {
+      "name": "bar-preview-size",
+      "claim": "the bar test rejects a 2x capture drawn at twice the thumbnail's size",
+      "path": "src/neodesk/bar/thumbnails.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py"
+      ],
+      "expected": "the preview is the thumbnail at 320 px: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "1874a08aefc494e4f54c40b196803040692a35d31a41444ca553854a9192aeee",
+      "mutated_exit": 1,
+      "observed": "the preview is the thumbnail at 320 px: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 26.3
+    },
+    "bar-preview-slide": {
+      "name": "bar-preview-slide",
+      "claim": "the bar test rejects a preview kept off the screen edge, where GTK 3 slid the tooltip flush to it",
+      "path": "src/neodesk/bar/thumbnails.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py"
+      ],
+      "expected": "it hangs 4 px under the bar, slid to stay on screen: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "c69ffee335d526221b1253829603b14a89eb2dba964259f103687e8582c3aa80",
+      "mutated_exit": 1,
+      "observed": "it hangs 4 px under the bar, slid to stay on screen: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 26.0
+    },
+    "bar-special-workspaces": {
+      "name": "bar-special-workspaces",
+      "claim": "the sources test rejects buttons for special workspaces (the GBA overlay), which Waybar hid",
+      "path": "src/neodesk/bar/sources.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_sources.py"
+      ],
+      "expected": "special:",
+      "baseline_exit": 0,
+      "mutated_sha256": "8db518d22e4fc5b9951d36310b18e2fae1111117379b073d4b56c68cc63e1d7d",
+      "mutated_exit": 1,
+      "observed": "special:",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.0
+    },
+    "bar-flyout-anchor": {
+      "name": "bar-flyout-anchor",
+      "claim": "the commands test rejects a flyout command that is not told where its item is",
+      "path": "src/neodesk/bar/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_commands.py"
+      ],
+      "expected": "assert '\\|none",
+      "baseline_exit": 0,
+      "mutated_sha256": "5e5782645c024f27a1b2befbee2ff8d4f91607334c0858473e006ff364481e08",
+      "mutated_exit": 1,
+      "observed": "assert '|none",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.7
+    },
+    "bar-thumbnail-placement": {
+      "name": "bar-thumbnail-placement",
+      "claim": "the thumbnails test rejects windows drawn at their size but not where they sit",
+      "path": "src/neodesk/bar/thumbnails.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_thumbnails.py"
+      ],
+      "expected": "FAILED .*test_windows_are_drawn_where_they_sit",
+      "baseline_exit": 0,
+      "mutated_sha256": "1d57bfa6e54ce667ef66d400bc8ab3ea26d9e1cf3f42cfb8f477ad8f7cf9cfd1",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_thumbnails.py::test_windows_are_drawn_where_they_sit",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.6
+    },
+    "tray-no-menu": {
+      "name": "tray-no-menu",
+      "claim": "the tray test rejects treating /NO_DBUSMENU as a menu (the app's own menu would never open)",
+      "path": "src/neodesk/bar/tray.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_tray.py"
+      ],
+      "expected": "FAILED .*test_clicks_call_the_item",
+      "baseline_exit": 0,
+      "mutated_sha256": "7ca6f98843a8aeed794191bb8f3565590f7931898520f686d0affbca2feb615e",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_tray.py::test_clicks_call_the_item",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 10.6
+    },
+    "thumbnail-background": {
+      "name": "thumbnail-background",
+      "claim": "the thumbnails test rejects an unreadable background colour turning opaque white instead of transparent",
+      "path": "src/neodesk/bar/thumbnails.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_thumbnails.py"
+      ],
+      "expected": "FAILED .*test_options_come_from_the_bar_settings",
+      "baseline_exit": 0,
+      "mutated_sha256": "5db1379e2d7f4052958788b0dd6cc0f4523f628ea80a1c4768de87016e69af0d",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_thumbnails.py::test_options_come_from_the_bar_settings",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.7
+    },
+    "bar-new-monitor": {
+      "name": "bar-new-monitor",
+      "claim": "the bar test rejects a new monitor's bar filed under a made-up name (it would show no workspaces)",
+      "path": "src/neodesk/bar/bars.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "bars_follow"
+      ],
+      "expected": "a new monitor gets its own bar, named for its output: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "271541ec781b16f210a5e3c98583fd49944e929425f353e5ab6af883c660718d",
+      "mutated_exit": 1,
+      "observed": "a new monitor gets its own bar, named for its output: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 37.0
     }
   },
-  "source_revision": "4be2bda3f8e446a74e12192eb42776e770a66b10"
+  "source_revision": "b1d5b5b68c5da4c576e4900b1f405f2a67b7ada4"
 }

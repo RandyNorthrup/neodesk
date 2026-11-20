@@ -3,10 +3,12 @@
 import logging
 from pathlib import Path
 
-from gi.repository import Gio, GLib
+from gi.repository import Gdk, Gio, GLib
 
 from neodesk import app_overrides, config, desktop_entries, ipc, launching, paths
 from neodesk.all_apps.window import AllApps
+from neodesk.bar import bars as bar_surfaces
+from neodesk.bar import sources as bar_sources
 from neodesk.compositor.base import CompositorError
 from neodesk.compositor.hyprland import Hyprland
 from neodesk.compositor.hyprland_settings import Store as HyprStore
@@ -97,6 +99,7 @@ class Surfaces:
         self.prompt = prompt.Prompt()
         network, bluetooth = _network(self.desktop), _bluetooth(self.desktop)
         self.connectivity = Connectivity(network, bluetooth, self.prompt, self.desktop.changed, self._login_pages)
+        self.bars = self._bars(cfg.bar, network, bluetooth, xdg.home)
         sound = sound_page.SoundPage(snd.Sound(xdg.config_home), Interface(Gio.Settings.new(sound_page.SOUND_SCHEMA)))
         self.sound_watch = snd.Watch(self.desktop.changed)
         idle = idl.Idle(xdg.config_home)
@@ -140,6 +143,28 @@ class Surfaces:
         )
         self.desktop.on_message.append(self.settings.show_message)
         self.desktop.on_state_changed.append(self.settings.refresh_current)
+
+    @staticmethod
+    def _bars(
+        settings: config.BarConfig, network: net.Network | None, bluetooth: bt.Bluetooth | None, home: Path
+    ) -> bar_surfaces.Bars | None:
+        """NeoDesk's bar on every monitor, when ``[bar] enabled`` (it takes Waybar's place; off until then)."""
+        if not settings.enabled:
+            return None
+        display = Gdk.Display.get_default()
+        if display is None:
+            return None
+        folder = bar_sources.hyprland_dir()
+        feeds = bar_surfaces.Feeds(
+            hyprland=bar_sources.Hyprland(folder) if folder is not None and folder.is_dir() else None,
+            bluetooth=bluetooth,
+            network=network.client if network is not None else None,
+            system_bus=bluetooth.bus if bluetooth is not None else None,
+            session_bus=Gio.bus_get_sync(Gio.BusType.SESSION),
+        )
+        bars = bar_surfaces.Bars(settings, display, feeds, home)
+        bars.show()
+        return bars
 
     def _mako(self, xdg: paths.XdgDirs) -> nt.Notifications:
         def rerender() -> None:  # NeoDesk themes mako: render its template with the current theme
