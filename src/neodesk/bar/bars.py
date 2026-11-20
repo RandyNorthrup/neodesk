@@ -13,7 +13,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config  # noqa: E402
-from neodesk.bar import sources, text, thumbnails, tray, window  # noqa: E402
+from neodesk.bar import audio, sources, text, thumbnails, tray, window  # noqa: E402
 from neodesk.settings.backends import bluetooth as bt  # noqa: E402
 from neodesk.settings.backends.network import NMClient  # noqa: E402
 
@@ -71,7 +71,7 @@ class Bars:
                 hyprland, thumbnails.options_of(settings, home), scale=self._sharpest_scale(display)
             )
             self.previews.start()
-        self.volume = sources.Volume(self._volume_changed)
+        self.volume = audio.Audio(self._volume_changed)
         if hyprland is not None:
             hyprland.watch(self._workspaces_changed)
         sources.watch_minutes(self._minute)

@@ -9,8 +9,6 @@ import datetime as dt
 import json
 import logging
 import os
-import re
-import shutil
 import socket
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -25,7 +23,6 @@ from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_versi
 from neodesk.bar import text  # noqa: E402
 from neodesk.settings.backends import bluetooth as bt  # noqa: E402
 from neodesk.settings.backends.network import NM, NMClient  # noqa: E402 - libnm's typed boundary
-from neodesk.settings.backends.tools import follow_lines  # noqa: E402
 
 log = logging.getLogger(__name__)
 Changed = Callable[[], None]
@@ -36,10 +33,8 @@ BATTERY_REFRESH_S = 60  # the kernel's capacity also changes without UPower sayi
 UPOWER = "org.freedesktop.UPower"
 UPOWER_DISPLAY = "/org/freedesktop/UPower/devices/DisplayDevice"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-_PERCENT = re.compile(r"(\d+)%")
 SPECIAL_PREFIX = "special:"  # scratchpads such as the GBA overlay; Waybar's show-special defaults to false
 WORKSPACE_EVENTS = ("workspace", "monitor", "focusedmon", "activespecial")
-VOLUME_EVENTS = ("on sink", "on server")
 
 
 class Coalesce:
@@ -207,57 +202,6 @@ def watch_battery(changed: Changed, bus: Gio.DBusConnection | None) -> None:
         return True
 
     GLib.timeout_add_seconds(BATTERY_REFRESH_S, every_minute)
-
-
-# Volume ---------------------------------------------------------------------------------------------------
-
-
-def parse_volume(volume_text: str, mute_text: str) -> text.VolumeState | None:
-    """``pactl get-sink-volume`` and ``get-sink-mute`` output as a state (None when there is no sink)."""
-    match = _PERCENT.search(volume_text)
-    if match is None:
-        return None
-    return text.VolumeState(int(match.group(1)), muted="yes" in mute_text.lower())
-
-
-class Volume:
-    """The default output's volume, asked of ``pactl`` without blocking, and followed with ``pactl subscribe``."""
-
-    def __init__(self, changed: Changed) -> None:
-        """Start following; ``changed`` is called with the new state in ``self.state``."""
-        self.changed = changed
-        self.state: text.VolumeState | None = None
-        self.subscription = follow_lines(["pactl", "subscribe"], self._event)
-        self.refresh()
-
-    def _event(self, line: str) -> None:
-        if any(kind in line for kind in VOLUME_EVENTS):
-            self.refresh()
-
-    def refresh(self) -> None:
-        """Ask ``pactl`` for the volume and mute state; ``changed`` runs when both answers are in."""
-        tool = shutil.which("pactl")
-        if tool is None:
-            return
-        answers: dict[str, str] = {}
-
-        def ask(what: str) -> None:
-            process = Gio.Subprocess.new([tool, what, "@DEFAULT_SINK@"], Gio.SubprocessFlags.STDOUT_PIPE)
-
-            def done(proc: Gio.Subprocess, result: Gio.AsyncResult) -> None:
-                try:
-                    _ok, out, _err = proc.communicate_utf8_finish(result)
-                except GLib.Error:
-                    out = ""
-                answers[what] = out or ""
-                if len(answers) == len(("volume", "mute")):
-                    self.state = parse_volume(answers["get-sink-volume"], answers["get-sink-mute"])
-                    self.changed()
-
-            process.communicate_utf8_async(None, None, done)
-
-        ask("get-sink-volume")
-        ask("get-sink-mute")
 
 
 # Bluetooth ------------------------------------------------------------------------------------------------

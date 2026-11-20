@@ -72,6 +72,21 @@ def _relock(copy: Path) -> None:
 
 FAKE_KEY = "AKIA" + "Q3EGRT7UMPBZ6XWN"  # synthetic, split so the real repository never contains it
 
+SPAWN_WITH_GIO = (  # launching.spawn's body: GIO collects the process when it ends
+    "    launcher = Gio.SubprocessLauncher.new("
+    "Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)\n"
+    "    if env is not None:\n"
+    '        launcher.set_environ([f"{key}={value}" for key, value in env.items()])\n'
+    "    try:\n"
+    "        process = launcher.spawnv([*SYSTEMD_RUN, *argv])\n"
+    "    except GLib.Error as error:\n"
+    "        raise OSError(error.message) from error\n"
+    "    process.wait_async(None, None)  # holds the process until it ends; GIO reaps it then\n"
+)
+SPAWN_WITH_POPEN = (  # the old way: the process was never collected
+    "    subprocess.Popen([*SYSTEMD_RUN, *argv], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603\n"
+)
+
 DRILLS = [
     Drill(
         "format",
@@ -945,8 +960,8 @@ DRILLS = [
         "tray-no-menu",
         "the tray test rejects treating /NO_DBUSMENU as a menu (the app's own menu would never open)",
         "src/neodesk/bar/tray.py",
-        '        menu="" if str(props.get("Menu") or "") in NO_MENU else str(props.get("Menu")),',
-        '        menu=str(props.get("Menu") or ""),',
+        '        menu="" if menu in NO_MENU else menu,',
+        "        menu=menu,",
         _pytest("tests/unit/test_bar_tray.py"),
         r"FAILED .*test_clicks_call_the_item",
     ),
@@ -1003,12 +1018,60 @@ DRILLS = [
         "tray-watcher-takeover",
         "the tray test rejects a tray that goes empty when Waybar (the watcher) quits",
         "src/neodesk/bar/tray.py",
-        """        self.watcher = Watcher(self.bus, self._watcher_changed)
+        """        self.watcher = Watcher(self.bus, self.reload)
         for key, item in self.items.items():""",
         """        return
         for key, item in self.items.items():""",
         _pytest("tests/unit/test_bar_tray.py"),
         r"FAILED .*test_neodesk_takes_over_when_the_watcher_quits",
+    ),
+    Drill(
+        "tray-burst-reads",
+        "the tray test rejects reading an item once per change signal instead of once per burst",
+        "src/neodesk/bar/tray.py",
+        """        if followed.reading:
+            followed.stale = True
+            return
+""",
+        "",
+        _pytest("tests/unit/test_bar_tray.py"),
+        r"FAILED .*test_a_burst_of_changes_is_read_once",
+    ),
+    Drill(
+        "tray-unchanged-redraw",
+        "the tray test rejects redrawing an item whose icon and text did not change",
+        "src/neodesk/bar/tray.py",
+        "return (self.width, self.height) == (other.width, other.height) and self.data.equal(other.data)",
+        "return self is other",
+        _pytest("tests/unit/test_bar_tray.py"),
+        r"FAILED .*test_an_unchanged_item_redraws_nothing",
+    ),
+    Drill(
+        "spawn-zombies",
+        "the launching test rejects starting programs without collecting them when they end (zombie processes)",
+        "src/neodesk/launching.py",
+        SPAWN_WITH_GIO,
+        SPAWN_WITH_POPEN,
+        _pytest("tests/unit/test_launching.py"),
+        r"FAILED .*test_spawn_wraps_in_a_user_scope_and_leaves_no_zombie",
+    ),
+    Drill(
+        "audio-reconnect",
+        "the audio test rejects a bar whose volume stops for good when PipeWire restarts",
+        "src/neodesk/bar/audio.py",
+        "            self._retry = GLib.timeout_add_seconds(RETRY_S, self._reconnect)",
+        "            self._retry = 1",
+        _pytest("tests/integration/test_bar_audio.py"),
+        r"FAILED .*test_pipewire_restarting_is_followed",
+    ),
+    Drill(
+        "audio-realtime-limit",
+        "the audio test rejects a PipeWire connection that zeroes the realtime limit the bar's children inherit",
+        "src/neodesk/bar/audio.py",
+        '    properties.set("module.rt", "false")\n',
+        "",
+        _pytest("tests/integration/test_bar_audio.py"),
+        r"FAILED .*test_the_realtime_limit_children_inherit_is_left_alone",
     ),
 ]
 

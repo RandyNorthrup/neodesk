@@ -8,7 +8,7 @@ Every command is a fixed argument list; nothing typed by the user is ever passed
 
 import shutil
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import gi
@@ -24,15 +24,21 @@ COPY_TIMEOUT_S = 3
 type Spawner = Callable[[Sequence[str]], None]
 
 
-def spawn(argv: Sequence[str]) -> None:
-    """Start ``argv`` in its own systemd scope under app.slice (as GNOME does), detached from NeoDesk."""
-    subprocess.Popen(  # noqa: S603 - fixed argument lists built in this module
-        [*SYSTEMD_RUN, *argv],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+def spawn(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None:
+    """Start ``argv`` in its own systemd scope under app.slice (as GNOME does), detached from NeoDesk.
+
+    In its own scope the program lives on when NeoDesk (or the bar) restarts: a service's own processes are stopped
+    with it. GIO collects the process the moment it ends, so none is ever left behind as a zombie. ``env`` replaces
+    the environment (None: NeoDesk's own).
+    """
+    launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+    if env is not None:
+        launcher.set_environ([f"{key}={value}" for key, value in env.items()])
+    try:
+        process = launcher.spawnv([*SYSTEMD_RUN, *argv])
+    except GLib.Error as error:
+        raise OSError(error.message) from error
+    process.wait_async(None, None)  # holds the process until it ends; GIO reaps it then
 
 
 def launch_app(desktop_file: str, run: Spawner = spawn) -> None:

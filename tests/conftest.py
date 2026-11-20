@@ -47,6 +47,7 @@ DESKTOP_TOOLS = (
     "makoctl",
     "hyprctl",
     "systemctl",
+    "systemd-run",
     "loginctl",
     "wpctl",
     "pactl",

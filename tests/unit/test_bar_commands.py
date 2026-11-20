@@ -20,6 +20,7 @@ def wait_for(path: Path) -> str:
     raise TimeoutError(path)
 
 
+@pytest.mark.usefixtures("fake_systemd_run")
 def test_a_command_runs_through_the_shell_with_the_item_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LD_PRELOAD", "/usr/lib/libgtk4-layer-shell.so")
     out = tmp_path / "out"

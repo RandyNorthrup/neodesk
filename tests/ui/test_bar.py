@@ -42,6 +42,7 @@ def test_bar_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "an empty tray takes no room: True",
         "a tray item shows its icon: True",
         "at Waybar's 16 px: True",
+        "a tooltip change keeps the icon as it is: True",
         "a passive item is hidden: True",
     ]
 

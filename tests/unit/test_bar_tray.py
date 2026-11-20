@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
@@ -45,6 +46,7 @@ ITEM_XML = """
 </node>
 """
 DBUS_DAEMON = shutil.which("dbus-daemon") or "/usr/bin/dbus-daemon"
+PARSE_BUDGET_S = 0.05
 PIXELS = bytes([255, 255, 0, 0]) * 4  # 2x2 opaque red, ARGB
 
 
@@ -56,6 +58,7 @@ class FakeApp:
     title: str = "chatmon"
     calls: list[str] = field(default_factory=list)
     menu: str = "/MenuBar"
+    reads: int = 0  # how many times the host read the properties (GetAll asks for each one, Id included)
 
     def export(self) -> None:
         node = Gio.DBusNodeInfo.new_for_xml(ITEM_XML)
@@ -77,6 +80,8 @@ class FakeApp:
             invocation.return_value(None)
 
     def _property(self, *args: object) -> GLib.Variant:
+        if args[4] == "Id":
+            self.reads += 1
         values = {
             "Id": GLib.Variant("s", "chatmon"),
             "Title": GLib.Variant("s", self.title),
@@ -115,8 +120,34 @@ LAYOUT: tuple[int, dict[str, GLib.Variant], list[GLib.Variant]] = (
                 [GLib.Variant("(ia{sv}av)", (6, {"label": GLib.Variant("s", "Settings")}, []))],
             ),
         ),
+        GLib.Variant(
+            "(ia{sv}av)",
+            (
+                7,
+                {
+                    "label": GLib.Variant("s", "Mute"),
+                    "toggle-type": GLib.Variant("s", "checkmark"),
+                    "toggle-state": GLib.Variant("i", 1),
+                    "icon-name": GLib.Variant("s", "audio-volume-muted"),
+                },
+                [],
+            ),
+        ),
+        GLib.Variant(
+            "(ia{sv}av)",
+            (
+                8,
+                {
+                    "label": GLib.Variant("s", "Away"),
+                    "toggle-type": GLib.Variant("s", "radio"),
+                    "toggle-state": GLib.Variant("i", 0),
+                },
+                [],
+            ),
+        ),
     ],
 )
+LAYOUT_VARIANT = GLib.Variant("(ia{sv}av)", LAYOUT)
 
 
 type Connect = Callable[[], Gio.DBusConnection]
@@ -161,7 +192,8 @@ def test_items_register_with_neodesk_as_the_watcher(connect: Connect) -> None:
     (item,) = host.items.values()
     assert item.title == "chatmon"
     assert item.tooltip == "Chat\n2 unread"
-    assert item.pixmaps == ((2, 2, PIXELS),)
+    (pixmap,) = item.pixmaps
+    assert (pixmap.width, pixmap.height, pixmap.data.get_data()) == (2, 2, PIXELS)
     assert item.menu == "/MenuBar"
     assert item.shown
 
@@ -237,9 +269,9 @@ def test_clicks_call_the_item(connect: Connect) -> None:
     app.register()
     assert spin(lambda: host.items)
     (item,) = host.items.values()
-    host._clicked(item, None, tray.LEFT, 3.4, 5.6)  # type: ignore[arg-type]  # no widget is needed for these
-    host._clicked(item, None, tray.MIDDLE, 1, 1)  # type: ignore[arg-type]
-    host._clicked(item, None, tray.RIGHT, 1, 1)  # type: ignore[arg-type]  # no menu: the app shows its own
+    host.clicked(item, None, tray.LEFT, 3.4, 5.6)  # type: ignore[arg-type]  # no widget is needed for these
+    host.clicked(item, None, tray.MIDDLE, 1, 1)  # type: ignore[arg-type]
+    host.clicked(item, None, tray.RIGHT, 1, 1)  # type: ignore[arg-type]  # no menu: the app shows its own
     assert spin(lambda: len(app.calls) == 3)
     assert app.calls == ["Activate(3, 6)", "SecondaryActivate(1, 1)", "ContextMenu(1, 1)"]
 
@@ -254,15 +286,29 @@ def test_the_menu_model_follows_dbusmenu(connect: Connect) -> None:
     app = FakeApp(connect())
     app.export()
     menu = tray.DBusMenu(connect(), app.bus.get_unique_name() or "", "/MenuBar")
-    model = menu.model((0, {}, [child.unpack() for child in LAYOUT[2]]))
+    model = menu.model(LAYOUT_VARIANT)
     assert model.get_n_items() == 2  # the separator starts a second section
     first, second = (model.get_item_link(i, "section") for i in range(2))
     assert first is not None
     assert second is not None
     assert label(first, 0) == "Open"
     labels = [label(second, i) for i in range(second.get_n_items())]
-    assert labels == ["Quit", "More"]  # "Hidden" is not shown
+    assert labels == ["Quit", "More", "Mute", "Away"]  # "Hidden" is not shown
     assert second.get_item_link(1, "submenu") is not None
+    mute = menu.actions.lookup_action("item7")
+    away = menu.actions.lookup_action("item8")
+    assert mute is not None
+    assert away is not None
+    mute_state, away_state = mute.get_state(), away.get_state()
+    assert mute_state is not None
+    assert away_state is not None
+    assert mute_state.get_boolean()  # a ticked checkmark
+    assert away_state.get_string() == ""  # an unselected radio entry
+    target = second.get_item_attribute_value(3, "target")
+    assert target is not None
+    assert target.get_string() == "on"  # drawn as a radio button
+    icon = second.get_item_attribute_value(2, "icon")
+    assert icon is not None
     action = menu.actions.lookup_action("item3")
     assert action is not None
     assert not action.get_enabled()
@@ -283,17 +329,92 @@ def test_split_key(key: str, sender: str, where: tuple[str, str]) -> None:
     assert tray.split_key(key, sender) == where
 
 
-def test_best_pixmap_is_the_smallest_big_enough() -> None:
-    def make(size: int) -> tuple[int, int, bytes]:
-        return (size, size, bytes(size * size * 4))
+def pixmap(size: int, data: bytes | None = None) -> tray.Pixmap:
+    return tray.Pixmap(size, size, GLib.Bytes.new(bytes(size * size * 4) if data is None else data))
 
-    pixmaps = (make(16), make(64), make(32), (8, 8, b"short"))
-    assert tray.best_pixmap(pixmaps, 32) == make(32)
-    assert tray.best_pixmap(pixmaps, 128) == make(64)
-    assert tray.best_pixmap(((8, 8, b"short"),), 16) is None
+
+def test_best_pixmap_is_the_smallest_big_enough() -> None:
+    small, large, medium, broken = pixmap(16), pixmap(64), pixmap(32), pixmap(8, b"short")
+    pixmaps = (small, large, medium, broken)
+    assert tray.best_pixmap(pixmaps, 32) is medium
+    assert tray.best_pixmap(pixmaps, 128) is large
+    assert tray.best_pixmap((broken,), 16) is None
+
+
+def props(**values: GLib.Variant) -> dict[str, GLib.Variant]:
+    return values
 
 
 def test_passive_items_are_hidden() -> None:
-    item = tray.item_from("k", ":1.1", "/p", {"Status": "Passive", "Title": "x"})
+    item = tray.item_from("k", ":1.1", "/p", props(Status=GLib.Variant("s", "Passive"), Title=GLib.Variant("s", "x")))
     assert not item.shown
     assert item.tooltip == "x"
+
+
+def test_the_attention_icon_shows_while_an_item_needs_attention() -> None:
+    values = props(IconName=GLib.Variant("s", "mail-read"), AttentionIconName=GLib.Variant("s", "mail-unread"))
+    calm = tray.item_from("k", ":1.1", "/p", values)
+    alert = tray.item_from("k", ":1.1", "/p", values | props(Status=GLib.Variant("s", "NeedsAttention")))
+    assert calm.icon[0] == "mail-read"
+    assert alert.icon[0] == "mail-unread"
+
+
+def test_icon_pixels_are_read_as_they_are() -> None:
+    """A 256x256 icon is read in a blink: the pixels are never turned into Python numbers one by one."""
+    side = 256
+    pixels = bytes(range(256)) * (side * side * 4 // 256)
+    # Built the way a D-Bus reply arrives: the pixels one block of bytes, not a tree of single-byte values.
+    block = GLib.Variant.new_from_bytes(GLib.VariantType("ay"), GLib.Bytes.new(pixels), trusted=True)
+    icon = GLib.Variant.new_tuple(GLib.Variant("i", side), GLib.Variant("i", side), block)
+    entry = GLib.Variant.new_dict_entry(
+        GLib.Variant("s", "IconPixmap"), GLib.Variant.new_variant(GLib.Variant.new_array(None, [icon]))
+    )
+    built = GLib.Variant.new_tuple(GLib.Variant.new_array(None, [entry]))
+    reply = GLib.Variant.new_from_bytes(built.get_type(), built.get_data_as_bytes(), trusted=False)
+    started = time.perf_counter()
+    item = tray.item_from("k", ":1.1", "/p", tray.properties(reply.get_child_value(0)))
+    elapsed = time.perf_counter() - started
+    (read,) = item.pixmaps
+    assert read.data.get_data() == pixels
+    assert elapsed < PARSE_BUDGET_S  # unpacking it value by value took about 0.7 s
+
+
+def test_a_burst_of_changes_is_read_once(connect: Connect) -> None:
+    host = tray.Tray(connect())
+    app = FakeApp(connect())
+    app.export()
+    app.register()
+    assert spin(lambda: host.items)
+    reads_before = app.reads
+    for n in range(20):
+        app.title = f"chatmon ({n})"
+        app.bus.emit_signal(None, tray.DEFAULT_ITEM_PATH, tray.ITEM, "NewTitle", None)
+    assert spin(lambda: next(iter(host.items.values())).title == "chatmon (19)")
+    spin(lambda: False, 0.1)
+    assert app.reads - reads_before <= 2  # twenty signals, one or two reads
+
+
+def test_an_unchanged_item_redraws_nothing(connect: Connect) -> None:
+    host = tray.Tray(connect())
+    app = FakeApp(connect())
+    app.export()
+    app.register()
+    assert spin(lambda: host.items)
+    heard: list[str] = []
+    host.listeners.append(heard.append)
+    reads_before = app.reads
+    app.bus.emit_signal(None, tray.DEFAULT_ITEM_PATH, tray.ITEM, "NewToolTip", None)
+    assert spin(lambda: app.reads > reads_before)
+    spin(lambda: False, 0.1)
+    assert heard == []
+
+
+def test_a_gone_item_stops_being_followed(connect: Connect) -> None:
+    host = tray.Tray(connect())
+    app = FakeApp(connect())
+    app.export()
+    app.register()
+    assert spin(lambda: host.items)
+    app.bus.close_sync(None)
+    assert spin(lambda: not host.items)
+    assert host._followed == {}  # its signal subscriptions are gone too

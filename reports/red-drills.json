@@ -2037,13 +2037,13 @@
       ],
       "expected": "FAILED .*test_clicks_call_the_item",
       "baseline_exit": 0,
-      "mutated_sha256": "7ca6f98843a8aeed794191bb8f3565590f7931898520f686d0affbca2feb615e",
+      "mutated_sha256": "c48609cc227be404c89a88c1283d8b7b2b3449766b03fd34d999dbc93e9dc3e0",
       "mutated_exit": 1,
       "observed": "FAILED tests/unit/test_bar_tray.py::test_clicks_call_the_item",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 10.6
+      "seconds": 10.4
     },
     "thumbnail-background": {
       "name": "thumbnail-background",
@@ -2171,14 +2171,119 @@
       ],
       "expected": "FAILED .*test_neodesk_takes_over_when_the_watcher_quits",
       "baseline_exit": 0,
-      "mutated_sha256": "519e23e4d4afbf73a676441654bfbec7bff97ccb57efbcdc9bfe496aba9d6af0",
+      "mutated_sha256": "974b153a17eee28948ee0ea71c8f3852a284032f7e806c32de024d0e31cb43f8",
       "mutated_exit": 1,
       "observed": "FAILED tests/unit/test_bar_tray.py::test_neodesk_takes_over_when_the_watcher_quits",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 8.8
+      "seconds": 10.5
+    },
+    "tray-burst-reads": {
+      "name": "tray-burst-reads",
+      "claim": "the tray test rejects reading an item once per change signal instead of once per burst",
+      "path": "src/neodesk/bar/tray.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_tray.py"
+      ],
+      "expected": "FAILED .*test_a_burst_of_changes_is_read_once",
+      "baseline_exit": 0,
+      "mutated_sha256": "eec2835ee6b786ffb292fb56722afaacf9431e83d2529fa7bf0664e0740b43b1",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_tray.py::test_a_burst_of_changes_is_read_once",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.7
+    },
+    "tray-unchanged-redraw": {
+      "name": "tray-unchanged-redraw",
+      "claim": "the tray test rejects redrawing an item whose icon and text did not change",
+      "path": "src/neodesk/bar/tray.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_tray.py"
+      ],
+      "expected": "FAILED .*test_an_unchanged_item_redraws_nothing",
+      "baseline_exit": 0,
+      "mutated_sha256": "7c6f6651d71a761accaa1f039d3563e2530c279fa4baa634eca41969e5cae35d",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_tray.py::test_an_unchanged_item_redraws_nothing",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.3
+    },
+    "spawn-zombies": {
+      "name": "spawn-zombies",
+      "claim": "the launching test rejects starting programs without collecting them when they end (zombie processes)",
+      "path": "src/neodesk/launching.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_launching.py"
+      ],
+      "expected": "FAILED .*test_spawn_wraps_in_a_user_scope_and_leaves_no_zombie",
+      "baseline_exit": 0,
+      "mutated_sha256": "a4ec87a55bc4e98d58ec55adc87e36f57b01915e17e382f0474321b5543232d0",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_launching.py::test_spawn_wraps_in_a_user_scope_and_leaves_no_zombie",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 10.2
+    },
+    "audio-reconnect": {
+      "name": "audio-reconnect",
+      "claim": "the audio test rejects a bar whose volume stops for good when PipeWire restarts",
+      "path": "src/neodesk/bar/audio.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_bar_audio.py"
+      ],
+      "expected": "FAILED .*test_pipewire_restarting_is_followed",
+      "baseline_exit": 0,
+      "mutated_sha256": "6ee7f04723bb2007b45be40164835562a92b27af3249f92df4818e97c4807037",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/integration/test_bar_audio.py::test_pipewire_restarting_is_followed",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 15.7
+    },
+    "audio-realtime-limit": {
+      "name": "audio-realtime-limit",
+      "claim": "the audio test rejects a PipeWire connection that zeroes the realtime limit the bar's children inherit",
+      "path": "src/neodesk/bar/audio.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_bar_audio.py"
+      ],
+      "expected": "FAILED .*test_the_realtime_limit_children_inherit_is_left_alone",
+      "baseline_exit": 0,
+      "mutated_sha256": "659fd7c1d15f84fe151e98cc4a9bc867d1dfc76da29c2497d02360c873e71a55",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/integration/test_bar_audio.py::test_the_realtime_limit_children_inherit_is_left_alone",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.1
     }
   },
-  "source_revision": "7b938a55888e1c5df08fbd7ea8beb57e96b3014d"
+  "source_revision": "c0061c852fced6a75695515b0660812723cb23c6"
 }

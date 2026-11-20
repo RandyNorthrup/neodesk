@@ -145,21 +145,33 @@ def main() -> int:
             list(bar.workspace_buttons) == [1, 2, 3] and three is not None and three.has_css_class("active"),
         )
         say("an empty tray takes no room", not bar.tray.get_visible())
-        icons.items["chatmon"] = tray.item_from(
-            "chatmon",
-            ":1.9",
-            "/StatusNotifierItem",
-            {"Title": "chatmon", "IconPixmap": [(2, 2, bytes([255, 255, 0, 0]) * 4)]},
+        small = tray.Pixmap(2, 2, GLib.Bytes.new(bytes([255, 255, 0, 0]) * 4))
+        big = tray.Pixmap(32, 32, GLib.Bytes.new(bytes([255, 0, 0, 255]) * 32 * 32))
+        icons.items["chatmon"] = tray.Item(
+            "chatmon", ":1.9", "/StatusNotifierItem", title="chatmon", pixmaps=(small, big)
         )
-        icons._notify()
+        icons._notify("chatmon")
         image = bar.tray.get_first_child()
         say(
             "a tray item shows its icon",
             bar.tray.get_visible() and isinstance(image, Gtk.Image) and image.get_paintable() is not None,
         )
         say("at Waybar's 16 px", isinstance(image, Gtk.Image) and image.get_pixel_size() == tray.ICON_PX)
-        icons.items["chatmon"] = tray.item_from("chatmon", ":1.9", "/x", {"Status": "Passive"})
-        icons._notify()
+        drawn = image.get_paintable() if isinstance(image, Gtk.Image) else None
+        icons.items["chatmon"] = tray.Item(
+            "chatmon", ":1.9", "/StatusNotifierItem", title="chatmon (2)", tooltip="2 new", pixmaps=(small, big)
+        )
+        icons._notify("chatmon")
+        same = bar.tray.get_first_child()
+        say(
+            "a tooltip change keeps the icon as it is",
+            same is image
+            and isinstance(same, Gtk.Image)
+            and same.get_paintable() is drawn
+            and same.get_tooltip_text() == "2 new",
+        )
+        icons.items["chatmon"] = tray.Item("chatmon", ":1.9", "/x", status="Passive")
+        icons._notify("chatmon")
         say("a passive item is hidden", not bar.tray.get_visible())
         bar.close()
         loop.quit()

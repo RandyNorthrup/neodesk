@@ -185,45 +185,6 @@ def test_battery_refreshes_every_minute_without_upower(monkeypatch: pytest.Monke
     assert spin(lambda: calls)
 
 
-@pytest.mark.parametrize(
-    ("volume", "mute", "state"),
-    [
-        (
-            "Volume: front-left: 26214 /  40% / -23.88 dB,   front-right: 26214 /  40% / -23.88 dB",
-            "Mute: no",
-            text.VolumeState(40, muted=False),
-        ),
-        ("Volume: mono: 65536 / 100% / 0.00 dB", "Mute: yes", text.VolumeState(100, muted=True)),
-        ("", "", None),
-    ],
-)
-def test_parse_volume(volume: str, mute: str, state: text.VolumeState | None) -> None:
-    assert sources.parse_volume(volume, mute) == state
-
-
-def test_volume_asks_pactl_and_follows_its_events(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = tmp_path / "bin"
-    fake.mkdir()
-    pactl = fake / "pactl"
-    pactl.write_text(
-        "#!/bin/sh\n"
-        'case "$1" in\n'
-        "  get-sink-volume) echo 'Volume: front-left: 26214 /  40% / -23.88 dB' ;;\n"
-        "  get-sink-mute) echo 'Mute: no' ;;\n"
-        "  subscribe) echo \"Event 'change' on sink #56\"; sleep 30 ;;\n"
-        "esac\n",
-        encoding="utf-8",
-    )
-    pactl.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{fake}:{__import__('os').environ['PATH']}")
-    changes: list[text.VolumeState | None] = []
-    volume = sources.Volume(lambda: changes.append(volume.state))
-    assert spin(lambda: len(changes) >= 2)  # the first read, then the read after the sink event
-    assert changes[-1] == text.VolumeState(40, muted=False)
-    if volume.subscription is not None:
-        volume.subscription.force_exit()
-
-
 def test_coalesce_runs_once_per_burst() -> None:
     calls: list[int] = []
     coalesce = sources.Coalesce(lambda: calls.append(1))

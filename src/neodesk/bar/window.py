@@ -11,7 +11,6 @@ where the item is so the owner's flyouts hang from it exactly as they did from W
 
 import datetime as dt
 import os
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -21,13 +20,14 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402 - must follow gi.require_version
 
-from neodesk import config  # noqa: E402
+from neodesk import config, launching  # noqa: E402
 from neodesk.bar import sources, text, thumbnails, tray  # noqa: E402
 from neodesk.ui import a11y, layer_shell  # noqa: E402
 
 HEIGHT_PX = 30
 NAMESPACE = "neodesk-bar"
 LEFT_BUTTON, RIGHT_BUTTON = 1, 3
+SHELL = "/bin/sh"
 ANCHOR_ENV = "DROPDOWN_ANCHOR"  # read by the flyouts' dropdown.py: "x,width,bar_width" of the clicked item
 DROPPED_ENV = ("LD_PRELOAD",)  # NeoDesk's own preload must not reach the commands it starts
 CSS = """
@@ -66,16 +66,13 @@ class Commands:
 
 
 def run_command(command: str, anchor: str) -> None:
-    """Run a configured ``on-click`` command through ``sh -c`` (as Waybar did), detached, with the item's place."""
+    """Run a configured ``on-click`` command through ``sh -c`` (as Waybar did), with the item's place.
+
+    It runs in its own systemd scope (``launching.spawn``), so a terminal opened from the bar stays open when the
+    bar restarts.
+    """
     env = {k: v for k, v in os.environ.items() if k not in DROPPED_ENV} | {ANCHOR_ENV: anchor}
-    subprocess.Popen(  # noqa: S603 - the owner's own configured command, run like Waybar's on-click
-        ["/bin/sh", "-c", command],
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    launching.spawn([SHELL, "-c", command], env)
 
 
 @dataclass(frozen=True)

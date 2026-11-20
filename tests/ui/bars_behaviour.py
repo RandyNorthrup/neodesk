@@ -120,7 +120,7 @@ def main() -> int:
         assert manager.tray.items
         item = next(iter(manager.tray.items.values()))
         assert image is not None
-        manager.tray._clicked(item, image, tray.RIGHT, 4, 4)
+        manager.tray.clicked(item, image, tray.RIGHT, 4, 4)
         GLib.timeout_add(STEP_MS, lambda: step_menu(image))
         return False
 
