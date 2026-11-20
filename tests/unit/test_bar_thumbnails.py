@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -10,12 +11,13 @@ import pytest
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, GdkPixbuf  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gdk, GdkPixbuf, GLib  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config  # noqa: E402
 from neodesk.bar import sources, thumbnails  # noqa: E402
 from tests.unit.test_bar_sources import FakeHyprland, spin  # noqa: E402
 
+CAPTURE_RETURN_S = 0.1
 RED, BLUE, GREEN = (255, 0, 0), (0, 0, 255), (0, 255, 0)
 MONITORS = [{"name": "eDP-1", "x": 100, "y": 0, "width": 400, "height": 200, "scale": 2.0, "transform": 0}]
 WORKSPACES = [
@@ -99,7 +101,7 @@ def test_windows_are_drawn_where_they_sit_over_the_background() -> None:
         thumbnails.Monitor(200, 100, 1), [thumbnails.Window("a", 100, 0, 100, 50, thumbnails.TILED, 0)]
     )
     look = thumbnails.Look(thumbnails.Options(background=(0, 255, 0, 255)), None)
-    canvas = thumbnails.compose(layout, [solid(400, 200, RED)], 20, look)
+    canvas = thumbnails.compose(layout, [solid(400, 200, RED)], thumbnails.backdrop((20, 10), look))
     assert (canvas.get_width(), canvas.get_height()) == (20, 10)
     assert pixel(canvas, 15, 2) == RED  # the window: top right quarter
     assert pixel(canvas, 5, 2) == GREEN  # the background elsewhere
@@ -111,7 +113,7 @@ def test_a_window_that_could_not_be_captured_leaves_the_wallpaper() -> None:
         thumbnails.Monitor(200, 100, 1), [thumbnails.Window("a", 0, 0, 200, 100, thumbnails.TILED, 0)]
     )
     look = thumbnails.Look(thumbnails.Options(fit=thumbnails.Fit.STRETCH), solid(10, 10, BLUE))
-    canvas = thumbnails.compose(layout, [None], 20, look)
+    canvas = thumbnails.compose(layout, [None], thumbnails.backdrop((20, 10), look))
     assert pixel(canvas, 10, 5) == BLUE
 
 
@@ -128,7 +130,7 @@ def test_wallpaper_fit(fit: thumbnails.Fit, left_edge: tuple[int, int, int]) -> 
     layout = thumbnails.Layout(thumbnails.Monitor(200, 100, 1), [])
     size = 4 if fit is thumbnails.Fit.CENTER else 10
     look = thumbnails.Look(thumbnails.Options(background=(0, 0, 0, 255), fit=fit), solid(size, size, BLUE))
-    canvas = thumbnails.compose(layout, [], 20, look)
+    canvas = thumbnails.compose(layout, [], thumbnails.backdrop((20, 10), look))
     assert pixel(canvas, 10, 5) == BLUE
     assert pixel(canvas, 0, 5) == left_edge
 
@@ -139,6 +141,37 @@ def test_ppm_decoding() -> None:
     assert pixel(picture, 0, 0) == RED
     assert pixel(picture, 1, 0) == BLUE
     assert thumbnails.decode_ppm(b"not a picture") is None
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"P6\n2 1\n65535\n" + bytes(12),  # 16-bit samples: not what grim writes
+        b"P6\n2 1\n255\n" + bytes(3),  # cut short
+        b"P3\n2 1\n255\n255 0 0 0 0 255",  # text PPM
+        b"P6\n",
+    ],
+)
+def test_ppm_that_is_not_a_grim_capture_is_refused(data: bytes) -> None:
+    assert thumbnails.decode_ppm(data) is None
+
+
+def test_ppm_comments_are_skipped_and_pixels_shared() -> None:
+    block = GLib.Bytes.new(b"P6\n# made by a test\n2 1\n255\n" + bytes([255, 0, 0, 0, 0, 255]))
+    picture = thumbnails.decode_ppm(block)
+    assert picture is not None
+    assert pixel(picture, 0, 0) == RED
+    assert (picture.get_width(), picture.get_height(), picture.get_has_alpha()) == (2, 1, False)
+
+
+def test_the_backdrop_does_not_change_when_a_thumbnail_is_drawn_on_it() -> None:
+    look = thumbnails.Look(thumbnails.Options(background=(0, 255, 0, 255)), None)
+    under = thumbnails.backdrop((20, 10), look)
+    layout = thumbnails.Layout(
+        thumbnails.Monitor(200, 100, 1), [thumbnails.Window("a", 0, 0, 200, 100, thumbnails.TILED, 0)]
+    )
+    thumbnails.compose(layout, [solid(4, 2, RED)], under)
+    assert pixel(under, 10, 5) == GREEN  # it is reused for every thumbnail of this size
 
 
 def test_options_come_from_the_bar_settings(tmp_path: Path) -> None:
@@ -226,6 +259,26 @@ def test_a_workspace_is_captured_again_after_it_is_left(
     assert spin(lambda: len(captured) == 3)
     assert captured[-1] == "1"
     assert store.active == "2"
+
+
+@pytest.mark.usefixtures("fake_grim")
+def test_capturing_never_holds_up_the_bar(
+    hyprland: FakeHyprland, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """grim, reading its output and drawing happen off the main loop: capture() returns at once."""
+    folder = tmp_path / "slow-bin"
+    folder.mkdir()
+    grim = folder / "grim"
+    grim.write_text("#!/bin/sh\nsleep 0.5\nprintf 'P6\\n1 1\\n255\\n\\377\\000\\000'\n", encoding="utf-8")
+    grim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    store = store_for(hyprland)
+    captured: list[str] = []
+    store.listeners.append(captured.append)
+    started = time.monotonic()
+    store.capture("1")
+    assert time.monotonic() - started < CAPTURE_RETURN_S
+    assert spin(lambda: captured == ["1"])
 
 
 @pytest.mark.usefixtures("fake_grim")

@@ -2306,7 +2306,28 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 14.9
+    },
+    "thumbnail-off-main-loop": {
+      "name": "thumbnail-off-main-loop",
+      "claim": "the thumbnails test rejects capturing on the bar's main loop (it held the bar up ~110 ms per workspace)",
+      "path": "src/neodesk/bar/thumbnails.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_thumbnails.py"
+      ],
+      "expected": "FAILED .*test_capturing_never_holds_up_the_bar",
+      "baseline_exit": 0,
+      "mutated_sha256": "425084b439700d70b1a9ff2db03915eb033770329b9e1d56f996de2fded92a68",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_thumbnails.py::test_capturing_never_holds_up_the_bar",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 6.6
     }
   },
-  "source_revision": "0746a24afcf4d9dceb29cc92d52b4765d321dead"
+  "source_revision": "9122ccdc594df2d3d0c19ed06feb33d1c663dbc8"
 }

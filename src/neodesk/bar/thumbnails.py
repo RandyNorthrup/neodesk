@@ -11,8 +11,10 @@ The preview hangs under the hovered button in the same frosted glass as the Wayb
 
 import json
 import logging
+import subprocess
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -22,12 +24,11 @@ import gi
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
-gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 gi.require_version("Graphene", "1.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gsk, Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gdk, GdkPixbuf, GLib, Graphene, Gsk, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config  # noqa: E402
 from neodesk.bar import sources  # noqa: E402
@@ -38,6 +39,7 @@ log = logging.getLogger(__name__)
 WIDTH_PX = 320  # the plugin's default width (logical pixels)
 LEAVE_DELAY_MS = 250  # after switching away from a workspace, before capturing it
 REFRESH_AGE_S = 1.5  # on hover, re-capture a picture older than this
+GRIM = "grim"
 GRIM_TIMEOUT_MS = 3000  # a capture that never comes back must not block the rest
 # GTK 3's tooltip timing (gtktooltip.c), which Waybar's previews had: the preview shows once the pointer has rested
 # on a button this long (any motion restarts the wait); while browsing (a preview is up, or one hid less than
@@ -49,6 +51,7 @@ GAP_PX = 4  # GTK 3 anchors a tooltip to its widget grown by 4 px: it hangs 4 px
 NAMESPACE = "neodesk-bar-preview"
 DEFAULT_ASPECT = 10 / 16
 BITS_PER_SAMPLE = 8
+PPM_HEADER_FIELDS = 4  # magic, width, height, maximum value
 NO_FOCUS_HISTORY = 1000  # Hyprland's focusHistoryID is -1 or small; unknown windows go to the bottom
 FULLSCREEN, FLOATING, TILED = 2, 1, 0
 TRANSFORMS_ROTATED = {1, 3, 5, 7}  # Hyprland monitor transforms that turn the output sideways
@@ -207,13 +210,13 @@ class Look:
     wallpaper: GdkPixbuf.Pixbuf | None
 
 
-def compose(layout: Layout, shots: list[GdkPixbuf.Pixbuf | None], width_px: int, look: Look) -> GdkPixbuf.Pixbuf:
-    """The thumbnail: the background, the wallpaper, then every captured window where it sits."""
-    monitor, options, wallpaper = layout.monitor, look.options, look.wallpaper
-    tw, th = thumbnail_size(monitor, width_px)
+def backdrop(size: tuple[int, int], look: Look) -> GdkPixbuf.Pixbuf:
+    """What every thumbnail of this size starts from: the background colour and the wallpaper over it."""
+    tw, th = size
     canvas = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, BITS_PER_SAMPLE, tw, th)  # noqa: FBT003 - alpha
     if canvas is None:
         raise MemoryError(tw * th)
+    options, wallpaper = look.options, look.wallpaper
     r, g, b, a = options.background
     canvas.fill((r << 24) | (g << 16) | (b << 8) | a)
     if wallpaper is not None:
@@ -226,7 +229,15 @@ def compose(layout: Layout, shots: list[GdkPixbuf.Pixbuf | None], width_px: int,
         elif options.fit is Fit.FILL:
             sx = sy = max(sx, sy)
         _draw_scaled(wallpaper, canvas, ((tw - iw * sx) / 2, (th - ih * sy) / 2), (sx, sy))
-    factor = tw / monitor.width if monitor.width > 0 else 1.0
+    return canvas
+
+
+def compose(layout: Layout, shots: list[GdkPixbuf.Pixbuf | None], under: GdkPixbuf.Pixbuf) -> GdkPixbuf.Pixbuf:
+    """The thumbnail: ``under`` (the backdrop, left untouched), then every captured window where it sits."""
+    canvas = under.copy()
+    if canvas is None:
+        raise MemoryError(under.get_byte_length())
+    factor = canvas.get_width() / layout.monitor.width if layout.monitor.width > 0 else 1.0
     for window, shot in zip(layout.windows, shots, strict=True):
         if shot is None:
             continue
@@ -246,15 +257,78 @@ def texture_of(pixbuf: GdkPixbuf.Pixbuf) -> Gdk.Texture:
     )
 
 
-def decode_ppm(data: bytes) -> GdkPixbuf.Pixbuf | None:
-    """A grim capture (PPM) as a pixbuf, or None when it is not a picture."""
-    loader = GdkPixbuf.PixbufLoader.new_with_type("pnm")
-    try:
-        loader.write(data)
-        loader.close()
-    except GLib.Error:
+def decode_ppm(data: bytes | GLib.Bytes) -> GdkPixbuf.Pixbuf | None:
+    """A grim capture (binary PPM: a short header, then raw RGB) as a pixbuf sharing the pixels, or None.
+
+    No decoder runs: the pixels after the header are the picture (a decoder took ~70 ms for a full-screen window).
+    """
+    block = data if isinstance(data, GLib.Bytes) else GLib.Bytes.new(data)
+    raw = block.get_data() or b""
+    fields: list[bytes] = []
+    offset = 0
+    while len(fields) < PPM_HEADER_FIELDS:
+        while offset < len(raw) and raw[offset : offset + 1].isspace():
+            offset += 1
+        if raw[offset : offset + 1] == b"#":  # a comment runs to the end of its line
+            offset = raw.find(b"\n", offset) + 1 or len(raw)
+            continue
+        end = offset
+        while end < len(raw) and not raw[end : end + 1].isspace():
+            end += 1
+        if end == offset:
+            return None
+        fields.append(raw[offset:end])
+        offset = end
+    offset += 1  # the single whitespace byte that ends the header
+    magic, width_text, height_text, depth = fields
+    if magic != b"P6" or depth != b"255" or not (width_text.isdigit() and height_text.isdigit()):
         return None
-    return loader.get_pixbuf()
+    width, height = int(width_text), int(height_text)
+    size = width * height * 3
+    if width <= 0 or height <= 0 or offset + size > len(raw):
+        return None
+    pixels = GLib.Bytes.new_from_bytes(block, offset, size)
+    has_alpha = False  # grim's PPM is plain RGB
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        pixels, GdkPixbuf.Colorspace.RGB, has_alpha, BITS_PER_SAMPLE, width, height, width * 3
+    )
+
+
+def capture_windows(windows: list[Window]) -> list[bytes | None]:
+    """Every window's pixels from grim (``-T <stableId>`` works on hidden workspaces too), all at once.
+
+    Blocking: it runs on the thumbnails' worker thread. A capture that does not come back within GRIM_TIMEOUT_MS is
+    given up (None), so one stuck window never holds up the others.
+    """
+    started: list[subprocess.Popen[bytes] | None] = []
+    for window in windows:
+        if not window.stable_id:
+            started.append(None)
+            continue
+        try:
+            started.append(
+                subprocess.Popen(  # noqa: S603 - grim with a window id from Hyprland, one argument each
+                    [GRIM, "-T", window.stable_id, "-t", "ppm", "-"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+            )
+        except OSError:
+            log.warning("grim could not be started; workspace thumbnails need grim 1.5 or later")
+            started.append(None)
+    shots: list[bytes | None] = []
+    for process in started:
+        if process is None:
+            shots.append(None)
+            continue
+        try:
+            out, _err = process.communicate(timeout=GRIM_TIMEOUT_MS / 1000)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            out = b""
+        shots.append(out if process.returncode == 0 and out else None)
+    return shots
 
 
 @dataclass
@@ -271,6 +345,10 @@ class Store:
     leaving: set[str] = field(default_factory=set)
     _leave_source: int = 0
     _wallpaper: GdkPixbuf.Pixbuf | None = None
+    _backdrops: dict[tuple[int, int], GdkPixbuf.Pixbuf] = field(default_factory=dict)  # used by the worker only
+    # Decoding and scaling happen on one worker thread (gdk-pixbuf runs without Python's lock): the bar's main
+    # loop only turns the finished picture into a texture.
+    _worker: ThreadPoolExecutor = field(default_factory=lambda: ThreadPoolExecutor(1, "thumbnails"))
 
     def start(self) -> None:
         """Capture every workspace, then follow Hyprland."""
@@ -331,64 +409,32 @@ class Store:
         if layout is None:
             return
         self.capturing.add(name)
-        shots: list[GdkPixbuf.Pixbuf | None] = [None] * len(layout.windows)
-        pending = [1]  # held until every capture has started
+        width_px = self.options.width * self.scale
 
-        def finished() -> None:
-            pending[0] -= 1
-            if pending[0] == 0:
-                self._composed(name, layout, shots)
+        def work() -> GdkPixbuf.Pixbuf:  # on the worker thread: nothing here holds up the bar
+            shots = [decode_ppm(shot) if shot is not None else None for shot in capture_windows(layout.windows)]
+            size = thumbnail_size(layout.monitor, width_px)
+            under = self._backdrops.get(size)
+            if under is None:
+                under = self._backdrops[size] = backdrop(size, Look(self.options, self._wallpaper))
+            return compose(layout, shots, under)
 
-        def shot_for(index: int) -> Callable[[GdkPixbuf.Pixbuf | None], None]:
-            def got(shot: GdkPixbuf.Pixbuf | None) -> None:
-                shots[index] = shot
-                finished()
+        def finished(future: Future[GdkPixbuf.Pixbuf]) -> None:  # on the worker thread
+            GLib.idle_add(self._show_composed, name, future)
 
-            return got
+        self._worker.submit(work).add_done_callback(finished)
 
-        for index, window in enumerate(layout.windows):
-            if window.stable_id:
-                pending[0] += 1
-                self._grim(window.stable_id, shot_for(index))
-        finished()
-
-    def _grim(self, stable_id: str, done: Callable[[GdkPixbuf.Pixbuf | None], None]) -> None:
-        try:
-            process = Gio.Subprocess.new(
-                ["grim", "-T", stable_id, "-t", "ppm", "-"],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE,
-            )
-        except GLib.Error:
-            log.warning("grim could not be started; workspace thumbnails need grim 1.5 or later")
-            done(None)
-            return
-        timer = [0]
-
-        def give_up() -> bool:
-            timer[0] = 0
-            process.force_exit()  # a capture that never comes back must not block the rest
-            return False
-
-        timer[0] = GLib.timeout_add(GRIM_TIMEOUT_MS, give_up)
-
-        def communicated(proc: Gio.Subprocess, result: Gio.AsyncResult) -> None:
-            if timer[0]:
-                GLib.source_remove(timer[0])
-            try:
-                _ok, out, _err = proc.communicate_finish(result)
-            except GLib.Error:
-                out = None
-            ok = proc.get_if_exited() and proc.get_exit_status() == 0
-            done(decode_ppm(out.get_data()) if ok and out is not None else None)
-
-        process.communicate_async(None, None, communicated)
-
-    def _composed(self, name: str, layout: Layout, shots: list[GdkPixbuf.Pixbuf | None]) -> None:
+    def _show_composed(self, name: str, future: Future[GdkPixbuf.Pixbuf]) -> bool:
         self.capturing.discard(name)
-        canvas = compose(layout, shots, self.options.width * self.scale, Look(self.options, self._wallpaper))
+        try:
+            canvas = future.result()
+        except MemoryError, GLib.Error:
+            log.exception("the thumbnail of workspace %s could not be drawn", name)
+            return False
         self.pictures[name] = Picture(texture_of(canvas), time.monotonic(), self.scale)
         for listener in self.listeners:
             listener(name)
+        return False
 
 
 class Thumbnail(Gtk.Widget):

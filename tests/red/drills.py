@@ -1004,6 +1004,15 @@ DRILLS = [
         r"FAILED .*test_the_bar_looks_as_reviewed",
     ),
     Drill(
+        "thumbnail-off-main-loop",
+        "the thumbnails test rejects capturing on the bar's main loop (it held the bar up ~110 ms per workspace)",
+        "src/neodesk/bar/thumbnails.py",
+        "        self._worker.submit(work).add_done_callback(finished)",
+        "        done: Future[GdkPixbuf.Pixbuf] = Future()\n        done.set_result(work())\n        finished(done)",
+        _pytest("tests/unit/test_bar_thumbnails.py"),
+        r"FAILED .*test_capturing_never_holds_up_the_bar",
+    ),
+    Drill(
         "dock-follows-apps",
         "the dock test rejects pins that ignore apps being installed (a removed app's tile did nothing)",
         "src/neodesk/dock/window.py",
