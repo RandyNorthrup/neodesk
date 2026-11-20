@@ -1,7 +1,10 @@
 """Drives the dock inside a real compositor and prints one result per line."""
 
+import os
 import sys
+import time
 from collections.abc import Callable
+from pathlib import Path
 
 from neodesk.ui import layer_shell
 
@@ -15,8 +18,48 @@ from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
 
 SETTLE_MS = 300
+APPS_WAIT_S = 5.0  # GIO notices new desktop files through a file monitor
+APPS_SETTLE_MS = 1500
+LATER_ID = "test-later.desktop"
+LATER_FILE = Path(os.environ["XDG_DATA_HOME"]) / "applications" / LATER_ID
+LATER_ENTRY = "[Desktop Entry]\nType=Application\nName=Later\nExec=/usr/bin/true\n"
 BURST_WAIT_MS = 900
 POLL_MS = 30
+
+
+def follow_installs(dock: window.Dock, loop: GLib.MainLoop) -> None:
+    """Pins follow apps being installed and removed, and never change while the dock is open."""
+
+    def pinned_ids() -> list[str]:
+        return [app.id for _tile, app in dock.tiles if app is not None]
+
+    def step_installed() -> None:
+        print(f"installing it adds its tile: {pinned_ids() == [LATER_ID]}", flush=True)
+        dock.open()
+        LATER_FILE.unlink()
+        GLib.timeout_add(APPS_SETTLE_MS, step_removed_while_open)
+
+    def step_removed_while_open() -> bool:
+        print(f"tiles never change under the pointer: {pinned_ids() == [LATER_ID] and dock.pins_stale}", flush=True)
+        dock.close()
+        print(f"removing it takes its tile away, once the dock closes: {pinned_ids() == []}", flush=True)
+        loop.quit()
+        return False
+
+    deadline = time.monotonic() + APPS_WAIT_S
+
+    def poll_installed() -> bool:
+        if pinned_ids() == [LATER_ID] or time.monotonic() > deadline:
+            step_installed()
+            return False
+        return True
+
+    # A pin for an app that is not installed yet.
+    dock.apply_settings(config.DockConfig(pinned=(LATER_ID,)), desktop_entries.installed())
+    dock.follow_installed_apps()
+    print(f"a pinned app that is not installed has no tile: {pinned_ids() == []}", flush=True)
+    LATER_FILE.write_text(LATER_ENTRY, encoding="utf-8")
+    GLib.timeout_add(POLL_MS, poll_installed)
 
 
 def when_settled(dock: window.Dock, then: Callable[[], object]) -> None:
@@ -133,7 +176,7 @@ def main() -> int:
         print(f"the awake orb follows the frame clock: {orb._tick_id is not None and orb._timer is None}", flush=True)
         orb.reduced_motion = True
         print(f"reduced motion stops the orb: {orb._tick_id is None and orb._timer is None}", flush=True)
-        loop.quit()
+        follow_installs(dock, loop)
 
     GLib.timeout_add(SETTLE_MS, step_rest)
     loop.run()

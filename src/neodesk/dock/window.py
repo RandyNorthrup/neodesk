@@ -14,10 +14,11 @@ import cairo
 import gi
 
 gi.require_version("Gdk", "4.0")
+gi.require_version("Gio", "2.0")
 gi.require_version("Graphene", "1.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config, desktop_entries  # noqa: E402
 from neodesk.dock import layout, pins, wake  # noqa: E402
@@ -91,6 +92,9 @@ def burst_total_ms(slots: Sequence[layout.Slot], apex: int, speed: float) -> flo
 class Dock:
     """The dock surface. ``set_pins`` rebuilds the tiles; ``toggle`` opens/closes; ``wake`` wakes the orb."""
 
+    pins_stale = False  # apps changed while the dock was open: rebuild when it closes
+    _app_monitor: Gio.AppInfoMonitor | None = None  # set by follow_installed_apps
+
     def __init__(
         self,
         theme: Theme,
@@ -108,6 +112,7 @@ class Dock:
         self.slots: list[layout.Slot] = []
         self.apex = 0
         self.tiles: list[tuple[Gtk.Button, desktop_entries.App | None]] = []
+        self._installed: Callable[[], Sequence[desktop_entries.App]] = desktop_entries.installed
         self.pointer: tuple[float, float] | None = None
         self.awake_until = 0.0
         self._look = wake.Look(wake.REST_SCALE, wake.REST_OPACITY)  # what is shown
@@ -209,6 +214,29 @@ class Dock:
         self.fixed.put(self.orb_button, 0, 0)
         self._place_orb()
         self._place_tiles(elapsed_ms=None)
+
+    def follow_installed_apps(
+        self, installed: Callable[[], Sequence[desktop_entries.App]] = desktop_entries.installed
+    ) -> None:
+        """Re-resolve the pins whenever an app is installed or removed.
+
+        Pins such as @terminal resolve to whichever app fills the role; without this, removing that app left a tile
+        that did nothing, and a newly installed choice only appeared after NeoDesk restarted.
+        """
+        self._installed = installed
+        installed()  # GIO reports changes only to a process that has listed the apps
+        self._app_monitor = Gio.AppInfoMonitor.get()
+        self._app_monitor.connect("changed", lambda *_: self.apps_changed())
+
+    def apps_changed(self) -> None:
+        """Rebuild the tiles if the pins now resolve to other apps (when closed: never under the pointer)."""
+        if self.is_open:
+            self.pins_stale = True
+            return
+        self.pins_stale = False
+        wanted = resolve_pins(self.settings, self._installed())
+        if [a.id for a in wanted] != [a.id for _tile, a in self.tiles if a is not None]:
+            self.set_pins(wanted)
 
     def _tile(self, app: desktop_entries.App | None, size: float) -> Gtk.Button:
         label = app.name if app is not None else "All applications"
@@ -363,6 +391,8 @@ class Dock:
         self._place_tiles(elapsed_ms=None)
         self._place_orb()
         self._update_input_region()
+        if self.pins_stale:
+            self.apps_changed()
 
     def _animate(self) -> None:
         """Run the opening burst on the frame clock.

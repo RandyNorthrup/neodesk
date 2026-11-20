@@ -63,6 +63,10 @@ def test_dock_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the resting orb uses a timer, not the frame clock: True",
         "the awake orb follows the frame clock: True",
         "reduced motion stops the orb: True",
+        "a pinned app that is not installed has no tile: True",
+        "installing it adds its tile: True",
+        "tiles never change under the pointer: True",
+        "removing it takes its tile away, once the dock closes: True",
     ]
 
 

@@ -242,11 +242,33 @@ class Tray:
         Gio.bus_own_name_on_connection(bus, host, Gio.BusNameOwnerFlags.NONE, None, None)
         if not name_has_owner(bus, WATCHER):
             self.watcher = Watcher(bus, self._watcher_changed)
+        else:  # Waybar, while it runs; when it quits, NeoDesk takes over (with the items it already knows)
+            bus.signal_subscribe(
+                DBUS,
+                DBUS,
+                "NameOwnerChanged",
+                "/org/freedesktop/DBus",
+                WATCHER,
+                Gio.DBusSignalFlags.NONE,
+                self._watcher_owner_changed,
+            )
         for member in ("StatusNotifierItemRegistered", "StatusNotifierItemUnregistered"):
             bus.signal_subscribe(
                 None, WATCHER, member, WATCHER_PATH, None, Gio.DBusSignalFlags.NONE, lambda *_: self.reload()
             )
         call(bus, (WATCHER, WATCHER_PATH, WATCHER, "RegisterStatusNotifierHost"), GLib.Variant("(s)", (host,)))
+        self.reload()
+
+    def _watcher_owner_changed(self, *args: object) -> None:
+        params = args[5]
+        if not isinstance(params, GLib.Variant) or self.bus is None or self.watcher is not None:
+            return
+        _name, _old, new = params.unpack()
+        if new:
+            return
+        self.watcher = Watcher(self.bus, self._watcher_changed)
+        for key, item in self.items.items():  # apps registered with the old watcher keep their icons
+            self.watcher.items[key] = item.bus_name
         self.reload()
 
     def _watcher_changed(self) -> None:

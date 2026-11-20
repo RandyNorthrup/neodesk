@@ -148,6 +148,7 @@ def connect() -> Iterator[Connect]:
             conn.close_sync(None)
     daemon.terminate()
     daemon.wait(timeout=5)
+    daemon.stdout.close()
 
 
 def test_items_register_with_neodesk_as_the_watcher(connect: Connect) -> None:
@@ -200,6 +201,33 @@ def test_an_existing_watcher_is_used(connect: Connect) -> None:
     assert host.watcher is None
     assert spin(lambda: host.items)
     assert existing.hosts  # the host registered itself
+
+
+def watcher_of(host: tray.Tray) -> tray.Watcher | None:
+    return host.watcher  # read afresh: the tray changes it from a D-Bus signal
+
+
+def test_neodesk_takes_over_when_the_watcher_quits(connect: Connect) -> None:
+    waybar = connect()
+    existing = tray.Watcher(waybar, lambda: None)
+    spin(lambda: False, 0.1)  # the name is owned
+    app = FakeApp(connect())
+    app.export()
+    app.register()
+    host = tray.Tray(connect())
+    assert watcher_of(host) is None
+    assert spin(lambda: host.items)
+    assert existing.items
+    waybar.close_sync(None)  # Waybar quits
+    assert spin(lambda: watcher_of(host) is not None)
+    taken_over = watcher_of(host)
+    assert taken_over is not None
+    assert list(taken_over.items) == list(host.items)  # the icon stays without the app registering again
+    assert spin(lambda: host.items)
+    later = FakeApp(connect(), title="later")
+    later.export()
+    later.register()  # and new apps register with NeoDesk
+    assert spin(lambda: len(host.items) == 2)
 
 
 def test_clicks_call_the_item(connect: Connect) -> None:

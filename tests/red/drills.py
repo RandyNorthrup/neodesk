@@ -979,6 +979,37 @@ DRILLS = [
         _pytest("tests/ui/test_bar.py", "-k", "bars_follow"),
         r"the bar draws text as Waybar's GTK 3 did: False",
     ),
+    Drill(
+        "dock-follows-apps",
+        "the dock test rejects pins that ignore apps being installed (a removed app's tile did nothing)",
+        "src/neodesk/dock/window.py",
+        '        self._app_monitor.connect("changed", lambda *_: self.apps_changed())\n',
+        "",
+        _pytest("tests/ui/test_dock.py", "-k", "behaviour"),
+        r"installing it adds its tile: False",
+    ),
+    Drill(
+        "dock-stale-pins-on-close",
+        "the dock test rejects a change that came while the dock was open and never shows up",
+        "src/neodesk/dock/window.py",
+        """        if self.pins_stale:
+            self.apps_changed()
+""",
+        "",
+        _pytest("tests/ui/test_dock.py", "-k", "behaviour"),
+        r"removing it takes its tile away, once the dock closes: False",
+    ),
+    Drill(
+        "tray-watcher-takeover",
+        "the tray test rejects a tray that goes empty when Waybar (the watcher) quits",
+        "src/neodesk/bar/tray.py",
+        """        self.watcher = Watcher(self.bus, self._watcher_changed)
+        for key, item in self.items.items():""",
+        """        return
+        for key, item in self.items.items():""",
+        _pytest("tests/unit/test_bar_tray.py"),
+        r"FAILED .*test_neodesk_takes_over_when_the_watcher_quits",
+    ),
 ]
 
 

@@ -2111,7 +2111,74 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 23.0
+    },
+    "dock-follows-apps": {
+      "name": "dock-follows-apps",
+      "claim": "the dock test rejects pins that ignore apps being installed (a removed app's tile did nothing)",
+      "path": "src/neodesk/dock/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_dock.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "installing it adds its tile: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "c9626212b7d87c5404007ea456035a071b8813c445329a8036519a807f74e515",
+      "mutated_exit": 1,
+      "observed": "installing it adds its tile: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 33.8
+    },
+    "dock-stale-pins-on-close": {
+      "name": "dock-stale-pins-on-close",
+      "claim": "the dock test rejects a change that came while the dock was open and never shows up",
+      "path": "src/neodesk/dock/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_dock.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "removing it takes its tile away, once the dock closes: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "f6664e088c81f871eb738951f0fad774c7b11f77269bca0308f9c7b829d594b3",
+      "mutated_exit": 1,
+      "observed": "removing it takes its tile away, once the dock closes: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 30.1
+    },
+    "tray-watcher-takeover": {
+      "name": "tray-watcher-takeover",
+      "claim": "the tray test rejects a tray that goes empty when Waybar (the watcher) quits",
+      "path": "src/neodesk/bar/tray.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_tray.py"
+      ],
+      "expected": "FAILED .*test_neodesk_takes_over_when_the_watcher_quits",
+      "baseline_exit": 0,
+      "mutated_sha256": "519e23e4d4afbf73a676441654bfbec7bff97ccb57efbcdc9bfe496aba9d6af0",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_tray.py::test_neodesk_takes_over_when_the_watcher_quits",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 8.8
     }
   },
-  "source_revision": "a0a68b8919162c7b4bf67945dc494e23422f1ece"
+  "source_revision": "7b938a55888e1c5df08fbd7ea8beb57e96b3014d"
 }
