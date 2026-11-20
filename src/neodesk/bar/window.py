@@ -22,6 +22,7 @@ from gi.repository import Gdk, Gtk  # noqa: E402 - must follow gi.require_versio
 
 from neodesk import config, launching  # noqa: E402
 from neodesk.bar import sources, text, thumbnails, tray  # noqa: E402
+from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
 from neodesk.bar.label import BarLabel  # noqa: E402
 from neodesk.ui import layer_shell  # noqa: E402
 
@@ -84,6 +85,7 @@ class Wiring:
     switch_to: Callable[[int], None]
     run: Callable[[str, str], None] = run_command
     previews: thumbnails.Store | None = None
+    flyout: Callable[[str, Anchor], bool] | None = None  # opens an item's built-in flyout; False: it has none
 
 
 @dataclass
@@ -104,7 +106,7 @@ class Bar:
     def __init__(self, monitor: Gdk.Monitor, connector: str, wiring: Wiring) -> None:
         """A bar for ``monitor`` (named ``connector``, e.g. eDP-1), doing what ``wiring`` says."""
         self.connector, self.commands, self.run = connector, wiring.commands, wiring.run
-        self.switch_to = wiring.switch_to
+        self.switch_to, self.flyout, self.monitor = wiring.switch_to, wiring.flyout, monitor
         self.window = Gtk.Window(title="Bar", decorated=False)
         self.window.add_css_class(NAMESPACE)
         self.window.set_default_size(-1, HEIGHT_PX)
@@ -140,8 +142,16 @@ class Bar:
             self.commands.left if button == LEFT_BUTTON else self.commands.right if button == RIGHT_BUTTON else {}
         )
         command = commands.get(name, "")
-        if command:
+        if command:  # a configured command takes the place of the built-in flyout, as Waybar's on-click did
             self.run(command, self.anchor(item))
+        elif button == LEFT_BUTTON and self.flyout is not None:
+            self.flyout(name, self.place(item))
+
+    def place(self, widget: Gtk.Widget) -> Anchor:
+        """Where ``widget`` is, for a flyout to hang from it."""
+        ok, bounds = widget.compute_bounds(self.window)
+        x, width = (round(bounds.get_x()), round(bounds.get_width())) if ok else (0, 0)
+        return Anchor(self.monitor, x, width, self.window.get_width())
 
     def anchor(self, widget: Gtk.Widget) -> str:
         """Where ``widget`` is on the bar: "x,width,bar_width" (what the flyouts read from Waybar before)."""

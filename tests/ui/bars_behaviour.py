@@ -1,5 +1,6 @@
 """Drives the bar manager and the tray menu inside a real compositor and prints one result per line."""
 
+import atexit
 import json
 import os
 import shutil
@@ -85,6 +86,7 @@ def main() -> int:
     folder = Path(tempfile.mkdtemp(dir=os.environ["XDG_RUNTIME_DIR"]))
     hyprland = FakeHyprland(folder, answers(connector, 2))
     daemon, connect = private_bus()
+    atexit.register(daemon.terminate)  # however this script ends: a left-over daemon holds the test's output open
     app = FakeApp(connect())
     app.export()
     feeds = bars.Feeds(sources.Hyprland(folder), None, None, None, connect())

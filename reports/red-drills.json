@@ -2327,7 +2327,74 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 6.6
+    },
+    "flyout-click-away": {
+      "name": "flyout-click-away",
+      "claim": "the sound flyout test rejects a flyout that a click elsewhere does not close",
+      "path": "src/neodesk/bar/flyouts/frame.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "sound"
+      ],
+      "expected": "the flyout opens under its item: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "f3e5ae93589f2e99eebf0e2bafabc233c93cbd1a72179a49514b2e5afd5b564a",
+      "mutated_exit": 1,
+      "observed": "the flyout opens under its item: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 28.5
+    },
+    "flyout-stops-following": {
+      "name": "flyout-stops-following",
+      "claim": "the sound flyout test rejects a closed flyout that keeps following the devices",
+      "path": "src/neodesk/bar/flyouts/sound.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "sound"
+      ],
+      "expected": "and it stops following the devices: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "f9e6662a4bfe538cbe7bc429d3e2d480ff9a7dad36f5b5d10d825a8221a6ba54",
+      "mutated_exit": 1,
+      "observed": "and it stops following the devices: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 28.3
+    },
+    "audio-startup-race": {
+      "name": "audio-startup-race",
+      "claim": "the audio test rejects calling the bar back while it is still starting (it crashed when PipeWire was late)",
+      "path": "src/neodesk/bar/audio.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_bar_audio.py"
+      ],
+      "expected": "FAILED .*test_a_bar_started_before_pipewire_is_not_called_back_while_it_starts",
+      "baseline_exit": 0,
+      "mutated_sha256": "4186d0585f288c5dbd06ee91855e4d42afb5ca98a03d9dce70001df94dcfac6b",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/integration/test_bar_audio.py::test_a_bar_started_before_pipewire_is_not_called_back_while_it_starts",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.7
     }
   },
-  "source_revision": "9122ccdc594df2d3d0c19ed06feb33d1c663dbc8"
+  "source_revision": "4045ab2125d0210709af3e3c391fa147221505c0"
 }

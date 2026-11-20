@@ -22,6 +22,7 @@ SOCKET_ROOT = "/tmp"  # noqa: S108 - a private 0700 folder; socket paths must st
 START_S = 5.0
 RECONNECT_S = audio.RETRY_S + 3.0
 PIPEWIRE = shutil.which("pipewire") or "/usr/bin/pipewire"
+PW_METADATA = shutil.which("pw-metadata") or "/usr/bin/pw-metadata"
 RTTIME_PROBE = """
 import resource, time
 from gi.repository import GLib
@@ -101,11 +102,53 @@ def test_volume_is_read_set_and_followed(pipewire: PipeWire) -> None:
     output = audio.Audio(lambda: changes.append(output.state))
     assert spin(lambda: output.state is not None, START_S)
     assert output.state == text.VolumeState(100, muted=False)
-    output.set_volume(40)
+    output.set_volume(output.sink, 40)
     assert spin(lambda: output.state == text.VolumeState(40, muted=False))
-    output.set_muted(muted=True)
+    output.set_muted(output.sink, muted=True)
     assert spin(lambda: output.state == text.VolumeState(40, muted=True))
     assert pipewire.process is not None
+
+
+@pytest.mark.usefixtures("pipewire")
+def test_devices_and_defaults_are_listed_and_chosen() -> None:
+    output = audio.Audio(lambda: None)
+    # Devices appear first; the mixer then reports each one's volume as it learns it.
+    assert spin(lambda: len(output.devices) == 3 and all(d.volume for d in output.devices.values()), START_S)
+    by_name = {device.name: device for device in output.devices.values()}
+    assert by_name["test-mic"].media_class == audio.SOURCE
+    assert by_name["test-sink-2"].description == "Second test sink"
+    assert by_name["test-sink-2"].volume == text.VolumeState(100, muted=False)
+    first = output.default(audio.SINK)
+    microphone = output.default(audio.SOURCE)
+    assert first is not None
+    assert microphone is not None
+    assert (first.name, microphone.name) == ("test-sink", "test-mic")
+    output.set_volume(by_name["test-sink-2"].id, 25)  # a device that is not the default
+    assert spin(
+        lambda: (
+            by_name["test-sink-2"].id in output.devices
+            and output.devices[by_name["test-sink-2"].id].volume == text.VolumeState(25, muted=False)
+        )
+    )
+    assert output.state == text.VolumeState(100, muted=False)  # the bar still shows the default
+    output.set_default(by_name["test-sink-2"].id)  # recorded as the configured default, as wpctl set-default does
+    assert spin(lambda: '"name": "test-sink-2"' in metadata("default.configured.audio.sink"))
+    # The session manager (WirePlumber's daemon) then makes it the default; the test has none, so it does that here.
+    subprocess.run(  # noqa: S603 - pw-metadata against the test's own PipeWire
+        [PW_METADATA, "-n", "default", "0", "default.audio.sink", '{"name": "test-sink-2"}', "Spa:String:JSON"],
+        check=True,
+        capture_output=True,
+        timeout=5,
+    )
+    assert spin(lambda: output.state == text.VolumeState(25, muted=False))  # the bar follows the new default
+
+
+def metadata(key: str) -> str:
+    """One entry of the test PipeWire's "default" metadata, as pw-metadata prints it ("" when unset)."""
+    listed = subprocess.run(  # noqa: S603 - pw-metadata against the test's own PipeWire
+        [PW_METADATA, "-n", "default"], capture_output=True, text=True, timeout=5, check=False
+    ).stdout
+    return next((line for line in listed.splitlines() if f"key:'{key}'" in line), "")
 
 
 def test_pipewire_restarting_is_followed(pipewire: PipeWire) -> None:
@@ -123,6 +166,26 @@ def test_without_pipewire_nothing_fails(tmp_path: Path, monkeypatch: pytest.Monk
     output = audio.Audio(lambda: None)
     spin(lambda: False, 0.3)
     assert output.state is None
+
+
+def test_a_bar_started_before_pipewire_is_not_called_back_while_it_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At login the bar can start before PipeWire: its listener must not run before it even holds its Audio."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("PIPEWIRE_RUNTIME_DIR", str(tmp_path))
+
+    class Owner:
+        def __init__(self) -> None:
+            self.heard: list[text.VolumeState | None] = []
+            self.output = audio.Audio(self.changed)
+
+        def changed(self) -> None:
+            self.heard.append(self.output.state)  # uses self.output: fails if called during construction
+
+    owner = Owner()
+    assert spin(lambda: owner.heard)  # told once PipeWire is found missing, from the main loop
+    assert owner.heard[0] is None
 
 
 @pytest.mark.parametrize(

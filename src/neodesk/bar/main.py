@@ -20,8 +20,6 @@ from neodesk import config, paths  # noqa: E402
 from neodesk.bar import bars, sources  # noqa: E402
 from neodesk.settings.backends import bluetooth as bt  # noqa: E402
 from neodesk.settings.backends import network as net  # noqa: E402
-from neodesk.theme import model  # noqa: E402
-from neodesk.ui.style import Stylesheet  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +55,6 @@ def serve(dirs: paths.XdgDirs, settings: config.Config) -> int:
     if display is None:
         log.error("no Wayland display: the bar must run inside the graphical session")
         return 1
-    Stylesheet(model.builtin(settings.appearance.theme), settings.appearance)  # the tray menus' glass
     shown = bars.Bars(settings.bar, display, feeds(), dirs.home)
     shown.show()
     loop = GLib.MainLoop()

@@ -13,6 +13,8 @@ from gi.repository import Gdk, Gio  # noqa: E402 - must follow gi.require_versio
 
 from neodesk import config  # noqa: E402
 from neodesk.bar import audio, sources, text, thumbnails, tray, window  # noqa: E402
+from neodesk.bar.flyouts import sound  # noqa: E402
+from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
 from neodesk.settings.backends import bluetooth as bt  # noqa: E402
 from neodesk.settings.backends.network import NMClient  # noqa: E402
 
@@ -64,7 +66,10 @@ class Bars:
         sources.watch_bluetooth(bluetooth, self._bluetooth_changed)
         sources.watch_network(network, self._network_changed)
         sources.watch_battery(self._battery_changed, feeds.system_bus)
-        self.wiring = window.Wiring(window.Commands.of(settings), self._switch_to, previews=self.previews)
+        self.flyout: sound.SoundFlyout | None = None
+        self.wiring = window.Wiring(
+            window.Commands.of(settings), self._switch_to, previews=self.previews, flyout=self._open_flyout
+        )
         self._waiting: set[Gdk.Monitor] = set()
         self.monitors = display.get_monitors()
         self.monitors.connect("items-changed", lambda *_: self.sync())
@@ -114,6 +119,17 @@ class Bars:
     def _named(self, monitor: Gdk.Monitor, _pspec: object) -> None:
         self._waiting.discard(monitor)
         self.sync()
+
+    def _open_flyout(self, item: str, anchor: Anchor) -> bool:
+        """Open ``item``'s built-in flyout under it; False when the item has none.
+
+        While it is open its click-catcher covers the bar too, so a second click on the item closes it.
+        """
+        if item != "volume":
+            return False
+        self.flyout = sound.SoundFlyout(self.volume, anchor)
+        self.flyout.open()
+        return True
 
     def _switch_to(self, workspace: int) -> None:
         if self.hyprland is not None:

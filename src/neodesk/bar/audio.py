@@ -1,15 +1,16 @@
-"""The default output's volume and mute, through WirePlumber in this process (what ``wpctl`` itself uses).
+"""Sound devices, their volumes and the defaults, through WirePlumber in this process (what ``wpctl`` itself uses).
 
-No helper program runs: WirePlumber's default-nodes and mixer plugins say when the default output or its volume
-changes, and the volume is read from them directly. Volumes are on the cubic scale ``wpctl`` and Waybar's
-pulseaudio module show (100 % is the device's nominal level). When PipeWire goes away (it restarts with an
-update), the connection is made again a moment later.
+No helper program runs: an object manager follows PipeWire's outputs and inputs, and WirePlumber's default-nodes and
+mixer plugins say when a default or a volume changes; everything is read from them directly. Volumes are on the
+cubic scale ``wpctl`` and Waybar's pulseaudio module show (100 % is the device's nominal level). When PipeWire goes
+away (it restarts with an update), the connection is made again a moment later.
 """
 
 import functools
 import importlib
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Any, Protocol, cast
 
 import gi
@@ -57,6 +58,9 @@ class Core(Protocol):
     def load_component_finish(self, _result: object, /) -> bool:
         """The outcome of ``load_component``."""
 
+    def install_object_manager(self, _manager: object, /) -> None:
+        """Start an object manager on this connection."""
+
     def connect(self) -> bool:
         """Connect to PipeWire (this hides GObject's ``connect``: signals go through ``GObject.Object.connect``)."""
 
@@ -65,11 +69,25 @@ log = logging.getLogger(__name__)
 
 MODULES = ("libwireplumber-module-default-nodes-api", "libwireplumber-module-mixer-api")
 DEFAULTS, MIXER = "default-nodes-api", "mixer-api"
-SINK = "Audio/Sink"
+SINK, SOURCE = "Audio/Sink", "Audio/Source"
 CUBIC = 1  # the mixer's "scale" property: 0 linear, 1 cubic (what wpctl and pulseaudio show)
-NO_NODE = 0xFFFFFFFF  # SPA_ID_INVALID: there is no default output
+NO_NODE = 0xFFFFFFFF  # SPA_ID_INVALID: there is no such default
 RETRY_S = 2
 PERCENT = 100
+
+
+@dataclass(frozen=True)
+class Device:
+    """An output (``Audio/Sink``) or an input (``Audio/Source``) and its volume, as the audio flyout shows them."""
+
+    id: int
+    media_class: str
+    name: str  # node.name: stable across restarts, what the default is remembered by
+    description: str = ""
+    nick: str = ""
+    bus: str = ""
+    codec: str = ""  # a Bluetooth output's codec (api.bluez5.codec)
+    volume: text.VolumeState | None = None
 
 
 @functools.cache
@@ -99,20 +117,41 @@ def state_of(volume: GLib.Variant | None) -> text.VolumeState | None:
     return text.VolumeState(round(level * PERCENT), muted=mute is True)
 
 
+def device_volume(volume: GLib.Variant | None) -> text.VolumeState | None:
+    """The mixer's answer as ``wpctl get-volume`` prints it (two decimals), which the audio flyout showed."""
+    values = volume.unpack() if volume is not None else {}
+    level, mute = values.get("volume"), values.get("mute")
+    if not isinstance(level, float):
+        return None
+    return text.VolumeState(round(float(f"{level:.2f}") * PERCENT), muted=mute is True)
+
+
 class Audio:
-    """The default output, kept current; ``changed`` runs whenever ``state`` changes."""
+    """The outputs, inputs, defaults and volumes, kept current; ``changed`` runs whenever any of them changes.
+
+    ``state`` is the default output's volume (what the bar shows); ``devices`` and ``defaults`` are the rest.
+    """
 
     def __init__(self, changed: Callable[[], None]) -> None:
-        """Connect to PipeWire and start following the default output."""
+        """Connect to PipeWire and start following the devices."""
         _init()
-        self.changed = changed
+        self.listeners: list[Callable[[], None]] = [changed]  # the bar, and an open sound flyout
         self.state: text.VolumeState | None = None
         self.sink = NO_NODE
+        self.devices: dict[int, Device] = {}
+        self.defaults: dict[str, int] = {SINK: NO_NODE, SOURCE: NO_NODE}
         self._core: Core | None = None
+        self._nodes: Any = None  # the WpObjectManager following the devices
         self._defaults: Plugin | None = None
         self._mixer: Plugin | None = None
         self._retry = 0
+        # From the main loop, not here: listeners must never be called while their owner is still being built
+        # (a bar started before PipeWire was told "no PipeWire" before it even had its Audio).
+        GLib.idle_add(self._first_connect)
+
+    def _first_connect(self) -> bool:
         self._connect()
+        return False
 
     def _connect(self) -> None:
         core: Core = _wp.Core.new(None, None, _client_properties())
@@ -131,6 +170,21 @@ class Audio:
 
         for name in MODULES:
             core.load_component(name, "module", None, None, None, done, name)
+        nodes = _wp.ObjectManager.new()
+        interest = _wp.ObjectInterest.new_type(_wp.Node)
+        interest.add_constraint(
+            _wp.ConstraintType.PW_GLOBAL_PROPERTY,
+            "media.class",
+            _wp.ConstraintVerb.MATCHES,
+            GLib.Variant("s", "Audio/S*"),
+        )
+        nodes.add_interest_full(interest)
+        nodes.request_object_features(
+            _wp.Node, _wp.ProxyFeatures.PROXY_FEATURE_BOUND | _wp.ProxyFeatures.PIPEWIRE_OBJECT_FEATURE_INFO
+        )
+        nodes.connect("objects-changed", lambda *_: self.read())
+        self._nodes = nodes
+        core.install_object_manager(nodes)
         GObject.Object.connect(cast("GObject.Object", core), "disconnected", self._lost)  # a WpCore is a GObject
         if not core.connect():
             self._lost(core)
@@ -148,29 +202,72 @@ class Audio:
         self.read()
 
     def _mixer_changed(self, _mixer: Plugin, node: int) -> None:
-        if node == self.sink:  # the mixer reports every node; only the default output is shown
-            self.read()
+        device = self.devices.get(node)
+        if device is None or self._mixer is None:
+            return
+        volume = device_volume(self._volume(node))
+        if volume != device.volume:
+            self.devices[node] = replace(device, volume=volume)
+            self._publish()
+
+    def _volume(self, node: int) -> GLib.Variant | None:
+        answer = self._mixer.emit("get-volume", node) if self._mixer is not None else None
+        return answer if isinstance(answer, GLib.Variant) else None
 
     def read(self) -> None:
-        """Read the default output's volume (cheap: WirePlumber already holds it)."""
-        if self._defaults is None or self._mixer is None:
-            return
-        sink = self._defaults.emit("get-default-node", SINK)
-        self.sink = sink if isinstance(sink, int) else NO_NODE
-        volume = None if self.sink == NO_NODE else self._mixer.emit("get-volume", self.sink)
-        state = state_of(volume if isinstance(volume, GLib.Variant) else None)
-        self._set(state)
+        """Read the devices, their volumes and the defaults (cheap: WirePlumber already holds them)."""
+        devices: dict[int, Device] = {}
 
-    def _set(self, state: text.VolumeState | None) -> None:
-        if state != self.state:
-            self.state = state
-            self.changed()
+        def add(node: object, *_data: object) -> None:
+            device = self._device(node)
+            if device is not None:
+                devices[device.id] = device
+
+        if self._nodes is not None:
+            # foreach, not next(): next() hands Python an empty value at the end of the list, which PyGObject refuses.
+            self._nodes.new_iterator().foreach(add, None)
+        self.devices = devices
+        for kind in (SINK, SOURCE):
+            answer = self._defaults.emit("get-default-node", kind) if self._defaults is not None else NO_NODE
+            self.defaults[kind] = answer if isinstance(answer, int) else NO_NODE
+        self._publish()
+
+    def _device(self, node: object) -> Device | None:
+        props = _wp.PipewireObject.get_properties(node)
+        media_class = props.get("media.class") or ""
+        if media_class not in {SINK, SOURCE}:  # Audio/Sink/Internal and the like are not devices to choose
+            return None
+        node_id = int(_wp.Proxy.get_bound_id(node))
+        return Device(
+            id=node_id,
+            media_class=media_class,
+            name=props.get("node.name") or "",
+            description=props.get("node.description") or "",
+            nick=props.get("node.nick") or "",
+            bus=props.get("device.bus") or "",
+            codec=props.get("api.bluez5.codec") or "",
+            volume=device_volume(self._volume(node_id)),
+        )
+
+    def _publish(self) -> None:
+        """Work out the bar's state and tell the listener (it is told on every change, the flyout needs them all)."""
+        self.sink = self.defaults[SINK]
+        sink = self.devices.get(self.sink)
+        self.state = state_of(self._volume(self.sink)) if sink is not None else None
+        for listener in list(self.listeners):
+            listener()
+
+    def default(self, media_class: str) -> Device | None:
+        """The default output (``SINK``) or input (``SOURCE``)."""
+        return self.devices.get(self.defaults.get(media_class, NO_NODE))
 
     def _lost(self, core: Core) -> None:
         if core is not self._core:
             return
-        self._defaults = self._mixer = None
-        self._set(None)
+        self._defaults = self._mixer = self._nodes = None
+        self.devices = {}
+        self.defaults = {SINK: NO_NODE, SOURCE: NO_NODE}
+        self._publish()
         if not self._retry:
             self._retry = GLib.timeout_add_seconds(RETRY_S, self._reconnect)
 
@@ -180,13 +277,19 @@ class Audio:
         self._connect()
         return False
 
-    def set_volume(self, percent: int) -> None:
-        """Set the default output's volume (cubic scale, as shown)."""
-        if self._mixer is not None and self.sink != NO_NODE:
+    def set_volume(self, device: int, percent: int) -> None:
+        """Set a device's volume (cubic scale, as shown)."""
+        if self._mixer is not None and device in self.devices:
             level = GLib.Variant("a{sv}", {"volume": GLib.Variant("d", max(0, percent) / PERCENT)})
-            self._mixer.emit("set-volume", self.sink, level)
+            self._mixer.emit("set-volume", device, level)
 
-    def set_muted(self, *, muted: bool) -> None:
-        """Mute or unmute the default output."""
-        if self._mixer is not None and self.sink != NO_NODE:
-            self._mixer.emit("set-volume", self.sink, GLib.Variant("a{sv}", {"mute": GLib.Variant("b", muted)}))
+    def set_muted(self, device: int, *, muted: bool) -> None:
+        """Mute or unmute a device."""
+        if self._mixer is not None and device in self.devices:
+            self._mixer.emit("set-volume", device, GLib.Variant("a{sv}", {"mute": GLib.Variant("b", muted)}))
+
+    def set_default(self, device: int) -> None:
+        """Make a device the default output or input (remembered by name, as ``wpctl set-default`` does)."""
+        chosen = self.devices.get(device)
+        if self._defaults is not None and chosen is not None:
+            self._defaults.emit("set-default-configured-node-name", chosen.media_class, chosen.name)

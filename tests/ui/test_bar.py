@@ -132,3 +132,26 @@ def _differing(a: GdkPixbuf.Pixbuf, b: GdkPixbuf.Pixbuf) -> int:
             if max(abs(pa[i + k] - pb[j + k]) for k in range(3)) > NOISE:
                 count += 1
     return count
+
+
+def test_the_sound_flyout(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    """The built-in sound flyout against a private PipeWire (no real device is opened)."""
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}
+    assert run("sound_behaviour.py", tmp_path, env) == [
+        "the flyout opens under its item: True",
+        "outputs, inputs and actions are listed: True",
+        "it starts on the current output: True",
+        "the sliders show the defaults' volumes: True",
+        "typing filters the rows: True",
+        "choosing a row closes the flyout: True",
+        "and makes that output the default: True",
+        "dragging the output slider sets its volume: True",
+        "at once: True",
+        "an open flyout follows changes made elsewhere: True",
+        "Esc closes it: True",
+        "and it stops following the devices: True",
+        "a click anywhere else closes it: True",
+        "the volume item opens the built-in flyout: True",
+        "a configured command takes its place: True",
+    ]

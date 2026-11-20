@@ -1013,6 +1013,24 @@ DRILLS = [
         r"FAILED .*test_capturing_never_holds_up_the_bar",
     ),
     Drill(
+        "flyout-click-away",
+        "the sound flyout test rejects a flyout that a click elsewhere does not close",
+        "src/neodesk/bar/flyouts/frame.py",
+        "            self._catcher()\n",
+        "",
+        _pytest("tests/ui/test_bar.py", "-k", "sound"),
+        r"the flyout opens under its item: False",  # no click-catcher: the flyout has one window, not two
+    ),
+    Drill(
+        "flyout-stops-following",
+        "the sound flyout test rejects a closed flyout that keeps following the devices",
+        "src/neodesk/bar/flyouts/sound.py",
+        "            self.output.listeners.remove(self._changed)",
+        "            pass",
+        _pytest("tests/ui/test_bar.py", "-k", "sound"),
+        r"and it stops following the devices: False",
+    ),
+    Drill(
         "dock-follows-apps",
         "the dock test rejects pins that ignore apps being installed (a removed app's tile did nothing)",
         "src/neodesk/dock/window.py",
@@ -1090,6 +1108,15 @@ DRILLS = [
         "",
         _pytest("tests/integration/test_bar_audio.py"),
         r"FAILED .*test_the_realtime_limit_children_inherit_is_left_alone",
+    ),
+    Drill(
+        "audio-startup-race",
+        "the audio test rejects calling the bar back while it is still starting (it crashed when PipeWire was late)",
+        "src/neodesk/bar/audio.py",
+        "        GLib.idle_add(self._first_connect)",
+        "        self._first_connect()",
+        _pytest("tests/integration/test_bar_audio.py"),
+        r"FAILED .*test_a_bar_started_before_pipewire_is_not_called_back_while_it_starts",
     ),
 ]
 
