@@ -3,47 +3,50 @@
 import logging
 from pathlib import Path
 
-from gi.repository import Gdk, Gio, GLib
+import gi
 
-from neodesk import app_overrides, config, desktop_entries, ipc, launching, paths
-from neodesk.all_apps.window import AllApps
-from neodesk.bar import bars as bar_surfaces
-from neodesk.bar import sources as bar_sources
-from neodesk.compositor.base import CompositorError
-from neodesk.compositor.hyprland import Hyprland
-from neodesk.compositor.hyprland_settings import Store as HyprStore
-from neodesk.connectivity import Connectivity
-from neodesk.dock.window import Dock, resolve_pins
-from neodesk.launcher.window import Environment, Launcher
-from neodesk.settings.backends import bluetooth as bt
-from neodesk.settings.backends import datetime_backend as dtb
-from neodesk.settings.backends import default_apps as da
-from neodesk.settings.backends import display as dsp
-from neodesk.settings.backends import fingerprint as fp
-from neodesk.settings.backends import idle as idl
-from neodesk.settings.backends import keyboard as kb
-from neodesk.settings.backends import network as net
-from neodesk.settings.backends import notifications as nt
-from neodesk.settings.backends import power as pwr
-from neodesk.settings.backends import sound as snd
-from neodesk.settings.backends.backlight import Backlight
-from neodesk.settings.backends.interface import Interface
-from neodesk.settings.context import Desktop
-from neodesk.settings.pages import about, appearance, datetime_page, dock_page, installed_apps, privacy, wallpaper_page
-from neodesk.settings.pages import bluetooth as bluetooth_page
-from neodesk.settings.pages import default_apps as default_apps_page
-from neodesk.settings.pages import display as display_page
-from neodesk.settings.pages import keyboard as keyboard_page
-from neodesk.settings.pages import lock as lock_page
-from neodesk.settings.pages import network as network_page
-from neodesk.settings.pages import notifications as notifications_page
-from neodesk.settings.pages import power as power_page
-from neodesk.settings.pages import sound as sound_page
-from neodesk.settings.window import Settings
-from neodesk.theme import apply, model
-from neodesk.ui import prompt
-from neodesk.ui.style import Stylesheet
-from neodesk.wallpaper.surface import Wallpaper
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gio, GLib  # noqa: E402 - must follow gi.require_version
+
+from neodesk import app_overrides, config, desktop_entries, ipc, launching, paths  # noqa: E402
+from neodesk.all_apps.window import AllApps  # noqa: E402
+from neodesk.bar import bars as bar_surfaces  # noqa: E402
+from neodesk.bar import sources as bar_sources  # noqa: E402
+from neodesk.compositor.base import CompositorError  # noqa: E402
+from neodesk.compositor.hyprland import Hyprland  # noqa: E402
+from neodesk.compositor.hyprland_settings import Store as HyprStore  # noqa: E402
+from neodesk.connectivity import Connectivity  # noqa: E402
+from neodesk.dock.window import Dock, resolve_pins  # noqa: E402
+from neodesk.launcher.window import Environment, Launcher  # noqa: E402
+from neodesk.settings.backends import bluetooth as bt  # noqa: E402
+from neodesk.settings.backends import datetime_backend as dtb  # noqa: E402
+from neodesk.settings.backends import default_apps as da  # noqa: E402
+from neodesk.settings.backends import display as dsp  # noqa: E402
+from neodesk.settings.backends import fingerprint as fp  # noqa: E402
+from neodesk.settings.backends import idle as idl  # noqa: E402
+from neodesk.settings.backends import keyboard as kb  # noqa: E402
+from neodesk.settings.backends import network as net  # noqa: E402
+from neodesk.settings.backends import notifications as nt  # noqa: E402
+from neodesk.settings.backends import power as pwr  # noqa: E402
+from neodesk.settings.backends import sound as snd  # noqa: E402
+from neodesk.settings.backends.backlight import Backlight  # noqa: E402
+from neodesk.settings.backends.interface import Interface  # noqa: E402
+from neodesk.settings.context import Desktop  # noqa: E402
+from neodesk.settings.pages import about, appearance, datetime_page, dock_page, installed_apps, privacy, wallpaper_page  # noqa: E402
+from neodesk.settings.pages import bluetooth as bluetooth_page  # noqa: E402
+from neodesk.settings.pages import default_apps as default_apps_page  # noqa: E402
+from neodesk.settings.pages import display as display_page  # noqa: E402
+from neodesk.settings.pages import keyboard as keyboard_page  # noqa: E402
+from neodesk.settings.pages import lock as lock_page  # noqa: E402
+from neodesk.settings.pages import network as network_page  # noqa: E402
+from neodesk.settings.pages import notifications as notifications_page  # noqa: E402
+from neodesk.settings.pages import power as power_page  # noqa: E402
+from neodesk.settings.pages import sound as sound_page  # noqa: E402
+from neodesk.settings.window import Settings  # noqa: E402
+from neodesk.theme import apply, model  # noqa: E402
+from neodesk.ui import prompt  # noqa: E402
+from neodesk.ui.style import Stylesheet  # noqa: E402
+from neodesk.wallpaper.surface import Wallpaper  # noqa: E402
 
 log = logging.getLogger(__name__)
 
