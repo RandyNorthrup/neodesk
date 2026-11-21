@@ -28,6 +28,8 @@ NM: Any = importlib.import_module("gi.repository.NM")
 type NMClient = Any
 type NMConnection = Any
 type NMDevice = Any
+type NMAccessPoint = Any
+type NMActiveConnection = Any
 type NMSetting = Any
 
 type Done = Callable[[str], None]

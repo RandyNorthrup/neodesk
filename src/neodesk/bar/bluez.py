@@ -20,6 +20,7 @@ gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
 from neodesk.bar import text  # noqa: E402
+from neodesk.bar.notify import Notifier  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +30,6 @@ OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 DBUS, DBUS_PATH = "org.freedesktop.DBus", "/org/freedesktop/DBus"
 AGENT_MANAGER, AGENT_MANAGER_PATH = "org.bluez.AgentManager1", "/org/bluez"
-NOTIFICATIONS, NOTIFICATIONS_PATH = "org.freedesktop.Notifications", "/org/freedesktop/Notifications"
 CALL_TIMEOUT_MS = 3000
 CONNECT_TIMEOUT_MS = 30_000
 PAIR_TIMEOUT_MS = 60_000
@@ -113,6 +113,7 @@ class BlueZ:
     def __init__(self, bus: Gio.DBusConnection | None, session: Gio.DBusConnection | None = None) -> None:
         """Follow BlueZ on the system ``bus``; notifications go over the ``session`` bus."""
         self.bus, self.session = bus, session
+        self.notify = Notifier(session, "Bluetooth", "bluetooth")  # what bt-menu's notify-send sent
         self.objects: Objects = {}
         self.listeners: list[Changed] = []
         if bus is None:
@@ -227,13 +228,6 @@ class BlueZ:
         return text.BluetoothState(powered=powered, device=name, battery=battery)
 
     # Acting ------------------------------------------------------------------------------------------------------
-
-    def notify(self, summary: str, body: str = "") -> None:
-        """A notification from "Bluetooth" (what bt-menu sent with notify-send)."""
-        if self.session is None:
-            return
-        params = GLib.Variant("(susssasa{sv}i)", ("Bluetooth", 0, "bluetooth", summary, body, [], {}, -1))
-        _call(self.session, (NOTIFICATIONS, NOTIFICATIONS_PATH, NOTIFICATIONS, "Notify"), params, "(u)")
 
     def scan(self, *, on: bool) -> None:
         """Start or stop looking for devices (the flyout scans while it is open)."""

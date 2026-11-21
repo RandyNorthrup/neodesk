@@ -220,3 +220,60 @@ def test_the_bluetooth_flyout(xdg_env: paths.XdgDirs, tmp_path: Path, mocked_blu
         "while off, nothing scans and the menu says so: True",
         "the bluetooth item opens the built-in flyout: True",
     ]
+
+
+@pytest.fixture
+def mocked_nm(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, str]]:
+    """A mocked NetworkManager and notification service on private buses (the scenario adds its devices)."""
+    monkeypatch.delenv("DBUS_SYSTEM_BUS_ADDRESS", raising=False)
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    DBusTestCase.start_system_bus()
+    DBusTestCase.start_session_bus()
+    env = {
+        "DBUS_SYSTEM_BUS_ADDRESS": os.environ["DBUS_SYSTEM_BUS_ADDRESS"],
+        "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
+    }
+    servers = [
+        DBusTestCase.spawn_server_template("networkmanager", {}, stdout=subprocess.DEVNULL)[0],
+        DBusTestCase.spawn_server_template("notification_daemon", {}, stdout=subprocess.DEVNULL)[0],
+    ]
+    try:
+        yield env
+    finally:
+        for server in servers:
+            server.terminate()
+            server.wait()
+        DBusTestCase.tearDownClass()
+
+
+def test_the_network_flyout(xdg_env: paths.XdgDirs, tmp_path: Path, mocked_nm: dict[str, str]) -> None:
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"} | mocked_nm
+    assert run("network_behaviour.py", tmp_path, env) == [
+        "one row per network, strongest first, then VPN, wired and the actions in wifi-menu's order: True",
+        "a network shows its security, band and signal: True",
+        "a VPN shows its protocol: True",
+        "a network found while it is open appears: True",
+        "choosing a VPN connects it: True",
+        "a connected VPN is marked: True",
+        "choosing it again disconnects it: True",
+        "choosing a saved network uses its profile: True",
+        "the network in use comes first and is marked: True",
+        "choosing a new network adds a profile for it and connects: True",
+        "saved connections lists the profiles without a heading of their own: True",
+        "forget lists every saved connection but the machine's internal links: True",
+        "and asks first: True",
+        "yes deletes it and says so: True",
+        "the password and the settings open as before: True",
+        "rescan says so and shows the networks again: True",
+        "behind a login page, the login page comes first: True",
+        "and opens it: True",
+        "each refusal is told: True",
+        "and rescan still shows the networks again: True",
+        "turning Wi-Fi off is done and told: True",
+        "while off, it offers Wi-Fi on and no rescan or password: True",
+        "the network item opens the built-in flyout: True",
+        "a second click on the item closes it: True",
+        "a click on another item swaps the flyouts: True",
+        "and a second click closes that one: True",
+    ]

@@ -107,6 +107,10 @@ never shows a second bar next to Waybar.
 | `preview_wallpaper_fit` | `"fill"` | `fill`, `fit`, `center`, `stretch` | How that image fills a thumbnail |
 | `preview_background` | `"#00000000"` | `#rrggbb` or `#rrggbbaa` | Colour behind the windows in thumbnails |
 
+Left empty, a click on the volume, battery, Bluetooth or network item opens its flyout, built into the bar: the
+sound, power, Bluetooth and Wi-Fi & VPN menus. A new Wi-Fi network's password is asked by NeoDesk's password
+agent, as NetworkManager asks for every other secret.
+
 Click commands run through `sh -c`, as Waybar ran them. Each one gets `DROPDOWN_ANCHOR="x,width,bar_width"`, the
 clicked item's place on the bar in logical pixels, so a flyout can hang from the item it belongs to.
 

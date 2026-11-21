@@ -2482,7 +2482,141 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 36.5
+    },
+    "wifi-internal-links-hidden": {
+      "name": "wifi-internal-links-hidden",
+      "claim": "the Wi-Fi flyout test rejects listing the machine's internal links (one click on the T2 bridge ends Touch ID)",
+      "path": "src/neodesk/bar/flyouts/network.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "network_flyout"
+      ],
+      "expected": "one row per network, strongest first, then VPN, wired and the actions in wifi-menu's order: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "b65020fc5c9c700d4c6ed730d3269616e96c48ad6d118dea8f595afcab1d6bee",
+      "mutated_exit": 1,
+      "observed": "one row per network, strongest first, then VPN, wired and the actions in wifi-menu's order: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 38.4
+    },
+    "wifi-one-row-per-network": {
+      "name": "wifi-one-row-per-network",
+      "claim": "the Wi-Fi flyout test rejects a network listed once per access point",
+      "path": "src/neodesk/bar/flyouts/network.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_network_flyout.py"
+      ],
+      "expected": "FAILED .*test_one_access_point_per_network_strongest_first_and_the_one_in_use_kept",
+      "baseline_exit": 0,
+      "mutated_sha256": "e2c731c9e4f838b76eca496e0f119ac15833f0fb0ab1112a29d0220b5923697b",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_network_flyout.py::test_one_access_point_per_network_strongest_first_and_the_one_in_use_kept",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 18.5
+    },
+    "wifi-follows-while-open": {
+      "name": "wifi-follows-while-open",
+      "claim": "the Wi-Fi flyout test rejects a flyout that misses networks found while it is open",
+      "path": "src/neodesk/bar/flyouts/network.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "network_flyout"
+      ],
+      "expected": "a network found while it is open appears: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "f62318db68cb302a4d56da82ba514eb2cf204effb7d5224c6db729c917292c21",
+      "mutated_exit": 1,
+      "observed": "a network found while it is open appears: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 37.1
+    },
+    "wifi-activation-watch-ends": {
+      "name": "wifi-activation-watch-ends",
+      "claim": "the activation test rejects a watch that still says 'did not finish' after the device has finished",
+      "path": "src/neodesk/bar/flyouts/network.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_network_flyout.py"
+      ],
+      "expected": "FAILED .*test_an_activation_that_finishes_is_not_told",
+      "baseline_exit": 0,
+      "mutated_sha256": "24edaef320b9d9ab948b8f6730df3cc35c51ce84814ddabd3082af9d85d6e547",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_network_flyout.py::test_an_activation_that_finishes_is_not_told",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 18.3
+    },
+    "wifi-forget-hides-internal-links": {
+      "name": "wifi-forget-hides-internal-links",
+      "claim": "the Wi-Fi flyout test rejects offering the T2 bridge for deletion (deleting it ends Touch ID)",
+      "path": "src/neodesk/bar/flyouts/network.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "network_flyout"
+      ],
+      "expected": "forget lists every saved connection but the machine's internal links: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "a1241a7aa83bf1174dcfa134cac3a4db903e7cb38a9db2910ce1f33f70527f49",
+      "mutated_exit": 1,
+      "observed": "forget lists every saved connection but the machine's internal links: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 42.8
+    },
+    "flyout-second-click-closes": {
+      "name": "flyout-second-click-closes",
+      "claim": "the bar test rejects a second click on an item that opens its flyout again instead of closing it",
+      "path": "src/neodesk/bar/bars.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "network_flyout"
+      ],
+      "expected": "a second click on the item closes it: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "2a4d7d7bfda85b4507fcb48998e1f33429a982daa5137bb6d86702f0f118bbdc",
+      "mutated_exit": 1,
+      "observed": "a second click on the item closes it: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 44.4
     }
   },
-  "source_revision": "66b6cee1c6b2941288814065929e295df17e0e33"
+  "source_revision": "d23599e08c86f9645b2a1abf043af326010842e1"
 }

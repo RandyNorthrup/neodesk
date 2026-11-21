@@ -13,12 +13,15 @@ from gi.repository import Gdk, Gio  # noqa: E402 - must follow gi.require_versio
 
 from neodesk import config, paths  # noqa: E402
 from neodesk.bar import audio, bluez, power, sources, text, thumbnails, tray, window  # noqa: E402
-from neodesk.bar.flyouts import battery, bluetooth, sound  # noqa: E402
-from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
+from neodesk.bar.flyouts import battery, bluetooth, network, sound  # noqa: E402
+from neodesk.bar.flyouts.frame import Anchor, Menu  # noqa: E402
+from neodesk.bar.notify import Notifier  # noqa: E402
 from neodesk.settings.backends.network import NMClient  # noqa: E402
 
 log = logging.getLogger(__name__)
+type Flyout = sound.SoundFlyout | battery.BatteryFlyout | bluetooth.BluetoothFlyout | network.NetworkFlyout
 NO_WORKSPACES = sources.Workspaces((), {})
+FLYOUT_ITEMS = frozenset({"volume", "battery", "bluetooth", "network"})
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,7 @@ class Bars:
         hyprland, network = feeds.hyprland, feeds.network
         self.hyprland, self.network = hyprland, network
         self.bluez = bluez.BlueZ(feeds.system_bus, feeds.session_bus)
+        self.network_notify = Notifier(feeds.session_bus, "networkmanager-dmenu")  # as its notify-send did
         self.css = window.install_css(display)
         self.bars: dict[str, window.Bar] = {}
         self.state = window.State(
@@ -71,7 +75,8 @@ class Bars:
         self.keep_awake = power.KeepAwake(
             feeds.session_bus, runtime / "keep-awake.json", xdg.state_home / "keep-awake-lid"
         )
-        self.flyout: sound.SoundFlyout | battery.BatteryFlyout | bluetooth.BluetoothFlyout | None = None
+        self.flyout: Flyout | None = None
+        self.flyout_item: str | None = None
         self.wiring = window.Wiring(
             window.Commands.of(settings), self._switch_to, previews=self.previews, flyout=self._open_flyout
         )
@@ -126,10 +131,16 @@ class Bars:
         self.sync()
 
     def _open_flyout(self, item: str, anchor: Anchor) -> bool:
-        """Open ``item``'s built-in flyout under it; False when the item has none.
+        """Open ``item``'s built-in flyout under it, or close it when it is already open; False when it has none.
 
-        While it is open its click-catcher covers the bar too, so a second click on the item closes it.
+        As Waybar's menus did: a second click on the item closes its flyout, a click on another item swaps them.
         """
+        if item not in FLYOUT_ITEMS or (item == "network" and self.network is None):
+            return False
+        was_open = self.open_item()
+        self.close_flyout()
+        if was_open == item:
+            return True
         if item == "volume":
             self.flyout = sound.SoundFlyout(self.volume, anchor)
         elif item == "battery":
@@ -137,9 +148,26 @@ class Bars:
         elif item == "bluetooth":
             self.flyout = bluetooth.BluetoothFlyout(self.bluez, anchor)
         else:
-            return False
+            self.flyout = network.NetworkFlyout(self.network, anchor, self.network_notify)
+        self.flyout_item = item
         self.flyout.open()
         return True
+
+    def _menus(self) -> list[Menu]:
+        """The open flyout's menus: its own and any follow-up it opened (which device to forget, are you sure)."""
+        if self.flyout is None:
+            return []
+        follow_up = getattr(self.flyout, "follow_up", None)
+        return [self.flyout.menu] + ([follow_up] if follow_up is not None else [])
+
+    def open_item(self) -> str | None:
+        """The item whose flyout (or a follow-up of it) is on screen."""
+        return self.flyout_item if any(m.is_open for m in self._menus()) else None
+
+    def close_flyout(self) -> None:
+        """Close the open flyout and its follow-ups."""
+        for menu in self._menus():
+            menu.close()
 
     def _switch_to(self, workspace: int) -> None:
         if self.hyprland is not None:

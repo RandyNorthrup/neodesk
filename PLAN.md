@@ -130,7 +130,7 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 136 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 41 more |
+| `E402` | 139 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 42 more |
 | `FBT001` | 23 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 14 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 11 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
@@ -559,7 +559,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-BAR-2",
         "AC-BAR-3",
         "AC-BAR-4",
-        "AC-BAR-5"
+        "AC-BAR-5",
+        "AC-BAR-6"
       ],
       "superseded_by": null
     }
@@ -1458,6 +1459,18 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "manual"
       ],
       "manual_reason": "Needs the owner's judgement on their own screen"
+    },
+    {
+      "id": "AC-BAR-6",
+      "requirement": "REQ-BAR",
+      "given": "The volume, battery, Bluetooth or network item with no command configured",
+      "when": "It is clicked",
+      "then": "Its flyout opens inside the bar's process (no program started), recreated from desktop-menus' sound, power, bt-menu and wifi-menu: the same rows, labels, order, actions and notifications, identical to the pixel with the same data; it follows its source (WirePlumber, UPower and systemd, BlueZ, NetworkManager) by signal while open, a second click or Esc closes it, and its questions (which profile, are you sure, pairing codes) are asked in flyouts of the same style",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
     }
   ],
   "tasks": [
@@ -2378,7 +2391,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-BAR-2",
         "AC-BAR-3",
         "AC-BAR-4",
-        "AC-BAR-5"
+        "AC-BAR-5",
+        "AC-BAR-6"
       ],
       "depends_on": [
         "TASK-M6-SHELL"
@@ -2567,6 +2581,34 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "tests/integration/test_bar_bluez.py",
           "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/notify.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/flyouts/network.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/network.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/ui/network_behaviour.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_bar_network_flyout.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_bar.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/red/drills.py",
+          "action": "modify"
         }
       ],
       "status": "planned",
