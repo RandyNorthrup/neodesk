@@ -24,9 +24,39 @@ of tiles and the All applications sheet, so opening it is one continuous motion:
 The surface covers the output only while the sheet is open (input region and keyboard follow), so the desktop
 under the resting dock stays clickable as now.
 
+## Handing over to the Python part
+
+Wave 1 ports the process, the UI kit, the wallpaper, the dock with All applications and the launcher. Settings, the
+key OSD, the power menu and the window switcher (and the agent prompt they share) are still drawn by Python, in one
+helper process the native one starts and owns, so the socket never has two servers:
+
+* `neodesk-shell` binds `neodesk-warm.sock` and serves every request. It creates a second socket,
+  `neodesk-handover.sock` (mode 0600), and starts `/usr/bin/python3 -m neodesk.handover` with that listening
+  socket as its standard input; the helper dies with it (`PR_SET_PDEATHSIG`) and is restarted with a backoff
+  (1 s doubling to 60 s, reset after a minute's run) if it stops.
+* `settings`, `osd`, `power-menu` and `switcher` are passed on unchanged, in order, by one worker thread; their
+  replies come back unchanged. While the helper is down they answer "the Python part of NeoDesk is not running".
+* `theme` restyles the native surfaces, then is passed on so the helper's surfaces follow; `stats` merges the
+  helper's key-to-screen figures into the native ones. The helper also follows the config file for its own look.
+* `src/neodesk/handover.py` runs the same `warm.run` loop as the Python warm host, with only the handed-over
+  handlers (`surfaces.Handover`), so the Python warm host (`neodesk warm` before this wave; still runnable as
+  `python -m neodesk warm`) and the helper share one implementation.
+
+`neodesk warm` (the unit's command) now runs `neodesk-shell`; `tests/integration/test_warm.py` drives it.
+
 ## Looks and behaviour
 
 Every surface is recreated from its Python implementation and certified against its pixel goldens
 (`tests/golden/`) and its behaviour, re-expressed outside-in (requests, AT-SPI, simulated input). The latency
 measurement (`stats`, `src/neodesk/ui/latency.py`) is ported, and the key-to-screen standard (≤ 50 ms) is
 measured on the owner's machine.
+
+* Pixels: `tests/ui/shell_goldens.py` photographs the same scenes from the Python warm host (the goldens,
+  `tests/golden/shell/`) and `tests/ui/test_shell_goldens.py` requires the native process to match them within 2
+  levels per channel (12 over the resting orb under All applications' scrim: GTK blends it within the one dock
+  surface, the compositor blended two surfaces before). The prompt has its own golden (`prompt-vpn.png`).
+* Behaviour: `tests/ui/test_shell_*.py` with `tests/ui/shell_driver.py` (headless Sway, a private accessibility
+  bus, one virtual keyboard and pointer, `crates/neodesk-shell/examples/test_input.rs`).
+* Measurements: `python -m tests.ui.shell_measure` (method in its docstring) writes
+  `reports/shell-measurements.json`: key to screen per surface, idle CPU, wakeups and memory, against the Python
+  warm host, on the headless compositor rendering on the GPU.

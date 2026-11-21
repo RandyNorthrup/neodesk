@@ -1429,8 +1429,8 @@ DRILLS = [
         "settings-theme-reaches-every-surface",
         "a theme chosen in Settings recolours the orb and the recreated surfaces, not only the stylesheet",
         "src/neodesk/surfaces.py",
-        "hypr, self._restyle, apply_theme)",
-        "hypr, self.stylesheet.use, apply_theme)",
+        "hypr, self._restyle)\n        self.power_menu, self.switcher, self.settings",
+        "hypr, self.stylesheet.use)\n        self.power_menu, self.switcher, self.settings",
         _pytest("tests/ui/test_uikit.py", "-k", "every_surface"),
         r"a theme chosen in Settings reaches every surface: False",
     ),
@@ -2587,6 +2587,15 @@ DRILLS = [
         "const ICON_PX: i32 = 30;",
         _pytest("tests/ui/test_shell_goldens.py"),
         r"'launcher-results': Difference",
+    ),
+    Drill(
+        "shell-prompt-escape-cancels",
+        "AC-NETWORK-1: Escape cancels the native agent prompt's question",
+        "crates/neodesk-shell/src/ui/prompt.rs",
+        "            if keyval == gtk::gdk::Key::Escape {\n",
+        "            if keyval == gtk::gdk::Key::Escape && keyval == gtk::gdk::Key::Return {\n",
+        _pytest("tests/ui/test_shell_prompt.py", "-k", "one_thing"),
+        r"Escape cancels",
     ),
 ]
 
