@@ -1,0 +1,220 @@
+//! The few OpenGL ES 3 calls the orb needs, through libglvnd's `libGLESv2`.
+//!
+//! This is the only module with `unsafe` code: foreign calls into the GL library, the typed boundary the Python
+//! implementation had in `ui/gl.py`. `Gtk.GLArea` makes its context current before emitting `realize`, `render`
+//! and `unrealize`; these functions are only called inside those handlers. libglvnd dispatches each call to the
+//! driver behind the current context.
+#![allow(unsafe_code)] // foreign calls into libGLESv2; every call site states why it is sound
+
+use std::ffi::{CString, c_char, c_float, c_int, c_uint};
+
+const VERTEX_SHADER: c_uint = 0x8B31;
+const FRAGMENT_SHADER: c_uint = 0x8B30;
+const COMPILE_STATUS: c_uint = 0x8B81;
+const LINK_STATUS: c_uint = 0x8B82;
+const INFO_LOG_LENGTH: c_uint = 0x8B84;
+const TRIANGLES: c_uint = 0x0004;
+const BLEND: c_uint = 0x0BE2;
+const VIEWPORT: c_uint = 0x0BA2;
+
+#[link(name = "GLESv2")]
+unsafe extern "C" {
+    fn glCreateShader(kind: c_uint) -> c_uint;
+    fn glShaderSource(shader: c_uint, count: c_int, strings: *const *const c_char, lengths: *const c_int);
+    fn glCompileShader(shader: c_uint);
+    fn glGetShaderiv(shader: c_uint, name: c_uint, value: *mut c_int);
+    fn glGetShaderInfoLog(shader: c_uint, size: c_int, length: *mut c_int, log: *mut c_char);
+    fn glDeleteShader(shader: c_uint);
+    fn glCreateProgram() -> c_uint;
+    fn glAttachShader(program: c_uint, shader: c_uint);
+    fn glLinkProgram(program: c_uint);
+    fn glGetProgramiv(program: c_uint, name: c_uint, value: *mut c_int);
+    fn glGetProgramInfoLog(program: c_uint, size: c_int, length: *mut c_int, log: *mut c_char);
+    fn glDeleteProgram(program: c_uint);
+    fn glUseProgram(program: c_uint);
+    fn glGetUniformLocation(program: c_uint, name: *const c_char) -> c_int;
+    fn glUniform2f(location: c_int, x: c_float, y: c_float);
+    fn glUniform3f(location: c_int, x: c_float, y: c_float, z: c_float);
+    fn glUniform1fv(location: c_int, count: c_int, values: *const c_float);
+    fn glUniform4fv(location: c_int, count: c_int, values: *const c_float);
+    fn glGenVertexArrays(count: c_int, arrays: *mut c_uint);
+    fn glBindVertexArray(array: c_uint);
+    fn glDeleteVertexArrays(count: c_int, arrays: *const c_uint);
+    fn glDisable(capability: c_uint);
+    fn glGetIntegerv(name: c_uint, values: *mut c_int);
+    fn glDrawArrays(mode: c_uint, first: c_int, count: c_int);
+}
+
+/// A shader did not compile or link (the message has the driver's log).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlError(pub String);
+
+impl std::fmt::Display for GlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for GlError {}
+
+fn info_log(handle: c_uint, program: bool) -> String {
+    let mut length: c_int = 0;
+    // SAFETY: a context is current (see the module docs); `length` outlives the call.
+    unsafe {
+        if program {
+            glGetProgramiv(handle, INFO_LOG_LENGTH, &raw mut length);
+        } else {
+            glGetShaderiv(handle, INFO_LOG_LENGTH, &raw mut length);
+        }
+    }
+    let size = usize::try_from(length.max(1)).unwrap_or(1);
+    let mut text = vec![0u8; size];
+    let capacity = c_int::try_from(text.len()).unwrap_or(1);
+    // SAFETY: the buffer holds `capacity` bytes, the size the driver is told it may write.
+    unsafe {
+        if program {
+            glGetProgramInfoLog(handle, capacity, std::ptr::null_mut(), text.as_mut_ptr().cast());
+        } else {
+            glGetShaderInfoLog(handle, capacity, std::ptr::null_mut(), text.as_mut_ptr().cast());
+        }
+    }
+    let end = text.iter().position(|b| *b == 0).unwrap_or(text.len());
+    String::from_utf8_lossy(&text[..end]).into_owned()
+}
+
+fn shader(kind: c_uint, source: &str) -> Result<c_uint, GlError> {
+    let text = CString::new(source).map_err(|_| GlError("a shader source has a NUL byte".to_owned()))?;
+    let pointer = text.as_ptr();
+    let mut ok: c_int = 0;
+    // SAFETY: a context is current; `pointer` is a NUL-terminated string that outlives the calls (a null length
+    // array tells GL to read up to the NUL); `ok` outlives its call.
+    let handle = unsafe {
+        let handle = glCreateShader(kind);
+        glShaderSource(handle, 1, &raw const pointer, std::ptr::null());
+        glCompileShader(handle);
+        glGetShaderiv(handle, COMPILE_STATUS, &raw mut ok);
+        handle
+    };
+    if ok == 0 {
+        let log = info_log(handle, false);
+        // SAFETY: a context is current; the shader was created above.
+        unsafe { glDeleteShader(handle) };
+        return Err(GlError(log));
+    }
+    Ok(handle)
+}
+
+/// A linked program from GLSL ES sources; the error carries the driver's log.
+///
+/// # Errors
+/// A shader did not compile or the program did not link.
+pub fn program(vertex: &str, fragment: &str) -> Result<c_uint, GlError> {
+    let shaders = [shader(VERTEX_SHADER, vertex)?, shader(FRAGMENT_SHADER, fragment)?];
+    let mut ok: c_int = 0;
+    // SAFETY: a context is current; the shaders were created above and are freed with the program.
+    let linked = unsafe {
+        let linked = glCreateProgram();
+        for handle in shaders {
+            glAttachShader(linked, handle);
+        }
+        glLinkProgram(linked);
+        for handle in shaders {
+            glDeleteShader(handle);
+        }
+        glGetProgramiv(linked, LINK_STATUS, &raw mut ok);
+        linked
+    };
+    if ok == 0 {
+        let log = info_log(linked, true);
+        // SAFETY: a context is current; the program was created above.
+        unsafe { glDeleteProgram(linked) };
+        return Err(GlError(log));
+    }
+    Ok(linked)
+}
+
+/// Free a program from [`program`].
+pub fn delete_program(handle: c_uint) {
+    // SAFETY: a context is current; deleting a name GL does not know is ignored.
+    unsafe { glDeleteProgram(handle) };
+}
+
+/// An empty vertex array (GLSL ES 3 shaders can draw from `gl_VertexID` alone).
+#[must_use]
+pub fn vertex_array() -> c_uint {
+    let mut handle: c_uint = 0;
+    // SAFETY: a context is current; one name is written to `handle`.
+    unsafe { glGenVertexArrays(1, &raw mut handle) };
+    handle
+}
+
+/// Free a vertex array from [`vertex_array`].
+pub fn delete_vertex_array(handle: c_uint) {
+    // SAFETY: a context is current; one name is read from `handle`.
+    unsafe { glDeleteVertexArrays(1, &raw const handle) };
+}
+
+/// Where a uniform of `program` is (-1: none).
+#[must_use]
+pub fn uniform_location(program: c_uint, name: &str) -> c_int {
+    let Ok(text) = CString::new(name) else { return -1 };
+    // SAFETY: a context is current; `text` is NUL-terminated and outlives the call.
+    unsafe { glGetUniformLocation(program, text.as_ptr()) }
+}
+
+/// The framebuffer size in device pixels (GLArea sets the viewport to it before `render`).
+#[must_use]
+pub fn viewport_size() -> (c_int, c_int) {
+    let mut fields: [c_int; 4] = [0; 4];
+    // SAFETY: a context is current; GL writes the viewport's four values into `fields`.
+    unsafe { glGetIntegerv(VIEWPORT, fields.as_mut_ptr()) };
+    (fields[2], fields[3])
+}
+
+/// The values one draw of the orb hands to its program.
+pub struct Draw<'a> {
+    /// The program.
+    pub program: c_uint,
+    /// Its vertex array.
+    pub vertices: c_uint,
+    /// Locations of `size`, `buffer_size`, `deep`, `edge`, `where`, `turn`, `look`.
+    pub uniforms: [c_int; 7],
+    /// The widget, in logical pixels.
+    pub size: [f32; 2],
+    /// The framebuffer, in device pixels.
+    pub buffer_size: [f32; 2],
+    /// The disc's centre colour.
+    pub deep: [f32; 3],
+    /// The disc's rim colour.
+    pub edge: [f32; 3],
+    /// Each spot's x, y, rx, ry.
+    pub spots_where: &'a [f32],
+    /// Each spot's turn.
+    pub spots_turn: &'a [f32],
+    /// Each spot's colour and peak opacity.
+    pub spots_look: &'a [f32],
+}
+
+/// Draw one full-screen triangle with `draw`'s program and uniforms.
+pub fn draw(draw: &Draw<'_>) {
+    let count = c_int::try_from(draw.spots_turn.len()).unwrap_or(0);
+    let u = draw.uniforms;
+    if draw.spots_where.len() != draw.spots_turn.len() * 4 || draw.spots_look.len() != draw.spots_turn.len() * 4 {
+        return; // GL would read past the arrays
+    }
+    // SAFETY: a context is current; the arrays hold `count` vec4s, `count` floats and `count` vec4s, as checked
+    // above, and outlive the calls.
+    unsafe {
+        glUseProgram(draw.program);
+        glUniform2f(u[0], draw.size[0], draw.size[1]);
+        glUniform2f(u[1], draw.buffer_size[0], draw.buffer_size[1]);
+        glUniform3f(u[2], draw.deep[0], draw.deep[1], draw.deep[2]);
+        glUniform3f(u[3], draw.edge[0], draw.edge[1], draw.edge[2]);
+        glUniform4fv(u[4], count, draw.spots_where.as_ptr());
+        glUniform1fv(u[5], count, draw.spots_turn.as_ptr());
+        glUniform4fv(u[6], count, draw.spots_look.as_ptr());
+        glDisable(BLEND);
+        glBindVertexArray(draw.vertices);
+        glDrawArrays(TRIANGLES, 0, 3);
+    }
+}

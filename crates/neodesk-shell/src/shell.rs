@@ -1,0 +1,341 @@
+//! Every resident surface, created once, and the requests that drive them.
+//!
+//! The warm socket answers `ping`, `stats`, `theme`, `dock`, `launcher` and `all-apps` here; `settings`, `osd`,
+//! `power-menu` and `switcher` are handed to the Python helper (see [`crate::handover`]).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::os::unix::net::UnixListener;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gtk::prelude::*;
+use neodesk_core::compositor::hyprland::Hyprland;
+use neodesk_core::compositor::hyprland_settings::{Bind, Store};
+use neodesk_core::config::{self, Config, Value as ConfigValue};
+use neodesk_core::desktop_entries::{self, App};
+use neodesk_core::ipc::{self, Handler};
+use neodesk_core::paths::XdgDirs;
+use neodesk_core::theme::model;
+use neodesk_core::{launching, pyvalue};
+use serde_json::{Map, Value, json};
+
+use crate::all_apps::sheet::{self, AllApps};
+use crate::config_watch::Follow;
+use crate::dock::pins::Roles;
+use crate::dock::window::{self as dock_window, Dock};
+use crate::handover::Handover;
+use crate::latency::{self, Latency};
+use crate::launcher::window::Launcher;
+use crate::packages;
+use crate::ui::style::{NoDisplay, Stylesheet};
+use crate::wallpaper::Wallpaper;
+
+/// What `ping` reports as the version (the Python package's, which both implementations share).
+pub const VERSION: &str = "0.1.0.dev0";
+/// The dock key: a tap of Super opens the dock.
+pub const WAKE_KEYS: &str = "SUPER + SUPER_L";
+/// What the dock key runs.
+pub const WAKE_COMMAND: &str = "neodesk dock toggle";
+/// Earlier versions bound the tap to only wake the orb.
+pub const OLD_WAKE_COMMAND: &str = "neodesk dock wake";
+
+/// Make Hyprland's key bindings match the `[dock] wake_key` setting; returns whether they changed.
+///
+/// # Errors
+/// The bindings could not be saved, or Hyprland did not reload.
+pub fn apply_wake_key(hypr: &mut Store, key: &str) -> Result<bool, String> {
+    let wake = Bind { keys: WAKE_KEYS.to_owned(), command: WAKE_COMMAND.to_owned(), release: true };
+    let others: Vec<Bind> = hypr
+        .settings
+        .binds
+        .iter()
+        .filter(|b| b.command != OLD_WAKE_COMMAND && b.command != WAKE_COMMAND)
+        .cloned()
+        .collect();
+    let mut wanted = others;
+    if key == "super-tap" {
+        wanted.push(wake);
+    }
+    if wanted == hypr.settings.binds {
+        return Ok(false);
+    }
+    hypr.set_binds(wanted).map_err(|err| err.to_string())?;
+    hypr.reload().map_err(|err| err.to_string())?;
+    Ok(true)
+}
+
+fn text_arg(args: &Map<String, Value>, key: &str) -> String {
+    args.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+}
+
+fn resolve_pins(settings: &config::DockConfig, apps: &[App], dirs: &XdgDirs) -> Vec<App> {
+    Roles { apps, config_home: &dirs.config_home }.resolve(&settings.pinned)
+}
+
+struct Surfaces {
+    latency: Latency,
+    stylesheet: RefCell<Stylesheet>,
+    wallpaper: Wallpaper,
+    launcher: Launcher,
+    dock: Dock,
+    applied: RefCell<Config>,
+}
+
+/// The desktop process: its surfaces, its socket and the hand-over to the Python helper.
+pub struct Shell {
+    surfaces: Rc<Surfaces>,
+    handlers: HashMap<String, Handler>,
+    handover: Option<Handover>,
+    _follow: Option<Follow>,
+}
+
+impl Shell {
+    /// Create and show the resident surfaces, and start the Python helper.
+    ///
+    /// # Errors
+    /// There is no display.
+    pub fn new(dirs: XdgDirs, display: &gtk::gdk::Display) -> Result<Self, NoDisplay> {
+        let cfg = config::load(&dirs.config_file()).unwrap_or_else(|err| {
+            // The reference crashed here (and systemd restarted it in a loop); the file is followed, so fixing it
+            // applies at once.
+            glib::g_warning!("neodesk-shell", "the desktop starts with the default settings: {err}");
+            Config::default()
+        });
+        let latency = Latency::default();
+        let theme =
+            model::builtin(&cfg.appearance.theme).or_else(|_| model::builtin("rose-gold")).map_err(|_| NoDisplay)?;
+        let stylesheet = Stylesheet::new(theme.clone(), cfg.appearance.clone())?;
+        let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
+        wallpaper.sync();
+        let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Some(Box::new(Hyprland::default())));
+        let reduced = cfg.appearance.animations != "full";
+        let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
+        let sheet = Self::all_apps(&dirs, &dock_cell);
+        let config_home = dirs.clone();
+        let env = dock_window::Env {
+            launch: Rc::new(launch_app),
+            installed: Rc::new(desktop_entries::installed),
+            resolve: Rc::new(move |settings, apps| resolve_pins(settings, apps, &config_home)),
+        };
+        let dock = Dock::new(theme, cfg.dock.clone(), reduced, env, sheet.clone());
+        dock.set_sheet_radius(cfg.appearance.corner_radius);
+        dock_cell.replace(Some(dock.clone()));
+        let prepare = (sheet.clone(), display.clone(), dock.window().clone());
+        glib::idle_add_local_once(move || prepare.0.prepare(&prepare.1, prepare.2.scale_factor()));
+        dock.set_pins(&resolve_pins(&cfg.dock, &desktop_entries::installed(), &dirs));
+        dock.follow_installed_apps();
+        dock.show();
+        let surfaces = Rc::new(Surfaces {
+            latency,
+            stylesheet: RefCell::new(stylesheet),
+            wallpaper,
+            launcher,
+            dock,
+            applied: RefCell::new(cfg.clone()),
+        });
+        let weak = Rc::downgrade(&surfaces);
+        let follow = Follow::new(dirs.config_file(), "the desktop process", move |changed| {
+            if let Some(surfaces) = weak.upgrade() {
+                surfaces.file_changed(changed);
+            }
+        })
+        .map_err(|err| glib::g_warning!("neodesk-shell", "the config file is not followed: {err}"))
+        .ok();
+        let mut hypr = Store::new(
+            dirs.clone(),
+            Box::new(|code| Hyprland::default().eval_lua(code)),
+            Box::new(|| Hyprland::default().reload()),
+        );
+        if let Err(err) = apply_wake_key(&mut hypr, &cfg.dock.wake_key) {
+            glib::g_warning!(
+                "neodesk-shell",
+                "could not bind the dock key in Hyprland; tapping Super will not open the dock: {err}"
+            );
+        }
+        let handover = Handover::start(&dirs)
+            .map_err(|err| {
+                glib::g_critical!(
+                    "neodesk-shell",
+                    "Settings, the key OSD, the power menu and the switcher are unavailable: {err}"
+                )
+            })
+            .ok();
+        let handlers = surfaces.handlers();
+        Ok(Self { surfaces, handlers, handover, _follow: follow })
+    }
+
+    fn all_apps(dirs: &XdgDirs, dock: &Rc<RefCell<Option<Dock>>>) -> AllApps {
+        let (closing, pinning) = (Rc::downgrade(dock), Rc::downgrade(dock));
+        let pin_dirs = dirs.clone();
+        AllApps::new(sheet::Env {
+            dirs: dirs.clone(),
+            launch: Rc::new(launch_app),
+            uninstall: Arc::new(|info| packages::uninstall(info, &neodesk_core::helper::run_status)),
+            on_pins_changed: Rc::new(move |pinned| {
+                let Some(dock) = pinning.upgrade().and_then(|cell| cell.borrow().clone()) else { return };
+                let settings = config::load(&pin_dirs.config_file())
+                    .and_then(|c| c.with_value("dock", "pinned", &ConfigValue::List(pinned)))
+                    .map(|c| c.dock);
+                match settings {
+                    Ok(settings) => dock.set_pins(&resolve_pins(&settings, &desktop_entries::installed(), &pin_dirs)),
+                    Err(err) => glib::g_warning!("neodesk-shell", "the dock keeps its pins: {err}"),
+                }
+            }),
+            close: Rc::new(move || {
+                if let Some(dock) = closing.upgrade().and_then(|cell| cell.borrow().clone()) {
+                    dock.dismiss_sheet();
+                }
+            }),
+        })
+    }
+
+    /// Answer one client of `listener`: here, or through the Python helper.
+    pub fn serve_one(&self, listener: &UnixListener) {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        if stream.set_read_timeout(Some(ipc::CLIENT_TIMEOUT)).is_err() {
+            return;
+        }
+        let raw = match ipc::receive(&mut stream) {
+            Ok(raw) => raw,
+            Err(err) => return send(stream, &ipc::reply_error(&err.to_string())),
+        };
+        let request = match ipc::parse_request(&raw) {
+            Ok(request) => request,
+            Err(err) => return send(stream, &ipc::reply_error(&err.to_string())),
+        };
+        match (request.cmd.as_str(), &self.handover) {
+            (cmd, Some(handover)) if Handover::hands_over(cmd) => handover.forward(stream, request),
+            ("stats", Some(handover)) => handover.stats(stream, self.surfaces.latency.stats()),
+            ("theme", Some(handover)) => {
+                let reply = ipc::dispatch(&raw, &self.handlers);
+                if ipc::decode_body(&reply[4..]).is_ok_and(|r| r.get("ok") == Some(&Value::Bool(true))) {
+                    handover.theme(stream, request, reply);
+                } else {
+                    send(stream, &reply);
+                }
+            }
+            _ => send(stream, &ipc::dispatch(&raw, &self.handlers)),
+        }
+    }
+
+    /// Stop the Python helper (the process is ending).
+    pub fn stop(&self) {
+        if let Some(handover) = &self.handover {
+            handover.stop();
+        }
+    }
+}
+
+fn send(mut stream: std::os::unix::net::UnixStream, reply: &[u8]) {
+    use std::io::Write;
+    let _ = stream.write_all(reply); // the client gave up waiting: nothing else to tell it
+}
+
+fn launch_app(desktop_file: &str) {
+    if let Err(err) = launching::launch_app(desktop_file, &mut launching::spawn_here, &[]) {
+        glib::g_warning!("neodesk-shell", "{desktop_file} did not start: {err}");
+    }
+}
+
+impl Surfaces {
+    fn restyle(&self, theme: model::Theme, look: Option<config::AppearanceConfig>) {
+        if let Some(look) = &look {
+            self.dock.set_sheet_radius(look.corner_radius);
+        }
+        self.stylesheet.borrow_mut().set(theme.clone(), look);
+        self.dock.orb().set_theme(theme);
+    }
+
+    /// The config file changed (by hand, by Settings, by another process): apply what differs.
+    fn file_changed(&self, changed: Config) {
+        if changed == *self.applied.borrow() {
+            return;
+        }
+        let previous = self.applied.replace(changed.clone());
+        self.dock.apply_settings(changed.dock.clone(), &desktop_entries::installed());
+        self.dock.set_reduced_motion(changed.appearance.animations != "full");
+        self.launcher.set_settings(changed.search.clone());
+        self.wallpaper.update(changed.wallpaper.clone());
+        if changed.appearance != previous.appearance
+            && let Ok(theme) = model::builtin(&changed.appearance.theme)
+        {
+            self.restyle(theme, Some(changed.appearance));
+        }
+    }
+
+    fn handlers(self: &Rc<Self>) -> HashMap<String, Handler> {
+        let mut handlers: HashMap<String, Handler> = HashMap::new();
+        handlers.insert("ping".to_owned(), Box::new(|_| Ok(json!({"pid": std::process::id(), "version": VERSION}))));
+        let surfaces = Rc::clone(self);
+        handlers.insert("stats".to_owned(), Box::new(move |_| Ok(json!({"latency": surfaces.latency.stats()}))));
+        let surfaces = Rc::clone(self);
+        handlers.insert(
+            "theme".to_owned(),
+            Box::new(move |args| {
+                let Some(Value::String(key)) = args.get("theme") else {
+                    return Err("theme: expected a theme name".to_owned());
+                };
+                let theme = model::builtin(key).map_err(|err| err.to_string())?;
+                surfaces.restyle(theme, None);
+                Ok(json!({"theme": key}))
+            }),
+        );
+        let surfaces = Rc::clone(self);
+        handlers.insert(
+            "launcher".to_owned(),
+            self.timed(
+                "launcher",
+                move |args| Ok(json!({"open": surfaces.launcher.toggle(&text_arg(args, "query"))})),
+                |s| s.launcher.window().clone(),
+            ),
+        );
+        let surfaces = Rc::clone(self);
+        handlers.insert(
+            "dock".to_owned(),
+            self.timed(
+                "dock",
+                move |args| {
+                    match args.get("action") {
+                        Some(Value::String(action)) if action == "wake" => surfaces.dock.wake(),
+                        Some(Value::String(action)) if action == "toggle" => drop(surfaces.dock.toggle()),
+                        other => {
+                            let shown = other.map_or_else(|| "None".to_owned(), pyvalue::repr);
+                            return Err(format!("dock: unknown action {shown} (wake, toggle)"));
+                        }
+                    }
+                    Ok(json!({"open": surfaces.dock.is_open()}))
+                },
+                |s| s.dock.window().clone(),
+            ),
+        );
+        let surfaces = Rc::clone(self);
+        handlers.insert(
+            "all-apps".to_owned(),
+            self.timed(
+                "all-apps",
+                move |_| Ok(json!({"open": surfaces.dock.toggle_sheet()})),
+                |s| s.dock.window().clone(),
+            ),
+        );
+        handlers
+    }
+
+    /// `handler`, and the time from the key press to the frame that shows what it opened.
+    fn timed(
+        self: &Rc<Self>,
+        kind: &'static str,
+        handler: impl Fn(&Map<String, Value>) -> Result<Value, String> + 'static,
+        window: impl Fn(&Self) -> gtk::Window + 'static,
+    ) -> Handler {
+        let surfaces = Rc::clone(self);
+        Box::new(move |args| {
+            let result = handler(args)?;
+            if result.get("open") != Some(&Value::Bool(false)) {
+                // nothing appeared when it closed
+                surfaces.latency.watch(kind, &window(&surfaces), latency::started_of(args));
+            }
+            Ok(result)
+        })
+    }
+}

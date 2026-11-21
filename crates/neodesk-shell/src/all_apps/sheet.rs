@@ -1,0 +1,713 @@
+//! The All applications sheet: search, sort and category chips over a grid of app tiles, on a card whose back
+//! shows only the favourites.
+//!
+//! Right-click (or the Menu key) on a tile offers Open, Add to/Remove from favorites, Pin to/Unpin from dock and
+//! Uninstall… (with a confirmation bar; not offered for system apps). The star at the bottom flips the card to the
+//! same view showing only favourites, and back. The dock places the card on its surface and runs the transition.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::time::Duration;
+
+use gio::prelude::*;
+use gtk::prelude::*;
+use neodesk_core::config::{self, Value};
+use neodesk_core::desktop_entries::{self, App};
+use neodesk_core::paths::XdgDirs;
+
+use super::model::{self, ALL, Sort};
+use crate::dock::pins::Roles;
+use crate::packages::{self, PackageInfo, UninstallError};
+use crate::state::{self, FAVORITES_FILE, Favorites, USAGE_FILE, Usage};
+use crate::ui::{a11y, flip, glass, style};
+
+/// The card's size.
+pub const SHEET_WIDTH_PX: i32 = 840;
+/// The card's size.
+pub const SHEET_HEIGHT_PX: i32 = 620;
+/// Tiles per row.
+pub const GRID_COLUMNS: u32 = 6;
+const SECONDARY_BUTTON: u32 = 3;
+/// The sheet's own styling, above the theme stylesheet.
+pub const CSS: &str = "
+.allapps-footer { border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 10px; }
+.allapps-star { background: none; border: none; min-width: 40px; min-height: 40px; }
+.allapps-confirm { border-radius: 14px; padding: 10px 14px; background: rgba(232, 115, 124, 0.14);
+                   border: 1px solid rgba(232, 115, 124, 0.55); }
+.allapps-danger { background: #e8737c; color: #1a0f12; border-radius: 999px; padding: 4px 14px; }
+";
+
+/// Removes an app's package (on a worker thread: it waits for the administrator password).
+pub type Uninstall = Arc<dyn Fn(&PackageInfo) -> Result<(), UninstallError> + Send + Sync>;
+
+/// What the sheet needs from the rest of the desktop.
+pub struct Env {
+    /// Where the config, favourites and usage live.
+    pub dirs: XdgDirs,
+    /// Starts an app (its desktop file).
+    pub launch: Rc<dyn Fn(&str)>,
+    /// Removes an app's package.
+    pub uninstall: Uninstall,
+    /// Told the new pin list after Pin/Unpin.
+    pub on_pins_changed: Rc<dyn Fn(Vec<String>)>,
+    /// Closes the sheet (an app was opened).
+    pub close: Rc<dyn Fn()>,
+}
+
+/// `app` by value: a tile (and the click and menu it holds) can be kept for an app that compares equal.
+fn tile_key(app: &App) -> (String, String, String, String, Vec<String>, String, Vec<String>, String, Option<String>) {
+    (
+        app.id.clone(),
+        app.name.clone(),
+        app.generic.clone(),
+        app.description.clone(),
+        app.keywords.clone(),
+        app.executable.clone(),
+        app.categories.clone(),
+        app.filename.clone(),
+        app.icon.as_ref().and_then(|icon| IconExt::to_string(icon)).map(|s| s.to_string()),
+    )
+}
+
+/// One side of the card: the same controls, showing all apps or only favourites.
+struct Face {
+    favorites_only: bool,
+    root: gtk::Box,
+    search: gtk::SearchEntry,
+    sort_menu: gtk::DropDown,
+    chips: Vec<(&'static str, gtk::ToggleButton)>,
+    confirm: gtk::Box,
+    grid: gtk::FlowBox,
+    scroller: gtk::ScrolledWindow,
+    empty: gtk::Label,
+    star: gtk::Button,
+    tiles: RefCell<Vec<(gtk::Button, App)>>,
+}
+
+struct Inner {
+    env: Env,
+    favorites: RefCell<Favorites>,
+    usage: RefCell<Usage>,
+    apps: RefCell<Vec<App>>,
+    apps_stale: Cell<bool>,
+    packages: RefCell<HashMap<String, PackageInfo>>,
+    catalogued: RefCell<Option<Vec<String>>>,
+    query: RefCell<String>,
+    category: RefCell<String>,
+    sort: Cell<Sort>,
+    faces: [Face; 2],
+    card: flip::FlipCard,
+    showing: Cell<bool>,
+    _app_monitor: gio::AppInfoMonitor,
+    _provider: gtk::CssProvider,
+}
+
+/// The sheet; [`AllApps::prepare_to_open`] refreshes the app list and turns the card to its front.
+#[derive(Clone)]
+pub struct AllApps {
+    inner: Rc<Inner>,
+}
+
+const FRONT: usize = 0;
+const BACK: usize = 1;
+
+impl AllApps {
+    /// Build the (hidden) sheet.
+    #[must_use]
+    pub fn new(env: Env) -> Self {
+        let state_dir = env.dirs.state_dir();
+        let faces = [Face::new(false), Face::new(true)];
+        let card = flip::FlipCard::new(&faces[FRONT].root, &faces[BACK].root);
+        card.set_size_request(SHEET_WIDTH_PX, SHEET_HEIGHT_PX);
+        let monitor = gio::AppInfoMonitor::get(); // kept: GIO stops telling once it is dropped
+        let inner = Rc::new(Inner {
+            env,
+            favorites: RefCell::new(Favorites::new(state_dir.join(FAVORITES_FILE))),
+            usage: RefCell::new(Usage::new(state_dir.join(USAGE_FILE))),
+            apps: RefCell::new(Vec::new()),
+            apps_stale: Cell::new(true),
+            packages: RefCell::new(HashMap::new()),
+            catalogued: RefCell::new(None),
+            query: RefCell::new(String::new()),
+            category: RefCell::new(ALL.to_owned()),
+            sort: Cell::new(Sort::Name),
+            faces,
+            card,
+            showing: Cell::new(false),
+            _app_monitor: monitor.clone(),
+            _provider: style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1),
+        });
+        let weak = Rc::downgrade(&inner);
+        monitor.connect_changed(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.apps_changed();
+            }
+        });
+        let sheet = Self { inner };
+        for index in [FRONT, BACK] {
+            sheet.wire(index);
+        }
+        sheet
+    }
+
+    fn weak(&self) -> Weak<Inner> {
+        Rc::downgrade(&self.inner)
+    }
+
+    fn wire(&self, index: usize) {
+        let face = &self.inner.faces[index];
+        let weak = self.weak();
+        face.search.connect_search_changed(move |entry| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.searched(index, entry);
+            }
+        });
+        let weak = self.weak();
+        face.sort_menu.connect_selected_notify(move |menu| {
+            if let Some(inner) = weak.upgrade() {
+                let chosen = usize::try_from(menu.selected()).ok().and_then(|i| Sort::ALL.get(i).copied());
+                if let Some(sort) = chosen {
+                    inner.sort.set(sort);
+                }
+                Self { inner }.refresh();
+            }
+        });
+        for (category, chip) in &face.chips {
+            let weak = self.weak();
+            let category = *category;
+            chip.connect_toggled(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    Self { inner }.chose(index, category);
+                }
+            });
+        }
+        let weak = self.weak();
+        face.star.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.flip();
+            }
+        });
+    }
+
+    /// The card to put on the surface.
+    #[must_use]
+    pub fn card(&self) -> &flip::FlipCard {
+        &self.inner.card
+    }
+
+    /// Whether the sheet is showing (the dock says so).
+    #[must_use]
+    pub fn is_showing(&self) -> bool {
+        self.inner.showing.get()
+    }
+
+    /// The dock opened or closed the sheet.
+    pub fn set_showing(&self, showing: bool) {
+        self.inner.showing.set(showing);
+    }
+
+    /// Mark both faces as being drawn by the transition's growing glass (their own glass is not drawn), or not.
+    pub fn set_morphing(&self, morphing: bool) {
+        for face in &self.inner.faces {
+            if morphing {
+                face.root.add_css_class("dock-morphing");
+            } else {
+                face.root.remove_css_class("dock-morphing");
+            }
+        }
+    }
+
+    /// Do the first open's slow work in advance: read the apps, build the grid and look the icons up.
+    pub fn prepare(&self, display: &gtk::gdk::Display, scale: i32) {
+        self.read_apps();
+        self.refresh();
+        let icons = gtk::IconTheme::for_display(display);
+        for app in self.inner.apps.borrow().iter() {
+            if let Some(icon) = &app.icon {
+                let _ = icons.lookup_by_gicon(
+                    icon,
+                    glass::TILE_ICON_PX,
+                    scale,
+                    gtk::TextDirection::None,
+                    gtk::IconLookupFlags::PRELOAD,
+                );
+            }
+        }
+        let _ = self.inner.card.measure(gtk::Orientation::Horizontal, -1);
+    }
+
+    fn apps_changed(&self) {
+        self.inner.apps_stale.set(true);
+        if self.is_showing() {
+            // an app installed or removed while the sheet shows appears or goes at once
+            self.read_apps();
+            self.refresh();
+        }
+    }
+
+    fn read_apps(&self) {
+        let apps = desktop_entries::installed();
+        let files: Vec<String> = apps.iter().map(|a| a.filename.clone()).collect();
+        self.inner.apps.replace(apps);
+        self.inner.apps_stale.set(false);
+        if self.inner.catalogued.borrow().as_ref() == Some(&files) {
+            return;
+        }
+        self.inner.catalogued.replace(Some(files.clone()));
+        let reading = files.clone();
+        let catalogue = gio::spawn_blocking(move || packages::catalogue(&reading, &packages::run));
+        let weak = self.weak();
+        glib::spawn_future_local(async move {
+            let Ok(found) = catalogue.await else { return };
+            let Some(inner) = weak.upgrade() else { return };
+            Self { inner }.packages_ready(&files, found);
+        });
+    }
+
+    fn packages_ready(&self, files: &[String], found: Result<HashMap<String, PackageInfo>, String>) {
+        if self.inner.catalogued.borrow().as_deref() != Some(files) {
+            return; // read for an app list that has changed since; the newer read follows
+        }
+        match found {
+            Ok(found) => {
+                self.inner.packages.replace(found);
+                if self.inner.sort.get() == Sort::Largest {
+                    self.refresh();
+                }
+            }
+            Err(error) => glib::g_warning!("neodesk-shell", "the apps' packages could not be read: {error}"),
+        }
+    }
+
+    /// Get ready to show: the current app list, an empty search, the front of the card, `reduced_motion` flips.
+    pub fn prepare_to_open(&self, reduced_motion: bool) {
+        if self.inner.apps_stale.get() {
+            self.read_apps();
+        }
+        self.inner.query.replace(String::new());
+        for face in &self.inner.faces {
+            face.search.set_text(""); // last time's search would otherwise filter the new list
+        }
+        let card = &self.inner.card;
+        if card.showing_back() {
+            card.set_reduced_motion(true);
+            card.flip();
+        }
+        card.set_reduced_motion(reduced_motion);
+        self.refresh();
+    }
+
+    /// Give the front's search the keyboard.
+    pub fn focus_search(&self) {
+        self.inner.faces[FRONT].search.grab_focus();
+    }
+
+    fn shown(&self) -> usize {
+        if self.inner.card.showing_back() { BACK } else { FRONT }
+    }
+
+    /// The grid tile and its icon for `app_id` on the side facing the user, with whether it is in view.
+    #[must_use]
+    pub fn grid_tile(&self, app_id: &str) -> Option<(gtk::Button, gtk::Widget, bool)> {
+        let face = &self.inner.faces[self.shown()];
+        let tiles = face.tiles.borrow();
+        let (tile, _) = tiles.iter().find(|(_, app)| app.id == app_id)?;
+        let icon = tile.child()?.first_child()?;
+        let in_view = match (tile.compute_bounds(&face.scroller), face.scroller.compute_bounds(&face.scroller)) {
+            (Some(bounds), Some(view)) => bounds.y() >= 0.0 && bounds.y() + bounds.height() <= view.height(),
+            _ => false,
+        };
+        Some((tile.clone(), icon, in_view))
+    }
+
+    /// Every grid tile on the side facing the user.
+    #[must_use]
+    pub fn grid_tiles(&self) -> Vec<gtk::Button> {
+        self.inner.faces[self.shown()].tiles.borrow().iter().map(|(tile, _)| tile.clone()).collect()
+    }
+
+    fn refresh(&self) {
+        for index in [FRONT, BACK] {
+            self.sync(index);
+        }
+    }
+
+    fn flip(&self) {
+        let target = if self.inner.card.showing_back() { FRONT } else { BACK };
+        self.inner.card.flip();
+        let weak = self.weak();
+        let delay = Duration::from_secs_f64(flip::HALF_TURN_MS / 1000.0);
+        glib::timeout_add_local_once(delay, move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.faces[target].search.grab_focus();
+            }
+        });
+    }
+
+    fn searched(&self, index: usize, entry: &gtk::SearchEntry) {
+        // Only the side being typed in sets the query. The hidden side's entry is a copy (see sync), and GTK reports
+        // its change ~150 ms later; letting that through wrote an older query back over the entry being typed in.
+        if index != self.shown() {
+            return;
+        }
+        self.inner.query.replace(entry.text().to_string());
+        self.refresh();
+    }
+
+    fn chose(&self, index: usize, category: &'static str) {
+        let face = &self.inner.faces[index];
+        let Some((_, chip)) = face.chips.iter().find(|(c, _)| *c == category) else { return };
+        if *self.inner.category.borrow() == category && !chip.is_active() {
+            chip.set_active(true); // a chip cannot be turned off by clicking it again
+            return;
+        }
+        if chip.is_active() {
+            self.inner.category.replace(category.to_owned());
+            self.refresh();
+        }
+    }
+
+    fn sync(&self, index: usize) {
+        let inner = &self.inner;
+        let face = &inner.faces[index];
+        let query = inner.query.borrow().clone();
+        if face.search.text() != query {
+            face.search.set_text(&query);
+        }
+        let position = Sort::ALL.iter().position(|s| *s == inner.sort.get()).unwrap_or(0);
+        let selected = u32::try_from(position).unwrap_or(0);
+        if face.sort_menu.selected() != selected {
+            face.sort_menu.set_selected(selected);
+        }
+        let category = inner.category.borrow().clone();
+        for (name, chip) in &face.chips {
+            if chip.is_active() != (*name == category) {
+                chip.set_active(*name == category);
+            }
+        }
+        let apps = inner.apps.borrow();
+        let favorites = inner.favorites.borrow();
+        let shown = model::visible(&apps, &query, &category, face.favorites_only, &|id| favorites.contains(id))
+            .unwrap_or_default();
+        let ordered = model::ordered(&shown, inner.sort.get(), &inner.usage.borrow(), &inner.packages.borrow());
+        let keys: Vec<_> = ordered.iter().map(|a| tile_key(a)).collect();
+        let same = keys == face.tiles.borrow().iter().map(|(_, a)| tile_key(a)).collect::<Vec<_>>();
+        if same {
+            // the same tiles in the same order: keep them (rebuilding ~100 tiles on every open blocked the host)
+            let kept: Vec<gtk::Button> = face.tiles.borrow().iter().map(|(t, _)| t.clone()).collect();
+            face.tiles.replace(kept.into_iter().zip(ordered.iter().map(|a| (*a).clone())).collect());
+        } else {
+            while let Some(child) = face.grid.first_child() {
+                face.grid.remove(&child);
+            }
+            let mut tiles = Vec::with_capacity(ordered.len());
+            for app in &ordered {
+                let weak = self.weak();
+                let opened = (*app).clone();
+                let tile = glass::tile(&app.name, app.icon.as_ref(), move || {
+                    if let Some(inner) = weak.upgrade() {
+                        Self { inner }.open_app(&opened);
+                    }
+                });
+                self.add_menu(index, &tile, app);
+                face.grid.append(&tile);
+                tiles.push((tile, (*app).clone()));
+            }
+            face.tiles.replace(tiles);
+        }
+        drop(favorites);
+        self.show_empty(index, shown.is_empty());
+    }
+
+    fn show_empty(&self, index: usize, nothing: bool) {
+        let face = &self.inner.faces[index];
+        if nothing {
+            let no_favorites = face.favorites_only && self.inner.favorites.borrow().ids.is_empty();
+            face.empty.set_label(if no_favorites {
+                "No favorites yet: right-click an app and choose Add to favorites"
+            } else {
+                "No applications match these filters"
+            });
+        }
+        face.empty.set_visible(nothing);
+    }
+
+    fn add_menu(&self, index: usize, tile: &gtk::Button, app: &App) {
+        let click = gtk::GestureClick::builder().button(SECONDARY_BUTTON).build();
+        let (weak, owner, id) = (self.weak(), tile.downgrade(), app.id.clone());
+        click.connect_released(move |_, _, _, _| {
+            if let (Some(inner), Some(tile)) = (weak.upgrade(), owner.upgrade()) {
+                Self { inner }.menu_for(index, &tile, &id).popup();
+            }
+        });
+        tile.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        let (weak, owner, id) = (self.weak(), tile.downgrade(), app.id.clone());
+        keys.connect_key_pressed(move |_, keyval, _, state| {
+            let shift_f10 = keyval == gtk::gdk::Key::F10 && state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            if (keyval == gtk::gdk::Key::Menu || shift_f10)
+                && let (Some(inner), Some(tile)) = (weak.upgrade(), owner.upgrade())
+            {
+                Self { inner }.menu_for(index, &tile, &id).popup();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        tile.add_controller(keys);
+    }
+
+    fn app(&self, app_id: &str) -> Option<App> {
+        self.inner.apps.borrow().iter().find(|a| a.id == app_id).cloned()
+    }
+
+    fn pinned(&self) -> Option<Vec<String>> {
+        match config::load(&self.inner.env.dirs.config_file()) {
+            Ok(loaded) => Some(loaded.dock.pinned),
+            Err(err) => {
+                glib::g_warning!("neodesk-shell", "the pins cannot be read: {err}");
+                None
+            }
+        }
+    }
+
+    fn set_pinned(&self, pinned: Vec<String>) {
+        let path = self.inner.env.dirs.config_file();
+        let saved = config::load(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|c| c.with_value("dock", "pinned", &Value::List(pinned.clone())).map_err(|e| e.to_string()))
+            .and_then(|c| config::write(&c, &path).map_err(|e| config::strerror(&e)));
+        match saved {
+            Ok(()) => (self.inner.env.on_pins_changed)(pinned),
+            Err(err) => glib::g_warning!("neodesk-shell", "the pins could not be saved: {err}"),
+        }
+    }
+
+    fn with_roles<T>(&self, run: impl FnOnce(&Roles<'_>) -> T) -> T {
+        let apps = self.inner.apps.borrow();
+        let config_home = self.inner.env.dirs.config_home.clone();
+        run(&Roles { apps: &apps, config_home: &config_home })
+    }
+
+    /// The context menu entries for `app_id`, reflecting its current state.
+    fn menu_items(&self, index: usize, app_id: &str) -> Vec<glass::MenuItem> {
+        let Some(app) = self.app(app_id) else { return Vec::new() };
+        let favorite = self.inner.favorites.borrow().contains(&app.id);
+        let pinned_now = self.pinned().is_some_and(|pins| self.with_roles(|roles| roles.is_pinned(&pins, &app.id)));
+        let info = self.inner.packages.borrow().get(&app.filename).cloned();
+        let removable = info.as_ref().is_some_and(PackageInfo::removable);
+        let weak = self.weak();
+        let opened = app.clone();
+        let open = move || {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.open_app(&opened);
+            }
+        };
+        let (weak, id) = (self.weak(), app.id.clone());
+        let toggle_favorite = move || {
+            if let Some(inner) = weak.upgrade() {
+                if let Err(err) = inner.favorites.borrow_mut().toggle(&id) {
+                    glib::g_warning!("neodesk-shell", "the favourites could not be saved: {err}");
+                }
+                Self { inner }.refresh();
+            }
+        };
+        let (weak, id) = (self.weak(), app.id.clone());
+        let toggle_pin = move || {
+            if let Some(inner) = weak.upgrade() {
+                let sheet = Self { inner };
+                let Some(current) = sheet.pinned() else { return };
+                let changed = sheet
+                    .with_roles(|roles| if pinned_now { roles.unpin(&current, &id) } else { roles.pin(&current, &id) });
+                sheet.set_pinned(changed);
+            }
+        };
+        let (weak, id) = (self.weak(), app.id.clone());
+        let ask = move || {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.ask_uninstall(index, &id);
+            }
+        };
+        let uninstall_label =
+            if info.is_none() || removable { "Uninstall…" } else { "System app — cannot uninstall" };
+        vec![
+            glass::MenuItem::new("Open", "document-open-symbolic", open),
+            glass::MenuItem::new(
+                if favorite { "Remove from favorites" } else { "Add to favorites" },
+                if favorite { "starred-symbolic" } else { "non-starred-symbolic" },
+                toggle_favorite,
+            ),
+            glass::MenuItem::new(
+                if pinned_now { "Unpin from dock" } else { "Pin to dock" },
+                "view-pin-symbolic",
+                toggle_pin,
+            ),
+            glass::MenuItem::new(uninstall_label, "user-trash-symbolic", ask).enabled(removable),
+        ]
+    }
+
+    fn menu_for(&self, index: usize, tile: &gtk::Button, app_id: &str) -> gtk::Popover {
+        let title = self.app(app_id).map(|a| a.name).unwrap_or_default();
+        glass::context_menu(tile, &title, &self.menu_items(index, app_id))
+    }
+
+    fn clear_confirm(face: &Face) {
+        while let Some(child) = face.confirm.first_child() {
+            face.confirm.remove(&child);
+        }
+    }
+
+    fn ask_uninstall(&self, index: usize, app_id: &str) {
+        let Some(app) = self.app(app_id) else { return };
+        let face = &self.inner.faces[index];
+        Self::clear_confirm(face);
+        face.confirm
+            .append(&gtk::Label::builder().label(format!("Uninstall {}?", app.name)).hexpand(true).xalign(0.0).build());
+        let cancel = gtk::Button::with_label("Cancel");
+        let bar = face.confirm.downgrade();
+        cancel.connect_clicked(move |_| {
+            if let Some(bar) = bar.upgrade() {
+                bar.set_visible(false);
+            }
+        });
+        let confirm = gtk::Button::with_label("Uninstall");
+        confirm.add_css_class("allapps-danger");
+        let (weak, id) = (self.weak(), app.id.clone());
+        confirm.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.uninstall(index, &id);
+            }
+        });
+        face.confirm.append(&cancel);
+        face.confirm.append(&confirm);
+        face.confirm.set_visible(true);
+        confirm.grab_focus();
+    }
+
+    fn uninstall(&self, index: usize, app_id: &str) {
+        let face = &self.inner.faces[index];
+        face.confirm.set_visible(false);
+        let Some(app) = self.app(app_id) else { return };
+        let Some(info) = self.inner.packages.borrow().get(&app.filename).cloned() else { return };
+        let remove = Arc::clone(&self.inner.env.uninstall);
+        // The administrator password is asked for by polkit while this waits: off the main loop, so the desktop
+        // (the dock, the launcher) keeps answering meanwhile.
+        let removing = gio::spawn_blocking(move || remove(&info));
+        let weak = self.weak();
+        glib::spawn_future_local(async move {
+            let Ok(result) = removing.await else { return };
+            let Some(inner) = weak.upgrade() else { return };
+            Self { inner }.uninstalled(index, &app, result);
+        });
+    }
+
+    fn uninstalled(&self, index: usize, app: &App, result: Result<(), UninstallError>) {
+        if let Err(UninstallError(message)) = result {
+            self.show_error(index, &message);
+            return;
+        }
+        if let Err(err) = self.inner.favorites.borrow_mut().discard(&app.id) {
+            glib::g_warning!("neodesk-shell", "the favourites could not be saved: {err}");
+        }
+        if let Some(current) = self.pinned()
+            && self.with_roles(|roles| roles.is_pinned(&current, &app.id))
+        {
+            let changed = self.with_roles(|roles| roles.unpin(&current, &app.id));
+            self.set_pinned(changed);
+        }
+        self.inner.apps.borrow_mut().retain(|a| a.id != app.id);
+        self.refresh();
+    }
+
+    fn show_error(&self, index: usize, message: &str) {
+        let face = &self.inner.faces[index];
+        Self::clear_confirm(face);
+        face.confirm.append(&gtk::Label::builder().label(message).hexpand(true).xalign(0.0).wrap(true).build());
+        let dismiss = gtk::Button::with_label("OK");
+        let bar = face.confirm.downgrade();
+        dismiss.connect_clicked(move |_| {
+            if let Some(bar) = bar.upgrade() {
+                bar.set_visible(false);
+            }
+        });
+        face.confirm.append(&dismiss);
+        face.confirm.set_visible(true);
+    }
+
+    fn open_app(&self, app: &App) {
+        (self.inner.env.close)();
+        (self.inner.env.launch)(&app.filename);
+        if let Err(err) = self.inner.usage.borrow_mut().record(&format!("app:{}", app.id), state::now()) {
+            glib::g_warning!("neodesk-shell", "the usage record could not be saved: {err}");
+        }
+    }
+}
+
+impl Face {
+    fn new(favorites_only: bool) -> Self {
+        let title = if favorites_only { "Favorites" } else { "All applications" };
+        let (root, body) = glass::sheet(title);
+        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let placeholder = format!("Search {}", title.to_lowercase());
+        let search = gtk::SearchEntry::builder().placeholder_text(placeholder.as_str()).hexpand(true).build();
+        a11y::name(&search, &placeholder, None);
+        controls.append(&search);
+        let labels: Vec<&str> = Sort::ALL.iter().map(|s| s.label()).collect();
+        let sort_menu = gtk::DropDown::from_strings(&labels);
+        a11y::name(&sort_menu, "Sort", None);
+        controls.append(&gtk::Label::new(Some("Sort")));
+        controls.append(&sort_menu);
+        body.append(&controls);
+        let chip_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        a11y::name(&chip_row, "Filter by category", None);
+        let chips: Vec<(&'static str, gtk::ToggleButton)> = model::categories()
+            .into_iter()
+            .map(|category| {
+                let chip = glass::chip(category, category == ALL, || {});
+                chip_row.append(&chip);
+                (category, chip)
+            })
+            .collect();
+        body.append(&chip_row);
+        let confirm = gtk::Box::builder().spacing(12).visible(false).build();
+        confirm.add_css_class("allapps-confirm");
+        body.append(&confirm);
+        let grid = gtk::FlowBox::builder()
+            .max_children_per_line(GRID_COLUMNS)
+            .min_children_per_line(GRID_COLUMNS)
+            .homogeneous(true)
+            .selection_mode(gtk::SelectionMode::None)
+            .valign(gtk::Align::Start)
+            .build();
+        let empty = gtk::Label::builder().label("").visible(false).build();
+        let scroller =
+            gtk::ScrolledWindow::builder().child(&grid).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+        body.append(&scroller);
+        body.append(&empty);
+        let footer = gtk::Box::builder().halign(gtk::Align::Center).build();
+        footer.add_css_class("allapps-footer");
+        // Where the button goes: back to all apps, or to the favourites (a solid star in every icon theme; some
+        // themes draw "non-starred" at a third of the opacity, which is near-invisible on glass).
+        let star =
+            gtk::Button::from_icon_name(if favorites_only { "view-app-grid-symbolic" } else { "starred-symbolic" });
+        star.add_css_class("allapps-star");
+        star.add_css_class("accent-text");
+        a11y::name(&star, if favorites_only { "Show all applications" } else { "Show favorites" }, None);
+        footer.append(&star);
+        body.append(&footer);
+        Self {
+            favorites_only,
+            root,
+            search,
+            sort_menu,
+            chips,
+            confirm,
+            grid,
+            scroller,
+            empty,
+            star,
+            tiles: RefCell::new(Vec::new()),
+        }
+    }
+}

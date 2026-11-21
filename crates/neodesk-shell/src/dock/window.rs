@@ -1,0 +1,1447 @@
+//! The Arc Burst dock and All applications, one surface.
+//!
+//! The orb sits at the bottom centre; clicking it (or Enter while it has focus) bursts the pinned apps out onto an
+//! arc, and clicking a tile launches it and folds the dock back. At rest only a strip around the orb takes the
+//! pointer (the rest of the surface lets clicks through), and the orb grows as the pointer approaches. Esc or leaving
+//! the dock closes it. While it is open, the tiles near the pointer grow by the magnification setting (not with
+//! reduced motion).
+//!
+//! The apps tile at the apex opens All applications on the same surface (agreed with the owner on 2026-11-21): the
+//! glass sheet grows out of the apps tile, each pinned tile glides from the arc to its place in the grid, the other
+//! apps fade in around them; closing runs it backwards and the arc gathers into the orb. The surface covers the
+//! output only while the sheet is open. With reduced motion the sheet appears and goes at once.
+
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use gio::prelude::*;
+use gtk::prelude::*;
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer};
+use neodesk_core::config::DockConfig;
+use neodesk_core::desktop_entries::App;
+use neodesk_core::theme::model::Theme;
+
+use super::layout::{self, Slot};
+use super::motion::{self, FOLDED, Rect, TileFrame};
+use super::stage::{Place, Stage};
+use super::wake::{self, Look};
+use crate::all_apps::sheet::AllApps;
+use crate::ui::{a11y, glass, layer, orb, overlay, style};
+
+/// Room around the arc in the surface.
+pub const SURFACE_MARGIN_PX: f64 = 24.0;
+/// The orb grows up from just above the screen edge.
+pub const BOTTOM_MARGIN_PX: f64 = 4.0;
+/// While the dock is closed it takes pointer input only in a strip along the bottom of the screen this tall (a
+/// window's status line), so it never takes a click meant for a window's input line just above.
+pub const WAKE_STRIP_PX: i32 = 44;
+/// The open dock closes this long after the pointer left it.
+pub const LEAVE_CLOSE: Duration = Duration::from_millis(1200);
+/// A tile's icon is this much of the tile.
+pub const ICON_FRACTION: f64 = 0.6;
+/// The apps tile's icon.
+pub const ALL_APPS_ICON: &str = "view-app-grid-symbolic";
+const ORB_EASE_S: f64 = 0.12; // the orb covers ~95 % of a change in size or brightness in three of these
+const SETTLED: f64 = 0.002; // close enough to the target to stop easing
+const FALLBACK_FPS: f64 = 60.0; // the first eased frame has no previous frame to measure from
+const US_PER_S: f64 = 1_000_000.0;
+const US_PER_MS: f64 = 1000.0;
+const WAKE_GRACE: Duration = Duration::from_millis(50);
+/// A dock tile's corner radius (the growing sheet starts from it).
+pub const TILE_RADIUS_PX: i32 = 16;
+const SHEET_RADII: std::ops::RangeInclusive<i32> = 6..=36;
+
+/// The dock's own styling, above the theme stylesheet: the reference's, and the transition's growing glass.
+#[must_use]
+pub fn css() -> String {
+    let mut css = format!(
+        "
+.dock-tile {{ border-radius: 16px; padding: 0; min-width: 0; min-height: 0; }}
+.dock-orb {{ background: none; border: none; padding: 0; border-radius: 999px; }}
+.dock-orb:focus-visible {{ box-shadow: 0 0 0 2px #ffffff; }}
+.dock-catcher {{ background: {}; }}
+.dock-ghost {{ padding: 0; min-width: 0; min-height: 0; }}
+.neodesk-sheet.dock-morphing {{ background: none; border-color: transparent; }}
+",
+        layer::CATCHER_BACKGROUND
+    );
+    for radius in SHEET_RADII {
+        css.push_str(&format!(".dock-ghost.dock-r{radius} {{ border-radius: {radius}px; }}\n"));
+    }
+    css
+}
+
+/// A child transform centring a `2 * half` square at (x, y), scaled about its centre.
+#[must_use]
+pub fn placed(x: f64, y: f64, scale: f64, half: f64) -> gtk::gsk::Transform {
+    #[allow(clippy::cast_possible_truncation)] // positions and scales handed to GSK as floats, as the reference did
+    let (x, y, scale, half) = (x as f32, y as f32, scale as f32, half as f32);
+    gtk::gsk::Transform::new()
+        .translate(&gtk::graphene::Point::new(x, y))
+        .scale(scale, scale)
+        .translate(&gtk::graphene::Point::new(-half, -half))
+}
+
+/// What the dock needs from the rest of the desktop.
+pub struct Env {
+    /// Starts an app (its desktop file).
+    pub launch: Rc<dyn Fn(&str)>,
+    /// The apps installed now (GIO's list).
+    pub installed: Rc<dyn Fn() -> Vec<App>>,
+    /// The pinned apps for these settings and these installed apps.
+    pub resolve: Rc<dyn Fn(&DockConfig, &[App]) -> Vec<App>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fold {
+    /// No sheet: the dock rests or is open.
+    None,
+    /// The sheet shows, opens or closes.
+    Sheet,
+    /// The sheet has closed and the arc gathers into the orb.
+    Gathering,
+}
+
+struct Tile {
+    button: gtk::Button,
+    image: gtk::Image,
+    app: Option<App>,
+}
+
+struct State {
+    settings: DockConfig,
+    reduced_motion: bool,
+    is_open: bool,
+    slots: Vec<Slot>,
+    apex: usize,
+    tiles: Vec<Tile>,
+    stacking: Vec<usize>,
+    grown: Vec<f64>,
+    frames: Vec<TileFrame>,
+    pointer: Option<(f64, f64)>,
+    awake_until: f64,
+    look: Look,
+    target: Look,
+    look_tick: Option<gtk::TickCallbackId>,
+    look_frame_us: i64,
+    burst_tick: Option<gtk::TickCallbackId>,
+    burst_start: Option<i64>,
+    burst_from_ms: f64,
+    finish: Option<glib::SourceId>,
+    leave: Option<glib::SourceId>,
+    pins_stale: bool,
+    // The sheet.
+    fold: Fold,
+    sheet_p: f64,
+    sheet_target: f64,
+    sheet_tick: Option<gtk::TickCallbackId>,
+    sheet_deadline: Option<glib::SourceId>,
+    sheet_frame_us: Option<i64>,
+    full_screen: bool,
+    flying: Vec<(usize, gtk::Image)>,
+    was_active: bool,
+    sheet_radius: i32,
+}
+
+struct Inner {
+    env: Env,
+    window: gtk::Window,
+    stage: Stage,
+    orb: orb::Orb,
+    orb_button: gtk::Button,
+    catcher: gtk::Window,
+    scrim: gtk::Box,
+    ghost: gtk::Box,
+    sheet: AllApps,
+    state: RefCell<State>,
+    _provider: gtk::CssProvider,
+    _app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
+}
+
+/// The dock surface. [`Dock::set_pins`] rebuilds the tiles; [`Dock::toggle`] opens/closes; [`Dock::wake`] wakes the
+/// orb; [`Dock::toggle_sheet`] opens and closes All applications.
+#[derive(Clone)]
+pub struct Dock {
+    inner: Rc<Inner>,
+}
+
+fn monotonic_s() -> f64 {
+    #[allow(clippy::cast_precision_loss)] // microseconds since boot
+    let seconds = glib::monotonic_time() as f64 / US_PER_S;
+    seconds
+}
+
+impl Dock {
+    /// Build the dock for `settings` (call [`Dock::show`] to put it on screen); `sheet` is All applications.
+    #[must_use]
+    pub fn new(theme: Theme, settings: DockConfig, reduced_motion: bool, env: Env, sheet: AllApps) -> Self {
+        let window = gtk::Window::builder().title("Dock").build();
+        window.add_css_class("neodesk-surface");
+        layer::init(&window, "neodesk-dock", Layer::Top, KeyboardMode::None);
+        layer::anchor(&window, &[Edge::Bottom], &[]);
+        let provider = style::add_provider(&css(), gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        let stage = Stage::default();
+        window.set_child(Some(&stage));
+        let orb = orb::Orb::new(theme);
+        orb.set_reduced_motion(reduced_motion);
+        let orb_px = i32::try_from(settings.orb_size).unwrap_or(72);
+        orb.widget().set_size_request(orb_px, orb_px);
+        let orb_button = gtk::Button::builder().child(orb.widget()).build();
+        orb_button.add_css_class("dock-orb");
+        a11y::name(&orb_button, "NeoDesk dock", Some("Opens the pinned apps and All applications"));
+        let scrim = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        scrim.add_css_class("neodesk-scrim");
+        scrim.set_visible(false);
+        let ghost = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        for class in ["neodesk-glass", "neodesk-sheet", "dock-ghost"] {
+            ghost.add_css_class(class);
+        }
+        ghost.set_visible(false);
+        ghost.set_can_target(false);
+        let card = sheet.card().clone();
+        card.set_visible(false);
+        let catcher = Self::click_catcher();
+        let inner = Rc::new(Inner {
+            env,
+            window,
+            stage,
+            orb,
+            orb_button,
+            catcher,
+            scrim,
+            ghost,
+            sheet,
+            state: RefCell::new(State {
+                settings,
+                reduced_motion,
+                is_open: false,
+                slots: Vec::new(),
+                apex: 0,
+                tiles: Vec::new(),
+                stacking: Vec::new(),
+                grown: Vec::new(),
+                frames: Vec::new(),
+                pointer: None,
+                awake_until: 0.0,
+                look: wake::REST,
+                target: wake::REST,
+                look_tick: None,
+                look_frame_us: 0,
+                burst_tick: None,
+                burst_start: None,
+                burst_from_ms: 0.0,
+                finish: None,
+                leave: None,
+                pins_stale: false,
+                fold: Fold::None,
+                sheet_p: 0.0,
+                sheet_target: 0.0,
+                sheet_tick: None,
+                sheet_deadline: None,
+                sheet_frame_us: None,
+                full_screen: false,
+                flying: Vec::new(),
+                was_active: false,
+                sheet_radius: 24,
+            }),
+            _provider: provider,
+            _app_monitor: RefCell::new(None),
+        });
+        let dock = Self { inner };
+        let stage = &dock.inner.stage;
+        stage.put(&dock.inner.orb_button, Place::Transform(gtk::gsk::Transform::new()));
+        stage.put(&dock.inner.scrim, Place::Fill);
+        stage.put(&dock.inner.ghost, Place::Rect(0.0, 0.0, 1.0, 1.0));
+        stage.put(&card, Place::Centre);
+        dock.connect();
+        dock.set_pins(&[]);
+        dock.follow_display();
+        dock
+    }
+
+    fn click_catcher() -> gtk::Window {
+        let catcher = gtk::Window::builder().title("Dock outside").build();
+        catcher.add_css_class("dock-catcher");
+        layer::init(&catcher, "neodesk-dock-outside", Layer::Top, KeyboardMode::None);
+        layer::anchor(&catcher, &layer::ALL_EDGES, &[]);
+        layer::cover_others(&catcher);
+        catcher.set_child(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
+        catcher
+    }
+
+    fn weak(&self) -> Weak<Inner> {
+        Rc::downgrade(&self.inner)
+    }
+
+    fn with(weak: &Weak<Inner>, run: impl FnOnce(&Self)) {
+        if let Some(inner) = weak.upgrade() {
+            run(&Self { inner });
+        }
+    }
+
+    fn connect(&self) {
+        let inner = &self.inner;
+        let weak = self.weak();
+        inner.orb_button.connect_clicked(move |_| {
+            Self::with(&weak, |dock| {
+                let _ = dock.toggle();
+            });
+        });
+        let click = gtk::GestureClick::builder().button(0).build(); // any button
+        let weak = self.weak();
+        click.connect_pressed(move |_, _, _, _| Self::with(&weak, Self::close));
+        inner.catcher.add_controller(click);
+        let motion = gtk::EventControllerMotion::new();
+        let weak = self.weak();
+        motion.connect_motion(move |_, x, y| Self::with(&weak, |dock| dock.moved(x, y)));
+        let weak = self.weak();
+        motion.connect_enter(move |_, x, y| Self::with(&weak, |dock| dock.entered(x, y)));
+        let weak = self.weak();
+        motion.connect_leave(move |_| Self::with(&weak, Self::left));
+        inner.window.add_controller(motion);
+        let keys = gtk::EventControllerKey::new();
+        let weak = self.weak();
+        keys.connect_key_pressed(move |_, keyval, _, _| {
+            let mut handled = false;
+            Self::with(&weak, |dock| handled = dock.key_pressed(keyval));
+            if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+        });
+        inner.window.add_controller(keys);
+        let sheet_click = gtk::GestureClick::new();
+        let weak = self.weak();
+        sheet_click
+            .connect_released(move |gesture, _, x, y| Self::with(&weak, |dock| dock.sheet_clicked(gesture, x, y)));
+        inner.window.add_controller(sheet_click);
+        let weak = self.weak();
+        inner.window.connect_is_active_notify(move |_| Self::with(&weak, Self::focus_changed));
+        let weak = self.weak();
+        inner.window.connect_realize(move |_| Self::with(&weak, Self::update_input_region));
+    }
+
+    /// The layer surface.
+    #[must_use]
+    pub fn window(&self) -> &gtk::Window {
+        &self.inner.window
+    }
+
+    /// The orb.
+    #[must_use]
+    pub fn orb(&self) -> &orb::Orb {
+        &self.inner.orb
+    }
+
+    /// Whether the dock's arc is open (not the sheet).
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.inner.state.borrow().is_open && self.inner.state.borrow().fold == Fold::None
+    }
+
+    /// Whether All applications is open or opening.
+    #[must_use]
+    pub fn sheet_open(&self) -> bool {
+        let state = self.inner.state.borrow();
+        state.fold == Fold::Sheet && state.sheet_target >= 1.0
+    }
+
+    /// The sheet's corner radius (the glass look's), which the growing glass ends with.
+    pub fn set_sheet_radius(&self, radius: i64) {
+        let radius = i32::try_from(radius).unwrap_or(24).clamp(*SHEET_RADII.start(), *SHEET_RADII.end());
+        self.inner.state.borrow_mut().sheet_radius = radius;
+    }
+
+    /// Animations off (or on again) for the burst, the sheet and the orb, at once.
+    pub fn set_reduced_motion(&self, reduced: bool) {
+        self.inner.state.borrow_mut().reduced_motion = reduced;
+        self.inner.orb.set_reduced_motion(reduced);
+    }
+
+    /// Use new dock settings (sizes, spacing, magnification, wake behaviour, pins, monitor) at once.
+    pub fn apply_settings(&self, settings: DockConfig, apps: &[App]) {
+        let orb_px = i32::try_from(settings.orb_size).unwrap_or(72);
+        self.inner.orb.widget().set_size_request(orb_px, orb_px);
+        let pins = (self.inner.env.resolve)(&settings, apps);
+        self.inner.state.borrow_mut().settings = settings;
+        self.set_pins(&pins);
+        self.update_input_region();
+        self.place_on_monitor();
+    }
+
+    fn follow_display(&self) {
+        let display = WidgetExt::display(&self.inner.window);
+        let weak = self.weak();
+        gtk::IconTheme::for_display(&display).connect_changed(move |_| Self::with(&weak, Self::refresh_icons));
+        let weak = self.weak();
+        self.inner.window.connect_scale_factor_notify(move |_| Self::with(&weak, Self::refresh_icons));
+        let weak = self.weak();
+        display.monitors().connect_items_changed(move |monitors, position, _removed, added| {
+            Self::with(&weak, |dock| {
+                // GTK lists a new monitor before it knows its name: place the dock again once it does
+                for index in position..position + added {
+                    if let Some(monitor) = monitors.item(index).and_downcast::<gtk::gdk::Monitor>()
+                        && monitor.connector().is_none()
+                    {
+                        let weak = dock.weak();
+                        monitor.connect_connector_notify(move |_| Self::with(&weak, Self::place_on_monitor));
+                    }
+                }
+                dock.place_on_monitor();
+            });
+        });
+        self.place_on_monitor();
+    }
+
+    /// Show the dock on the configured output; empty, or that output not connected: the compositor chooses.
+    fn place_on_monitor(&self) {
+        let connector = self.inner.state.borrow().settings.monitor.clone();
+        let monitor = layer::monitor_named(&connector);
+        for window in [&self.inner.window, &self.inner.catcher] {
+            layer::set_monitor(window, monitor.as_ref());
+        }
+    }
+
+    // Geometry ----------------------------------------------------------------------------------------------
+
+    /// How much the tile under the pointer grows: the setting, or 1 when magnify is off or motion reduced.
+    fn magnification(state: &State) -> f64 {
+        if state.reduced_motion || !state.settings.magnify { 1.0 } else { state.settings.magnification }
+    }
+
+    /// The resting surface's size: room for the arc above the orb, and for its tiles at their largest.
+    fn size(state: &State) -> (i32, i32) {
+        let (width, height) = layout::extent(&state.slots, Self::magnification(state));
+        #[allow(clippy::cast_precision_loss)] // settings in pixels
+        let (wake_distance, orb_px) = (state.settings.wake_distance as f64, state.settings.orb_size as f64);
+        #[allow(clippy::cast_possible_truncation)] // a surface size in pixels
+        let size = (
+            (width.max(wake_distance * 2.0) + 2.0 * SURFACE_MARGIN_PX).ceil() as i32,
+            (height + layout::ORB_TO_APEX_PX + orb_px / 2.0 + BOTTOM_MARGIN_PX + SURFACE_MARGIN_PX).ceil() as i32,
+        );
+        size
+    }
+
+    /// The orb's centre at `scale` in the dock's frame: it sits on the bottom margin and grows upwards.
+    fn orb_centre_at(&self, state: &State, scale: f64) -> (f64, f64) {
+        let (width, height) = Self::size(state);
+        #[allow(clippy::cast_precision_loss)] // the orb's size in pixels
+        let orb_px = state.settings.orb_size as f64;
+        (f64::from(width) / 2.0, f64::from(height) - BOTTOM_MARGIN_PX - scale * orb_px / 2.0)
+    }
+
+    /// A rectangle of the stage in the dock's frame.
+    fn in_frame(&self, bounds: &gtk::graphene::Rect) -> Rect {
+        let (ox, oy) = self.inner.stage.origin();
+        Rect {
+            x: f64::from(bounds.x()) - ox,
+            y: f64::from(bounds.y()) - oy,
+            width: f64::from(bounds.width()),
+            height: f64::from(bounds.height()),
+        }
+    }
+
+    /// Rebuild the tiles for `apps` (All applications is added at the apex).
+    pub fn set_pins(&self, apps: &[App]) {
+        let inner = &self.inner;
+        for tile in std::mem::take(&mut inner.state.borrow_mut().tiles) {
+            inner.stage.remove(&tile.button);
+        }
+        let spacing = inner.state.borrow().settings.arc_spacing;
+        let (slots, apex) = layout::arc(apps.len().min(layout::MAX_PINS), spacing).unwrap_or_else(|_| {
+            layout::arc(0, 1.0)
+                .unwrap_or((vec![Slot { x: 0.0, y: -layout::ORB_TO_APEX_PX, size: layout::TILE_PX, index: 0 }], 0))
+        });
+        let mut ordered: Vec<Option<&App>> = apps.iter().take(apex).map(Some).collect();
+        ordered.push(None);
+        ordered.extend(apps.iter().skip(apex).take(slots.len().saturating_sub(apex + 1)).map(Some));
+        let tiles: Vec<Tile> =
+            slots.iter().zip(ordered).map(|(slot, app)| self.tile(app.cloned(), slot.size)).collect();
+        for tile in &tiles {
+            inner.stage.put_below(&tile.button, &inner.orb_button, Place::Transform(gtk::gsk::Transform::new()));
+        }
+        let (width, height) = {
+            let mut state = inner.state.borrow_mut();
+            state.stacking = (0..tiles.len()).collect();
+            state.frames = vec![FOLDED; tiles.len()];
+            state.grown = vec![1.0; tiles.len()];
+            state.tiles = tiles;
+            state.slots = slots;
+            state.apex = apex;
+            Self::size(&state)
+        };
+        inner.window.set_default_size(width, height);
+        inner.stage.set_frame(width, height);
+        let look = inner.state.borrow().look;
+        self.show_look(look);
+        self.place_orb();
+        self.place_tiles(None);
+    }
+
+    /// Re-resolve the pins whenever an app is installed or removed.
+    pub fn follow_installed_apps(&self) {
+        let _ = (self.inner.env.installed)(); // GIO reports changes only to a process that has listed the apps
+        let monitor = gio::AppInfoMonitor::get();
+        let weak = self.weak();
+        monitor.connect_changed(move |_| Self::with(&weak, Self::apps_changed));
+        self.inner._app_monitor.replace(Some(monitor));
+    }
+
+    /// Rebuild the tiles if the pins now resolve to other apps (when open: never under the pointer).
+    pub fn apps_changed(&self) {
+        let busy = {
+            let state = self.inner.state.borrow();
+            state.is_open || state.fold != Fold::None
+        };
+        if busy {
+            self.inner.state.borrow_mut().pins_stale = true;
+            return;
+        }
+        self.inner.state.borrow_mut().pins_stale = false;
+        let settings = self.inner.state.borrow().settings.clone();
+        let wanted = (self.inner.env.resolve)(&settings, &(self.inner.env.installed)());
+        let current: Vec<String> =
+            self.inner.state.borrow().tiles.iter().filter_map(|t| t.app.as_ref().map(|a| a.id.clone())).collect();
+        if wanted.iter().map(|a| a.id.clone()).collect::<Vec<_>>() != current {
+            self.set_pins(&wanted);
+        }
+    }
+
+    /// A tile's icon, drawn at `size` but rendered for the tile at its largest, so a grown tile stays sharp.
+    fn icon(&self, app: Option<&App>, size: f64) -> gtk::IconPaintable {
+        let icon: gio::Icon = match app {
+            Some(App { icon: Some(icon), .. }) => icon.clone(),
+            Some(_) => gio::ThemedIcon::new(glass::FALLBACK_ICON).upcast(),
+            None => gio::ThemedIcon::new(ALL_APPS_ICON).upcast(),
+        };
+        let magnification = Self::magnification(&self.inner.state.borrow());
+        #[allow(clippy::cast_possible_truncation)] // an icon size in pixels
+        let lookup = (size * ICON_FRACTION * magnification).round() as i32;
+        gtk::IconTheme::for_display(&WidgetExt::display(&self.inner.window)).lookup_by_gicon(
+            &icon,
+            lookup,
+            self.inner.window.scale_factor(),
+            gtk::TextDirection::None,
+            gtk::IconLookupFlags::empty(),
+        )
+    }
+
+    /// Look the icons up again (another icon theme, another screen scale).
+    fn refresh_icons(&self) {
+        let pairs: Vec<(gtk::Image, Option<App>, f64)> = {
+            let state = self.inner.state.borrow();
+            state.tiles.iter().zip(&state.slots).map(|(t, s)| (t.image.clone(), t.app.clone(), s.size)).collect()
+        };
+        for (image, app, size) in pairs {
+            image.set_paintable(Some(&self.icon(app.as_ref(), size)));
+        }
+    }
+
+    fn tile(&self, app: Option<App>, size: f64) -> Tile {
+        let label = app.as_ref().map_or_else(|| "All applications".to_owned(), |a| a.name.clone());
+        let image = gtk::Image::from_paintable(Some(&self.icon(app.as_ref(), size)));
+        #[allow(clippy::cast_possible_truncation)] // pixel sizes
+        let (icon_px, tile_px) = ((size * ICON_FRACTION).round() as i32, size.round() as i32);
+        image.set_pixel_size(icon_px);
+        let button = gtk::Button::builder().child(&image).build();
+        button.add_css_class("neodesk-glass");
+        button.add_css_class("dock-tile");
+        button.set_size_request(tile_px, tile_px);
+        a11y::name(&button, &label, None);
+        button.set_tooltip_text(Some(&label));
+        let weak = self.weak();
+        let chosen = app.clone();
+        button.connect_clicked(move |_| Self::with(&weak, |dock| dock.activated(chosen.as_ref())));
+        Tile { button, image, app }
+    }
+
+    fn place_orb(&self) {
+        let (look, awake_changed, apply_now) = {
+            let state = self.inner.state.borrow();
+            let distance = self.distance(&state);
+            #[allow(clippy::cast_precision_loss)] // settings in pixels
+            let mut look =
+                wake::look(distance, state.settings.wake_distance as f64, state.settings.orb_size as f64 / 2.0);
+            if (state.is_open && state.fold == Fold::None) || state.fold == Fold::Gathering || Self::awake(&state) {
+                look = wake::AWAKE;
+            }
+            let awake = look.scale > wake::REST_SCALE + 0.1;
+            let apply_now = state.reduced_motion || !self.inner.window.is_mapped();
+            (look, awake != self.inner.orb.awake(), apply_now)
+        };
+        self.inner.state.borrow_mut().target = look;
+        if awake_changed {
+            self.inner.orb.set_awake(look.scale > wake::REST_SCALE + 0.1);
+            self.update_input_region(); // the awake orb reaches above the strip and must take its clicks
+        }
+        let easing = self.inner.state.borrow().look_tick.is_some();
+        let shown = self.inner.state.borrow().look;
+        if apply_now {
+            self.show_look(look);
+        } else if !easing && look != shown {
+            self.inner.state.borrow_mut().look_frame_us = 0;
+            let weak = self.weak();
+            let id = self.inner.window.add_tick_callback(move |_, clock| {
+                let mut more = glib::ControlFlow::Break;
+                Self::with(&weak, |dock| more = dock.ease_orb(clock.frame_time()));
+                more
+            });
+            self.inner.state.borrow_mut().look_tick = Some(id);
+        }
+    }
+
+    /// Move the shown look towards the target, a little every frame.
+    fn ease_orb(&self, now: i64) -> glib::ControlFlow {
+        let (next, settled) = {
+            let mut state = self.inner.state.borrow_mut();
+            #[allow(clippy::cast_precision_loss)] // microseconds between frames
+            let dt_s = if state.look_frame_us == 0 {
+                1.0 / FALLBACK_FPS
+            } else {
+                (now - state.look_frame_us) as f64 / US_PER_S
+            };
+            state.look_frame_us = now;
+            let step = 1.0 - (-dt_s / ORB_EASE_S).exp();
+            let (current, target) = (state.look, state.target);
+            let scale = current.scale + (target.scale - current.scale) * step;
+            let opacity = current.opacity + (target.opacity - current.opacity) * step;
+            let settled = (target.scale - scale).abs() < SETTLED && (target.opacity - opacity).abs() < SETTLED;
+            if settled {
+                state.look_tick = None;
+            }
+            (if settled { target } else { Look { scale, opacity } }, settled)
+        };
+        self.show_look(next);
+        if settled { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+    }
+
+    fn show_look(&self, look: Look) {
+        let (cx, cy, half) = {
+            let mut state = self.inner.state.borrow_mut();
+            state.look = look;
+            let (cx, cy) = self.orb_centre_at(&state, look.scale);
+            #[allow(clippy::cast_precision_loss)] // the orb's size in pixels
+            let half = state.settings.orb_size as f64 / 2.0;
+            (cx, cy, half)
+        };
+        self.inner.stage.place(&self.inner.orb_button, Place::Transform(placed(cx, cy, look.scale, half)));
+        self.inner.orb_button.set_opacity(look.opacity);
+    }
+
+    /// How much each tile grows for the pointer where it is now (all 1 while the dock is closed).
+    fn tile_scales(&self, state: &State) -> Vec<f64> {
+        let (cx, cy) = self.orb_centre_at(state, 1.0);
+        let open = state.is_open && state.fold == Fold::None;
+        let pointer = state.pointer.filter(|_| open).map(|(x, y)| (x - cx, y - cy));
+        layout::magnified(&state.slots, pointer, Self::magnification(state))
+    }
+
+    fn place_tiles(&self, elapsed_ms: Option<f64>) {
+        let inner = &self.inner;
+        let (placements, grown) = {
+            let mut state = inner.state.borrow_mut();
+            let (cx, cy) = self.orb_centre_at(&state, 1.0);
+            let grown = self.tile_scales(&state);
+            let speed = state.settings.animation_speed;
+            let open = state.is_open;
+            let sheet = if state.fold == Fold::Sheet { motion::glass_opacity(state.sheet_p) } else { 1.0 };
+            let frames: Vec<TileFrame> = state
+                .slots
+                .iter()
+                .map(|slot| match elapsed_ms {
+                    None if open => motion::rest_frame(slot),
+                    None => FOLDED,
+                    Some(ms) => motion::burst_frame(slot, state.apex, ms, speed),
+                })
+                .collect();
+            let placements: Vec<(gtk::Button, gtk::gsk::Transform, f64)> = state
+                .tiles
+                .iter()
+                .zip(&state.slots)
+                .zip(frames.iter().zip(&grown))
+                .map(|((tile, slot), (frame, grow))| {
+                    let transform = placed(cx + frame.dx, cy + frame.dy, frame.scale * grow, slot.size / 2.0);
+                    (tile.button.clone(), transform, frame.opacity * sheet)
+                })
+                .collect();
+            state.frames = frames;
+            state.grown.clone_from(&grown);
+            (placements, grown)
+        };
+        let open = inner.state.borrow().is_open && inner.state.borrow().fold == Fold::None;
+        for (button, transform, opacity) in placements {
+            inner.stage.place(&button, Place::Transform(transform));
+            button.set_opacity(opacity);
+            button.set_visible(opacity > 0.0);
+            button.set_can_target(open);
+        }
+        self.stack(&grown);
+    }
+
+    /// Draw larger tiles over smaller ones, so a grown tile is whole and takes the clicks on all of it.
+    fn stack(&self, grown: &[f64]) {
+        let mut order: Vec<usize> = (0..grown.len()).collect();
+        order.sort_by(|a, b| grown[*a].partial_cmp(&grown[*b]).unwrap_or(std::cmp::Ordering::Equal));
+        let buttons: Vec<gtk::Button> = {
+            let state = self.inner.state.borrow();
+            if order == state.stacking {
+                return;
+            }
+            order.iter().map(|i| state.tiles[*i].button.clone()).collect()
+        };
+        for button in buttons {
+            self.inner.stage.raise_below(&button, &self.inner.orb_button); // the orb stays on top
+        }
+        self.inner.state.borrow_mut().stacking = order;
+    }
+
+    fn update_input_region(&self) {
+        let Some(surface) = self.inner.window.surface() else { return };
+        let state = self.inner.state.borrow();
+        let (width, height) = Self::size(&state);
+        let region = if state.full_screen {
+            gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
+                0,
+                0,
+                self.inner.window.width().max(width),
+                self.inner.window.height().max(height),
+            ))
+        } else if state.is_open || state.fold != Fold::None {
+            gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(0, 0, width, height))
+        } else {
+            let (cx, _) = self.orb_centre_at(&state, 1.0);
+            #[allow(clippy::cast_precision_loss)] // settings in pixels
+            let half = state.settings.orb_size as f64 / 2.0;
+            #[allow(clippy::cast_precision_loss)]
+            let reach = if state.settings.wake_on_approach { state.settings.wake_distance as f64 } else { half };
+            #[allow(clippy::cast_possible_truncation)] // pixel positions
+            let strip = gtk::cairo::RectangleInt::new(
+                (cx - reach).round() as i32,
+                height - WAKE_STRIP_PX,
+                (2.0 * reach).round() as i32,
+                WAKE_STRIP_PX,
+            );
+            let region = gtk::cairo::Region::create_rectangle(&strip);
+            if self.inner.orb.awake() {
+                #[allow(clippy::cast_possible_truncation)] // pixel positions
+                let top = (f64::from(height) - BOTTOM_MARGIN_PX - 2.0 * half).round() as i32;
+                #[allow(clippy::cast_possible_truncation)]
+                let orb = gtk::cairo::RectangleInt::new(
+                    (cx - half).round() as i32,
+                    top,
+                    (2.0 * half).round() as i32,
+                    height - top,
+                );
+                let _ = region.union_rectangle(&orb);
+            }
+            region
+        };
+        surface.set_input_region(Some(&region));
+    }
+
+    // State --------------------------------------------------------------------------------------------------
+
+    /// Put the dock on screen.
+    pub fn show(&self) {
+        self.inner.window.present();
+    }
+
+    fn awake(state: &State) -> bool {
+        monotonic_s() < state.awake_until
+    }
+
+    /// Wake the orb (the wake key): full size for a moment and keyboard focus so Enter opens the dock.
+    pub fn wake(&self) {
+        if self.inner.state.borrow().fold != Fold::None {
+            return; // All applications covers the orb
+        }
+        self.inner.state.borrow_mut().awake_until = monotonic_s() + wake::WAKE_HOLD_S;
+        layer::set_keyboard(&self.inner.window, KeyboardMode::OnDemand);
+        self.inner.orb_button.grab_focus();
+        self.place_orb();
+        let weak = self.weak();
+        glib::timeout_add_local_once(Duration::from_secs_f64(wake::WAKE_HOLD_S) + WAKE_GRACE, move || {
+            Self::with(&weak, |dock| {
+                let resting = {
+                    let state = dock.inner.state.borrow();
+                    !state.is_open && state.fold == Fold::None && !Self::awake(&state)
+                };
+                if resting {
+                    layer::set_keyboard(&dock.inner.window, KeyboardMode::None);
+                    dock.place_orb();
+                }
+            });
+        });
+    }
+
+    /// Open or close the dock; returns whether it is now open (All applications showing: everything closes).
+    pub fn toggle(&self) -> bool {
+        let fold = self.inner.state.borrow().fold;
+        if fold == Fold::Sheet {
+            self.close_sheet();
+            return false;
+        }
+        if fold == Fold::Gathering {
+            self.stop_gathering(); // the arc comes out again
+            return true;
+        }
+        if self.is_open() {
+            self.close();
+        } else {
+            self.open();
+        }
+        self.is_open()
+    }
+
+    /// Burst the tiles out.
+    pub fn open(&self) {
+        if self.inner.state.borrow().is_open {
+            return;
+        }
+        self.inner.state.borrow_mut().is_open = true;
+        self.inner.catcher.set_visible(true);
+        layer::set_layer(&self.inner.window, Layer::Overlay); // stays above the catcher
+        layer::set_keyboard(&self.inner.window, KeyboardMode::OnDemand);
+        self.update_input_region();
+        self.animate(0.0);
+        let apex = {
+            let state = self.inner.state.borrow();
+            state.tiles.get(state.apex).map(|t| t.button.clone())
+        };
+        if let Some(apex) = apex {
+            apex.grab_focus();
+        }
+    }
+
+    /// Hide the tiles at once (closing the arc is instant; only opening is animated).
+    pub fn close(&self) {
+        if !self.inner.state.borrow().is_open {
+            return;
+        }
+        if self.inner.state.borrow().fold == Fold::Sheet {
+            self.close_sheet();
+            return;
+        }
+        {
+            let mut state = self.inner.state.borrow_mut();
+            state.is_open = false;
+            state.fold = Fold::None;
+        }
+        self.stop_animation();
+        self.inner.catcher.set_visible(false);
+        layer::set_layer(&self.inner.window, Layer::Top);
+        layer::set_keyboard(&self.inner.window, KeyboardMode::None);
+        self.place_tiles(None);
+        self.place_orb();
+        self.update_input_region();
+        if self.inner.state.borrow().pins_stale {
+            self.apps_changed();
+        }
+    }
+
+    /// Run the burst on the frame clock from `from_ms` into it (the gathering runs it backwards).
+    ///
+    /// A timer guarantees the final state even if frames stop arriving (an output that sleeps, a compositor that
+    /// throttles a surface), so the dock is never left half open.
+    fn animate(&self, from_ms: f64) {
+        self.place_orb();
+        self.stop_animation();
+        if self.inner.state.borrow().reduced_motion {
+            self.place_tiles(None);
+            return;
+        }
+        let total = {
+            let mut state = self.inner.state.borrow_mut();
+            state.burst_start = None;
+            state.burst_from_ms = from_ms;
+            motion::burst_total_ms(&state.slots, state.apex, state.settings.animation_speed)
+        };
+        let weak = self.weak();
+        let id = self.inner.stage.add_tick_callback(move |_, clock| {
+            Self::with(&weak, |dock| dock.burst_tick(clock.frame_time()));
+            glib::ControlFlow::Continue
+        });
+        self.inner.state.borrow_mut().burst_tick = Some(id);
+        let weak = self.weak();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a duration in milliseconds
+        let left = Duration::from_millis((total - from_ms).max(0.0).round() as u64);
+        let source = glib::timeout_add_local_once(left, move || {
+            Self::with(&weak, |dock| {
+                dock.inner.state.borrow_mut().finish = None;
+                dock.stop_animation();
+                dock.place_tiles(None);
+            });
+        });
+        self.inner.state.borrow_mut().finish = Some(source);
+    }
+
+    fn burst_tick(&self, now: i64) {
+        let elapsed = {
+            let mut state = self.inner.state.borrow_mut();
+            let start = *state.burst_start.get_or_insert(now);
+            #[allow(clippy::cast_precision_loss)] // microseconds within an animation
+            let elapsed = state.burst_from_ms + (now - start) as f64 / US_PER_MS;
+            elapsed
+        };
+        self.place_tiles(Some(elapsed));
+        self.sheet_frame();
+    }
+
+    fn stop_animation(&self) {
+        let (tick, finish) = {
+            let mut state = self.inner.state.borrow_mut();
+            (state.burst_tick.take(), state.finish.take())
+        };
+        if let Some(tick) = tick {
+            tick.remove();
+        }
+        if let Some(finish) = finish {
+            finish.remove();
+        }
+    }
+
+    fn activated(&self, app: Option<&App>) {
+        match app {
+            None => self.open_sheet(),
+            Some(app) => {
+                self.close(); // at once
+                (self.inner.env.launch)(&app.filename);
+            }
+        }
+    }
+
+    // All applications ---------------------------------------------------------------------------------------
+
+    /// Open All applications if it is closed (or closing), close it otherwise; returns whether it is now open.
+    pub fn toggle_sheet(&self) -> bool {
+        if self.sheet_open() {
+            self.close_sheet();
+            false
+        } else {
+            self.open_sheet();
+            true
+        }
+    }
+
+    fn set_full_screen(&self, full: bool) {
+        let window = &self.inner.window;
+        if self.inner.state.borrow().full_screen == full {
+            return;
+        }
+        self.inner.state.borrow_mut().full_screen = full;
+        if full {
+            self.inner.catcher.set_visible(false);
+            layer::anchor(window, &layer::ALL_EDGES, &[]);
+            layer::cover_others(window);
+            layer::set_layer(window, Layer::Overlay);
+            layer::set_keyboard(window, KeyboardMode::Exclusive);
+        } else {
+            layer::anchor(window, &[Edge::Bottom], &[]);
+            layer::respect_others(window);
+        }
+        self.update_input_region();
+    }
+
+    /// Start (or turn round to) opening All applications.
+    pub fn open_sheet(&self) {
+        let reduced = self.inner.state.borrow().reduced_motion;
+        let starting = self.inner.state.borrow().fold != Fold::Sheet;
+        if starting {
+            self.stop_gathering();
+            if !self.inner.state.borrow().is_open {
+                self.open(); // the arc bursts out while the sheet grows from it
+            }
+            self.inner.sheet.prepare_to_open(reduced);
+            {
+                let mut state = self.inner.state.borrow_mut();
+                state.fold = Fold::Sheet;
+                state.was_active = false;
+                if let Some(source) = state.leave.take() {
+                    source.remove();
+                }
+                state.pointer = None;
+            }
+            self.inner.sheet.set_showing(true);
+            self.place_orb();
+        }
+        self.inner.state.borrow_mut().sheet_target = 1.0;
+        self.set_full_screen(true);
+        self.inner.scrim.set_visible(true);
+        self.inner.sheet.card().set_visible(true);
+        if reduced {
+            self.inner.state.borrow_mut().sheet_p = 1.0;
+            self.sheet_frame();
+            self.sheet_settled();
+        } else {
+            self.inner.sheet.set_morphing(true);
+            self.inner.ghost.set_visible(true);
+            self.start_flying();
+            self.sheet_frame();
+            self.run_sheet();
+        }
+        self.inner.window.present();
+        self.inner.sheet.focus_search();
+    }
+
+    /// Start (or turn round to) closing All applications: the grid gathers back into the arc and the orb.
+    pub fn close_sheet(&self) {
+        if self.inner.state.borrow().fold != Fold::Sheet {
+            return;
+        }
+        self.inner.state.borrow_mut().sheet_target = 0.0;
+        if self.inner.state.borrow().reduced_motion {
+            self.inner.state.borrow_mut().sheet_p = 0.0;
+            self.sheet_settled();
+            return;
+        }
+        self.inner.sheet.set_morphing(true);
+        self.inner.ghost.set_visible(true);
+        self.start_flying();
+        self.sheet_frame();
+        self.run_sheet();
+    }
+
+    /// Close All applications at once (an app was opened from it): the dock rests.
+    pub fn dismiss_sheet(&self) {
+        if self.inner.state.borrow().fold == Fold::None {
+            return;
+        }
+        {
+            let mut state = self.inner.state.borrow_mut();
+            state.sheet_target = 0.0;
+            state.sheet_p = 0.0;
+            state.fold = Fold::Sheet;
+        }
+        self.end_sheet();
+        self.close();
+    }
+
+    fn run_sheet(&self) {
+        if self.inner.state.borrow().sheet_tick.is_some() {
+            return;
+        }
+        self.inner.state.borrow_mut().sheet_frame_us = None;
+        let weak = self.weak();
+        let id = self.inner.window.add_tick_callback(move |_, clock| {
+            let mut more = glib::ControlFlow::Break;
+            Self::with(&weak, |dock| more = dock.sheet_tick(clock.frame_time()));
+            more
+        });
+        self.inner.state.borrow_mut().sheet_tick = Some(id);
+        self.arm_sheet_deadline();
+    }
+
+    /// Make sure the transition reaches its end on time even if frames stop arriving (an output that sleeps, a
+    /// compositor that throttles the surface): when its time is up, the clock moves it on without a frame.
+    fn arm_sheet_deadline(&self) {
+        let left_ms = {
+            let state = self.inner.state.borrow();
+            (state.sheet_target - state.sheet_p).abs() * motion::sheet_ms(state.settings.animation_speed)
+        };
+        if let Some(old) = self.inner.state.borrow_mut().sheet_deadline.take() {
+            old.remove();
+        }
+        let weak = self.weak();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // milliseconds of a transition
+        let left = Duration::from_millis(left_ms.ceil() as u64);
+        let source = glib::timeout_add_local_once(left, move || {
+            Self::with(&weak, |dock| {
+                dock.inner.state.borrow_mut().sheet_deadline = None;
+                if dock.inner.state.borrow().sheet_tick.is_some()
+                    && dock.sheet_tick(glib::monotonic_time()) == glib::ControlFlow::Continue
+                {
+                    dock.arm_sheet_deadline();
+                }
+            });
+        });
+        self.inner.state.borrow_mut().sheet_deadline = Some(source);
+    }
+
+    /// Whether the surface covers the output and the card has its place: the transition can move.
+    fn sheet_ready(&self) -> bool {
+        self.inner.stage.beyond_frame() && self.inner.sheet.card().width() > 0
+    }
+
+    fn sheet_tick(&self, now: i64) -> glib::ControlFlow {
+        if !self.sheet_ready() {
+            self.sheet_frame();
+            return glib::ControlFlow::Continue; // the compositor has not given the surface the output yet
+        }
+        let done = {
+            let mut state = self.inner.state.borrow_mut();
+            let last = state.sheet_frame_us.replace(now);
+            #[allow(clippy::cast_precision_loss)] // microseconds between frames
+            let elapsed_ms = last.map_or(0.0, |last| (now - last) as f64 / US_PER_MS);
+            state.sheet_p =
+                motion::advance(state.sheet_p, state.sheet_target, elapsed_ms, state.settings.animation_speed);
+            state.sheet_p == state.sheet_target
+        };
+        self.sheet_frame();
+        if done {
+            let (tick, deadline) = {
+                let mut state = self.inner.state.borrow_mut();
+                (state.sheet_tick.take(), state.sheet_deadline.take())
+            };
+            if let Some(deadline) = deadline {
+                deadline.remove();
+            }
+            drop(tick); // ending here: the frame clock drops it when this returns Break
+            self.sheet_settled();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    }
+
+    /// The transition reached its end: the sheet shows, or it has gone and the arc gathers into the orb.
+    fn sheet_settled(&self) {
+        let (p, reduced) = {
+            let state = self.inner.state.borrow();
+            (state.sheet_p, state.reduced_motion)
+        };
+        if p >= 1.0 {
+            self.stop_flying();
+            self.inner.ghost.set_visible(false);
+            self.inner.sheet.set_morphing(false);
+            self.sheet_frame();
+            return;
+        }
+        self.end_sheet();
+        if reduced {
+            self.close();
+        } else {
+            self.gather();
+        }
+    }
+
+    fn end_sheet(&self) {
+        let (tick, deadline) = {
+            let mut state = self.inner.state.borrow_mut();
+            (state.sheet_tick.take(), state.sheet_deadline.take())
+        };
+        if let Some(tick) = tick {
+            tick.remove();
+        }
+        if let Some(deadline) = deadline {
+            deadline.remove();
+        }
+        self.stop_flying();
+        self.inner.ghost.set_visible(false);
+        self.inner.scrim.set_visible(false);
+        self.inner.sheet.card().set_visible(false);
+        self.inner.sheet.set_morphing(false);
+        self.inner.sheet.set_showing(false);
+        for tile in self.inner.sheet.grid_tiles() {
+            tile.set_opacity(1.0);
+        }
+        self.set_full_screen(false);
+        self.inner.state.borrow_mut().fold = Fold::None;
+        layer::set_keyboard(&self.inner.window, KeyboardMode::OnDemand);
+        self.place_tiles(None);
+    }
+
+    /// The arc gathers into the orb (the burst run backwards), then the dock rests.
+    fn gather(&self) {
+        let total = {
+            let mut state = self.inner.state.borrow_mut();
+            state.fold = Fold::Gathering;
+            motion::burst_total_ms(&state.slots, state.apex, state.settings.animation_speed)
+        };
+        self.place_orb();
+        self.stop_animation();
+        let weak = self.weak();
+        let id = self.inner.stage.add_tick_callback(move |_, clock| {
+            let mut more = glib::ControlFlow::Break;
+            Self::with(&weak, |dock| {
+                let elapsed = {
+                    let mut state = dock.inner.state.borrow_mut();
+                    let start = *state.burst_start.get_or_insert(clock.frame_time());
+                    #[allow(clippy::cast_precision_loss)] // microseconds within an animation
+                    let ms = (clock.frame_time() - start) as f64 / US_PER_MS;
+                    ms
+                };
+                if elapsed >= total {
+                    dock.inner.state.borrow_mut().burst_tick = None;
+                    dock.finish_gathering();
+                } else {
+                    dock.place_tiles(Some(total - elapsed));
+                    more = glib::ControlFlow::Continue;
+                }
+            });
+            more
+        });
+        let weak = self.weak();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a duration in milliseconds
+        let left = Duration::from_millis(total.ceil() as u64);
+        // As the burst: the dock rests on time even if frames stop arriving.
+        let finish = glib::timeout_add_local_once(left, move || {
+            Self::with(&weak, |dock| {
+                dock.inner.state.borrow_mut().finish = None;
+                if dock.inner.state.borrow().fold == Fold::Gathering {
+                    dock.finish_gathering();
+                }
+            });
+        });
+        let mut state = self.inner.state.borrow_mut();
+        state.burst_start = None;
+        state.burst_tick = Some(id);
+        state.finish = Some(finish);
+    }
+
+    fn finish_gathering(&self) {
+        self.inner.state.borrow_mut().fold = Fold::None;
+        self.close();
+    }
+
+    fn stop_gathering(&self) {
+        let gathering = self.inner.state.borrow().fold == Fold::Gathering;
+        if gathering {
+            self.stop_animation();
+            self.inner.state.borrow_mut().fold = Fold::None;
+            self.place_tiles(None);
+            self.place_orb();
+        }
+    }
+
+    /// One icon per pinned tile flies from the arc to the grid (the tile's glass stays behind and fades).
+    fn start_flying(&self) {
+        if !self.inner.state.borrow().flying.is_empty() {
+            return;
+        }
+        let pinned: Vec<(usize, App)> = self
+            .inner
+            .state
+            .borrow()
+            .tiles
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| t.app.clone().map(|a| (i, a)))
+            .collect();
+        let mut flying = Vec::new();
+        for (index, app) in pinned {
+            let image = app
+                .icon
+                .as_ref()
+                .map_or_else(|| gtk::Image::from_icon_name(glass::FALLBACK_ICON), gtk::Image::from_gicon);
+            image.set_pixel_size(glass::TILE_ICON_PX);
+            image.set_can_target(false);
+            self.inner.stage.put(&image, Place::Transform(gtk::gsk::Transform::new()));
+            flying.push((index, image));
+        }
+        self.inner.state.borrow_mut().flying = flying;
+    }
+
+    fn stop_flying(&self) {
+        for (_, image) in std::mem::take(&mut self.inner.state.borrow_mut().flying) {
+            self.inner.stage.remove(&image);
+        }
+    }
+
+    /// Draw the transition at its current progress.
+    fn sheet_frame(&self) {
+        let inner = &self.inner;
+        let (fold, p) = {
+            let state = inner.state.borrow();
+            (state.fold, state.sheet_p)
+        };
+        if fold != Fold::Sheet {
+            return;
+        }
+        let stage = &inner.stage;
+        let card = inner.sheet.card();
+        inner.scrim.set_opacity(motion::ease_in_out(p));
+        card.set_opacity(motion::content_opacity(p));
+        let card_rect = card.compute_bounds(stage).map(|b| self.in_frame(&b));
+        let (tiles, frames, grown, slots, apex, centre, sheet_radius) = {
+            let state = inner.state.borrow();
+            let tiles: Vec<(gtk::Button, Option<String>)> =
+                state.tiles.iter().map(|t| (t.button.clone(), t.app.as_ref().map(|a| a.id.clone()))).collect();
+            (
+                tiles,
+                state.frames.clone(),
+                state.grown.clone(),
+                state.slots.clone(),
+                state.apex,
+                self.orb_centre_at(&state, 1.0),
+                state.sheet_radius,
+            )
+        };
+        let tile_rect = |i: usize| -> Rect {
+            let (frame, slot) = (frames.get(i).copied().unwrap_or(FOLDED), slots[i]);
+            let size = slot.size * frame.scale * grown.get(i).copied().unwrap_or(1.0);
+            let (x, y) = (centre.0 + frame.dx, centre.1 + frame.dy);
+            Rect { x: x - size / 2.0, y: y - size / 2.0, width: size, height: size }
+        };
+        for (i, (button, _)) in tiles.iter().enumerate() {
+            let opacity = frames.get(i).map_or(0.0, |f| f.opacity) * motion::glass_opacity(p);
+            button.set_opacity(opacity);
+            button.set_visible(opacity > 0.0);
+            button.set_can_target(false);
+        }
+        // The growing glass, from the apps tile to the sheet.
+        if let Some(card_rect) = card_rect.filter(|_| apex < slots.len()) {
+            let rect = motion::sheet_rect(tile_rect(apex), card_rect, p);
+            stage.place(&inner.ghost, Place::Rect(rect.x, rect.y, rect.width, rect.height));
+            let now = motion::sheet_radius(TILE_RADIUS_PX, sheet_radius, p);
+            for r in SHEET_RADII {
+                if r == now {
+                    inner.ghost.add_css_class(&format!("dock-r{r}"));
+                } else {
+                    inner.ghost.remove_css_class(&format!("dock-r{r}"));
+                }
+            }
+        }
+        // The pinned apps: their icons fly from the arc to the grid; their grid tiles show once they land.
+        let flying: Vec<(usize, gtk::Image)> = inner.state.borrow().flying.clone();
+        for (tile, opacity) in inner.sheet.grid_tiles().iter().map(|t| (t, 1.0)) {
+            tile.set_opacity(opacity);
+        }
+        for (index, image) in &flying {
+            let Some(app_id) = tiles.get(*index).and_then(|(_, id)| id.clone()) else { continue };
+            let from = {
+                let rect = tile_rect(*index);
+                let grow = frames.get(*index).map_or(0.0, |f| f.scale) * grown.get(*index).copied().unwrap_or(1.0);
+                let icon = (slots[*index].size * ICON_FRACTION).round() * grow;
+                let (cx, cy) = rect.centre();
+                Rect { x: cx - icon / 2.0, y: cy - icon / 2.0, width: icon, height: icon }
+            };
+            let target = inner.sheet.grid_tile(&app_id).and_then(|(tile, icon, in_view)| {
+                tile.set_opacity(if p >= 1.0 { 1.0 } else { 0.0 });
+                let bounds = icon.compute_bounds(stage)?;
+                Some((self.in_frame(&bounds), in_view))
+            });
+            let (to, fade) = match target {
+                Some((rect, true)) => (rect, 1.0),
+                Some((rect, false)) => (rect, 1.0 - motion::ramp(p, 0.0, 0.5)),
+                None => (from, 1.0 - motion::ramp(p, 0.0, 0.5)),
+            };
+            let now = motion::glide(from, to, p);
+            let (cx, cy) = now.centre();
+            let half = f64::from(glass::TILE_ICON_PX) / 2.0;
+            let scale = now.width / f64::from(glass::TILE_ICON_PX);
+            stage.place(image, Place::Transform(placed(cx, cy, scale, half)));
+            let shown = frames.get(*index).map_or(0.0, |f| f.opacity) * fade;
+            image.set_opacity(shown);
+            image.set_visible(shown > 0.0 && p > 0.0 && p < 1.0);
+        }
+    }
+
+    fn sheet_clicked(&self, gesture: &gtk::GestureClick, x: f64, y: f64) {
+        if !self.sheet_open() {
+            return;
+        }
+        #[allow(clippy::cast_possible_truncation)] // pointer positions in logical pixels
+        let point = gtk::graphene::Point::new(x as f32, y as f32);
+        let card = self.inner.sheet.card();
+        let inside = card.compute_bounds(&self.inner.window).is_some_and(|bounds| bounds.contains_point(&point));
+        if !inside {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            self.close_sheet();
+        }
+    }
+
+    fn focus_changed(&self) {
+        if !self.sheet_open() {
+            return;
+        }
+        let window = &self.inner.window;
+        if window.is_active() {
+            self.inner.state.borrow_mut().was_active = true;
+            // WORKAROUND (GTK 4.24, gtktext.c): a field focused before its window became active is redrawn only by
+            // its caret blink, which is off; redraw the focused widget once the window has the keyboard.
+            if let Some(focused) = GtkWindowExt::focus(window) {
+                focused.queue_draw();
+            }
+        } else if self.inner.state.borrow().was_active && !overlay::popover_open(window) {
+            self.close_sheet(); // focus went elsewhere; one of our own menus taking it does not count
+        }
+    }
+
+    // Input --------------------------------------------------------------------------------------------------
+
+    /// Re-place the open tiles if the pointer changed how much they grow (during the burst, its frames do).
+    fn regrow(&self) {
+        let changed = {
+            let state = self.inner.state.borrow();
+            state.is_open
+                && state.fold == Fold::None
+                && state.burst_tick.is_none()
+                && self.tile_scales(&state) != state.grown
+        };
+        if changed {
+            self.place_tiles(None);
+        }
+    }
+
+    fn distance(&self, state: &State) -> Option<f64> {
+        let pointer = state.pointer.filter(|_| state.settings.wake_on_approach && state.fold == Fold::None)?;
+        let (cx, cy) = self.orb_centre_at(state, wake::REST_SCALE); // from the resting orb, the one approached
+        Some((pointer.0 - cx).hypot(pointer.1 - cy))
+    }
+
+    fn moved(&self, x: f64, y: f64) {
+        if self.inner.state.borrow().fold != Fold::None {
+            return; // All applications covers the dock: the orb rests
+        }
+        let (ox, oy) = self.inner.stage.origin();
+        self.inner.state.borrow_mut().pointer = Some((x - ox, y - oy));
+        self.place_orb();
+        self.regrow();
+    }
+
+    fn entered(&self, x: f64, y: f64) {
+        if let Some(source) = self.inner.state.borrow_mut().leave.take() {
+            source.remove();
+        }
+        self.moved(x, y);
+    }
+
+    fn left(&self) {
+        self.inner.state.borrow_mut().pointer = None;
+        self.place_orb();
+        self.regrow();
+        let waiting = {
+            let state = self.inner.state.borrow();
+            state.is_open && state.fold == Fold::None && state.leave.is_none()
+        };
+        if waiting {
+            let weak = self.weak();
+            let source = glib::timeout_add_local_once(LEAVE_CLOSE, move || {
+                Self::with(&weak, |dock| {
+                    let away = {
+                        let mut state = dock.inner.state.borrow_mut();
+                        state.leave = None;
+                        state.pointer.is_none() && state.fold == Fold::None
+                    };
+                    if away {
+                        dock.close();
+                    }
+                });
+            });
+            self.inner.state.borrow_mut().leave = Some(source);
+        }
+    }
+
+    fn key_pressed(&self, keyval: gtk::gdk::Key) -> bool {
+        if self.inner.state.borrow().fold == Fold::Sheet {
+            if keyval == gtk::gdk::Key::Escape {
+                self.close_sheet();
+                return true;
+            }
+            return false;
+        }
+        let open = self.is_open();
+        if keyval == gtk::gdk::Key::Escape && open {
+            self.close();
+            return true;
+        }
+        if open && (keyval == gtk::gdk::Key::Left || keyval == gtk::gdk::Key::Right) {
+            let buttons: Vec<gtk::Button> = self.inner.state.borrow().tiles.iter().map(|t| t.button.clone()).collect();
+            let apex = self.inner.state.borrow().apex;
+            let focused = buttons.iter().position(gtk::Button::has_focus).unwrap_or(apex);
+            let next = if keyval == gtk::gdk::Key::Left { focused.saturating_sub(1) } else { focused + 1 };
+            if let Some(button) = buttons.get(next.min(buttons.len().saturating_sub(1))) {
+                button.grab_focus();
+            }
+            return true;
+        }
+        false
+    }
+}

@@ -1,0 +1,14 @@
+//! NeoDesk's resident desktop process: the dock and All applications (one surface), the launcher, the wallpaper
+//! and the UI kit they are built from; the surfaces not native yet are handed to the Python implementation.
+
+pub mod all_apps;
+pub mod config_watch;
+pub mod dock;
+pub mod handover;
+pub mod latency;
+pub mod launcher;
+pub mod packages;
+pub mod shell;
+pub mod state;
+pub mod ui;
+pub mod wallpaper;

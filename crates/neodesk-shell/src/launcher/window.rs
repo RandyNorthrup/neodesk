@@ -1,0 +1,577 @@
+//! The launcher surface: a glass search pill a fifth of the way down the screen that grows results as you type.
+//!
+//! Enter opens the selection with its default app; Ctrl+Enter shows a file in the file manager or copies a link;
+//! Up/Down/Tab move the selection; Esc clears the search, then closes; a click outside closes. Suggestions are
+//! fetched (with libsoup, off the main loop) after a pause in typing and never move the selection.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use gio::prelude::*;
+use gtk::prelude::*;
+use neodesk_core::compositor::Backend;
+use neodesk_core::config::SearchConfig;
+use neodesk_core::desktop_entries::{self, App};
+use neodesk_core::launching;
+use neodesk_core::paths::XdgDirs;
+use soup::prelude::*;
+
+use super::calculator;
+use super::ranking::{self, Kind, Row, Sources};
+use super::web::{self, Websites};
+use crate::state::{self, USAGE_FILE, Usage};
+use crate::ui::{a11y, overlay::Overlay, style};
+
+/// The pill's width.
+pub const WIDTH_PX: i32 = 680;
+/// The pill's top is this far down the screen.
+pub const TOP_FRACTION: f64 = 0.22;
+const FALLBACK_SCREEN_HEIGHT: i64 = 800;
+const BOTTOM_ROOM_PX: i32 = 120;
+const MIN_RESULTS_PX: i32 = 200;
+const ICON_PX: i32 = 32;
+const CALC_ICON_PX: i32 = 40;
+/// Suggestions are asked for after this pause in typing.
+pub const SUGGEST_DELAY: Duration = Duration::from_millis(150);
+const PLACEHOLDER: &str = "Search apps, files, folders and the web";
+const HINT: &str = "⏎ open    ctrl+⏎ show in folder / copy link    esc close";
+/// The launcher's own styling, above the theme stylesheet.
+pub const CSS: &str = "
+.launcher-pill { border-radius: 30px; }
+.launcher-pill.expanded { border-radius: 24px; }
+.launcher-search { padding: 4px 22px; }
+entry.launcher-entry { background: none; border: none; box-shadow: none; outline: none; font-size: 17pt;
+                       min-height: 52px; padding: 0 0 0 12px; }
+.launcher-results { padding: 8px 10px 6px 10px; }
+.launcher-section { font-weight: bold; font-size: 8.5pt; letter-spacing: 1px; margin: 10px 12px 4px 12px; }
+.launcher-row { padding: 6px 12px; border-radius: 12px; border: 1px solid transparent; }
+.launcher-row:hover { background: rgba(255, 255, 255, 0.07); }
+.launcher-row.selected { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.25); }
+.launcher-title { font-size: 11pt; }
+.launcher-detail, .launcher-kind, .launcher-hint { font-size: 9pt; opacity: 0.75; }
+.launcher-calc .launcher-title { font-size: 20pt; font-weight: bold; }
+";
+
+/// Opens a chosen row (`true`: reveal or copy instead).
+pub type Opener = Rc<dyn Fn(&Row, bool)>;
+
+struct State {
+    settings: SearchConfig,
+    rows: Vec<(gtk::Box, Row)>,
+    selected: Option<usize>,
+    suggested: HashMap<String, Vec<String>>,
+    suggest_source: Option<glib::SourceId>,
+    apps: Vec<App>,
+    apps_stale: bool,
+    websites: Option<Rc<Websites>>,
+    websites_wanted: u64,
+    favicons: HashMap<String, Option<gio::Icon>>,
+}
+
+struct Inner {
+    dirs: XdgDirs,
+    compositor: Option<Box<dyn Backend>>,
+    opener: RefCell<Option<Opener>>,
+    surface: Overlay,
+    pill: gtk::Box,
+    entry: gtk::Entry,
+    list: gtk::Box,
+    scroller: gtk::ScrolledWindow,
+    results_box: gtk::Box,
+    usage: RefCell<Usage>,
+    session: soup::Session,
+    state: RefCell<State>,
+    _app_monitor: gio::AppInfoMonitor,
+    _provider: gtk::CssProvider,
+}
+
+/// Owns the launcher overlay; [`Launcher::toggle`] opens it (optionally with a query) or closes it.
+#[derive(Clone)]
+pub struct Launcher {
+    inner: Rc<Inner>,
+}
+
+impl Launcher {
+    /// Build the surface (hidden); `compositor` says how tall the focused screen is.
+    #[must_use]
+    pub fn new(dirs: XdgDirs, settings: SearchConfig, compositor: Option<Box<dyn Backend>>) -> Self {
+        let provider = style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        let surface = Overlay::new("neodesk-launcher", "Launcher", false);
+        let pill = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(WIDTH_PX).build();
+        pill.add_css_class("neodesk-glass");
+        pill.add_css_class("launcher-pill");
+        let search = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        search.add_css_class("launcher-search");
+        search.append(&gtk::Image::builder().icon_name("system-search-symbolic").pixel_size(24).build());
+        let entry = gtk::Entry::builder().placeholder_text(PLACEHOLDER).hexpand(true).build();
+        entry.add_css_class("launcher-entry");
+        a11y::name(&entry, "Search", None);
+        search.append(&entry);
+        pill.append(&search);
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let scroller = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .build();
+        let hint = gtk::Label::builder().label(HINT).xalign(0.0).build();
+        hint.add_css_class("launcher-hint");
+        let results_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
+        results_box.add_css_class("launcher-results");
+        results_box.append(&scroller);
+        results_box.append(&hint);
+        pill.append(&results_box);
+        surface.set_child(&pill);
+        let session = soup::Session::builder()
+            .user_agent(web::USER_AGENT)
+            .timeout(u32::try_from(web::SUGGEST_TIMEOUT.as_secs()).unwrap_or(2))
+            .build();
+        let monitor = gio::AppInfoMonitor::get(); // kept: GIO stops telling once it is dropped
+        let usage = Usage::new(dirs.state_dir().join(USAGE_FILE));
+        let inner = Rc::new(Inner {
+            dirs,
+            compositor,
+            opener: RefCell::new(None),
+            surface,
+            pill,
+            entry,
+            list,
+            scroller,
+            results_box,
+            usage: RefCell::new(usage),
+            session,
+            state: RefCell::new(State {
+                settings,
+                rows: Vec::new(),
+                selected: None,
+                suggested: HashMap::new(),
+                suggest_source: None,
+                apps: Vec::new(),
+                apps_stale: true,
+                websites: None,
+                websites_wanted: 0,
+                favicons: HashMap::new(),
+            }),
+            _app_monitor: monitor.clone(),
+            _provider: provider,
+        });
+        let launcher = Self { inner };
+        let weak = launcher.weak();
+        monitor.connect_changed(move |_| Self::with(&weak, |l| l.inner.state.borrow_mut().apps_stale = true));
+        launcher.connect();
+        launcher
+    }
+
+    fn weak(&self) -> Weak<Inner> {
+        Rc::downgrade(&self.inner)
+    }
+
+    fn with(weak: &Weak<Inner>, run: impl FnOnce(&Self)) {
+        if let Some(inner) = weak.upgrade() {
+            run(&Self { inner });
+        }
+    }
+
+    fn connect(&self) {
+        let weak = self.weak();
+        self.inner.entry.connect_changed(move |_| Self::with(&weak, |l| l.refresh(false)));
+        let weak = self.weak();
+        self.inner.entry.connect_activate(move |_| Self::with(&weak, |l| l.activate(false)));
+        let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+        let weak = self.weak();
+        keys.connect_key_pressed(move |_, keyval, _, state| {
+            let mut handled = false;
+            Self::with(&weak, |l| handled = l.key_pressed(keyval, state));
+            if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+        });
+        self.inner.surface.window().add_controller(keys);
+        let weak = self.weak();
+        self.inner.surface.set_on_closed(move || Self::with(&weak, Self::closed));
+    }
+
+    /// Open rows with `opener` instead of the desktop's defaults.
+    pub fn set_opener(&self, opener: Opener) {
+        self.inner.opener.replace(Some(opener));
+    }
+
+    /// The layer surface.
+    #[must_use]
+    pub fn window(&self) -> &gtk::Window {
+        self.inner.surface.window()
+    }
+
+    /// Whether the launcher is showing.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.inner.surface.is_open()
+    }
+
+    /// Use new search settings.
+    pub fn set_settings(&self, settings: SearchConfig) {
+        self.inner.state.borrow_mut().settings = settings;
+    }
+
+    /// Open (with `query`) or close; returns whether it is now open.
+    pub fn toggle(&self, query: &str) -> bool {
+        if self.is_open() {
+            self.inner.surface.close();
+            return false;
+        }
+        let stale = self.inner.state.borrow().apps_stale;
+        if stale {
+            // GIO says when apps are installed or removed; reading them on every open cost ~30 ms
+            let apps = desktop_entries::installed();
+            let mut state = self.inner.state.borrow_mut();
+            state.apps = apps;
+            state.apps_stale = false;
+        }
+        let read_history = {
+            let state = self.inner.state.borrow();
+            state.settings.browser_history && state.websites.is_none()
+        };
+        if read_history {
+            self.read_websites();
+        }
+        let height = self
+            .inner
+            .compositor
+            .as_ref()
+            .and_then(|c| c.focused_monitor().ok())
+            .map_or(FALLBACK_SCREEN_HEIGHT, |m| m.logical_size().1);
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // screen heights in pixels
+        let top = (height as f64 * TOP_FRACTION) as i32;
+        self.inner.surface.place_at_top(top);
+        let room = i32::try_from(height).unwrap_or(i32::MAX).saturating_sub(top).saturating_sub(BOTTOM_ROOM_PX);
+        self.inner.scroller.set_max_content_height(MIN_RESULTS_PX.max(room));
+        self.inner.entry.set_text(query);
+        self.refresh(false);
+        self.inner.surface.open();
+        self.inner.entry.grab_focus();
+        self.inner.entry.set_position(-1);
+        true
+    }
+
+    /// Read the browsers' history and bookmarks off the main loop; their results join the list when ready.
+    fn read_websites(&self) {
+        let (wanted, profiles) = {
+            let mut state = self.inner.state.borrow_mut();
+            state.websites_wanted += 1;
+            (state.websites_wanted, web::profiles(&self.inner.dirs.config_home, &state.settings.browsers))
+        };
+        let reading = gio::spawn_blocking(move || Websites::new(&profiles));
+        let weak = self.weak();
+        glib::spawn_future_local(async move {
+            let Ok(websites) = reading.await else { return };
+            Self::with(&weak, |launcher| launcher.websites_read(wanted, websites));
+        });
+    }
+
+    fn websites_read(&self, wanted: u64, websites: Websites) {
+        let current = self.inner.state.borrow().websites_wanted == wanted;
+        if current && self.is_open() {
+            self.inner.state.borrow_mut().websites = Some(Rc::new(websites));
+            self.refresh(true); // what was typed meanwhile gets its websites too
+        }
+    }
+
+    /// Show results for the search text (`keep_selection` keeps the selected row when suggestions arrive).
+    pub fn refresh(&self, keep_selection: bool) {
+        let selected_key = {
+            let state = self.inner.state.borrow();
+            state.selected.filter(|_| keep_selection).and_then(|i| state.rows.get(i)).map(|(_, r)| r.key.clone())
+        };
+        while let Some(child) = self.inner.list.first_child() {
+            self.inner.list.remove(&child);
+        }
+        {
+            let mut state = self.inner.state.borrow_mut();
+            state.rows.clear();
+            state.selected = None;
+        }
+        let text = self.inner.entry.text().to_string();
+        let query = neodesk_core::pyrepr::strip(&text).to_owned();
+        self.inner.results_box.set_visible(!query.is_empty());
+        if query.is_empty() {
+            self.inner.pill.remove_css_class("expanded");
+            return;
+        }
+        self.inner.pill.add_css_class("expanded");
+        let sections = {
+            let state = self.inner.state.borrow();
+            let usage = self.inner.usage.borrow();
+            let index = self.inner.dirs.cache_dir().join(neodesk_indexer::store::DB_NAME);
+            let sources = Sources {
+                apps: &state.apps,
+                index: &index,
+                home: &self.inner.dirs.home,
+                websites: state.websites.as_deref(),
+                usage: &usage,
+                now: state::now(),
+            };
+            let suggested = state.suggested.get(&query).cloned().unwrap_or_default();
+            ranking::results(&query, &sources, &suggested)
+        };
+        if !keep_selection {
+            self.ask_suggestions(&query);
+        }
+        for (title, items) in sections {
+            let heading = gtk::Label::builder().label(title.as_str()).xalign(0.0).build();
+            heading.add_css_class("launcher-section");
+            heading.add_css_class("accent-text");
+            self.inner.list.append(&heading);
+            for row in items {
+                self.add_row(row);
+            }
+        }
+        let index = {
+            let state = self.inner.state.borrow();
+            selected_key.and_then(|key| state.rows.iter().position(|(_, r)| r.key == key)).unwrap_or(0)
+        };
+        self.select(index);
+    }
+
+    fn icon_for(&self, row: &Row) -> Option<gio::Icon> {
+        let Some(site) = &row.favicon_of else { return row.icon.clone() };
+        if self.inner.state.borrow().websites.is_none() {
+            return row.icon.clone();
+        }
+        if let Some(found) = self.inner.state.borrow().favicons.get(&site.url) {
+            return found.clone();
+        }
+        let icon = Websites::favicon(site)
+            .map(|data| gio::BytesIcon::new(&glib::Bytes::from_owned(data)).upcast::<gio::Icon>())
+            .or_else(|| row.icon.clone());
+        self.inner.state.borrow_mut().favicons.insert(site.url.clone(), icon.clone());
+        icon
+    }
+
+    fn add_row(&self, row: Row) {
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        line.add_css_class("launcher-row");
+        let calc = row.kind == Kind::Calc;
+        if calc {
+            line.add_css_class("launcher-calc");
+        }
+        if let Some(icon) = self.icon_for(&row) {
+            line.append(
+                &gtk::Image::builder().gicon(&icon).pixel_size(if calc { CALC_ICON_PX } else { ICON_PX }).build(),
+            );
+        }
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        let name = gtk::Label::builder()
+            .label(row.title.as_str())
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::Middle)
+            .max_width_chars(1)
+            .build();
+        name.add_css_class("launcher-title");
+        text.append(&name);
+        if !row.detail.is_empty() {
+            let detail = gtk::Label::builder()
+                .label(row.detail.as_str())
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::Start)
+                .max_width_chars(1)
+                .build();
+            detail.add_css_class("launcher-detail");
+            text.append(&detail);
+        }
+        line.append(&text);
+        let kind = gtk::Label::builder()
+            .label(if calc { "⏎ copies" } else { row.kind_label.as_str() })
+            .valign(gtk::Align::Center)
+            .build();
+        kind.add_css_class("launcher-kind");
+        line.append(&kind);
+        let spoken =
+            if row.kind_label.is_empty() { row.title.clone() } else { format!("{}, {}", row.title, row.kind_label) };
+        a11y::name(&line, &spoken, None);
+        if row.kind != Kind::Notice {
+            let click = gtk::GestureClick::new();
+            let (weak, chosen) = (self.weak(), row.clone());
+            click.connect_released(move |_, _, _, _| Self::with(&weak, |l| l.finish(&chosen, false)));
+            line.add_controller(click);
+            self.inner.state.borrow_mut().rows.push((line.clone(), row));
+        }
+        self.inner.list.append(&line);
+    }
+
+    fn ask_suggestions(&self, query: &str) {
+        if let Some(source) = self.inner.state.borrow_mut().suggest_source.take() {
+            source.remove();
+        }
+        let wanted = {
+            let state = self.inner.state.borrow();
+            state.settings.web_suggestions
+                && !state.suggested.contains_key(query)
+                && calculator::calculate(query).is_none()
+        };
+        if !wanted {
+            return;
+        }
+        let (weak, query) = (self.weak(), query.to_owned());
+        let source = glib::timeout_add_local_once(SUGGEST_DELAY, move || {
+            Self::with(&weak, |launcher| {
+                launcher.inner.state.borrow_mut().suggest_source = None;
+                launcher.fetch_suggestions(&query);
+            });
+        });
+        self.inner.state.borrow_mut().suggest_source = Some(source);
+    }
+
+    fn fetch_suggestions(&self, query: &str) {
+        let enabled = self.inner.state.borrow().settings.web_suggestions;
+        let Some(url) = suggestion_request(query, enabled) else {
+            self.suggestions_arrived(query, Vec::new());
+            return;
+        };
+        let Ok(message) = soup::Message::new("GET", &url) else {
+            self.suggestions_arrived(query, Vec::new());
+            return;
+        };
+        let (weak, query, session) = (self.weak(), query.to_owned(), self.inner.session.clone());
+        glib::spawn_future_local(async move {
+            let found = match read_reply(&session, &message).await {
+                Some(body) => web::parse_suggestions(&query, &body),
+                None => Vec::new(),
+            };
+            Self::with(&weak, |launcher| launcher.suggestions_arrived(&query, found));
+        });
+    }
+
+    fn suggestions_arrived(&self, query: &str, found: Vec<String>) {
+        let any = !found.is_empty();
+        self.inner.state.borrow_mut().suggested.insert(query.to_owned(), found);
+        let text = self.inner.entry.text().to_string();
+        if self.is_open() && any && neodesk_core::pyrepr::strip(&text) == query {
+            self.refresh(true);
+        }
+    }
+
+    /// Select row `index` (clamped).
+    pub fn select(&self, index: usize) {
+        let mut state = self.inner.state.borrow_mut();
+        if state.rows.is_empty() {
+            return;
+        }
+        if let Some(current) = state.selected {
+            state.rows[current].0.remove_css_class("selected");
+        }
+        let chosen = index.min(state.rows.len() - 1);
+        state.selected = Some(chosen);
+        state.rows[chosen].0.add_css_class("selected");
+    }
+
+    /// Open (or reveal) the selected row.
+    pub fn activate(&self, reveal: bool) {
+        let row = {
+            let state = self.inner.state.borrow();
+            state.selected.and_then(|i| state.rows.get(i)).map(|(_, r)| r.clone())
+        };
+        if let Some(row) = row {
+            self.finish(&row, reveal);
+        }
+    }
+
+    fn finish(&self, row: &Row, reveal: bool) {
+        self.inner.surface.close();
+        let opener = self.inner.opener.borrow().clone();
+        match opener {
+            Some(opener) => opener(row, reveal),
+            None => self.open_row(row, reveal),
+        }
+    }
+
+    /// Open `row` with the desktop's defaults (copy a sum or a link; reveal a file with Ctrl+Enter).
+    pub fn open_row(&self, row: &Row, reveal: bool) {
+        let opened = match row.kind {
+            Kind::Calc => {
+                report(launching::copy_text(&row.target));
+                return;
+            }
+            Kind::Site | Kind::Url | Kind::Search if reveal => {
+                report(launching::copy_text(&row.target));
+                return;
+            }
+            Kind::Dir | Kind::File if reveal => launching::reveal(&row.target, &mut launching::spawn_here),
+            Kind::App => launching::launch_app(&row.target, &mut launching::spawn_here, &[]),
+            _ => launching::open_target(&row.target, &mut launching::spawn_here),
+        };
+        report(opened);
+        if row.kind != Kind::Search
+            && let Err(err) = self.inner.usage.borrow_mut().record(&row.key, state::now())
+        {
+            glib::g_warning!("neodesk-shell", "the usage record could not be saved: {err}");
+        }
+    }
+
+    fn key_pressed(&self, keyval: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> bool {
+        use gtk::gdk::Key;
+        let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+        let (selected, count) = {
+            let state = self.inner.state.borrow();
+            (state.selected, state.rows.len())
+        };
+        match keyval {
+            Key::Escape => {
+                if self.inner.entry.text().is_empty() {
+                    self.inner.surface.close();
+                } else {
+                    self.inner.entry.set_text("");
+                }
+            }
+            Key::Down | Key::Up if selected.is_some() => {
+                let current = selected.unwrap_or(0);
+                self.select(if keyval == Key::Down { current + 1 } else { current.saturating_sub(1) });
+            }
+            Key::Tab | Key::ISO_Left_Tab if selected.is_some() && count > 0 => {
+                let back = keyval == Key::ISO_Left_Tab || modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+                let current = selected.unwrap_or(0);
+                self.select(if back { (current + count - 1) % count } else { (current + 1) % count });
+            }
+            Key::Return | Key::KP_Enter => self.activate(ctrl),
+            _ => return false,
+        }
+        true
+    }
+
+    fn closed(&self) {
+        let mut state = self.inner.state.borrow_mut();
+        state.websites = None; // history is re-read on the next open; nothing of it stays in memory
+        state.websites_wanted += 1; // a read still running is for an open that is over
+        state.favicons.clear();
+        if let Some(source) = state.suggest_source.take() {
+            source.remove();
+        }
+    }
+}
+
+/// The address to fetch suggestions for `query` from, when suggestions are enabled and the query is long enough.
+#[must_use]
+pub fn suggestion_request(query: &str, enabled: bool) -> Option<String> {
+    enabled.then(|| web::suggestion_url(query)).flatten().filter(|url| url.starts_with(web::SUGGEST_ENDPOINT))
+}
+
+/// The reply's body, at most one byte past the limit (so an overlong reply is recognised); None on any failure.
+async fn read_reply(session: &soup::Session, message: &soup::Message) -> Option<Vec<u8>> {
+    let stream = session.send_future(message, glib::Priority::DEFAULT).await.ok()?;
+    if message.status() != soup::Status::Ok {
+        return None;
+    }
+    let buffer = vec![0u8; web::SUGGEST_MAX_BYTES + 1];
+    let (buffer, read, _) = stream.read_all_future(buffer, glib::Priority::DEFAULT).await.ok()?;
+    let _ = stream.close_future(glib::Priority::DEFAULT).await;
+    Some(buffer[..read].to_vec())
+}
+
+fn report(result: std::io::Result<()>) {
+    if let Err(err) = result {
+        glib::g_warning!("neodesk-shell", "the launcher could not open it: {err}");
+    }
+}

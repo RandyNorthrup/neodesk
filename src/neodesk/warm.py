@@ -65,25 +65,34 @@ def serve(dirs: paths.XdgDirs | None = None, install: Install = install_surfaces
     ``install`` creates the surfaces once the display is there (the UI tests install only the one they test).
     """
     xdg = dirs or paths.resolve()
-    host = WarmHost()
     with ipc.listening(xdg.socket(SOCKET_NAME)) as server:
-        GLib.io_add_watch(
-            GLib.IOChannel.unix_new(server.fileno()),
-            GLib.PRIORITY_DEFAULT,
-            GLib.IOCondition.IN,
-            lambda *_: host.serve_connection(server),
-        )
+        return run(server, xdg, install)
 
-        def stop() -> bool:
-            host.quit()
-            return False  # remove the signal source
 
-        for signum in (signal.SIGTERM, signal.SIGINT):
-            GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signum, stop)
-        display = Gdk.Display.get_default()
-        if display is None:
-            msg = "no Wayland display: the warm host must run inside the graphical session"
-            raise RuntimeError(msg)
-        display.connect("closed", lambda *_: host.quit())
-        install(host, xdg)
-        return host.run([])
+def run(server: socket.socket, xdg: paths.XdgDirs, install: Install) -> int:
+    """Answer the requests on the listening ``server`` with the surfaces ``install`` creates, until stopped.
+
+    ``serve`` runs it on the warm socket; the native desktop process's Python helper (``neodesk.handover``) runs it on
+    the socket the native process hands it.
+    """
+    host = WarmHost()
+    GLib.io_add_watch(
+        GLib.IOChannel.unix_new(server.fileno()),
+        GLib.PRIORITY_DEFAULT,
+        GLib.IOCondition.IN,
+        lambda *_: host.serve_connection(server),
+    )
+
+    def stop() -> bool:
+        host.quit()
+        return False  # remove the signal source
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signum, stop)
+    display = Gdk.Display.get_default()
+    if display is None:
+        msg = "no Wayland display: the warm host must run inside the graphical session"
+        raise RuntimeError(msg)
+    display.connect("closed", lambda *_: host.quit())
+    install(host, xdg)
+    return host.run([])

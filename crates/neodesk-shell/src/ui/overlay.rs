@@ -1,0 +1,206 @@
+//! A centred glass sheet over the whole screen (the launcher; the prompt is built the same way).
+//!
+//! The surface is a full-screen overlay layer with exclusive keyboard focus: it sees every click, so a click outside
+//! the sheet closes it, as do Esc and the window losing focus. Pointer input follows keyboard focus on Hyprland, so
+//! an exclusive full-screen layer is what makes "click outside to close" reliable.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk4_layer_shell::{KeyboardMode, Layer};
+
+use super::{a11y, layer};
+
+/// A full-screen layer with one centred child; [`Overlay::open`]/[`Overlay::close`] show and hide it.
+#[derive(Clone)]
+pub struct Overlay {
+    inner: Rc<Inner>,
+}
+
+struct Inner {
+    window: gtk::Window,
+    content: gtk::Box,
+    on_closed: RefCell<Option<Box<dyn Fn()>>>,
+    close_on_focus_loss: Cell<bool>,
+    was_active: Cell<bool>,
+}
+
+impl Overlay {
+    /// Create (not show) the overlay; `title` is its accessible name.
+    #[must_use]
+    pub fn new(namespace: &str, title: &str, scrim: bool) -> Self {
+        let window = gtk::Window::builder().title(title).build();
+        window.add_css_class("neodesk-surface");
+        layer::init(&window, namespace, Layer::Overlay, KeyboardMode::Exclusive);
+        layer::anchor(&window, &layer::ALL_EDGES, &[]);
+        layer::cover_others(&window);
+        let backdrop = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        if scrim {
+            backdrop.add_css_class("neodesk-scrim");
+        }
+        let content = gtk::Box::builder()
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        let stack = gtk::Overlay::builder().child(&backdrop).build();
+        stack.add_overlay(&content);
+        window.set_child(Some(&stack));
+        a11y::name(&window, title, None);
+        let inner = Rc::new(Inner {
+            window,
+            content,
+            on_closed: RefCell::new(None),
+            close_on_focus_loss: Cell::new(true),
+            was_active: Cell::new(false),
+        });
+        let overlay = Self { inner };
+        overlay.connect();
+        overlay
+    }
+
+    fn connect(&self) {
+        let window = &self.inner.window;
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(&self.inner);
+        keys.connect_key_pressed(move |_, keyval, _, _| {
+            if keyval == gtk::gdk::Key::Escape
+                && let Some(inner) = weak.upgrade()
+            {
+                Self { inner }.close();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        let click = gtk::GestureClick::new();
+        let weak = Rc::downgrade(&self.inner);
+        click.connect_released(move |gesture, _, x, y| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.clicked(gesture, x, y);
+            }
+        });
+        window.add_controller(click);
+        let weak = Rc::downgrade(&self.inner);
+        window.connect_is_active_notify(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.focus_changed();
+            }
+        });
+        let weak = Rc::downgrade(&self.inner);
+        window.connect_close_request(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.close();
+            }
+            glib::Propagation::Stop // keep the window for the next open
+        });
+    }
+
+    /// The layer surface.
+    #[must_use]
+    pub fn window(&self) -> &gtk::Window {
+        &self.inner.window
+    }
+
+    /// Called each time the overlay closes.
+    pub fn set_on_closed(&self, on_closed: impl Fn() + 'static) {
+        *self.inner.on_closed.borrow_mut() = Some(Box::new(on_closed));
+    }
+
+    /// Keep the overlay open when another surface takes the keyboard (or close it, the default).
+    pub fn set_close_on_focus_loss(&self, close: bool) {
+        self.inner.close_on_focus_loss.set(close);
+    }
+
+    /// Put the child `margin_px` below the top edge instead of centring it (the launcher's search pill).
+    pub fn place_at_top(&self, margin_px: i32) {
+        self.inner.content.set_valign(gtk::Align::Start);
+        self.inner.content.set_margin_top(margin_px);
+    }
+
+    /// Put `child` (normally a glass sheet) in the centre.
+    pub fn set_child(&self, child: &impl IsA<gtk::Widget>) {
+        while let Some(old) = self.inner.content.first_child() {
+            self.inner.content.remove(&old);
+        }
+        self.inner.content.append(child);
+    }
+
+    /// Whether the overlay is showing.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.inner.window.is_visible()
+    }
+
+    /// Show the overlay and take the keyboard.
+    pub fn open(&self) {
+        self.inner.was_active.set(false);
+        self.inner.window.present();
+    }
+
+    /// Hide the overlay (it can be opened again).
+    pub fn close(&self) {
+        if !self.inner.window.is_visible() {
+            return;
+        }
+        self.inner.window.set_visible(false);
+        if let Some(on_closed) = self.inner.on_closed.borrow().as_ref() {
+            on_closed();
+        }
+    }
+
+    /// Open when closed, close when open.
+    pub fn toggle(&self) {
+        if self.is_open() {
+            self.close();
+        } else {
+            self.open();
+        }
+    }
+
+    fn clicked(&self, gesture: &gtk::GestureClick, x: f64, y: f64) {
+        let Some(child) = self.inner.content.first_child() else {
+            self.close();
+            return;
+        };
+        #[allow(clippy::cast_possible_truncation)] // pointer positions in logical pixels
+        let point = gtk::graphene::Point::new(x as f32, y as f32);
+        let inside = child.compute_bounds(&self.inner.window).is_some_and(|bounds| bounds.contains_point(&point));
+        if !inside {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            self.close();
+        }
+    }
+
+    fn focus_changed(&self) {
+        let window = &self.inner.window;
+        if window.is_active() {
+            self.inner.was_active.set(true);
+            // WORKAROUND (GTK 4.24, gtktext.c): a text field focused before its window became active is drawn again
+            // only by its caret blink; with blinking off (ui::style) nothing redraws it, so its caret stayed hidden
+            // until the first key. Redraw the focused widget once the window has the keyboard.
+            if let Some(focused) = GtkWindowExt::focus(window) {
+                focused.queue_draw();
+            }
+        } else if self.inner.close_on_focus_loss.get() && self.inner.was_active.get() && !popover_open(window) {
+            // Focus went elsewhere (another window, a click on the desktop). Opening one of our own menus also moves
+            // focus, into the menu: that must not close the overlay.
+            self.close();
+        }
+    }
+}
+
+/// Whether a popover (a menu) inside `widget` is showing.
+#[must_use]
+pub fn popover_open(widget: &impl IsA<gtk::Widget>) -> bool {
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if (current.is::<gtk::Popover>() && current.is_visible()) || popover_open(&current) {
+            return true;
+        }
+        child = current.next_sibling();
+    }
+    false
+}

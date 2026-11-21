@@ -484,6 +484,14 @@ impl Store {
         self.save()
     }
 
+    /// Re-read Hyprland's whole configuration (bindings and gestures take effect).
+    ///
+    /// # Errors
+    /// Hyprland did not reload.
+    pub fn reload(&mut self) -> Result<(), SettingsError> {
+        Ok((self.reload)()?)
+    }
+
     /// Replace the shortcut editor's bindings and taken-away keys, and reload Hyprland so they apply now.
     ///
     /// # Errors
