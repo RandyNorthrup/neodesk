@@ -1,0 +1,332 @@
+#![allow(clippy::panic, clippy::unwrap_used, clippy::print_stdout)] // test helpers; the child reports on stdout
+
+//! AC-LAUNCH-4 for the native launcher: things open in their own systemd scope with the desktop's defaults, no
+//! process is left a zombie, and revealing a file asks the file manager over D-Bus or opens its folder. Mirrors
+//! `tests/unit/test_launching.py`; `systemd-run` is a recording fake on `PATH` and the file manager lives on a
+//! private bus, so nothing reaches the real desktop.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use gio::prelude::*;
+use neodesk_core::launching::{self, SYSTEMD_RUN};
+
+const DEADLINE: Duration = Duration::from_secs(10);
+const POLL: Duration = Duration::from_millis(20);
+
+#[derive(Default)]
+struct Recorder(Vec<Vec<String>>);
+
+impl Recorder {
+    fn run(&mut self) -> impl FnMut(&[String]) -> io::Result<()> + '_ {
+        |argv: &[String]| {
+            self.0.push(argv.to_vec());
+            Ok(())
+        }
+    }
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn apps_and_targets_use_gio() {
+    let mut recorder = Recorder::default();
+    let mut run = recorder.run();
+    launching::launch_app("/usr/share/applications/org.gnome.Calculator.desktop", &mut run, &[]).unwrap();
+    launching::launch_app("/usr/share/applications/gimp.desktop", &mut run, &strings(&["/home/u/a b.png"])).unwrap();
+    launching::open_target("/home/u/notes.md", &mut run).unwrap();
+    launching::open_target("https://example.org", &mut run).unwrap();
+    drop(run);
+    assert_eq!(
+        recorder.0,
+        [
+            strings(&["gio", "launch", "/usr/share/applications/org.gnome.Calculator.desktop"]),
+            strings(&["gio", "launch", "/usr/share/applications/gimp.desktop", "/home/u/a b.png"]),
+            strings(&["gio", "open", "/home/u/notes.md"]),
+            strings(&["gio", "open", "https://example.org"]),
+        ]
+    );
+}
+
+/// A systemd-run that records its arguments and runs the command (the real one would reach the user manager).
+fn fake_systemd_run(folder: &Path) -> PathBuf {
+    let bin = folder.join("fake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let record = folder.join("systemd-run.args");
+    let script = bin.join("systemd-run");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\nwhile [ \"$1\" != \"--\" ]; do shift; done; shift\nexec \"$@\"\n",
+            record.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    record
+}
+
+/// This process's children that ended but were never collected.
+fn zombies() -> Vec<String> {
+    let me = std::process::id().to_string();
+    let mut found = Vec::new();
+    for entry in fs::read_dir("/proc").unwrap().filter_map(Result::ok) {
+        let Ok(status) = fs::read_to_string(entry.path().join("status")) else { continue };
+        let field = |name: &str| {
+            status.lines().find_map(|l| l.strip_prefix(name).map(|v| v.trim().to_owned())).unwrap_or_default()
+        };
+        if field("PPid:") == me && field("State:").starts_with('Z') {
+            found.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    found
+}
+
+fn spin(mut done: impl FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < DEADLINE {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(POLL);
+    }
+    done()
+}
+
+fn recorded(record: &Path) -> Vec<String> {
+    fs::read_to_string(record).unwrap().split('\0').map(str::to_owned).collect()
+}
+
+#[test]
+fn spawn_wraps_in_a_user_scope_passes_the_environment_and_leaves_no_zombie() {
+    let scratch = tempfile::tempdir().unwrap();
+    let record = fake_systemd_run(scratch.path());
+    let out = scratch.path().join("env");
+    let env: HashMap<String, String> = [
+        ("ONLY".to_owned(), "this".to_owned()),
+        ("PATH".to_owned(), format!("{}:/usr/bin:/bin", scratch.path().join("fake-bin").display())),
+    ]
+    .into();
+    let typed = format!("echo \"$ONLY\" > '{}'", out.display());
+    launching::spawn(&strings(&["sh", "-c", &typed]), Some(&env)).unwrap();
+    assert!(spin(|| fs::read_to_string(&out).is_ok_and(|t| t == "this\n") && zombies().is_empty()));
+    let args = recorded(&record);
+    assert_eq!(args[..SYSTEMD_RUN.len() - 1], SYSTEMD_RUN[1..]);
+    assert_eq!(
+        args[SYSTEMD_RUN.len() - 1..SYSTEMD_RUN.len() + 2],
+        ["sh", "-c", typed.as_str()],
+        "typed text stays one argument"
+    );
+}
+
+#[test]
+fn spawn_without_systemd_run_is_an_error() {
+    let env: HashMap<String, String> = [("PATH".to_owned(), "/nonexistent".to_owned())].into();
+    let err = launching::spawn(&strings(&["true"]), Some(&env)).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+}
+
+/// Run by the test below in a fresh process whose own `PATH` has the fake `systemd-run`.
+#[test]
+#[ignore = "runs only as the child process of spawn_uses_neodesks_own_environment_by_default"]
+fn spawn_here_for_the_parent() {
+    let out = std::env::var("NEODESK_TEST_OUT").unwrap();
+    launching::spawn_here(&strings(&["sh", "-c", &format!("echo ran > '{out}'")])).unwrap();
+    assert!(spin(|| Path::new(&out).is_file() && zombies().is_empty()), "ran, and was collected");
+    println!("collected");
+}
+
+#[test]
+fn spawn_uses_neodesks_own_environment_by_default() {
+    let scratch = tempfile::tempdir().unwrap();
+    let record = fake_systemd_run(scratch.path());
+    let out = scratch.path().join("ran");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["spawn_here_for_the_parent", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", scratch.path().join("fake-bin").display()))
+        .env("NEODESK_TEST_OUT", &out)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("collected"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read_to_string(out).unwrap(), "ran\n");
+    assert_eq!(recorded(&record)[..SYSTEMD_RUN.len() - 1], SYSTEMD_RUN[1..]);
+}
+
+#[test]
+fn reveal_falls_back_to_opening_the_folder_without_a_session_bus() {
+    let mut recorder = Recorder::default();
+    let no_bus = Err(glib::Error::new(gio::IOErrorEnum::Failed, "no session bus"));
+    launching::reveal_on(no_bus, "/home/u/Documents/report.pdf", &mut recorder.run()).unwrap();
+    assert_eq!(recorder.0, [strings(&["gio", "open", "/home/u/Documents"])]);
+}
+
+/// A private message bus with no activatable services (so no real file manager can start).
+struct PrivateBus {
+    daemon: Child,
+    address: String,
+    _folder: tempfile::TempDir,
+}
+
+impl Drop for PrivateBus {
+    fn drop(&mut self) {
+        let _ = self.daemon.kill();
+        let _ = self.daemon.wait();
+    }
+}
+
+/// Where the bus socket goes: a private folder with a short path (socket paths must stay under 108 bytes).
+const SOCKET_ROOT: &str = "/tmp";
+
+fn private_bus() -> PrivateBus {
+    let folder = tempfile::Builder::new().prefix("nd-bus-").tempdir_in(SOCKET_ROOT).unwrap();
+    let config = folder.path().join("bus.conf");
+    fs::write(
+        &config,
+        format!(
+            "<busconfig><type>session</type><listen>unix:dir={}</listen><auth>EXTERNAL</auth>\
+             <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
+             <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
+            folder.path().display()
+        ),
+    )
+    .unwrap();
+    let mut daemon = Command::new("dbus-daemon")
+        .arg(format!("--config-file={}", config.display()))
+        .args(["--nofork", "--print-address=1"])
+        .env_clear()
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut address = String::new();
+    BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut address).unwrap();
+    assert!(address.starts_with("unix:"), "dbus-daemon did not start: {address:?}");
+    PrivateBus { daemon, address: address.trim().to_owned(), _folder: folder }
+}
+
+fn connect(bus: &PrivateBus) -> gio::DBusConnection {
+    let flags = gio::DBusConnectionFlags::AUTHENTICATION_CLIENT | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION;
+    gio::DBusConnection::for_address_sync(&bus.address, flags, None, gio::Cancellable::NONE).unwrap()
+}
+
+const FILE_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.FileManager1">
+<method name="ShowItems"><arg type="as" direction="in"/><arg type="s" direction="in"/></method>
+</interface></node>"#;
+
+/// A file manager on `bus` that records each `ShowItems` call and answers it (or refuses it).
+fn file_manager(bus: &PrivateBus, refuse: bool) -> (mpsc::Receiver<(Vec<String>, String)>, glib::MainLoop) {
+    let (calls_tx, calls) = mpsc::channel();
+    let (ready_tx, ready) = mpsc::channel();
+    let connection = connect(bus);
+    std::thread::spawn(move || {
+        let context = glib::MainContext::new();
+        let main_loop = glib::MainLoop::new(Some(&context), false);
+        context
+            .with_thread_default(|| {
+                let node = gio::DBusNodeInfo::for_xml(FILE_MANAGER_XML).unwrap();
+                let interface = node.lookup_interface("org.freedesktop.FileManager1").unwrap();
+                let _registration = connection
+                    .register_object("/org/freedesktop/FileManager1", &interface)
+                    .method_call(move |_, _, _, _, method, params, invocation| {
+                        assert_eq!(method, "ShowItems");
+                        calls_tx.send(params.get::<(Vec<String>, String)>().unwrap()).unwrap();
+                        if refuse {
+                            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", "cannot show it");
+                        } else {
+                            invocation.return_value(None);
+                        }
+                    })
+                    .build()
+                    .unwrap();
+                connection
+                    .call_sync(
+                        Some("org.freedesktop.DBus"),
+                        "/org/freedesktop/DBus",
+                        "org.freedesktop.DBus",
+                        "RequestName",
+                        Some(&("org.freedesktop.FileManager1", 0u32).to_variant()),
+                        None,
+                        gio::DBusCallFlags::NONE,
+                        5000,
+                        gio::Cancellable::NONE,
+                    )
+                    .unwrap();
+                ready_tx.send(main_loop.clone()).unwrap();
+                main_loop.run();
+            })
+            .unwrap();
+    });
+    let main_loop = ready.recv_timeout(DEADLINE).unwrap();
+    (calls, main_loop)
+}
+
+#[test]
+fn reveal_asks_the_file_manager_to_show_the_item() {
+    let bus = private_bus();
+    let (calls, main_loop) = file_manager(&bus, false);
+    let mut recorder = Recorder::default();
+    launching::reveal_on(Ok(connect(&bus)), "/home/u/Documents/report x.pdf", &mut recorder.run()).unwrap();
+    let call = calls.recv_timeout(DEADLINE).unwrap();
+    main_loop.quit();
+    assert_eq!(call, (strings(&["file:///home/u/Documents/report%20x.pdf"]), String::new()));
+    assert!(recorder.0.is_empty(), "nothing else is opened");
+}
+
+#[test]
+fn reveal_opens_the_folder_when_the_file_manager_refuses_or_is_absent() {
+    let bus = private_bus();
+    let mut recorder = Recorder::default();
+    launching::reveal_on(Ok(connect(&bus)), "/home/u/report.pdf", &mut recorder.run()).unwrap();
+    let (calls, main_loop) = file_manager(&bus, true);
+    launching::reveal_on(Ok(connect(&bus)), "report.pdf", &mut recorder.run()).unwrap();
+    assert!(calls.recv_timeout(DEADLINE).is_ok(), "the file manager was asked");
+    main_loop.quit();
+    assert_eq!(recorder.0, [strings(&["gio", "open", "/home/u"]), strings(&["gio", "open", "."])]);
+}
+
+/// Run by the test below in a fresh process whose `PATH` has a recording wl-copy, or none.
+#[test]
+#[ignore = "runs only as the child process of text_is_copied_with_wl_copy_as_one_argument"]
+fn copy_for_the_parent() {
+    match launching::copy_text("it's -- \"text\"") {
+        Ok(()) => println!("copied"),
+        Err(err) => println!("error: {err}"),
+    }
+}
+
+fn copy_in(path: &str) -> String {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["copy_for_the_parent", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+        .env_clear()
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn text_is_copied_with_wl_copy_as_one_argument() {
+    let scratch = tempfile::tempdir().unwrap();
+    let record = scratch.path().join("wl-copy.args");
+    let script = scratch.path().join("wl-copy");
+    fs::write(&script, format!("#!/bin/sh\nprintf \"%s\\0\" \"$@\" > {}\n", record.display())).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(copy_in(&format!("{}:/usr/bin:/bin", scratch.path().display())).contains("copied"));
+    assert_eq!(recorded(&record), ["--", "it's -- \"text\"", ""]);
+    let empty = scratch.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    assert!(copy_in(&empty.to_string_lossy()).contains("error: wl-copy is not installed (pacman -S wl-clipboard)"));
+}

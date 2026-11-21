@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Mine
+Name[de_DE]=Meins
+Comment=My own app
+Exec=/usr/bin/ls -l
+Categories=Office;Spreadsheet;
+Keywords=personal;own;

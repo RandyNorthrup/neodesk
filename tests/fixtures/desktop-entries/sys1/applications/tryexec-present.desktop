@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Shell Tool
+Exec=sh -c true
+TryExec=sh
+Categories=Utility;Archiving;

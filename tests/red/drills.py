@@ -32,6 +32,7 @@ COMMAND_TIMEOUT_S = 900
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 GIT = shutil.which("git") or "git"
 JUST = shutil.which("just") or "just"
+CARGO = shutil.which("cargo") or "cargo"
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,11 @@ def _just(recipe: str) -> tuple[str, ...]:
 
 def _pytest(*args: str) -> tuple[str, ...]:
     return (".venv/bin/pytest", "-p", "no:cacheprovider", "-q", *args)
+
+
+def _core_test(target: str, *names: str) -> tuple[str, ...]:
+    """One test target of the native core (the copy keeps its own build folder between drills)."""
+    return (CARGO, "test", "-p", "neodesk-core", "--locked", "--test", target, *names)
 
 
 def _commit_all(copy: Path) -> None:
@@ -2223,6 +2229,105 @@ DRILLS = [
         "",
         _pytest("tests/ui/test_switcher.py"),
         r"the search box shows its caret at once: False",
+    ),
+    Drill(
+        "native-theme-colour",
+        "the native theme conformance rejects a rendered colour the reference does not write",
+        "crates/neodesk-core/src/theme/render/kitty.rs",
+        "const SELECTION_TOWARDS_BG: f64 = 0.45;",
+        "const SELECTION_TOWARDS_BG: f64 = 0.46;",
+        _core_test("theme_conformance", "every_renderer_writes"),
+        r"kitty-theme\.conf for rose-gold",
+    ),
+    Drill(
+        "native-theme-rounding",
+        "the native colour maths conformance rejects rounding a half up (Python rounds it to even)",
+        "crates/neodesk-core/src/theme/model.rs",
+        "channel_of((a + (b - a) * amount).round_ties_even())",
+        "channel_of((a + (b - a) * amount).round())",
+        _core_test("theme_conformance", "colour_maths"),
+        r"assertion `left == right` failed: #[0-9a-f]{6} #[0-9a-f]{6} 0\.5 #",
+    ),
+    Drill(
+        "native-theme-restore",
+        "the native apply tests reject a restore that is not byte-identical",
+        "crates/neodesk-core/src/theme/apply.rs",
+        "            fs::rename(&backup, &target).map_err(|err| os_error(&err, &backup))?;",
+        "            fs::copy(&backup, &target).map(drop).map_err(|err| os_error(&err, &backup))?;",
+        _core_test("theme_apply", "restore_returns_byte_identical"),
+        r"every byte and mode is back, nothing else is left",
+    ),
+    Drill(
+        "native-theme-state",
+        "the native apply conformance rejects a state file the Python implementation would not write",
+        "crates/neodesk-core/src/theme/apply.rs",
+        "    let style = pyjson::Style { indent: Some(2), sort_keys: true };",
+        "    let style = pyjson::Style { indent: Some(4), sort_keys: true };",
+        _core_test("theme_conformance", "whole_apply_and_restore"),
+        r"home/\.local/state/neodesk/theme-state\.json: every-surface step 0",
+    ),
+    Drill(
+        "native-windows-order",
+        "the native compositor conformance rejects windows not in most-recently-focused order",
+        "crates/neodesk-core/src/compositor/hyprland.rs",
+        "    listed.sort_by_key(|(history, _)| *history); // stable, as Python's sorted",
+        "    listed.sort_by_key(|(history, _)| -*history);",
+        _core_test("compositor_conformance", "windows_are_read"),
+        r"assertion `left == right` failed: \[\s*\{",
+    ),
+    Drill(
+        "native-lua-strings",
+        "the native compositor conformance rejects Lua strings escaped differently from the reference",
+        "crates/neodesk-core/src/compositor/hyprland_settings.rs",
+        "        Value::String(s) => pyjson::string(s), // JSON string escapes are valid Lua escapes",
+        '        Value::String(s) => format!("{s:?}"),',
+        _core_test("compositor_conformance", "lua_literals"),
+        r"assertion `left == right` failed: String\(\"tab",
+    ),
+    Drill(
+        "native-desktop-entries-shown",
+        "the native desktop-entry conformance rejects listing entries menus do not show",
+        "crates/neodesk-core/src/desktop_entries.rs",
+        "    if !info.should_show() {",
+        "    if false && !info.should_show() {",
+        _core_test("desktop_entries_conformance"),
+        r"installed apps in hyprland",
+    ),
+    Drill(
+        "native-spawn-reaps",
+        "the native launching tests reject a started program left as a zombie",
+        "crates/neodesk-core/src/launching.rs",
+        "        let _ = child.wait(); // holds the process until it ends, then collects it",
+        "        drop(child);",
+        _core_test("launching", "spawn_wraps_in_a_user_scope"),
+        r"assertion failed: spin\(",
+    ),
+    Drill(
+        "native-reveal-fallback",
+        "the native launching tests reject a reveal that opens nothing when the file manager is not there",
+        "crates/neodesk-core/src/launching.rs",
+        "        Err(_) => open_target(&python_parent(path), run),",
+        "        Err(_) => Ok(()),",
+        _core_test("launching", "reveal_"),
+        r'\["gio", "open", "/home/u/Documents"\]',
+    ),
+    Drill(
+        "theme-invalid-template-isolated",
+        "AC-THEME-1: an invalid user-edited template fails only its own surface",
+        "src/neodesk/theme/apply.py",
+        "        except (SurfaceError, OSError, ThemeError) as err:  # ThemeError: a user-edited template is invalid",
+        "        except (SurfaceError, OSError) as err:",
+        _pytest("tests/integration/test_theme_apply.py", "-k", "invalid_edited_template"),
+        r"ThemeError: unknown placeholder \{\{acent\}\}",
+    ),
+    Drill(
+        "theme-failed-adoption-undone",
+        "AC-THEME-3: a failed adoption is undone, so the file is adopted afresh once fixed",
+        "src/neodesk/theme/apply.py",
+        "                _undo_adoption(ctx, name, surface)",
+        "                pass",
+        _pytest("tests/integration/test_theme_apply.py", "-k", "not_utf8"),
+        r"the failed adoption is undone",
     ),
 ]
 

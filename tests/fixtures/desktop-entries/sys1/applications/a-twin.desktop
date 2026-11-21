@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Twin
+Exec=echo a

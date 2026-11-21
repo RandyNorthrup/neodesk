@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, override
 from neodesk import config, paths
 from neodesk.helper import client
 from neodesk.theme import literals
+from neodesk.theme.model import ThemeError
 from neodesk.theme.render import icons, kitty
 
 if TYPE_CHECKING:
@@ -37,6 +38,7 @@ FALLBACK_GTK_THEME = "Adwaita"
 GSETTINGS_SCHEMA = "org.gnome.desktop.interface"
 PAPIRUS = Path("/usr/share/icons/Papirus-Dark")
 COMMAND_TIMEOUT_S = 10
+TIMED_OUT = 124  # the exit status reported for a command that did not finish in time (as timeout(1) reports it)
 SURFACE_NAMES = config.THEMED_SURFACES
 
 
@@ -51,14 +53,16 @@ class Result:
 type Runner = Callable[[Sequence[str]], Result]
 
 
-def run_command(argv: Sequence[str]) -> Result:
-    """Run ``argv`` (never through a shell); a missing program is exit code 127."""
+def run_command(argv: Sequence[str], timeout_s: int = COMMAND_TIMEOUT_S) -> Result:
+    """Run ``argv`` (never through a shell); a missing program is exit code 127, no answer in time 124."""
     try:
         proc = subprocess.run(  # noqa: S603 - fixed argument lists built by this module
-            list(argv), capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False
+            list(argv), capture_output=True, text=True, timeout=timeout_s, check=False
         )
     except FileNotFoundError:
         return Result(127, "")
+    except subprocess.TimeoutExpired:
+        return Result(TIMED_OUT, f"no answer within {timeout_s} s")
     return Result(proc.returncode, proc.stdout.strip())
 
 
@@ -75,9 +79,11 @@ class Context:
     icon_source: Path = PAPIRUS
     state: dict[str, dict[str, object]] = field(default_factory=dict)
 
-    def run(self, argv: Sequence[str]) -> Result:
-        """Run a command for a surface."""
-        return (self.runner or run_command)(argv)
+    def run(self, argv: Sequence[str], timeout_s: int = COMMAND_TIMEOUT_S) -> Result:
+        """Run a command for a surface (``timeout_s`` applies to real commands)."""
+        if self.runner is not None:
+            return self.runner(argv)
+        return run_command(argv, timeout_s)
 
     @property
     def generated_dir(self) -> Path:
@@ -88,6 +94,15 @@ class Context:
     def templates_dir(self) -> Path:
         """Adopted templates the user may edit."""
         return self.dirs.config_home / paths.APP_NAME / "templates"
+
+
+def _read_text(path: Path) -> str:
+    """The text of a file NeoDesk adopts or renders from; text that is not UTF-8 is a surface failure."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as err:
+        msg = f"{path} is not UTF-8 text"
+        raise SurfaceError(msg) from err
 
 
 def _packaged(name: str) -> str:
@@ -162,14 +177,12 @@ class TemplateSurface(Surface):
     def adopt(self, ctx: Context, current: Theme) -> None:
         target = self.target(ctx.dirs)
         _backup(ctx, self.name, target)
-        text = literals.adopt_template(target.read_text(encoding="utf-8"), current) if target.exists() else None
+        text = literals.adopt_template(_read_text(target), current) if target.exists() else None
         paths.write_atomic(self._template(ctx), text if text is not None else _packaged(self.default_template))
 
     @override
     def apply(self, ctx: Context, theme: Theme) -> None:
-        paths.write_atomic(
-            self.target(ctx.dirs), literals.render_template(self._template(ctx).read_text(encoding="utf-8"), theme)
-        )
+        paths.write_atomic(self.target(ctx.dirs), literals.render_template(_read_text(self._template(ctx)), theme))
 
     @override
     def reload(self, ctx: Context) -> None:
@@ -200,7 +213,7 @@ class WaybarSurface(Surface):
     def adopt(self, ctx: Context, current: Theme) -> None:
         target = self._target(ctx)
         _backup(ctx, self.name, target)
-        body = literals.adopt_css(target.read_text(encoding="utf-8"), current) if target.exists() else None
+        body = literals.adopt_css(_read_text(target), current) if target.exists() else None
         header = f'@import url("file://{self._colours(ctx)}");\n'
         paths.write_atomic(target, header + (body if body is not None else _packaged("waybar.css")))
 
@@ -243,7 +256,7 @@ class HyprlandSurface(Surface):
         paths.write_atomic(
             self._table(ctx), literals.lua_table(current)
         )  # must exist before Hyprland re-reads its config
-        paths.write_atomic(target, header + literals.adopt_lua(target.read_text(encoding="utf-8"), current))
+        paths.write_atomic(target, header + literals.adopt_lua(_read_text(target), current))
 
     @override
     def apply(self, ctx: Context, theme: Theme) -> None:
@@ -275,7 +288,7 @@ class KittySurface(Surface):
         target, include = self._paths(ctx)
         _backup(ctx, self.name, target)
         _backup(ctx, self.name, include)
-        text = target.read_text(encoding="utf-8") if target.exists() else ""
+        text = _read_text(target) if target.exists() else ""
         separator = "" if not text or text.endswith("\n") else "\n"
         paths.write_atomic(include, kitty.render(current))
         paths.write_atomic(
@@ -374,7 +387,7 @@ class IconSurface(Surface):
             for svg in places.iterdir():
                 if svg.suffix != ".svg" or icons.is_colour_variant(svg.stem) or svg.is_symlink():
                     continue
-                recoloured = icons.recolour(svg.read_text(encoding="utf-8"), size_dir, theme)
+                recoloured = icons.recolour(_read_text(svg), size_dir, theme)
                 if recoloured is not None:
                     out = staging / size_dir / "places" / svg.name
                     out.parent.mkdir(parents=True, exist_ok=True)
@@ -452,7 +465,8 @@ class SddmSurface(Surface):
     @override
     def apply(self, ctx: Context, theme: Theme) -> None:
         adopted_from = ctx.state.get(self.name, {}).get("adopted_from", theme.key)
-        result = ctx.run([client.PKEXEC, str(self.helper), "sddm-theme", str(adopted_from), theme.key])
+        argv = [client.PKEXEC, str(self.helper), "sddm-theme", str(adopted_from), theme.key]
+        result = ctx.run(argv, client.TIMEOUT_S)  # the user may take a while at the password prompt
         if result.code != 0:
             msg = f"login screen not themed (helper exit {result.code}): {result.out or 'authorisation refused'}"
             raise SurfaceError(msg)
@@ -464,7 +478,7 @@ class SddmSurface(Surface):
 
     @override
     def restore(self, ctx: Context) -> None:
-        result = ctx.run([client.PKEXEC, str(self.helper), "sddm-restore"])
+        result = ctx.run([client.PKEXEC, str(self.helper), "sddm-restore"], client.TIMEOUT_S)
         if result.code != 0:
             msg = f"login screen not restored (helper exit {result.code}): {result.out}"
             raise SurfaceError(msg)
@@ -491,12 +505,15 @@ def _state_path(dirs: paths.XdgDirs) -> Path:
 
 
 def load_state(dirs: paths.XdgDirs) -> dict[str, dict[str, object]]:
-    """Adoption records by surface name ({} when nothing was adopted yet)."""
+    """Adoption records by surface name ({} when nothing was adopted yet); SurfaceError when it is corrupt."""
     try:
         raw = json.loads(_state_path(dirs).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    if not isinstance(raw, dict):
+    except ValueError as err:  # not JSON, or not UTF-8
+        msg = f"{_state_path(dirs)} is corrupt"
+        raise SurfaceError(msg) from err
+    if not isinstance(raw, dict) or not all(isinstance(record, dict) for record in raw.values()):
         msg = f"{_state_path(dirs)} is corrupt"
         raise SurfaceError(msg)
     return raw
@@ -515,6 +532,20 @@ class Report:
     seconds: float
 
 
+def _undo_adoption(ctx: Context, name: str, surface: Surface) -> None:
+    """Undo an adoption that failed part way (originals back, nothing generated left).
+
+    The next apply then adopts afresh; a record that cannot be undone is kept, so ``neodesk theme restore`` can still
+    put the originals back.
+    """
+    if ctx.state.get(name):
+        try:
+            surface.restore(ctx)
+        except SurfaceError, OSError:
+            return
+    ctx.state.pop(name, None)
+
+
 def apply_theme(theme: Theme, enabled: Sequence[str], ctx: Context, adopt_with: Theme) -> Report:
     """Adopt (once) and theme every enabled surface; failures are reported per surface, the rest still run.
 
@@ -524,15 +555,17 @@ def apply_theme(theme: Theme, enabled: Sequence[str], ctx: Context, adopt_with: 
     done, failed = [], {}
     for name in enabled:
         surface = surfaces()[name]
+        adopted = name in ctx.state
         try:
-            if name not in ctx.state:
+            if not adopted:
                 surface.adopt(ctx, adopt_with)
+                adopted = True
             surface.apply(ctx, theme)
             surface.reload(ctx)
-        except (SurfaceError, OSError) as err:
+        except (SurfaceError, OSError, ThemeError) as err:  # ThemeError: a user-edited template is invalid
             failed[name] = str(err)
-            if not ctx.state.get(name):
-                ctx.state.pop(name, None)
+            if not adopted:
+                _undo_adoption(ctx, name, surface)
         else:
             ctx.state.setdefault(name, {})
             done.append(name)

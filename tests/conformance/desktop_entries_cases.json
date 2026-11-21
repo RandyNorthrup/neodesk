@@ -1,0 +1,4361 @@
+[
+ {
+  "name": "hyprland",
+  "env": {
+   "HOME": "$TMP/home",
+   "PATH": "/usr/bin:/bin",
+   "XDG_DATA_HOME": "$FIXTURES/data-home",
+   "XDG_DATA_DIRS": "$FIXTURES/sys1:$FIXTURES/sys2",
+   "XDG_CONFIG_HOME": "$TMP/config",
+   "XDG_CONFIG_DIRS": "$TMP/etc",
+   "XDG_CURRENT_DESKTOP": "Hyprland",
+   "LANG": "C.UTF-8"
+  },
+  "installed": [
+   {
+    "id": "org.example.Calc.desktop",
+    "name": "Calculator",
+    "generic": "Calculator",
+    "description": "Perform calculations",
+    "keywords": [
+     "math",
+     "sum"
+    ],
+    "executable": "true",
+    "categories": [
+     "GNOME",
+     "GTK",
+     "Utility",
+     "Calculator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Calc.desktop",
+    "icon": "accessories-calculator",
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Calculator",
+      "1.0"
+     ],
+     [
+      "Calculator",
+      "0.75"
+     ],
+     [
+      "true",
+      "0.7"
+     ],
+     [
+      "org.example.Calc",
+      "0.6"
+     ],
+     [
+      "math",
+      "0.65"
+     ],
+     [
+      "sum",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Dbus.desktop",
+    "name": "D-Bus App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Office",
+     "Calendar"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Dbus.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "D-Bus App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Dbus",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "flatpak.desktop",
+    "name": "Flat App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/flatpak.desktop",
+    "icon": "org.example.Flat",
+    "group": "Other",
+    "match_fields": [
+     [
+      "Flat App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "flatpak",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "kde-kcalc.desktop",
+    "name": "KCalc",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "sort",
+    "categories": [
+     "Qt",
+     "KDE",
+     "Utility"
+    ],
+    "filename": "$FIXTURES/sys1/applications/kde/kcalc.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "KCalc",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "sort",
+      "0.7"
+     ],
+     [
+      "kde-kcalc",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "user-app.desktop",
+    "name": "Mine",
+    "generic": "",
+    "description": "My own app",
+    "keywords": [
+     "personal",
+     "own"
+    ],
+    "executable": "ls",
+    "categories": [
+     "Office",
+     "Spreadsheet"
+    ],
+    "filename": "$FIXTURES/data-home/applications/user-app.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "Mine",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "ls",
+      "0.7"
+     ],
+     [
+      "user-app",
+      "0.6"
+     ],
+     [
+      "personal",
+      "0.65"
+     ],
+     [
+      "own",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "noexec.desktop",
+    "name": "No Exec",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noexec.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "No Exec",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "noexec",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Only2.desktop",
+    "name": "Second Only",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "AudioVideo",
+     "Player"
+    ],
+    "filename": "$FIXTURES/sys2/applications/org.example.Only2.desktop",
+    "icon": null,
+    "group": "Media",
+    "match_fields": [
+     [
+      "Second Only",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Only2",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "tryexec-present.desktop",
+    "name": "Shell Tool",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Utility",
+     "Archiving"
+    ],
+    "filename": "$FIXTURES/sys1/applications/tryexec-present.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Shell Tool",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "tryexec-present",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "a-twin.desktop",
+    "name": "Twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/a-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "a-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "b-twin.desktop",
+    "name": "twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/b-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "b-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "noname.desktop",
+    "name": "Unnamed",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "wc",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noname.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Unnamed",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "wc",
+      "0.7"
+     ],
+     [
+      "noname",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "wrapped.desktop",
+    "name": "Wrapped",
+    "generic": "",
+    "description": "",
+    "keywords": [
+     "paint"
+    ],
+    "executable": "",
+    "categories": [
+     "Graphics",
+     "RasterGraphics"
+    ],
+    "filename": "$FIXTURES/sys1/applications/wrapped.desktop",
+    "icon": null,
+    "group": "Graphics",
+    "match_fields": [
+     [
+      "Wrapped",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "wrapped",
+      "0.6"
+     ],
+     [
+      "paint",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "zeta-editor.desktop",
+    "name": "zeta editor",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "cat",
+    "categories": [
+     "Development",
+     "TextEditor"
+    ],
+    "filename": "$FIXTURES/sys1/applications/zeta-editor.desktop",
+    "icon": null,
+    "group": "Development",
+    "match_fields": [
+     [
+      "zeta editor",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "cat",
+      "0.7"
+     ],
+     [
+      "zeta-editor",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "emulator.desktop",
+    "name": "Émulateur",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "uniq",
+    "categories": [
+     "Game",
+     "Emulator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/emulator.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Émulateur",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "uniq",
+      "0.7"
+     ],
+     [
+      "emulator",
+      "0.6"
+     ]
+    ]
+   }
+  ],
+  "by_window_class": {
+   "not-hyprland": {
+    "name": "Not On Hyprland",
+    "icon": null
+   },
+   "kde-kcalc": {
+    "name": "KCalc",
+    "icon": null
+   },
+   "user-app": {
+    "name": "Mine",
+    "icon": null
+   },
+   "org.example.dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "nodisplay": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "helperwm": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "noname": {
+    "name": "Unnamed",
+    "icon": null
+   },
+   "noexec": {
+    "name": "No Exec",
+    "icon": null
+   },
+   "tryexec-present": {
+    "name": "Shell Tool",
+    "icon": null
+   },
+   "kde-only": {
+    "name": "KDE Only",
+    "icon": null
+   },
+   "wrapped": {
+    "name": "Wrapped",
+    "icon": null
+   },
+   "zeta-editor": {
+    "name": "zeta editor",
+    "icon": null
+   },
+   "emulator": {
+    "name": "Émulateur",
+    "icon": null
+   },
+   "flatpak": {
+    "name": "Flat App",
+    "icon": "org.example.Flat"
+   },
+   "org.example.calc": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "calc": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "calc-window": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "a-twin": {
+    "name": "Twin",
+    "icon": null
+   },
+   "org.example.only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "b-twin": {
+    "name": "twin",
+    "icon": null
+   },
+   "twin-window": {
+    "name": "twin",
+    "icon": null
+   }
+  }
+ },
+ {
+  "name": "german",
+  "env": {
+   "HOME": "$TMP/home",
+   "PATH": "/usr/bin:/bin",
+   "XDG_DATA_HOME": "$FIXTURES/data-home",
+   "XDG_DATA_DIRS": "$FIXTURES/sys1:$FIXTURES/sys2",
+   "XDG_CONFIG_HOME": "$TMP/config",
+   "XDG_CONFIG_DIRS": "$TMP/etc",
+   "XDG_CURRENT_DESKTOP": "Hyprland",
+   "LANG": "de_DE.UTF-8",
+   "LANGUAGE": "de_DE:de"
+  },
+  "installed": [
+   {
+    "id": "org.example.Dbus.desktop",
+    "name": "D-Bus App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Office",
+     "Calendar"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Dbus.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "D-Bus App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Dbus",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "flatpak.desktop",
+    "name": "Flat App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/flatpak.desktop",
+    "icon": "org.example.Flat",
+    "group": "Other",
+    "match_fields": [
+     [
+      "Flat App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "flatpak",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "kde-kcalc.desktop",
+    "name": "KCalc",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "sort",
+    "categories": [
+     "Qt",
+     "KDE",
+     "Utility"
+    ],
+    "filename": "$FIXTURES/sys1/applications/kde/kcalc.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "KCalc",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "sort",
+      "0.7"
+     ],
+     [
+      "kde-kcalc",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "user-app.desktop",
+    "name": "Meins",
+    "generic": "",
+    "description": "My own app",
+    "keywords": [
+     "personal",
+     "own"
+    ],
+    "executable": "ls",
+    "categories": [
+     "Office",
+     "Spreadsheet"
+    ],
+    "filename": "$FIXTURES/data-home/applications/user-app.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "Meins",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "ls",
+      "0.7"
+     ],
+     [
+      "user-app",
+      "0.6"
+     ],
+     [
+      "personal",
+      "0.65"
+     ],
+     [
+      "own",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "noexec.desktop",
+    "name": "No Exec",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noexec.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "No Exec",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "noexec",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Calc.desktop",
+    "name": "Rechner",
+    "generic": "Taschenrechner",
+    "description": "Rechnen",
+    "keywords": [
+     "Mathe",
+     "Summe"
+    ],
+    "executable": "true",
+    "categories": [
+     "GNOME",
+     "GTK",
+     "Utility",
+     "Calculator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Calc.desktop",
+    "icon": "accessories-calculator",
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Rechner",
+      "1.0"
+     ],
+     [
+      "Taschenrechner",
+      "0.75"
+     ],
+     [
+      "true",
+      "0.7"
+     ],
+     [
+      "org.example.Calc",
+      "0.6"
+     ],
+     [
+      "Mathe",
+      "0.65"
+     ],
+     [
+      "Summe",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Only2.desktop",
+    "name": "Second Only",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "AudioVideo",
+     "Player"
+    ],
+    "filename": "$FIXTURES/sys2/applications/org.example.Only2.desktop",
+    "icon": null,
+    "group": "Media",
+    "match_fields": [
+     [
+      "Second Only",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Only2",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "tryexec-present.desktop",
+    "name": "Shell Tool",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Utility",
+     "Archiving"
+    ],
+    "filename": "$FIXTURES/sys1/applications/tryexec-present.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Shell Tool",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "tryexec-present",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "a-twin.desktop",
+    "name": "Twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/a-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "a-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "b-twin.desktop",
+    "name": "twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/b-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "b-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "noname.desktop",
+    "name": "Unnamed",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "wc",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noname.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Unnamed",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "wc",
+      "0.7"
+     ],
+     [
+      "noname",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "wrapped.desktop",
+    "name": "Wrapped",
+    "generic": "",
+    "description": "",
+    "keywords": [
+     "paint"
+    ],
+    "executable": "",
+    "categories": [
+     "Graphics",
+     "RasterGraphics"
+    ],
+    "filename": "$FIXTURES/sys1/applications/wrapped.desktop",
+    "icon": null,
+    "group": "Graphics",
+    "match_fields": [
+     [
+      "Wrapped",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "wrapped",
+      "0.6"
+     ],
+     [
+      "paint",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "zeta-editor.desktop",
+    "name": "zeta editor",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "cat",
+    "categories": [
+     "Development",
+     "TextEditor"
+    ],
+    "filename": "$FIXTURES/sys1/applications/zeta-editor.desktop",
+    "icon": null,
+    "group": "Development",
+    "match_fields": [
+     [
+      "zeta editor",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "cat",
+      "0.7"
+     ],
+     [
+      "zeta-editor",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "emulator.desktop",
+    "name": "Émulateur",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "uniq",
+    "categories": [
+     "Game",
+     "Emulator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/emulator.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Émulateur",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "uniq",
+      "0.7"
+     ],
+     [
+      "emulator",
+      "0.6"
+     ]
+    ]
+   }
+  ],
+  "by_window_class": {
+   "not-hyprland": {
+    "name": "Not On Hyprland",
+    "icon": null
+   },
+   "kde-kcalc": {
+    "name": "KCalc",
+    "icon": null
+   },
+   "user-app": {
+    "name": "Meins",
+    "icon": null
+   },
+   "org.example.dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "nodisplay": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "helperwm": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "noname": {
+    "name": "Unnamed",
+    "icon": null
+   },
+   "noexec": {
+    "name": "No Exec",
+    "icon": null
+   },
+   "tryexec-present": {
+    "name": "Shell Tool",
+    "icon": null
+   },
+   "kde-only": {
+    "name": "KDE Only",
+    "icon": null
+   },
+   "wrapped": {
+    "name": "Wrapped",
+    "icon": null
+   },
+   "zeta-editor": {
+    "name": "zeta editor",
+    "icon": null
+   },
+   "emulator": {
+    "name": "Émulateur",
+    "icon": null
+   },
+   "flatpak": {
+    "name": "Flat App",
+    "icon": "org.example.Flat"
+   },
+   "org.example.calc": {
+    "name": "Rechner",
+    "icon": "accessories-calculator"
+   },
+   "calc": {
+    "name": "Rechner",
+    "icon": "accessories-calculator"
+   },
+   "calc-window": {
+    "name": "Rechner",
+    "icon": "accessories-calculator"
+   },
+   "a-twin": {
+    "name": "Twin",
+    "icon": null
+   },
+   "org.example.only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "b-twin": {
+    "name": "twin",
+    "icon": null
+   },
+   "twin-window": {
+    "name": "twin",
+    "icon": null
+   }
+  }
+ },
+ {
+  "name": "german-region-only",
+  "env": {
+   "HOME": "$TMP/home",
+   "PATH": "/usr/bin:/bin",
+   "XDG_DATA_HOME": "$FIXTURES/data-home",
+   "XDG_DATA_DIRS": "$FIXTURES/sys1:$FIXTURES/sys2",
+   "XDG_CONFIG_HOME": "$TMP/config",
+   "XDG_CONFIG_DIRS": "$TMP/etc",
+   "XDG_CURRENT_DESKTOP": "Hyprland",
+   "LANG": "de_DE.UTF-8"
+  },
+  "installed": [
+   {
+    "id": "org.example.Dbus.desktop",
+    "name": "D-Bus App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Office",
+     "Calendar"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Dbus.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "D-Bus App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Dbus",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "flatpak.desktop",
+    "name": "Flat App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/flatpak.desktop",
+    "icon": "org.example.Flat",
+    "group": "Other",
+    "match_fields": [
+     [
+      "Flat App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "flatpak",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "kde-kcalc.desktop",
+    "name": "KCalc",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "sort",
+    "categories": [
+     "Qt",
+     "KDE",
+     "Utility"
+    ],
+    "filename": "$FIXTURES/sys1/applications/kde/kcalc.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "KCalc",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "sort",
+      "0.7"
+     ],
+     [
+      "kde-kcalc",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "user-app.desktop",
+    "name": "Meins",
+    "generic": "",
+    "description": "My own app",
+    "keywords": [
+     "personal",
+     "own"
+    ],
+    "executable": "ls",
+    "categories": [
+     "Office",
+     "Spreadsheet"
+    ],
+    "filename": "$FIXTURES/data-home/applications/user-app.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "Meins",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "ls",
+      "0.7"
+     ],
+     [
+      "user-app",
+      "0.6"
+     ],
+     [
+      "personal",
+      "0.65"
+     ],
+     [
+      "own",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "noexec.desktop",
+    "name": "No Exec",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noexec.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "No Exec",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "noexec",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Calc.desktop",
+    "name": "Rechner",
+    "generic": "Taschenrechner",
+    "description": "Rechnen",
+    "keywords": [
+     "Mathe",
+     "Summe"
+    ],
+    "executable": "true",
+    "categories": [
+     "GNOME",
+     "GTK",
+     "Utility",
+     "Calculator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Calc.desktop",
+    "icon": "accessories-calculator",
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Rechner",
+      "1.0"
+     ],
+     [
+      "Taschenrechner",
+      "0.75"
+     ],
+     [
+      "true",
+      "0.7"
+     ],
+     [
+      "org.example.Calc",
+      "0.6"
+     ],
+     [
+      "Mathe",
+      "0.65"
+     ],
+     [
+      "Summe",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Only2.desktop",
+    "name": "Second Only",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "AudioVideo",
+     "Player"
+    ],
+    "filename": "$FIXTURES/sys2/applications/org.example.Only2.desktop",
+    "icon": null,
+    "group": "Media",
+    "match_fields": [
+     [
+      "Second Only",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Only2",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "tryexec-present.desktop",
+    "name": "Shell Tool",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Utility",
+     "Archiving"
+    ],
+    "filename": "$FIXTURES/sys1/applications/tryexec-present.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Shell Tool",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "tryexec-present",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "a-twin.desktop",
+    "name": "Twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/a-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "a-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "b-twin.desktop",
+    "name": "twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/b-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "b-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "noname.desktop",
+    "name": "Unnamed",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "wc",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noname.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Unnamed",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "wc",
+      "0.7"
+     ],
+     [
+      "noname",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "wrapped.desktop",
+    "name": "Wrapped",
+    "generic": "",
+    "description": "",
+    "keywords": [
+     "paint"
+    ],
+    "executable": "",
+    "categories": [
+     "Graphics",
+     "RasterGraphics"
+    ],
+    "filename": "$FIXTURES/sys1/applications/wrapped.desktop",
+    "icon": null,
+    "group": "Graphics",
+    "match_fields": [
+     [
+      "Wrapped",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "wrapped",
+      "0.6"
+     ],
+     [
+      "paint",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "zeta-editor.desktop",
+    "name": "zeta editor",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "cat",
+    "categories": [
+     "Development",
+     "TextEditor"
+    ],
+    "filename": "$FIXTURES/sys1/applications/zeta-editor.desktop",
+    "icon": null,
+    "group": "Development",
+    "match_fields": [
+     [
+      "zeta editor",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "cat",
+      "0.7"
+     ],
+     [
+      "zeta-editor",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "emulator.desktop",
+    "name": "Émulateur",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "uniq",
+    "categories": [
+     "Game",
+     "Emulator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/emulator.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Émulateur",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "uniq",
+      "0.7"
+     ],
+     [
+      "emulator",
+      "0.6"
+     ]
+    ]
+   }
+  ],
+  "by_window_class": {
+   "not-hyprland": {
+    "name": "Not On Hyprland",
+    "icon": null
+   },
+   "kde-kcalc": {
+    "name": "KCalc",
+    "icon": null
+   },
+   "user-app": {
+    "name": "Meins",
+    "icon": null
+   },
+   "org.example.dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "nodisplay": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "helperwm": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "noname": {
+    "name": "Unnamed",
+    "icon": null
+   },
+   "noexec": {
+    "name": "No Exec",
+    "icon": null
+   },
+   "tryexec-present": {
+    "name": "Shell Tool",
+    "icon": null
+   },
+   "kde-only": {
+    "name": "KDE Only",
+    "icon": null
+   },
+   "wrapped": {
+    "name": "Wrapped",
+    "icon": null
+   },
+   "zeta-editor": {
+    "name": "zeta editor",
+    "icon": null
+   },
+   "emulator": {
+    "name": "Émulateur",
+    "icon": null
+   },
+   "flatpak": {
+    "name": "Flat App",
+    "icon": "org.example.Flat"
+   },
+   "org.example.calc": {
+    "name": "Rechner",
+    "icon": "accessories-calculator"
+   },
+   "calc": {
+    "name": "Rechner",
+    "icon": "accessories-calculator"
+   },
+   "calc-window": {
+    "name": "Rechner",
+    "icon": "accessories-calculator"
+   },
+   "a-twin": {
+    "name": "Twin",
+    "icon": null
+   },
+   "org.example.only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "b-twin": {
+    "name": "twin",
+    "icon": null
+   },
+   "twin-window": {
+    "name": "twin",
+    "icon": null
+   }
+  }
+ },
+ {
+  "name": "kde",
+  "env": {
+   "HOME": "$TMP/home",
+   "PATH": "/usr/bin:/bin",
+   "XDG_DATA_HOME": "$FIXTURES/data-home",
+   "XDG_DATA_DIRS": "$FIXTURES/sys1:$FIXTURES/sys2",
+   "XDG_CONFIG_HOME": "$TMP/config",
+   "XDG_CONFIG_DIRS": "$TMP/etc",
+   "XDG_CURRENT_DESKTOP": "KDE",
+   "LANG": "C.UTF-8"
+  },
+  "installed": [
+   {
+    "id": "org.example.Calc.desktop",
+    "name": "Calculator",
+    "generic": "Calculator",
+    "description": "Perform calculations",
+    "keywords": [
+     "math",
+     "sum"
+    ],
+    "executable": "true",
+    "categories": [
+     "GNOME",
+     "GTK",
+     "Utility",
+     "Calculator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Calc.desktop",
+    "icon": "accessories-calculator",
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Calculator",
+      "1.0"
+     ],
+     [
+      "Calculator",
+      "0.75"
+     ],
+     [
+      "true",
+      "0.7"
+     ],
+     [
+      "org.example.Calc",
+      "0.6"
+     ],
+     [
+      "math",
+      "0.65"
+     ],
+     [
+      "sum",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Dbus.desktop",
+    "name": "D-Bus App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Office",
+     "Calendar"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Dbus.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "D-Bus App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Dbus",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "flatpak.desktop",
+    "name": "Flat App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/flatpak.desktop",
+    "icon": "org.example.Flat",
+    "group": "Other",
+    "match_fields": [
+     [
+      "Flat App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "flatpak",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "kde-kcalc.desktop",
+    "name": "KCalc",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "sort",
+    "categories": [
+     "Qt",
+     "KDE",
+     "Utility"
+    ],
+    "filename": "$FIXTURES/sys1/applications/kde/kcalc.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "KCalc",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "sort",
+      "0.7"
+     ],
+     [
+      "kde-kcalc",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "kde-only.desktop",
+    "name": "KDE Only",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [
+     "System",
+     "Settings"
+    ],
+    "filename": "$FIXTURES/sys1/applications/kde-only.desktop",
+    "icon": null,
+    "group": "System",
+    "match_fields": [
+     [
+      "KDE Only",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "kde-only",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "user-app.desktop",
+    "name": "Mine",
+    "generic": "",
+    "description": "My own app",
+    "keywords": [
+     "personal",
+     "own"
+    ],
+    "executable": "ls",
+    "categories": [
+     "Office",
+     "Spreadsheet"
+    ],
+    "filename": "$FIXTURES/data-home/applications/user-app.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "Mine",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "ls",
+      "0.7"
+     ],
+     [
+      "user-app",
+      "0.6"
+     ],
+     [
+      "personal",
+      "0.65"
+     ],
+     [
+      "own",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "noexec.desktop",
+    "name": "No Exec",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noexec.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "No Exec",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "noexec",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "not-hyprland.desktop",
+    "name": "Not On Hyprland",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "head",
+    "categories": [
+     "Game"
+    ],
+    "filename": "$FIXTURES/sys1/applications/not-hyprland.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Not On Hyprland",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "head",
+      "0.7"
+     ],
+     [
+      "not-hyprland",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Only2.desktop",
+    "name": "Second Only",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "AudioVideo",
+     "Player"
+    ],
+    "filename": "$FIXTURES/sys2/applications/org.example.Only2.desktop",
+    "icon": null,
+    "group": "Media",
+    "match_fields": [
+     [
+      "Second Only",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Only2",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "tryexec-present.desktop",
+    "name": "Shell Tool",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Utility",
+     "Archiving"
+    ],
+    "filename": "$FIXTURES/sys1/applications/tryexec-present.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Shell Tool",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "tryexec-present",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "a-twin.desktop",
+    "name": "Twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/a-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "a-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "b-twin.desktop",
+    "name": "twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/b-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "b-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "noname.desktop",
+    "name": "Unnamed",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "wc",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noname.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Unnamed",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "wc",
+      "0.7"
+     ],
+     [
+      "noname",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "wrapped.desktop",
+    "name": "Wrapped",
+    "generic": "",
+    "description": "",
+    "keywords": [
+     "paint"
+    ],
+    "executable": "",
+    "categories": [
+     "Graphics",
+     "RasterGraphics"
+    ],
+    "filename": "$FIXTURES/sys1/applications/wrapped.desktop",
+    "icon": null,
+    "group": "Graphics",
+    "match_fields": [
+     [
+      "Wrapped",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "wrapped",
+      "0.6"
+     ],
+     [
+      "paint",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "zeta-editor.desktop",
+    "name": "zeta editor",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "cat",
+    "categories": [
+     "Development",
+     "TextEditor"
+    ],
+    "filename": "$FIXTURES/sys1/applications/zeta-editor.desktop",
+    "icon": null,
+    "group": "Development",
+    "match_fields": [
+     [
+      "zeta editor",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "cat",
+      "0.7"
+     ],
+     [
+      "zeta-editor",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "emulator.desktop",
+    "name": "Émulateur",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "uniq",
+    "categories": [
+     "Game",
+     "Emulator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/emulator.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Émulateur",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "uniq",
+      "0.7"
+     ],
+     [
+      "emulator",
+      "0.6"
+     ]
+    ]
+   }
+  ],
+  "by_window_class": {
+   "not-hyprland": {
+    "name": "Not On Hyprland",
+    "icon": null
+   },
+   "kde-kcalc": {
+    "name": "KCalc",
+    "icon": null
+   },
+   "user-app": {
+    "name": "Mine",
+    "icon": null
+   },
+   "org.example.dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "nodisplay": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "helperwm": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "noname": {
+    "name": "Unnamed",
+    "icon": null
+   },
+   "noexec": {
+    "name": "No Exec",
+    "icon": null
+   },
+   "tryexec-present": {
+    "name": "Shell Tool",
+    "icon": null
+   },
+   "kde-only": {
+    "name": "KDE Only",
+    "icon": null
+   },
+   "wrapped": {
+    "name": "Wrapped",
+    "icon": null
+   },
+   "zeta-editor": {
+    "name": "zeta editor",
+    "icon": null
+   },
+   "emulator": {
+    "name": "Émulateur",
+    "icon": null
+   },
+   "flatpak": {
+    "name": "Flat App",
+    "icon": "org.example.Flat"
+   },
+   "org.example.calc": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "calc": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "calc-window": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "a-twin": {
+    "name": "Twin",
+    "icon": null
+   },
+   "org.example.only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "b-twin": {
+    "name": "twin",
+    "icon": null
+   },
+   "twin-window": {
+    "name": "twin",
+    "icon": null
+   }
+  }
+ },
+ {
+  "name": "no-desktop",
+  "env": {
+   "HOME": "$TMP/home",
+   "PATH": "/usr/bin:/bin",
+   "XDG_DATA_HOME": "$FIXTURES/data-home",
+   "XDG_DATA_DIRS": "$FIXTURES/sys1:$FIXTURES/sys2",
+   "XDG_CONFIG_HOME": "$TMP/config",
+   "XDG_CONFIG_DIRS": "$TMP/etc",
+   "LANG": "C.UTF-8"
+  },
+  "installed": [
+   {
+    "id": "org.example.Calc.desktop",
+    "name": "Calculator",
+    "generic": "Calculator",
+    "description": "Perform calculations",
+    "keywords": [
+     "math",
+     "sum"
+    ],
+    "executable": "true",
+    "categories": [
+     "GNOME",
+     "GTK",
+     "Utility",
+     "Calculator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Calc.desktop",
+    "icon": "accessories-calculator",
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Calculator",
+      "1.0"
+     ],
+     [
+      "Calculator",
+      "0.75"
+     ],
+     [
+      "true",
+      "0.7"
+     ],
+     [
+      "org.example.Calc",
+      "0.6"
+     ],
+     [
+      "math",
+      "0.65"
+     ],
+     [
+      "sum",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Dbus.desktop",
+    "name": "D-Bus App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Office",
+     "Calendar"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Dbus.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "D-Bus App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Dbus",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "flatpak.desktop",
+    "name": "Flat App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/flatpak.desktop",
+    "icon": "org.example.Flat",
+    "group": "Other",
+    "match_fields": [
+     [
+      "Flat App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "flatpak",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "kde-kcalc.desktop",
+    "name": "KCalc",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "sort",
+    "categories": [
+     "Qt",
+     "KDE",
+     "Utility"
+    ],
+    "filename": "$FIXTURES/sys1/applications/kde/kcalc.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "KCalc",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "sort",
+      "0.7"
+     ],
+     [
+      "kde-kcalc",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "user-app.desktop",
+    "name": "Mine",
+    "generic": "",
+    "description": "My own app",
+    "keywords": [
+     "personal",
+     "own"
+    ],
+    "executable": "ls",
+    "categories": [
+     "Office",
+     "Spreadsheet"
+    ],
+    "filename": "$FIXTURES/data-home/applications/user-app.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "Mine",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "ls",
+      "0.7"
+     ],
+     [
+      "user-app",
+      "0.6"
+     ],
+     [
+      "personal",
+      "0.65"
+     ],
+     [
+      "own",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "noexec.desktop",
+    "name": "No Exec",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noexec.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "No Exec",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "noexec",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "not-hyprland.desktop",
+    "name": "Not On Hyprland",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "head",
+    "categories": [
+     "Game"
+    ],
+    "filename": "$FIXTURES/sys1/applications/not-hyprland.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Not On Hyprland",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "head",
+      "0.7"
+     ],
+     [
+      "not-hyprland",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Only2.desktop",
+    "name": "Second Only",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "AudioVideo",
+     "Player"
+    ],
+    "filename": "$FIXTURES/sys2/applications/org.example.Only2.desktop",
+    "icon": null,
+    "group": "Media",
+    "match_fields": [
+     [
+      "Second Only",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Only2",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "tryexec-present.desktop",
+    "name": "Shell Tool",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Utility",
+     "Archiving"
+    ],
+    "filename": "$FIXTURES/sys1/applications/tryexec-present.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Shell Tool",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "tryexec-present",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "a-twin.desktop",
+    "name": "Twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/a-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "a-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "b-twin.desktop",
+    "name": "twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/b-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "b-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "noname.desktop",
+    "name": "Unnamed",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "wc",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noname.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Unnamed",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "wc",
+      "0.7"
+     ],
+     [
+      "noname",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "wrapped.desktop",
+    "name": "Wrapped",
+    "generic": "",
+    "description": "",
+    "keywords": [
+     "paint"
+    ],
+    "executable": "",
+    "categories": [
+     "Graphics",
+     "RasterGraphics"
+    ],
+    "filename": "$FIXTURES/sys1/applications/wrapped.desktop",
+    "icon": null,
+    "group": "Graphics",
+    "match_fields": [
+     [
+      "Wrapped",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "wrapped",
+      "0.6"
+     ],
+     [
+      "paint",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "zeta-editor.desktop",
+    "name": "zeta editor",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "cat",
+    "categories": [
+     "Development",
+     "TextEditor"
+    ],
+    "filename": "$FIXTURES/sys1/applications/zeta-editor.desktop",
+    "icon": null,
+    "group": "Development",
+    "match_fields": [
+     [
+      "zeta editor",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "cat",
+      "0.7"
+     ],
+     [
+      "zeta-editor",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "emulator.desktop",
+    "name": "Émulateur",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "uniq",
+    "categories": [
+     "Game",
+     "Emulator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/emulator.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Émulateur",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "uniq",
+      "0.7"
+     ],
+     [
+      "emulator",
+      "0.6"
+     ]
+    ]
+   }
+  ],
+  "by_window_class": {
+   "not-hyprland": {
+    "name": "Not On Hyprland",
+    "icon": null
+   },
+   "kde-kcalc": {
+    "name": "KCalc",
+    "icon": null
+   },
+   "user-app": {
+    "name": "Mine",
+    "icon": null
+   },
+   "org.example.dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "nodisplay": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "helperwm": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "noname": {
+    "name": "Unnamed",
+    "icon": null
+   },
+   "noexec": {
+    "name": "No Exec",
+    "icon": null
+   },
+   "tryexec-present": {
+    "name": "Shell Tool",
+    "icon": null
+   },
+   "kde-only": {
+    "name": "KDE Only",
+    "icon": null
+   },
+   "wrapped": {
+    "name": "Wrapped",
+    "icon": null
+   },
+   "zeta-editor": {
+    "name": "zeta editor",
+    "icon": null
+   },
+   "emulator": {
+    "name": "Émulateur",
+    "icon": null
+   },
+   "flatpak": {
+    "name": "Flat App",
+    "icon": "org.example.Flat"
+   },
+   "org.example.calc": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "calc": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "calc-window": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "a-twin": {
+    "name": "Twin",
+    "icon": null
+   },
+   "org.example.only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "b-twin": {
+    "name": "twin",
+    "icon": null
+   },
+   "twin-window": {
+    "name": "twin",
+    "icon": null
+   }
+  }
+ },
+ {
+  "name": "system-order-swapped",
+  "env": {
+   "HOME": "$TMP/home",
+   "PATH": "/usr/bin:/bin",
+   "XDG_DATA_HOME": "$FIXTURES/data-home",
+   "XDG_DATA_DIRS": "$FIXTURES/sys2:$FIXTURES/sys1",
+   "XDG_CONFIG_HOME": "$TMP/config",
+   "XDG_CONFIG_DIRS": "$TMP/etc",
+   "XDG_CURRENT_DESKTOP": "Hyprland",
+   "LANG": "C.UTF-8"
+  },
+  "installed": [
+   {
+    "id": "org.example.Calc.desktop",
+    "name": "Calculator Two",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "true",
+    "categories": [
+     "Office"
+    ],
+    "filename": "$FIXTURES/sys2/applications/org.example.Calc.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "Calculator Two",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "true",
+      "0.7"
+     ],
+     [
+      "org.example.Calc",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Dbus.desktop",
+    "name": "D-Bus App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Office",
+     "Calendar"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Dbus.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "D-Bus App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Dbus",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "flatpak.desktop",
+    "name": "Flat App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/flatpak.desktop",
+    "icon": "org.example.Flat",
+    "group": "Other",
+    "match_fields": [
+     [
+      "Flat App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "flatpak",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "kde-kcalc.desktop",
+    "name": "KCalc",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "sort",
+    "categories": [
+     "Qt",
+     "KDE",
+     "Utility"
+    ],
+    "filename": "$FIXTURES/sys1/applications/kde/kcalc.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "KCalc",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "sort",
+      "0.7"
+     ],
+     [
+      "kde-kcalc",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "user-app.desktop",
+    "name": "Mine",
+    "generic": "",
+    "description": "My own app",
+    "keywords": [
+     "personal",
+     "own"
+    ],
+    "executable": "ls",
+    "categories": [
+     "Office",
+     "Spreadsheet"
+    ],
+    "filename": "$FIXTURES/data-home/applications/user-app.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "Mine",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "ls",
+      "0.7"
+     ],
+     [
+      "user-app",
+      "0.6"
+     ],
+     [
+      "personal",
+      "0.65"
+     ],
+     [
+      "own",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "noexec.desktop",
+    "name": "No Exec",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noexec.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "No Exec",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "noexec",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Only2.desktop",
+    "name": "Second Only",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "AudioVideo",
+     "Player"
+    ],
+    "filename": "$FIXTURES/sys2/applications/org.example.Only2.desktop",
+    "icon": null,
+    "group": "Media",
+    "match_fields": [
+     [
+      "Second Only",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Only2",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "tryexec-present.desktop",
+    "name": "Shell Tool",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Utility",
+     "Archiving"
+    ],
+    "filename": "$FIXTURES/sys1/applications/tryexec-present.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Shell Tool",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "tryexec-present",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "a-twin.desktop",
+    "name": "Twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/a-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "a-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "b-twin.desktop",
+    "name": "twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/b-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "b-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "noname.desktop",
+    "name": "Unnamed",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "wc",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noname.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Unnamed",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "wc",
+      "0.7"
+     ],
+     [
+      "noname",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "wrapped.desktop",
+    "name": "Wrapped",
+    "generic": "",
+    "description": "",
+    "keywords": [
+     "paint"
+    ],
+    "executable": "",
+    "categories": [
+     "Graphics",
+     "RasterGraphics"
+    ],
+    "filename": "$FIXTURES/sys1/applications/wrapped.desktop",
+    "icon": null,
+    "group": "Graphics",
+    "match_fields": [
+     [
+      "Wrapped",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "wrapped",
+      "0.6"
+     ],
+     [
+      "paint",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "zeta-editor.desktop",
+    "name": "zeta editor",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "cat",
+    "categories": [
+     "Development",
+     "TextEditor"
+    ],
+    "filename": "$FIXTURES/sys1/applications/zeta-editor.desktop",
+    "icon": null,
+    "group": "Development",
+    "match_fields": [
+     [
+      "zeta editor",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "cat",
+      "0.7"
+     ],
+     [
+      "zeta-editor",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "emulator.desktop",
+    "name": "Émulateur",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "uniq",
+    "categories": [
+     "Game",
+     "Emulator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/emulator.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Émulateur",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "uniq",
+      "0.7"
+     ],
+     [
+      "emulator",
+      "0.6"
+     ]
+    ]
+   }
+  ],
+  "by_window_class": {
+   "not-hyprland": {
+    "name": "Not On Hyprland",
+    "icon": null
+   },
+   "kde-kcalc": {
+    "name": "KCalc",
+    "icon": null
+   },
+   "user-app": {
+    "name": "Mine",
+    "icon": null
+   },
+   "org.example.dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "nodisplay": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "helperwm": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "noname": {
+    "name": "Unnamed",
+    "icon": null
+   },
+   "noexec": {
+    "name": "No Exec",
+    "icon": null
+   },
+   "tryexec-present": {
+    "name": "Shell Tool",
+    "icon": null
+   },
+   "kde-only": {
+    "name": "KDE Only",
+    "icon": null
+   },
+   "wrapped": {
+    "name": "Wrapped",
+    "icon": null
+   },
+   "zeta-editor": {
+    "name": "zeta editor",
+    "icon": null
+   },
+   "emulator": {
+    "name": "Émulateur",
+    "icon": null
+   },
+   "flatpak": {
+    "name": "Flat App",
+    "icon": "org.example.Flat"
+   },
+   "org.example.calc": {
+    "name": "Calculator Two",
+    "icon": null
+   },
+   "calc": {
+    "name": "Calculator Two",
+    "icon": null
+   },
+   "a-twin": {
+    "name": "Twin",
+    "icon": null
+   },
+   "org.example.only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "calc-window": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "b-twin": {
+    "name": "twin",
+    "icon": null
+   },
+   "twin-window": {
+    "name": "twin",
+    "icon": null
+   }
+  }
+ },
+ {
+  "name": "no-user-folder",
+  "env": {
+   "HOME": "$TMP/home",
+   "PATH": "/usr/bin:/bin",
+   "XDG_DATA_HOME": "$TMP/nothing",
+   "XDG_DATA_DIRS": "$FIXTURES/sys1:$FIXTURES/sys2",
+   "XDG_CONFIG_HOME": "$TMP/config",
+   "XDG_CONFIG_DIRS": "$TMP/etc",
+   "XDG_CURRENT_DESKTOP": "Hyprland",
+   "LANG": "C.UTF-8"
+  },
+  "installed": [
+   {
+    "id": "org.example.Browser.desktop",
+    "name": "Browser",
+    "generic": "Web Browser",
+    "description": "",
+    "keywords": [],
+    "executable": "cat",
+    "categories": [
+     "Network",
+     "WebBrowser"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Browser.desktop",
+    "icon": "web-browser",
+    "group": "Internet",
+    "match_fields": [
+     [
+      "Browser",
+      "1.0"
+     ],
+     [
+      "Web Browser",
+      "0.75"
+     ],
+     [
+      "cat",
+      "0.7"
+     ],
+     [
+      "org.example.Browser",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Calc.desktop",
+    "name": "Calculator",
+    "generic": "Calculator",
+    "description": "Perform calculations",
+    "keywords": [
+     "math",
+     "sum"
+    ],
+    "executable": "true",
+    "categories": [
+     "GNOME",
+     "GTK",
+     "Utility",
+     "Calculator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Calc.desktop",
+    "icon": "accessories-calculator",
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Calculator",
+      "1.0"
+     ],
+     [
+      "Calculator",
+      "0.75"
+     ],
+     [
+      "true",
+      "0.7"
+     ],
+     [
+      "org.example.Calc",
+      "0.6"
+     ],
+     [
+      "math",
+      "0.65"
+     ],
+     [
+      "sum",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Dbus.desktop",
+    "name": "D-Bus App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Office",
+     "Calendar"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Dbus.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "D-Bus App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Dbus",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "flatpak.desktop",
+    "name": "Flat App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/flatpak.desktop",
+    "icon": "org.example.Flat",
+    "group": "Other",
+    "match_fields": [
+     [
+      "Flat App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "flatpak",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "kde-kcalc.desktop",
+    "name": "KCalc",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "sort",
+    "categories": [
+     "Qt",
+     "KDE",
+     "Utility"
+    ],
+    "filename": "$FIXTURES/sys1/applications/kde/kcalc.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "KCalc",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "sort",
+      "0.7"
+     ],
+     [
+      "kde-kcalc",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "noexec.desktop",
+    "name": "No Exec",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noexec.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "No Exec",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "noexec",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "org.example.Only2.desktop",
+    "name": "Second Only",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "AudioVideo",
+     "Player"
+    ],
+    "filename": "$FIXTURES/sys2/applications/org.example.Only2.desktop",
+    "icon": null,
+    "group": "Media",
+    "match_fields": [
+     [
+      "Second Only",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Only2",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "tryexec-present.desktop",
+    "name": "Shell Tool",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Utility",
+     "Archiving"
+    ],
+    "filename": "$FIXTURES/sys1/applications/tryexec-present.desktop",
+    "icon": null,
+    "group": "Utilities",
+    "match_fields": [
+     [
+      "Shell Tool",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "tryexec-present",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "a-twin.desktop",
+    "name": "Twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/a-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "a-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "b-twin.desktop",
+    "name": "twin",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "echo",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/b-twin.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "twin",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "echo",
+      "0.7"
+     ],
+     [
+      "b-twin",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "noname.desktop",
+    "name": "Unnamed",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "wc",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noname.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Unnamed",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "wc",
+      "0.7"
+     ],
+     [
+      "noname",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "wrapped.desktop",
+    "name": "Wrapped",
+    "generic": "",
+    "description": "",
+    "keywords": [
+     "paint"
+    ],
+    "executable": "",
+    "categories": [
+     "Graphics",
+     "RasterGraphics"
+    ],
+    "filename": "$FIXTURES/sys1/applications/wrapped.desktop",
+    "icon": null,
+    "group": "Graphics",
+    "match_fields": [
+     [
+      "Wrapped",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "wrapped",
+      "0.6"
+     ],
+     [
+      "paint",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "zeta-editor.desktop",
+    "name": "zeta editor",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "cat",
+    "categories": [
+     "Development",
+     "TextEditor"
+    ],
+    "filename": "$FIXTURES/sys1/applications/zeta-editor.desktop",
+    "icon": null,
+    "group": "Development",
+    "match_fields": [
+     [
+      "zeta editor",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "cat",
+      "0.7"
+     ],
+     [
+      "zeta-editor",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "emulator.desktop",
+    "name": "Émulateur",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "uniq",
+    "categories": [
+     "Game",
+     "Emulator"
+    ],
+    "filename": "$FIXTURES/sys1/applications/emulator.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "Émulateur",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "uniq",
+      "0.7"
+     ],
+     [
+      "emulator",
+      "0.6"
+     ]
+    ]
+   }
+  ],
+  "by_window_class": {
+   "not-hyprland": {
+    "name": "Not On Hyprland",
+    "icon": null
+   },
+   "kde-kcalc": {
+    "name": "KCalc",
+    "icon": null
+   },
+   "org.example.dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "noname": {
+    "name": "Unnamed",
+    "icon": null
+   },
+   "nodisplay": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "helperwm": {
+    "name": "Helper",
+    "icon": "helper"
+   },
+   "noexec": {
+    "name": "No Exec",
+    "icon": null
+   },
+   "tryexec-present": {
+    "name": "Shell Tool",
+    "icon": null
+   },
+   "kde-only": {
+    "name": "KDE Only",
+    "icon": null
+   },
+   "wrapped": {
+    "name": "Wrapped",
+    "icon": null
+   },
+   "zeta-editor": {
+    "name": "zeta editor",
+    "icon": null
+   },
+   "emulator": {
+    "name": "Émulateur",
+    "icon": null
+   },
+   "flatpak": {
+    "name": "Flat App",
+    "icon": "org.example.Flat"
+   },
+   "org.example.calc": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "calc": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "calc-window": {
+    "name": "Calculator",
+    "icon": "accessories-calculator"
+   },
+   "org.example.browser": {
+    "name": "Browser",
+    "icon": "web-browser"
+   },
+   "browser": {
+    "name": "Browser",
+    "icon": "web-browser"
+   },
+   "a-twin": {
+    "name": "Twin",
+    "icon": null
+   },
+   "org.example.only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "only2": {
+    "name": "Second Only",
+    "icon": null
+   },
+   "b-twin": {
+    "name": "twin",
+    "icon": null
+   },
+   "twin-window": {
+    "name": "twin",
+    "icon": null
+   }
+  }
+ },
+ {
+  "name": "no-tryexec-path",
+  "env": {
+   "HOME": "$TMP/home",
+   "PATH": "$TMP/empty-bin",
+   "XDG_DATA_HOME": "$FIXTURES/data-home",
+   "XDG_DATA_DIRS": "$FIXTURES/sys1:$FIXTURES/sys2",
+   "XDG_CONFIG_HOME": "$TMP/config",
+   "XDG_CONFIG_DIRS": "$TMP/etc",
+   "XDG_CURRENT_DESKTOP": "Hyprland",
+   "LANG": "C.UTF-8"
+  },
+  "installed": [
+   {
+    "id": "org.example.Dbus.desktop",
+    "name": "D-Bus App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [
+     "Office",
+     "Calendar"
+    ],
+    "filename": "$FIXTURES/sys1/applications/org.example.Dbus.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "D-Bus App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "org.example.Dbus",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "flatpak.desktop",
+    "name": "Flat App",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/flatpak.desktop",
+    "icon": "org.example.Flat",
+    "group": "Other",
+    "match_fields": [
+     [
+      "Flat App",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "flatpak",
+      "0.6"
+     ]
+    ]
+   },
+   {
+    "id": "user-app.desktop",
+    "name": "Mine",
+    "generic": "",
+    "description": "My own app",
+    "keywords": [
+     "personal",
+     "own"
+    ],
+    "executable": "ls",
+    "categories": [
+     "Office",
+     "Spreadsheet"
+    ],
+    "filename": "$FIXTURES/data-home/applications/user-app.desktop",
+    "icon": null,
+    "group": "Office",
+    "match_fields": [
+     [
+      "Mine",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "ls",
+      "0.7"
+     ],
+     [
+      "user-app",
+      "0.6"
+     ],
+     [
+      "personal",
+      "0.65"
+     ],
+     [
+      "own",
+      "0.65"
+     ]
+    ]
+   },
+   {
+    "id": "noexec.desktop",
+    "name": "No Exec",
+    "generic": "",
+    "description": "",
+    "keywords": [],
+    "executable": "",
+    "categories": [],
+    "filename": "$FIXTURES/sys1/applications/noexec.desktop",
+    "icon": null,
+    "group": "Other",
+    "match_fields": [
+     [
+      "No Exec",
+      "1.0"
+     ],
+     [
+      "",
+      "0.75"
+     ],
+     [
+      "",
+      "0.7"
+     ],
+     [
+      "noexec",
+      "0.6"
+     ]
+    ]
+   }
+  ],
+  "by_window_class": {
+   "org.example.dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "dbus": {
+    "name": "D-Bus App",
+    "icon": null
+   },
+   "noexec": {
+    "name": "No Exec",
+    "icon": null
+   },
+   "user-app": {
+    "name": "Mine",
+    "icon": null
+   },
+   "flatpak": {
+    "name": "Flat App",
+    "icon": "org.example.Flat"
+   }
+  }
+ }
+]

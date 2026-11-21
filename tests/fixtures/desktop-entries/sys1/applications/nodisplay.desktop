@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Helper
+Exec=sleep 1
+NoDisplay=true
+StartupWMClass=HelperWM
+Icon=helper

@@ -69,7 +69,7 @@ def test_theme_apply_updates_config_and_reports(
 
     ran: list[list[str]] = []
 
-    def fake(argv: Sequence[str]) -> apply.Result:
+    def fake(argv: Sequence[str], _timeout_s: int = apply.COMMAND_TIMEOUT_S) -> apply.Result:
         ran.append(list(argv))
         return apply.Result(0, "")
 
@@ -90,7 +90,7 @@ def test_theme_apply_reports_failures_and_unknown_themes(
 ) -> None:
     from neodesk.theme import apply  # noqa: PLC0415
 
-    monkeypatch.setattr(apply, "run_command", lambda _argv: apply.Result(0, ""))
+    monkeypatch.setattr(apply, "run_command", lambda _argv, _timeout_s=0: apply.Result(0, ""))
     assert cli.main(["theme", "apply", "pink"]) == cli.EXIT_FAILED
     assert "unknown theme 'pink'" in capsys.readouterr().err
     xdg_env.config_file.parent.mkdir(parents=True, exist_ok=True)

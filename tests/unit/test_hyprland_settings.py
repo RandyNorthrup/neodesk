@@ -90,6 +90,35 @@ def test_corrupt_state_starts_empty(xdg_env: paths.XdgDirs) -> None:
     assert hs.Store(xdg_env, lambda _c: None).settings == hs.HyprSettings()
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[]",
+        '{"config": []}',
+        '{"config": {"input": {"kb_layout": null}}}',
+        '{"monitors": {"eDP-1": 2}}',
+        '{"env": {"XCURSOR_SIZE": 24}}',
+        '{"binds": [{"keys": "SUPER"}]}',
+        '{"binds": [{"keys": "SUPER", "command": "x", "repeat": true}]}',
+        '{"shortcuts": {"keys": "SUPER"}}',
+        '{"gestures": [{"fingers": true, "direction": "horizontal", "action": "workspace"}]}',
+    ],
+)
+def test_state_of_the_wrong_shape_starts_empty(xdg_env: paths.XdgDirs, text: str) -> None:
+    xdg_env.state_dir.mkdir(parents=True)
+    (xdg_env.state_dir / hs.STATE_FILE).write_text(text)
+    assert hs.Store(xdg_env, lambda _c: None).settings == hs.HyprSettings()
+
+
+def test_state_written_by_neodesk_reads_back(store: tuple[hs.Store, list[str]], xdg_env: paths.XdgDirs) -> None:
+    s, _ = store
+    s.set_option(("input", "repeat_rate"), 40)
+    s.set_env("XCURSOR_SIZE", "24")
+    s.set_shortcuts([hs.Bind("SUPER + T", "kitty", release=True)], ["SUPER + Q"])
+    s.set_gestures([hs.Gesture(3, "horizontal", "workspace")])
+    assert hs.Store(xdg_env, lambda _c: None).settings == s.settings
+
+
 def test_bind_list_replaces(store: tuple[hs.Store, list[str]]) -> None:
     s, _ = store
     s.set_binds([hs.Bind("SUPER + SPACE", "neodesk launcher")])

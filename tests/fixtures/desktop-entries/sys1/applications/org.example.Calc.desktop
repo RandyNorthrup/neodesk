@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Name[de]=Rechner
+GenericName=Calculator
+GenericName[de]=Taschenrechner
+Comment=Perform calculations
+Comment[de]=Rechnen
+Keywords=math;sum;
+Keywords[de]=Mathe;Summe;
+Exec=true %U
+Icon=accessories-calculator
+Categories=GNOME;GTK;Utility;Calculator;
+StartupWMClass=calc-window

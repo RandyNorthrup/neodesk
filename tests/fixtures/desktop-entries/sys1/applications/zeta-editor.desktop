@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=zeta editor
+Exec=cat %F
+Categories=Development;TextEditor;
+Terminal=false

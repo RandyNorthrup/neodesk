@@ -76,7 +76,7 @@ def parse_monitors(text: str) -> list[Monitor]:
                     mirror_of=None if mirror in {"none", ""} else str(mirror),
                 )
             )
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as err:
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError) as err:
         msg = f"unexpected monitor data from Hyprland: {err}"
         raise CompositorError(msg) from err
     return result

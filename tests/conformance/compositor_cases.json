@@ -1,0 +1,2348 @@
+{
+ "monitors": [
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      2560,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": 0,
+     "y": 0,
+     "scale": "2.0",
+     "transform": 0,
+     "focused": true,
+     "enabled": true,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      1280,
+      800
+     ]
+    }
+   ],
+   "focused": {
+    "name": "eDP-1"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 1,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      2560,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": 0,
+     "y": 0,
+     "scale": "2.0",
+     "transform": 1,
+     "focused": true,
+     "enabled": true,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      800,
+      1280
+     ]
+    }
+   ],
+   "focused": {
+    "name": "eDP-1"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": true,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      2560,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": 0,
+     "y": 0,
+     "scale": "2.0",
+     "transform": 0,
+     "focused": true,
+     "enabled": false,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      1280,
+      800
+     ]
+    }
+   ],
+   "focused": {
+    "error": "the compositor reports no enabled output"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": false,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      2560,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": 0,
+     "y": 0,
+     "scale": "2.0",
+     "transform": 0,
+     "focused": false,
+     "enabled": true,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      1280,
+      800
+     ]
+    }
+   ],
+   "focused": {
+    "name": "eDP-1"
+   }
+  },
+  {
+   "text": "[{\"id\": 0, \"name\": \"eDP-1\", \"description\": \"Apple Computer Inc Color LCD\", \"make\": \"Apple Computer Inc\", \"model\": \"Color LCD\", \"serial\": \"\", \"width\": 2560, \"height\": 1600, \"physicalWidth\": 290, \"physicalHeight\": 180, \"refreshRate\": 60.001, \"x\": 0, \"y\": 0, \"activeWorkspace\": {\"address\": \"2\", \"id\": 2, \"type\": \"normal\", \"name\": \"2\"}, \"specialWorkspace\": {\"address\": \"\", \"type\": \"\", \"name\": \"\"}, \"reserved\": [0, 30, 0, 0], \"scale\": 2, \"transform\": 0, \"focused\": true, \"dpmsStatus\": true, \"vrr\": false, \"solitary\": \"0\", \"solitaryBlockedBy\": [\"WINDOWED\", \"CANDIDATE\"], \"activelyTearing\": false, \"tearingBlockedBy\": [\"NOT_TORN\", \"USER\", \"CANDIDATE\"], \"directScanoutTo\": \"0\", \"directScanoutBlockedBy\": [\"USER\", \"CANDIDATE\"], \"disabled\": false, \"currentFormat\": \"XRGB8888\", \"mirrorOf\": \"none\", \"availableModes\": [\"2560x1600@60.00Hz\"], \"colorManagementPreset\": \"srgb\", \"sdrBrightness\": 1, \"sdrSaturation\": 1, \"sdrMinLuminance\": 0.2, \"sdrMaxLuminance\": 80, \"hardwareCursorsInUse\": true, \"hardwareDetails\": {\"backend\": \"drm\", \"hdr\": false, \"chroma\": true, \"bt2020\": false, \"vrrCapable\": false}}, {\"name\": \"DP-2\", \"description\": \"Dell U2720Q\", \"width\": \"3840\", \"height\": 2160.7, \"refreshRate\": \"59.99700\", \"x\": 1280, \"y\": -1, \"scale\": 1.5, \"transform\": 3, \"focused\": 0, \"disabled\": [], \"vrr\": \"yes\", \"mirrorOf\": \"eDP-1\", \"availableModes\": [\"3840x2160@59.997Hz\", \" 1920x1080@60Hz\"]}, {\"name\": 7, \"width\": true, \"height\": 1, \"refreshRate\": 1000.0, \"x\": 0, \"y\": 0, \"scale\": 1, \"transform\": 1, \"focused\": true, \"mirrorOf\": \"\", \"disabled\": true}]",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      2560,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": 0,
+     "y": 0,
+     "scale": "2.0",
+     "transform": 0,
+     "focused": true,
+     "enabled": true,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      1280,
+      800
+     ]
+    },
+    {
+     "name": "DP-2",
+     "description": "Dell U2720Q",
+     "mode": [
+      3840,
+      2160,
+      "59.997"
+     ],
+     "available_modes": [
+      [
+       3840,
+       2160,
+       "59.997"
+      ],
+      [
+       1920,
+       1080,
+       "60.0"
+      ]
+     ],
+     "x": 1280,
+     "y": -1,
+     "scale": "1.5",
+     "transform": 3,
+     "focused": false,
+     "enabled": true,
+     "vrr": true,
+     "mirror_of": "eDP-1",
+     "logical_size": [
+      1440,
+      2560
+     ]
+    },
+    {
+     "name": "7",
+     "description": "",
+     "mode": [
+      1,
+      1,
+      "1000.0"
+     ],
+     "available_modes": [],
+     "x": 0,
+     "y": 0,
+     "scale": "1.0",
+     "transform": 1,
+     "focused": true,
+     "enabled": false,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      1,
+      1
+     ]
+    }
+   ],
+   "focused": {
+    "name": "eDP-1"
+   }
+  },
+  {
+   "text": "[]",
+   "monitors": [],
+   "focused": {
+    "error": "the compositor reports no enabled output"
+   }
+  },
+  {
+   "text": "\"\"",
+   "monitors": [],
+   "focused": {
+    "error": "the compositor reports no enabled output"
+   }
+  },
+  {
+   "text": "{}",
+   "monitors": [],
+   "focused": {
+    "error": "the compositor reports no enabled output"
+   }
+  },
+  {
+   "text": "not json",
+   "error_prefix": "unexpected monitor data from Hyprland: ",
+   "focused": {
+    "error_prefix": "unexpected monitor data from Hyprland: "
+   }
+  },
+  {
+   "text": "[{}]",
+   "error": "unexpected monitor data from Hyprland: 'name'",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: 'name'"
+   }
+  },
+  {
+   "text": "[{\"name\": \"x\", \"width\": \"wide\"}]",
+   "error": "unexpected monitor data from Hyprland: invalid literal for int() with base 10: 'wide'",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: invalid literal for int() with base 10: 'wide'"
+   }
+  },
+  {
+   "text": "[1]",
+   "error": "unexpected monitor data from Hyprland: 'int' object has no attribute 'get'",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: 'int' object has no attribute 'get'"
+   }
+  },
+  {
+   "text": "[[]]",
+   "error": "unexpected monitor data from Hyprland: 'list' object has no attribute 'get'",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: 'list' object has no attribute 'get'"
+   }
+  },
+  {
+   "text": "null",
+   "error": "unexpected monitor data from Hyprland: 'NoneType' object is not iterable",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: 'NoneType' object is not iterable"
+   }
+  },
+  {
+   "text": "3",
+   "error": "unexpected monitor data from Hyprland: 'int' object is not iterable",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: 'int' object is not iterable"
+   }
+  },
+  {
+   "text": "\"abc\"",
+   "error": "unexpected monitor data from Hyprland: 'str' object has no attribute 'get'",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: 'str' object has no attribute 'get'"
+   }
+  },
+  {
+   "text": "{\"a\": 1}",
+   "error": "unexpected monitor data from Hyprland: 'str' object has no attribute 'get'",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: 'str' object has no attribute 'get'"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": null,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "error": "unexpected monitor data from Hyprland: float() argument must be a string or a real number, not 'NoneType'",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: float() argument must be a string or a real number, not 'NoneType'"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "error": "unexpected mode '2560x1600'",
+   "focused": {
+    "error": "unexpected mode '2560x1600'"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [5],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "error": "unexpected monitor data from Hyprland: 'int' object has no attribute 'removesuffix'",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: 'int' object has no attribute 'removesuffix'"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": \"x\",\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "error": "unexpected mode 'x'",
+   "focused": {
+    "error": "unexpected mode 'x'"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": 3,\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "error": "unexpected monitor data from Hyprland: 'int' object is not iterable",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: 'int' object is not iterable"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": [\"x\"],\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "error": "unexpected monitor data from Hyprland: cannot use 'list' as a set element (unhashable type: 'list')",
+   "focused": {
+    "error": "unexpected monitor data from Hyprland: cannot use 'list' as a set element (unhashable type: 'list')"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": null,\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      2560,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": 0,
+     "y": 0,
+     "scale": "2.0",
+     "transform": 0,
+     "focused": true,
+     "enabled": true,
+     "vrr": false,
+     "mirror_of": "None",
+     "logical_size": [
+      1280,
+      800
+     ]
+    }
+   ],
+   "focused": {
+    "name": "eDP-1"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": \"1.25\",\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      2560,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": 0,
+     "y": 0,
+     "scale": "1.25",
+     "transform": 0,
+     "focused": true,
+     "enabled": true,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      2048,
+      1280
+     ]
+    }
+   ],
+   "focused": {
+    "name": "eDP-1"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 3,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      2560,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": 0,
+     "y": 0,
+     "scale": "3.0",
+     "transform": 0,
+     "focused": true,
+     "enabled": true,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      853,
+      533
+     ]
+    }
+   ],
+   "focused": {
+    "name": "eDP-1"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": \"1_920\",\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": 0,\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      1920,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": 0,
+     "y": 0,
+     "scale": "2.0",
+     "transform": 0,
+     "focused": true,
+     "enabled": true,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      960,
+      800
+     ]
+    }
+   ],
+   "focused": {
+    "name": "eDP-1"
+   }
+  },
+  {
+   "text": "[{\n    \"id\": 0,\n    \"name\": \"eDP-1\",\n    \"description\": \"Apple Computer Inc Color LCD\",\n    \"make\": \"Apple Computer Inc\",\n    \"model\": \"Color LCD\",\n    \"serial\": \"\",\n    \"width\": 2560,\n    \"height\": 1600,\n    \"physicalWidth\": 290,\n    \"physicalHeight\": 180,\n    \"refreshRate\": 60.00100,\n    \"x\": \" -12 \",\n    \"y\": 0,\n    \"activeWorkspace\": {\n        \"address\": \"2\",\n        \"id\": 2,\n        \"type\": \"normal\",\n        \"name\": \"2\"\n    },\n    \"specialWorkspace\": {\n        \"address\": \"\",\n        \"type\": \"\",\n        \"name\": \"\"\n    },\n    \"reserved\": [0, 30, 0, 0],\n    \"scale\": 2,\n    \"transform\": 0,\n    \"focused\": true,\n    \"dpmsStatus\": true,\n    \"vrr\": false,\n    \"solitary\": \"0\",\n    \"solitaryBlockedBy\": [\"WINDOWED\",\"CANDIDATE\"],\n    \"activelyTearing\": false,\n    \"tearingBlockedBy\": [\"NOT_TORN\",\"USER\",\"CANDIDATE\"],\n    \"directScanoutTo\": \"0\",\n    \"directScanoutBlockedBy\": [\"USER\",\"CANDIDATE\"],\n    \"disabled\": false,\n    \"currentFormat\": \"XRGB8888\",\n    \"mirrorOf\": \"none\",\n    \"availableModes\": [\"2560x1600@60.00Hz\"],\n    \"colorManagementPreset\": \"srgb\",\n    \"sdrBrightness\": 1,\n    \"sdrSaturation\": 1,\n    \"sdrMinLuminance\": 0.2,\n    \"sdrMaxLuminance\": 80,\n    \"hardwareCursorsInUse\": true,\n    \"hardwareDetails\": {\n        \"backend\": \"drm\",\n        \"hdr\": false,\n        \"chroma\": true,\n        \"bt2020\": false,\n        \"vrrCapable\": false\n    }\n}]\n",
+   "monitors": [
+    {
+     "name": "eDP-1",
+     "description": "Apple Computer Inc Color LCD",
+     "mode": [
+      2560,
+      1600,
+      "60.001"
+     ],
+     "available_modes": [
+      [
+       2560,
+       1600,
+       "60.0"
+      ]
+     ],
+     "x": -12,
+     "y": 0,
+     "scale": "2.0",
+     "transform": 0,
+     "focused": true,
+     "enabled": true,
+     "vrr": false,
+     "mirror_of": null,
+     "logical_size": [
+      1280,
+      800
+     ]
+    }
+   ],
+   "focused": {
+    "name": "eDP-1"
+   }
+  }
+ ],
+ "modes": [
+  {
+   "text": "2560x1600@60.00Hz",
+   "mode": [
+    2560,
+    1600,
+    "60.0"
+   ]
+  },
+  {
+   "text": "1920x1080@144.00Hz",
+   "mode": [
+    1920,
+    1080,
+    "144.0"
+   ]
+  },
+  {
+   "text": "1920x1080",
+   "error": "unexpected mode '1920x1080'"
+  },
+  {
+   "text": "1920x1080@60@1Hz",
+   "error": "unexpected mode '1920x1080@60@1Hz'"
+  },
+  {
+   "text": "axb@60Hz",
+   "error": "unexpected mode 'axb@60Hz'"
+  },
+  {
+   "text": "1920x1080@fast",
+   "error": "unexpected mode '1920x1080@fast'"
+  },
+  {
+   "text": "1920x1080@60",
+   "mode": [
+    1920,
+    1080,
+    "60.0"
+   ]
+  },
+  {
+   "text": " 800x600@ 75.5 Hz",
+   "mode": [
+    800,
+    600,
+    "75.5"
+   ]
+  },
+  {
+   "text": "1920x1080@inf",
+   "mode": [
+    1920,
+    1080,
+    "inf"
+   ]
+  }
+ ],
+ "windows": [
+  {
+   "text": "[\n {\"address\": \"0x55a1\", \"mapped\": true, \"workspace\": {\"id\": 2, \"name\": \"2\"}, \"class\": \"kitty\",\n  \"initialClass\": \"kitty\", \"title\": \"shell\", \"focusHistoryID\": 1, \"stableId\": \"1a2b\"},\n {\"address\": \"0x55a2\", \"mapped\": true, \"workspace\": {\"name\": \"special:gba\"}, \"class\": \"\",\n  \"initialClass\": \"mgba\", \"title\": \"Game\", \"focusHistoryID\": 2, \"stableId\": \"3c4d\"},\n {\"address\": \"0x55a3\", \"mapped\": false, \"workspace\": {\"id\": 1, \"name\": \"1\"}, \"class\": \"hidden\",\n  \"title\": \"unmapped\", \"focusHistoryID\": 3},\n {\"address\": \"0x55a4\", \"mapped\": true, \"workspace\": {\"id\": -1, \"name\": \"\"}, \"class\": \"popup\",\n  \"title\": \"unmanaged\", \"focusHistoryID\": 4},\n {\"address\": \"0x55a5\", \"mapped\": true, \"workspace\": {\"id\": 1, \"name\": \"1\"}, \"class\": \"firefox\",\n  \"initialClass\": \"firefox\", \"title\": \"Web\", \"focusHistoryID\": 0, \"stableId\": \"5e6f\"},\n {\"address\": \"0x55a6\", \"mapped\": true, \"workspace\": {\"id\": 3, \"name\": \"3\"}, \"class\": \"new\", \"title\": \"No history\"}\n]",
+   "windows": [
+    [
+     "0x55a5",
+     "5e6f",
+     "firefox",
+     "firefox",
+     "Web",
+     "1"
+    ],
+    [
+     "0x55a1",
+     "1a2b",
+     "kitty",
+     "kitty",
+     "shell",
+     "2"
+    ],
+    [
+     "0x55a2",
+     "3c4d",
+     "",
+     "mgba",
+     "Game",
+     "special:gba"
+    ],
+    [
+     "0x55a6",
+     "",
+     "new",
+     "",
+     "No history",
+     "3"
+    ]
+   ]
+  },
+  {
+   "text": "[]",
+   "windows": []
+  },
+  {
+   "text": "not json",
+   "error_prefix": "unexpected window data from Hyprland: "
+  },
+  {
+   "text": "[{\"mapped\": true}]",
+   "error": "unexpected window data from Hyprland: 'address'"
+  },
+  {
+   "text": "[{\"address\": \"0x1\", \"mapped\": true, \"workspace\": 3}]",
+   "error": "unexpected window data from Hyprland: 'int' object has no attribute 'get'"
+  },
+  {
+   "text": "[{\"address\": \"0x1\", \"mapped\": false, \"workspace\": 3}]",
+   "windows": []
+  },
+  {
+   "text": "[{\"address\": 1, \"mapped\": 1, \"workspace\": {\"id\": -1.0}}, {\"address\": 2, \"mapped\": 1, \"workspace\": {\"id\": true}}]",
+   "windows": [
+    [
+     "2",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
+   "text": "[{\"address\": \"0x1\", \"mapped\": true, \"workspace\": null, \"title\": 5, \"class\": null, \"focusHistoryID\": \"2\"}]",
+   "windows": [
+    [
+     "0x1",
+     "",
+     "",
+     "",
+     "5",
+     ""
+    ]
+   ]
+  },
+  {
+   "text": "[{\"address\": \"0x1\", \"mapped\": true, \"workspace\": [], \"focusHistoryID\": 2.9}, {\"address\": \"0x2\", \"mapped\": \"yes\", \"workspace\": {\"name\": 4}, \"focusHistoryID\": -3}]",
+   "windows": [
+    [
+     "0x2",
+     "",
+     "",
+     "",
+     "",
+     "4"
+    ],
+    [
+     "0x1",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
+   "text": "[{\"address\": \"0x1\", \"mapped\": true, \"focusHistoryID\": null}]",
+   "error": "unexpected window data from Hyprland: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"
+  },
+  {
+   "text": "[{\"address\": \"0x1\", \"mapped\": 1, \"focusHistoryID\": 1}, {\"address\": \"0x2\", \"mapped\": 1, \"focusHistoryID\": 1}]",
+   "windows": [
+    [
+     "0x1",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ],
+    [
+     "0x2",
+     "",
+     "",
+     "",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
+   "text": "[3]",
+   "error": "unexpected window data from Hyprland: 'int' object has no attribute 'get'"
+  },
+  {
+   "text": "\"ab\"",
+   "error": "unexpected window data from Hyprland: 'str' object has no attribute 'get'"
+  }
+ ],
+ "requests": [
+  {
+   "call": "focus",
+   "arg": "0x55a1",
+   "answer": "",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0x55a1\" })"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "focus",
+   "arg": "0x55a1",
+   "answer": "ok",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0x55a1\" })"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "focus",
+   "arg": "0xABCdef",
+   "answer": "",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0xABCdef\" })"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "focus",
+   "arg": "0xABCdef",
+   "answer": "ok",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0xABCdef\" })"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "focus",
+   "arg": "",
+   "answer": "",
+   "calls": [],
+   "error": "not a Hyprland window address: ''"
+  },
+  {
+   "call": "focus",
+   "arg": "",
+   "answer": "ok",
+   "calls": [],
+   "error": "not a Hyprland window address: ''"
+  },
+  {
+   "call": "focus",
+   "arg": "55a1",
+   "answer": "",
+   "calls": [],
+   "error": "not a Hyprland window address: '55a1'"
+  },
+  {
+   "call": "focus",
+   "arg": "55a1",
+   "answer": "ok",
+   "calls": [],
+   "error": "not a Hyprland window address: '55a1'"
+  },
+  {
+   "call": "focus",
+   "arg": "0x1\" }) hl.dsp.exec_cmd(\"x",
+   "answer": "",
+   "calls": [],
+   "error": "not a Hyprland window address: '0x1\" }) hl.dsp.exec_cmd(\"x'"
+  },
+  {
+   "call": "focus",
+   "arg": "0x1\" }) hl.dsp.exec_cmd(\"x",
+   "answer": "ok",
+   "calls": [],
+   "error": "not a Hyprland window address: '0x1\" }) hl.dsp.exec_cmd(\"x'"
+  },
+  {
+   "call": "focus",
+   "arg": "0xzz",
+   "answer": "",
+   "calls": [],
+   "error": "not a Hyprland window address: '0xzz'"
+  },
+  {
+   "call": "focus",
+   "arg": "0xzz",
+   "answer": "ok",
+   "calls": [],
+   "error": "not a Hyprland window address: '0xzz'"
+  },
+  {
+   "call": "focus",
+   "arg": "0x",
+   "answer": "",
+   "calls": [],
+   "error": "not a Hyprland window address: '0x'"
+  },
+  {
+   "call": "focus",
+   "arg": "0x",
+   "answer": "ok",
+   "calls": [],
+   "error": "not a Hyprland window address: '0x'"
+  },
+  {
+   "call": "focus",
+   "arg": "0x55a1",
+   "answer": "",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0x55a1\" })"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "eval",
+   "arg": "x = 1",
+   "answer": "",
+   "calls": [
+    [
+     "eval",
+     "x = 1"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "reload",
+   "arg": "",
+   "answer": "",
+   "calls": [
+    [
+     "reload"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "exit",
+   "arg": "",
+   "answer": "",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.exit()"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "focus",
+   "arg": "0x55a1",
+   "answer": "ok",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0x55a1\" })"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "eval",
+   "arg": "x = 1",
+   "answer": "ok",
+   "calls": [
+    [
+     "eval",
+     "x = 1"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "reload",
+   "arg": "",
+   "answer": "ok",
+   "calls": [
+    [
+     "reload"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "exit",
+   "arg": "",
+   "answer": "ok",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.exit()"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "focus",
+   "arg": "0x55a1",
+   "answer": "OK\n",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0x55a1\" })"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "eval",
+   "arg": "x = 1",
+   "answer": "OK\n",
+   "calls": [
+    [
+     "eval",
+     "x = 1"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "reload",
+   "arg": "",
+   "answer": "OK\n",
+   "calls": [
+    [
+     "reload"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "exit",
+   "arg": "",
+   "answer": "OK\n",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.exit()"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "focus",
+   "arg": "0x55a1",
+   "answer": "  ok  ",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0x55a1\" })"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "eval",
+   "arg": "x = 1",
+   "answer": "  ok  ",
+   "calls": [
+    [
+     "eval",
+     "x = 1"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "reload",
+   "arg": "",
+   "answer": "  ok  ",
+   "calls": [
+    [
+     "reload"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "exit",
+   "arg": "",
+   "answer": "  ok  ",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.exit()"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "call": "focus",
+   "arg": "0x55a1",
+   "answer": "syntax error near x",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0x55a1\" })"
+    ]
+   ],
+   "error": "Hyprland did not focus the window: syntax error near x"
+  },
+  {
+   "call": "eval",
+   "arg": "x = 1",
+   "answer": "syntax error near x",
+   "calls": [
+    [
+     "eval",
+     "x = 1"
+    ]
+   ],
+   "error": "Hyprland rejected the change: syntax error near x"
+  },
+  {
+   "call": "reload",
+   "arg": "",
+   "answer": "syntax error near x",
+   "calls": [
+    [
+     "reload"
+    ]
+   ],
+   "error": "Hyprland did not reload: syntax error near x"
+  },
+  {
+   "call": "exit",
+   "arg": "",
+   "answer": "syntax error near x",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.exit()"
+    ]
+   ],
+   "error": "Hyprland did not exit: syntax error near x"
+  },
+  {
+   "call": "focus",
+   "arg": "0x55a1",
+   "answer": "warning: hl.focus: window not found",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.focus({ window = \"address:0x55a1\" })"
+    ]
+   ],
+   "error": "Hyprland did not focus the window: warning: hl.focus: window not found"
+  },
+  {
+   "call": "eval",
+   "arg": "x = 1",
+   "answer": "warning: hl.focus: window not found",
+   "calls": [
+    [
+     "eval",
+     "x = 1"
+    ]
+   ],
+   "error": "Hyprland rejected the change: warning: hl.focus: window not found"
+  },
+  {
+   "call": "reload",
+   "arg": "",
+   "answer": "warning: hl.focus: window not found",
+   "calls": [
+    [
+     "reload"
+    ]
+   ],
+   "error": "Hyprland did not reload: warning: hl.focus: window not found"
+  },
+  {
+   "call": "exit",
+   "arg": "",
+   "answer": "warning: hl.focus: window not found",
+   "calls": [
+    [
+     "dispatch",
+     "hl.dsp.exit()"
+    ]
+   ],
+   "error": "Hyprland did not exit: warning: hl.focus: window not found"
+  }
+ ],
+ "options": [
+  {
+   "text": "{\"option\": \"input:kb_layout\", \"str\": \"\\\"us,de\\\"\", \"set\": true}",
+   "value": "us,de",
+   "calls": [
+    [
+     "-j",
+     "getoption",
+     "input:kb_layout"
+    ]
+   ]
+  },
+  {
+   "text": "{\"option\": \"input:repeat_delay\", \"int\": 600}",
+   "value": 600,
+   "calls": [
+    [
+     "-j",
+     "getoption",
+     "input:kb_layout"
+    ]
+   ]
+  },
+  {
+   "text": "{\"option\": \"x\", \"float\": 1.5, \"int\": 2}",
+   "value": 2,
+   "calls": [
+    [
+     "-j",
+     "getoption",
+     "input:kb_layout"
+    ]
+   ]
+  },
+  {
+   "text": "{\"option\": \"x\", \"bool\": false}",
+   "value": false,
+   "calls": [
+    [
+     "-j",
+     "getoption",
+     "input:kb_layout"
+    ]
+   ]
+  },
+  {
+   "text": "{\"option\": \"x\", \"custom\": \"1 2\"}",
+   "value": null,
+   "calls": [
+    [
+     "-j",
+     "getoption",
+     "input:kb_layout"
+    ]
+   ]
+  },
+  {
+   "text": "[1]",
+   "value": null,
+   "calls": [
+    [
+     "-j",
+     "getoption",
+     "input:kb_layout"
+    ]
+   ]
+  },
+  {
+   "text": "no such option",
+   "value": null,
+   "calls": [
+    [
+     "-j",
+     "getoption",
+     "input:kb_layout"
+    ]
+   ]
+  },
+  {
+   "text": "{\"str\": [\"a\"]}",
+   "value": [
+    "a"
+   ],
+   "calls": [
+    [
+     "-j",
+     "getoption",
+     "input:kb_layout"
+    ]
+   ]
+  }
+ ],
+ "lua": [
+  {
+   "value": true,
+   "lua": "true",
+   "lua1": "true"
+  },
+  {
+   "value": false,
+   "lua": "false",
+   "lua1": "false"
+  },
+  {
+   "value": 0,
+   "lua": "0",
+   "lua1": "0"
+  },
+  {
+   "value": -3,
+   "lua": "-3",
+   "lua1": "-3"
+  },
+  {
+   "value": 1.5,
+   "lua": "1.5",
+   "lua1": "1.5"
+  },
+  {
+   "value": 1.0,
+   "lua": "1.0",
+   "lua1": "1.0"
+  },
+  {
+   "value": 1e+16,
+   "lua": "1e+16",
+   "lua1": "1e+16"
+  },
+  {
+   "value": 1e-05,
+   "lua": "1e-05",
+   "lua1": "1e-05"
+  },
+  {
+   "value": "plain",
+   "lua": "\"plain\"",
+   "lua1": "\"plain\""
+  },
+  {
+   "value": "a \"quoted\" \\ path",
+   "lua": "\"a \\\"quoted\\\" \\\\ path\"",
+   "lua1": "\"a \\\"quoted\\\" \\\\ path\""
+  },
+  {
+   "value": "tab\tnew\nline é 😀 ",
+   "lua": "\"tab\\tnew\\nline \\u00e9 \\ud83d\\ude00 \\u007f\"",
+   "lua1": "\"tab\\tnew\\nline \\u00e9 \\ud83d\\ude00 \\u007f\""
+  },
+  {
+   "value": [],
+   "lua": "{  }",
+   "lua1": "{  }"
+  },
+  {
+   "value": [
+    "a",
+    2,
+    [
+     true
+    ]
+   ],
+   "lua": "{ \"a\", 2, { true } }",
+   "lua1": "{ \"a\", 2, { true } }"
+  },
+  {
+   "value": {},
+   "lua": "{}",
+   "lua1": "{}"
+  },
+  {
+   "value": {
+    "input": {
+     "touchpad": {
+      "natural_scroll": false
+     }
+    },
+    "general": {
+     "gaps_in": 5,
+     "layout": "dwindle"
+    }
+   },
+   "lua": "{\n    input = {\n        touchpad = {\n            natural_scroll = false,\n        },\n    },\n    general = {\n        gaps_in = 5,\n        layout = \"dwindle\",\n    },\n}",
+   "lua1": "{\n        input = {\n            touchpad = {\n                natural_scroll = false,\n            },\n        },\n        general = {\n            gaps_in = 5,\n            layout = \"dwindle\",\n        },\n    }"
+  },
+  {
+   "value": {
+    "bad key": 1
+   },
+   "error": "not a Lua identifier: 'bad key'"
+  },
+  {
+   "value": {
+    "_ok": {
+     "9no": 1
+    }
+   },
+   "error": "not a Lua identifier: '9no'"
+  },
+  {
+   "value": {
+    "list": [
+     {
+      "a": 1
+     },
+     {}
+    ]
+   },
+   "lua": "{\n    list = { {\n        a = 1,\n    }, {} },\n}",
+   "lua1": "{\n        list = { {\n            a = 1,\n        }, {} },\n    }"
+  },
+  {
+   "value": null,
+   "error": "'NoneType' object is not iterable"
+  },
+  {
+   "value": [
+    null
+   ],
+   "error": "'NoneType' object is not iterable"
+  }
+ ],
+ "renders": [
+  {
+   "settings": {
+    "config": {},
+    "monitors": {},
+    "env": {},
+    "binds": [],
+    "unbinds": [],
+    "shortcuts": [],
+    "gestures": []
+   },
+   "lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\n"
+  },
+  {
+   "settings": {
+    "config": {
+     "input": {
+      "kb_layout": "us,de",
+      "touchpad": {
+       "natural_scroll": true
+      }
+     },
+     "general": {
+      "gaps_in": 4
+     }
+    },
+    "monitors": {
+     "eDP-1": {
+      "scale": 1.5,
+      "mode": "2560x1600@60"
+     },
+     "DP-2": {
+      "output": "renamed",
+      "position": "0x0"
+     }
+    },
+    "env": {
+     "XCURSOR_SIZE": "32",
+     "A": "q\"uote"
+    },
+    "binds": [
+     [
+      "SUPER + SUPER_L",
+      "neodesk dock toggle",
+      true
+     ]
+    ],
+    "unbinds": [
+     "SUPER + Q",
+     "SUPER + Q"
+    ],
+    "shortcuts": [
+     [
+      "SUPER + T",
+      "kitty",
+      false
+     ],
+     [
+      "SUPER + É",
+      "ünïcode",
+      false
+     ]
+    ],
+    "gestures": [
+     [
+      3,
+      "horizontal",
+      "workspace"
+     ],
+     [
+      4,
+      "up",
+      "dispatcher, \"x\""
+     ]
+    ]
+   },
+   "lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"A\", \"q\\\"uote\")\nhl.env(\"XCURSOR_SIZE\", \"32\")\nhl.monitor({\n    output = \"renamed\",\n    position = \"0x0\",\n})\nhl.monitor({\n    output = \"eDP-1\",\n    scale = 1.5,\n    mode = \"2560x1600@60\",\n})\nhl.config({\n    input = {\n        kb_layout = \"us,de\",\n        touchpad = {\n            natural_scroll = true,\n        },\n    },\n    general = {\n        gaps_in = 4,\n    },\n})\nhl.unbind(\"SUPER + Q\")\nhl.unbind(\"SUPER + Q\")\nhl.bind(\"SUPER + SUPER_L\", hl.dsp.exec_cmd(\"neodesk dock toggle\"), { release = true })\nhl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"kitty\"))\nhl.bind(\"SUPER + \\u00c9\", hl.dsp.exec_cmd(\"\\u00fcn\\u00efcode\"))\nhl.gesture({\n    fingers = 3,\n    direction = \"horizontal\",\n    action = \"workspace\",\n})\nhl.gesture({\n    fingers = 4,\n    direction = \"up\",\n    action = \"dispatcher, \\\"x\\\"\",\n})\n"
+  }
+ ],
+ "states": [
+  {
+   "text": "{\"config\": {\"input\": {\"repeat_rate\": 40}}, \"monitors\": {\"eDP-1\": {\"scale\": 2}}, \"env\": {\"A\": \"1\"}, \"binds\": [{\"keys\": \"SUPER\", \"command\": \"x\"}], \"unbinds\": [\"SUPER + Q\", 3], \"shortcuts\": [{\"keys\": \"SUPER + T\", \"command\": \"kitty\", \"release\": true}], \"gestures\": [{\"fingers\": 3, \"direction\": \"horizontal\", \"action\": \"workspace\"}], \"extra\": 1}",
+   "settings": {
+    "config": {
+     "input": {
+      "repeat_rate": 40
+     }
+    },
+    "monitors": {
+     "eDP-1": {
+      "scale": 2
+     }
+    },
+    "env": {
+     "A": "1"
+    },
+    "binds": [
+     [
+      "SUPER",
+      "x",
+      false
+     ]
+    ],
+    "unbinds": [
+     "SUPER + Q",
+     "3"
+    ],
+    "shortcuts": [
+     [
+      "SUPER + T",
+      "kitty",
+      true
+     ]
+    ],
+    "gestures": [
+     [
+      3,
+      "horizontal",
+      "workspace"
+     ]
+    ]
+   }
+  },
+  {
+   "text": "{broken",
+   "settings": {
+    "config": {},
+    "monitors": {},
+    "env": {},
+    "binds": [],
+    "unbinds": [],
+    "shortcuts": [],
+    "gestures": []
+   }
+  },
+  {
+   "text": "[]",
+   "settings": {
+    "config": {},
+    "monitors": {},
+    "env": {},
+    "binds": [],
+    "unbinds": [],
+    "shortcuts": [],
+    "gestures": []
+   }
+  },
+  {
+   "text": "{\"config\": []}",
+   "settings": {
+    "config": {},
+    "monitors": {},
+    "env": {},
+    "binds": [],
+    "unbinds": [],
+    "shortcuts": [],
+    "gestures": []
+   }
+  },
+  {
+   "text": "{\"env\": {\"A\": 1}}",
+   "settings": {
+    "config": {},
+    "monitors": {},
+    "env": {},
+    "binds": [],
+    "unbinds": [],
+    "shortcuts": [],
+    "gestures": []
+   }
+  },
+  {
+   "text": "{\"gestures\": [{\"fingers\": 3}]}",
+   "settings": {
+    "config": {},
+    "monitors": {},
+    "env": {},
+    "binds": [],
+    "unbinds": [],
+    "shortcuts": [],
+    "gestures": []
+   }
+  },
+  {
+   "text": "",
+   "settings": {
+    "config": {},
+    "monitors": {},
+    "env": {},
+    "binds": [],
+    "unbinds": [],
+    "shortcuts": [],
+    "gestures": []
+   }
+  }
+ ],
+ "store": {
+  "changes": {
+   "hyprland_lua": "hl.config({ input = { kb_layout = \"us\" } })",
+   "ops": [
+    {
+     "op": "set_option",
+     "path": [
+      "input",
+      "touchpad",
+      "natural_scroll"
+     ],
+     "value": false
+    },
+    {
+     "op": "set_option",
+     "path": [
+      "input",
+      "repeat_rate"
+     ],
+     "value": 40
+    },
+    {
+     "op": "set_option",
+     "path": [
+      "input",
+      "touchpad"
+     ],
+     "value": 1.5
+    },
+    {
+     "op": "set_option",
+     "path": [
+      "input",
+      "touchpad",
+      "x"
+     ],
+     "value": "y"
+    },
+    {
+     "op": "set_option",
+     "path": [
+      "bad key"
+     ],
+     "value": 1
+    },
+    {
+     "op": "set_monitor",
+     "name": "eDP-1",
+     "fields": {
+      "mode": "2560x1600@60",
+      "scale": 2
+     }
+    },
+    {
+     "op": "set_monitor",
+     "name": "eDP-1",
+     "fields": {
+      "output": "x"
+     }
+    },
+    {
+     "op": "set_env",
+     "name": "XCURSOR_SIZE",
+     "value": "24"
+    },
+    {
+     "op": "set_binds",
+     "binds": [
+      [
+       "SUPER + SPACE",
+       "neodesk launcher",
+       false
+      ]
+     ]
+    },
+    {
+     "op": "set_shortcuts",
+     "binds": [
+      [
+       "SUPER + T",
+       "kitty",
+       true
+      ]
+     ],
+     "unbinds": [
+      "A",
+      "B",
+      "A"
+     ]
+    },
+    {
+     "op": "set_gestures",
+     "gestures": [
+      [
+       3,
+       "horizontal",
+       "workspace"
+      ]
+     ]
+    },
+    {
+     "op": "refuse"
+    },
+    {
+     "op": "set_option",
+     "path": [
+      "input",
+      "nonsense"
+     ],
+     "value": 1
+    },
+    {
+     "op": "set_binds",
+     "binds": []
+    },
+    {
+     "op": "reopen"
+    }
+   ],
+   "results": [
+    {
+     "applied": [
+      "hl.config({\n    input = {\n        touchpad = {\n            natural_scroll = false,\n        },\n    },\n})"
+     ],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "natural_scroll": false
+        }
+       }
+      },
+      "monitors": {},
+      "env": {},
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.config({\n    input = {\n        touchpad = {\n            natural_scroll = false,\n        },\n    },\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"touchpad\": {\n        \"natural_scroll\": false\n      }\n    }\n  },\n  \"env\": {},\n  \"gestures\": [],\n  \"monitors\": {},\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "applied": [
+      "hl.config({\n    input = {\n        repeat_rate = 40,\n    },\n})"
+     ],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "natural_scroll": false
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {},
+      "env": {},
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.config({\n    input = {\n        touchpad = {\n            natural_scroll = false,\n        },\n        repeat_rate = 40,\n    },\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"natural_scroll\": false\n      }\n    }\n  },\n  \"env\": {},\n  \"gestures\": [],\n  \"monitors\": {},\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "applied": [
+      "hl.config({\n    input = {\n        touchpad = 1.5,\n    },\n})"
+     ],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": 1.5,
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {},
+      "env": {},
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.config({\n    input = {\n        touchpad = 1.5,\n        repeat_rate = 40,\n    },\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": 1.5\n    }\n  },\n  \"env\": {},\n  \"gestures\": [],\n  \"monitors\": {},\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "applied": [
+      "hl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n    },\n})"
+     ],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {},
+      "env": {},
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {},\n  \"gestures\": [],\n  \"monitors\": {},\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "error": "not a Lua identifier: 'bad key'",
+     "applied": [],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {},
+      "env": {},
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {},\n  \"gestures\": [],\n  \"monitors\": {},\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "applied": [
+      "hl.monitor({\n    output = \"eDP-1\",\n    mode = \"2560x1600@60\",\n    scale = 2,\n})"
+     ],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "mode": "2560x1600@60",
+        "scale": 2
+       }
+      },
+      "env": {},
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.monitor({\n    output = \"eDP-1\",\n    mode = \"2560x1600@60\",\n    scale = 2,\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {},\n  \"gestures\": [],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"mode\": \"2560x1600@60\",\n      \"scale\": 2\n    }\n  },\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "applied": [
+      "hl.monitor({\n    output = \"x\",\n})"
+     ],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "output": "x"
+       }
+      },
+      "env": {},
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.monitor({\n    output = \"x\",\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {},\n  \"gestures\": [],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"output\": \"x\"\n    }\n  },\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "applied": [
+      "hl.env(\"XCURSOR_SIZE\", \"24\")"
+     ],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "output": "x"
+       }
+      },
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\nhl.monitor({\n    output = \"x\",\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"output\": \"x\"\n    }\n  },\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "applied": [],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "output": "x"
+       }
+      },
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [
+       [
+        "SUPER + SPACE",
+        "neodesk launcher",
+        false
+       ]
+      ],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\nhl.monitor({\n    output = \"x\",\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\nhl.bind(\"SUPER + SPACE\", hl.dsp.exec_cmd(\"neodesk launcher\"))\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [\n    {\n      \"command\": \"neodesk launcher\",\n      \"keys\": \"SUPER + SPACE\",\n      \"release\": false\n    }\n  ],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"output\": \"x\"\n    }\n  },\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "applied": [],
+     "reloads": 1,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "output": "x"
+       }
+      },
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [
+       [
+        "SUPER + SPACE",
+        "neodesk launcher",
+        false
+       ]
+      ],
+      "unbinds": [
+       "A",
+       "B"
+      ],
+      "shortcuts": [
+       [
+        "SUPER + T",
+        "kitty",
+        true
+       ]
+      ],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\nhl.monitor({\n    output = \"x\",\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\nhl.unbind(\"A\")\nhl.unbind(\"B\")\nhl.bind(\"SUPER + SPACE\", hl.dsp.exec_cmd(\"neodesk launcher\"))\nhl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"kitty\"), { release = true })\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [\n    {\n      \"command\": \"neodesk launcher\",\n      \"keys\": \"SUPER + SPACE\",\n      \"release\": false\n    }\n  ],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"output\": \"x\"\n    }\n  },\n  \"shortcuts\": [\n    {\n      \"command\": \"kitty\",\n      \"keys\": \"SUPER + T\",\n      \"release\": true\n    }\n  ],\n  \"unbinds\": [\n    \"A\",\n    \"B\"\n  ]\n}"
+     }
+    },
+    {
+     "applied": [],
+     "reloads": 1,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "output": "x"
+       }
+      },
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [
+       [
+        "SUPER + SPACE",
+        "neodesk launcher",
+        false
+       ]
+      ],
+      "unbinds": [
+       "A",
+       "B"
+      ],
+      "shortcuts": [
+       [
+        "SUPER + T",
+        "kitty",
+        true
+       ]
+      ],
+      "gestures": [
+       [
+        3,
+        "horizontal",
+        "workspace"
+       ]
+      ]
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\nhl.monitor({\n    output = \"x\",\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\nhl.unbind(\"A\")\nhl.unbind(\"B\")\nhl.bind(\"SUPER + SPACE\", hl.dsp.exec_cmd(\"neodesk launcher\"))\nhl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"kitty\"), { release = true })\nhl.gesture({\n    fingers = 3,\n    direction = \"horizontal\",\n    action = \"workspace\",\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [\n    {\n      \"command\": \"neodesk launcher\",\n      \"keys\": \"SUPER + SPACE\",\n      \"release\": false\n    }\n  ],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [\n    {\n      \"action\": \"workspace\",\n      \"direction\": \"horizontal\",\n      \"fingers\": 3\n    }\n  ],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"output\": \"x\"\n    }\n  },\n  \"shortcuts\": [\n    {\n      \"command\": \"kitty\",\n      \"keys\": \"SUPER + T\",\n      \"release\": true\n    }\n  ],\n  \"unbinds\": [\n    \"A\",\n    \"B\"\n  ]\n}"
+     }
+    },
+    {
+     "applied": [],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "output": "x"
+       }
+      },
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [
+       [
+        "SUPER + SPACE",
+        "neodesk launcher",
+        false
+       ]
+      ],
+      "unbinds": [
+       "A",
+       "B"
+      ],
+      "shortcuts": [
+       [
+        "SUPER + T",
+        "kitty",
+        true
+       ]
+      ],
+      "gestures": [
+       [
+        3,
+        "horizontal",
+        "workspace"
+       ]
+      ]
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\nhl.monitor({\n    output = \"x\",\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\nhl.unbind(\"A\")\nhl.unbind(\"B\")\nhl.bind(\"SUPER + SPACE\", hl.dsp.exec_cmd(\"neodesk launcher\"))\nhl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"kitty\"), { release = true })\nhl.gesture({\n    fingers = 3,\n    direction = \"horizontal\",\n    action = \"workspace\",\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [\n    {\n      \"command\": \"neodesk launcher\",\n      \"keys\": \"SUPER + SPACE\",\n      \"release\": false\n    }\n  ],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [\n    {\n      \"action\": \"workspace\",\n      \"direction\": \"horizontal\",\n      \"fingers\": 3\n    }\n  ],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"output\": \"x\"\n    }\n  },\n  \"shortcuts\": [\n    {\n      \"command\": \"kitty\",\n      \"keys\": \"SUPER + T\",\n      \"release\": true\n    }\n  ],\n  \"unbinds\": [\n    \"A\",\n    \"B\"\n  ]\n}"
+     }
+    },
+    {
+     "error": "Hyprland rejected the change: hl.config({\n    input = {\n        nonsense = 1,\n    },\n})",
+     "applied": [],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "output": "x"
+       }
+      },
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [
+       [
+        "SUPER + SPACE",
+        "neodesk launcher",
+        false
+       ]
+      ],
+      "unbinds": [
+       "A",
+       "B"
+      ],
+      "shortcuts": [
+       [
+        "SUPER + T",
+        "kitty",
+        true
+       ]
+      ],
+      "gestures": [
+       [
+        3,
+        "horizontal",
+        "workspace"
+       ]
+      ]
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\nhl.monitor({\n    output = \"x\",\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\nhl.unbind(\"A\")\nhl.unbind(\"B\")\nhl.bind(\"SUPER + SPACE\", hl.dsp.exec_cmd(\"neodesk launcher\"))\nhl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"kitty\"), { release = true })\nhl.gesture({\n    fingers = 3,\n    direction = \"horizontal\",\n    action = \"workspace\",\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [\n    {\n      \"command\": \"neodesk launcher\",\n      \"keys\": \"SUPER + SPACE\",\n      \"release\": false\n    }\n  ],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [\n    {\n      \"action\": \"workspace\",\n      \"direction\": \"horizontal\",\n      \"fingers\": 3\n    }\n  ],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"output\": \"x\"\n    }\n  },\n  \"shortcuts\": [\n    {\n      \"command\": \"kitty\",\n      \"keys\": \"SUPER + T\",\n      \"release\": true\n    }\n  ],\n  \"unbinds\": [\n    \"A\",\n    \"B\"\n  ]\n}"
+     }
+    },
+    {
+     "applied": [],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "touchpad": {
+         "x": "y"
+        },
+        "repeat_rate": 40
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "output": "x"
+       }
+      },
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [],
+      "unbinds": [
+       "A",
+       "B"
+      ],
+      "shortcuts": [
+       [
+        "SUPER + T",
+        "kitty",
+        true
+       ]
+      ],
+      "gestures": [
+       [
+        3,
+        "horizontal",
+        "workspace"
+       ]
+      ]
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\nhl.monitor({\n    output = \"x\",\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\nhl.unbind(\"A\")\nhl.unbind(\"B\")\nhl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"kitty\"), { release = true })\nhl.gesture({\n    fingers = 3,\n    direction = \"horizontal\",\n    action = \"workspace\",\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [\n    {\n      \"action\": \"workspace\",\n      \"direction\": \"horizontal\",\n      \"fingers\": 3\n    }\n  ],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"output\": \"x\"\n    }\n  },\n  \"shortcuts\": [\n    {\n      \"command\": \"kitty\",\n      \"keys\": \"SUPER + T\",\n      \"release\": true\n    }\n  ],\n  \"unbinds\": [\n    \"A\",\n    \"B\"\n  ]\n}"
+     }
+    },
+    {
+     "applied": [],
+     "reloads": 0,
+     "settings": {
+      "config": {
+       "input": {
+        "repeat_rate": 40,
+        "touchpad": {
+         "x": "y"
+        }
+       }
+      },
+      "monitors": {
+       "eDP-1": {
+        "output": "x"
+       }
+      },
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [],
+      "unbinds": [
+       "A",
+       "B"
+      ],
+      "shortcuts": [
+       [
+        "SUPER + T",
+        "kitty",
+        true
+       ]
+      ],
+      "gestures": [
+       [
+        3,
+        "horizontal",
+        "workspace"
+       ]
+      ]
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "hl.config({ input = { kb_layout = \"us\" } })\ndofile(\"$ROOT/home/.config/neodesk/generated/hyprland-settings.lua\")  -- NeoDesk Settings (keep this line last)\n",
+      "home/.config/hypr/hyprland.lua.before-neodesk-settings": "hl.config({ input = { kb_layout = \"us\" } })",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\nhl.monitor({\n    output = \"x\",\n})\nhl.config({\n    input = {\n        touchpad = {\n            x = \"y\",\n        },\n        repeat_rate = 40,\n    },\n})\nhl.unbind(\"A\")\nhl.unbind(\"B\")\nhl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"kitty\"), { release = true })\nhl.gesture({\n    fingers = 3,\n    direction = \"horizontal\",\n    action = \"workspace\",\n})\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {\n    \"input\": {\n      \"repeat_rate\": 40,\n      \"touchpad\": {\n        \"x\": \"y\"\n      }\n    }\n  },\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [\n    {\n      \"action\": \"workspace\",\n      \"direction\": \"horizontal\",\n      \"fingers\": 3\n    }\n  ],\n  \"monitors\": {\n    \"eDP-1\": {\n      \"output\": \"x\"\n    }\n  },\n  \"shortcuts\": [\n    {\n      \"command\": \"kitty\",\n      \"keys\": \"SUPER + T\",\n      \"release\": true\n    }\n  ],\n  \"unbinds\": [\n    \"A\",\n    \"B\"\n  ]\n}"
+     }
+    }
+   ]
+  },
+  "no-config": {
+   "hyprland_lua": null,
+   "ops": [
+    {
+     "op": "set_env",
+     "name": "XCURSOR_SIZE",
+     "value": "24"
+    },
+    {
+     "op": "reopen"
+    }
+   ],
+   "results": [
+    {
+     "error": "$ROOT/home/.config/hypr/hyprland.lua does not exist; NeoDesk changes Hyprland settings only in an existing Lua config",
+     "applied": [
+      "hl.env(\"XCURSOR_SIZE\", \"24\")"
+     ],
+     "reloads": 0,
+     "settings": {
+      "config": {},
+      "monitors": {},
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {},\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [],\n  \"monitors\": {},\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    },
+    {
+     "applied": [],
+     "reloads": 0,
+     "settings": {
+      "config": {},
+      "monitors": {},
+      "env": {
+       "XCURSOR_SIZE": "24"
+      },
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"XCURSOR_SIZE\", \"24\")\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {},\n  \"env\": {\n    \"XCURSOR_SIZE\": \"24\"\n  },\n  \"gestures\": [],\n  \"monitors\": {},\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    }
+   ]
+  },
+  "included-already": {
+   "hyprland_lua": "x = 1\n-- NeoDesk Settings (keep this line last)\n",
+   "ops": [
+    {
+     "op": "set_env",
+     "name": "A",
+     "value": "b"
+    }
+   ],
+   "results": [
+    {
+     "applied": [
+      "hl.env(\"A\", \"b\")"
+     ],
+     "reloads": 0,
+     "settings": {
+      "config": {},
+      "monitors": {},
+      "env": {
+       "A": "b"
+      },
+      "binds": [],
+      "unbinds": [],
+      "shortcuts": [],
+      "gestures": []
+     },
+     "files": {
+      "home/.config/hypr/hyprland.lua": "x = 1\n-- NeoDesk Settings (keep this line last)\n",
+      "home/.config/neodesk/generated/hyprland-settings.lua": "-- Generated by NeoDesk Settings. Do not edit: change the settings in NeoDesk instead.\nhl.env(\"A\", \"b\")\n",
+      "home/.local/state/neodesk/hyprland-settings.json": "{\n  \"binds\": [],\n  \"config\": {},\n  \"env\": {\n    \"A\": \"b\"\n  },\n  \"gestures\": [],\n  \"monitors\": {},\n  \"shortcuts\": [],\n  \"unbinds\": []\n}"
+     }
+    }
+   ]
+  }
+ }
+}

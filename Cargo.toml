@@ -13,6 +13,11 @@ repository = "https://github.com/RandyNorthrup/neodesk"
 serde_json = { version = "1.0", features = ["preserve_order"] }
 toml = { version = "1.2", features = ["preserve_order"] }
 tempfile = "3"
+gio = "0.22"
+glib = "0.22"
+gio-unix = "0.22"
+fancy-regex = "0.20"
+wait-timeout = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

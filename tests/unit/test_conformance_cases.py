@@ -5,15 +5,32 @@ import subprocess
 import sys
 from pathlib import Path
 
-CASES = Path(__file__).parents[1] / "conformance" / "config_cases.json"
-MAKER = CASES.with_name("make_config_cases.py")
+import pytest
+
+FOLDER = Path(__file__).parents[1] / "conformance"
+MAKERS = {
+    "config_cases.json": "make_config_cases.py",
+    "theme_cases.json": "make_theme_cases.py",
+    "compositor_cases.json": "make_compositor_cases.py",
+    "desktop_entries_cases.json": "make_desktop_entries_cases.py",
+}
+TIMEOUT_S = 120
 
 
-def test_the_config_cases_match_the_reference() -> None:
-    before = CASES.read_text(encoding="utf-8")
+@pytest.mark.parametrize(("cases", "maker"), MAKERS.items())
+def test_the_cases_match_the_reference(cases: str, maker: str) -> None:
+    path = FOLDER / cases
+    before = path.read_text(encoding="utf-8")
     try:
-        subprocess.run([sys.executable, str(MAKER)], check=True, capture_output=True, timeout=60)  # noqa: S603
-        assert CASES.read_text(encoding="utf-8") == before, "run tests/conformance/make_config_cases.py and commit"
+        subprocess.run(  # noqa: S603 - this interpreter running the repository's own script
+            [sys.executable, str(FOLDER / maker)], check=True, capture_output=True, timeout=TIMEOUT_S
+        )
+        assert path.read_text(encoding="utf-8") == before, f"run tests/conformance/{maker} and commit"
     finally:
-        CASES.write_text(before, encoding="utf-8")
-    assert json.loads(before)["cases"], "there are cases"
+        path.write_text(before, encoding="utf-8")
+    assert json.loads(before), "there are cases"
+
+
+def test_every_case_file_has_its_maker() -> None:
+    assert sorted(p.name for p in FOLDER.glob("*_cases.json")) == sorted(MAKERS)
+    assert sorted(p.name for p in FOLDER.glob("make_*_cases.py")) == sorted(MAKERS.values())

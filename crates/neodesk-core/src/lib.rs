@@ -1,7 +1,14 @@
-//! NeoDesk's shared core: the config file, XDG paths, the request protocol between NeoDesk's processes,
-//! themes and desktop entries. Every NeoDesk binary builds on it.
+//! NeoDesk's shared core: the config file, XDG paths, the request protocol between NeoDesk's processes, themes,
+//! desktop entries, launching and the compositor. Every NeoDesk binary builds on it.
 
+pub mod compositor;
 pub mod config;
+pub mod desktop_entries;
 pub mod ipc;
+pub mod launching;
 pub mod paths;
+pub mod process;
+pub mod pyjson;
 pub mod pyrepr;
+pub mod pyvalue;
+pub mod theme;
