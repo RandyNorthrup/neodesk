@@ -4,6 +4,10 @@ No helper program runs: an object manager follows PipeWire's outputs and inputs,
 mixer plugins say when a default or a volume changes; everything is read from them directly. Volumes are on the
 cubic scale ``wpctl`` and Waybar's pulseaudio module show (100 % is the device's nominal level). When PipeWire goes
 away (it restarts with an update), the connection is made again a moment later.
+
+PipeWire reports a change a few milliseconds after it is made. A change asked for here counts as the device's level
+until PipeWire reports it (``level``), so a relative change made sooner (a volume key held down) starts where the
+previous one ends instead of from the level before it.
 """
 
 import functools
@@ -64,8 +68,16 @@ class Core(Protocol):
     def connect(self) -> bool:
         """Connect to PipeWire (this hides GObject's ``connect``: signals go through ``GObject.Object.connect``)."""
 
+    def sync(self, _cancellable: object, _callback: Callable[..., None], _data: object, /) -> None:
+        """A round trip: the callback runs once PipeWire has handled everything sent before it."""
+
+    def sync_finish(self, _result: object, /) -> bool:
+        """The outcome of ``sync``."""
+
 
 log = logging.getLogger(__name__)
+
+type Sent = Callable[[str | None], None]  # told None once PipeWire has a change, or why it may not
 
 MODULES = ("libwireplumber-module-default-nodes-api", "libwireplumber-module-mixer-api")
 DEFAULTS, MIXER = "default-nodes-api", "mixer-api"
@@ -74,6 +86,20 @@ CUBIC = 1  # the mixer's "scale" property: 0 linear, 1 cubic (what wpctl and pul
 NO_NODE = 0xFFFFFFFF  # SPA_ID_INVALID: there is no such default
 RETRY_S = 2
 PERCENT = 100
+# PipeWire keeps channel volumes as 32-bit floats: a volume it reports back is this close to the one that was set.
+VOLUME_TOLERANCE = 1e-4
+
+
+@dataclass(frozen=True)
+class Level:
+    """A device's volume on the cubic scale (1.0 = 100 %) and whether it is muted."""
+
+    volume: float
+    muted: bool
+
+    def matches(self, other: Level) -> bool:
+        """The same level, as PipeWire stores it."""
+        return self.muted == other.muted and abs(self.volume - other.volume) < VOLUME_TOLERANCE
 
 
 @dataclass(frozen=True)
@@ -108,6 +134,18 @@ def _client_properties() -> object:
     return properties
 
 
+def level_of(volume: GLib.Variant | None) -> Level | None:
+    """The mixer's answer (``a{sv}`` with "volume" and "mute"), or None without an answer."""
+    values = volume.unpack() if volume is not None else {}
+    level, mute = values.get("volume"), values.get("mute")
+    return Level(level, muted=mute is True) if isinstance(level, float) else None
+
+
+def percent_of(volume: float) -> int:
+    """A volume as ``wpctl get-volume`` prints it (two decimals), in percent."""
+    return round(float(f"{volume:.2f}") * PERCENT)
+
+
 def state_of(volume: GLib.Variant | None) -> text.VolumeState | None:
     """The mixer's answer (``a{sv}`` with "volume" and "mute") as the bar shows it, or None without an answer."""
     values = volume.unpack() if volume is not None else {}
@@ -119,11 +157,8 @@ def state_of(volume: GLib.Variant | None) -> text.VolumeState | None:
 
 def device_volume(volume: GLib.Variant | None) -> text.VolumeState | None:
     """The mixer's answer as ``wpctl get-volume`` prints it (two decimals), which the audio flyout showed."""
-    values = volume.unpack() if volume is not None else {}
-    level, mute = values.get("volume"), values.get("mute")
-    if not isinstance(level, float):
-        return None
-    return text.VolumeState(round(float(f"{level:.2f}") * PERCENT), muted=mute is True)
+    level = level_of(volume)
+    return text.VolumeState(percent_of(level.volume), muted=level.muted) if level is not None else None
 
 
 class Audio:
@@ -145,6 +180,7 @@ class Audio:
         self._defaults: Plugin | None = None
         self._mixer: Plugin | None = None
         self._retry = 0
+        self._asked: dict[int, Level] = {}  # changes made here that PipeWire has not reported yet, by device
         # From the main loop, not here: listeners must never be called while their owner is still being built
         # (a bar started before PipeWire was told "no PipeWire" before it even had its Audio).
         GLib.idle_add(self._first_connect)
@@ -205,8 +241,13 @@ class Audio:
         device = self.devices.get(node)
         if device is None or self._mixer is None:
             return
-        volume = device_volume(self._volume(node))
-        if volume != device.volume:
+        answer = self._volume(node)
+        reported, asked = level_of(answer), self._asked.get(node)
+        landed = asked is not None and reported is not None and asked.matches(reported)
+        if landed:
+            del self._asked[node]
+        volume = device_volume(answer)
+        if volume != device.volume or landed:
             self.devices[node] = replace(device, volume=volume)
             self._publish()
 
@@ -227,6 +268,7 @@ class Audio:
             # foreach, not next(): next() hands Python an empty value at the end of the list, which PyGObject refuses.
             self._nodes.new_iterator().foreach(add, None)
         self.devices = devices
+        self._asked = {node: level for node, level in self._asked.items() if node in devices}
         for kind in (SINK, SOURCE):
             answer = self._defaults.emit("get-default-node", kind) if self._defaults is not None else NO_NODE
             self.defaults[kind] = answer if isinstance(answer, int) else NO_NODE
@@ -266,6 +308,7 @@ class Audio:
             return
         self._defaults = self._mixer = self._nodes = None
         self.devices = {}
+        self._asked = {}
         self.defaults = {SINK: NO_NODE, SOURCE: NO_NODE}
         self._publish()
         if not self._retry:
@@ -277,19 +320,68 @@ class Audio:
         self._connect()
         return False
 
+    def level(self, device: int) -> Level | None:
+        """A device's volume and mute, counting a change asked for here that PipeWire has not reported yet.
+
+        The change counts until PipeWire reports that level, or the device or the connection goes.
+        """
+        if device not in self.devices:
+            return None
+        asked = self._asked.get(device)
+        return asked if asked is not None else level_of(self._volume(device))
+
+    def change(
+        self,
+        device: int,
+        *,
+        volume: float | None = None,
+        muted: bool | None = None,
+        sent: Sent | None = None,
+    ) -> Level | None:
+        """Set a device's volume (cubic scale, as shown) and/or mute it; returns the level asked for.
+
+        None: there is no such device, or no connection to PipeWire, and nothing was changed. Only what differs is
+        sent (a volume sets every channel to it, so an unchanged volume is left alone to keep the balance). ``sent``
+        is told once PipeWire has received the change (None) or that the connection went first (why); a process
+        that exits next waits for it.
+        """
+        current = self.level(device)
+        if self._mixer is None or self._core is None or current is None:
+            return None
+        wanted = Level(
+            max(0.0, volume) if volume is not None else current.volume, current.muted if muted is None else muted
+        )
+        values: dict[str, GLib.Variant] = {}
+        if abs(wanted.volume - current.volume) >= VOLUME_TOLERANCE:
+            values["volume"] = GLib.Variant("d", wanted.volume)
+        if wanted.muted != current.muted:
+            values["mute"] = GLib.Variant("b", wanted.muted)
+        if values:
+            self._asked[device] = wanted
+            self._mixer.emit("set-volume", device, GLib.Variant("a{sv}", values))
+        if sent is not None:
+            self._core.sync(None, _synced, sent)
+        return wanted
+
     def set_volume(self, device: int, percent: int) -> None:
-        """Set a device's volume (cubic scale, as shown)."""
-        if self._mixer is not None and device in self.devices:
-            level = GLib.Variant("a{sv}", {"volume": GLib.Variant("d", max(0, percent) / PERCENT)})
-            self._mixer.emit("set-volume", device, level)
+        """Set a device's volume in percent (cubic scale, as shown)."""
+        self.change(device, volume=max(0, percent) / PERCENT)
 
     def set_muted(self, device: int, *, muted: bool) -> None:
         """Mute or unmute a device."""
-        if self._mixer is not None and device in self.devices:
-            self._mixer.emit("set-volume", device, GLib.Variant("a{sv}", {"mute": GLib.Variant("b", muted)}))
+        self.change(device, muted=muted)
 
     def set_default(self, device: int) -> None:
         """Make a device the default output or input (remembered by name, as ``wpctl set-default`` does)."""
         chosen = self.devices.get(device)
         if self._defaults is not None and chosen is not None:
             self._defaults.emit("set-default-configured-node-name", chosen.media_class, chosen.name)
+
+
+def _synced(core: Core, result: object, sent: Sent) -> None:
+    try:
+        core.sync_finish(result)
+    except GLib.Error as error:  # the connection went: what was sent before it may not have arrived
+        sent(error.message)
+        return
+    sent(None)

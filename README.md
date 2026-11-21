@@ -9,13 +9,15 @@ from Waybar is still in progress.
 
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
 > host process, the desktop-wide theme engine (five themes), the live file index, the launcher, the Arc Burst dock,
-> All applications, Settings (all 16 pages), the privileged helper, `neodesk migrate` and the bar (see above). What is
+> All applications, Settings (all 16 pages), the privileged helper, `neodesk migrate`, the bar (see above) and the key
+> OSD (`neodesk osd`). What is
 > left is tracked in [PLAN.md](PLAN.md); this README lists only what exists.
 
 ## Requirements
 
 Arch Linux (or Arch-based) with Hyprland, Python 3.14, GTK 4.24+, `gtk4-layer-shell`, `python-gobject`,
-`python-cairo`, `python-tomli-w`, `libglvnd`, `libnm`, `libsecret`, and for the bar `libwireplumber` and `grim`; optional `papirus-icon-theme` for themed folder icons, NetworkManager
+`python-cairo`, `python-tomli-w`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber` (the bar and the volume keys),
+`grim` for the bar; optional `papirus-icon-theme` for themed folder icons, NetworkManager
 for the Network page, BlueZ for the Bluetooth page and a Secret Service (such as `gnome-keyring`) to save Wi-Fi and
 VPN passwords.
 
@@ -51,6 +53,7 @@ To use NeoDesk's bar instead of Waybar, run `neodesk migrate --bar` (`--bar --ro
 | `neodesk dock toggle` | Open or close the dock |
 | `neodesk apps` | Open or close All applications |
 | `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `sound`, `display`, `power`, `lock`, `notifications`, `keyboard`, `datetime`, `installed-apps`, `default-apps`, `wallpaper`, `privacy`, `about`) |
+| `neodesk osd ACTION` | A top-row key: make its change and show the rose gold card at the top right for 1.6 s. `brightness-up`/`-down` (screen, through logind), `kbd-up`/`-down` (keyboard backlight), `volume-up`/`-down` and `mute` (the default output, through WirePlumber), `media-play-pause`/`-next`/`-previous` (MPRIS), `show-brightness`/`-kbd`/`-volume`/`-media` (a card without a change). Without the resident host the change is still made, without a card |
 | `neodesk migrate [--rollback]` | Replace the desktop-menus prototypes with NeoDesk, or put them back ([docs/install.md](docs/install.md)) |
 | `neodesk migrate --bar [--rollback]` | NeoDesk's bar in place of Waybar, with Waybar's settings, or Waybar back |
 | `neodesk indexer serve` | Run the file index (normally `neodesk-indexer.service`) |
@@ -91,7 +94,10 @@ to sign in, NeoDesk opens `http://neverssl.com/` in your browser so the network 
 ```lua
 hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
 hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("neodesk osd volume-up"), { locked = true, repeating = true })
 ```
+
+All the top-row keys are in [docs/install.md](docs/install.md#the-top-row-keys).
 
 ## Development
 

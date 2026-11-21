@@ -8,6 +8,7 @@ If the compositor goes away, GTK closes the display and the process exits so sys
 
 import os
 import signal
+from collections.abc import Callable
 from typing import TYPE_CHECKING, override
 
 import gi
@@ -55,8 +56,14 @@ def install_surfaces(host: WarmHost, xdg: paths.XdgDirs) -> None:
     host.handlers.update(Surfaces(xdg).handlers())
 
 
-def serve(dirs: paths.XdgDirs | None = None) -> int:
-    """Run the warm host until SIGTERM/SIGINT or until the display closes; returns the exit status."""
+type Install = Callable[[WarmHost, paths.XdgDirs], None]
+
+
+def serve(dirs: paths.XdgDirs | None = None, install: Install = install_surfaces) -> int:
+    """Run the warm host until SIGTERM/SIGINT or until the display closes; returns the exit status.
+
+    ``install`` creates the surfaces once the display is there (the UI tests install only the one they test).
+    """
     xdg = dirs or paths.resolve()
     host = WarmHost()
     with ipc.listening(xdg.socket(SOCKET_NAME)) as server:
@@ -78,5 +85,5 @@ def serve(dirs: paths.XdgDirs | None = None) -> int:
             msg = "no Wayland display: the warm host must run inside the graphical session"
             raise RuntimeError(msg)
         display.connect("closed", lambda *_: host.quit())
-        install_surfaces(host, xdg)
+        install(host, xdg)
         return host.run([])

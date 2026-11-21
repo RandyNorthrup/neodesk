@@ -13,6 +13,18 @@ LOGIND = "org.freedesktop.login1"
 SESSION_PATH = "/org/freedesktop/login1/session/auto"
 CALL_TIMEOUT_MS = 5_000
 PERCENT = 100
+SCREENS = Path("/sys/class/backlight")
+LEDS = Path("/sys/class/leds")
+KEYBOARD_LIGHT = "kbd_backlight"  # the part of a keyboard backlight's LED name every driver uses
+
+
+def stepped(current: int, top: int, steps: int, step_percent: int, lowest: int) -> int:
+    """The raw level ``steps`` steps from ``current``, a step being ``step_percent`` of ``top`` (at least one unit).
+
+    The result stays between ``lowest`` and ``top``: a screen keeps a little light (it is never fully dark), a
+    keyboard may go off. This is desktop-osd's arithmetic, so a key press moves the light as it always did.
+    """
+    return max(lowest, min(top, current + steps * max(1, top * step_percent // PERCENT)))
 
 
 class Backlight:
@@ -35,11 +47,26 @@ class Backlight:
         if device is None:
             return None
         try:
-            top = int((device / "max_brightness").read_text(encoding="utf-8"))
-            now = int((device / "brightness").read_text(encoding="utf-8"))
-        except OSError, ValueError:
+            now, top = _levels(device)
+        except SettingError:
             return None
-        return round(now * PERCENT / top) if top else None
+        return round(now * PERCENT / top)
+
+    def step(self, steps: int, step_percent: int, lowest: int) -> int:
+        """Move the light ``steps`` steps (see ``stepped``) through logind; the level in percent afterwards.
+
+        The level is read back from the device after the change, so it is what the light is now, not what was asked.
+        """
+        device = self.device()
+        if device is None:
+            msg = "this light cannot be adjusted"
+            raise SettingError(msg)
+        now, top = _levels(device)
+        value = stepped(now, top, steps, step_percent, lowest)
+        if value != now:
+            self._set_raw(device, value)
+            now, top = _levels(device)
+        return round(now * PERCENT / top)
 
     def set_percent(self, percent: float) -> None:
         """Set the level through logind's SetBrightness."""
@@ -54,8 +81,12 @@ class Backlight:
         value = round(top * percent / PERCENT)
         if self.minimum:
             value = max(1, value)
-        bus = self.bus or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        self._set_raw(device, value)
+
+    def _set_raw(self, device: Path, value: int) -> None:
+        """Ask logind to set ``device`` to the raw ``value`` (the session may; no root needed)."""
         try:
+            bus = self.bus or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
             bus.call_sync(
                 LOGIND,
                 SESSION_PATH,
@@ -70,3 +101,17 @@ class Backlight:
         except GLib.Error as err:
             msg = f"the level was not changed: {err.message}"
             raise SettingError(msg) from err
+
+
+def _levels(device: Path) -> tuple[int, int]:
+    """(brightness, max_brightness) of a device folder; SettingError when they cannot be read or there is no range."""
+    try:
+        now = int((device / "brightness").read_text(encoding="utf-8"))
+        top = int((device / "max_brightness").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        msg = f"{device.name} could not be read: {err}"
+        raise SettingError(msg) from err
+    if top <= 0:
+        msg = f"{device.name} reports no brightness range"
+        raise SettingError(msg)
+    return now, top
