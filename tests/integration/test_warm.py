@@ -76,6 +76,15 @@ def test_ping_answers_with_the_host_pid(warm_host: tuple[Session, Path]) -> None
     assert result["pid"] != os.getpid()
 
 
+def test_the_native_desktop_process_answers(warm_host: tuple[Session, Path]) -> None:
+    """`neodesk warm` runs the native desktop process (its Python part runs beside it, handed requests over)."""
+    _session, sock = warm_host
+    result = timed(sock, ipc.Request("ping"))
+    assert isinstance(result, dict)
+    exe = Path(f"/proc/{result['pid']}/exe").resolve().name
+    assert exe == "neodesk-shell", f"the desktop process runs as {exe}"
+
+
 def test_unknown_commands_and_malformed_requests_are_rejected(warm_host: tuple[Session, Path]) -> None:
     _session, sock = warm_host
     with pytest.raises(ipc.RemoteError, match="unknown command 'nope'"):

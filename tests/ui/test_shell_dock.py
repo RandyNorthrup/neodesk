@@ -20,6 +20,7 @@ REDUCED = '[appearance]\nanimations = "off"\n'
 QUIET = "[search]\nweb_suggestions = false\nbrowser_history = false\n"
 TILES = ["Test Browser", "All applications", "Calculator"]
 ORB = "NeoDesk dock"
+SLOW = "[dock]\nanimation_speed = 0.25\n"  # a burst long enough to be seen under way
 SETTLE_S = 1.0
 COMMITS_WINDOW_S = 2.0
 COMMIT = re.compile(r"wl_surface#\d+\.commit\(\)")
@@ -273,6 +274,22 @@ def test_reduced_motion_opens_at_once(tmp_path: Path) -> None:
         assert shown_tiles(shell) == TILES, "reduced motion opens instantly"
         sizes = tile_sizes(shell)
         assert all(abs(w - 56) < 1 for _x, _y, w in sizes.values()), "at their full size"
+
+
+def test_the_animations_setting_reaches_the_running_dock(tmp_path: Path) -> None:
+    with running(tmp_path, config(PINS, QUIET, SLOW), gpu=True) as shell:
+
+        def opens_at_once() -> bool:
+            shell.request("dock", action="toggle")
+            sizes = tile_sizes(shell)
+            at_once = shown_tiles(shell) == TILES and all(abs(w - 56) < 1 for _x, _y, w in sizes.values())
+            shell.request("dock", action="toggle")
+            assert wait_for(lambda: shown_tiles(shell) == []), "the dock closes"
+            return at_once
+
+        assert not opens_at_once(), "with animations the tiles burst out"
+        shell.configure(config(PINS, QUIET, SLOW, REDUCED))
+        assert wait_for(opens_at_once), "the Animations setting reaches the running dock: False"
 
 
 def test_the_dock_moves_to_the_monitor_its_settings_name(tmp_path: Path) -> None:
