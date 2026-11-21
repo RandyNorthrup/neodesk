@@ -105,3 +105,15 @@ def test_remote_errors_lose_gdbus_prefix() -> None:
         Gio.io_error_quark(), "Timeout was reached", int(Gio.IOErrorEnum.TIMED_OUT)
     )
     assert timedate.plain(local) == "Timeout was reached"
+
+
+def test_without_timedated_nothing_is_read_and_changes_say_why() -> None:
+    source = timedate.TimeDate(None)
+    source.refresh()
+    assert source.state is None
+    zones: list[list[str]] = []
+    source.zones(zones.append)
+    assert zones == [[]]
+    told: list[str] = []
+    source.set_timezone("Asia/Kolkata", told.append)
+    assert told == ["Failed to set time zone: timedated is not available"]

@@ -117,6 +117,52 @@ class Scenario:
         say("Esc closes the menu without choosing", not self.menu.get_visible() and self.chosen == [1])
         state = mute.get_accessible_role() == Gtk.AccessibleRole.MENU_ITEM_CHECKBOX
         say("a check item is a checkbox menu item for screen readers", state)
+        self.menu.popup_at(4, 4)
+        when(self.laid_out, self.step_hover)
+
+    def motion(self, signal: str, line: Gtk.Widget | None = None) -> None:
+        """The pointer as GTK reports it to the menu (its motion controller), over the middle of ``line``."""
+        box = self.menu.menu
+        controller = next(c for c in box.observe_controllers() if isinstance(c, Gtk.EventControllerMotion))
+        if signal == "leave":
+            controller.emit("leave")
+            return
+        assert line is not None
+        ok, bounds = line.compute_bounds(box)
+        assert ok
+        controller.emit(signal, bounds.get_x() + bounds.get_width() / 2, bounds.get_y() + bounds.get_height() / 2)
+
+    def step_hover(self) -> None:
+        box = self.menu.menu
+        open_, quit_, more = box.items()[0], box.items()[1], box.items()[2]
+        self.motion("enter", open_)
+        say("the pointer over an item selects it", self.menu.selected is open_)
+        self.motion("motion", quit_)
+        say("a disabled item under the pointer selects nothing", self.menu.selected is None)
+        self.motion("motion", more)
+        self.motion("leave")
+        GLib.timeout_add(traymenu.SUBMENU_DELAY_MS * 2, self.step_left_early, more)
+
+    def step_left_early(self, more: traymenu.MenuItem) -> bool:
+        say(
+            "leaving before the delay opens no submenu and drops the selection",
+            more.submenu is None and self.menu.selected is None,
+        )
+        self.motion("motion", more)
+        when(lambda: more.submenu is not None and more.submenu.get_visible(), lambda: self.step_rested(more))
+        return False
+
+    def step_rested(self, more: traymenu.MenuItem) -> None:
+        say("resting on an item with a submenu opens it after GTK 3's delay", more.submenu is not None)
+        self.motion("leave")
+        say("leaving keeps an open submenu's item selected", self.menu.selected is more)
+        separator = next(line for line in self.menu.menu.lines if isinstance(line, Gtk.Separator))
+        self.motion("enter", separator)
+        when(lambda: more.submenu is None, self.step_separator)
+
+    def step_separator(self) -> None:
+        say("moving onto a separator closes the submenu and selects nothing", self.menu.selected is None)
+        self.menu.popdown()
         self.loop.quit()
 
 

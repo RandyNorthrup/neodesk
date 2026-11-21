@@ -125,6 +125,38 @@ def test_migrate_command_runs_and_rolls_back(
     assert "/x/.local/bin/launcher" in (hypr / "hyprland.lua").read_text(encoding="utf-8")
 
 
+def test_migrate_bar_switches_and_gives_waybar_back(
+    xdg_env: paths.XdgDirs, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hypr = xdg_env.config_home / "hypr"
+    hypr.mkdir(parents=True)
+    (hypr / "hyprland.lua").write_text('hl.exec_cmd("waybar")\nhl.exec_cmd("mako")\n', encoding="utf-8")
+    monkeypatch.setattr(cli, "SYSTEMCTL", "/usr/bin/true")  # the bar's unit "exists", nothing is changed
+    asked: list[str] = []
+
+    def waybar(action: str) -> int:  # never the real Waybar
+        asked.append(action)
+        return 0
+
+    started: list[list[str]] = []
+
+    def spawn(argv: Sequence[str], _env: Mapping[str, str] | None = None) -> None:
+        started.append(list(argv))
+
+    monkeypatch.setattr(cli, "_waybar", waybar)
+    monkeypatch.setattr("neodesk.launching.spawn", spawn)
+    assert cli.main(["migrate", "--bar"]) == cli.EXIT_OK
+    assert "NeoDesk's bar is on" in capsys.readouterr().out
+    assert asked == ["pgrep", "pkill"]
+    assert config.load(xdg_env.config_file).bar.enabled
+    assert cli.main(["migrate", "--bar", "--rollback"]) == cli.EXIT_OK
+    assert "Waybar is back." in capsys.readouterr().out
+    assert started == [["waybar"]]
+    assert 'hl.exec_cmd("waybar")' in (hypr / "hyprland.lua").read_text(encoding="utf-8")
+    assert cli.main(["migrate", "--bar", "--rollback"]) == cli.EXIT_FAILED
+    assert "nothing to roll back" in capsys.readouterr().err
+
+
 HELP = Path(__file__).parents[1] / "golden" / "cli" / "help.txt"
 
 

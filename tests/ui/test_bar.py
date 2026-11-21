@@ -107,6 +107,12 @@ def test_the_tray_menu_is_waybars_gtk3_menu(xdg_env: paths.XdgDirs, tmp_path: Pa
         "a disabled item cannot be chosen: True",
         "Esc closes the menu without choosing: True",
         "a check item is a checkbox menu item for screen readers: True",
+        "the pointer over an item selects it: True",
+        "a disabled item under the pointer selects nothing: True",
+        "leaving before the delay opens no submenu and drops the selection: True",
+        "resting on an item with a submenu opens it after GTK 3's delay: True",
+        "leaving keeps an open submenu's item selected: True",
+        "moving onto a separator closes the submenu and selects nothing: True",
     ]
 
 

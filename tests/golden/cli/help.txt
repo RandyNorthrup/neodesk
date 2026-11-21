@@ -103,8 +103,9 @@ options:
   -h, --help  show this help message and exit
 
 == migrate
-usage: neodesk migrate [-h] [--rollback]
+usage: neodesk migrate [-h] [--rollback] [--bar]
 
 options:
   -h, --help  show this help message and exit
   --rollback  put everything back as it was before
+  --bar       NeoDesk's bar in place of Waybar (with --rollback: back)
