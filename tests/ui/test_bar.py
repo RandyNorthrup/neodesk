@@ -185,11 +185,14 @@ def test_the_bar_looks_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path) -> No
 
 
 def _differing(a: GdkPixbuf.Pixbuf, b: GdkPixbuf.Pixbuf) -> int:
+    """Pixels where a channel differs by more than NOISE (the sizes must match)."""
     pa, pb = a.get_pixels(), b.get_pixels()
     stride_a, stride_b, ca, cb = a.get_rowstride(), b.get_rowstride(), a.get_n_channels(), b.get_n_channels()
-    count = 0
+    width, count = a.get_width(), 0
     for y in range(a.get_height()):
-        for x in range(a.get_width()):
+        if ca == cb and pa[y * stride_a : y * stride_a + width * ca] == pb[y * stride_b : y * stride_b + width * cb]:
+            continue  # an identical row (most of a whole-output picture): no pixel to look at
+        for x in range(width):
             i, j = y * stride_a + x * ca, y * stride_b + x * cb
             if max(abs(pa[i + k] - pb[j + k]) for k in range(3)) > NOISE:
                 count += 1

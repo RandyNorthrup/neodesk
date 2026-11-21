@@ -1759,6 +1759,33 @@ DRILLS = [
         _pytest("tests/ui/test_osd.py", "-k", "look"),
         r"cards that differ from the reviewed pictures \(pixels\): \{'brightness': [1-9]",
     ),
+    Drill(
+        "flyout-look-row-padding",
+        "AC-BAR-6: the flyout look test rejects a menu row padded otherwise than desktop-menus' rows",
+        "src/neodesk/bar/flyouts/frame.py",
+        "window.dropdown row { padding: 6px 10px;",
+        "window.dropdown row { padding: 7px 10px;",
+        _pytest("tests/ui/test_flyouts.py"),
+        r"flyouts that differ from desktop-menus' \(pixels\): \{'sound': [1-9]",
+    ),
+    Drill(
+        "flyout-look-edge-gap",
+        "AC-BAR-6: the flyout look test rejects a flyout kept farther from the screen edge than the original was",
+        "src/neodesk/bar/flyouts/frame.py",
+        "EDGE_GAP = 8  # minimum distance from the screen edges",
+        "EDGE_GAP = 10  # minimum distance from the screen edges",
+        _pytest("tests/ui/test_flyouts.py"),
+        r"flyouts that differ from desktop-menus' \(pixels\): \{'sound': [1-9]",
+    ),
+    Drill(
+        "flyout-look-clock-face",
+        "AC-BAR-6: the flyout look test rejects a clock face padded otherwise than clock_menu's",
+        "src/neodesk/bar/flyouts/clock.py",
+        "padding: 12px 16px 14px 16px;",
+        "padding: 12px 16px 12px 16px;",
+        _pytest("tests/ui/test_flyouts.py"),
+        r"flyouts that differ from desktop-menus' \(pixels\): \{'clock': [1-9]",
+    ),
     # The Settings criteria's gaps (PLAN.md assessment 2026-11-20): the bugs their tests found, and a sample.
     Drill(
         "test-icon-theme-installed",
