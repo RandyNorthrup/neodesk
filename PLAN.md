@@ -247,10 +247,9 @@ Criteria only partly proven by tests (the behaviour exists; these parts have no 
 | AC-BAR-1 | neodesk-bar.service; "without polling" (the battery has a minute timer) |
 | AC-BAR-6 | pixel identity of the flyouts (compared by hand, no goldens); no program started; the power flyout following changes while open |
 
-Hazard on the owner's machine: `~/.local/state/neodesk/migration.json` was written by an earlier `neodesk migrate`
-that still moved the desktop-menus scripts and edited Waybar's configuration; those files were restored by hand
-since. A `neodesk migrate --rollback` now would put back stale copies (this morning's `hyprland.lua` among them)
-over the current files. It must be reconciled with the owner before any rollback.
+Reconciled on the owner's machine (2026-11-20): `migration.json` had been written by an earlier `neodesk migrate`
+whose files were partly restored by hand since, and a rollback restored whole files; both records were rebuilt as
+line changes (old ones kept as `*.before-reconcile`) and check out against the files as they are.
 
 Performance findings (for the performance pass):
 
@@ -1452,7 +1451,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-MIGRATE",
       "given": "The owner's machine with the Python prototypes",
       "when": "`neodesk migrate` runs",
-      "then": "The prototypes NeoDesk recreates (launcher, password agent, captive portal, file index) are archived as .before-neodesk and their services disabled, NeoDesk units and binds are enabled; Waybar's configuration and the desktop-menus flyouts are left untouched (owner, 2026-11-20: until NeoDesk's own bar exists); `neodesk migrate --rollback` restores the previous state byte-identical",
+      "then": "The prototypes NeoDesk recreates (launcher, password agent, captive portal, file index) are archived as .before-neodesk and their services disabled, NeoDesk units and binds are enabled; Waybar's configuration and the desktop-menus flyouts are left untouched (owner, 2026-11-20: until NeoDesk's own bar exists); `neodesk migrate --rollback` undoes exactly the migration's own changes (a file left as the migration wrote it comes back byte-identical; later changes to it stay), and changes nothing when it cannot",
       "checks": [
         "behavior",
         "red"
@@ -1546,7 +1545,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-BAR",
       "given": "Waybar started by Hyprland with the owner's config",
       "when": "neodesk migrate --bar runs (and later --bar --rollback)",
-      "then": "[bar] gets Waybar's click commands (desktop-menus' flyout scripts give way to the built-in flyouts) and the workspace-preview settings, enabled = true; Waybar's start line leaves hyprland.lua; Waybar stops and neodesk-bar.service is enabled; every changed file is kept as .before-neodesk-bar, and the rollback restores them byte-identical, disables the bar and starts Waybar again",
+      "then": "[bar] gets Waybar's click commands (desktop-menus' flyout scripts give way to the built-in flyouts) and the workspace-preview settings, enabled = true; Waybar's start line leaves hyprland.lua; Waybar stops and neodesk-bar.service is enabled; every changed file is kept as .before-neodesk-bar, and the rollback undoes exactly the switch's own changes (later changes stay), disables the bar and starts Waybar again",
       "checks": [
         "behavior",
         "red"

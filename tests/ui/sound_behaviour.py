@@ -16,6 +16,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 from neodesk import config  # noqa: E402
 from neodesk.bar import audio, bars, text, window  # noqa: E402
 from neodesk.bar.flyouts import battery, frame, sound  # noqa: E402
+from tests.ui.screen import blue_pixels  # noqa: E402
 from tests.ui.waiting import when  # noqa: E402
 
 CONFIG = Path(__file__).parents[1] / "fixtures" / "pipewire" / "null-sink.conf"
@@ -92,6 +93,7 @@ class Scenario:
             isinstance(selected, frame.MenuRow) and selected.item.active and selected.item.cells["name"] == "Test sink",
         )
         say("the sliders show the defaults' volumes", [c.value for c, _s, _l in menu.sliders] == [100, 100])
+        say("nothing in it is GTK's blue: sliders, focus and selection use the theme", blue_pixels() == 0)
         menu.search.set_text("second")  # the entry reports the change after its search delay
         when(lambda: names(self.menu) == ["Second test sink"], self.searched)
 

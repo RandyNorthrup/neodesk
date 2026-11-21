@@ -4,11 +4,16 @@
 over from the prototypes'. The Waybar flyouts (desktop-menus and the *-menu scripts), the key OSD and the window
 switcher stay exactly as they are, and Waybar's configuration is never touched.
 
-Every file changed or moved is first kept as ``<name>.before-neodesk``; a manifest in the state folder records
-what was done (with the originals' SHA-256), so a rollback restores the previous state byte-identical.
+Every file changed or moved is first kept as ``<name>.before-neodesk``, and a manifest in the state folder records
+what was done. An edit is recorded as the exact lines it changed, so a rollback reverses those lines and keeps
+whatever else changed in the file since (Settings' own lines, later edits by hand); a file left as the migration
+wrote it comes back byte-identical. A rollback checks everything first and changes nothing when a recorded line is
+no longer there, or a moved file is back with other content.
 """
 
+import difflib
 import hashlib
+import itertools
 import json
 import re
 import shlex
@@ -77,6 +82,133 @@ class Layout:
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Hunk:
+    """One change to a file: the lines it had before and the lines it has after (each found exactly once)."""
+
+    before: tuple[str, ...]
+    after: tuple[str, ...]
+
+
+def _find(lines: Sequence[str], block: Sequence[str]) -> list[int]:
+    """Where ``block`` starts in ``lines`` (whole lines only)."""
+    size = len(block)
+    return [i for i in range(len(lines) - size + 1) if list(lines[i : i + size]) == list(block)]
+
+
+def hunks(before: str, after: str) -> list[Hunk]:
+    """The changes from ``before`` to ``after``, each with just enough neighbouring lines to be found again."""
+    old, new = before.splitlines(keepends=True), after.splitlines(keepends=True)
+    found: list[Hunk] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=old, b=new, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        start_a, end_a, start_b, end_b = i1, i2, j1, j2
+        # Widen with unchanged neighbours until the new lines are found once (a removal has none of its own).
+        while end_b == start_b or len(_find(new, new[start_b:end_b])) != 1:
+            if end_b < len(new) and (end_b - start_b) % 2 == 0:
+                end_a, end_b = end_a + 1, end_b + 1
+            elif start_b > 0:
+                start_a, start_b = start_a - 1, start_b - 1
+            elif end_b < len(new):
+                end_a, end_b = end_a + 1, end_b + 1
+            else:
+                break  # the whole file: found once by definition
+        found.append(Hunk(tuple(old[start_a:end_a]), tuple(new[start_b:end_b])))
+    return found
+
+
+def revert(text: str, changes: Sequence[Hunk], name: str) -> str:
+    """``text`` with ``changes`` undone; MigrationError (naming ``name``) when a change is no longer there."""
+    lines = text.splitlines(keepends=True)
+    spans = []
+    for change in changes:
+        where = _find(lines, change.after)
+        if len(where) != 1:
+            shown = "".join(change.after).strip() or "(the end of the file)"
+            msg = f"{name} no longer has the lines the migration wrote ({shown!r}); nothing was rolled back"
+            raise MigrationError(msg)
+        spans.append((where[0], where[0] + len(change.after), change.before))
+    spans.sort()
+    if any(a[1] > b[0] for a, b in itertools.pairwise(spans)):
+        msg = f"{name} changed around the migration's lines; nothing was rolled back"
+        raise MigrationError(msg)
+    for start, end, before in reversed(spans):
+        lines[start:end] = before
+    return "".join(lines)
+
+
+def _record(changes: Sequence[Hunk]) -> list[dict[str, list[str]]]:
+    return [{"before": list(c.before), "after": list(c.after)} for c in changes]
+
+
+def _hunks_of(recorded: Sequence[dict[str, list[str]]]) -> list[Hunk]:
+    return [Hunk(tuple(c["before"]), tuple(c["after"])) for c in recorded]
+
+
+@dataclass(frozen=True)
+class Undo:
+    """What a rollback will write, checked in full before anything is touched."""
+
+    texts: dict[Path, str]  # edited files and their contents once the changes are undone
+    moves: dict[Path, Path]  # backup -> original, for files that are not back yet
+    duplicates: list[Path]  # backups of moved files that are back with the same content
+
+
+def plan_undo(record: dict[str, object], backup_suffix: str) -> Undo:
+    """Check a manifest against the files as they are now; MigrationError if any of it cannot be undone."""
+    if "edited" in record and "changes" not in record:
+        msg = "recorded by an older NeoDesk, which could only restore whole files; nothing was rolled back"
+        raise MigrationError(msg)
+    changes, moved = record.get("changes", {}), record.get("moved", {})
+    if not isinstance(changes, dict) or not isinstance(moved, dict):
+        msg = "the migration record is damaged; nothing was rolled back"
+        raise MigrationError(msg)
+    texts: dict[Path, str] = {}
+    for name, recorded in changes.items():
+        path = Path(name)
+        if not path.is_file():
+            msg = f"{path} is gone; nothing was rolled back"
+            raise MigrationError(msg)
+        texts[path] = revert(path.read_text(encoding="utf-8"), _hunks_of(recorded), path.name)
+    moves: dict[Path, Path] = {}
+    duplicates: list[Path] = []
+    for name, digest in moved.items():
+        path = Path(name)
+        backup = path.with_name(path.name + backup_suffix)
+        if not backup.is_file() or _sha(backup) != digest:
+            msg = f"{backup} is missing or changed since the migration; nothing was rolled back"
+            raise MigrationError(msg)
+        if path.exists():
+            if not path.is_file() or _sha(path) != digest:
+                msg = f"{path} is back with other content; nothing was rolled back"
+                raise MigrationError(msg)
+            duplicates.append(backup)  # put back by hand already
+        else:
+            moves[backup] = path
+    return Undo(texts, moves, duplicates)
+
+
+def apply_undo(undo: Undo, backup_suffix: str) -> list[str]:
+    """Write what ``plan_undo`` checked; a backup that now matches its file is removed."""
+    done = []
+    for path, text in undo.texts.items():
+        path.write_text(text, encoding="utf-8")
+        backup = path.with_name(path.name + backup_suffix)
+        if backup.is_file() and backup.read_bytes() == path.read_bytes():
+            backup.unlink()
+            done.append(f"restored {path.name}")
+        else:
+            done.append(f"undid the migration's lines in {path.name} (later changes kept; {backup.name} kept)")
+    for backup, path in undo.moves.items():
+        backup.replace(path)
+        done.append(f"restored {path.name}")
+    for backup in undo.duplicates:
+        backup.unlink()
+        done.append(f"{backup.name.removesuffix(backup_suffix)} was already back")
+    return done
 
 
 def edit_hyprland(text: str) -> str:
@@ -177,12 +309,12 @@ class Migration:
 
     def _keep_and_write(
         self, edits: list[tuple[Path, str]], moves: list[Path], wallpaper: str | None, done: list[str]
-    ) -> dict[str, dict[str, str]]:
-        kept: dict[str, dict[str, str]] = {"edited": {}, "moved": {}, "created": {}}
+    ) -> dict[str, dict[str, object]]:
+        kept: dict[str, dict[str, object]] = {"changes": {}, "moved": {}, "created": {}}
         for path, after in edits:
             backup = path.with_name(path.name + BACKUP)
             backup.write_bytes(path.read_bytes())
-            kept["edited"][str(path)] = _sha(backup)
+            kept["changes"][str(path)] = _record(hunks(path.read_text(encoding="utf-8"), after))
             path.write_text(after, encoding="utf-8")
             done.append(f"edited {path.name} (kept {backup.name})")
         if wallpaper is not None and not self.layout.config_file.is_file():
@@ -213,24 +345,15 @@ class Migration:
         return done
 
     def rollback(self) -> list[str]:
-        """Put everything back as it was before the migration (byte-identical)."""
+        """Undo the migration: its lines and moves reversed, the prototypes' services back as they were."""
         if not self.done():
             msg = "nothing to roll back: NeoDesk has not migrated this account"
             raise MigrationError(msg)
         record = json.loads(self.layout.manifest.read_text(encoding="utf-8"))
-        kept = {**record["edited"], **record["moved"]}
-        for name, digest in kept.items():  # check every copy before touching anything
-            backup = Path(name).with_name(Path(name).name + BACKUP)
-            if not backup.is_file() or _sha(backup) != digest:
-                msg = f"{backup} is missing or changed since the migration; nothing was rolled back"
-                raise MigrationError(msg)
-        done = []
+        undo = plan_undo(record, BACKUP)  # everything is checked before anything is touched
         for unit in NEODESK_UNITS:
             self.systemctl(["disable", "--now", f"{unit}.service"])
-        for name in kept:
-            path = Path(name)
-            path.with_name(path.name + BACKUP).replace(path)
-            done.append(f"restored {path.name}")
+        done = apply_undo(undo, BACKUP)
         done += _remove_created(record.get("created", {}))
         self.systemctl(["daemon-reload"])
         for unit in record["enabled"]:
@@ -415,13 +538,13 @@ class BarSwitch:
                 msg = f"{path.name}{BAR_BACKUP} already exists; move it away first so nothing is overwritten"
                 raise MigrationError(msg)
         done: list[str] = []
-        edited: dict[str, str] = {}
+        changes: dict[str, object] = {}
         created: dict[str, str] = {}
         for path, after in edits:
             if path.is_file():
                 backup = path.with_name(path.name + BAR_BACKUP)
                 backup.write_bytes(path.read_bytes())
-                edited[str(path)] = _sha(backup)
+                changes[str(path)] = _record(hunks(path.read_text(encoding="utf-8"), after))
                 done.append(f"edited {path.name} (kept {backup.name})")
                 path.write_text(after, encoding="utf-8")
             else:
@@ -429,7 +552,7 @@ class BarSwitch:
                 path.write_text(after, encoding="utf-8")
                 created[str(path)] = _sha(path)
                 done.append(f"created {path.name}")
-        record = {"edited": edited, "created": created, "waybar_was_running": self.waybar_running()}
+        record = {"changes": changes, "created": created, "waybar_was_running": self.waybar_running()}
         self.layout.manifest.parent.mkdir(parents=True, exist_ok=True)
         self.layout.manifest.write_text(json.dumps(record, indent=2), encoding="utf-8")
         if record["waybar_was_running"]:
@@ -440,22 +563,14 @@ class BarSwitch:
         return done
 
     def rollback(self) -> list[str]:
-        """Put Waybar back: the files byte-identical, NeoDesk's bar off, Waybar started if it was running."""
+        """Put Waybar back: the switch's lines undone, NeoDesk's bar off, Waybar started if it was running."""
         if not self.done():
             msg = "nothing to roll back: NeoDesk's bar has not taken over"
             raise MigrationError(msg)
         record = json.loads(self.layout.manifest.read_text(encoding="utf-8"))
-        for name, digest in record["edited"].items():  # check every copy before touching anything
-            backup = Path(name).with_name(Path(name).name + BAR_BACKUP)
-            if not backup.is_file() or _sha(backup) != digest:
-                msg = f"{backup} is missing or changed since the switch; nothing was rolled back"
-                raise MigrationError(msg)
+        undo = plan_undo(record, BAR_BACKUP)  # everything is checked before anything is touched
         self.systemctl(["disable", "--now", f"{BAR_UNIT}.service"])
-        done = [f"stopped {BAR_UNIT}"]
-        for name in record["edited"]:
-            path = Path(name)
-            path.with_name(path.name + BAR_BACKUP).replace(path)
-            done.append(f"restored {path.name}")
+        done = [f"stopped {BAR_UNIT}", *apply_undo(undo, BAR_BACKUP)]
         done += _remove_created(record.get("created", {}))
         if record.get("waybar_was_running"):
             self.start_waybar()

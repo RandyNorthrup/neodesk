@@ -6,6 +6,7 @@ never touched (pointing the bar at Settings pages instead was wrong).
 Rolling back restores every file byte-identical.
 """
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import override
@@ -168,3 +169,77 @@ def test_an_existing_config_keeps_its_other_settings(layout: migrate.Layout, tmp
     assert (migrated.appearance.theme, migrated.wallpaper.mode) == ("slate", "image")
     migrate.Migration(layout, systemd).rollback()
     assert snapshot(tmp_path) == before
+
+
+HYPR_BEFORE = """hl.on("hyprland.start", function()
+    hl.exec_cmd("systemctl --user start hyprpolkitagent captive-portal desktop-osd")
+    hl.exec_cmd("waybar")
+    hl.exec_cmd("swaybg -c 000000 -i /x/arch.png -m fit")
+end)
+hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("/x/.local/bin/launcher"))
+"""
+
+
+def test_line_changes_find_their_way_back() -> None:
+    after = migrate.edit_hyprland(HYPR_BEFORE) + 'dofile("settings.lua")\n'
+    changes = migrate.hunks(HYPR_BEFORE, after)
+    assert migrate.revert(after, changes, "hyprland.lua") == HYPR_BEFORE
+    later = after.replace('    hl.exec_cmd("waybar")\n', "") + "-- mine\n"  # other tools and the owner change it too
+    undone = migrate.revert(later, changes, "hyprland.lua")
+    assert "swaybg -c 000000" in undone
+    assert "/x/.local/bin/launcher" in undone
+    assert "captive-portal" in undone
+    assert "-- mine" in undone
+    assert 'exec_cmd("waybar")' not in undone  # not the migration's to put back
+    with pytest.raises(migrate.MigrationError, match="no longer has the lines"):
+        migrate.revert(later.replace("neodesk launcher", "fuzzel"), changes, "hyprland.lua")
+
+
+def test_repeated_lines_are_found_by_their_neighbours() -> None:
+    before = "a\n\nb\n\nc\n"
+    after = "a\n\nb\n\n\nc\n"  # one more blank line, among others
+    changes = migrate.hunks(before, after)
+    assert all(len(c.after) > 1 for c in changes)  # widened until found once
+    assert migrate.revert(after, changes, "f") == before
+
+
+def test_rollback_keeps_what_changed_since(layout: migrate.Layout) -> None:
+    systemd = Systemd()
+    lua = layout.hyprland_lua
+    lua.write_text(HYPR_BEFORE, encoding="utf-8")
+    migrate.Migration(layout, systemd).run()
+    lua.write_text(lua.read_text(encoding="utf-8") + 'dofile("settings.lua")\n', encoding="utf-8")
+    migrate.Migration(layout, systemd).rollback()
+    text = lua.read_text(encoding="utf-8")
+    assert "/x/.local/bin/launcher" in text
+    assert 'dofile("settings.lua")' in text
+    assert lua.with_name("hyprland.lua.before-neodesk").exists()
+
+
+def test_a_file_put_back_by_hand_is_accepted(layout: migrate.Layout) -> None:
+    systemd = Systemd()
+    migrate.Migration(layout, systemd).run()
+    moved = next(Path(p) for p in json.loads(layout.manifest.read_text(encoding="utf-8"))["moved"])
+    backup = moved.with_name(moved.name + migrate.BACKUP)
+    moved.write_bytes(backup.read_bytes())  # restored by hand, as it was
+    done = migrate.Migration(layout, systemd).rollback()
+    assert f"{moved.name} was already back" in done
+    assert not backup.exists()
+
+
+def test_a_file_back_with_other_content_stops_the_rollback(layout: migrate.Layout) -> None:
+    systemd = Systemd()
+    migrate.Migration(layout, systemd).run()
+    moved = next(Path(p) for p in json.loads(layout.manifest.read_text(encoding="utf-8"))["moved"])
+    moved.write_text("something else\n", encoding="utf-8")
+    with pytest.raises(migrate.MigrationError, match="back with other content"):
+        migrate.Migration(layout, systemd).rollback()
+    assert layout.manifest.exists()
+
+
+def test_a_record_from_an_older_neodesk_is_not_rolled_back(layout: migrate.Layout) -> None:
+    systemd = Systemd()
+    layout.manifest.parent.mkdir(parents=True, exist_ok=True)
+    layout.manifest.write_text(json.dumps({"edited": {"/x": "0"}, "moved": {}, "enabled": [], "active": []}))
+    with pytest.raises(migrate.MigrationError, match="older NeoDesk"):
+        migrate.Migration(layout, systemd).rollback()

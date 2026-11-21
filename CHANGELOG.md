@@ -45,7 +45,7 @@ All notable changes to NeoDesk are recorded here. The format follows
   standard way; the terminal role uses `xdg-terminals.list`, which the dock's terminal pin now follows.
 - `neodesk migrate [--rollback]`: replaces the prototypes' password agent, captive-portal helper, file index and
   launcher with NeoDesk's and carries the swaybg wallpaper over, keeping every changed file as `.before-neodesk`;
-  Waybar and its flyouts are left untouched; rollback restores everything byte-identical.
+  Waybar and its flyouts are left untouched; rollback undoes exactly the lines it changed (later changes stay).
 - A release workflow (a tag, pyproject and CHANGELOG heading check, gates, sdist and wheel, a CycloneDX SBOM of the
   locked runtime dependencies, checksums, an AUR-ready PKGBUILD, build-provenance and SBOM attestations, a draft
   release) and `docs/install.md`.
@@ -65,7 +65,7 @@ All notable changes to NeoDesk are recorded here. The format follows
   Wi-Fi & VPN (NetworkManager). A second click on an item closes its flyout; a click on another item swaps them.
 - The bar follows its settings: changes to `[bar]` apply at once, and `enabled = false` ends it.
 - `neodesk migrate --bar [--rollback]`: NeoDesk's bar takes over from Waybar with Waybar's settings (desktop-menus'
-  flyout scripts give way to the built-in flyouts), and Waybar comes back byte-identical on rollback.
+  flyout scripts give way to the built-in flyouts), and Waybar comes back on rollback.
 - Dock arc spacing and magnification (`[dock] arc_spacing`, `magnification`; Settings > Dock > Advanced): spacing
   widens or tightens the gaps between the tiles (the arc never grows past its full width; tiles shrink instead),
   and magnification grows the tile under the pointer, and its neighbours less, while the dock is open, as on the
@@ -81,6 +81,10 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+
+- A migration rollback restored whole files, which would have undone every change made to them since (Settings'
+  own lines, edits by hand) and overwritten files already put back by hand. It now undoes only the migration's own
+  lines, accepts files put back unchanged, and refuses, changing nothing, when it cannot tell what to undo.
 
 - Settings left `pactl` watchers running after it closed.
 - The dock's monitor setting was saved but never applied; the dock now shows on the chosen output (and follows

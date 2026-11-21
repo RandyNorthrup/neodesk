@@ -2689,6 +2689,76 @@
       "ok": true,
       "seconds": 8.7,
       "source_revision": "34fb406521da43ca294190ae452272250416ef88+uncommitted"
+    },
+    "rollback-keeps-later-changes": {
+      "name": "rollback-keeps-later-changes",
+      "claim": "the migration test rejects a rollback that puts back the whole file instead of the migration's own lines",
+      "path": "src/neodesk/migrate.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_migrate.py"
+      ],
+      "expected": "FAILED .*test_line_changes_find_their_way_back",
+      "baseline_exit": 0,
+      "mutated_sha256": "dcf4ac9e4537cb087efeb327351fdc033c5b8bcb41fb085fb342f9b88da2c3b0",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_migrate.py::test_line_changes_find_their_way_back",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.9,
+      "source_revision": "8c559f69e150721d9558dcd0c95ce176a892c623+uncommitted"
+    },
+    "flyout-no-blue": {
+      "name": "flyout-no-blue",
+      "claim": "the sound flyout test rejects GTK's blue outline on the volume sliders",
+      "path": "src/neodesk/bar/flyouts/frame.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "sound"
+      ],
+      "expected": "nothing in it is GTK's blue: sliders, focus and selection use the theme: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "ebb97abefc95c98f5bacec567eaaf4f294649bd0106210e4c11b5f31751abe2f",
+      "mutated_exit": 1,
+      "observed": "nothing in it is GTK's blue: sliders, focus and selection use the theme: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 51.5,
+      "source_revision": "8c559f69e150721d9558dcd0c95ce176a892c623+uncommitted"
+    },
+    "focused-field-no-blue": {
+      "name": "focused-field-no-blue",
+      "claim": "the clock flyout test rejects GTK's blue focus ring and selection on a focused field",
+      "path": "src/neodesk/bar/flyouts/frame.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "clock_flyout"
+      ],
+      "expected": "a focused field and its selection use the theme, no blue: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "e379966b64dc3cf97be3b914a52e09111d5a963526f9fa0940090204de2cccc3",
+      "mutated_exit": 1,
+      "observed": "a focused field and its selection use the theme, no blue: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 33.2,
+      "source_revision": "8c559f69e150721d9558dcd0c95ce176a892c623+uncommitted"
     }
   }
 }

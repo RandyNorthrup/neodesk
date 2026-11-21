@@ -70,7 +70,10 @@ window.dropdown .control-value { color: rgba(224, 191, 184, 0.6); }
 window.dropdown .info { padding: 2px 10px; }
 window.dropdown .info-label { color: rgba(224, 191, 184, 0.6); }
 window.dropdown .info-value { color: #e0bfb8; }
-window.dropdown scale trough { background: rgba(224, 191, 184, 0.18); min-height: 4px; border-radius: 2px; }
+/* GTK's own theme outlines a slider's trough and focused fields in its blue accent: none of it in the flyouts. */
+window.dropdown scale { outline: none; }
+window.dropdown scale trough { background: rgba(224, 191, 184, 0.18); min-height: 4px; border-radius: 2px;
+               border: none; outline: none; box-shadow: none; }
 window.dropdown scale highlight { background: #b76e79; border-radius: 2px; }
 window.dropdown scale slider { background: #f0d4cf; min-width: 14px; min-height: 14px; border-radius: 7px; margin: -6px;
                box-shadow: none; }
@@ -87,6 +90,9 @@ window.dropdown switch slider { background: #f0d4cf; border: none; border-radius
 window.dropdown spinbutton { background: rgba(26, 16, 19, 0.75); color: #e0bfb8;
              border: 1px solid rgba(183, 110, 121, 0.45); border-radius: 8px; box-shadow: none; }
 window.dropdown spinbutton button { background: none; border: none; color: #b76e79; box-shadow: none; }
+window.dropdown spinbutton:focus-within { border-color: #b76e79; outline: none; box-shadow: none; }
+window.dropdown selection { background: rgba(183, 110, 121, 0.55); color: #ffffff; }
+window.dropdown *:focus-visible { outline-color: rgba(224, 191, 184, 0.55); }
 window.dropdown button.pill { background: rgba(26, 16, 19, 0.75); color: #e0bfb8;
               border: 1px solid rgba(183, 110, 121, 0.45); border-radius: 8px; box-shadow: none; min-height: 28px;
               padding: 0 10px; }

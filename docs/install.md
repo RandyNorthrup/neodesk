@@ -47,8 +47,11 @@ To go back:
 neodesk migrate --rollback
 ```
 
-This restores every file byte-identical (it refuses, and tells you which file, if a kept copy was changed since)
-and restarts the prototypes' services as they were.
+This undoes exactly the lines the migration changed, keeping whatever else changed in those files since (Settings' own
+lines, your edits), and moves the archived files back; a file left as the migration wrote it comes back
+byte-identical. It checks everything first and changes nothing if one of the migration's lines is no longer there
+or a moved file is back with other content, and tells you which. It then restarts the prototypes' services as they
+were. `neodesk migrate --bar --rollback` works the same way.
 
 ## Without the prototypes
 

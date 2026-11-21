@@ -131,13 +131,23 @@ def test_it_never_overwrites_a_backup(layout: migrate.BarLayout) -> None:
     assert not layout.manifest.exists()
 
 
-def test_rollback_stops_when_a_backup_changed(layout: migrate.BarLayout) -> None:
+def test_rollback_keeps_later_changes_and_stops_when_its_own_lines_changed(layout: migrate.BarLayout) -> None:
     session = Session()
     switch(layout, session).run()
-    layout.config_file.with_name("config.toml.before-neodesk-bar").write_text("edited", encoding="utf-8")
-    with pytest.raises(migrate.MigrationError, match="nothing was rolled back"):
+    later = layout.hyprland_lua.read_text(encoding="utf-8") + 'hl.bind("SUPER + B", hl.dsp.exec_cmd("firefox"))\n'
+    layout.hyprland_lua.write_text(later, encoding="utf-8")
+    text = layout.config_file.read_text(encoding="utf-8")
+    layout.config_file.write_text(text.replace("enabled = true", "enabled = false"), encoding="utf-8")
+    with pytest.raises(migrate.MigrationError, match="no longer has the lines"):
         switch(layout, session).rollback()
-    assert config.load(layout.config_file).bar.enabled
+    assert layout.manifest.exists()  # nothing was touched
+    layout.config_file.write_text(text, encoding="utf-8")
+    switch(layout, session).rollback()
+    restored = layout.hyprland_lua.read_text(encoding="utf-8")
+    assert 'hl.exec_cmd("waybar")' in restored
+    assert 'hl.bind("SUPER + B"' in restored  # the later edit stays
+    assert layout.hyprland_lua.with_name("hyprland.lua.before-neodesk-bar").exists()  # kept: the file differs from it
+    assert not layout.config_file.with_name("config.toml.before-neodesk-bar").exists()  # back as it was: dropped
 
 
 def test_without_waybar_running_or_configured(tmp_path: Path) -> None:

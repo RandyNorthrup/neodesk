@@ -16,6 +16,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 from neodesk import config  # noqa: E402
 from neodesk.bar import bars, timedate, window  # noqa: E402
 from neodesk.bar.flyouts import clock, frame  # noqa: E402
+from tests.ui.screen import blue_pixels  # noqa: E402
 from tests.ui.waiting import when  # noqa: E402
 
 TIMEDATE = "org.freedesktop.timedate1"
@@ -23,6 +24,7 @@ NOW = dt.datetime(2026, 11, 20, 10, 42, 7)  # noqa: DTZ001 - the flyout works in
 ZONES = ["America/Los_Angeles", "Asia/Kolkata", "Europe/Paris", "UTC"]
 REFUSE = "raise dbus.exceptions.DBusException('Invalid time zone', name='org.freedesktop.DBus.Error.InvalidArgs')"
 PM_HOUR, SET_HOUR = 15, 3
+FOCUS_SETTLE_MS = 300  # the focus ring and selection are drawn on the next frames
 
 
 def say(label: str, ok: object) -> None:
@@ -111,10 +113,18 @@ class Scenario:
             "the manual time starts at now",
             (fly.hour_spin.get_value(), fly.minute_spin.get_value()) == (10, 42) and fly.am_toggle.get_active(),
         )
+        fly.hour_spin.grab_focus()
+        fly.hour_spin.select_region(0, -1)
+        GLib.timeout_add(FOCUS_SETTLE_MS, self.no_blue)
+
+    def no_blue(self) -> bool:
+        fly = self.flyout
+        say("a focused field and its selection use the theme, no blue", blue_pixels() == 0)
         fly.hour_spin.set_value(SET_HOUR)
         fly.pm_toggle.set_active(True)
         fly.set_time()
         when(lambda: calls("SetTime"), self.time_set)
+        return False
 
     def time_set(self) -> None:
         expected = dt.datetime(2026, 11, 25, PM_HOUR, 42).timestamp()  # noqa: DTZ001 - local, as timedatectl reads it
