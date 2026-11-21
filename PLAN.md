@@ -252,8 +252,10 @@ Performance findings (for the performance pass):
 - The warm host opens its socket before it builds its surfaces, so a request in its first second or so (a dock or
   launcher key right after login) waits until the build is done (measured 0.8–1.5 s on a loaded machine).
 
-Never run: CI (the repository has no remote), the container package check (AC-PKG-1), the release workflow
-(AC-REL-1). Mutation testing last ran on 2026-11-19, before the bar. Manual checks not yet recorded: AC-A11Y-2,
+Run locally, not yet on GitHub (the repository has no remote; pushing needs the owner): CI's quality job passes in
+its own pinned container, run by its own steps through `just ci-local` (2026-11-21: 1261 tests, 93.20 % coverage;
+the red drills after four were repointed), and the container package check (AC-PKG-1) passes, namcap without
+errors. Never run: the release workflow (AC-REL-1). Manual checks not yet recorded: AC-A11Y-2,
 AC-DOCK-6, AC-LAUNCH-8, AC-MIG-2, AC-PKG-2, AC-BAR-5.
 
 Process: all work is on the `m0-foundation` branch; `main` has only the first two commits.
