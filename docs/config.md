@@ -112,10 +112,10 @@ never shows a second bar next to Waybar.
 | `preview_wallpaper_fit` | `"fill"` | `fill`, `fit`, `center`, `stretch` | How that image fills a thumbnail |
 | `preview_background` | `"#00000000"` | `#rrggbb` or `#rrggbbaa` | Colour behind the windows in thumbnails |
 
-Left empty, a left click on the volume, battery, Bluetooth or network item opens its flyout, built into the bar: the
-sound, power, Bluetooth and Wi-Fi & VPN menus (the last needs NetworkManager). A second click on the item closes it.
-A command, when set, runs instead. The clock has no built-in flyout yet, so an empty `clock_click` does nothing, nor
-does an empty right-click command. A new Wi-Fi network's password is asked by NeoDesk's password agent, as
+Left empty, a left click on the clock, volume, battery, Bluetooth or network item opens its flyout, built into the
+bar: the clock (with the calendar and time & date settings, changed through systemd-timedated), sound, power,
+Bluetooth and Wi-Fi & VPN (the last needs NetworkManager). A second click on the item closes it. A command, when
+set, runs instead; an empty right-click command does nothing. A new Wi-Fi network's password is asked by NeoDesk's password agent, as
 NetworkManager asks for every other secret.
 
 Click commands run through `sh -c`, as Waybar ran them. Each one gets `DROPDOWN_ANCHOR="x,width,bar_width"`, the

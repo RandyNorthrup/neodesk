@@ -4,8 +4,8 @@ Glass desktop components for [Hyprland](https://hyprland.org/) on Arch Linux: an
 orb, a Spotlight-style launcher backed by a live file index, an All applications overlay and a complete Settings
 app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and recreates the rest of the desktop as it is,
 including its own bar in place of Waybar (`neodesk bar`, off until `[bar] enabled = true`): the same items, tray and
-workspace thumbnails, with the volume, battery, Bluetooth and Wi-Fi & VPN flyouts built in; the clock flyout and the
-switch-over from Waybar are still in progress.
+workspace thumbnails, with the clock, volume, battery, Bluetooth and Wi-Fi & VPN flyouts built in; the switch-over
+from Waybar is still in progress.
 
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
 > host process, the desktop-wide theme engine (five themes), the live file index, the launcher, the Arc Burst dock,

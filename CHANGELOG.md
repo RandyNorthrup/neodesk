@@ -55,7 +55,8 @@ All notable changes to NeoDesk are recorded here. The format follows
 - The bar (`neodesk bar`, `neodesk-bar.service`, `[bar]` in the config; off until enabled): Waybar recreated, with
   the same items, text and look (text drawn as GTK 3 drew it), a StatusNotifierItem tray with DBusMenu menus that
   takes over as tray host when Waybar quits, and workspace hover thumbnails (captured off the main loop).
-- Flyouts built into the bar, recreated from the desktop-menus originals: sound (WirePlumber), battery and power
+- Flyouts built into the bar, recreated from the desktop-menus originals: the clock (calendar and time & date
+  settings through systemd-timedated), sound (WirePlumber), battery and power
   (UPower, power profiles, keep awake), Bluetooth (a BlueZ cache kept current by its signals, pairing agent) and
   Wi-Fi & VPN (NetworkManager). A second click on an item closes its flyout; a click on another item swaps them.
 

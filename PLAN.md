@@ -219,8 +219,8 @@ Missing features (the brief or a criterion asks for them; they are not built):
 - Dock: arc spacing and magnification (brief, Settings > Dock, Advanced; AC-DOCKSET-2) exist in neither the config,
   the dock nor Settings (TASK-M6-SHELL).
 - Release workflow: no SBOM step (AC-REL-1) (TASK-M11-RELEASE).
-- Bar: the clock flyout, the tray menus' rose gold style, settings reload without a restart, theming from the theme
-  tokens, and the switch-over from Waybar (TASK-BAR).
+- Bar: the tray menus' rose gold style, settings reload without a restart, theming from the theme tokens, and the
+  switch-over from Waybar (TASK-BAR).
 
 Owner decisions:
 
@@ -1523,9 +1523,9 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     {
       "id": "AC-BAR-6",
       "requirement": "REQ-BAR",
-      "given": "The volume, battery, Bluetooth or network item with no command configured",
+      "given": "The clock, volume, battery, Bluetooth or network item with no command configured",
       "when": "It is clicked",
-      "then": "Its flyout opens inside the bar's process (no program started), recreated from desktop-menus' sound, power, bt-menu and wifi-menu: the same rows, labels, order, actions and notifications, identical to the pixel with the same data; it follows its source (WirePlumber, UPower and systemd, BlueZ, NetworkManager) by signal while open, a second click or Esc closes it, and its questions (which profile, are you sure, pairing codes) are asked in flyouts of the same style",
+      "then": "Its flyout opens inside the bar's process (no program started), recreated from desktop-menus' clock, sound, power, bt-menu and wifi-menu: the same rows, labels, order, actions and notifications, identical to the pixel with the same data; it follows its source (timedated, WirePlumber, UPower and systemd, BlueZ, NetworkManager) by signal while open, a second click or Esc closes it, and its questions (which profile, are you sure, pairing codes) are asked in flyouts of the same style",
       "checks": [
         "behavior",
         "red"
@@ -2680,6 +2680,30 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         },
         {
           "path": "tests/ui/dock_behaviour.py",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/bar/timedate.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/flyouts/clock.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_bar_clock.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/clock_behaviour.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/dock/window.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/ui/test_dock.py",
           "action": "modify"
         }
       ],

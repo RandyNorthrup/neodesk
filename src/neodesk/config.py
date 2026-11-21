@@ -134,8 +134,8 @@ PREVIEW_FITS = ("fill", "fit", "center", "stretch")  # waybar-workspace-preview'
 class BarConfig:
     """``[bar]``: NeoDesk's bar, the owner's Waybar recreated (off until enabled here).
 
-    The click commands run through ``sh -c``, like Waybar's ``on-click``; left empty, the volume, battery, Bluetooth
-    and network items open their built-in flyouts.
+    The click commands run through ``sh -c``, like Waybar's ``on-click``; left empty, the clock, volume, battery,
+    Bluetooth and network items open their built-in flyouts.
     """
 
     enabled: bool = _setting(False, "Show NeoDesk's bar (in place of Waybar)")  # noqa: FBT003

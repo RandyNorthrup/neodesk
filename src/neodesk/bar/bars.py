@@ -4,6 +4,7 @@ import datetime as dt
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 import gi
 
@@ -12,16 +13,31 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gdk, Gio  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config, paths  # noqa: E402
-from neodesk.bar import audio, bluez, power, sources, text, thumbnails, tray, window  # noqa: E402
-from neodesk.bar.flyouts import battery, bluetooth, network, sound  # noqa: E402
-from neodesk.bar.flyouts.frame import Anchor, Menu  # noqa: E402
+from neodesk.bar import audio, bluez, power, sources, text, thumbnails, timedate, tray, window  # noqa: E402
+from neodesk.bar.flyouts import battery, bluetooth, clock, network, sound  # noqa: E402
+from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
 from neodesk.bar.notify import Notifier  # noqa: E402
 from neodesk.settings.backends.network import NMClient  # noqa: E402
 
 log = logging.getLogger(__name__)
-type Flyout = sound.SoundFlyout | battery.BatteryFlyout | bluetooth.BluetoothFlyout | network.NetworkFlyout
+type Flyout = (
+    clock.ClockFlyout | sound.SoundFlyout | battery.BatteryFlyout | bluetooth.BluetoothFlyout | network.NetworkFlyout
+)
 NO_WORKSPACES = sources.Workspaces((), {})
-FLYOUT_ITEMS = frozenset({"volume", "battery", "bluetooth", "network"})
+FLYOUT_ITEMS = frozenset({"clock", "volume", "battery", "bluetooth", "network"})
+
+
+class Closable(Protocol):
+    """A flyout, menu or follow-up on screen."""
+
+    @property
+    def is_open(self) -> bool:
+        """Whether it is on screen."""
+        ...
+
+    def close(self) -> None:
+        """Take it away."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -43,6 +59,7 @@ class Bars:
         hyprland, network = feeds.hyprland, feeds.network
         self.hyprland, self.network = hyprland, network
         self.bluez = bluez.BlueZ(feeds.system_bus, feeds.session_bus)
+        self.timedate = timedate.TimeDate(feeds.system_bus)
         self.network_notify = Notifier(feeds.session_bus, "networkmanager-dmenu")  # as its notify-send did
         self.css = window.install_css(display)
         self.bars: dict[str, window.Bar] = {}
@@ -141,7 +158,9 @@ class Bars:
         self.close_flyout()
         if was_open == item:
             return True
-        if item == "volume":
+        if item == "clock":
+            self.flyout = clock.ClockFlyout(self.timedate, anchor)
+        elif item == "volume":
             self.flyout = sound.SoundFlyout(self.volume, anchor)
         elif item == "battery":
             self.flyout = battery.BatteryFlyout(self.power, self.keep_awake, anchor)
@@ -153,10 +172,12 @@ class Bars:
         self.flyout.open()
         return True
 
-    def _menus(self) -> list[Menu]:
-        """The open flyout's menus: its own and any follow-up it opened (which device to forget, are you sure)."""
+    def _menus(self) -> list[Closable]:
+        """What the open flyout has on screen: itself, or its menu and any follow-up (which device to forget...)."""
         if self.flyout is None:
             return []
+        if isinstance(self.flyout, clock.ClockFlyout):
+            return [self.flyout]
         follow_up = getattr(self.flyout, "follow_up", None)
         return [self.flyout.menu] + ([follow_up] if follow_up is not None else [])
 

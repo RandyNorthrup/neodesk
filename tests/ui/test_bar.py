@@ -277,3 +277,50 @@ def test_the_network_flyout(xdg_env: paths.XdgDirs, tmp_path: Path, mocked_nm: d
         "a click on another item swaps the flyouts: True",
         "and a second click closes that one: True",
     ]
+
+
+@pytest.fixture
+def mocked_timedate(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, str]]:
+    """A mocked timedated on a private system bus (Los Angeles, automatic time on and synced)."""
+    monkeypatch.delenv("DBUS_SYSTEM_BUS_ADDRESS", raising=False)
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    DBusTestCase.start_system_bus()
+    DBusTestCase.start_session_bus()
+    env = {
+        "DBUS_SYSTEM_BUS_ADDRESS": os.environ["DBUS_SYSTEM_BUS_ADDRESS"],
+        "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
+    }
+    server = DBusTestCase.spawn_server_template(
+        "timedated", {"Timezone": "America/Los_Angeles"}, stdout=subprocess.DEVNULL
+    )[0]
+    try:
+        yield env
+    finally:
+        server.terminate()
+        server.wait()
+        DBusTestCase.tearDownClass()
+
+
+def test_the_clock_flyout(xdg_env: paths.XdgDirs, tmp_path: Path, mocked_timedate: dict[str, str]) -> None:
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}", "TZ": "America/Los_Angeles"}
+    assert run("clock_behaviour.py", tmp_path, env | mocked_timedate) == [
+        "the face shows the time: True",
+        "and the date and zone: True",
+        "automatic time is on and synced: True",
+        "the calendar shows this month with today marked: True",
+        "page down shows the next month: True",
+        "home goes back to today: True",
+        "a day can be picked: True",
+        "turning automatic time off is done and shown: True",
+        "the manual time starts at now: True",
+        "set puts the picked day and time on the clock: True",
+        "the time zones are listed with the current one marked: True",
+        "typing narrows the list: True",
+        "choosing one changes the time zone: True",
+        "esc on the zone list goes back: True",
+        "a refusal is shown as timedatectl worded it: True",
+        "closing stops the clock and stops following timedated: True",
+        "the clock item opens the built-in flyout: True",
+        "and a second click closes it: True",
+    ]
