@@ -1,10 +1,14 @@
 """The image viewer: opens a picture, steps through its folder, zooms and fits, turns, closes (in a real compositor)."""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from neodesk import paths
+from neodesk.viewer import app
+from tests.ui.harness import headless_sway
 from tests.ui.test_dock import run
 from tests.ui.test_uikit import accessible_tree
 
@@ -63,3 +67,19 @@ def test_every_viewer_control_is_named(xdg_env: paths.XdgDirs, tmp_path: Path, m
     assert {"Previous image (\N{LEFTWARDS ARROW})", "Next image (\N{RIGHTWARDS ARROW})", "Edit in GIMP"} <= names
     assert {"Zoom in (+)", "Zoom out (\N{MINUS SIGN})", "Fit / actual size (F)", "Full screen (F11)"} <= names
     assert any(n["name"] == "picture.png" for n in nodes), "the window is named after the picture"
+
+
+def test_without_files_the_viewer_says_how_to_use_it_and_ends(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": PYTHONPATH, "GSETTINGS_SCHEMA_DIR": "/usr/share/glib-2.0/schemas"}
+    with headless_sway(tmp_path) as session:
+        proc = subprocess.run(
+            [sys.executable, "-m", "neodesk", "view"],
+            env=session.env | env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    assert proc.returncode == 0
+    assert app.USAGE in proc.stderr
+    assert proc.stdout == ""
