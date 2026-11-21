@@ -60,6 +60,7 @@ All notable changes to NeoDesk are recorded here. The format follows
   settings through systemd-timedated), sound (WirePlumber), battery and power
   (UPower, power profiles, keep awake), Bluetooth (a BlueZ cache kept current by its signals, pairing agent) and
   Wi-Fi & VPN (NetworkManager). A second click on an item closes its flyout; a click on another item swaps them.
+- The bar follows its settings: changes to `[bar]` apply at once, and `enabled = false` ends it.
 
 ### Changed
 

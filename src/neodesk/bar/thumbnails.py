@@ -331,6 +331,17 @@ def capture_windows(windows: list[Window]) -> list[bytes | None]:
     return shots
 
 
+def load_wallpaper(path: Path | None) -> GdkPixbuf.Pixbuf | None:
+    """The image drawn behind the windows, or None (none set, or unreadable: logged)."""
+    if path is None or not path.is_file():
+        return None
+    try:
+        return GdkPixbuf.Pixbuf.new_from_file(str(path))
+    except GLib.Error:
+        log.warning("the thumbnails' wallpaper %s could not be read", path)
+        return None
+
+
 @dataclass
 class Store:
     """One thumbnail per workspace, kept fresh (shared by every bar)."""
@@ -352,11 +363,7 @@ class Store:
 
     def start(self) -> None:
         """Capture every workspace, then follow Hyprland."""
-        if self.options.wallpaper is not None and self.options.wallpaper.is_file():
-            try:
-                self._wallpaper = GdkPixbuf.Pixbuf.new_from_file(str(self.options.wallpaper))
-            except GLib.Error:
-                log.warning("the thumbnails' wallpaper %s could not be read", self.options.wallpaper)
+        self._wallpaper = load_wallpaper(self.options.wallpaper)
         try:
             self.active = str(json.loads(self.hyprland.request("j/activeworkspace")).get("name", ""))
             listed = json.loads(self.hyprland.request("j/workspaces"))
@@ -367,6 +374,20 @@ class Store:
         for name in names:
             self.capture(name)
         self.hyprland.listen(self._event)
+
+    def use(self, options: Options) -> None:
+        """New thumbnail settings: the backdrops are made again and every workspace is captured again."""
+        if options == self.options:
+            return
+        self.options = options  # captures asked for from now on use the new width
+
+        def swap() -> None:  # on the worker, between two captures: no capture uses the old backdrops after it
+            self._wallpaper = load_wallpaper(options.wallpaper)
+            self._backdrops.clear()
+
+        self._worker.submit(swap)
+        for name in list(self.pictures):
+            self.capture(name)
 
     def _event(self, event: str, data: str) -> None:
         if event != "workspacev2":

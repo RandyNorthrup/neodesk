@@ -15,7 +15,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from neodesk import config  # noqa: E402
 from neodesk.bar import audio, bars, text, window  # noqa: E402
-from neodesk.bar.flyouts import frame, sound  # noqa: E402
+from neodesk.bar.flyouts import battery, frame, sound  # noqa: E402
 from tests.ui.waiting import when  # noqa: E402
 
 CONFIG = Path(__file__).parents[1] / "fixtures" / "pipewire" / "null-sink.conf"
@@ -166,21 +166,25 @@ class Scenario:
         manager.show()
         bar = next(iter(manager.bars.values()))
         bar._clicked("volume", bar.items["volume"], window.LEFT_BUTTON)
-        opened = manager.flyout is not None and manager.flyout.menu.is_open
+        opened = manager.open_item() == "volume"
         say("the volume item opens the built-in flyout", opened)
-        if manager.flyout is not None:
-            manager.flyout.menu.close()
+        manager.close_flyout()
         bar._clicked("battery", bar.items["battery"], window.LEFT_BUTTON)
         say(
             "the battery item opens the built-in power flyout",
-            manager.flyout is not None and manager.flyout.menu.is_open and manager.flyout.menu.spec.title == "Power",
+            isinstance(manager.flyout, battery.BatteryFlyout)
+            and manager.flyout.menu.is_open
+            and manager.flyout.menu.spec.title == "Power",
         )
-        if manager.flyout is not None:
-            manager.flyout.menu.close()
+        manager.close_flyout()
         bar.commands = window.Commands(left={"volume": "pavucontrol"}, right={})
         bar.run = lambda command, _anchor: ran.append(command)
         bar._clicked("volume", bar.items["volume"], window.LEFT_BUTTON)
         say("a configured command takes its place", ran == ["pavucontrol"])
+        manager.apply_settings(config.BarConfig(volume_click="pwvucontrol"))
+        bar.run = lambda command, _anchor: ran.append(command)
+        bar._clicked("volume", bar.items["volume"], window.LEFT_BUTTON)
+        say("new settings apply to the bar at once", ran[-1] == "pwvucontrol")
         self.loop.quit()
 
 

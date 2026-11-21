@@ -2,7 +2,7 @@
 
 import datetime as dt
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -55,7 +55,7 @@ class Bars:
 
     def __init__(self, settings: config.BarConfig, display: Gdk.Display, feeds: Feeds, home: Path) -> None:
         """Read everything once and start following changes (nothing is shown until ``show``)."""
-        self.settings, self.display = settings, display
+        self.settings, self.display, self.home = settings, display, home
         hyprland, network = feeds.hyprland, feeds.network
         self.hyprland, self.network = hyprland, network
         self.bluez = bluez.BlueZ(feeds.system_bus, feeds.session_bus)
@@ -146,6 +146,16 @@ class Bars:
     def _named(self, monitor: Gdk.Monitor, _pspec: object) -> None:
         self._waiting.discard(monitor)
         self.sync()
+
+    def apply_settings(self, settings: config.BarConfig) -> None:
+        """New ``[bar]`` settings, at once: the click commands and the thumbnails (the items and look are fixed)."""
+        self.settings = settings
+        commands = window.Commands.of(settings)
+        self.wiring = replace(self.wiring, commands=commands)
+        for bar in self.bars.values():
+            bar.commands = commands
+        if self.previews is not None:
+            self.previews.use(thumbnails.options_of(settings, self.home))
 
     def _open_flyout(self, item: str, anchor: Anchor) -> bool:
         """Open ``item``'s built-in flyout under it, or close it when it is already open; False when it has none.

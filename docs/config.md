@@ -92,8 +92,9 @@ passwords you choose to save are kept in your login keyring (the Secret Service,
 NeoDesk's bar recreates the Waybar setup it replaces: workspaces on the left, the clock in the middle, Bluetooth,
 network, volume, battery and the tray on the right, with the same text and look. Hovering a workspace button
 shows a thumbnail of that workspace, as the waybar-workspace-preview plugin did. The bar stays off until you set
-`enabled = true` and start `neodesk-bar.service`; NeoDesk does not stop Waybar for you. Changes to `[bar]` take
-effect when the bar restarts. The bar and its flyouts keep the rose gold look; they do not follow `theme` yet.
+`enabled = true` and start `neodesk-bar.service`; NeoDesk does not stop Waybar for you. Changes to `[bar]` apply at
+once while the bar runs (a file that does not check out is ignored and the bar keeps its settings), and setting
+`enabled = false` ends it. The bar and its flyouts keep the rose gold look; they do not follow `theme` yet.
 
 The bar is a program of its own, `neodesk bar`, started by `neodesk-bar.service` (as Waybar was its own program).
 It draws text the way GTK 3 did for Waybar, glyph for glyph, and while `enabled` is false it exits at once, so it

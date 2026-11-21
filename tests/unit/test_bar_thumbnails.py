@@ -307,3 +307,20 @@ def test_missing_grim_still_gives_a_picture_of_the_wallpaper(
     store.listeners.append(captured.append)
     store.capture("2")
     assert spin(lambda: captured == ["2"])
+
+
+@pytest.mark.usefixtures("fake_grim")
+def test_new_settings_draw_every_thumbnail_again(hyprland: FakeHyprland) -> None:
+    store = store_for(hyprland)
+    captured: list[str] = []
+    store.listeners.append(captured.append)
+    store.start()
+    assert spin(lambda: len(captured) == 2)
+    store.use(store.options)  # unchanged: nothing to do
+    spin(lambda: False, 0.1)
+    assert len(captured) == 2
+    store.use(thumbnails.Options(width=40, background=(0, 0, 255, 255)))
+    assert spin(lambda: len(captured) == 4)
+    two = store.pictures["2"].texture
+    assert two.get_width() == 40
+    assert set(store._backdrops) == {(40, 20)}  # the old width's backdrop is gone

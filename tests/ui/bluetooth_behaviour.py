@@ -205,8 +205,7 @@ class Scenario:
             "the bluetooth item opens the built-in flyout",
             isinstance(manager.flyout, bluetooth.BluetoothFlyout) and manager.flyout.menu.is_open,
         )
-        if manager.flyout is not None:
-            manager.flyout.menu.close()
+        manager.close_flyout()
         self.loop.quit()
 
 

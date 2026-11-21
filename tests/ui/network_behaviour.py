@@ -377,7 +377,9 @@ class Scenario:
         bar._clicked("battery", bar.items["battery"], window.LEFT_BUTTON)
         say(
             "a click on another item swaps the flyouts",
-            network_flyout is not None and not network_flyout.menu.is_open and manager.open_item() == "battery",
+            isinstance(network_flyout, network.NetworkFlyout)
+            and not network_flyout.menu.is_open
+            and manager.open_item() == "battery",
         )
         bar._clicked("battery", bar.items["battery"], window.LEFT_BUTTON)
         say("and a second click closes that one", manager.open_item() is None)

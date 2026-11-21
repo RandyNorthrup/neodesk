@@ -1112,6 +1112,15 @@ DRILLS = [
         r"the clock item opens the built-in flyout: False",
     ),
     Drill(
+        "bar-settings-reload",
+        "the reload test rejects a bar that ignores a changed config file until it restarts",
+        "src/neodesk/bar/main.py",
+        "            self.apply(settings.bar)\n",
+        "            pass\n",
+        _pytest("tests/unit/test_bar_reload.py"),
+        r"FAILED .*test_a_changed_click_command_applies_at_once",
+    ),
+    Drill(
         "wifi-one-row-per-network",
         "the Wi-Fi flyout test rejects a network listed once per access point",
         "src/neodesk/bar/flyouts/network.py",

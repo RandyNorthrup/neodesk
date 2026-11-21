@@ -158,6 +158,7 @@ def test_the_sound_flyout(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the volume item opens the built-in flyout: True",
         "the battery item opens the built-in power flyout: True",
         "a configured command takes its place: True",
+        "new settings apply to the bar at once: True",
     ]
 
 
