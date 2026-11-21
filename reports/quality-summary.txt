@@ -1,12 +1,13 @@
-NeoDesk quality gates, 2026-11-19, revision 1c8d558
-1:03PM INF no leaks found
+NeoDesk quality gates (just quality), 2026-11-20, on e17f479 plus the changes committed with this file
 All checks passed!
 No findings to report. Good job! (4 suppressed)
-No issues found
-Required test coverage of 93% reached. Total coverage: 93.49%
-Successfully built dist/neodesk-0.1.0.dev0-py3-none-any.whl
-Successfully built dist/neodesk-0.1.0.dev0.tar.gz
+Success: no issues found in 237 source files
+Required test coverage of 93% reached. Total coverage: 93.18%
+714 passed, 7 warnings in 576.28s (0:09:36)
 Success! No dependency issues found.
-Success: no issues found in 194 source files
+No known vulnerabilities found
+5:43PM INF no leaks found
+No issues found
+Successfully built dist/neodesk-0.1.0.dev0.tar.gz
+Successfully built dist/neodesk-0.1.0.dev0-py3-none-any.whl
 exit 0
-544 passed, 7 warnings in 388.53s (0:06:28) 

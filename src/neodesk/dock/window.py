@@ -63,6 +63,19 @@ def ease_out(t: float) -> float:
     return 1 - (1 - t) ** 3
 
 
+def monitor_named(connector: str) -> Gdk.Monitor | None:
+    """The connected monitor called ``connector`` (e.g. eDP-1), or None."""
+    display = Gdk.Display.get_default()
+    if not connector or display is None:
+        return None
+    monitors = display.get_monitors()
+    for index in range(monitors.get_n_items()):
+        monitor = monitors.get_item(index)
+        if isinstance(monitor, Gdk.Monitor) and monitor.get_connector() == connector:
+            return monitor
+    return None
+
+
 @dataclass(frozen=True)
 class TileFrame:
     """Where a tile is drawn during the burst: offset from the orb centre, scale and opacity."""
@@ -152,6 +165,7 @@ class Dock:
         self.window.connect("realize", lambda *_: self._update_input_region())
         self.catcher = self._click_catcher()
         self.set_pins([])
+        self._follow_monitors(display)
 
     def _click_catcher(self) -> Gtk.Window:
         """An invisible full-screen surface under the open dock: a click anywhere else on screen closes it."""
@@ -172,6 +186,27 @@ class Dock:
         self.orb.set_size_request(settings.orb_size, settings.orb_size)
         self.set_pins(resolve_pins(settings, apps))
         self._update_input_region()
+        self._place_on_monitor()
+
+    def _follow_monitors(self, display: Gdk.Display | None) -> None:
+        """Keep the dock on its configured output as monitors are plugged in and out."""
+        if display is not None:
+            display.get_monitors().connect("items-changed", self._monitors_changed)
+        self._place_on_monitor()
+
+    def _monitors_changed(self, monitors: Gio.ListModel, position: int, _removed: int, added: int) -> None:
+        # GTK lists a new monitor before it knows its name: place the dock again once it does
+        for index in range(position, position + added):
+            monitor = monitors.get_item(index)
+            if isinstance(monitor, Gdk.Monitor) and not monitor.get_connector():
+                monitor.connect("notify::connector", lambda *_: self._place_on_monitor())
+        self._place_on_monitor()
+
+    def _place_on_monitor(self) -> None:
+        """Show the dock on the configured output; empty, or that output not connected: the compositor chooses."""
+        monitor = monitor_named(self.settings.monitor)
+        for window in (self.window, self.catcher):
+            layer_shell.set_monitor(window, monitor)
 
     # Geometry ---------------------------------------------------------------------------------------------
 

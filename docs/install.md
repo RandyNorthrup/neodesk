@@ -13,7 +13,7 @@ paru -S neodesk          # or: yay -S neodesk
 ## From a checkout
 
 ```sh
-git clone https://github.com/RandyNorthrup/neodesk && cd neodesk
+cd neodesk   # a checkout of the repository (not published yet)
 version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
 work=$(mktemp -d) && cp packaging/arch/PKGBUILD "$work/"
 git archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk-$version.tar.gz" HEAD
@@ -34,11 +34,12 @@ neodesk migrate
 
 It stops and disables the services of the prototypes NeoDesk recreates (the password agent, the captive portal
 helper and the file index), keeps every file it changes or moves as `<name>.before-neodesk` (Hyprland's
-configuration, those unit files and launch scripts), binds `SUPER + SPACE` to `neodesk launcher`, carries the
+configuration, those unit files and launch scripts), rebinds the prototype launcher's `SUPER + SPACE` to
+`neodesk launcher`, carries the
 wallpaper `swaybg` was showing into NeoDesk's `[wallpaper]` settings (and stops starting `swaybg`, since NeoDesk
 draws the wallpaper), and starts `neodesk-warm` and `neodesk-indexer`. Your Waybar flyouts (the desktop-menus
 service and the `*-menu` scripts), the key OSD and the window switcher stay exactly as they are, and Waybar's
-configuration is not touched.
+configuration is not touched. Log out and back in once afterwards so Hyprland picks everything up.
 
 To go back:
 
@@ -62,12 +63,21 @@ hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
 hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
 ```
 
+## Using NeoDesk's bar
+
+The package installs `neodesk-bar.service` but does not enable it. To replace Waybar, set `[bar] enabled = true` in
+`~/.config/neodesk/config.toml`, remove Waybar from Hyprland's autostart, and run:
+
+```sh
+systemctl --user enable --now neodesk-bar.service
+```
+
 ## Removing NeoDesk
 
 ```sh
 neodesk migrate --rollback     # if you migrated
 neodesk theme restore          # your themed files, byte-identical
-systemctl --user disable --now neodesk-warm.service neodesk-indexer.service
+systemctl --user disable --now neodesk-warm.service neodesk-indexer.service neodesk-bar.service
 sudo pacman -Rns neodesk
 ```
 

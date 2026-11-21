@@ -106,5 +106,5 @@ def set_layer(window: Gtk.Window, layer: Layer) -> None:
 
 
 def set_monitor(window: Gtk.Window, monitor: object) -> None:
-    """Put ``window`` on ``monitor`` (a Gdk.Monitor)."""
+    """Put ``window`` on ``monitor`` (a Gdk.Monitor; None lets the compositor choose)."""
     _lib.set_monitor(window, monitor)

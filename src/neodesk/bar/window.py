@@ -5,8 +5,9 @@ Look (``~/.config/waybar/style.css``): DejaVu Sans 12 px; a rose gold gradient (
 padded 0 10 px. Layout: workspaces on the left, the clock in the middle, Bluetooth, network, volume, battery and
 the tray on the right.
 
-Each item runs the command its Waybar ``on-click`` (or ``on-click-right``) ran, with ``DROPDOWN_ANCHOR`` set to
-where the item is so the owner's flyouts hang from it exactly as they did from Waybar.
+An item with a command configured runs it, as Waybar's ``on-click`` (or ``on-click-right``) did, with
+``DROPDOWN_ANCHOR`` set to where the item is so a flyout program can hang from it. Without one, a left click opens
+the item's flyout built into the bar (bars.py).
 """
 
 import datetime as dt
@@ -47,7 +48,7 @@ window.neodesk-bar .item { padding: 0 10px; }
 
 @dataclass(frozen=True)
 class Commands:
-    """What clicking each item runs (empty: nothing), from ``[bar]`` in the config."""
+    """What clicking each item runs (empty: the built-in flyout, where the item has one), from ``[bar]``."""
 
     left: dict[str, str]
     right: dict[str, str]

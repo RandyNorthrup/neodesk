@@ -1,22 +1,24 @@
 # Configuration
 
 NeoDesk reads one file: `$XDG_CONFIG_HOME/neodesk/config.toml` (normally `~/.config/neodesk/config.toml`). It is
-created with every default the first time any `neodesk` command runs. NeoDesk Settings rewrites it; values you edit
+created with every default the first time NeoDesk reads it (when the resident host or the file index starts, or on
+`neodesk config check` or `show`). NeoDesk Settings rewrites it; values you edit
 by hand are kept, comments are regenerated.
 
-An unknown section or key, or a value outside its range, stops NeoDesk with a message naming the file, line and key.
-Check a file with `neodesk config check`; list the effective values with `neodesk config show`.
+An unknown section or key, a value of the wrong type or outside its range, or a list with duplicates stops NeoDesk
+with a message naming the file, line and key. Colours, image paths and folders are checked where they are used: a bad
+colour or image is ignored, and a relative search folder stops the file index. Check a file with `neodesk config check`; list the effective values with `neodesk config show`.
 
 ## `[appearance]`
 
 | Key | Default | Values | Meaning |
 |---|---|---|---|
 | `theme` | `"rose-gold"` | `rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand` | Desktop theme |
-| `animations` | `"full"` | `full`, `reduced`, `off` | Animation level; `reduced` and `off` also follow the system setting |
+| `animations` | `"full"` | `full`, `reduced`, `off` | Animation level: `reduced` and `off` (the same today) turn NeoDesk's animations off, and Settings also turns them off in GTK apps |
 | `glass_opacity` | `0.88` | 0.88 to 1.0 | Glass opacity; the minimum keeps text readable over a white wallpaper |
 | `glass_blur` | `22` | 0 to 48 | Blur behind glass panels (px) |
 | `corner_radius` | `24` | 6 to 36 | Corner radius of NeoDesk panels (px) |
-| `themed_surfaces` | all | any of `waybar`, `gtk`, `icons`, `hyprland`, `mako`, `kitty`, `hyprlock`, `hyprtoolkit`, `sddm` (no duplicates) | Programs NeoDesk themes; `sddm` asks for the administrator password |
+| `themed_surfaces` | all | any of `waybar`, `gtk`, `icons`, `hyprland`, `mako`, `kitty`, `hyprlock`, `hyprtoolkit`, `sddm` | Programs NeoDesk themes; `sddm` asks for the administrator password |
 
 ## `[search]`
 
@@ -32,10 +34,10 @@ Check a file with `neodesk config check`; list the effective values with `neodes
 
 | Key | Default | Values | Meaning |
 |---|---|---|---|
-| `pinned` | `["@file-manager", "@web-browser", "@terminal", "@text-editor"]` | desktop file ids or the role tokens shown | Pinned apps, left to right (at most 16) |
-| `wake_key` | `"super-tap"` | `super-tap`, `none` | Key that wakes the orb (bound in Hyprland by Settings) |
+| `pinned` | `["@file-manager", "@web-browser", "@terminal", "@text-editor"]` | desktop file ids or the role tokens shown | Pinned apps, left to right (at most 16; extra entries, unknown ids and apps that are not installed are left out) |
+| `wake_key` | `"super-tap"` | `super-tap`, `none` | A tap of Super opens or closes the dock (NeoDesk binds it in Hyprland when it starts and when this changes) |
 | `wake_on_approach` | `true` | `true`, `false` | Wake the orb when the pointer comes near |
-| `wake_distance` | `140` | 40 to 400 | How near (logical pixels) the pointer must come |
+| `wake_distance` | `90` | 40 to 400 | How near (logical pixels) the pointer must come |
 | `orb_size` | `72` | 48 to 128 | Diameter of the awake orb |
 | `animation_speed` | `1.0` | 0.25 to 4.0 | Burst animation speed |
 | `monitor` | `""` | an output name | Output that shows the dock (empty: the compositor chooses) |
@@ -67,12 +69,14 @@ NeoDesk writes these into mako's configuration between `# >>> NeoDesk notificati
 template when NeoDesk themes mako). Do not disturb is a mako mode and lasts until the next login.
 
 Other files Settings owns: `~/.config/hypr/hypridle.conf` (idle, lock and sleep timers; the original is kept as
-`hypridle.conf.before-neodesk`), `~/.config/hypr/hyprsunset.conf` (night light), and
+`hypridle.conf.before-neodesk`), `~/.config/hypr/hyprsunset.conf` (night light; the original is kept as
+`hyprsunset.conf.before-neodesk`), and
 `~/.config/wireplumber/wireplumber.conf.d/51-neodesk-priority.conf` (sound device priority). With the
 administrator password it writes `/etc/systemd/logind.conf.d/80-neodesk.conf` (lid and power keys),
 `/etc/UPower/UPower.conf.d/80-neodesk.conf` (low-battery action), `/etc/tmpfiles.d/neodesk-charge-limit.conf`
-(charge limit) and the `deny`/`unlock_time` lines of `/etc/security/faillock.conf` (a `.before-neodesk` copy is
-kept).
+(charge limit), `/etc/systemd/timesyncd.conf.d/80-neodesk.conf` (time servers), the `deny`/`unlock_time` lines of
+`/etc/security/faillock.conf` (a `.before-neodesk` copy is kept), and the SDDM theme's `theme.conf.user` and
+`Main.qml` (the original kept as `Main.qml.before-neodesk`) when NeoDesk themes the login screen.
 
 ## `[network]`
 
@@ -87,8 +91,9 @@ passwords you choose to save are kept in your login keyring (the Secret Service,
 
 NeoDesk's bar recreates the Waybar setup it replaces: workspaces on the left, the clock in the middle, Bluetooth,
 network, volume, battery and the tray on the right, with the same text and look. Hovering a workspace button
-shows a thumbnail of that workspace, as the waybar-workspace-preview plugin did. The bar stays off until it takes
-over from Waybar.
+shows a thumbnail of that workspace, as the waybar-workspace-preview plugin did. The bar stays off until you set
+`enabled = true` and start `neodesk-bar.service`; NeoDesk does not stop Waybar for you. Changes to `[bar]` take
+effect when the bar restarts. The bar and its flyouts keep the rose gold look; they do not follow `theme` yet.
 
 The bar is a program of its own, `neodesk bar`, started by `neodesk-bar.service` (as Waybar was its own program).
 It draws text the way GTK 3 did for Waybar, glyph for glyph, and while `enabled` is false it exits at once, so it
@@ -107,14 +112,16 @@ never shows a second bar next to Waybar.
 | `preview_wallpaper_fit` | `"fill"` | `fill`, `fit`, `center`, `stretch` | How that image fills a thumbnail |
 | `preview_background` | `"#00000000"` | `#rrggbb` or `#rrggbbaa` | Colour behind the windows in thumbnails |
 
-Left empty, a click on the volume, battery, Bluetooth or network item opens its flyout, built into the bar: the
-sound, power, Bluetooth and Wi-Fi & VPN menus. A new Wi-Fi network's password is asked by NeoDesk's password
-agent, as NetworkManager asks for every other secret.
+Left empty, a left click on the volume, battery, Bluetooth or network item opens its flyout, built into the bar: the
+sound, power, Bluetooth and Wi-Fi & VPN menus (the last needs NetworkManager). A second click on the item closes it.
+A command, when set, runs instead. The clock has no built-in flyout yet, so an empty `clock_click` does nothing, nor
+does an empty right-click command. A new Wi-Fi network's password is asked by NeoDesk's password agent, as
+NetworkManager asks for every other secret.
 
 Click commands run through `sh -c`, as Waybar ran them. Each one gets `DROPDOWN_ANCHOR="x,width,bar_width"`, the
 clicked item's place on the bar in logical pixels, so a flyout can hang from the item it belongs to.
 
-The keyboard shortcut editor never edits `hyprland.lua`: a changed or removed shortcut is taken away with
+The keyboard shortcut editor never changes the bindings in `hyprland.lua`: a changed or removed shortcut is taken away with
 `hl.unbind` in NeoDesk's generated file (which loads last) and Reset gives it back. The date format is
 `LC_TIME` in the same file, for programs Hyprland starts afterwards.
 
@@ -122,6 +129,7 @@ Installed apps > Modify writes `~/.local/share/applications/<id>.desktop` marked
 (and, for launch at login, a marked copy in `~/.config/autostart`); Reset removes only those marked files. Default
 apps change `~/.config/mimeapps.list` through GIO and the terminal in `~/.config/xdg-terminals.list`.
 
-Settings also changes Hyprland: it keeps its values in `$XDG_STATE_HOME/neodesk/hyprland-settings.json`, renders
+NeoDesk also changes Hyprland (when the resident host starts and whenever Settings changes a Hyprland value): it
+keeps its values in `$XDG_STATE_HOME/neodesk/hyprland-settings.json`, renders
 them to `~/.config/neodesk/generated/hyprland-settings.lua`, and appends one `dofile` line to the end of
 `hyprland.lua` (after a one-time `hyprland.lua.before-neodesk-settings` backup).

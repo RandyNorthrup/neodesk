@@ -43,15 +43,32 @@ All notable changes to NeoDesk are recorded here. The format follows
   launch at login through a per-user override that never edits the app's own entry, with Reset to original) and
   Default apps (one row per role with Reset, every file type searchable, Reset all), written to `mimeapps.list` the
   standard way; the terminal role uses `xdg-terminals.list`, which the dock's terminal pin now follows.
-- `neodesk migrate [--rollback]`: replaces the desktop-menus prototypes (services, launcher, Waybar menus) with
-  NeoDesk and carries the swaybg wallpaper over, keeping every changed file as `.before-neodesk`; rollback
-  restores them byte-identical.
+- `neodesk migrate [--rollback]`: replaces the prototypes' password agent, captive-portal helper, file index and
+  launcher with NeoDesk's and carries the swaybg wallpaper over, keeping every changed file as `.before-neodesk`;
+  Waybar and its flyouts are left untouched; rollback restores everything byte-identical.
 - A release workflow (gates, sdist and wheel, checksums, an AUR-ready PKGBUILD, build-provenance attestations, a
   draft release) and `docs/install.md`.
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen, removing packages, the
   lid and power-key actions, the low-battery action, the battery charge limit, the wrong-password lockout and the time servers.
+- A desktop entry for Settings, so it can be found in app launchers.
+- The dock follows apps being installed and removed (a removed app's tile goes once the dock closes).
+- The bar (`neodesk bar`, `neodesk-bar.service`, `[bar]` in the config; off until enabled): Waybar recreated, with
+  the same items, text and look (text drawn as GTK 3 drew it), a StatusNotifierItem tray with DBusMenu menus that
+  takes over as tray host when Waybar quits, and workspace hover thumbnails (captured off the main loop).
+- Flyouts built into the bar, recreated from the desktop-menus originals: sound (WirePlumber), battery and power
+  (UPower, power profiles, keep awake), Bluetooth (a BlueZ cache kept current by its signals, pairing agent) and
+  Wi-Fi & VPN (NetworkManager). A second click on an item closes its flyout; a click on another item swaps them.
 
 ### Changed
 
 - Accent text colours are slightly lighter than the design canvas so text keeps WCAG AA contrast on glass over a
   white wallpaper.
+- The orb is drawn on the GPU (adds the `libglvnd` dependency) and does not redraw while idle; the dock closes at
+  once when All applications opens, and the card flip keeps the glass.
+
+### Fixed
+
+- Settings left `pactl` watchers running after it closed.
+- The dock's monitor setting was saved but never applied; the dock now shows on the chosen output (and follows
+  monitors being plugged in).
+- The package did not depend on `libwireplumber` and `grim`, which the bar needs.

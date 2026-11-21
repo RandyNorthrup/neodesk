@@ -3,16 +3,19 @@
 Glass desktop components for [Hyprland](https://hyprland.org/) on Arch Linux: an Arc Burst dock with a Siri-style
 orb, a Spotlight-style launcher backed by a live file index, an All applications overlay and a complete Settings
 app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and recreates the rest of the desktop as it is,
-including its own bar in place of Waybar (same flyouts, same workspace thumbnails; in progress).
+including its own bar in place of Waybar (`neodesk bar`, off until `[bar] enabled = true`): the same items, tray and
+workspace thumbnails, with the volume, battery, Bluetooth and Wi-Fi & VPN flyouts built in; the clock flyout and the
+switch-over from Waybar are still in progress.
 
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
-> host process, the desktop-wide theme engine (five themes), the live file index, the launcher, the Arc Burst dock, All applications, Settings (Appearance, Dock, Wallpaper, Search & privacy, About) and the development tooling. The components above are being built milestone by milestone
-> (see [PLAN.md](PLAN.md)); this README lists only what exists.
+> host process, the desktop-wide theme engine (five themes), the live file index, the launcher, the Arc Burst dock,
+> All applications, Settings (all 16 pages), the privileged helper, `neodesk migrate` and the bar (see above). What is
+> left is tracked in [PLAN.md](PLAN.md); this README lists only what exists.
 
 ## Requirements
 
 Arch Linux (or Arch-based) with Hyprland, Python 3.14, GTK 4.24+, `gtk4-layer-shell`, `python-gobject`,
-`python-tomli-w`, `libnm` and `libsecret`; optional `papirus-icon-theme` for themed folder icons, NetworkManager
+`python-cairo`, `python-tomli-w`, `libglvnd`, `libnm`, `libsecret`, and for the bar `libwireplumber` and `grim`; optional `papirus-icon-theme` for themed folder icons, NetworkManager
 for the Network page, BlueZ for the Bluetooth page and a Secret Service (such as `gnome-keyring`) to save Wi-Fi and
 VPN passwords.
 
@@ -26,8 +29,11 @@ See [docs/install.md](docs/install.md) (Arch package, switching from the prototy
 cd packaging/arch
 git -C ../.. archive --format=tar.gz --prefix=neodesk-0.1.0.dev0/ -o neodesk-0.1.0.dev0.tar.gz HEAD
 makepkg -si
-systemctl --user enable --now neodesk-warm.service
+systemctl --user enable --now neodesk-warm.service neodesk-indexer.service
 ```
+
+To use NeoDesk's bar instead of Waybar, set `[bar] enabled = true` in the config, stop Waybar from starting, and
+`systemctl --user enable --now neodesk-bar.service`.
 
 ## Commands
 
@@ -36,7 +42,9 @@ systemctl --user enable --now neodesk-warm.service
 | `neodesk config check` | Create the config with defaults if missing, then validate it |
 | `neodesk config show` | Print every effective setting |
 | `neodesk config path` | Print the config file's location |
+| `neodesk --version` | Print NeoDesk's version |
 | `neodesk warm` | Run the resident host (normally started by `neodesk-warm.service`) |
+| `neodesk bar` | Run the bar in place of Waybar (normally `neodesk-bar.service`); exits at once while `[bar] enabled = false` |
 | `neodesk ping` | Check that the resident host answers |
 | `neodesk launcher [QUERY]` | Open or close the launcher (bind it to Super+Space; the same key closes it) |
 | `neodesk launcher --print QUERY` | Print the launcher's results as text |

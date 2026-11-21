@@ -51,6 +51,8 @@ neodesk (one Python package, entry points per command)
 ├── settings/                     overlay shell, page framework; pages/ (UI) ↔ backends/ (system APIs)
 ├── desktop_entries, app_overrides, mime_defaults, launching
 ├── helper/                       privileged polkit helper (fixed actions, validated arguments)
+├── bar/                          the bar (replaces Waybar; own process, neodesk-bar.service): items, SNI tray,
+│                                 workspace thumbnails, flyouts built in (flyouts/), in-process sources
 └── migrate                       prototype replacement and rollback
 ```
 
@@ -69,13 +71,17 @@ PipeWire/WirePlumber via `pw-dump` and `wpctl`; Display and Input via the compos
 power via UPower, power-profiles-daemon and logind; lock via hypridle/hyprlock config and fprintd; notifications via
 mako config and `makoctl`; date/time via systemd-timedated/timesyncd; packages via pacman (helper) and flatpak.
 
+The bar reads its sources in process and follows them by signal: Hyprland's event socket, NetworkManager (libnm),
+BlueZ (a cache kept by its signals), WirePlumber, UPower, power-profiles-daemon, systemd (keep awake) and the
+StatusNotifierItem/DBusMenu protocols. Its flyouts change things through the same services (no programs started).
+
 ## Open non-product questions
 
 | Question | Owner | Due | Impact |
 |---|---|---|---|
-| Does pygobject-stubs 2.20 type-check PyGObject 3.58 cleanly? | Agent | M0 | If not, record a scoped mypy deferral for `gi` |
-| Battery charge limit on the T2 MacBook (applesmc/t2 kernel exposure) | Agent | M8 | Control hidden where unsupported (brief: "where supported") |
-| Hyprland layer-shell blur for GTK 4.24 overlays needs `decoration.blur` on | Agent | M2 | Already true on the reference machine; documented in README |
+| Does pygobject-stubs 2.20 type-check PyGObject 3.58 cleanly? | Agent | M0 | Resolved: yes, no `gi` deferral in `mypy.ini`; libnm (no stubs) is typed behind `settings/backends/network.py` |
+| Battery charge limit on the T2 MacBook (applesmc/t2 kernel exposure) | Agent | M8 | Resolved: read from `charge_control_end_threshold`, set through the helper, hidden where the kernel does not expose it |
+| Hyprland layer-shell blur for GTK 4.24 overlays needs `decoration.blur` on | Agent | M2 | Resolved: true on the reference machine |
 
 ## Milestones
 
@@ -98,6 +104,7 @@ with only what exists; manual checks (where the ledger says `manual`) recorded w
 | M9 Input & time | TASK-M9-INPUT | Keyboard & touchpad, Date & time | Shortcut editor round-trips Hyprland binds without losing unknown ones |
 | M10 Apps | TASK-M10-APPS | Installed apps (uninstall/modify/reset) and Default apps | `gio mime` oracle tests; helper refuses every invalid input class |
 | M11 Release | TASK-M11-RELEASE | Migration, certification, docs, v0.1.0 | Full red-drill set; clean-container install; release dry run; owner sign-off |
+| Bar (added 2026-11-20) | TASK-BAR | Waybar recreated: items, tray, thumbnails, flyouts built in, switch-over | Golden picture against Waybar; flyouts pixel-compared with the desktop-menus originals; owner side-by-side check (AC-BAR-5) |
 
 Implementation steps per milestone follow the delivery loop in the skill's DELIVERY.md: focused rescan of the
 prototype being ported, tests first from the acceptance criteria, implementation, red drills, reconciliation.
@@ -115,11 +122,15 @@ Exposed as `just` recipes (justfile created in M0) with the conventional names: 
 | Types | `mypy src tests` | any error |
 | Tests | `pytest` with coverage `fail_under` set from the M0 baseline, branch coverage on | failure, below floor |
 | UI tests | `pytest tests/ui` under headless Sway | failure |
-| Mutation | `mutmut run` on changed modules | surviving mutants |
+| Mutation | `mutmut run` on the unit-tested modules, scored by `tests/red/check_mutants.py` | a score below the 80 % floor (`reports/mutation.json`) |
 | Dead code | `vulture src`, `deptry .` | any finding |
 | Security | `bandit -r src`, `pip-audit`, `semgrep scan --error`, `gitleaks git --redact`, `osv-scanner scan source -r .` | any finding |
-| Shell/CI | `shellcheck`, `shfmt -d`, `actionlint`, `zizmor` | any finding |
+| Shell/CI | `shellcheck` (PKGBUILD), `actionlint`, `zizmor` | any finding |
 | Package | `makepkg` + `namcap` in an Arch container | build failure, namcap error |
+
+`just quality` runs format, lint, types, tests with coverage, dead code, security and build; `just quality-ci` adds
+the red drills, mutation and the package check. CI (`.github/workflows/ci.yml`) runs `quality-ci`, but the repository
+has no remote yet, so CI has never run: every gate result so far is local (`reports/`).
 
 ## Suppressions
 
@@ -196,6 +207,55 @@ updates). README screenshots use staged neutral content, never personal data.
 Every ledger criterion verified with current evidence; all gates and the maintained red-drill set pass in CI on the
 release tag; manual reference-machine checks recorded; the package installs in a clean Arch container and on the
 owner's machine via `neodesk migrate`, with rollback tested; the owner signs off on the brief's success measures.
+
+## Assessment (2026-11-20)
+
+An audit of the code, tests and docs against this plan and the brief. Task statuses in the ledger follow from it.
+No task is `verified`: evidence receipts have not been recorded in the ledger (the gate and drill results are in
+`reports/`).
+
+Missing features (the brief or a criterion asks for them; they are not built):
+
+- Dock: arc spacing and magnification (brief, Settings > Dock, Advanced; AC-DOCKSET-2) exist in neither the config,
+  the dock nor Settings (TASK-M6-SHELL).
+- Release workflow: no SBOM step (AC-REL-1) (TASK-M11-RELEASE).
+- Bar: the clock flyout, the tray menus' rose gold style, settings reload without a restart, theming from the theme
+  tokens, and the switch-over from Waybar (TASK-BAR).
+
+Owner decisions:
+
+- Super tap (2026-11-20): a tap of Super opens or closes the dock, as built in d9f0f26; AC-DOCK-2 now says so.
+
+Criteria only partly proven by tests (the behaviour exists; these parts have no test):
+
+| Criterion | Untested |
+|---|---|
+| AC-DOCK-2 | Super+F not toggling the dock (only the release bind's form is tested) |
+| AC-DOCK-4 | launching with Enter; the dock's real launch path (tests use a recorder) |
+| AC-DOCK-5 | closing under reduced motion; the Animations setting reaching the dock |
+| AC-ALL-3 | pressing the footer star; the favourites view matching the front |
+| AC-APPEARANCE-1 | icon theme; font, text size and animations surviving a restart |
+| AC-APPEARANCE-2 | blur, corner radius, cursor theme |
+| AC-DOCKSET-1 | wake on approach |
+| AC-DOCKSET-2 | wake distance and animation speed controls |
+| AC-WALLPAPER-1 | fit, the Show switch, setting a valid colour |
+| AC-WALLPAPER-2 | the slideshow interval control |
+| AC-INPUT-1 | tap to click, repeat rate |
+| AC-INPUT-2 | switch-layout shortcut, setting the keyboard backlight, disable while typing, pointer acceleration |
+| AC-DATETIME-1 | the page following a change made elsewhere; 12/24 h surviving a restart |
+| AC-PRIVACY-1 | the browser-history toggle |
+| AC-PRIVACY-2 | adding an exclusion; a successful rebuild |
+| AC-ABOUT-1 | setting the device name |
+| AC-DEF-2 | that only the targeted entries change and [Added Associations] is kept |
+| AC-A11Y-1 | the launcher, All applications, the bar and flyouts are not walked; keyboard reach is not asserted |
+| AC-BAR-1 | neodesk-bar.service; "without polling" (the battery has a minute timer) |
+| AC-BAR-6 | pixel identity of the flyouts (compared by hand, no goldens); no program started; the power flyout following changes while open |
+
+Never run: CI (the repository has no remote), the container package check (AC-PKG-1), the release workflow
+(AC-REL-1). Mutation testing last ran on 2026-11-19, before the bar. Manual checks not yet recorded: AC-A11Y-2,
+AC-DOCK-6, AC-LAUNCH-8, AC-MIG-2, AC-PKG-2, AC-BAR-5.
+
+Process: all work is on the `m0-foundation` branch; `main` has only the first two commits.
 
 ## Ledger
 
@@ -667,7 +727,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-DOCK-WAKE",
       "given": "The default config",
       "when": "Super is tapped alone (pressed and released without another key)",
-      "then": "The orb wakes for the configured time; Super used in a shortcut (e.g. Super+F) does not wake it",
+      "then": "A tap of Super opens or closes the dock (owner, 2026-11-20); Super used in a shortcut (e.g. Super+F, the file manager) does not",
       "checks": [
         "behavior",
         "red"
@@ -1572,7 +1632,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -1610,7 +1670,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -1638,7 +1698,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -1689,11 +1749,15 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "src/neodesk/theme/render/waybar.py",
+          "path": "src/neodesk/theme/templates/waybar.css",
           "action": "create"
         },
         {
-          "path": "src/neodesk/theme/render/gtk3.py",
+          "path": "src/neodesk/theme/templates/gtk3.css",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/theme/templates/gtk3-glass.css",
           "action": "create"
         },
         {
@@ -1701,11 +1765,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "src/neodesk/theme/render/hyprland.py",
-          "action": "create"
-        },
-        {
-          "path": "src/neodesk/theme/render/mako.py",
+          "path": "src/neodesk/theme/templates/mako.conf",
           "action": "create"
         },
         {
@@ -1713,11 +1773,11 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "src/neodesk/theme/render/hyprlock.py",
+          "path": "src/neodesk/theme/templates/hyprlock.conf",
           "action": "create"
         },
         {
-          "path": "src/neodesk/theme/render/sddm.py",
+          "path": "src/neodesk/helper/main.py",
           "action": "create"
         },
         {
@@ -1733,7 +1793,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -1762,7 +1822,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -1791,10 +1851,6 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "src/neodesk/ui/context_menu.py",
-          "action": "create"
-        },
-        {
           "path": "src/neodesk/ui/flip.py",
           "action": "create"
         },
@@ -1819,7 +1875,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -1866,7 +1922,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -1899,11 +1955,11 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "src/neodesk/launcher/sources_apps.py",
+          "path": "src/neodesk/launcher/ranking.py",
           "action": "create"
         },
         {
-          "path": "src/neodesk/launcher/sources_files.py",
+          "path": "src/neodesk/launcher/window.py",
           "action": "create"
         },
         {
@@ -1912,14 +1968,6 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         },
         {
           "path": "src/neodesk/launcher/calculator.py",
-          "action": "create"
-        },
-        {
-          "path": "src/neodesk/launcher/ranking.py",
-          "action": "create"
-        },
-        {
-          "path": "src/neodesk/launcher/window.py",
           "action": "create"
         },
         {
@@ -1943,7 +1991,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -1984,15 +2032,11 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "tests/unit/test_dock_wake.py",
-          "action": "create"
-        },
-        {
           "path": "tests/ui/test_dock.py",
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -2026,7 +2070,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -2063,11 +2107,11 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "src/neodesk/settings/pages/dock.py",
+          "path": "src/neodesk/settings/pages/dock_page.py",
           "action": "create"
         },
         {
-          "path": "src/neodesk/settings/pages/wallpaper.py",
+          "path": "src/neodesk/settings/pages/wallpaper_page.py",
           "action": "create"
         },
         {
@@ -2087,15 +2131,15 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "tests/ui/test_settings_shell.py",
+          "path": "tests/ui/test_settings.py",
           "action": "create"
         },
         {
-          "path": "tests/unit/test_backend_wallpaper.py",
+          "path": "tests/unit/test_settings_backends.py",
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "active",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -2134,7 +2178,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "data/systemd/neodesk-password-agent.service",
+          "path": "src/neodesk/connectivity.py",
           "action": "create"
         },
         {
@@ -2142,11 +2186,11 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "tests/integration/test_backend_bluetooth.py",
+          "path": "tests/integration/bluetooth_scenario.py",
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -2203,7 +2247,11 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "src/neodesk/settings/backends/lock.py",
+          "path": "src/neodesk/settings/backends/idle.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/settings/backends/fingerprint.py",
           "action": "create"
         },
         {
@@ -2215,7 +2263,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "tests/unit/test_backend_display.py",
+          "path": "tests/unit/test_display.py",
           "action": "create"
         },
         {
@@ -2223,15 +2271,15 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "tests/integration/test_backend_lock.py",
+          "path": "tests/unit/test_settings_m8_pages.py",
           "action": "create"
         },
         {
-          "path": "tests/unit/test_backend_notifications.py",
+          "path": "tests/unit/test_backend_idle_notify.py",
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -2250,31 +2298,35 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       ],
       "changes": [
         {
-          "path": "src/neodesk/settings/pages/input.py",
+          "path": "src/neodesk/settings/pages/keyboard.py",
           "action": "create"
         },
         {
-          "path": "src/neodesk/settings/pages/datetime.py",
+          "path": "src/neodesk/settings/pages/datetime_page.py",
           "action": "create"
         },
         {
-          "path": "src/neodesk/settings/backends/input.py",
+          "path": "src/neodesk/settings/backends/keyboard.py",
           "action": "create"
         },
         {
-          "path": "src/neodesk/settings/backends/datetime.py",
+          "path": "src/neodesk/settings/backends/backlight.py",
           "action": "create"
         },
         {
-          "path": "tests/unit/test_backend_input.py",
+          "path": "src/neodesk/settings/backends/datetime_backend.py",
           "action": "create"
         },
         {
-          "path": "tests/integration/test_backend_datetime.py",
+          "path": "tests/unit/test_backend_keyboard.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/integration/power_scenario.py",
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -2311,7 +2363,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "src/neodesk/mime_defaults.py",
+          "path": "src/neodesk/settings/backends/default_apps.py",
           "action": "create"
         },
         {
@@ -2319,15 +2371,19 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "tests/unit/test_mime_defaults.py",
+          "path": "tests/integration/test_apps.py",
           "action": "create"
         },
         {
-          "path": "tests/integration/test_backend_packages.py",
+          "path": "tests/integration/apps_scenario.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_backend_packages.py",
           "action": "create"
         }
       ],
-      "status": "planned",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -2362,7 +2418,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "tests/integration/test_migrate.py",
+          "path": "tests/unit/test_migrate.py",
           "action": "create"
         },
         {
@@ -2378,7 +2434,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "planned",
+      "status": "active",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -2603,15 +2659,31 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         },
         {
-          "path": "tests/ui/test_bar.py",
+          "path": "tests/red/drills.py",
           "action": "modify"
         },
         {
-          "path": "tests/red/drills.py",
+          "path": "src/neodesk/bar/__init__.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/surfaces.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/unit/test_cli.py",
+          "action": "modify"
+        },
+        {
+          "path": "vulture_allowlist.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/ui/dock_behaviour.py",
           "action": "modify"
         }
       ],
-      "status": "planned",
+      "status": "active",
       "evidence": [],
       "blocker": null,
       "superseded_by": null

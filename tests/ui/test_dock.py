@@ -15,6 +15,8 @@ pytestmark = pytest.mark.ui
 HERE = Path(__file__).parent
 APPS = HERE.parent / "fixtures" / "applications"
 
+SCENARIO_TIMEOUT_S = 120  # a scenario takes up to ~45 s; the gate may run beside other heavy work
+
 
 def app_env(tmp_path: Path, xdg_env: paths.XdgDirs) -> dict[str, str]:
     data = tmp_path / "data"
@@ -37,7 +39,7 @@ def run(script: str, tmp_path: Path, extra: dict[str, str]) -> list[str]:
             env=session.env | extra,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=SCENARIO_TIMEOUT_S,
             check=False,
         )
     assert proc.returncode == 0, proc.stderr[-3000:]
@@ -63,6 +65,8 @@ def test_dock_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the resting orb uses a timer, not the frame clock: True",
         "the awake orb follows the frame clock: True",
         "reduced motion stops the orb: True",
+        "the dock moves to the monitor its settings name: True",
+        "a monitor that is not connected leaves the choice to the compositor: True",
         "a pinned app that is not installed has no tile: True",
         "installing it adds its tile: True",
         "tiles never change under the pointer: True",

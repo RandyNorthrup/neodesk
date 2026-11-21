@@ -6,7 +6,8 @@ pkgdesc="Glass desktop components for Hyprland: Arc Burst dock, launcher, file i
 arch=('any')
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
-depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4' 'gtk4-layer-shell' 'libglvnd' 'python-tomli-w' 'libnm' 'libsecret')
+depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'libglvnd' 'python-tomli-w' 'libnm'
+         'libsecret' 'libwireplumber' 'grim')  # the bar: WirePlumber's typelib (volume) and grim (thumbnails)
 optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links'
             'networkmanager: the Network page' 'bluez: the Bluetooth page'
             'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)'

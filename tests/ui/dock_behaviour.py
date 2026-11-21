@@ -1,6 +1,8 @@
 """Drives the dock inside a real compositor and prints one result per line."""
 
+import dataclasses
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -13,6 +15,7 @@ layer_shell.ensure_preloaded()
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from neodesk import config, desktop_entries  # noqa: E402
+from neodesk.bar import thumbnails  # noqa: E402
 from neodesk.dock import wake, window  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
@@ -25,6 +28,71 @@ LATER_FILE = Path(os.environ["XDG_DATA_HOME"]) / "applications" / LATER_ID
 LATER_ENTRY = "[Desktop Entry]\nType=Application\nName=Later\nExec=/usr/bin/true\n"
 BURST_WAIT_MS = 900
 POLL_MS = 30
+TWO_OUTPUTS = 2
+SWAYMSG = "/usr/bin/swaymsg"  # by full path: the tests shadow the user's tools, and this is the test's own Sway
+GRIM = "/usr/bin/grim"
+ORB_AREA_PX = 160  # the resting orb sits in this square at the bottom centre
+
+
+def monitors() -> list[str]:
+    display = Gdk.Display.get_default()
+    assert display is not None
+    found = [display.get_monitors().get_item(i) for i in range(display.get_monitors().get_n_items())]
+    return [m.get_connector() or "" for m in found if isinstance(m, Gdk.Monitor)]
+
+
+def orb_drawn_on(output: str) -> bool:
+    """Whether the orb's pixels are on ``output``: its bottom centre differs from the empty corner (a screenshot)."""
+    plain = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}  # this process preloads gtk4-layer-shell
+    shot = subprocess.run([GRIM, "-t", "ppm", "-o", output, "-"], check=True, capture_output=True, env=plain)  # noqa: S603
+    image = thumbnails.decode_ppm(shot.stdout)
+    assert image is not None
+    pixels, stride, channels = image.get_pixels(), image.get_rowstride(), image.get_n_channels()
+
+    def at(x: int, y: int) -> bytes:
+        start = y * stride + x * channels
+        return bytes(pixels[start : start + 3])
+
+    corner = at(0, image.get_height() - 1)
+    middle = image.get_width() // 2
+    return any(
+        at(x, y) != corner
+        for y in range(image.get_height() - ORB_AREA_PX, image.get_height())
+        for x in range(middle - ORB_AREA_PX // 2, middle + ORB_AREA_PX // 2)
+    )
+
+
+def follow_monitor(dock: window.Dock, apps: list[desktop_entries.App], then: Callable[[], None]) -> None:
+    """The dock goes to the output its settings name, and back to the compositor's choice when that is empty."""
+    socket = str(next(Path(os.environ["XDG_RUNTIME_DIR"]).glob("sway-ipc.*.sock")))
+    plain = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}  # this process preloads gtk4-layer-shell
+    subprocess.run([SWAYMSG, "-s", socket, "create_output"], check=True, capture_output=True, env=plain)  # noqa: S603
+    deadline = time.monotonic() + APPS_WAIT_S
+
+    def added() -> bool:
+        named = [m for m in monitors() if m]  # GTK learns a new output's name a moment after listing it
+        if len(named) < TWO_OUTPUTS and time.monotonic() < deadline:
+            return True
+        target = monitors()[-1]  # the output just created: the dock is not on it yet
+        dock.apply_settings(dataclasses.replace(dock.settings, monitor=target), apps)
+        GLib.timeout_add(SETTLE_MS * 2, lambda: moved(target))
+        return False
+
+    def moved(target: str) -> bool:
+        first = next(m for m in monitors() if m != target)
+        moved_there = orb_drawn_on(target) and not orb_drawn_on(first)
+        print(f"the dock moves to the monitor its settings name: {moved_there}", flush=True)
+        dock.apply_settings(dataclasses.replace(dock.settings, monitor="NOT-CONNECTED-9"), apps)
+        GLib.timeout_add(SETTLE_MS * 2, absent)
+        return False
+
+    def absent() -> bool:
+        on_one = sum(orb_drawn_on(m) for m in monitors()) == 1
+        print(f"a monitor that is not connected leaves the choice to the compositor: {on_one}", flush=True)
+        then()
+        return False
+
+    GLib.timeout_add(POLL_MS, added)
 
 
 def follow_installs(dock: window.Dock, loop: GLib.MainLoop) -> None:
@@ -176,7 +244,7 @@ def main() -> int:
         print(f"the awake orb follows the frame clock: {orb._tick_id is not None and orb._timer is None}", flush=True)
         orb.reduced_motion = True
         print(f"reduced motion stops the orb: {orb._tick_id is None and orb._timer is None}", flush=True)
-        follow_installs(dock, loop)
+        follow_monitor(dock, apps, lambda: follow_installs(dock, loop))
 
     GLib.timeout_add(SETTLE_MS, step_rest)
     loop.run()

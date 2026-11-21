@@ -1514,19 +1514,20 @@
         "-p",
         "no:cacheprovider",
         "-q",
-        "tests/integration/test_migrate.py",
+        "tests/unit/test_migrate.py",
         "-k",
         "identical"
       ],
       "expected": "test_migrate_then_roll_back_byte_identical",
       "baseline_exit": 0,
-      "mutated_sha256": "55ef4ae525b99d7c8f594628868890ee040e0eec3f2ae078f0f63e893cc85870",
+      "mutated_sha256": "fbd7cac8b1341b8c03d7a30dd6412022879834aee41599b0e57f52b9d32fe22b",
       "mutated_exit": 1,
       "observed": "test_migrate_then_roll_back_byte_identical",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 5.3
+      "seconds": 4.8,
+      "source_revision": "e17f4795974c1835617f13927cf299ced6379172+uncommitted"
     },
     "test-suppressions-listed": {
       "name": "test-suppressions-listed",
@@ -2616,7 +2617,30 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 44.4
+    },
+    "dock-monitor-applied": {
+      "name": "dock-monitor-applied",
+      "claim": "the dock test rejects a dock that ignores its monitor setting (Settings offered it; nothing applied it)",
+      "path": "src/neodesk/dock/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_dock.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "the dock moves to the monitor its settings name: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "7d8cf1ac32ece75afcb6c0053ec10d61861f564ac57dad3593754098dbcb0813",
+      "mutated_exit": 1,
+      "observed": "the dock moves to the monitor its settings name: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 47.3,
+      "source_revision": "e17f4795974c1835617f13927cf299ced6379172+uncommitted"
     }
-  },
-  "source_revision": "d23599e08c86f9645b2a1abf043af326010842e1"
+  }
 }

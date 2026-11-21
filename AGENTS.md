@@ -47,10 +47,11 @@ search again for overlap before finishing.
 
 ## Gates
 
-`just quality` runs every gate and fails on any finding: format, lint, typecheck, unit/integration/UI tests with the
-coverage floor, mutation testing on changed modules, dead code (vulture, deptry), security (bandit, pip-audit,
-semgrep, gitleaks, osv-scanner), shell/CI linters and the package build. A gate that was not run is reported as not
-run, never as passing.
+`just quality` runs format, lint (ruff, shellcheck, actionlint, zizmor), typecheck, unit/integration/UI tests with
+the coverage floor, dead code (vulture, deptry), security (bandit, pip-audit, semgrep, gitleaks, osv-scanner) and the
+sdist/wheel build, and fails on any finding. `just quality-ci` adds the red drills, mutation testing over the
+unit-tested modules (score floor 0.80) and the Arch package check in a container. A gate that was not run is
+reported as not run, never as passing.
 
 ## Security
 

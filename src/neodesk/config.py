@@ -45,7 +45,7 @@ class AppearanceConfig:
 
     theme: str = _setting("rose-gold", "Desktop theme", choices=THEME_NAMES)
     animations: str = _setting(
-        "full", "Animation level; 'reduced' and 'off' also follow the system setting", choices=ANIMATION_LEVELS
+        "full", "Animation level; 'reduced' and 'off' turn NeoDesk's animations off", choices=ANIMATION_LEVELS
     )
     glass_opacity: float = _setting(
         0.88, "Glass opacity (the minimum keeps text readable over a white wallpaper)", min=0.88, max=1.0
@@ -132,9 +132,10 @@ PREVIEW_FITS = ("fill", "fit", "center", "stretch")  # waybar-workspace-preview'
 
 @dataclass(frozen=True)
 class BarConfig:
-    """``[bar]``: NeoDesk's bar, the owner's Waybar recreated (off until it takes over from Waybar).
+    """``[bar]``: NeoDesk's bar, the owner's Waybar recreated (off until enabled here).
 
-    The click commands run through ``sh -c``, like Waybar's ``on-click``; the migration copies them from Waybar.
+    The click commands run through ``sh -c``, like Waybar's ``on-click``; left empty, the volume, battery, Bluetooth
+    and network items open their built-in flyouts.
     """
 
     enabled: bool = _setting(False, "Show NeoDesk's bar (in place of Waybar)")  # noqa: FBT003

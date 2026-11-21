@@ -129,7 +129,7 @@ def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool) -> int:
         return EXIT_FAILED
     for step in steps:
         print(step)
-    print("Rolled back." if rollback else "Migrated. Log out and in once so Waybar and Hyprland reload everything.")
+    print("Rolled back." if rollback else "Migrated. Log out and in once so Hyprland reloads everything.")
     return EXIT_OK
 
 
