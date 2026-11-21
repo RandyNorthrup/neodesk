@@ -1,0 +1,19 @@
+[package]
+name = "neodesk-core"
+description = "NeoDesk's shared core: config, paths, the socket protocol, themes, desktop entries"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

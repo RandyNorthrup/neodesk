@@ -1,0 +1,122 @@
+//! Values written the way Python's `repr` writes them.
+//!
+//! NeoDesk's messages about the config file quote the offending value as Python showed it (`'x'`, `True`, `1.0`,
+//! `['a', 'b']`), and the documentation and tests carry those messages; the native code keeps them word for word.
+
+use std::fmt::Write;
+
+/// A float as Python's `repr` prints it: the shortest round-trip digits, `.0` on whole numbers, `e+16`/`e-05`.
+#[must_use]
+pub fn float(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".to_owned();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "inf" } else { "-inf" }.to_owned();
+    }
+    let text = format!("{value:?}"); // Rust's Debug: shortest round-trip, "1.0", "1e16", "1e-5"
+    match text.split_once('e') {
+        None => text,
+        Some((mantissa, exponent)) => {
+            let (sign, digits) = exponent.strip_prefix('-').map_or(("+", exponent), |d| ("-", d));
+            let mantissa = mantissa.strip_suffix(".0").unwrap_or(mantissa);
+            format!("{mantissa}e{sign}{digits:0>2}")
+        }
+    }
+}
+
+/// A string as Python's `repr` quotes it: single quotes unless the text has one and no double quote.
+#[must_use]
+pub fn string(value: &str) -> String {
+    let quote = if value.contains('\'') && !value.contains('"') { '"' } else { '\'' };
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push(quote);
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                let _ = write!(out, "\\x{:02x}", c as u32);
+            }
+            c if c.is_control() => {
+                let code = c as u32;
+                let _ = if code <= 0xff {
+                    write!(out, "\\x{code:02x}")
+                } else if code <= 0xffff {
+                    write!(out, "\\u{code:04x}")
+                } else {
+                    write!(out, "\\U{code:08x}")
+                };
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// A TOML value as Python's `repr` would show what `tomllib` made of it.
+#[must_use]
+pub fn toml_value(value: &toml::Value) -> String {
+    match value {
+        toml::Value::String(s) => string(s),
+        toml::Value::Integer(i) => i.to_string(),
+        toml::Value::Float(f) => float(*f),
+        toml::Value::Boolean(b) => if *b { "True" } else { "False" }.to_owned(),
+        toml::Value::Datetime(d) => d.to_string(),
+        toml::Value::Array(items) => format!("[{}]", items.iter().map(toml_value).collect::<Vec<_>>().join(", ")),
+        toml::Value::Table(table) => format!(
+            "{{{}}}",
+            table.iter().map(|(k, v)| format!("{}: {}", string(k), toml_value(v))).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+/// A list of strings as Python's `repr` shows it.
+#[must_use]
+pub fn string_list(items: &[String]) -> String {
+    format!("[{}]", items.iter().map(|s| string(s)).collect::<Vec<_>>().join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floats_print_as_python_prints_them() {
+        for (value, python) in [
+            (1.0, "1.0"),
+            (0.88, "0.88"),
+            (1e16, "1e+16"),
+            (1e-5, "1e-05"),
+            (1.5e-7, "1.5e-07"),
+            (123_456_789_012_345.0, "123456789012345.0"),
+            (-2.5, "-2.5"),
+            (f64::INFINITY, "inf"),
+        ] {
+            assert_eq!(float(value), python);
+        }
+    }
+
+    #[test]
+    fn strings_are_quoted_as_python_quotes_them() {
+        assert_eq!(string("pink"), "'pink'");
+        assert_eq!(string("it's"), "\"it's\"");
+        assert_eq!(string("say \"it's\""), "'say \"it\\'s\"'");
+        assert_eq!(string("a\\b\n\t\u{1}é"), "'a\\\\b\\n\\t\\x01é'");
+    }
+
+    #[test]
+    fn toml_values_print_as_python_repr_of_tomllib_values() {
+        let parsed: toml::Table =
+            toml::from_str("a = [\"x\", 2, true, 1.5]\nb = { c = false }").unwrap_or_else(|e| unreachable!("{e}"));
+        assert_eq!(toml_value(&parsed["a"]), "['x', 2, True, 1.5]");
+        assert_eq!(toml_value(&parsed["b"]), "{'c': False}");
+    }
+}

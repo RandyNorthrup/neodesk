@@ -1,0 +1,84 @@
+"""Write the config conformance cases from the Python implementation (the reference while both exist).
+
+Each case is a config file's text and what the reference made of it: the file rendered back, or the error message
+word for word. The native core must give the same for every case (crates/neodesk-core/tests/conformance.rs).
+Run: .venv/bin/python tests/conformance/make_config_cases.py
+"""
+
+import json
+import sys
+from pathlib import Path
+
+from neodesk import config
+
+OUT = Path(__file__).with_name("config_cases.json")
+PATH = Path("/home/u/.config/neodesk/config.toml")
+
+TEXTS = [
+    "",
+    '[appearance]\ntheme = "slate"\n',
+    '[appearance]\ntheme = "pink"\n',
+    "[appearance]\nglass_opacity = 0.5\n",
+    "[appearance]\nglass_opacity = 1\n",
+    "[appearance]\nglass_blur = 2.5\n",
+    "[appearance]\nglass_blur = true\n",
+    "[appearance]\nanimations = 3\n",
+    '[appearance]\nthemed_surfaces = ["gtk", "gtk"]\n',
+    '[appearance]\nthemed_surfaces = ["gtk", "nope", "also"]\n',
+    '[appearance]\nthemed_surfaces = "gtk"\n',
+    '[appearance]\nthemed_surfaces = ["gtk", 1]\n',
+    '[appearance]\ncolour = "x"\n',
+    "[nonsense]\nx = 1\n[zzz]\n",
+    "appearance = 3\n",
+    '[dock]\nmagnification = 2.5\npinned = ["a.desktop", "it\'s"]\n',
+    '[dock]\nwake_on_approach = "yes"\n',
+    "[dock]\norb_size = 1e3\n",
+    '[dock]\nmonitor = "eDP-1"\nmagnify = false\nmagnification = 1.2\narc_spacing = 1\n',
+    '[search]\nindexed_folders = ["~", "/data"]\nexcluded_folders = ["~/tmp"]\nweb_suggestions = false\n',
+    '[wallpaper]\nmode = "image"\nimage = "~/Pictures/a \\"b\\".png"\nslideshow_minutes = 0\n',
+    "[notifications]\ntimeout_seconds = -1\nhistory = 501\n",
+    '[bar]\nenabled = true\nclock_click = "kitty -e cal"\npreview_width = 79\n',
+    "[bar]\npreview_background = \"#000000ff\"\nnetwork_right_click = 'kitty -e nmtui'\n",
+    "[appearance\ntheme = 1\n",
+    "  [ dock ]  \n  wake_distance = 39  \n",
+    '[dock]\nwake_key = "\\u0001"\n',
+    "[network]\nopen_login_pages = false\n",
+]
+
+
+def outcome(text: str) -> dict[str, str]:
+    try:
+        return {"render": config.render(config.parse(text, PATH))}
+    except config.ConfigError as err:
+        message = str(err)
+        if "not valid TOML" in message:  # the parsers' own wording differs; the prefix is the contract
+            message = message.split("not valid TOML", 1)[0] + "not valid TOML"
+        return {"error": message}
+
+
+def main() -> int:
+    cases = [{"text": text, **outcome(text)} for text in TEXTS]
+    edits = [
+        ("dock", "magnification", 1.8),
+        ("dock", "pinned", ["x.desktop"]),
+        ("appearance", "theme", "pink"),
+        ("nope", "x", 1),
+        ("dock", "nope", 1),
+        ("bar", "enabled", True),
+        ("wallpaper", "slideshow_minutes", 0),
+    ]
+    edited = []
+    for section, key, value in edits:
+        try:
+            changed = config.with_value(
+                config.DEFAULT, section, key, tuple(value) if isinstance(value, list) else value
+            )
+            edited.append({"section": section, "key": key, "value": value, "render": config.render(changed)})
+        except config.ConfigError as err:
+            edited.append({"section": section, "key": key, "value": value, "error": str(err)})
+    OUT.write_text(json.dumps({"path": str(PATH), "cases": cases, "edits": edited}, indent=1) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

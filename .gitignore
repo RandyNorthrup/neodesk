@@ -16,3 +16,4 @@ packaging/arch/src/
 .env
 .audit-requirements.txt
 .claude/
+target/

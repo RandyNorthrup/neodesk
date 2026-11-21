@@ -1,0 +1,6 @@
+# Proper nouns in documentation that are not code.
+doc-valid-idents = ["NeoDesk", "NetworkManager", "PipeWire", "WirePlumber", "BlueZ", "UPower", "SQLite", "TOML", "GTK", "GitHub", "KDE", "macOS", "..", "OpenGL", "D-Bus", "AT-SPI", "XDG"]
+# A test reports a failure by panicking.
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

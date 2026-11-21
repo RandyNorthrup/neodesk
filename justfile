@@ -86,6 +86,12 @@ ci-local stop="":
 test-red: _tmpdir
     {{venv}}/python tests/red/drills.py
 
-quality: format-check lint typecheck test deadcode security-audit build
+# The native code: formatted, clippy (pedantic, warnings as errors) and its tests.
+rust:
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo test --workspace --locked
+
+quality: format-check lint typecheck rust test deadcode security-audit build
 
 quality-ci: quality test-red mutation package
