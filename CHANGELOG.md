@@ -109,6 +109,13 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- Theme apply: a template you edited with a mistake, or a config file that is not UTF-8, now fails only that program
+  instead of stopping the whole apply; a failed first adoption is undone so the next apply tries again; the login
+  screen waits for the administrator password instead of failing after 10 s; a corrupt theme state file is
+  reported instead of crashing. A themed file that is a symlink keeps its link, and every rewritten file keeps its
+  mode (they became private, 0600, before).
+- Hyprland settings: a state file of the wrong shape starts empty instead of crashing Settings; unexpected monitor
+  data from Hyprland is reported instead of crashing.
 - A file whose name is not valid UTF-8 no longer stops the file index (it stayed "building").
 - Files changed while the index was being built, or just after, are no longer missed until the next rescan.
 - A build-output marker created directly in an indexed folder no longer empties the index, and the marker file

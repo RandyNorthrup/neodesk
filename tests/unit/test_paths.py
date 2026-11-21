@@ -1,6 +1,8 @@
 """AC-CONFIG-3: every path derives from XDG variables; no literal home paths in the package."""
 
+import os
 import re
+import stat
 from pathlib import Path
 
 import pytest
@@ -43,3 +45,27 @@ def test_package_contains_no_literal_home_paths() -> None:
     pattern = re.compile(r"""["']/home/\w|expanduser\(""")
     offenders = [str(p) for p in sources if pattern.search(p.read_text(encoding="utf-8"))]
     assert offenders == []
+
+
+def test_atomic_writes_keep_the_mode_and_write_through_symlinks(tmp_path: Path) -> None:
+    real = tmp_path / "dotfiles" / "kitty.conf"
+    real.parent.mkdir()
+    real.write_text("old", encoding="utf-8")
+    real.chmod(0o640)
+    link = tmp_path / "config" / "kitty.conf"
+    link.parent.mkdir()
+    link.symlink_to(real)
+    paths.write_atomic(link, "new")
+    assert link.is_symlink(), "the link stays (a dotfile manager's link is not replaced)"
+    assert real.read_text(encoding="utf-8") == "new"
+    assert stat.S_IMODE(real.stat().st_mode) == 0o640, "the file keeps its mode"
+    created = tmp_path / "fresh" / "a.toml"
+    paths.write_atomic(created, "x")
+    assert stat.S_IMODE(created.stat().st_mode) == 0o644 & ~_umask()
+    assert [p.name for p in created.parent.iterdir()] == ["a.toml"], "no temporary file is left"
+
+
+def _umask() -> int:
+    current = os.umask(0)
+    os.umask(current)
+    return current

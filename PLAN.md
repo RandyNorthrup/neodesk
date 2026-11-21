@@ -258,6 +258,11 @@ Progress:
   edits reproduced from the reference, `tests/conformance/`), the native `neodesk` command (every key's request,
   `ping`, `stats`, `config`, `--version`; side by side with the Python command in `test_native_cli.py`), installed.
   A key reaches the desktop process in 1.3 ms (the Python command took 158 ms).
+- **Step 1, the rest of the core** (2026-11-21): themes (every renderer × every theme, apply and byte-identical
+  restore), desktop entries (GIO's own list), launching (systemd scopes, no zombies), the Hyprland backend and
+  settings store, each reproduced from `tests/conformance/{theme,compositor,desktop_entries}_cases.json`; seven
+  defects found were fixed in both implementations. Atomic writes now keep a replaced file's mode and write through
+  a symlink (dotfile managers keep their links), in both.
 - **Step 2, the file index** (2026-11-21, ported, certification pending its follow-ups): `crates/neodesk-indexer`
   writes the reference's index file byte for byte and each implementation reads the other's; socket replies are
   compared request by request; the service and live-update suites drive both. At 200 000 entries: 8.3 MB peak RSS

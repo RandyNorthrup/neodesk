@@ -2386,6 +2386,7 @@ DRILLS = [
         "",
         _pytest("tests/integration/test_indexer_service.py", "-k", "settings_rebuild and python"),
         r"the command reports the refusal, not a traceback",
+    ),
     Drill(
         "native-theme-colour",
         "the native theme conformance rejects a rendered colour the reference does not write",

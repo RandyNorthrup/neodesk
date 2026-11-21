@@ -8,12 +8,15 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// The folder name NeoDesk uses under each XDG base directory.
 pub const APP_NAME: &str = "neodesk";
 /// The config file's name, under `$XDG_CONFIG_HOME/neodesk`.
 pub const CONFIG_FILE_NAME: &str = "config.toml";
+/// A file NeoDesk creates: readable like any other config file (the umask still applies).
+pub const NEW_FILE_MODE: u32 = 0o644;
 /// What every NeoDesk socket's name ends in.
 pub const SOCKET_SUFFIX: &str = ".sock";
 
@@ -139,13 +142,24 @@ pub fn resolve() -> Result<XdgDirs, PathsError> {
 /// # Errors
 /// Any I/O error creating the folder, writing the temporary file or renaming it over `path`.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    let folder = path.parent().unwrap_or_else(|| Path::new("."));
+    // A symlink is written through: the link stays (dotfiles managed by a tool such as stow keep working).
+    let target = if path.is_symlink() { fs::canonicalize(path)? } else { path.to_path_buf() };
+    let folder = target.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(folder)?;
-    let mut temporary = tempfile_in(folder)?;
-    temporary.1.write_all(text.as_bytes())?;
-    temporary.1.sync_all()?;
-    drop(temporary.1);
-    fs::rename(&temporary.0, path)
+    // A replaced file keeps its mode; a new one gets a config file's usual mode (the umask still applies).
+    let mode = match fs::metadata(&target) {
+        Ok(existing) => Some(existing.permissions().mode() & 0o7777),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    let (temporary, mut file) = tempfile_in(folder)?;
+    file.write_all(text.as_bytes())?;
+    if let Some(mode) = mode {
+        file.set_permissions(fs::Permissions::from_mode(mode))?;
+    }
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, &target)
 }
 
 /// A new file next to the target (same filesystem, so the rename is atomic), named like Python's `.neodesk-*`.
@@ -154,7 +168,7 @@ fn tempfile_in(folder: &Path) -> io::Result<(PathBuf, fs::File)> {
     for attempt in 0u32..1000 {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
         let candidate = folder.join(format!(".neodesk-{pid}-{nanos:x}-{attempt}"));
-        match fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+        match fs::OpenOptions::new().write(true).create_new(true).mode(NEW_FILE_MODE).open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(err),
@@ -195,6 +209,22 @@ mod tests {
         assert_eq!(dirs.config_home, PathBuf::from("/home/u/.config"));
         assert_eq!(dirs.cache_home, PathBuf::from("/var/cache/u"));
         assert_eq!(dirs.socket("warm"), Ok(PathBuf::from("/run/user/1000/neodesk-warm.sock")));
+    }
+
+    #[test]
+    fn atomic_writes_keep_the_mode_and_write_through_symlinks() {
+        let scratch = tempfile::tempdir().unwrap();
+        let real = scratch.path().join("dotfiles/kitty.conf");
+        fs::create_dir_all(real.parent().unwrap()).unwrap();
+        fs::write(&real, "old").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
+        let link = scratch.path().join("config/kitty.conf");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, "new").unwrap();
+        assert!(link.is_symlink(), "the link stays");
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new");
+        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o640, "the file keeps its mode");
     }
 
     #[test]

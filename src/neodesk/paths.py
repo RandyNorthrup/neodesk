@@ -6,6 +6,7 @@ error rather than a fallback to a shared directory.
 """
 
 import os
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,12 +70,32 @@ class XdgDirs:
         return self.runtime_dir / f"{APP_NAME}-{name}{SOCKET_SUFFIX}"
 
 
+NEW_FILE_MODE = 0o644  # a file NeoDesk creates: readable as any other config file (umask still applies)
+
+
 def write_atomic(path: Path, text: str) -> None:
-    """Replace ``path`` with ``text`` in one step (readers see the old file or the new one), creating its folder."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False, prefix=".neodesk-") as tmp:
+    """Replace ``path`` with ``text`` in one step (readers see the old file or the new one), creating its folder.
+
+    A symlink is written through (the link stays, so dotfiles managed by a tool such as stow keep working), and a
+    replaced file keeps its mode; a new file gets the usual mode for a config file.
+    """
+    target = path.resolve() if path.is_symlink() else path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        mode = stat.S_IMODE(target.stat().st_mode)
+    except FileNotFoundError:
+        mode = NEW_FILE_MODE & ~_umask()
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=target.parent, delete=False, prefix=".neodesk-") as tmp:
         tmp.write(text)
-    Path(tmp.name).replace(path)
+    temporary = Path(tmp.name)
+    temporary.chmod(mode)
+    temporary.replace(target)
+
+
+def _umask() -> int:
+    current = os.umask(0)
+    os.umask(current)
+    return current
 
 
 def _absolute(value: str | None) -> Path | None:
