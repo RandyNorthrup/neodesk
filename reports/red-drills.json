@@ -2826,14 +2826,14 @@
       ],
       "expected": "did not reflect the change within the budget \\(native\\)",
       "baseline_exit": 0,
-      "mutated_sha256": "4b4cb62e3c07c17f551443e55d8f336f8a3225e23c3db32ebea4b7834c8ecd82",
+      "mutated_sha256": "56c83564353660aa24a86d0943c143bf1b9e02db81ae662e82d4a9bf8cbe3620",
       "mutated_exit": 1,
       "observed": "did not reflect the change within the budget (native)",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 17.7,
-      "source_revision": "afe0de2f4ef993f6338dfa4986f092a172ec0693+uncommitted"
+      "seconds": 47.7,
+      "source_revision": "e0ad2979fa86e834781e52f61d029d773a9cbfc8+uncommitted"
     },
     "native-index-watches-on-scan": {
       "name": "native-index-watches-on-scan",
@@ -2850,14 +2850,14 @@
       ],
       "expected": "did not reflect the change within the budget \\(native\\)",
       "baseline_exit": 0,
-      "mutated_sha256": "0758452c182a18936ed300898fe5d2eacaf503d11fd9724f9d7a0b470374dfba",
+      "mutated_sha256": "7d4c31ff0c238ee98239f6f0e35b43071ae5c20f044fc65d5dd1a068eca83745",
       "mutated_exit": 1,
       "observed": "did not reflect the change within the budget (native)",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 20.0,
-      "source_revision": "afe0de2f4ef993f6338dfa4986f092a172ec0693+uncommitted"
+      "seconds": 21.1,
+      "source_revision": "e0ad2979fa86e834781e52f61d029d773a9cbfc8+uncommitted"
     },
     "native-index-exclusion": {
       "name": "native-index-exclusion",
@@ -2896,14 +2896,14 @@
       ],
       "expected": "FAILED .*test_a_build_marker_in_the_indexed_folder_itself_hides_nothing\\[native\\]",
       "baseline_exit": 0,
-      "mutated_sha256": "18135cb02588c3f1275aa89d20a1701867cbb9de57d442b31066b444ba49bb1b",
+      "mutated_sha256": "6d15e59906b80c27644152d30caed3ac9e57dedaa2f7f995b177e150f65d54a1",
       "mutated_exit": 1,
       "observed": "FAILED tests/integration/test_indexer_live.py::test_a_build_marker_in_the_indexed_folder_itself_hides_nothing[native]",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 10.3,
-      "source_revision": "afe0de2f4ef993f6338dfa4986f092a172ec0693+uncommitted"
+      "seconds": 10.8,
+      "source_revision": "e0ad2979fa86e834781e52f61d029d773a9cbfc8+uncommitted"
     },
     "native-index-same-file": {
       "name": "native-index-same-file",
@@ -2944,14 +2944,14 @@
       ],
       "expected": "FAILED .*test_the_socket_answers_as_the_reference_does",
       "baseline_exit": 0,
-      "mutated_sha256": "367684f56913c9080f78572d9abc4a5bd388a0db444e1c6114eb7b6481ac05a7",
+      "mutated_sha256": "c1145606c6c7684bfc8f2d14c582eedcf8729b9b4301fdf68c6b3ff5456696e8",
       "mutated_exit": 1,
       "observed": "FAILED tests/integration/test_indexer_native.py::test_the_socket_answers_as_the_reference_does",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 7.0,
-      "source_revision": "afe0de2f4ef993f6338dfa4986f092a172ec0693+uncommitted"
+      "seconds": 21.9,
+      "source_revision": "e0ad2979fa86e834781e52f61d029d773a9cbfc8+uncommitted"
     },
     "native-index-corrupt-kept": {
       "name": "native-index-corrupt-kept",
@@ -3145,6 +3145,54 @@
       "ok": true,
       "seconds": 7.5,
       "source_revision": "afe0de2f4ef993f6338dfa4986f092a172ec0693+uncommitted"
+    },
+    "native-index-root-returns": {
+      "name": "native-index-root-returns",
+      "claim": "AC-INDEX-1 (native): a deleted indexed folder is indexed again within a second of coming back",
+      "path": "crates/neodesk-indexer/src/service.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_indexer_follow.py",
+        "-k",
+        "deleted_indexed_folder or made_later"
+      ],
+      "expected": "did not reflect the change within the budget \\(native\\)",
+      "baseline_exit": 0,
+      "mutated_sha256": "48bc0b38c678a3f9c92fd23fcc07ab7416e4bcad015948c30582ff4cce6941ed",
+      "mutated_exit": 1,
+      "observed": "did not reflect the change within the budget (native)",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 12.3,
+      "source_revision": "e0ad2979fa86e834781e52f61d029d773a9cbfc8+uncommitted"
+    },
+    "native-index-overflow-rescan": {
+      "name": "native-index-overflow-rescan",
+      "claim": "AC-INDEX-1 (native): changes lost to a full inotify queue are picked up at once by a rescan",
+      "path": "crates/neodesk-indexer/src/service.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_indexer_follow.py",
+        "-k",
+        "full_queue"
+      ],
+      "expected": "did not reflect the change within the budget \\(native\\)",
+      "baseline_exit": 0,
+      "mutated_sha256": "3278b5049682f080deb144f06ac0b862c2107ad2d06ffec758a589bc4af70d25",
+      "mutated_exit": 1,
+      "observed": "did not reflect the change within the budget (native)",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.8,
+      "source_revision": "e0ad2979fa86e834781e52f61d029d773a9cbfc8+uncommitted"
     }
   }
 }

@@ -137,6 +137,12 @@ class Service:
         """The index this service writes."""
         return self.cache_home / paths.APP_NAME / store.DB_NAME
 
+    @property
+    def pid(self) -> int:
+        """The service's process."""
+        assert self.proc is not None
+        return self.proc.pid
+
     def text(self) -> str:
         """What the service has logged."""
         return self.log_path.read_text(encoding="utf-8")

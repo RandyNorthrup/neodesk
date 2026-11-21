@@ -1,7 +1,9 @@
 //! The file-index service: a full scan at start and every [`RESCAN_INTERVAL`], live updates from inotify between.
 //!
-//! Changes arrive from inotify watches on every indexed folder and are written in small batches. inotify drops
-//! events when its queue overflows (a huge copy, a big checkout), so the periodic rescan reconciles the index. The
+//! Changes arrive from inotify watches on every indexed folder and are written in small batches. An indexed root
+//! that does not exist (deleted, moved away, not made yet) is awaited through a watch on its nearest existing
+//! ancestor and indexed as soon as it appears. inotify drops events when its queue overflows (a huge copy, a big
+//! checkout) and says so: the index is then rescanned at once; the periodic rescan reconciles anything else. The
 //! service answers `status` and `rebuild` on the `indexer` socket. Between events it sleeps in `poll(2)`: nothing
 //! runs until a folder changes, a request arrives, a batch is due or the next rescan is.
 
@@ -18,6 +20,7 @@ use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask};
 use neodesk_core::config::{self, ConfigError};
 use neodesk_core::ipc::{self, Handler, Listening};
 use neodesk_core::paths::XdgDirs;
+use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
@@ -36,13 +39,16 @@ pub const SOCKET_NAME: &str = "indexer";
 pub const LOG_PREFIX: &str = "neodesk-indexer";
 const EVENT_BUFFER: usize = 64 * 1024;
 /// What a watched folder reports: entries created, deleted, moved in or out, written and closed, or changed in
-/// their attributes. Events about the folder itself are not needed (its parent reports them with the right path).
+/// their attributes; and the folder itself deleted or moved away (which matters for a root, whose parent is not
+/// watched, and for the ancestor an absent root is awaited through).
 const WATCHED: WatchMask = WatchMask::CREATE
     .union(WatchMask::DELETE)
     .union(WatchMask::MOVED_FROM)
     .union(WatchMask::MOVED_TO)
     .union(WatchMask::CLOSE_WRITE)
     .union(WatchMask::ATTRIB)
+    .union(WatchMask::DELETE_SELF)
+    .union(WatchMask::MOVE_SELF)
     .union(WatchMask::ONLYDIR)
     .union(WatchMask::DONT_FOLLOW);
 
@@ -56,19 +62,35 @@ pub fn log(message: &str) {
     let _ = out.flush();
 }
 
-/// The inotify watches, by folder and by watch (one inode may be watched under two paths: bind mounts).
+/// The inotify watches, by folder and by watch (one inode may be watched under two paths: bind mounts), and the
+/// indexed roots that do not exist now, each awaited through a watch on its nearest existing ancestor (no polling:
+/// the ancestor reports the folder, or the next folder on the way to it, when it is created or moved in).
 struct Watches {
     inotify: Inotify,
     by_folder: BTreeMap<String, WatchDescriptor>,
     by_wd: HashMap<WatchDescriptor, Vec<String>>,
+    /// root -> (the nearest existing ancestor, its watch).
+    awaited: BTreeMap<String, (String, WatchDescriptor)>,
 }
 
 impl Watches {
     fn new() -> io::Result<Self> {
-        Ok(Self { inotify: Inotify::init()?, by_folder: BTreeMap::new(), by_wd: HashMap::new() })
+        Ok(Self {
+            inotify: Inotify::init()?,
+            by_folder: BTreeMap::new(),
+            by_wd: HashMap::new(),
+            awaited: BTreeMap::new(),
+        })
     }
 
-    /// Watch `folder` unless it is watched already; whether a new watch was set up.
+    /// How many folders are followed: the watched ones and the roots awaited (as the reference counts a deleted
+    /// root's monitor while it waits for the folder to come back).
+    fn followed(&self) -> usize {
+        self.by_folder.len() + self.awaited.len()
+    }
+
+    /// Watch `folder` unless it is watched already; whether a new watch was set up. A folder that is already
+    /// gone again (removed between listing and watching) is no error: its parent reports the removal.
     fn watch_once(&mut self, folder: &str) -> bool {
         if self.by_folder.contains_key(folder) {
             return false;
@@ -78,6 +100,11 @@ impl Watches {
                 self.by_wd.entry(wd.clone()).or_default().push(folder.to_owned());
                 self.by_folder.insert(folder.to_owned(), wd);
                 true
+            }
+            Err(err)
+                if [Errno::ENOENT, Errno::ENOTDIR].map(|e| e as i32).contains(&err.raw_os_error().unwrap_or(0)) =>
+            {
+                false
             }
             Err(err) => {
                 log(&format!("cannot watch {folder}: {}", config::strerror(&err)));
@@ -92,9 +119,16 @@ impl Watches {
             folders.retain(|f| f != folder);
             if folders.is_empty() {
                 self.by_wd.remove(&wd);
-                // Fails only when the kernel already dropped the watch (the folder is gone): nothing left to do.
-                let _ = self.inotify.watches().remove(wd);
+                self.release(wd);
             }
+        }
+    }
+
+    /// Remove the kernel's watch once nothing uses it (a folder's watch may also be an awaited root's ancestor's).
+    fn release(&mut self, wd: WatchDescriptor) {
+        if !self.by_wd.contains_key(&wd) && !self.awaited.values().any(|(_, w)| *w == wd) {
+            // Fails only when the kernel already dropped the watch (the folder is gone): nothing left to do.
+            let _ = self.inotify.watches().remove(wd);
         }
     }
 
@@ -116,12 +150,68 @@ impl Watches {
         }
     }
 
-    /// The kernel removed a watch (its folder was deleted or unmounted).
-    fn forget(&mut self, wd: &WatchDescriptor) {
+    /// The kernel removed a watch (its folder was deleted or unmounted); the roots that were awaited through it.
+    fn forget(&mut self, wd: &WatchDescriptor) -> Vec<String> {
         for folder in self.by_wd.remove(wd).unwrap_or_default() {
             self.by_folder.remove(&folder);
         }
+        let roots: Vec<String> = self.awaited.iter().filter(|(_, (_, w))| w == wd).map(|(r, _)| r.clone()).collect();
+        for root in &roots {
+            self.awaited.remove(root);
+        }
+        roots
     }
+
+    /// Stop awaiting `root`.
+    fn cancel_await(&mut self, root: &str) {
+        if let Some((_, wd)) = self.awaited.remove(root) {
+            self.release(wd);
+        }
+    }
+
+    /// Await `root`, which does not exist, through a watch on its nearest existing ancestor; false when that
+    /// ancestor cannot be watched (the next rescan tries again).
+    fn await_root(&mut self, root: &str) -> bool {
+        let ancestor = nearest_existing(root);
+        match self.inotify.watches().add(&ancestor, WATCHED) {
+            Ok(wd) => {
+                self.awaited.insert(root.to_owned(), (ancestor, wd));
+                true
+            }
+            Err(err) => {
+                log(&format!("cannot watch {ancestor} for {root} to come back: {}", config::strerror(&err)));
+                false
+            }
+        }
+    }
+
+    /// The awaited roots that `name`, created or moved into the folder watched by `wd`, leads to.
+    fn awaited_through(&self, wd: &WatchDescriptor, name: &str) -> Vec<String> {
+        self.awaited
+            .iter()
+            .filter(|(root, (ancestor, w))| w == wd && next_step(ancestor, root) == walker::join(ancestor, name))
+            .map(|(root, _)| root.clone())
+            .collect()
+    }
+}
+
+fn is_folder(path: &str) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+/// The nearest folder above `path` that exists (the root folder at worst).
+fn nearest_existing(path: &str) -> String {
+    let mut folder = walker::split(path).0;
+    while !folder.is_empty() && folder != "/" && !is_folder(folder) {
+        folder = walker::split(folder).0;
+    }
+    if folder.is_empty() { "/".to_owned() } else { folder.to_owned() }
+}
+
+/// The folder one step below `ancestor` on the way to `root`.
+fn next_step(ancestor: &str, root: &str) -> String {
+    let rest = root.get(ancestor.len()..).unwrap_or_default().trim_start_matches('/');
+    walker::join(ancestor, rest.split('/').next().unwrap_or_default())
 }
 
 /// Python's `round(value, 3)`: the decimal nearest the exact binary value, ties to even.
@@ -180,6 +270,7 @@ impl Indexer {
         for folder in unwanted {
             self.watches.unwatch(&folder);
         }
+        self.reconcile_roots();
         let count = match written.and_then(|count| self.db.set_state(IndexState::Ready).map(|()| count)) {
             Ok(count) => count,
             Err(err) => {
@@ -202,7 +293,7 @@ impl Indexer {
             let events: Vec<(WatchDescriptor, EventMask, Option<std::ffi::OsString>)> =
                 match self.watches.inotify.read_events(&mut buffer) {
                     Ok(events) => events.map(|e| (e.wd, e.mask, e.name.map(std::ffi::OsStr::to_os_string))).collect(),
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => return,
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                     Err(err) => {
                         log(&format!("cannot read folder changes: {}", config::strerror(&err)));
@@ -213,20 +304,40 @@ impl Indexer {
                 self.changed(&wd, mask, name);
             }
         }
+        self.reconcile_roots(); // a root whose watch the kernel dropped (deleted, unmounted) is awaited now
     }
 
     /// Queue the change one event reports.
     ///
-    /// Events about a watched folder itself (it was moved or deleted) carry no name and are ignored: the parent
-    /// folder's watch reports the same change with the right paths. So are events still queued from a watch that
-    /// was removed, and names that are not UTF-8 (they cannot be in the index).
+    /// Events about a watched folder itself carry no name and are left to its parent's watch, which reports the
+    /// same change with the right paths, except for an indexed root (nothing above it is watched): a root that
+    /// is deleted or moved away is forgotten and awaited. Events still queued from a watch that was removed are
+    /// ignored, and so are names that are not UTF-8 (they cannot be in the index). When inotify's queue
+    /// overflowed, changes were lost: the whole index is rescanned at once.
     fn changed(&mut self, wd: &WatchDescriptor, mask: EventMask, name: Option<std::ffi::OsString>) {
-        if mask.contains(EventMask::IGNORED) {
-            self.watches.forget(wd);
+        if mask.contains(EventMask::Q_OVERFLOW) {
+            log("folder changes came faster than they could be read and some were lost; rescanning");
+            self.rescan_pending = true;
             return;
         }
-        let Some(folders) = self.watches.by_wd.get(wd).cloned() else { return };
+        if mask.contains(EventMask::IGNORED) {
+            for root in self.watches.forget(wd) {
+                self.find_root(&root); // the folder it was awaited through is gone: look further up
+            }
+            return;
+        }
+        if mask.intersects(EventMask::DELETE_SELF | EventMask::MOVE_SELF) {
+            self.folder_gone(wd);
+            return;
+        }
         let Some(Ok(name)) = name.map(std::ffi::OsString::into_string) else { return };
+        if mask.intersects(EventMask::CREATE | EventMask::MOVED_TO) {
+            for root in self.watches.awaited_through(wd, &name) {
+                self.watches.cancel_await(&root);
+                self.find_root(&root); // it is back, or one more folder on the way to it is
+            }
+        }
+        let Some(folders) = self.watches.by_wd.get(wd).cloned() else { return };
         for folder in folders {
             if self.watches.by_folder.get(&folder) != Some(wd) {
                 continue; // removed by an earlier event of this batch
@@ -238,6 +349,64 @@ impl Indexer {
                 self.removed(&path);
             } else if mask.intersects(EventMask::CLOSE_WRITE | EventMask::ATTRIB) {
                 self.added(&path, false);
+            }
+        }
+    }
+
+    /// A watched folder was deleted or moved away: a root among its paths leaves the index with its contents,
+    /// and roots awaited through it are looked for again.
+    fn folder_gone(&mut self, wd: &WatchDescriptor) {
+        let mut roots = self.watches.by_wd.get(wd).cloned().unwrap_or_default();
+        roots.retain(|p| self.rules.roots.contains(p));
+        for root in &roots {
+            self.removed_below(root);
+        }
+        let through: Vec<String> =
+            self.watches.awaited.iter().filter(|(_, (_, w))| w == wd).map(|(r, _)| r.clone()).collect();
+        for root in through {
+            self.watches.cancel_await(&root);
+            self.find_root(&root);
+        }
+    }
+
+    /// Index `root` if it exists, or await it (each configured root is always one or the other).
+    fn find_root(&mut self, root: &str) {
+        loop {
+            if is_folder(root) {
+                self.root_back(root);
+                return;
+            }
+            if !self.watches.await_root(root) {
+                return;
+            }
+            let ancestor = self.watches.awaited.get(root).map(|(a, _)| a.clone()).unwrap_or_default();
+            if !is_folder(&next_step(&ancestor, root)) {
+                return;
+            }
+            self.watches.cancel_await(root); // made between looking and watching: look again from there
+        }
+    }
+
+    /// An awaited root exists again: watch and index it, as a Rebuild of that folder would.
+    fn root_back(&mut self, root: &str) {
+        self.watches.cancel_await(root);
+        if self.watches.watch_once(root) {
+            self.index_below(root, root);
+            self.schedule();
+        }
+    }
+
+    /// Await every configured root that does not exist, and stop awaiting roots no longer configured.
+    fn reconcile_roots(&mut self) {
+        let stale: Vec<String> =
+            self.watches.awaited.keys().filter(|r| !self.rules.roots.contains(r)).cloned().collect();
+        for root in stale {
+            self.watches.cancel_await(&root);
+        }
+        for root in self.rules.roots.clone() {
+            let followed = self.watches.by_folder.contains_key(&root) || self.watches.awaited.contains_key(&root);
+            if !followed && !is_folder(&root) {
+                self.find_root(&root);
             }
         }
     }
@@ -260,22 +429,27 @@ impl Indexer {
         self.removals.shift_remove(path);
         self.upserts.insert(path.to_owned(), walker::make_entry(path, is_dir, walker::mtime_of(&meta), &root));
         if is_dir && subtree {
-            let mut entered = Vec::new();
-            let watches = &mut self.watches;
-            let mut walk = Walk::new(path, &root, &self.rules, |folder| {
-                if watches.watch_once(folder) {
-                    entered.push(folder.to_owned());
-                }
-            });
-            for entry in walk.by_ref() {
-                self.upserts.insert(entry.path.clone(), entry);
-            }
-            let walked: HashSet<String> = walk.folders.into_iter().collect();
-            for folder in entered.iter().filter(|f| !walked.contains(*f)) {
-                self.watches.unwatch(folder); // found to be build output once read
-            }
+            self.index_below(path, &root);
         }
         self.schedule();
+    }
+
+    /// Queue everything below `top` (found under `root`) and watch its folders as the walk enters them.
+    fn index_below(&mut self, top: &str, root: &str) {
+        let mut entered = Vec::new();
+        let watches = &mut self.watches;
+        let mut walk = Walk::new(top, root, &self.rules, |folder| {
+            if watches.watch_once(folder) {
+                entered.push(folder.to_owned());
+            }
+        });
+        for entry in walk.by_ref() {
+            self.upserts.insert(entry.path.clone(), entry);
+        }
+        let walked: HashSet<String> = walk.folders.into_iter().collect();
+        for folder in entered.iter().filter(|f| !walked.contains(*f)) {
+            self.watches.unwatch(folder); // found to be build output once read
+        }
     }
 
     /// Forget `path` and everything below it.
@@ -323,7 +497,7 @@ impl Indexer {
         Ok(json!({
             "files": files,
             "folders": folders,
-            "watched": self.watches.by_folder.len(),
+            "watched": self.watches.followed(),
             "last_scan_s": round3(self.last_scan_s),
         }))
     }
@@ -407,7 +581,7 @@ pub fn serve(dirs: &XdgDirs) -> Result<(), String> {
                 PollFd::new(server.listener.as_fd(), PollFlags::POLLIN),
             ];
             match poll(&mut fds, poll_timeout(sleep)) {
-                Ok(_) | Err(nix::errno::Errno::EINTR) => {}
+                Ok(_) | Err(Errno::EINTR) => {}
                 Err(err) => return Err(format!("cannot wait for events: {err}")),
             }
             let ready = |fd: &PollFd| fd.revents().is_some_and(|r| r.intersects(PollFlags::POLLIN));
