@@ -88,7 +88,7 @@ BUILD_TIMEOUT_S = 1800
 def native_built() -> None:
     """``cargo build`` of the native desktop process, the command and the test input (up to date: seconds)."""
     subprocess.run(
-        ["cargo", "build", "--locked", "-p", "neodesk", "-p", "neodesk-shell", "--bins", "--example", "test_input"],  # noqa: S607
+        ["cargo", "build", "--locked", "-p", "neodesk", "-p", "neodesk-shell", "--bins", "--examples"],  # noqa: S607
         cwd=ROOT,
         check=True,
         capture_output=True,

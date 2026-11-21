@@ -96,7 +96,7 @@ class Shell:
     home: Path
     data: Path
     env: dict[str, str]
-    process: subprocess.Popen[bytes]
+    process: subprocess.Popen[str]
     log: Path
     launched: Path
     input: subprocess.Popen[str]
@@ -115,6 +115,16 @@ class Shell:
     def request(self, cmd: str, **args: ipc.JsonValue) -> ipc.JsonValue:
         """Send a request to the warm socket; returns its result."""
         return ipc.call(self.socket, ipc.Request(cmd, args), timeout=REQUEST_TIMEOUT_S)
+
+    def output(self) -> str:
+        """What the process has printed so far."""
+        return self.log.read_text(encoding="utf-8", errors="replace")
+
+    def tell(self, line: str) -> None:
+        """Write ``line`` to the process's input."""
+        assert self.process.stdin is not None
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
 
     def neodesk(self, *words: str) -> subprocess.CompletedProcess[str]:
         """Run the native ``neodesk`` command (a key press)."""
@@ -275,12 +285,14 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     a11y: bool = True,
     command: list[str] | None = None,
     apps: dict[str, str] | None = None,
+    ready_line: str | None = None,
 ) -> Iterator[Shell]:
     """Start the native desktop process (or ``command``, the reference) in a headless Sway; stop it all on exit.
 
     ``config`` is the config file's text. The fixture apps are the only installed apps. Commands the process starts
     in a systemd scope are recorded (``Shell.launches``) and, with ``run_launched``, also run. ``apps`` adds desktop
-    entries (file name: text) to the fixture apps.
+    entries (file name: text) to the fixture apps. A ``command`` that serves no socket (a test program) is ready once
+    it prints ``ready_line``; ``Shell.tell`` writes a line to its input.
     """
     with headless_sway(tmp_path, gpu=gpu) as session:
         home, data, tools = tmp_path / "home", tmp_path / "data", tmp_path / "bin"
@@ -323,10 +335,18 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
             raise RuntimeError(msg)
         log = tmp_path / "shell.log"
         with log.open("w") as out:
-            process = subprocess.Popen(command or [str(BINARY)], env=env, stdout=out, stderr=subprocess.STDOUT)  # noqa: S603
+            process = subprocess.Popen(  # noqa: S603 - the repository's own binary, or the reference
+                command or [str(BINARY)],
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
         shell = Shell(session, home, data, env, process, log, launched, devices, helpers)
         try:
-            if not wait_for(shell.socket.exists, READY_TIMEOUT_S) or process.poll() is not None:
+            started = (lambda: ready_line in shell.output()) if ready_line else shell.socket.exists
+            if not wait_for(started, READY_TIMEOUT_S) or process.poll() is not None:
                 msg = f"neodesk-shell did not start: {log.read_text(encoding='utf-8')[-3000:]}"
                 raise RuntimeError(msg)
             yield shell

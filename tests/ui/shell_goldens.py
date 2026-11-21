@@ -18,9 +18,12 @@ import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, GLib  # noqa: E402
 
-from tests.ui.shell_driver import PYTHON_HOST, SCREEN, Screen, Shell, extents, name_of, running, wait_for  # noqa: E402
+from tests.ui.shell_driver import BINARY, PYTHON_HOST, SCREEN, Screen, Shell, extents, name_of, running, wait_for  # noqa: E402
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "shell"
+PROMPT = GOLDEN / "prompt-vpn.png"
+PROMPT_DEMO = BINARY.parent / "examples" / "prompt_demo"  # the native prompt asked a question (prompt_show.py's)
+PYTHON_PROMPT = [sys.executable, str(Path(__file__).with_name("prompt_show.py"))]
 CONFIG = """[appearance]
 animations = "off"
 themed_surfaces = []
@@ -155,6 +158,13 @@ def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
     return pictures
 
 
+def capture_prompt(tmp_path: Path, command: list[str], ready_line: str) -> Screen:
+    """The screen with the VPN prompt that ``command`` shows once it prints ``ready_line``."""
+    with running(tmp_path, command=command, ready_line=ready_line) as shell:
+        wait_for(lambda: bool(shell.showing("Connect", "button")))
+        return settled(shell)
+
+
 def save(screen: Screen, path: Path) -> None:
     """``screen`` as a PNG file."""
     data = GLib.Bytes.new(screen.pixels)
@@ -224,6 +234,7 @@ def main() -> int:
         for name, screen in capture(Path(scratch), PYTHON_HOST).items():
             assert (screen.width, screen.height) == SCREEN
             save(screen, GOLDEN / f"{name}.png")
+        save(capture_prompt(Path(scratch) / "prompt", PYTHON_PROMPT, "mapped"), PROMPT)
     return 0
 
 
