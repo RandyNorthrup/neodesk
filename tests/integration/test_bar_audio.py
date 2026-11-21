@@ -1,5 +1,6 @@
 """The bar's volume through WirePlumber, against a private PipeWire with one null sink (no real device is opened)."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -23,6 +24,13 @@ START_S = 5.0
 RECONNECT_S = audio.RETRY_S + 3.0
 PIPEWIRE = shutil.which("pipewire") or "/usr/bin/pipewire"
 PW_METADATA = shutil.which("pw-metadata") or "/usr/bin/pw-metadata"
+PW_CLI = shutil.which("pw-cli") or "/usr/bin/pw-cli"
+PW_DUMP = shutil.which("pw-dump") or "/usr/bin/pw-dump"
+PW_LINK = shutil.which("pw-link") or "/usr/bin/pw-link"
+STEREO = (
+    '{ "direction": "Input", "mode": "dsp", "monitor": true, "format": { "mediaType": "audio", '
+    '"mediaSubtype": "raw", "format": "F32P", "rate": 48000, "channels": 2, "position": [ "FL", "FR" ] } }'
+)
 RTTIME_PROBE = """
 import resource, time
 from gi.repository import GLib
@@ -143,6 +151,26 @@ def test_devices_and_defaults_are_listed_and_chosen() -> None:
     assert spin(lambda: output.state == text.VolumeState(25, muted=False))  # the bar follows the new default
 
 
+def _tool(*args: str) -> str:
+    return subprocess.run(args, capture_output=True, text=True, timeout=5, check=True).stdout  # noqa: S603 - PipeWire's tools
+
+
+def play_into(sink: str) -> None:
+    """Make ``sink`` run: link the test player into it, as WirePlumber links a playing stream.
+
+    The test has no session manager, so the ports a session manager would configure are configured here first.
+    """
+    ids = {
+        o["info"]["props"].get("node.name"): o["id"] for o in json.loads(_tool(PW_DUMP)) if o["type"].endswith("Node")
+    }
+    for name in ("test-player", sink):
+        _tool(PW_CLI, "set-param", str(ids[name]), "PortConfig", STEREO)
+    deadline = time.monotonic() + START_S
+    while f"{sink}:playback_FL" not in _tool(PW_LINK, "-i") and time.monotonic() < deadline:
+        time.sleep(0.05)
+    _tool(PW_LINK, "test-player:monitor_FL", f"{sink}:playback_FL")
+
+
 def metadata(key: str) -> str:
     """One entry of the test PipeWire's "default" metadata, as pw-metadata prints it ("" when unset)."""
     listed = subprocess.run(  # noqa: S603 - pw-metadata against the test's own PipeWire
@@ -202,3 +230,16 @@ def test_state_of(reply: dict[str, object], state: text.VolumeState | None) -> N
     values = {key: GLib.Variant("d" if isinstance(value, float) else "b", value) for key, value in reply.items()}
     assert audio.state_of(GLib.Variant("a{sv}", values)) == state
     assert audio.state_of(None) is None
+
+
+@pytest.mark.usefixtures("pipewire")
+def test_the_bar_shows_the_output_that_plays_as_waybar_did() -> None:
+    output = audio.Audio(lambda: None)
+    assert spin(lambda: len(output.devices) == 3 and output.state is not None, START_S)
+    by_name = {device.name: device.id for device in output.devices.values()}
+    assert output.sink == by_name["test-sink"]  # nothing plays: the default
+    output.set_volume(by_name["test-sink-2"], 30)
+    play_into("test-sink-2")  # the default is quiet, the other output plays: that one is shown
+    assert spin(lambda: output.sink == by_name["test-sink-2"] and output.state == text.VolumeState(30, muted=False))
+    play_into("test-sink")  # the default plays too: back to it
+    assert spin(lambda: output.sink == by_name["test-sink"] and output.state == text.VolumeState(100, muted=False))

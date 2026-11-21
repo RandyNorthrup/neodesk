@@ -8,7 +8,7 @@ import datetime as dt
 
 import pytest
 
-from neodesk.bar import sources, text, window
+from neodesk.bar import audio, sources, text, window
 
 
 def test_clock_matches_the_waybar_format() -> None:
@@ -159,3 +159,22 @@ def test_the_battery_tooltip_is_the_estimate_or_the_state(battery: text.BatteryS
 )
 def test_time_remaining_is_waybars_format(hours: float, shown: str) -> None:
     assert text.time_remaining(hours) == shown
+
+
+def _sink(node: int, *, playing: bool) -> audio.Device:
+    return audio.Device(id=node, media_class=audio.SINK, name=f"sink{node}", playing=playing)
+
+
+@pytest.mark.parametrize(
+    ("default", "devices", "shown"),
+    [
+        (1, [_sink(1, playing=True), _sink(2, playing=True)], 1),  # the default plays: it is shown
+        (1, [_sink(1, playing=False), _sink(2, playing=True)], 2),  # it does not, another does: that one
+        (1, [_sink(1, playing=False), _sink(2, playing=False)], 1),  # nothing plays: the default
+        (1, [_sink(1, playing=False), _sink(2, playing=True), _sink(3, playing=True)], 2),  # the first that plays
+    ],
+)
+def test_the_volume_item_shows_the_output_waybar_would(
+    default: int, devices: list[audio.Device], shown: int
+) -> None:
+    assert audio.shown_sink(default, devices) == shown

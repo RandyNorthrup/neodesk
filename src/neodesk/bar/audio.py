@@ -88,6 +88,7 @@ class Device:
     bus: str = ""
     codec: str = ""  # a Bluetooth output's codec (api.bluez5.codec)
     volume: text.VolumeState | None = None
+    playing: bool = False  # running or idle (not suspended): what Waybar calls a running sink
 
 
 @functools.cache
@@ -106,6 +107,17 @@ def _client_properties() -> object:
     properties = _wp.Properties.new_empty()
     properties.set("module.rt", "false")
     return properties
+
+
+def shown_sink(default: int, devices: list[Device]) -> int:
+    """The output the bar shows, as Waybar chose it.
+
+    The default while it plays (running or idle), else the first output that plays, else the default.
+    """
+    sinks = [d for d in devices if d.media_class == SINK]
+    if any(d.id == default and d.playing for d in sinks):
+        return default
+    return next((d.id for d in sinks if d.playing), default)
 
 
 def state_of(volume: GLib.Variant | None) -> text.VolumeState | None:
@@ -139,6 +151,7 @@ class Audio:
         self.state: text.VolumeState | None = None
         self.sink = NO_NODE
         self.devices: dict[int, Device] = {}
+        self._followed: set[int] = set()  # nodes whose state changes are followed
         self.defaults: dict[str, int] = {SINK: NO_NODE, SOURCE: NO_NODE}
         self._core: Core | None = None
         self._nodes: Any = None  # the WpObjectManager following the devices
@@ -222,6 +235,9 @@ class Audio:
             device = self._device(node)
             if device is not None:
                 devices[device.id] = device
+                if device.id not in self._followed:  # a sink starting or stopping can change which one is shown
+                    self._followed.add(device.id)
+                    GObject.Object.connect(cast("GObject.Object", node), "state-changed", lambda *_: self.read())
 
         if self._nodes is not None:
             # foreach, not next(): next() hands Python an empty value at the end of the list, which PyGObject refuses.
@@ -247,11 +263,12 @@ class Audio:
             bus=props.get("device.bus") or "",
             codec=props.get("api.bluez5.codec") or "",
             volume=device_volume(self._volume(node_id)),
+            playing=_wp.Node.get_state(node)[0] in {_wp.NodeState.RUNNING, _wp.NodeState.IDLE},
         )
 
     def _publish(self) -> None:
         """Work out the bar's state and tell the listener (it is told on every change, the flyout needs them all)."""
-        self.sink = self.defaults[SINK]
+        self.sink = shown_sink(self.defaults[SINK], list(self.devices.values()))
         sink = self.devices.get(self.sink)
         self.state = state_of(self._volume(self.sink)) if sink is not None else None
         for listener in list(self.listeners):
@@ -266,6 +283,7 @@ class Audio:
             return
         self._defaults = self._mixer = self._nodes = None
         self.devices = {}
+        self._followed.clear()  # a new PipeWire numbers its nodes afresh
         self.defaults = {SINK: NO_NODE, SOURCE: NO_NODE}
         self._publish()
         if not self._retry:

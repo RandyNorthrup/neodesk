@@ -115,6 +115,7 @@ class BlueZ:
         self.bus, self.session = bus, session
         self.notify = Notifier(session, "Bluetooth", "bluetooth")  # what bt-menu's notify-send sent
         self.objects: Objects = {}
+        self.connected: list[str] = []  # connected devices' paths, in the order they connected (Waybar's order)
         self.listeners: list[Changed] = []
         if bus is None:
             return
@@ -134,6 +135,8 @@ class BlueZ:
 
         def got(reply: GLib.Variant | None, _error: str) -> None:
             self.objects = reply.get_child_value(0).unpack() if reply is not None else {}
+            # already connected: in BlueZ's own order, as Waybar lists them at start
+            self.connected = [p for p, i in self.objects.items() if i.get(DEVICE, {}).get("Connected")]
             self._notify()
 
         _call(self.bus, (BLUEZ, "/", OBJECT_MANAGER, "GetManagedObjects"), None, "(a{oa{sa{sv}}})", got)
@@ -143,6 +146,7 @@ class BlueZ:
         if isinstance(params, GLib.Variant):
             path, interfaces = params.unpack()
             self.objects.setdefault(str(path), {}).update(interfaces)
+            self._follow_connection(str(path), interfaces.get(DEVICE, {}).get("Connected"))
             self._notify()
 
     def _removed(self, *args: object) -> None:
@@ -154,6 +158,8 @@ class BlueZ:
                 held.pop(interface, None)
             if not held:
                 self.objects.pop(str(path), None)
+            if DEVICE in interfaces:
+                self._follow_connection(str(path), connected=False)
             self._notify()
 
     def _changed(self, *args: object) -> None:
@@ -166,7 +172,16 @@ class BlueZ:
         props.update(changed)
         for name in gone:
             props.pop(name, None)
+        if interface == DEVICE and "Connected" in changed:
+            self._follow_connection(path, bool(changed["Connected"]))
         self._notify()
+
+    def _follow_connection(self, path: str, connected: object) -> None:
+        """Keep ``connected`` in connection order: a device that connects goes last."""
+        if path in self.connected:
+            self.connected.remove(path)
+        if connected:
+            self.connected.append(path)
 
     def _notify(self) -> None:
         for listener in list(self.listeners):
@@ -202,30 +217,26 @@ class BlueZ:
         return found
 
     def state(self) -> text.BluetoothState | None:
-        """What the bar's Bluetooth item shows: power, and the first connected device (None: no adapter).
+        """What the bar's Bluetooth item shows: power, and a connected device (None: no adapter).
 
-        Devices are ordered as NeoDesk's Bluetooth settings order them: paired first, then by name.
+        Waybar's choice: of the devices connected to the adapter, the one that connected last (those connected
+        before the bar started in BlueZ's order), named by its alias.
         """
         path, adapter = self.adapter()
         if path is None:
             return None
         powered = bool(adapter.get("Powered"))
-        candidates = []
-        for interfaces in self.objects.values():
-            props = interfaces.get(DEVICE)
-            if not props:
+        for device in reversed(self.connected):
+            interfaces = self.objects.get(device, {})
+            props = interfaces.get(DEVICE, {})
+            if not props.get("Connected") or str(props.get("Adapter", path)) != path:
                 continue
-            name = str(props.get("Alias") or props.get("Name") or "")
-            paired = bool(props.get("Paired"))
-            if not name or (not paired and name.replace("-", ":") == str(props.get("Address", ""))):
-                continue
-            if props.get("Connected"):
-                battery = interfaces.get(BATTERY, {}).get("Percentage")
-                candidates.append((not paired, name.lower(), name, battery if isinstance(battery, int) else None))
-        if not candidates:
-            return text.BluetoothState(powered=powered)
-        _unpaired, _key, name, battery = min(candidates)
-        return text.BluetoothState(powered=powered, device=name, battery=battery)
+            name = str(props.get("Alias") or props.get("Name") or props.get("Address") or "")
+            battery = interfaces.get(BATTERY, {}).get("Percentage")
+            return text.BluetoothState(
+                powered=powered, device=name, battery=battery if isinstance(battery, int) else None
+            )
+        return text.BluetoothState(powered=powered)
 
     # Acting ------------------------------------------------------------------------------------------------------
 
