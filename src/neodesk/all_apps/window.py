@@ -184,9 +184,11 @@ class AllApps:
             face.sync()
 
     def flip(self) -> None:
-        """Turn the card to the other side."""
+        """Turn the card to the other side (its search takes the keyboard once it faces the user)."""
+        # The side it turns to, decided before turning: with reduced motion the turn is instant, and deciding after it
+        # gave the keyboard to the side now hidden, where typing was ignored.
+        target = self.front if self.card.showing_back else self.back
         self.card.flip()
-        target = self.back if not self.card.showing_back else self.front
         GLib.timeout_add(flip.HALF_TURN_MS, lambda: target.search.grab_focus() or False)
 
     def pinned(self) -> tuple[str, ...]:

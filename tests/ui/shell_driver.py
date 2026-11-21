@@ -68,11 +68,24 @@ class Screen:
         return total / (3 * w * h)
 
 
+PPM_FIELDS = 4  # magic, width, height, maximum value
+
+
 def decode_ppm(data: bytes) -> Screen:
-    """A binary PPM (P6, 8 bits) as grim writes it."""
-    parts = data.split(maxsplit=4)
-    width, height = int(parts[1]), int(parts[2])
-    return Screen(width, height, parts[4][: width * height * 3])
+    """A binary PPM (P6, 8 bits) as grim writes it: four header fields, one white space, then the pixels."""
+    fields: list[bytes] = []
+    at = 0
+    while len(fields) < PPM_FIELDS:
+        while data[at : at + 1].isspace():
+            at += 1
+        end = at
+        while not data[end : end + 1].isspace():
+            end += 1
+        fields.append(data[at:end])
+        at = end
+    width, height = int(fields[1]), int(fields[2])
+    start = at + 1  # exactly one white space byte ends the header; the pixels may begin with "white space" bytes
+    return Screen(width, height, data[start : start + width * height * 3])
 
 
 @dataclass
