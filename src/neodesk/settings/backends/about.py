@@ -11,7 +11,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
-from neodesk import __version__  # noqa: E402
+from neodesk import __version__, dbus_error  # noqa: E402
 from neodesk.settings.controls import SettingError  # noqa: E402
 
 HOSTNAMED = ("org.freedesktop.hostname1", "/org/freedesktop/hostname1", "org.freedesktop.hostname1")
@@ -122,5 +122,5 @@ class Hostname:
             for method, value in (("SetPrettyHostname", name), ("SetStaticHostname", static)):
                 proxy.call_sync(method, GLib.Variant("(sb)", (value, True)), INTERACTIVE, DBUS_TIMEOUT_MS, None)
         except GLib.Error as err:
-            msg = f"the device name was not changed: {err.message}"
+            msg = f"the device name was not changed: {dbus_error.plain(err)}"
             raise SettingError(msg) from err

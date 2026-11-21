@@ -13,6 +13,8 @@ from typing import Protocol
 
 import gi
 
+from neodesk import dbus_error
+
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
@@ -135,8 +137,7 @@ class DateTime:
                 None,
             )
         except GLib.Error as err:
-            Gio.dbus_error_strip_remote_error(err)
-            msg = f"{what}: {err.message}"
+            msg = f"{what}: {dbus_error.plain(err)}"
             raise SettingError(msg) from err
 
     # Time zone, automatic and manual time ---------------------------------------------------------------------

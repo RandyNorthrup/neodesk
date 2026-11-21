@@ -4,14 +4,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from gi.repository import Gio
 
-from neodesk.compositor.hyprland_settings import Store
+from neodesk import paths
+from neodesk.compositor.hyprland_settings import LuaValue, Store
 from neodesk.settings import controls as c
 from neodesk.settings.backends import datetime_backend as dtb
 from neodesk.settings.backends import keyboard as kb
 from neodesk.settings.backends.backlight import Backlight
+from neodesk.settings.backends.interface import SCHEMA, Interface
 from neodesk.settings.pages import datetime_page
 from neodesk.settings.pages import keyboard as keyboard_page
+from tests.settings_fakes import FakeEnv, keyfile_interface
 
 
 def controls(sections: list[c.Section]) -> dict[str, Any]:
@@ -137,3 +141,106 @@ def test_date_and_time_page(monkeypatch: pytest.MonkeyPatch) -> None:
         ("de_DE.UTF-8", "31.12.26 · weeks start on Monday (de_DE.UTF-8)"),
     ]
     assert len(found["Date and time"].get()) == len("2026-12-31 21:30")
+
+
+# The gaps in the Settings criteria (PLAN.md assessment 2026-11-20): each control through its page.
+
+
+def live_page(store: Store, running: dict[str, LuaValue], lst: Path, light: Backlight | None = None) -> dict[str, Any]:
+    """The keyboard page over NeoDesk's Hyprland settings ``store`` and a running Hyprland reporting ``running``."""
+    keyboard = kb.Keyboard(store, running.get, store.hyprland_lua, lst)
+    view = keyboard_page.KeyboardPage(keyboard, light or Backlight("leds", lst.parent / "no-leds"))
+    return controls([*view.basic(), *view.advanced()])
+
+
+def option_lua(path: str, value: str) -> str:
+    """The Lua that sets one nested input option in the running Hyprland, as the store sends it."""
+    *tables, key = path.split(":")
+    opening = "".join(f"{'    ' * depth}{name} = {{\n" for depth, name in enumerate(tables, start=1))
+    closing = "".join(f"{'    ' * depth}}},\n" for depth in range(len(tables), 0, -1))
+    return f"hl.config({{\n{opening}{'    ' * (len(tables) + 1)}{key} = {value},\n{closing}}})"
+
+
+def test_tap_to_click_and_repeat_rate(
+    keyboard_setup: tuple[kb.Keyboard, Store, list[str], list[int]], xdg_env: paths.XdgDirs
+) -> None:
+    """AC-INPUT-1: Tap to click and Repeat rate change Hyprland now and next session, and follow its own value."""
+    keyboard, store, applied, _ = keyboard_setup
+    running: dict[str, LuaValue] = {"input:touchpad:tap_to_click": False, "input:repeat_rate": 30}
+    found = live_page(store, running, keyboard.lst)
+    assert (found["Tap to click"].get(), found["Repeat rate"].get()) == (False, 30), "what Hyprland has"
+    running["input:touchpad:tap_to_click"] = True  # changed elsewhere (hyprland.lua, hyprctl keyword)
+    assert found["Tap to click"].get() is True
+    found["Tap to click"].set(False)
+    found["Repeat rate"].set(45.0)
+    assert applied[-2:] == [option_lua("input:touchpad:tap_to_click", "false"), option_lua("input:repeat_rate", "45")]
+    count = len(applied)
+    for bad in (5.0, 81.0):
+        with pytest.raises(c.SettingError, match="repeat rate is 10 to 80"):
+            found["Repeat rate"].set(bad)
+    assert len(applied) == count, "a rejected rate is not sent to Hyprland"
+    # The next session: Hyprland loads NeoDesk's file from hyprland.lua; a new Settings reads the saved values.
+    generated = store.lua_path.read_text(encoding="utf-8")
+    assert "tap_to_click = false" in generated
+    assert "repeat_rate = 45" in generated
+    assert f'dofile("{store.lua_path}")' in store.hyprland_lua.read_text(encoding="utf-8")
+    restarted = live_page(Store(xdg_env, applied.append), {"input:touchpad:tap_to_click": True}, keyboard.lst)
+    assert (restarted["Tap to click"].get(), restarted["Repeat rate"].get()) == (False, 45)
+
+
+def test_switch_shortcut_typing_and_acceleration(
+    keyboard_setup: tuple[kb.Keyboard, Store, list[str], list[int]], xdg_env: paths.XdgDirs
+) -> None:
+    """AC-INPUT-2: switch-layout key, disable while typing and acceleration reach Hyprland; bad values do not."""
+    keyboard, store, applied, _ = keyboard_setup
+    running: dict[str, LuaValue] = {"input:kb_options": "ctrl:swapcaps", "input:accel_profile": "flat"}
+    found = live_page(store, running, keyboard.lst)
+    assert found["Pointer acceleration"].get() == "flat", "what Hyprland has"
+    assert found["Switch layout with"].get() == ""
+    found["Switch layout with"].set("grp:alt_shift_toggle")
+    assert applied[-1] == option_lua("input:kb_options", '"ctrl:swapcaps,grp:alt_shift_toggle"'), "others kept"
+    found["Switch layout with"].set("grp:win_space_toggle")
+    assert applied[-1] == option_lua("input:kb_options", '"ctrl:swapcaps,grp:win_space_toggle"'), "one switch key"
+    found["Disable while typing"].set(False)
+    assert applied[-1] == option_lua("input:touchpad:disable_while_typing", "false")
+    found["Pointer acceleration"].set("adaptive")
+    assert applied[-1] == option_lua("input:accel_profile", '"adaptive"')
+    count = len(applied)
+    for label, bad, why in (
+        ("Switch layout with", "grp:bogus", "not a choice"),
+        ("Switch layout with", "caps:escape", "not a choice"),  # a Caps Lock option, not a switch key
+        ("Pointer acceleration", "custom", "not a pointer acceleration profile"),
+        ("Pointer acceleration", "", "not a pointer acceleration profile"),
+    ):
+        with pytest.raises(c.SettingError, match=why):
+            found[label].set(bad)
+    assert len(applied) == count, "nothing rejected reaches Hyprland"
+    restarted = live_page(Store(xdg_env, applied.append), {}, keyboard.lst)
+    shown = (
+        restarted["Switch layout with"].get(),
+        restarted["Disable while typing"].get(),
+        restarted["Pointer acceleration"].get(),
+    )
+    assert shown == ("grp:win_space_toggle", False, "adaptive"), "kept for the next session"
+
+
+def test_clock_format_is_kept_and_followed(tmp_path: Path) -> None:
+    """AC-DATETIME-1: 12/24-hour is kept on disk across a restart, follows a change made elsewhere, refuses others."""
+    store = tmp_path / "gsettings.ini"
+    found = controls(datetime_page.DateTimePage(dtb.DateTime(keyfile_interface(store), FakeEnv())).basic())
+    found["Clock"].set("12h")
+    with pytest.raises(c.SettingError, match="12h or 24h"):
+        found["Clock"].set("13h")
+    restarted = controls(datetime_page.DateTimePage(dtb.DateTime(keyfile_interface(store), FakeEnv())).basic())
+    assert restarted["Clock"].get() == "12h"
+    shared = Gio.memory_settings_backend_new()
+    elsewhere = Gio.Settings.new_with_backend(SCHEMA, shared)  # another program changing the desktop setting
+    live = controls(
+        datetime_page.DateTimePage(
+            dtb.DateTime(Interface(Gio.Settings.new_with_backend(SCHEMA, shared)), FakeEnv())
+        ).basic()
+    )
+    elsewhere.set_string("clock-format", "12h")
+    assert live["Clock"].get() == "12h"
+    elsewhere.set_string("clock-format", "24h")
+    assert live["Clock"].get() == "24h"

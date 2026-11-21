@@ -44,6 +44,9 @@ class Privacy:
         except OSError as err:
             msg = "the file index is not running (systemctl --user start neodesk-indexer)"
             raise c.SettingError(msg) from err
+        except (ipc.RemoteError, ipc.ProtocolError) as err:
+            msg = f"the file index was not rebuilt: {err}"
+            raise c.SettingError(msg) from err
         return "The file index is being rebuilt"
 
     def set_browsers(self, names: object) -> None:

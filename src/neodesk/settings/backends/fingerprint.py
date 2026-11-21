@@ -8,6 +8,8 @@ from collections.abc import Callable
 
 import gi
 
+from neodesk import dbus_error
+
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
@@ -73,8 +75,7 @@ class Fingerprints:
             if remote.endswith("NoSuchDevice"):
                 msg = "there is no fingerprint reader"
                 raise SettingError(msg) from err
-            Gio.dbus_error_strip_remote_error(err)
-            msg = f"the fingerprint reader refused: {err.message}"
+            msg = f"the fingerprint reader refused: {dbus_error.plain(err)}"
             raise SettingError(msg) from err
 
     def device(self) -> str | None:

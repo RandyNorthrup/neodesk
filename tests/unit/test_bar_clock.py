@@ -4,7 +4,6 @@ import datetime as dt
 from pathlib import Path
 
 import pytest
-from gi.repository import Gio, GLib
 
 from neodesk.bar import timedate
 from neodesk.bar.flyouts import clock
@@ -95,16 +94,6 @@ def test_the_zone_comes_from_localtime(tmp_path: Path) -> None:
     link.symlink_to(zoneinfo / "Paris")
     assert timedate.local_zone(str(link)) == "Europe/Paris"
     assert timedate.local_zone(str(tmp_path / "missing")) == "UTC"
-
-
-def test_remote_errors_lose_gdbus_prefix() -> None:
-    remote = Gio.DBusError.new_for_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "Invalid time zone 'Mars'")
-    assert remote.message.startswith("GDBus.Error:")  # what a failed call raises
-    assert timedate.plain(remote) == "Invalid time zone 'Mars'"
-    local: GLib.Error = GLib.Error.new_literal(
-        Gio.io_error_quark(), "Timeout was reached", int(Gio.IOErrorEnum.TIMED_OUT)
-    )
-    assert timedate.plain(local) == "Timeout was reached"
 
 
 def test_without_timedated_nothing_is_read_and_changes_say_why() -> None:

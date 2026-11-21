@@ -16,6 +16,8 @@ gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
+from neodesk import dbus_error  # noqa: E402
+
 log = logging.getLogger(__name__)
 
 TIMEDATE, TIMEDATE_PATH = "org.freedesktop.timedate1", "/org/freedesktop/timedate1"
@@ -42,13 +44,6 @@ def local_zone(localtime: str = LOCALTIME) -> str:
     """The system time zone straight from /etc/localtime (instant, before timedated has answered)."""
     target = os.path.realpath(localtime)
     return target.split("/zoneinfo/", 1)[1] if "/zoneinfo/" in target else "UTC"
-
-
-def plain(error: GLib.Error) -> str:
-    """A D-Bus error's own message, without GDBus's "GDBus.Error:name: " prefix (as timedatectl prints it)."""
-    if Gio.DBusError.get_remote_error(error):
-        return error.message.split(": ", 1)[-1]
-    return error.message
 
 
 def state_of(props: dict[str, object]) -> TimeState:
@@ -143,7 +138,7 @@ class TimeDate:
             try:
                 conn.call_finish(result)
             except GLib.Error as error:
-                done(f"Failed to set {what}: {plain(error)}")
+                done(f"Failed to set {what}: {dbus_error.plain(error)}")  # as timedatectl prints it
             else:
                 done("")
             self.refresh()

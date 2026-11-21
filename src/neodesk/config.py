@@ -6,13 +6,14 @@ are rejected with the file, line, key and expected value, and nothing runs on an
 """
 
 import dataclasses
-import tempfile
 import tomllib
 import typing
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import tomli_w
+
+from neodesk import paths
 
 if typing.TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -336,11 +337,7 @@ def render(config: Config) -> str:
 
 def write(config: Config, path: Path) -> None:
     """Atomically replace ``path`` with the rendered config (parent folders created as needed)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False, prefix=".config-") as tmp:
-        tmp.write(render(config))
-        temp_path = Path(tmp.name)
-    temp_path.replace(path)
+    paths.write_atomic(path, render(config))
 
 
 def load(path: Path) -> Config:

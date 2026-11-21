@@ -1,13 +1,16 @@
-"""Settings plumbing: config context, wallpaper choices, lock-screen image, About facts."""
+"""Settings plumbing: config context, wallpaper choices, lock-screen image, About facts, mimeapps.list, errors."""
 
 from pathlib import Path
 
 import pytest
+from gi.repository import Gio, GLib
 
-from neodesk import config, paths
+from neodesk import config, dbus_error, paths
 from neodesk.settings import controls as c
 from neodesk.settings.backends import about
+from neodesk.settings.backends import default_apps as da
 from neodesk.settings.backends import wallpaper as wp
+from neodesk.settings.backends.interface import SCHEMA, Interface
 from neodesk.settings.context import Desktop
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
@@ -97,3 +100,79 @@ def test_hostname_validation_never_reaches_dbus() -> None:
     for bad in ("", "   ", "x" * 65):
         with pytest.raises(c.SettingError, match="1 to 64"):
             name.set(bad)
+
+
+def test_gtk_settings_refuse_values_their_schema_does_not_allow() -> None:
+    """AC-APPEARANCE-1, AC-DATETIME-1: an out-of-range GTK setting is refused as such (not as "locked"), unchanged."""
+    gtk = Interface(Gio.Settings.new_with_backend(SCHEMA, Gio.memory_settings_backend_new()))
+    gtk.set("clock-format", "12h")
+    gtk.set_number("text-scaling-factor", 1.5)
+    with pytest.raises(c.SettingError, match="'13h' is not a valid clock-format"):
+        gtk.set("clock-format", "13h")
+    with pytest.raises(c.SettingError, match=r"9\.0 is not a valid text-scaling-factor"):
+        gtk.set_number("text-scaling-factor", 9.0)
+    assert (gtk.get("clock-format"), gtk.get_number("text-scaling-factor")) == ("12h", 1.5)
+
+
+def test_a_services_error_is_shown_as_it_wrote_it() -> None:
+    """A refusal reads as the service wrote it, without GDBus's "GDBus.Error:<name>: " in front."""
+    remote = Gio.DBusError.new_for_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "Not allowed: ask: twice")
+    assert remote.message == "GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: Not allowed: ask: twice"
+    assert dbus_error.plain(remote) == "Not allowed: ask: twice", "only the prefix goes, colons in the text stay"
+    local: GLib.Error = GLib.Error.new_literal(
+        Gio.io_error_quark(), "Timeout was reached", int(Gio.IOErrorEnum.TIMED_OUT)
+    )
+    assert dbus_error.plain(local) == "Timeout was reached"
+
+
+MIMEAPPS = """# Written by hand: keep these notes
+[Default Applications]
+x-scheme-handler/steam=steam.desktop
+image/png = viewer-one.desktop
+application/x-foo=foo.desktop;
+
+[Added Associations]
+image/png=viewer-two.desktop;viewer-one.desktop;
+text/plain=editor.desktop;
+
+[Removed Associations]
+image/jpeg=viewer-two.desktop;
+"""
+
+
+def test_only_the_chosen_default_lines_change() -> None:
+    """AC-DEF-2: a default is set or removed on its own line; other lines, groups and comments stay byte for byte."""
+    changed = da.with_defaults(MIMEAPPS, {"image/png": "viewer-two.desktop"})
+    assert changed == MIMEAPPS.replace("image/png = viewer-one.desktop\n", "image/png=viewer-two.desktop\n")
+    added = da.with_defaults(MIMEAPPS, {"text/plain": "editor.desktop"})
+    assert added == MIMEAPPS.replace("foo.desktop;\n", "foo.desktop;\ntext/plain=editor.desktop\n"), (
+        "a new default goes at the end of [Default Applications], not under [Added Associations]"
+    )
+    removed = da.with_defaults(MIMEAPPS, {"image/png": None, "text/plain": None, "audio/flac": None})
+    assert removed == MIMEAPPS.replace("image/png = viewer-one.desktop\n", ""), (
+        "a reset removes only the default: the user's own [Added Associations] for the type stay"
+    )
+    assert da.with_defaults(MIMEAPPS, {"audio/flac": None}) == MIMEAPPS, "nothing to change: the same bytes"
+    assert da.with_defaults("", {"image/png": "v.desktop"}) == "[Default Applications]\nimage/png=v.desktop\n"
+    no_group = "[Added Associations]\nimage/png=v.desktop;"  # and no line break at the end
+    assert da.with_defaults(no_group, {"image/png": "v.desktop"}) == (
+        "[Added Associations]\nimage/png=v.desktop;\n\n[Default Applications]\nimage/png=v.desktop\n"
+    )
+    twice = "[Default Applications]\nimage/png=a.desktop\nimage/png=b.desktop\n"
+    assert da.with_defaults(twice, {"image/png": "c.desktop"}) == "[Default Applications]\nimage/png=c.desktop\n"
+
+
+def test_defaults_are_written_into_the_users_mimeapps_list(tmp_path: Path) -> None:
+    """AC-DEF-2: resetting every role leaves the rest of the user's mimeapps.list as it was."""
+    (tmp_path / da.MIMEAPPS).write_text(MIMEAPPS, encoding="utf-8")
+    (tmp_path / "xdg-terminals.list").write_text("kitty.desktop\n", encoding="utf-8")
+    backend = da.DefaultApps(tmp_path)
+    role_types = [t for role in da.ROLES for t in role.types]
+    assert backend.reset_all(role_types) == len(role_types)
+    assert (tmp_path / da.MIMEAPPS).read_text(encoding="utf-8") == MIMEAPPS.replace(
+        "image/png = viewer-one.desktop\n", ""
+    )
+    assert not (tmp_path / "xdg-terminals.list").exists()
+    (tmp_path / da.MIMEAPPS).unlink()
+    backend.reset_role(da.ROLES[0])
+    assert not (tmp_path / da.MIMEAPPS).exists(), "nothing to reset: no file is made"

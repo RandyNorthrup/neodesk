@@ -1,4 +1,4 @@
-"""Default apps and app overrides with GIO in an isolated XDG environment (set by the test before start).
+"""Default apps (backend and page) and app overrides with GIO in an isolated XDG environment set by the test.
 
 Prints one result per line for tests/integration/test_apps.py. GIO caches app information per process, which is
 why this runs on its own.
@@ -13,7 +13,9 @@ from gi.repository import Gio
 from neodesk import app_overrides, paths
 from neodesk.settings import controls as c
 from neodesk.settings.backends import default_apps as da
+from neodesk.settings.pages import default_apps as default_apps_page
 from tests.integration.nm_mock import report
+from tests.settings_fakes import controls
 
 
 def gio_default(content_type: str) -> str:
@@ -73,6 +75,67 @@ def defaults(config_home: Path) -> None:
     report("a non-terminal is refused", refused(lambda: backend.set_terminal("viewer-one.desktop"), "not a terminal"))
     report("reset all", backend.reset_all(["image/png"]) == 1 and backend.terminal() == "")
     report("file types are searchable", "application/pdf" in backend.file_types("pdf", 50))
+
+
+# A user's own mimeapps.list: a comment, defaults for types no role covers, both association groups.
+USERS_MIMEAPPS = """# Written by hand: keep these notes
+[Default Applications]
+x-scheme-handler/steam=steam.desktop
+image/png = viewer-one.desktop
+application/x-foo=foo.desktop;
+
+[Added Associations]
+image/png=viewer-two.desktop;viewer-one.desktop;
+application/pdf=viewer-one.desktop;
+
+[Removed Associations]
+image/jpeg=viewer-two.desktop;
+"""
+PNG_LINE = "image/png = viewer-one.desktop\n"
+
+
+def preserved(config_home: Path) -> None:
+    """AC-DEF-2 through the page: only the targeted [Default Applications] lines change, everything else is kept."""
+    mimeapps = config_home / "mimeapps.list"
+    mimeapps.write_text(USERS_MIMEAPPS, encoding="utf-8")
+    page = default_apps_page.DefaultAppsPage(da.DefaultApps(config_home))
+    found = controls([*page.basic(), *page.advanced()])
+
+    def text() -> str:
+        return mimeapps.read_text(encoding="utf-8")
+
+    found["Images"].set("viewer-two.desktop")
+    report(
+        "a role changes only its own line",
+        text() == USERS_MIMEAPPS.replace(PNG_LINE, "image/png=viewer-two.desktop\n"),
+    )
+    report("GIO reads the new default", gio_default("image/png") == "viewer-two.desktop")
+    report("the page shows it", found["Images"].get() == "viewer-two.desktop")
+    found["Search file types"].set("image/png")
+    png = next(control for control in found["Matching file types"].controls() if control.label == "image/png")
+    png.set("")
+    report("a file type's reset removes only its default line", text() == USERS_MIMEAPPS.replace(PNG_LINE, ""))
+    report(
+        "the system default is back and the page shows it",
+        gio_default("image/png") == "viewer-one.desktop" and png.get() == "viewer-one.desktop",
+    )
+    found["PDF"].set("viewer-one.desktop")
+    report(
+        "a new default is added at the end of [Default Applications]",
+        text()
+        == USERS_MIMEAPPS.replace(PNG_LINE, "").replace(
+            "foo.desktop;\n", "foo.desktop;\napplication/pdf=viewer-one.desktop\n"
+        ),
+    )
+    reset = next(row for row in found["Back to the system default"].rows() if row.title == "PDF")
+    reset.actions[0].run("")
+    report("a role's reset removes only its lines", text() == USERS_MIMEAPPS.replace(PNG_LINE, ""))
+    found["Images"].set("viewer-two.desktop")
+    found["Reset all"].run()
+    report(
+        "Reset all keeps other types' defaults, both association groups and the comment",
+        text() == USERS_MIMEAPPS.replace(PNG_LINE, ""),
+    )
 
 
 def overrides(dirs: paths.XdgDirs, system: Path) -> None:
@@ -138,6 +201,7 @@ def overrides(dirs: paths.XdgDirs, system: Path) -> None:
 def main() -> int:
     dirs = paths.resolve()
     defaults(dirs.config_home)
+    preserved(dirs.config_home)
     overrides(dirs, Path(os.environ["XDG_DATA_DIRS"]))
     return 0
 
