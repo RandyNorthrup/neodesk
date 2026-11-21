@@ -247,11 +247,11 @@ def compose(layout: Layout, shots: list[GdkPixbuf.Pixbuf | None], under: GdkPixb
 
 
 def texture_of(pixbuf: GdkPixbuf.Pixbuf) -> Gdk.Texture:
-    """A GPU-ready texture of an RGBA pixbuf (straight alpha, as gdk-pixbuf keeps it)."""
+    """A GPU-ready texture of a pixbuf: RGBA (straight alpha, as gdk-pixbuf keeps it) or plain RGB (a capture)."""
     return Gdk.MemoryTexture.new(
         pixbuf.get_width(),
         pixbuf.get_height(),
-        Gdk.MemoryFormat.R8G8B8A8,
+        Gdk.MemoryFormat.R8G8B8A8 if pixbuf.get_has_alpha() else Gdk.MemoryFormat.R8G8B8,
         pixbuf.read_pixel_bytes(),
         pixbuf.get_rowstride(),
     )
@@ -294,41 +294,45 @@ def decode_ppm(data: bytes | GLib.Bytes) -> GdkPixbuf.Pixbuf | None:
     )
 
 
+def _start_capture(stable_id: str) -> subprocess.Popen[bytes] | None:
+    """Start grim capturing one window to a pipe (``-T <stableId>`` works on hidden workspaces too), or None."""
+    if not stable_id:
+        return None
+    try:
+        return subprocess.Popen(  # noqa: S603 - grim with a window id from Hyprland, one argument each
+            [GRIM, "-T", stable_id, "-t", "ppm", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
+    except OSError:
+        log.warning("grim could not be started; window thumbnails need grim 1.5 or later")
+        return None
+
+
+def _finish_capture(process: subprocess.Popen[bytes] | None) -> bytes | None:
+    """The picture ``process`` sends, or None when it fails or does not finish within GRIM_TIMEOUT_MS."""
+    if process is None:
+        return None
+    try:
+        out, _err = process.communicate(timeout=GRIM_TIMEOUT_MS / 1000)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        out = b""
+    return out if process.returncode == 0 and out else None
+
+
+def capture_window(stable_id: str) -> bytes | None:
+    """One window's pixels from grim as PPM, or None (no id, grim failed or timed out). Blocking: call off the loop."""
+    return _finish_capture(_start_capture(stable_id))
+
+
 def capture_windows(windows: list[Window]) -> list[bytes | None]:
-    """Every window's pixels from grim (``-T <stableId>`` works on hidden workspaces too), all at once.
+    """Every window's pixels from grim, all at once.
 
     Blocking: it runs on the thumbnails' worker thread. A capture that does not come back within GRIM_TIMEOUT_MS is
     given up (None), so one stuck window never holds up the others.
     """
-    started: list[subprocess.Popen[bytes] | None] = []
-    for window in windows:
-        if not window.stable_id:
-            started.append(None)
-            continue
-        try:
-            started.append(
-                subprocess.Popen(  # noqa: S603 - grim with a window id from Hyprland, one argument each
-                    [GRIM, "-T", window.stable_id, "-t", "ppm", "-"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                )
-            )
-        except OSError:
-            log.warning("grim could not be started; workspace thumbnails need grim 1.5 or later")
-            started.append(None)
-    shots: list[bytes | None] = []
-    for process in started:
-        if process is None:
-            shots.append(None)
-            continue
-        try:
-            out, _err = process.communicate(timeout=GRIM_TIMEOUT_MS / 1000)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.communicate()
-            out = b""
-        shots.append(out if process.returncode == 0 and out else None)
-    return shots
+    started = [_start_capture(window.stable_id) for window in windows]
+    return [_finish_capture(process) for process in started]
 
 
 def load_wallpaper(path: Path | None) -> GdkPixbuf.Pixbuf | None:

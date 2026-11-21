@@ -87,3 +87,29 @@ def installed() -> list[App]:
         if app is not None and app.id not in apps:
             apps[app.id] = app
     return sorted(apps.values(), key=lambda a: a.name.lower())
+
+
+@dataclass(frozen=True)
+class WindowApp:
+    """The app a window belongs to, as its desktop entry names it."""
+
+    name: str
+    icon: Gio.Icon | None
+
+
+def by_window_class() -> dict[str, WindowApp]:
+    """Every desktop entry (shown in menus or not) under the lowercase keys a window's class can match.
+
+    The keys are the desktop file id without ``.desktop``, its last dotted part (org.gnome.Nautilus → nautilus) and
+    its StartupWMClass, as the Waybar workspace preview matched them; the first entry with a key keeps it.
+    """
+    found: dict[str, WindowApp] = {}
+    for info in Gio.AppInfo.get_all():
+        if not isinstance(info, GioUnix.DesktopAppInfo):
+            continue
+        app = WindowApp(info.get_name() or "", info.get_icon())
+        stem = (info.get_id() or "").removesuffix(".desktop")
+        for key in (stem, stem.rsplit(".", 1)[-1], info.get_startup_wm_class()):
+            if key:
+                found.setdefault(key.lower(), app)
+    return found

@@ -181,10 +181,13 @@ def test_help_text_matches_golden(monkeypatch: pytest.MonkeyPatch) -> None:
         (["apps"], "all-apps", {}),
         (["settings"], "settings", {"page": ""}),
         (["settings", "sound"], "settings", {"page": "sound"}),
+        (["switcher"], "switcher", {"view": ""}),
+        (["switcher", "--view", "gallery"], "switcher", {"view": "gallery"}),
+        (["switcher", "--preview", "2.5", "--view", "list"], "switcher", {"view": "list", "preview": 2.5}),
     ],
 )
 def test_overlay_commands_send_their_request(
-    argv: list[str], request_name: str, args: Mapping[str, str], monkeypatch: pytest.MonkeyPatch
+    argv: list[str], request_name: str, args: Mapping[str, ipc.JsonValue], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent: list[object] = []
 
@@ -203,3 +206,43 @@ def test_the_bar_does_nothing_while_waybar_is_the_bar(
     assert not config.load(xdg_env.config_file).bar.enabled
     assert cli.main(["bar"]) == cli.EXIT_OK  # returns before touching the display or re-executing
     assert "the bar is off" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "argv", [["switcher", "--preview", "0"], ["switcher", "--preview", "soon"], ["switcher", "--view", "wall"]]
+)
+def test_switcher_options_are_checked_before_anything_is_sent(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "_warm_request", lambda *_args: pytest.fail("nothing may be sent"))
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(argv)
+    assert stopped.value.code == 2
+
+
+def test_switcher_print_lists_the_windows_without_a_display(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from neodesk import desktop_entries  # noqa: PLC0415
+    from neodesk.compositor import base, hyprland  # noqa: PLC0415
+
+    windows = [
+        base.Window("0x1", "a", "editor", "editor", "notes.txt", "1"),
+        base.Window("0x2", "b", "mgba", "mgba", "Game", "special:gba"),
+    ]
+    monkeypatch.setattr(hyprland.Hyprland, "windows", lambda _self: windows)
+    monkeypatch.setattr(
+        desktop_entries, "by_window_class", lambda: {"editor": desktop_entries.WindowApp("Editor", None)}
+    )
+    monkeypatch.setattr(cli, "_warm_request", lambda *_args: pytest.fail("--print needs no warm host"))
+    assert cli.main(["switcher", "--print"]) == cli.EXIT_OK
+    assert capsys.readouterr().out.splitlines() == ["   1  Editor  ·  notes.txt", " gba  mgba  ·  Game"]
+
+
+def test_switcher_print_outside_hyprland_says_why(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from neodesk.compositor import hyprland  # noqa: PLC0415
+
+    monkeypatch.delenv(hyprland.INSTANCE_VARIABLE, raising=False)
+    assert cli.main(["switcher", "--print"]) == cli.EXIT_FAILED
+    out = capsys.readouterr()
+    assert (out.out, "not running under Hyprland" in out.err) == ("", True)

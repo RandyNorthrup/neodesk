@@ -148,3 +148,18 @@ def test_surface_requests(warm_host: tuple[Session, Path]) -> None:
     assert timed(sock, ipc.Request("settings", {})) == {"open": False}
     with pytest.raises(ipc.RemoteError, match="no Settings page 'games'"):
         timed(sock, ipc.Request("settings", {"page": "games"}))
+
+
+def test_switcher_requests_toggle_and_reject_bad_arguments(warm_host: tuple[Session, Path]) -> None:
+    _session, sock = warm_host
+    # Outside Hyprland the windows cannot be listed: it still opens (saying so) and the key closes it.
+    assert timed(sock, ipc.Request("switcher", {"view": ""})) == {"open": True}
+    assert timed(sock, ipc.Request("switcher", {"view": ""})) == {"open": False}
+    assert timed(sock, ipc.Request("switcher", {"view": "list", "preview": 5})) == {"open": True}
+    assert timed(sock, ipc.Request("switcher", {"preview": 5})) == {"open": True}, "a preview replaces a preview"
+    assert timed(sock, ipc.Request("switcher", {})) == {"open": False}
+    with pytest.raises(ipc.RemoteError, match="unknown view 'wall'"):
+        timed(sock, ipc.Request("switcher", {"view": "wall"}))
+    for preview in (0, -1, True, "2"):
+        with pytest.raises(ipc.RemoteError, match="preview must be a number of seconds above 0"):
+            timed(sock, ipc.Request("switcher", {"preview": preview}))

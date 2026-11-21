@@ -1,21 +1,22 @@
 # NeoDesk
 
 Glass desktop components for [Hyprland](https://hyprland.org/) on Arch Linux: an Arc Burst dock with a Siri-style
-orb, a Spotlight-style launcher backed by a live file index, an All applications overlay and a complete Settings
-app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and recreates the rest of the desktop as it is,
+orb, a Spotlight-style launcher backed by a live file index, a window switcher, an All applications overlay and a
+complete Settings app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and recreates the rest of the desktop as it is,
 including its own bar in place of Waybar (`neodesk bar`, off until `[bar] enabled = true`): the same items, tray and
 workspace thumbnails, with the clock, volume, battery, Bluetooth and Wi-Fi & VPN flyouts built in; the switch-over
 from Waybar is still in progress.
 
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
-> host process, the desktop-wide theme engine (five themes), the live file index, the launcher, the Arc Burst dock,
-> All applications, Settings (all 16 pages), the privileged helper, `neodesk migrate` and the bar (see above). What is
-> left is tracked in [PLAN.md](PLAN.md); this README lists only what exists.
+> host process, the desktop-wide theme engine (five themes), the live file index, the launcher, the window switcher,
+> the Arc Burst dock, All applications, Settings (all 16 pages), the privileged helper, `neodesk migrate` and the bar
+> (see above). What is left is tracked in [PLAN.md](PLAN.md); this README lists only what exists.
 
 ## Requirements
 
 Arch Linux (or Arch-based) with Hyprland, Python 3.14, GTK 4.24+, `gtk4-layer-shell`, `python-gobject`,
-`python-cairo`, `python-tomli-w`, `libglvnd`, `libnm`, `libsecret`, and for the bar `libwireplumber` and `grim`; optional `papirus-icon-theme` for themed folder icons, NetworkManager
+`python-cairo`, `python-tomli-w`, `libglvnd`, `libnm`, `libsecret`, and for the bar and the window switcher's
+thumbnails `grim` (1.5 or later; the bar also needs `libwireplumber`); optional `papirus-icon-theme` for themed folder icons, NetworkManager
 for the Network page, BlueZ for the Bluetooth page and a Secret Service (such as `gnome-keyring`) to save Wi-Fi and
 VPN passwords.
 
@@ -47,6 +48,9 @@ To use NeoDesk's bar instead of Waybar, run `neodesk migrate --bar` (`--bar --ro
 | `neodesk ping` | Check that the resident host answers |
 | `neodesk launcher [QUERY]` | Open or close the launcher (bind it to Super+Space; the same key closes it) |
 | `neodesk launcher --print QUERY` | Print the launcher's results as text |
+| `neodesk switcher [--view grid\|list\|gallery]` | Open or close the window switcher: every open window as a thumbnail to switch to (bind it to the Mission Control key, F3; the same key closes it). Without `--view` it opens in the view used last |
+| `neodesk switcher --print` | List the open windows as text (workspace, app, title) |
+| `neodesk switcher --preview SECONDS [--view VIEW]` | Show the window switcher for SECONDS without taking the keyboard (for screenshots) |
 | `neodesk dock wake` | Wake the orb (bind to a tap of Super) |
 | `neodesk dock toggle` | Open or close the dock |
 | `neodesk apps` | Open or close All applications |
@@ -91,6 +95,7 @@ to sign in, NeoDesk opens `http://neverssl.com/` in your browser so the network 
 ```lua
 hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
 hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
+hl.bind("XF86LaunchA", hl.dsp.exec_cmd("neodesk switcher"))  -- the Mission Control key (F3)
 ```
 
 ## Development
@@ -102,7 +107,8 @@ just test-red       # red drills: every gate must fail on an injected defect and
 just package        # build and check the Arch package in a clean container
 ```
 
-UI and integration tests run GTK inside a headless Sway compositor; `sway` and `grim` must be installed.
+UI and integration tests run GTK inside a headless Sway compositor; `sway`, `grim` and `wtype` must be
+installed.
 Project rules for contributors and coding agents are in [AGENTS.md](AGENTS.md).
 
 ## Troubleshooting

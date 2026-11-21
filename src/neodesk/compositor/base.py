@@ -41,12 +41,32 @@ class Monitor:
         return (height, width) if self.transform % 2 else (width, height)
 
 
+@dataclass(frozen=True)
+class Window:
+    """One open window as the compositor reports it."""
+
+    address: str  # the compositor's handle for focusing it
+    stable_id: str  # its ext-foreign-toplevel identifier (``grim -T`` captures it), "" when unknown
+    wm_class: str  # its current app id / class
+    initial_class: str  # the class it had when it opened
+    title: str
+    workspace: str  # the workspace's name ("special:<name>" for a scratchpad)
+
+
 class Backend(abc.ABC):
     """Compositor operations used by the dock, overlays and Settings."""
 
     @abc.abstractmethod
     def monitors(self) -> list[Monitor]:
         """Every output, enabled or not."""
+
+    @abc.abstractmethod
+    def windows(self) -> list[Window]:
+        """Every mapped window on a workspace, most recently focused first."""
+
+    @abc.abstractmethod
+    def focus_window(self, window: Window) -> None:
+        """Give ``window`` the keyboard (showing its workspace)."""
 
     def focused_monitor(self) -> Monitor:
         """The output with keyboard focus (the first enabled one if none reports focus)."""

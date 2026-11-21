@@ -61,7 +61,12 @@ and add to `~/.config/hypr/hyprland.lua`:
 ```lua
 hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
 hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
+hl.bind("XF86LaunchA", hl.dsp.exec_cmd("neodesk switcher"))  -- the Mission Control key (F3)
 ```
+
+The window switcher shows every open window as a thumbnail (captured with `grim`, which must be 1.5 or later).
+`neodesk migrate` leaves the prototype's `window-switcher` key as it is; to use NeoDesk's, change that binding to the
+line above.
 
 ## Using NeoDesk's bar
 

@@ -324,3 +324,28 @@ def test_new_settings_draw_every_thumbnail_again(hyprland: FakeHyprland) -> None
     two = store.pictures["2"].texture
     assert two.get_width() == 40
     assert set(store._backdrops) == {(40, 20)}  # the old width's backdrop is gone
+
+
+def test_one_window_is_captured_as_grim_sends_it(fake_grim: Path) -> None:
+    shot = thumbnails.capture_window("a")
+    assert shot is not None
+    picture = thumbnails.decode_ppm(shot)
+    assert picture is not None
+    assert (picture.get_width(), picture.get_height(), pixel(picture, 3, 1)) == (4, 2, (255, 0, 0))
+    assert fake_grim.read_text().split() == ["a"]
+    assert thumbnails.capture_window("") is None  # no id: grim is not even started
+    assert fake_grim.read_text().split() == ["a"]
+
+
+def test_a_window_grim_cannot_capture_gives_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert thumbnails.capture_window("a") is None
+
+
+def test_captures_without_alpha_become_textures_of_the_same_colours() -> None:
+    rgb = thumbnails.decode_ppm(b"P6\n2 1\n255\n" + bytes([10, 20, 30, 200, 100, 50]))
+    assert rgb is not None
+    assert not rgb.get_has_alpha()
+    texture = thumbnails.texture_of(rgb)
+    assert (texture_pixel(texture, 0, 0), texture_pixel(texture, 1, 0)) == ((10, 20, 30), (200, 100, 50))
+    assert texture_pixel(thumbnails.texture_of(solid(2, 2, (1, 2, 3))), 1, 1) == (1, 2, 3)  # RGBA still works
