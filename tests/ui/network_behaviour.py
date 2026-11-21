@@ -3,7 +3,6 @@
 import os
 import sys
 import uuid
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +18,8 @@ from neodesk.bar import bars, window  # noqa: E402
 from neodesk.bar.flyouts import frame, network  # noqa: E402
 from neodesk.bar.notify import Notifier  # noqa: E402
 from neodesk.settings.backends.network import NM  # noqa: E402
+from tests.ui.waiting import when  # noqa: E402
 
-POLL_MS, WAIT_MS = 50, 8000
 REFUSE = "raise dbus.exceptions.DBusException('refused', name='org.freedesktop.NetworkManager.PermissionDenied')"
 FIRST_ROWS = [
     "HomeNet",
@@ -175,20 +174,6 @@ class Scenario:
         self.flyout = network.NetworkFlyout(self.client, self.anchor, self.notify, self.desktop)
         self.flyout.open()
 
-    def when(self, ready: Callable[[], object], step: Callable[[], None]) -> None:
-        """Run ``step`` once ``ready()`` holds (the mock answers over D-Bus), or after WAIT_MS if it never does."""
-        waited = 0
-
-        def poll() -> bool:
-            nonlocal waited
-            waited += POLL_MS
-            if not ready() and waited < WAIT_MS:
-                return True
-            step()
-            return False
-
-        GLib.timeout_add(POLL_MS, poll)
-
     def active(self) -> list[str]:
         return [a.get_id() for a in self.client.get_active_connections()]
 
@@ -199,7 +184,7 @@ class Scenario:
         if len(self.client.get_connections()) < 4 or not self.client.get_devices():
             return True
         self.reopen()
-        self.when(lambda: len(labels(self.menu)) == len(FIRST_ROWS), self.opened)
+        when(lambda: len(labels(self.menu)) == len(FIRST_ROWS), self.opened)
         return False
 
     def opened(self) -> None:
@@ -214,22 +199,22 @@ class Scenario:
         )
         say("a VPN shows its protocol", rows(self.menu)[2].item.cells["detail"] == "OpenVPN")
         nm_mock().AddAccessPoint(self.wifi, "office", "Office", "00:11:22:33:44:58", 2, 5500, 54000, 70, PSK)
-        self.when(lambda: "Office" in labels(self.menu), self.found)
+        when(lambda: "Office" in labels(self.menu), self.found)
 
     def found(self) -> None:
         say("a network found while it is open appears", "Office" in labels(self.menu))
         choose(self.menu, "Home VPN")
-        self.when(lambda: "Connecting to Home VPN" in notifications() and "Home VPN" in self.active(), self.vpn_on)
+        when(lambda: "Connecting to Home VPN" in notifications() and "Home VPN" in self.active(), self.vpn_on)
 
     def vpn_on(self) -> None:
         say("choosing a VPN connects it", "Home VPN" in self.active() and "Connecting to Home VPN" in notifications())
         self.reopen()
-        self.when(lambda: active_rows(self.menu) == ["Home VPN"], self.vpn_shown)
+        when(lambda: active_rows(self.menu) == ["Home VPN"], self.vpn_shown)
 
     def vpn_shown(self) -> None:
         say("a connected VPN is marked", active_rows(self.menu) == ["Home VPN"])
         choose(self.menu, "Home VPN")
-        self.when(lambda: "Deactivated Home VPN" in notifications() and "Home VPN" not in self.active(), self.vpn_off)
+        when(lambda: "Deactivated Home VPN" in notifications() and "Home VPN" not in self.active(), self.vpn_off)
 
     def vpn_off(self) -> None:
         say(
@@ -238,9 +223,7 @@ class Scenario:
         )
         self.reopen()
         choose(self.menu, "HomeNet")
-        self.when(
-            lambda: "Connecting to HomeNet" in notifications() and self.active() == ["HomeNet"], self.joined_saved
-        )
+        when(lambda: "Connecting to HomeNet" in notifications() and self.active() == ["HomeNet"], self.joined_saved)
 
     def joined_saved(self) -> None:
         say(
@@ -251,7 +234,7 @@ class Scenario:
         nm_mock().SetProperty(self.wifi, WIRELESS, "ActiveAccessPoint", dbus.ObjectPath(HOME_FAR))
         adapter = network.wifi_adapter(self.client)
         assert adapter is not None
-        self.when(lambda: adapter.get_active_access_point() is not None, self.in_use)
+        when(lambda: adapter.get_active_access_point() is not None, self.in_use)
 
     def in_use(self) -> None:
         self.reopen()
@@ -260,7 +243,7 @@ class Scenario:
             active_rows(self.menu) == ["HomeNet"] and labels(self.menu)[0] == "HomeNet",
         )
         choose(self.menu, "Cafe Free")
-        self.when(lambda: "Connecting to Cafe Free" in notifications(), self.joined_new)
+        when(lambda: "Connecting to Cafe Free" in notifications(), self.joined_new)
 
     def joined_new(self) -> None:
         say(
@@ -285,7 +268,7 @@ class Scenario:
         choose(self.follow_up, "Office LAN")
         say("and asks first", labels(self.follow_up) == ["No", "Yes"])
         choose(self.follow_up, "Yes")
-        self.when(lambda: "Deleted Office LAN" in notifications(), self.forgotten)
+        when(lambda: "Deleted Office LAN" in notifications(), self.forgotten)
 
     def forgotten(self) -> None:
         say(
@@ -304,7 +287,7 @@ class Scenario:
         network.RESCAN_DELAY_S = 1
         self.reopen()
         choose(self.menu, "Rescan Wi-Fi networks")
-        self.when(lambda: "WiFi scan complete" in notifications(), self.rescanned)
+        when(lambda: "WiFi scan complete" in notifications(), self.rescanned)
 
     def rescanned(self) -> None:
         told = notifications()
@@ -314,7 +297,7 @@ class Scenario:
         )
         self.follow_up.close()
         nm_mock().SetConnectivity(dbus.UInt32(PORTAL))
-        self.when(lambda: self.client.get_connectivity() == NM.ConnectivityState.PORTAL, self.portal)
+        when(lambda: self.client.get_connectivity() == NM.ConnectivityState.PORTAL, self.portal)
 
     def portal(self) -> None:
         self.reopen()
@@ -334,7 +317,7 @@ class Scenario:
         choose(self.follow_up, "Yes")
         self.reopen()
         choose(self.menu, "Rescan Wi-Fi networks")
-        self.when(lambda: notifications().count("WiFi scan complete") == 2, self.refused)
+        when(lambda: notifications().count("WiFi scan complete") == 2, self.refused)
 
     def refuse(self) -> None:
         """From here NetworkManager refuses whatever it is asked to do."""
@@ -365,7 +348,7 @@ class Scenario:
         self.follow_up.close()
         self.reopen()
         choose(self.menu, "Turn Wi-Fi off")
-        self.when(lambda: not self.client.wireless_get_enabled() and "WiFi disabled" in notifications(), self.wifi_off)
+        when(lambda: not self.client.wireless_get_enabled() and "WiFi disabled" in notifications(), self.wifi_off)
 
     def wifi_off(self) -> None:
         say(
