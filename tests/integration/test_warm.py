@@ -1,9 +1,15 @@
-"""The warm host serves requests on its private socket inside a real (headless) Wayland session."""
+"""The warm host serves requests on its private socket inside a real (headless) Wayland session.
+
+The warm host is the native desktop process now (``neodesk warm`` runs neodesk-shell): it answers the dock, launcher
+and All applications itself and hands Settings, the key OSD, the power menu and the switcher to its Python helper.
+Every request and reply here is the one the Python host gave.
+"""
 
 import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -14,9 +20,11 @@ from tests.ui.harness import Session, headless_sway
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("native_built")]
+
+ROOT = Path(__file__).resolve().parents[2]
+NATIVE_COMMAND = ROOT / "target" / "debug" / "neodesk"  # `neodesk warm` runs neodesk-shell, installed beside it
 
 READY_TIMEOUT_S = 10.0
 NO_SYSTEM_BUS = "unix:path=/nonexistent/neodesk-test-system-bus"
@@ -38,11 +46,13 @@ def timed(sock: Path, request: ipc.Request) -> ipc.JsonValue:
 def warm_host(tmp_path: Path) -> Iterator[tuple[Session, Path]]:
     with headless_sway(tmp_path) as session:
         # No system bus: the host must not register agents with this computer's NetworkManager or BlueZ.
-        env = session.env | {"HOME": str(tmp_path / "home"), "DBUS_SYSTEM_BUS_ADDRESS": NO_SYSTEM_BUS}
+        env = session.env | {
+            "HOME": str(tmp_path / "home"),
+            "DBUS_SYSTEM_BUS_ADDRESS": NO_SYSTEM_BUS,
+            "PYTHONPATH": str(ROOT / "src"),  # the helper (`python -m neodesk.handover`) runs from the working tree
+        }
         log = (tmp_path / "warm.log").open("w")
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "neodesk", "warm"], env=env, stdout=log, stderr=subprocess.STDOUT
-        )
+        proc = subprocess.Popen([str(NATIVE_COMMAND), "warm"], env=env, stdout=log, stderr=subprocess.STDOUT)  # noqa: S603
         sock = session.runtime_dir / "neodesk-warm.sock"
         try:
             deadline = time.monotonic() + READY_TIMEOUT_S

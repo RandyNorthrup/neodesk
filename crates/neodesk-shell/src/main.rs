@@ -63,16 +63,18 @@ fn main() -> ExitCode {
         Err(_) => return fail("no display: NeoDesk surfaces need the graphical session"),
     };
     let (serving, server) = (Rc::clone(&shell), Rc::clone(&listening));
-    glib_unix::unix_fd_add_local(listening.listener.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
-        serving.serve_one(&server.listener);
-        glib::ControlFlow::Continue
-    });
+    let serving_source =
+        glib_unix::unix_fd_add_local(listening.listener.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
+            serving.serve_one(&server.listener);
+            glib::ControlFlow::Continue
+        });
     let held: RefCell<Option<gio::ApplicationHoldGuard>> = RefCell::default();
     app.connect_activate(move |app| {
         held.replace(Some(app.hold())); // resident: stay alive with no windows
     });
     let status = app.run_with_args::<&str>(&[]);
     shell.stop();
+    serving_source.remove(); // the socket goes with the last reference to it, which this watch held
     drop(listening);
     if status == glib::ExitCode::SUCCESS { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
