@@ -2246,7 +2246,7 @@ DRILLS = [
         "channel_of((a + (b - a) * amount).round_ties_even())",
         "channel_of((a + (b - a) * amount).round())",
         _core_test("theme_conformance", "colour_maths"),
-        r"assertion `left == right` failed: #[0-9a-f]{6} #[0-9a-f]{6} 0\.5 #",
+        r'assertion `left == right` failed: "#[0-9a-f]{6} #[0-9a-f]{6} 0\.5 #',
     ),
     Drill(
         "native-theme-restore",
@@ -2282,7 +2282,7 @@ DRILLS = [
         "        Value::String(s) => pyjson::string(s), // JSON string escapes are valid Lua escapes",
         '        Value::String(s) => format!("{s:?}"),',
         _core_test("compositor_conformance", "lua_literals"),
-        r"assertion `left == right` failed: String\(\"tab",
+        r'assertion `left == right` failed: "tab\\tnew',
     ),
     Drill(
         "native-desktop-entries-shown",
