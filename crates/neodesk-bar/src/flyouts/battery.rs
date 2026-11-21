@@ -340,4 +340,34 @@ mod tests {
         assert_eq!(battery_info(&Props::new())[0].1, "unknown");
         assert_eq!(duration(2700.0), "45 min");
     }
+
+    #[test]
+    fn without_upower_the_kernel_is_read() {
+        // tests/integration/test_bar_power.py::test_without_upower_the_kernel_is_read, the same files and rows
+        let root = tempfile::tempdir().unwrap();
+        let supplies = root.path().join("power_supply");
+        std::fs::create_dir_all(supplies.join("BAT0")).unwrap();
+        std::fs::create_dir_all(supplies.join("ADP1")).unwrap();
+        for (name, value) in [
+            ("capacity", "88"),
+            ("status", "Discharging"),
+            ("voltage_now", "12000000"),
+            ("current_now", "-1000000"),
+            ("charge_full", "4000"),
+            ("charge_full_design", "5000"),
+            ("cycle_count", "120"),
+        ] {
+            std::fs::write(supplies.join("BAT0").join(name), format!("{value}\n")).unwrap();
+        }
+        std::fs::write(supplies.join("ADP1/type"), "Mains\n").unwrap();
+        std::fs::write(supplies.join("ADP1/online"), "0\n").unwrap();
+        let rows = battery_info(&sysfs_props(&supplies.join("BAT0"), &supplies));
+        let expected = [
+            ("Charge", "88%"),
+            ("Status", "On battery"),
+            ("Power draw", "12.0 W"),
+            ("Health", "80% of original capacity, 120 cycles"),
+        ];
+        assert_eq!(rows, expected.map(|(k, v)| (k.to_owned(), v.to_owned())));
+    }
 }

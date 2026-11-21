@@ -15,6 +15,7 @@ from gi.repository import Gio
 
 from neodesk.bar import power
 from neodesk.bar.flyouts import battery
+from tests.integration import bar_native
 from tests.unit.test_bar_sources import spin
 
 pytestmark = pytest.mark.integration
@@ -66,6 +67,27 @@ def buses(monkeypatch: pytest.MonkeyPatch) -> Iterator[Buses]:
         DBusTestCase.tearDownClass()
 
 
+def env_of(buses: Buses) -> dict[str, str]:
+    return {"DBUS_SYSTEM_BUS_ADDRESS": buses.system_address, "DBUS_SESSION_BUS_ADDRESS": buses.session_address}
+
+
+def test_the_native_battery_and_power_mode_are_read_and_followed(buses: Buses, tmp_path: Path) -> None:
+    """The native bar's UPower and power-profiles source, with the steps of the Python one's test below."""
+    upower = buses.mock(UPOWER_MOCK, "/org/freedesktop/UPower", system=True)
+    bat = upower.AddChargingBattery("battery_BAT0", "Battery", 62.6, 2 * HOUR + 300)
+    source = bar_native.native_power(env_of(buses), tmp_path / "keep-awake.json", tmp_path / "keep-awake-lid")
+    try:
+        assert spin(lambda: source.battery.get("Percentage") == 62.6 and source.profile is not None)
+        assert spin(lambda: source.info()[:2] == [("Charge", "62%"), ("Status", "Charging, full in 2 h 5 min")])
+        assert source.on_battery is False
+        upower.SetDeviceProperties(bat, {"Percentage": dbus.Double(71.0, variant_level=1)})
+        assert spin(lambda: source.battery.get("Percentage") == 71.0)  # followed by signal, not polled
+        source.set_profile("power-saver")
+        assert spin(lambda: source.profile == "power-saver")
+    finally:
+        source.close()
+
+
 def test_the_battery_and_power_mode_are_read_and_followed(buses: Buses) -> None:
     upower = buses.mock(UPOWER_MOCK, "/org/freedesktop/UPower", system=True)
     bat = upower.AddChargingBattery("battery_BAT0", "Battery", 62.6, 2 * HOUR + 300)
@@ -108,12 +130,23 @@ def test_without_upower_the_kernel_is_read(tmp_path: Path) -> None:
     ]
 
 
-def test_keep_awake_follows_its_unit_and_starts_and_stops_it(buses: Buses, tmp_path: Path) -> None:
+@pytest.mark.parametrize("implementation", ["python", "native"])
+def test_keep_awake_follows_its_unit_and_starts_and_stops_it(buses: Buses, tmp_path: Path, implementation: str) -> None:
     systemd = buses.mock(SYSTEMD_MOCK, "/org/freedesktop/systemd1", system=False)
     systemd.AddMockUnit(power.KEEP_AWAKE_UNIT)
     state_file, lid_file = tmp_path / "keep-awake.json", tmp_path / "keep-awake-lid"
     state_file.write_text(json.dumps({"until": None, "lid": True, "choice": None}), encoding="utf-8")
-    awake = power.KeepAwake(buses.session, state_file, lid_file)
+    if implementation == "native":
+        native = bar_native.native_power(env_of(buses), state_file, lid_file)
+        try:
+            keep_awake_scenario(native, systemd, buses, state_file, lid_file)
+        finally:
+            native.close()
+        return
+    keep_awake_scenario(power.KeepAwake(buses.session, state_file, lid_file), systemd, buses, state_file, lid_file)
+
+
+def keep_awake_scenario(awake: Any, systemd: Any, buses: Buses, state_file: Path, lid_file: Path) -> None:  # noqa: ANN401 - either implementation; dbus-python is untyped
     spin(lambda: False, 0.3)
     assert awake.state is None  # the unit is loaded but not running
     manager = dbus.Interface(
@@ -139,8 +172,8 @@ def test_keep_awake_follows_its_unit_and_starts_and_stops_it(buses: Buses, tmp_p
     awake.stop()
     assert spin(lambda: awake.state is None)
     awake.toggle_lid()
-    assert lid_file.read_text(encoding="utf-8") == "on"
-    assert awake.lid_preference
+    assert spin(lambda: lid_file.exists() and lid_file.read_text(encoding="utf-8") == "on")
+    assert spin(lambda: awake.lid_preference)
 
 
 def test_the_unit_path_is_systemds() -> None:

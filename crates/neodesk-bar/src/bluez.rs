@@ -503,7 +503,7 @@ enum AgentEvent {
 /// A BlueZ pairing agent for one `Pair()` call (served by zbus on its own thread; it asks the bar through a channel).
 ///
 /// A code the device shows is confirmed in a flyout; a code to type on the device is shown as a notification.
-struct Agent {
+pub struct Agent {
     device: String,
     name: String,
     events: mpsc::UnboundedSender<AgentEvent>,
@@ -600,40 +600,57 @@ impl Agent {
     fn cancel(&self) {}
 }
 
+/// The bar's pairing agent while it is served: dropping it stops answering (`end` takes it off the bus).
+pub struct ServedAgent {
+    bus: Connection,
+    served: bool,
+    answering: glib::JoinHandle<()>,
+}
+
+impl ServedAgent {
+    /// Take the agent off the bus.
+    pub async fn end(self) {
+        if self.served {
+            let _ = self.bus.object_server().remove::<Agent, _>(AGENT_PATH).await;
+        }
+        self.answering.abort();
+    }
+}
+
+/// Serve a pairing agent for the device at `path` on `bus`: its questions go to `confirm`, what it shows goes out as
+/// notifications (`PairingAgent.serve`).
+pub async fn serve_agent(bluez: &Rc<BlueZ>, bus: &Connection, path: &str, name: &str, confirm: Confirm) -> ServedAgent {
+    let (events, mut received) = mpsc::unbounded();
+    let agent = Agent { device: path.to_owned(), name: name.to_owned(), events };
+    let served = bus.object_server().at(AGENT_PATH, agent).await.unwrap_or(false);
+    let (bluez, name) = (Rc::clone(bluez), name.to_owned());
+    let answering = dbus::spawn(async move {
+        while let Some(event) = received.next().await {
+            match event {
+                AgentEvent::Notify { summary, body } => bluez.notify.send(&summary, &body, None, -1),
+                AgentEvent::Ask { question, answer } => confirm(format!("Pair with {name}"), question, answer),
+            }
+        }
+    });
+    ServedAgent { bus: bus.clone(), served, answering }
+}
+
 /// Register the agent, pair, and clean up when BlueZ answers (all without blocking the bar).
 async fn pair(bluez: Rc<BlueZ>, bus: Connection, path: String, name: String, confirm: Confirm) {
-    let (events, mut received) = mpsc::unbounded();
-    let agent = Agent { device: path.clone(), name: name.clone(), events };
-    let served = bus.object_server().at(AGENT_PATH, agent).await.unwrap_or(false);
-    let answering = {
-        let (bluez, name) = (Rc::clone(&bluez), name.clone());
-        dbus::spawn(async move {
-            while let Some(event) = received.next().await {
-                match event {
-                    AgentEvent::Notify { summary, body } => bluez.notify.send(&summary, &body, None, -1),
-                    AgentEvent::Ask { question, answer } => confirm(format!("Pair with {name}"), question, answer),
-                }
-            }
-        })
-    };
+    let agent = serve_agent(&bluez, &bus, &path, &name, confirm).await;
     let Ok(agent_path) = zbus::zvariant::ObjectPath::try_from(AGENT_PATH) else { return };
     let register = (BLUEZ, AGENT_MANAGER_PATH, AGENT_MANAGER, "RegisterAgent");
     let _ = dbus::call(&bus, register, &(agent_path.clone(), "DisplayYesNo"), CALL_TIMEOUT).await;
     let paired = dbus::call(&bus, (BLUEZ, &path, DEVICE, "Pair"), &(), PAIR_TIMEOUT).await;
     // finish: the agent goes, whatever the answer
-    let unregister = (BLUEZ, AGENT_MANAGER_PATH, AGENT_MANAGER, "UnregisterAgent");
-    let finished = {
+    {
         let bus = bus.clone();
-        let agent_path = agent_path.clone();
         dbus::spawn(async move {
+            let unregister = (BLUEZ, AGENT_MANAGER_PATH, AGENT_MANAGER, "UnregisterAgent");
             let _ = dbus::call(&bus, unregister, &(agent_path,), CALL_TIMEOUT).await;
-        })
-    };
-    drop(finished);
-    if served {
-        let _ = bus.object_server().remove::<Agent, _>(AGENT_PATH).await;
+        });
     }
-    answering.abort();
+    agent.end().await;
     if let Err(err) = paired
         && !err.message.contains("AlreadyExists")
     {
@@ -641,11 +658,10 @@ async fn pair(bluez: Rc<BlueZ>, bus: Connection, path: String, name: String, con
         return;
     }
     let trust = (DEVICE, "Trusted", Value::from(true));
-    let set = (BLUEZ, path.as_str(), dbus::PROPERTIES, "Set");
     let trust_bus = bus.clone();
     let trust_path = path.clone();
     dbus::spawn(async move {
-        let _ = dbus::call(&trust_bus, (set.0, &trust_path, set.2, set.3), &trust, CALL_TIMEOUT).await;
+        let _ = dbus::call(&trust_bus, (BLUEZ, &trust_path, dbus::PROPERTIES, "Set"), &trust, CALL_TIMEOUT).await;
     });
     bluez.notify.say(&format!("Paired with {name}"));
     bluez.connect(&path, &name);

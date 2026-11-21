@@ -12,6 +12,7 @@ from dbusmock import DBusTestCase
 from gi.repository import Gio, GLib
 
 from neodesk.bar import bluez, text
+from tests.integration import bar_native
 from tests.unit.test_bar_sources import spin
 
 pytestmark = pytest.mark.integration
@@ -22,7 +23,7 @@ AGENT = "org.bluez.Agent1"
 
 @dataclass
 class Mocked:
-    cache: bluez.BlueZ
+    cache: Any  # bluez.BlueZ, or the native bar's (bar_native.NativeBlueZ): the same attributes
     system_address: str
     session_address: str
     server: subprocess.Popen[bytes]
@@ -42,7 +43,8 @@ class Mocked:
         return [(str(c[2][3]), str(c[2][4])) for c in daemon.GetCalls() if c[1] == "Notify"]
 
     def device(self, name: str) -> bluez.DeviceInfo:
-        return next(d for d in self.cache.devices() if d.name == name)
+        found: bluez.DeviceInfo = next(d for d in self.cache.devices() if d.name == name)
+        return found
 
 
 def connect(address: str) -> Gio.DBusConnection:
@@ -50,8 +52,8 @@ def connect(address: str) -> Gio.DBusConnection:
     return Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
 
 
-@pytest.fixture
-def mocked(monkeypatch: pytest.MonkeyPatch) -> Iterator[Mocked]:
+@pytest.fixture(params=["python", "native"])
+def mocked(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[Mocked]:
     monkeypatch.delenv("DBUS_SYSTEM_BUS_ADDRESS", raising=False)
     monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
     DBusTestCase.start_system_bus()
@@ -69,12 +71,16 @@ def mocked(monkeypatch: pytest.MonkeyPatch) -> Iterator[Mocked]:
     mock.AddDevice("hci0", HEADSET, "Headset")
     mock.PairDevice("hci0", HEADSET)
     mock.AddDevice("hci0", SPEAKER, "Speaker")
-    cache = bluez.BlueZ(connect(system_address), connect(session_address))
+    buses = {"DBUS_SYSTEM_BUS_ADDRESS": system_address, "DBUS_SESSION_BUS_ADDRESS": session_address}
+    native = request.param == "native"
+    cache = bar_native.NativeBlueZ(buses) if native else bluez.BlueZ(connect(system_address), connect(session_address))
     held = Mocked(cache, system_address, session_address, server)
     assert spin(lambda: len(cache.devices()) == 2)
     try:
         yield held
     finally:
+        if isinstance(cache, bar_native.NativeBlueZ):
+            cache.close()
         for process in (held.server, notifier):
             process.terminate()
             process.wait()
@@ -126,7 +132,7 @@ def test_bluetoothd_going_away_empties_the_cache(mocked: Mocked) -> None:
 
 
 def ask(
-    mocked: Mocked, agent_bus: Gio.DBusConnection, method: str, params: GLib.Variant, reply: str | None
+    mocked: Mocked, agent: str, method: str, params: GLib.Variant, reply: str | None
 ) -> tuple[GLib.Variant | None, str]:
     """Call the bar's agent as BlueZ would, and wait for its answer."""
     outcome: list[tuple[GLib.Variant | None, str]] = []
@@ -139,7 +145,7 @@ def ask(
 
     caller = connect(mocked.system_address)
     caller.call(
-        agent_bus.get_unique_name(),
+        agent,
         bluez.AGENT_PATH,
         AGENT,
         method,
@@ -163,17 +169,22 @@ def test_the_pairing_agent_answers_as_bt_menu_did(mocked: Mocked) -> None:
         questions.append((title, question))
         (yes if next(answers) else no)()
 
-    agent_bus = connect(mocked.system_address)
-    agent = bluez.PairingAgent(mocked.cache, speaker, "Speaker", confirm)
-    agent.serve(agent_bus)
+    if isinstance(mocked.cache, bar_native.NativeBlueZ):
+        agent_bus = mocked.cache.serve_agent(speaker, "Speaker", [True, False, True])
+        asked = mocked.cache.questions
+    else:
+        bus = connect(mocked.system_address)
+        bluez.PairingAgent(mocked.cache, speaker, "Speaker", confirm).serve(bus)
+        agent_bus = bus.get_unique_name() or ""
+        asked = lambda: questions  # noqa: E731 - the Python agent's questions, as the native probe's
     reply, error = ask(mocked, agent_bus, "RequestConfirmation", GLib.Variant("(ou)", (speaker, 42)), None)
     assert error == ""
-    assert questions[-1] == ("Pair with Speaker", "Does Speaker show 000042?")
+    assert asked()[-1] == ("Pair with Speaker", "Does Speaker show 000042?")
     _reply, error = ask(mocked, agent_bus, "RequestConfirmation", GLib.Variant("(ou)", (speaker, 7)), None)
     assert "Code did not match" in error
     _reply, error = ask(mocked, agent_bus, "RequestAuthorization", GLib.Variant("(o)", (speaker,)), None)
     assert error == ""
-    assert questions[-1] == ("Pair with Speaker", "Pair with Speaker?")
+    assert asked()[-1] == ("Pair with Speaker", "Pair with Speaker?")
     reply, _error = ask(mocked, agent_bus, "RequestPinCode", GLib.Variant("(o)", (speaker,)), "(s)")
     assert reply is not None
     assert reply.get_child_value(0).get_string() == "0000"  # legacy devices with a fixed PIN

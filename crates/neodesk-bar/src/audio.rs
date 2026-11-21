@@ -356,7 +356,7 @@ impl Audio {
             return None; // Audio/Sink/Internal and the like are not devices to choose
         }
         let id = node.bound_id();
-        let (state, _error) = node.state();
+        let state: wp::NodeState = ObjectExt::property(node, "state"); // wp_node_get_state, without its error text (NULL here)
         Some(Device {
             id,
             media_class,
