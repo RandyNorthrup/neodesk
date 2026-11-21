@@ -5,6 +5,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 import sys
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from neodesk import cli
 
 UNITS = Path(__file__).parents[2] / "data" / "systemd"
 INSTALLED_EXEC = "/usr/bin/neodesk"
+SOCKET_ROOT = "/tmp"  # noqa: S108 - a private 0700 folder from mkdtemp
 
 
 def unit(name: str) -> configparser.ConfigParser:
@@ -64,13 +66,16 @@ def test_systemd_accepts_each_unit(name: str, tmp_path: Path) -> None:
     # Checked with this checkout's command in place of the installed one (systemd checks the program exists).
     text = (UNITS / name).read_text(encoding="utf-8")
     (tmp_path / name).write_text(text.replace(INSTALLED_EXEC, f"{sys.executable} -m neodesk"), encoding="utf-8")
+    # Short, in /tmp: systemd's own user sockets live in it and socket paths are limited to 108 bytes.
+    runtime = tempfile.mkdtemp(prefix="nd-sd-", dir=SOCKET_ROOT)
     checked = subprocess.run(  # noqa: S603 - systemd's own checker on a copy of our unit
         [analyze, "--user", "verify", str(tmp_path / name)],
-        env=os.environ | {"XDG_RUNTIME_DIR": str(tmp_path)},  # a user manager's runtime folder (CI has no session)
+        env=os.environ | {"XDG_RUNTIME_DIR": runtime},  # a user manager's runtime folder (CI has no session)
         capture_output=True,
         text=True,
         timeout=30,
         check=False,
     )
+    shutil.rmtree(runtime, ignore_errors=True)
     assert checked.returncode == 0, checked.stderr
     assert checked.stderr == "", checked.stderr
