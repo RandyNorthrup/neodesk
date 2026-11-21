@@ -34,10 +34,12 @@ class Recorder:
 def test_apps_and_targets_use_gio() -> None:
     run = Recorder()
     launching.launch_app("/usr/share/applications/org.gnome.Calculator.desktop", run)
+    launching.launch_app("/usr/share/applications/gimp.desktop", run, files=["/home/u/a b.png"])
     launching.open_target("/home/u/notes.md", run)
     launching.open_target("https://example.org", run)
     assert run.calls == [
         ["gio", "launch", "/usr/share/applications/org.gnome.Calculator.desktop"],
+        ["gio", "launch", "/usr/share/applications/gimp.desktop", "/home/u/a b.png"],  # the file is one argument
         ["gio", "open", "/home/u/notes.md"],
         ["gio", "open", "https://example.org"],
     ]

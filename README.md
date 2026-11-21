@@ -1,8 +1,8 @@
 # NeoDesk
 
 Glass desktop components for [Hyprland](https://hyprland.org/) on Arch Linux: an Arc Burst dock with a Siri-style
-orb, a Spotlight-style launcher backed by a live file index, an All applications overlay and a complete Settings
-app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and recreates the rest of the desktop as it is,
+orb, a Spotlight-style launcher backed by a live file index, an All applications overlay, a complete Settings
+app and an image viewer, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and recreates the rest of the desktop as it is,
 including its own bar in place of Waybar (`neodesk bar`, off until `[bar] enabled = true`): the same items, tray and
 workspace thumbnails, with the clock, volume, battery, Bluetooth and Wi-Fi & VPN flyouts built in (`neodesk migrate --bar` switches over
 from Waybar).
@@ -10,8 +10,8 @@ from Waybar).
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
 > host process, the desktop-wide theme engine (five themes), the live file index, the launcher, the Arc Burst dock,
 > All applications, Settings (all 16 pages), the privileged helper, `neodesk migrate`, the bar (see above), the power
-> menu (`neodesk power-menu`) and the key OSD (`neodesk osd`). What is left is tracked in [PLAN.md](PLAN.md); this
-> README lists only what exists.
+> menu (`neodesk power-menu`), the key OSD (`neodesk osd`) and the image viewer (`neodesk view`). What is left is
+> tracked in [PLAN.md](PLAN.md); this README lists only what exists.
 
 ## Requirements
 
@@ -53,6 +53,7 @@ To use NeoDesk's bar instead of Waybar, run `neodesk migrate --bar` (`--bar --ro
 | `neodesk dock toggle` | Open or close the dock |
 | `neodesk power-menu` | Open or close the power menu: Lock, Sleep, Restart, Shut down, Log out, Cancel (bind it to the power key; pressing it again closes the menu) |
 | `neodesk apps` | Open or close All applications |
+| `neodesk view FILE…` | Show pictures, each file in its own window (the image viewer; a second call opens its windows in the viewer already running) |
 | `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `sound`, `display`, `power`, `lock`, `notifications`, `keyboard`, `datetime`, `installed-apps`, `default-apps`, `wallpaper`, `privacy`, `about`) |
 | `neodesk osd ACTION` | A top-row key: make its change and show the rose gold card at the top right for 1.6 s. `brightness-up`/`-down` (screen, through logind), `kbd-up`/`-down` (keyboard backlight), `volume-up`/`-down` and `mute` (the default output, through WirePlumber), `media-play-pause`/`-next`/`-previous` (MPRIS), `show-brightness`/`-kbd`/`-volume`/`-media` (a card without a change). Without the resident host the change is still made, without a card |
 | `neodesk migrate [--rollback]` | Replace the desktop-menus prototypes with NeoDesk, or put them back ([docs/install.md](docs/install.md)) |
@@ -64,6 +65,23 @@ To use NeoDesk's bar instead of Waybar, run `neodesk migrate --bar` (`--bar --ro
 | `neodesk theme apply [NAME]` | Theme every enabled program (Waybar, GTK 3 apps, folder icons, Hyprland borders, mako, kitty, hyprlock, hyprtoolkit apps, the SDDM login screen) and reload them |
 | `neodesk theme status` | Show which programs are themed |
 | `neodesk theme restore` | Put back every original file NeoDesk changed |
+
+### Image viewer
+
+`neodesk view` (Image Viewer in the app menus, `org.neodesk.ImageViewer.desktop`) is the owner's rose gold image
+viewer, recreated: a dark canvas under a rose gold header with the file name, its place in the folder and its size.
+
+- ←/→, PgUp/PgDn, Space/Backspace, Home/End, or the scroll wheel while fitted: the previous or next picture in the
+  same folder, in natural name order (`img2` before `img10`); hidden files and files that are not pictures are
+  skipped. A touchpad moves one picture per 120 px of scrolling.
+- F or a double click: fitted to the window / actual size. +, − and Ctrl+scroll (or a touchpad pinch) zoom from 5 %
+  to 3200 %, keeping the point under the pointer still; 0 fits, 1 is actual size; drag to pan a zoomed picture.
+- R / Shift+R turn the view (the file is not changed); photos are shown the right way up (EXIF orientation).
+- E opens the picture in GIMP, Ctrl+Enter shows it in the file manager, F11 is full screen; Esc leaves full screen,
+  then closes the window; Ctrl+W closes it.
+- Pictures are decoded off the main loop, so a large photo never freezes the window; a file that cannot be read
+  says so. Formats are whatever GdkPixbuf reads (PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, SVG, TIFF, BMP, …);
+  animated pictures show their first frame.
 
 ### How theming changes your files
 

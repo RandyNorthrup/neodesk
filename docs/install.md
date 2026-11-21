@@ -107,6 +107,13 @@ hl.bind("XF86AudioNext", hl.dsp.exec_cmd("neodesk osd media-next"), { locked = t
 stops at 100 %; the media keys control the player that is playing (or else the one last used). Brightness is set
 through logind, so no extra permissions are needed.
 
+## The image viewer
+
+The package installs Image Viewer (`neodesk view`, desktop entry `org.neodesk.ImageViewer.desktop`) for every picture
+type the prototype viewer handled; it needs no service. It becomes the app pictures open with once it is chosen for
+**Images** in Settings › Default apps (or as the default for those types in `~/.config/mimeapps.list`). Edit in GIMP
+needs `gimp`.
+
 ## Using NeoDesk's bar
 
 The package installs `neodesk-bar.service` but does not enable it. To replace Waybar:

@@ -41,9 +41,9 @@ def spawn(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None:
     process.wait_async(None, None)  # holds the process until it ends; GIO reaps it then
 
 
-def launch_app(desktop_file: str, run: Spawner = spawn) -> None:
-    """Start the app described by ``desktop_file``."""
-    run(["gio", "launch", desktop_file])
+def launch_app(desktop_file: str, run: Spawner = spawn, *, files: Sequence[str] = ()) -> None:
+    """Start the app described by ``desktop_file`` (on ``files``, if given)."""
+    run(["gio", "launch", desktop_file, *files])
 
 
 def open_target(target: str, run: Spawner = spawn) -> None:
