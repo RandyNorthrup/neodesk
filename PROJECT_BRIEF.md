@@ -259,8 +259,10 @@
   binaries: the resident desktop process (dock, launcher, All applications, Settings, key OSD, power menu, window
   switcher, wallpaper, prompts), the bar, the file index, the image viewer, the privileged helper and the `neodesk`
   command, on a shared core crate (config, theme, paths, launching, protocol); a compositor backend interface with
-  a Hyprland implementation. Keys reach the desktop process through Hyprland's global-shortcut protocol (no process
-  started per key); services are spoken to directly over D-Bus.
+  a Hyprland implementation. Keys run the native `neodesk` command, which reaches the desktop process in about a
+  millisecond and still works when that process is not running (the volume and brightness keys make their change
+  themselves); Hyprland's global-shortcut protocol was weighed and not used, since it would leave those keys dead
+  without the process. Services are spoken to directly over D-Bus.
 - Existing work to reuse or extend (behaviour reference, migrated into the package, then removed from `~/.local`):
   `launcher.py`, `file_index.py`, `web_index.py`, `menud.py` + `menu-launch.sh` + `menu_protocol.py` (warm start),
   `dropdown.py` (shared CSS/flyout helpers), `window_switcher.py` (`focused_monitor`), the RoseGold GTK palette;

@@ -240,8 +240,8 @@ Workspace (`Cargo.toml` at the repository root, crates under `crates/`):
 | Crate | Replaces | Contents |
 |---|---|---|
 | `neodesk-core` | `config`, `paths`, `ipc`, `theme`, `desktop_entries`, `launching` | the config schema (same file, keys, defaults, validation and messages), XDG paths, the socket protocol, theme tokens and renderers, desktop entries, launching in systemd scopes |
-| `neodesk` (bin) | `cli` | the `neodesk` command: same subcommands and output |
-| `neodesk-shell` (bin) | `warm`, `surfaces`, `dock`, `launcher`, `all_apps`, `settings`, `osd`, `power_menu`, `switcher`, `wallpaper`, `ui` | the resident desktop process; keys arrive through Hyprland's global-shortcut protocol |
+| `neodesk` (bin) | `cli` | the `neodesk` command: same subcommands and output; native since 2026-11-21 for every key's request, `ping`, `stats`, `config` and `--version` (1.3 ms against 158 ms), handing the rest to the Python command until it is native |
+| `neodesk-shell` (bin) | `warm`, `surfaces`, `dock`, `launcher`, `all_apps`, `settings`, `osd`, `power_menu`, `switcher`, `wallpaper`, `ui` | the resident desktop process; keys reach it through the native command (about 1 ms) |
 | `neodesk-bar` (bin) | `bar` | the bar, its flyouts, tray and thumbnails |
 | `neodesk-indexer` (bin) | `indexer` | the file index |
 | `neodesk-view` (bin) | `viewer` | the image viewer |
