@@ -255,9 +255,12 @@
 
 ## Architecture and dependencies
 
-- Architectural constraints and selected style: one Python package `neodesk` with entry-point commands per
-  component; a shared core (config, theme, paths, launching, warm-start service, protocol helpers); a compositor
-  backend interface with a Hyprland implementation, so later compositors plug in without touching components.
+- Architectural constraints and selected style (owner, 2026-11-21: fully native): a Rust workspace of native
+  binaries: the resident desktop process (dock, launcher, All applications, Settings, key OSD, power menu, window
+  switcher, wallpaper, prompts), the bar, the file index, the image viewer, the privileged helper and the `neodesk`
+  command, on a shared core crate (config, theme, paths, launching, protocol); a compositor backend interface with
+  a Hyprland implementation. Keys reach the desktop process through Hyprland's global-shortcut protocol (no process
+  started per key); services are spoken to directly over D-Bus.
 - Existing work to reuse or extend (behaviour reference, migrated into the package, then removed from `~/.local`):
   `launcher.py`, `file_index.py`, `web_index.py`, `menud.py` + `menu-launch.sh` + `menu_protocol.py` (warm start),
   `dropdown.py` (shared CSS/flyout helpers), `window_switcher.py` (`focused_monitor`), the RoseGold GTK palette;
@@ -278,9 +281,10 @@
   to 200 000 indexed entries and 100 000 history rows.
 - Build-versus-buy decisions and evidence: build — no existing launcher combines this feature set with this look on
   Hyprland (the owner previously replaced hyprlauncher for that reason).
-- Selected stack: **Python** with PyGObject (GTK 4, gtk4-layer-shell), SQLite (stdlib), systemd user units — owner
-  decision after comparing a Rust rewrite (rejected for v0.1.0: rewrite cost vs. working prototypes; individual
-  services may move to Rust later if budgets demand). Exact versions are verified and pinned in `PLAN.md`.
+- Selected stack: **Rust** with gtk4-rs (GTK 4.24, gtk4-layer-shell), zbus for D-Bus, SQLite, systemd user
+  units — owner decision 2026-11-21 ("fully native: full rewrite"), replacing the Python stack chosen on 2026-11-19.
+  The Python implementation runs until each native component is certified identical (its black-box tests and pixel
+  goldens are the conformance suite), then it is removed. Exact versions are pinned in `PLAN.md`.
 
 ## Quality and reliability contract
 
@@ -288,7 +292,8 @@
   headless compositor) plus a manual check on the reference machine recorded in `PLAN.md`.
 - Requirements-readiness review owner and canonical delivery-plan location: the owner; `PLAN.md`.
 - Required test levels and supported-platform matrix: unit, integration (indexer + filesystem, browser fixtures,
-  config), UI (GTK under headless Wayland), performance benchmarks; matrix = Arch Linux x86_64 + the pinned Python.
+  config), UI (GTK under headless Wayland), performance benchmarks; matrix = Arch Linux x86_64 + the pinned Rust
+  toolchain. The black-box UI and integration suites (and every pixel golden) drive the native binaries.
 - Red-drill scope: every gate (lint, types, tests, security, secrets) and each critical journey's tests must be shown
   to fail on an injected defect and pass after restoration; drills run in CI on release and at each milestone;
   evidence recorded in `PLAN.md`; owner: the agent, reviewed by the owner.
@@ -348,7 +353,7 @@
 |---|---|---|---|---|---|---|
 | Compositor | Confirmed | Keep Hyprland; no custom compositor | Reliability; owner decision 2026-11-18 | Owner | — | none |
 | Audience | Confirmed | Owner first, public-friendly | Interview round 1 | Owner | — | none |
-| Language | Confirmed | Python, restructured (Rust later per component if budgets demand) | Reuse working prototypes; interview | Owner | — | none |
+| Language | Confirmed | Rust, fully native (2026-11-21; replaces Python of 2026-11-19) | Owner: "fully native: full rewrite"; performance standard | Owner | — | none |
 | Name | Confirmed | NeoDesk | Free on PyPI, crates.io, AUR; GitHub overlap accepted | Owner | — | none |
 | First release | Confirmed | Launcher + file indexer | Most-used pieces, proves foundation | Owner | — | none |
 | Theming | Confirmed | Themeable, rose gold default | Public-friendly | Owner | — | none |
