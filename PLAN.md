@@ -146,7 +146,7 @@ rule has no reason below.
 |---|---|---|---|
 | `E402` | 176 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 51 more |
 | `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
-| `PLC0415` | 21 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
+| `PLC0415` | 20 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
 | `FBT003` | 10 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `PLR2004` | 5 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `bar/tray.py`, `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
@@ -229,6 +229,34 @@ controls a spacecraft." Nothing is handed to the owner to check.
 
 The ledger's acceptance criteria are part of item 1; the earlier "manual reference-machine checks" are run and
 recorded by the agent on the reference machine (owner, 2026-11-21: "you need to test everything else not me").
+
+## Native rewrite (owner, 2026-11-21: "fully native: full rewrite")
+
+NeoDesk is rewritten as native Rust binaries. The Python implementation stays installed and running until each
+native component is certified (the definition of done above) and replaces it; then the Python code is deleted.
+
+Workspace (`Cargo.toml` at the repository root, crates under `crates/`):
+
+| Crate | Replaces | Contents |
+|---|---|---|
+| `neodesk-core` | `config`, `paths`, `ipc`, `theme`, `desktop_entries`, `launching` | the config schema (same file, keys, defaults, validation and messages), XDG paths, the socket protocol, theme tokens and renderers, desktop entries, launching in systemd scopes |
+| `neodesk` (bin) | `cli` | the `neodesk` command: same subcommands and output |
+| `neodesk-shell` (bin) | `warm`, `surfaces`, `dock`, `launcher`, `all_apps`, `settings`, `osd`, `power_menu`, `switcher`, `wallpaper`, `ui` | the resident desktop process; keys arrive through Hyprland's global-shortcut protocol |
+| `neodesk-bar` (bin) | `bar` | the bar, its flyouts, tray and thumbnails |
+| `neodesk-indexer` (bin) | `indexer` | the file index |
+| `neodesk-view` (bin) | `viewer` | the image viewer |
+| `neodesk-helper` (bin) | `helper` | the polkit-authorised helper |
+
+Order (each step ships only when certified; the Python component keeps running until then): 1 core and the
+command; 2 the file index; 3 the bar; 4 the dock, launcher and All applications, with the seamless dock-to-apps
+transition agreed on 2026-11-21; 5 the key OSD, power menu and switcher; 6 Settings; 7 the viewer and the helper;
+8 the Python package is removed and packaging becomes native only.
+
+Conformance: the pixel goldens and the process-level suites (IPC, the command line, services, migration) drive the
+native binaries unchanged. Behaviour scenarios that reach into Python objects are rewritten outside-in: they drive
+the binaries through their requests, the AT-SPI tree and simulated input, and read results from the screen, the
+accessibility tree and the services; Rust unit tests cover the logic. Gates for the Rust code: rustfmt, clippy
+(pedantic, warnings as errors), `cargo test`, cargo-deny (licences and advisories), cargo-mutants.
 
 ## Assessment (2026-11-20)
 
