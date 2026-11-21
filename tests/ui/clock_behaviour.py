@@ -3,7 +3,6 @@
 import datetime as dt
 import os
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +16,10 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 from neodesk import config  # noqa: E402
 from neodesk.bar import bars, timedate, window  # noqa: E402
 from neodesk.bar.flyouts import clock, frame  # noqa: E402
+from tests.ui.waiting import when  # noqa: E402
 
 TIMEDATE = "org.freedesktop.timedate1"
 NOW = dt.datetime(2026, 11, 20, 10, 42, 7)  # noqa: DTZ001 - the flyout works in local time, as the original did
-POLL_MS, WAIT_MS = 50, 8000
 ZONES = ["America/Los_Angeles", "Asia/Kolkata", "Europe/Paris", "UTC"]
 REFUSE = "raise dbus.exceptions.DBusException('Invalid time zone', name='org.freedesktop.DBus.Error.InvalidArgs')"
 PM_HOUR, SET_HOUR = 15, 3
@@ -58,23 +57,9 @@ class Scenario:
         assert isinstance(monitor, Gdk.Monitor)
         self.flyout = clock.ClockFlyout(self.source, frame.Anchor(monitor, 600, 60, 1280), now=lambda: NOW)
 
-    def when(self, ready: Callable[[], object], step: Callable[[], None]) -> None:
-        """Run ``step`` once ``ready()`` holds (the mock answers over D-Bus), or after WAIT_MS if it never does."""
-        waited = 0
-
-        def poll() -> bool:
-            nonlocal waited
-            waited += POLL_MS
-            if not ready() and waited < WAIT_MS:
-                return True
-            step()
-            return False
-
-        GLib.timeout_add(POLL_MS, poll)
-
     def start(self) -> bool:
         self.flyout.open()
-        self.when(lambda: self.source.state is not None, self.opened)
+        when(lambda: self.source.state is not None, self.opened)
         return False
 
     def opened(self) -> None:
@@ -112,7 +97,7 @@ class Scenario:
             and fly.manual_date.get_label() == "Date: Wednesday, November 25, 2026",
         )
         fly.auto_switch.set_active(False)
-        self.when(fly.manual.get_visible, self.manual)
+        when(fly.manual.get_visible, self.manual)
 
     def manual(self) -> None:
         fly = self.flyout
@@ -129,14 +114,14 @@ class Scenario:
         fly.hour_spin.set_value(SET_HOUR)
         fly.pm_toggle.set_active(True)
         fly.set_time()
-        self.when(lambda: calls("SetTime"), self.time_set)
+        when(lambda: calls("SetTime"), self.time_set)
 
     def time_set(self) -> None:
         expected = dt.datetime(2026, 11, 25, PM_HOUR, 42).timestamp()  # noqa: DTZ001 - local, as timedatectl reads it
         sent = calls("SetTime")
         say("set puts the picked day and time on the clock", sent and sent[-1][0] == int(expected * 1_000_000))
         self.flyout.open_zones()
-        self.when(lambda: self.flyout.stack.get_visible_child_name() == "zones", self.zones)
+        when(lambda: self.flyout.stack.get_visible_child_name() == "zones", self.zones)
 
     def zones(self) -> None:
         fly = self.flyout
@@ -146,7 +131,7 @@ class Scenario:
             and zone_of(fly, fly.zone_list.get_selected_row()) == "America/Los_Angeles",
         )
         fly.zone_search.set_text("kolk")
-        self.when(
+        when(
             lambda: zone_of(fly, fly._first_visible()) == "Asia/Kolkata",
             self.searched,
         )
@@ -156,7 +141,7 @@ class Scenario:
         visible = [zone for row, (zone, _s) in fly.zone_rows.items() if row.get_child_visible()]
         say("typing narrows the list", visible == ["Asia/Kolkata"])
         fly.choose_zone(fly._selected_or_first())
-        self.when(lambda: "Kolkata" in fly.zone_detail.get_label(), self.zone_changed)
+        when(lambda: "Kolkata" in fly.zone_detail.get_label(), self.zone_changed)
 
     def zone_changed(self) -> None:
         fly = self.flyout
@@ -168,7 +153,7 @@ class Scenario:
         )
         mocked().AddMethod(TIMEDATE, "SetTimezone", "sb", "", REFUSE)
         fly.open_zones()
-        self.when(lambda: fly.stack.get_visible_child_name() == "zones", self.refuse)
+        when(lambda: fly.stack.get_visible_child_name() == "zones", self.refuse)
 
     def refuse(self) -> None:
         fly = self.flyout
@@ -176,7 +161,7 @@ class Scenario:
         say("esc on the zone list goes back", fly.stack.get_visible_child_name() == "main" and fly.is_open)
         fly.open_zones()
         fly.choose_zone(next(row for row, (zone, _s) in fly.zone_rows.items() if zone == "Europe/Paris"))
-        self.when(fly.error_label.get_visible, self.refused)
+        when(fly.error_label.get_visible, self.refused)
 
     def refused(self) -> None:
         fly = self.flyout
