@@ -14,6 +14,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import gi
 import pytest
@@ -150,19 +151,24 @@ def tray_icons(drive: Drive) -> list[dict[str, object]]:
     return [n for n in drive.find("image") if n["window"] == 0]
 
 
-def red_square(drive: Drive) -> tuple[int, int]:
-    """The size of the tray icon's picture on the bar (its pixmap is a blue square: ARGB 255, 0, 0, 255)."""
+def icon_box(drive: Drive) -> tuple[int, int, int, int]:
+    """Where the tray icon's picture is on the bar (its pixmap is a blue square: ARGB 255, 0, 0, 255)."""
     shot = drive.shot()
-    red = [
+    blue = [
         (x, y)
         for y in range(BAR_HEIGHT)
-        for x in range(WIDTH - 60, WIDTH)
+        for x in range(WIDTH - 80, WIDTH)
         if shot.pixel(x, y)[2] > 200 > shot.pixel(x, y)[0] + 100
     ]
-    if not red:
-        return (0, 0)
-    xs, ys = [x for x, _ in red], [y for _, y in red]
-    return max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+    if not blue:
+        return (0, 0, 0, 0)
+    xs, ys = [x for x, _ in blue], [y for _, y in blue]
+    return min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+
+
+def icon_centre(drive: Drive) -> tuple[float, float]:
+    x, y, width, height = icon_box(drive)
+    return x + width / 2, y + height / 2
 
 
 def session_connection(drive: Drive) -> Gio.DBusConnection:
@@ -279,7 +285,7 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
         app.export()
         app.register()
         say(results, "a tray item shows its icon", wait(lambda: tray_icons(drive)))
-        red = red_square(drive)
+        red = icon_box(drive)[2:]
         say(results, "at Waybar's 16 px", [n["width"] for n in tray_icons(drive)] == [16] and red == (16, 16))
         app.set_status("Passive")
         say(results, "a passive item is hidden", wait(lambda: not tray_icons(drive)))
@@ -347,4 +353,231 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
             pause(HOVER_LATE_S)
         say(results, "the clock and Bluetooth have no tooltip, as in Waybar", tooltip_box(drive) is None)
         assert drive.alive()
-    assert [line for line in results if not line.endswith(": True")] == []
+    failed = [line for line in results if not line.endswith(": True")]
+    assert not failed, "; ".join(failed)
+
+
+BLUE_FLOOR, BLUE_MARGIN = 60, 30  # tests/ui/screen.py: blue that clearly dominates is GTK's accent
+FLYOUT_TOP = BAR_HEIGHT
+EDGE_GAP = 8
+# GTK 4 places the panel's descendants inside its border and padding (frame.py PANEL_GLASS: a 1 px side border,
+# padding 16 18, no top border) but reports their extents from the panel's content box.
+PANEL_INSET_X, PANEL_INSET_Y = 1 + 18, 16
+MENU_PADDING = 4
+MENU_BORDER = 1
+MENU_HEIGHT = 140  # the test's menu: GTK 3's 139 px and the border's top row
+MENU_ITEM = 26
+MENU_BACKGROUND, MENU_SEPARATOR, MENU_SELECTED = (26, 16, 19), (65, 39, 44), (97, 58, 65)
+COLOUR_NOISE = 6
+HEIGHT = 800
+MAX_TABS = 12
+
+
+def blue_pixels(drive: Drive) -> int:
+    shot = drive.shot()
+    return sum(
+        1
+        for y in range(shot.height)
+        for x in range(shot.width)
+        if (p := shot.pixel(x, y))[2] > max(p[0], BLUE_FLOOR) + BLUE_MARGIN
+    )
+
+
+def near(a: tuple[int, int, int], b: tuple[int, int, int]) -> bool:
+    return max(abs(x - y) for x, y in zip(a, b, strict=True)) <= COLOUR_NOISE
+
+
+def flyout_box(drive: Drive) -> tuple[int, int, int, int] | None:
+    """The open flyout's panel on the output (it hangs from the bar: a tooltip keeps a gap), or None."""
+    box = drive.shot().lit_box(FLYOUT_TOP, HEIGHT)
+    return box if box is not None and box[1] == FLYOUT_TOP else None
+
+
+def focus_slider(drive: Drive, name: str) -> bool:
+    """Tab round the flyout until the slider called ``name`` has the keyboard."""
+    for _ in range(MAX_TABS):
+        if [n["name"] for n in flyout_nodes(drive, "slider") if n["focused"]] == [name]:
+            return True
+        drive.keys("Tab")
+    return False
+
+
+def flyout_nodes(drive: Drive, role: str) -> list[dict[str, Any]]:
+    """The open flyout's (or menu's) nodes with ``role``: every window but the bar's."""
+    return [n for n in drive.find(role) if n["window"] != 0]
+
+
+def rows(drive: Drive) -> list[str]:
+    return [str(n["name"]) for n in flyout_nodes(drive, "list item")]
+
+
+def in_flyout(drive: Drive, node: dict[str, Any], across: float = 0.5) -> tuple[float, float]:
+    """Where on the output a point ``across`` a flyout node's width (at its middle height) is."""
+    box = flyout_box(drive)
+    assert box is not None
+    x = box[0] + PANEL_INSET_X + node["x"] + node["width"] * across
+    return x, FLYOUT_TOP + PANEL_INSET_Y + node["y"] + node["height"] / 2
+
+
+def click_in_flyout(drive: Drive, node: dict[str, Any]) -> None:
+    drive.click(*in_flyout(drive, node))
+
+
+def open_item(drive: Drive, prefix: str) -> dict[str, Any]:
+    """Click the bar item that starts with ``prefix``; its node."""
+    item = drive.item(prefix)
+    assert item is not None, f"no bar item {prefix!r}"
+    drive.click(*centre(item))
+    return item
+
+
+def metadata(drive: Drive, key: str) -> str:
+    listed = pipewire_tool(drive, PW_METADATA, "-n", "default")
+    return next((line for line in listed.splitlines() if f"key:'{key}'" in line), "")
+
+
+def marked(drive: Drive, name: str) -> bool:
+    """Whether the flyout's row for ``name`` carries the current one's check mark."""
+    return any(
+        mark["y"] == row["y"]
+        for mark in flyout_nodes(drive, "label")
+        if mark["name"] == "\u2713"
+        for row in flyout_nodes(drive, "list item")
+        if name in str(row["name"])
+    )
+
+
+def bars(drive: Drive) -> list[dict[str, Any]]:
+    return [n for n in drive.find("frame") if n["name"] == "Bar"]
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
+    """sound_behaviour.py from outside: the volume item's flyout against a private PipeWire."""
+    results: list[str] = []
+    configured = tmp_path / "volume-clicked"
+    with running_bar(implementation, tmp_path, before=start_pipewire) as drive:
+        assert wait(lambda: drive.item("Vol 100%") is not None)
+        item = open_item(drive, "Vol")
+        assert wait(lambda: flyout_box(drive) is not None and "Test sink" in " ".join(rows(drive)))
+        box = flyout_box(drive)
+        assert box is not None
+        expected_left = max(EDGE_GAP, min(item["x"], WIDTH - box[2] - EDGE_GAP))
+        say(results, "the flyout opens under its item", box[0] == expected_left)
+        listed = rows(drive)
+        say(
+            results,
+            "outputs, inputs and actions are listed",
+            any("Test sink" in r for r in listed)
+            and any("Test microphone" in r for r in listed)
+            and "Mute output" in listed
+            and "Mute microphone" in listed,
+        )
+        selected = [str(n["name"]) for n in flyout_nodes(drive, "list item") if n["selected"]]
+        say(results, "it starts on the current output", any("Test sink" in s for s in selected))
+        sliders = sorted(str(n["name"]) for n in flyout_nodes(drive, "slider"))
+        say(results, "the sliders show the defaults' volumes", sliders == ["Microphone", "Output"])
+        say(results, "nothing in it is GTK's blue: sliders, focus and selection use the theme", blue_pixels(drive) == 0)
+        drive.type_text("mic")
+        filtered = lambda: rows(drive) and all("mic" in r.lower() for r in rows(drive))  # noqa: E731
+        say(results, "typing filters the rows", wait(filtered))
+        drive.keys("BackSpace", "BackSpace", "BackSpace")
+        assert wait(lambda: any(LONG_OUTPUT[:12] in r for r in rows(drive)))  # the second sink
+        # Inside a flyout the test drives the keyboard, not the pointer: in Sway a click or hover on a layer surface
+        # that has the keyboard on demand takes the keyboard away and gives it straight back, and both bars read the
+        # leave as the focus moving elsewhere and close (Hyprland sends neither). See the native bar's report.
+        drive.keys("Down", "Down", "Return")  # from the search to the current output, on to the next, chosen
+        say(results, "choosing a row closes the flyout", wait(lambda: flyout_box(drive) is None))
+        chosen = lambda: '"test-sink-2"' in metadata(drive, "default.configured.audio.sink")  # noqa: E731
+        say(results, "and makes that output the default", wait(chosen))
+        make_default(drive, "test-sink-2")  # the session manager follows the choice (the test has none)
+        assert wait(lambda: drive.item("Vol 100%") is not None)
+        open_item(drive, "Vol")
+        assert wait(lambda: flyout_nodes(drive, "slider"))
+        assert focus_slider(drive, "Output")
+        drive.keys("Page_Down")
+        say(results, "moving the output slider sets its volume", wait(lambda: drive.item("Vol 90%") is not None))
+        say(results, "at once, with the flyout still open", flyout_box(drive) is not None)
+        make_default(drive, "test-sink")  # changed elsewhere (another program, the volume keys)
+        say(results, "an open flyout follows changes made elsewhere", wait(lambda: marked(drive, "Test sink")))
+        drive.keys("Escape")
+        say(results, "Esc closes it", wait(lambda: flyout_box(drive) is None))
+        open_item(drive, "Vol")
+        assert wait(lambda: flyout_box(drive) is not None)
+        drive.click(300, 500)
+        say(results, "a click anywhere else closes it", wait(lambda: flyout_box(drive) is None))
+        say(results, "the volume item opens the built-in flyout", not drive.started())
+        battery = text.battery(sources.battery())
+        if battery:  # the machine has a battery: its item shows
+            open_item(drive, battery.split()[0])
+            titled = lambda: "Power" in [n["name"] for n in flyout_nodes(drive, "label")]  # noqa: E731
+            say(results, "the battery item opens the built-in power flyout", wait(titled))
+            drive.keys("Escape")
+            assert wait(lambda: flyout_box(drive) is None)
+        config = drive.home / ".config" / "neodesk" / "config.toml"
+        config.write_text(f"[bar]\nenabled = true\nvolume_click = 'touch {configured}'\n", encoding="utf-8")
+        pause(0.5)
+        open_item(drive, "Vol")
+        say(results, "new settings apply to the bar at once", wait(configured.exists))
+        say(results, "a configured command takes its place", flyout_box(drive) is None)
+        assert drive.alive()
+    failed = [line for line in results if not line.endswith(": True")]
+    assert not failed, "; ".join(failed)
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_bars_follow_monitors_and_sources(implementation: str, tmp_path: Path) -> None:
+    """bars_behaviour.py from outside: a bar per monitor, the workspace highlight, and a tray item's menu."""
+    results: list[str] = []
+    with running_bar(implementation, tmp_path) as drive:
+        say(results, "one bar per monitor", wait(lambda: len(bars(drive)) == 1))
+        offline = lambda: drive.item("BT Off") is not None and drive.item("Offline") is not None  # noqa: E731
+        say(results, "without Bluetooth or NetworkManager the items say so", wait(offline))
+        one, two = drive.item("1"), drive.item("2")
+        assert one is not None
+        assert two is not None
+        before = drive.shot()
+        active, idle = before.pixel(two["x"] + 2, 15), before.pixel(one["x"] + 2, 15)
+        drive.hyprland.answers.update(workspaces_answers("HEADLESS-1", (1, 2), 1))
+        drive.hyprland.send("workspace>>1")
+        moved = lambda: drive.shot().pixel(one["x"] + 2, 15) != idle  # noqa: E731
+        say(results, "a workspace switch moves the highlight", wait(moved) and active != idle)
+        app = TrayApp(session_connection(drive))
+        app.export()
+        app.register()
+        say(results, "a registered tray item appears on the bar", wait(lambda: tray_icons(drive)))
+        icon_x, icon_y = icon_centre(drive)
+        drive.click(icon_x, icon_y, button=3)
+        say(results, "a right click opens the item's menu under it", wait(lambda: drive.find("menu item")))
+        say(results, "the app was told the menu is about to show", wait(lambda: "AboutToShow(0,)" in app.calls))
+        items = drive.find("menu item")
+        say(results, "its items are GTK 3's 26 px", {n["height"] for n in items} == {MENU_ITEM})
+        shot = drive.shot()
+        below = shot.lit_box(BAR_HEIGHT, HEIGHT)  # the menu hangs from the pointer, over the bar: its part below
+        assert below is not None
+        left, right, top = below[0], below[0] + below[2], below[1] + below[3] - MENU_HEIGHT
+        middle = (left + right) // 2
+        say(results, "it hangs from the pointer", top == round(icon_y))
+        say(results, "flipped to its left as GTK 3 flipped it", right <= icon_x + 1)
+        say(
+            results, "the menu is drawn in GTK 3's RoseGold colours", near(shot.pixel(middle, top + 3), MENU_BACKGROUND)
+        )
+        separator = top + MENU_BORDER + MENU_PADDING + MENU_ITEM  # after the first item
+        say(results, "with its rose separator", near(shot.pixel(middle, separator), MENU_SEPARATOR))
+        first_row = (middle, top + MENU_BORDER + MENU_PADDING + MENU_ITEM // 2)
+        drive.pointer(*first_row)
+        selected = lambda: near(drive.shot().pixel(left + 6, first_row[1]), MENU_SELECTED)  # noqa: E731
+        say(results, "the selected item has GTK 3's rose highlight", wait(selected))
+        drive.click(*first_row)
+        told = lambda: any(c.startswith("Event(1, 'clicked'") for c in app.calls)  # noqa: E731
+        say(results, "choosing a menu entry tells the app", wait(told))
+        say(results, "and closes the menu", wait(lambda: not drive.find("menu item")))
+        drive.sway("create_output")
+        drive.layout = (2 * WIDTH, 800)
+        say(results, "a new monitor gets its own bar, named for its output", wait(lambda: len(bars(drive)) == 2))
+        drive.sway("output", "HEADLESS-2", "unplug")
+        drive.layout = (WIDTH, 800)
+        say(results, "an unplugged monitor's bar goes", wait(lambda: len(bars(drive)) == 1))
+        assert drive.alive()
+    failed = [line for line in results if not line.endswith(": True")]
+    assert not failed, "; ".join(failed)

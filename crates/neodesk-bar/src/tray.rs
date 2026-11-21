@@ -22,7 +22,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 use indexmap::IndexMap;
 use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Structure, Value};
 
 use crate::dbus::{self, Subscription};
 use crate::traymenu::{self, Entry, Hooks, Icon, Mark, Toggle, TrayMenu};
@@ -975,8 +975,10 @@ impl DBusMenu {
     async fn read(&self) -> Option<Vec<Entry>> {
         let target = (self.bus_name.as_str(), self.path.as_str(), MENU, "GetLayout");
         let reply = dbus::call(&self.bus, target, &(0_i32, -1_i32, Vec::<String>::new()), CALL_TIMEOUT).await;
-        let layout = reply.ok().and_then(|reply| reply.body().deserialize::<(u32, OwnedValue)>().ok().map(|(_, l)| l));
-        let entries = layout.as_ref().map(|layout| entries(layout));
+        // The reply is (u(ia{sv}av)): a revision and the layout's structure, read as it comes (not as a variant).
+        let body = reply.ok().map(|reply| reply.body());
+        let reply = body.as_ref().and_then(|body| body.deserialize::<Structure<'_>>().ok());
+        let entries = reply.as_ref().and_then(|reply| reply.fields().get(1)).map(entries);
         if entries.is_none() {
             crate::log::warn("the tray item's menu could not be read");
         }

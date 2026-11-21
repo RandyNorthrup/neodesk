@@ -37,6 +37,7 @@ WTYPE = "/usr/bin/wtype"
 BUS_LAUNCHER = "/usr/lib/at-spi-bus-launcher"
 REGISTRY = "/usr/lib/at-spi2-registryd"
 SIGNATURE = "neodesk-test"
+KEYBOARD_HOLD_MS = 3_600_000
 NOWHERE = "unix:path=/nonexistent/neodesk-test-bus"  # no such bus: the service is missing
 START_S = 20.0
 BAR_LEFT_EDGE = (0xB7, 0x6E, 0x79)  # the bar's gradient starts with #b76e79
@@ -146,6 +147,14 @@ class Drive:
         """Click at (x, y) with ``button`` (1 left, 2 middle, 3 right)."""
         self.pointer(x, y)
         self._mouse("press", button)
+        self._mouse("release", button)
+
+    def press(self, button: int = 1) -> None:
+        """Press ``button`` where the pointer is (and hold it)."""
+        self._mouse("press", button)
+
+    def release(self, button: int = 1) -> None:
+        """Release ``button``."""
         self._mouse("release", button)
 
     def scroll(self, steps: int) -> None:
@@ -286,6 +295,9 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
         )
         assert mouse.stdout is not None
         assert mouse.stdout.readline().strip() == "ready", "the virtual pointer did not start"
+        # A keyboard for the whole session, as a person has one: each wtype adds and removes a virtual keyboard, and
+        # without one left the seat would lose its keyboard, and the window its focus, after every key.
+        helpers.append(subprocess.Popen([WTYPE, "-s", str(KEYBOARD_HOLD_MS)], env=full))  # noqa: S603
         process = subprocess.Popen(bar_command(implementation), env=full, text=True)  # noqa: S603
         drive = Drive(implementation, session, home, process, hyprland, full, mouse, helpers)
         try:
