@@ -37,6 +37,9 @@ pangocairo = "0.22"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 futures-channel = "0.3"
+# The bar's UI tests only (examples/pointer.rs): a virtual pointer in the test's headless Sway.
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

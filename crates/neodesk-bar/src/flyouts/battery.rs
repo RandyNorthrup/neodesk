@@ -346,8 +346,8 @@ mod tests {
         // tests/integration/test_bar_power.py::test_without_upower_the_kernel_is_read, the same files and rows
         let root = tempfile::tempdir().unwrap();
         let supplies = root.path().join("power_supply");
-        std::fs::create_dir_all(supplies.join("BAT0")).unwrap();
-        std::fs::create_dir_all(supplies.join("ADP1")).unwrap();
+        fs::create_dir_all(supplies.join("BAT0")).unwrap();
+        fs::create_dir_all(supplies.join("ADP1")).unwrap();
         for (name, value) in [
             ("capacity", "88"),
             ("status", "Discharging"),
@@ -357,10 +357,10 @@ mod tests {
             ("charge_full_design", "5000"),
             ("cycle_count", "120"),
         ] {
-            std::fs::write(supplies.join("BAT0").join(name), format!("{value}\n")).unwrap();
+            fs::write(supplies.join("BAT0").join(name), format!("{value}\n")).unwrap();
         }
-        std::fs::write(supplies.join("ADP1/type"), "Mains\n").unwrap();
-        std::fs::write(supplies.join("ADP1/online"), "0\n").unwrap();
+        fs::write(supplies.join("ADP1/type"), "Mains\n").unwrap();
+        fs::write(supplies.join("ADP1/online"), "0\n").unwrap();
         let rows = battery_info(&sysfs_props(&supplies.join("BAT0"), &supplies));
         let expected = [
             ("Charge", "88%"),
