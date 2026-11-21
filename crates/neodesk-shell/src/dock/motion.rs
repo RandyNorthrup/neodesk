@@ -182,7 +182,8 @@ mod tests {
         let far = burst_frame(&slot(0), 2, 100.0, 1.0).opacity;
         assert!(near > far, "the apex moves first");
         assert!(
-            (burst_total_ms(&[slot(0), slot(2), slot(4)], 2, 2.0) - (2.0 * STAGGER_MS + BURST_MS) / 2.0).abs() < 1e-9
+            (burst_total_ms(&[slot(0), slot(2), slot(4)], 2, 2.0) - f64::midpoint(2.0 * STAGGER_MS, BURST_MS)).abs()
+                < 1e-9
         );
     }
 

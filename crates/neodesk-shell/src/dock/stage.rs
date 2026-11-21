@@ -29,7 +29,9 @@ pub enum Place {
 }
 
 mod imp {
-    use super::*;
+    use super::{Cell, Place, RefCell, origin};
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
 
     #[derive(Default)]
     pub struct Stage {

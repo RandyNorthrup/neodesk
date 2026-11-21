@@ -8,6 +8,9 @@
 //! one is a real answer). Results print as Python printed them. Exponents are capped so `9**9**9` cannot hang the
 //! launcher, and so is the size of a power's result (`((9^999)^999)^999` hung the reference: fixed in both).
 
+// CPython's arithmetic compares doubles exactly (a whole number, a half, one); so does this port of it.
+#![allow(clippy::float_cmp)]
+
 use std::cmp::Ordering;
 
 use nix::errno::Errno;
@@ -51,7 +54,7 @@ enum Num {
 // ---------------------------------------------------------------------------------------------------------------
 // Conversions, as CPython makes them.
 
-/// `PyLong_AsDouble`: correctly rounded, an OverflowError when too large.
+/// `PyLong_AsDouble`: correctly rounded, an `OverflowError` when too large.
 fn int_to_f64(value: &BigInt) -> Calc<f64> {
     let magnitude = value.magnitude();
     let bits = magnitude.bits();
@@ -402,9 +405,8 @@ fn binary(op: Op, a: &Num, b: &Num) -> Calc<Num> {
             Op::Sub => Ok(Num::Int(x - y)),
             Op::Mul => Ok(Num::Int(x * y)),
             Op::Div => int_true_divide(x, y).map(Num::Float),
-            Op::FloorDiv if y.is_zero() => Err(Fail),
+            Op::FloorDiv | Op::Mod if y.is_zero() => Err(Fail),
             Op::FloorDiv => Ok(Num::Int(x.div_floor(y))),
-            Op::Mod if y.is_zero() => Err(Fail),
             Op::Mod => Ok(Num::Int(x.mod_floor(y))),
             Op::Pow => int_pow(x, y),
         };
@@ -518,14 +520,13 @@ fn logarithm(value: &Num, function: fn(f64) -> f64) -> Calc<Num> {
             if n.sign() != Sign::Plus {
                 return Err(Fail);
             }
-            match int_to_f64(n) {
-                Ok(x) => real_log(x).map(Num::Float),
-                Err(Fail) => {
-                    let (x, e) = frexp_int(n.magnitude());
-                    #[allow(clippy::cast_precision_loss)] // a bit count
-                    let bits = e as f64;
-                    Ok(Num::Float(function(x) + function(2.0) * bits))
-                }
+            if let Ok(x) = int_to_f64(n) {
+                real_log(x).map(Num::Float)
+            } else {
+                let (x, e) = frexp_int(n.magnitude());
+                #[allow(clippy::cast_precision_loss)] // a bit count
+                let bits = e as f64;
+                Ok(Num::Float(function(x) + function(2.0) * bits))
             }
         }
         Num::Float(x) => real_log(*x).map(Num::Float),

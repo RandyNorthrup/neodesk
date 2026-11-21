@@ -19,7 +19,6 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -71,18 +70,18 @@ fn forward(socket: &std::path::Path, request: &Request) -> Vec<u8> {
     }
 }
 
-fn work(socket: PathBuf, jobs: mpsc::Receiver<Job>) {
+fn work(socket: &std::path::Path, jobs: &mpsc::Receiver<Job>) {
     for job in jobs {
         match job {
-            Job::Forward(client, request) => send(client, &forward(&socket, &request)),
+            Job::Forward(client, request) => send(client, &forward(socket, &request)),
             Job::Theme(client, request, reply) => {
-                if let Err(err) = ipc::call(&socket, &request, REQUEST_TIMEOUT) {
+                if let Err(err) = ipc::call(socket, &request, REQUEST_TIMEOUT) {
                     glib::g_warning!("neodesk-shell", "the Python part of NeoDesk kept its theme: {err}");
                 }
                 send(client, &reply);
             }
             Job::Stats(client, own) => {
-                let theirs = ipc::call(&socket, &Request::new("stats"), STATS_TIMEOUT).ok();
+                let theirs = ipc::call(socket, &Request::new("stats"), STATS_TIMEOUT).ok();
                 let latency = crate::latency::merged(own, theirs.as_ref().and_then(|t| t.get("latency")));
                 let mut result = Map::new();
                 result.insert("latency".to_owned(), Value::Object(latency));
@@ -114,7 +113,7 @@ impl Handover {
         let path = dirs.socket(SOCKET_NAME).map_err(|err| std::io::Error::other(err.to_string()))?;
         let listening = Listening::at(&path)?;
         let (jobs, received) = mpsc::channel();
-        std::thread::Builder::new().name("neodesk-handover".to_owned()).spawn(move || work(path, received))?;
+        std::thread::Builder::new().name("neodesk-handover".to_owned()).spawn(move || work(&path, &received))?;
         let supervisor = Rc::new(Supervisor {
             listening,
             process: RefCell::new(None),

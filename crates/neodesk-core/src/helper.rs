@@ -93,10 +93,13 @@ pub fn ask(action: &[&str], what: &str, run: StatusRunner<'_>) -> Result<(), Hel
         return Ok(());
     }
     let stripped = pyrepr::strip(&output);
-    let reason = pkexec_reason(code).map(str::to_owned).unwrap_or_else(|| {
-        let message = stripped.strip_prefix(HELPER_PREFIX).unwrap_or(stripped);
-        if message.is_empty() { format!("exit {code}") } else { message.to_owned() }
-    });
+    let reason = pkexec_reason(code).map_or_else(
+        || {
+            let message = stripped.strip_prefix(HELPER_PREFIX).unwrap_or(stripped);
+            if message.is_empty() { format!("exit {code}") } else { message.to_owned() }
+        },
+        str::to_owned,
+    );
     Err(HelperError(format!("{what}: {reason}")))
 }
 

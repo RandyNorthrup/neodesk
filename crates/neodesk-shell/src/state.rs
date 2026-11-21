@@ -191,12 +191,11 @@ impl Usage {
     /// # Errors
     /// The file could not be saved.
     pub fn record(&mut self, key: &str, now: f64) -> io::Result<()> {
-        match self.index.get(key) {
-            Some(&i) => self.counts[i].1 += 1,
-            None => {
-                self.counts.push((key.to_owned(), 1));
-                self.index.insert(key.to_owned(), self.counts.len() - 1);
-            }
+        if let Some(&i) = self.index.get(key) {
+            self.counts[i].1 += 1;
+        } else {
+            self.counts.push((key.to_owned(), 1));
+            self.index.insert(key.to_owned(), self.counts.len() - 1);
         }
         match self.last.iter_mut().find(|(k, _)| k == key) {
             Some(entry) => entry.1 = now,
@@ -248,6 +247,7 @@ mod tests {
         let mut fresh = Usage::new(path.clone());
         assert_eq!(fresh.boost("app:a"), 0.0);
         fresh.record("app:é", 12.5).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"counts": {"app:é": 1}, "last": {"app:é": 12.5}}"#);
+        let expected = "{\"counts\": {\"app:\\u00e9\": 1}, \"last\": {\"app:\\u00e9\": 12.5}}";
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected, "ASCII only, as json.dumps writes it");
     }
 }

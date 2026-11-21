@@ -45,8 +45,11 @@ fn round1(value: f64) -> f64 {
 /// Recent key-to-screen times per surface, in milliseconds.
 #[derive(Debug, Default, Clone)]
 pub struct Latency {
-    samples: Rc<RefCell<Vec<(String, VecDeque<f64>)>>>,
+    samples: Rc<RefCell<Vec<Samples>>>,
 }
+
+/// One surface's recent times.
+type Samples = (String, VecDeque<f64>);
 
 impl Latency {
     /// Keep one measurement.

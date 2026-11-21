@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn sizes_are_read_as_pacman_writes_them() {
-        assert_eq!(parse_size("318.42 MiB"), Some(333_888_798));
+        assert_eq!(parse_size("318.42 MiB"), Some(333_887_569));
         assert_eq!(parse_size("12 B"), Some(12));
         assert_eq!(parse_size("1.5 PiB"), None);
         assert_eq!(parse_size("big"), None);

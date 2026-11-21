@@ -95,7 +95,7 @@ impl Shell {
     ///
     /// # Errors
     /// There is no display.
-    pub fn new(dirs: XdgDirs, display: &gtk::gdk::Display) -> Result<Self, NoDisplay> {
+    pub fn new(dirs: &XdgDirs, display: &gtk::gdk::Display) -> Result<Self, NoDisplay> {
         let cfg = config::load(&dirs.config_file()).unwrap_or_else(|err| {
             // The reference crashed here (and systemd restarted it in a loop); the file is followed, so fixing it
             // applies at once.
@@ -111,7 +111,7 @@ impl Shell {
         let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Some(Box::new(Hyprland::default())));
         let reduced = cfg.appearance.animations != "full";
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
-        let sheet = Self::all_apps(&dirs, &dock_cell);
+        let sheet = Self::all_apps(dirs, &dock_cell);
         let config_home = dirs.clone();
         let env = dock_window::Env {
             launch: Rc::new(launch_app),
@@ -123,7 +123,7 @@ impl Shell {
         dock_cell.replace(Some(dock.clone()));
         let prepare = (sheet.clone(), display.clone(), dock.window().clone());
         glib::idle_add_local_once(move || prepare.0.prepare(&prepare.1, prepare.2.scale_factor()));
-        dock.set_pins(&resolve_pins(&cfg.dock, &desktop_entries::installed(), &dirs));
+        dock.set_pins(&resolve_pins(&cfg.dock, &desktop_entries::installed(), dirs));
         dock.follow_installed_apps();
         dock.show();
         let surfaces = Rc::new(Surfaces {
@@ -153,12 +153,12 @@ impl Shell {
                 "could not bind the dock key in Hyprland; tapping Super will not open the dock: {err}"
             );
         }
-        let handover = Handover::start(&dirs)
+        let handover = Handover::start(dirs)
             .map_err(|err| {
                 glib::g_critical!(
                     "neodesk-shell",
                     "Settings, the key OSD, the power menu and the switcher are unavailable: {err}"
-                )
+                );
             })
             .ok();
         let handlers = surfaces.handlers();

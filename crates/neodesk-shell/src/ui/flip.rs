@@ -41,7 +41,9 @@ pub fn width_at(angle: f64) -> f64 {
 }
 
 mod imp {
-    use super::*;
+    use super::{Cell, MIN_WIDTH, RefCell, width_at};
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
 
     #[derive(Default)]
     pub struct FlipCard {

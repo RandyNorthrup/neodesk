@@ -12,6 +12,7 @@
 //! output only while the sheet is open. With reduced motion the sheet appears and goes at once.
 
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -67,7 +68,7 @@ pub fn css() -> String {
         layer::CATCHER_BACKGROUND
     );
     for radius in SHEET_RADII {
-        css.push_str(&format!(".dock-ghost.dock-r{radius} {{ border-radius: {radius}px; }}\n"));
+        let _ = writeln!(css, ".dock-ghost.dock-r{radius} {{ border-radius: {radius}px; }}");
     }
     css
 }
@@ -83,6 +84,9 @@ pub fn placed(x: f64, y: f64, scale: f64, half: f64) -> gtk::gsk::Transform {
         .translate(&gtk::graphene::Point::new(-half, -half))
 }
 
+/// Resolves the pins of these settings to these installed apps.
+pub type Resolve = Rc<dyn Fn(&DockConfig, &[App]) -> Vec<App>>;
+
 /// What the dock needs from the rest of the desktop.
 pub struct Env {
     /// Starts an app (its desktop file).
@@ -90,7 +94,7 @@ pub struct Env {
     /// The apps installed now (GIO's list).
     pub installed: Rc<dyn Fn() -> Vec<App>>,
     /// The pinned apps for these settings and these installed apps.
-    pub resolve: Rc<dyn Fn(&DockConfig, &[App]) -> Vec<App>>,
+    pub resolve: Resolve,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +113,7 @@ struct Tile {
     app: Option<App>,
 }
 
+#[allow(clippy::struct_excessive_bools)] // independent states of one surface, as the reference kept them
 struct State {
     settings: DockConfig,
     reduced_motion: bool,
@@ -156,7 +161,7 @@ struct Inner {
     sheet: AllApps,
     state: RefCell<State>,
     _provider: gtk::CssProvider,
-    _app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
+    app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
 }
 
 /// The dock surface. [`Dock::set_pins`] rebuilds the tiles; [`Dock::toggle`] opens/closes; [`Dock::wake`] wakes the
@@ -246,7 +251,7 @@ impl Dock {
                 sheet_radius: 24,
             }),
             _provider: provider,
-            _app_monitor: RefCell::new(None),
+            app_monitor: RefCell::new(None),
         });
         let dock = Self { inner };
         let stage = &dock.inner.stage;
@@ -421,7 +426,7 @@ impl Dock {
     }
 
     /// The orb's centre at `scale` in the dock's frame: it sits on the bottom margin and grows upwards.
-    fn orb_centre_at(&self, state: &State, scale: f64) -> (f64, f64) {
+    fn orb_centre_at(state: &State, scale: f64) -> (f64, f64) {
         let (width, height) = Self::size(state);
         #[allow(clippy::cast_precision_loss)] // the orb's size in pixels
         let orb_px = state.settings.orb_size as f64;
@@ -482,7 +487,7 @@ impl Dock {
         let monitor = gio::AppInfoMonitor::get();
         let weak = self.weak();
         monitor.connect_changed(move |_| Self::with(&weak, Self::apps_changed));
-        self.inner._app_monitor.replace(Some(monitor));
+        self.inner.app_monitor.replace(Some(monitor));
     }
 
     /// Rebuild the tiles if the pins now resolve to other apps (when open: never under the pointer).
@@ -556,7 +561,7 @@ impl Dock {
     fn place_orb(&self) {
         let (look, awake_changed, apply_now) = {
             let state = self.inner.state.borrow();
-            let distance = self.distance(&state);
+            let distance = Self::distance(&state);
             #[allow(clippy::cast_precision_loss)] // settings in pixels
             let mut look =
                 wake::look(distance, state.settings.wake_distance as f64, state.settings.orb_size as f64 / 2.0);
@@ -617,7 +622,7 @@ impl Dock {
         let (cx, cy, half) = {
             let mut state = self.inner.state.borrow_mut();
             state.look = look;
-            let (cx, cy) = self.orb_centre_at(&state, look.scale);
+            let (cx, cy) = Self::orb_centre_at(&state, look.scale);
             #[allow(clippy::cast_precision_loss)] // the orb's size in pixels
             let half = state.settings.orb_size as f64 / 2.0;
             (cx, cy, half)
@@ -627,8 +632,8 @@ impl Dock {
     }
 
     /// How much each tile grows for the pointer where it is now (all 1 while the dock is closed).
-    fn tile_scales(&self, state: &State) -> Vec<f64> {
-        let (cx, cy) = self.orb_centre_at(state, 1.0);
+    fn tile_scales(state: &State) -> Vec<f64> {
+        let (cx, cy) = Self::orb_centre_at(state, 1.0);
         let open = state.is_open && state.fold == Fold::None;
         let pointer = state.pointer.filter(|_| open).map(|(x, y)| (x - cx, y - cy));
         layout::magnified(&state.slots, pointer, Self::magnification(state))
@@ -638,8 +643,8 @@ impl Dock {
         let inner = &self.inner;
         let (placements, grown) = {
             let mut state = inner.state.borrow_mut();
-            let (cx, cy) = self.orb_centre_at(&state, 1.0);
-            let grown = self.tile_scales(&state);
+            let (cx, cy) = Self::orb_centre_at(&state, 1.0);
+            let grown = Self::tile_scales(&state);
             let speed = state.settings.animation_speed;
             let open = state.is_open;
             let sheet = if state.fold == Fold::Sheet { motion::glass_opacity(state.sheet_p) } else { 1.0 };
@@ -707,7 +712,7 @@ impl Dock {
         } else if state.is_open || state.fold != Fold::None {
             gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(0, 0, width, height))
         } else {
-            let (cx, _) = self.orb_centre_at(&state, 1.0);
+            let (cx, _) = Self::orb_centre_at(&state, 1.0);
             #[allow(clippy::cast_precision_loss)] // settings in pixels
             let half = state.settings.orb_size as f64 / 2.0;
             #[allow(clippy::cast_precision_loss)]
@@ -773,6 +778,7 @@ impl Dock {
     }
 
     /// Open or close the dock; returns whether it is now open (All applications showing: everything closes).
+    #[must_use = "tells whether the dock is now open"]
     pub fn toggle(&self) -> bool {
         let fold = self.inner.state.borrow().fold;
         if fold == Fold::Sheet {
@@ -911,6 +917,7 @@ impl Dock {
     // All applications ---------------------------------------------------------------------------------------
 
     /// Open All applications if it is closed (or closing), close it otherwise; returns whether it is now open.
+    #[must_use = "tells whether All applications is now open"]
     pub fn toggle_sheet(&self) -> bool {
         if self.sheet_open() {
             self.close_sheet();
@@ -1072,7 +1079,9 @@ impl Dock {
             let elapsed_ms = last.map_or(0.0, |last| (now - last) as f64 / US_PER_MS);
             state.sheet_p =
                 motion::advance(state.sheet_p, state.sheet_target, elapsed_ms, state.settings.animation_speed);
-            state.sheet_p == state.sheet_target
+            #[allow(clippy::float_cmp)] // advance() stops exactly on the target
+            let arrived = state.sheet_p == state.sheet_target;
+            arrived
         };
         self.sheet_frame();
         if done {
@@ -1244,22 +1253,22 @@ impl Dock {
         if fold != Fold::Sheet {
             return;
         }
-        let stage = &inner.stage;
+        let surface = &inner.stage;
         let card = inner.sheet.card();
         inner.scrim.set_opacity(motion::ease_in_out(p));
         card.set_opacity(motion::content_opacity(p));
-        let card_rect = card.compute_bounds(stage).map(|b| self.in_frame(&b));
-        let (tiles, frames, grown, slots, apex, centre, sheet_radius) = {
+        let card_rect = card.compute_bounds(surface).map(|b| self.in_frame(&b));
+        let (dock_tiles, frames, grown, slots, apex, centre, radius_to) = {
             let state = inner.state.borrow();
-            let tiles: Vec<(gtk::Button, Option<String>)> =
+            let pairs: Vec<(gtk::Button, Option<String>)> =
                 state.tiles.iter().map(|t| (t.button.clone(), t.app.as_ref().map(|a| a.id.clone()))).collect();
             (
-                tiles,
+                pairs,
                 state.frames.clone(),
                 state.grown.clone(),
                 state.slots.clone(),
                 state.apex,
-                self.orb_centre_at(&state, 1.0),
+                Self::orb_centre_at(&state, 1.0),
                 state.sheet_radius,
             )
         };
@@ -1269,7 +1278,7 @@ impl Dock {
             let (x, y) = (centre.0 + frame.dx, centre.1 + frame.dy);
             Rect { x: x - size / 2.0, y: y - size / 2.0, width: size, height: size }
         };
-        for (i, (button, _)) in tiles.iter().enumerate() {
+        for (i, (button, _)) in dock_tiles.iter().enumerate() {
             let opacity = frames.get(i).map_or(0.0, |f| f.opacity) * motion::glass_opacity(p);
             button.set_opacity(opacity);
             button.set_visible(opacity > 0.0);
@@ -1278,8 +1287,8 @@ impl Dock {
         // The growing glass, from the apps tile to the sheet.
         if let Some(card_rect) = card_rect.filter(|_| apex < slots.len()) {
             let rect = motion::sheet_rect(tile_rect(apex), card_rect, p);
-            stage.place(&inner.ghost, Place::Rect(rect.x, rect.y, rect.width, rect.height));
-            let now = motion::sheet_radius(TILE_RADIUS_PX, sheet_radius, p);
+            surface.place(&inner.ghost, Place::Rect(rect.x, rect.y, rect.width, rect.height));
+            let now = motion::sheet_radius(TILE_RADIUS_PX, radius_to, p);
             for r in SHEET_RADII {
                 if r == now {
                     inner.ghost.add_css_class(&format!("dock-r{r}"));
@@ -1294,7 +1303,7 @@ impl Dock {
             tile.set_opacity(opacity);
         }
         for (index, image) in &flying {
-            let Some(app_id) = tiles.get(*index).and_then(|(_, id)| id.clone()) else { continue };
+            let Some(app_id) = dock_tiles.get(*index).and_then(|(_, id)| id.clone()) else { continue };
             let from = {
                 let rect = tile_rect(*index);
                 let grow = frames.get(*index).map_or(0.0, |f| f.scale) * grown.get(*index).copied().unwrap_or(1.0);
@@ -1304,7 +1313,7 @@ impl Dock {
             };
             let target = inner.sheet.grid_tile(&app_id).and_then(|(tile, icon, in_view)| {
                 tile.set_opacity(if p >= 1.0 { 1.0 } else { 0.0 });
-                let bounds = icon.compute_bounds(stage)?;
+                let bounds = icon.compute_bounds(surface)?;
                 Some((self.in_frame(&bounds), in_view))
             });
             let (to, fade) = match target {
@@ -1316,7 +1325,7 @@ impl Dock {
             let (cx, cy) = now.centre();
             let half = f64::from(glass::TILE_ICON_PX) / 2.0;
             let scale = now.width / f64::from(glass::TILE_ICON_PX);
-            stage.place(image, Place::Transform(placed(cx, cy, scale, half)));
+            surface.place(image, Place::Transform(placed(cx, cy, scale, half)));
             let shown = frames.get(*index).map_or(0.0, |f| f.opacity) * fade;
             image.set_opacity(shown);
             image.set_visible(shown > 0.0 && p > 0.0 && p < 1.0);
@@ -1363,16 +1372,16 @@ impl Dock {
             state.is_open
                 && state.fold == Fold::None
                 && state.burst_tick.is_none()
-                && self.tile_scales(&state) != state.grown
+                && Self::tile_scales(&state) != state.grown
         };
         if changed {
             self.place_tiles(None);
         }
     }
 
-    fn distance(&self, state: &State) -> Option<f64> {
+    fn distance(state: &State) -> Option<f64> {
         let pointer = state.pointer.filter(|_| state.settings.wake_on_approach && state.fold == Fold::None)?;
-        let (cx, cy) = self.orb_centre_at(state, wake::REST_SCALE); // from the resting orb, the one approached
+        let (cx, cy) = Self::orb_centre_at(state, wake::REST_SCALE); // from the resting orb, the one approached
         Some((pointer.0 - cx).hypot(pointer.1 - cy))
     }
 

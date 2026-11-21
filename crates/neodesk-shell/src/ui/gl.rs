@@ -162,7 +162,7 @@ pub fn uniform_location(program: c_uint, name: &str) -> c_int {
     unsafe { glGetUniformLocation(program, text.as_ptr()) }
 }
 
-/// The framebuffer size in device pixels (GLArea sets the viewport to it before `render`).
+/// The framebuffer size in device pixels (`GLArea` sets the viewport to it before `render`).
 #[must_use]
 pub fn viewport_size() -> (c_int, c_int) {
     let mut fields: [c_int; 4] = [0; 4];

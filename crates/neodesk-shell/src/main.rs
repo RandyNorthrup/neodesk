@@ -58,7 +58,7 @@ fn main() -> ExitCode {
             app.quit();
         }
     });
-    let shell = match Shell::new(dirs, &display) {
+    let shell = match Shell::new(&dirs, &display) {
         Ok(shell) => Rc::new(shell),
         Err(_) => return fail("no display: NeoDesk surfaces need the graphical session"),
     };

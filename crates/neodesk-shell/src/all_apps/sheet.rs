@@ -56,8 +56,11 @@ pub struct Env {
     pub close: Rc<dyn Fn()>,
 }
 
+/// An app's fields and its icon's text, by value.
+type TileKey = (String, String, String, String, Vec<String>, String, Vec<String>, String, Option<String>);
+
 /// `app` by value: a tile (and the click and menu it holds) can be kept for an app that compares equal.
-fn tile_key(app: &App) -> (String, String, String, String, Vec<String>, String, Vec<String>, String, Option<String>) {
+fn tile_key(app: &App) -> TileKey {
     (
         app.id.clone(),
         app.name.clone(),
@@ -67,7 +70,7 @@ fn tile_key(app: &App) -> (String, String, String, String, Vec<String>, String, 
         app.executable.clone(),
         app.categories.clone(),
         app.filename.clone(),
-        app.icon.as_ref().and_then(|icon| IconExt::to_string(icon)).map(|s| s.to_string()),
+        app.icon.as_ref().and_then(IconExt::to_string).map(|s| s.to_string()),
     )
 }
 
@@ -548,8 +551,8 @@ impl AllApps {
     }
 
     fn menu_for(&self, index: usize, tile: &gtk::Button, app_id: &str) -> gtk::Popover {
-        let title = self.app(app_id).map(|a| a.name).unwrap_or_default();
-        glass::context_menu(tile, &title, &self.menu_items(index, app_id))
+        let heading = self.app(app_id).map(|a| a.name).unwrap_or_default();
+        glass::context_menu(tile, &heading, &self.menu_items(index, app_id))
     }
 
     fn clear_confirm(face: &Face) {

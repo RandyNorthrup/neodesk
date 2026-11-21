@@ -214,17 +214,18 @@ impl Launcher {
     }
 
     /// Open (with `query`) or close; returns whether it is now open.
+    #[must_use = "tells whether the launcher is now open"]
     pub fn toggle(&self, query: &str) -> bool {
         if self.is_open() {
             self.inner.surface.close();
             return false;
         }
-        let stale = self.inner.state.borrow().apps_stale;
-        if stale {
+        let outdated = self.inner.state.borrow().apps_stale;
+        if outdated {
             // GIO says when apps are installed or removed; reading them on every open cost ~30 ms
-            let apps = desktop_entries::installed();
+            let installed = desktop_entries::installed();
             let mut state = self.inner.state.borrow_mut();
-            state.apps = apps;
+            state.apps = installed;
             state.apps_stale = false;
         }
         let read_history = {

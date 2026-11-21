@@ -10,6 +10,7 @@
 //! suggestions, never an error.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -125,7 +126,7 @@ pub fn quote(text: &str, safe: &str) -> String {
         if byte.is_ascii_alphanumeric() || "_.-~".contains(c) || (byte.is_ascii() && safe.contains(c)) {
             out.push(c);
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            let _ = write!(out, "%{byte:02X}");
         }
     }
     out
@@ -217,7 +218,7 @@ fn check_bracketed_netloc(netloc: &str) -> bool {
     }
 }
 
-/// `urllib.parse.urlsplit(url)`; None where it raises ValueError (a broken IPv6 host, a look-alike character).
+/// `urllib.parse.urlsplit(url)`; None where it raises `ValueError` (a broken IPv6 host, a look-alike character).
 #[must_use]
 pub fn urlsplit(url: &str) -> Option<Split> {
     let mut rest: String = url.trim_start_matches(is_c0_or_space).chars().filter(|c| !"\t\r\n".contains(*c)).collect();
@@ -228,24 +229,27 @@ pub fn urlsplit(url: &str) -> Option<Split> {
         && rest[..colon].chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
     {
         split.scheme = rest[..colon].to_ascii_lowercase();
-        rest = rest[colon + 1..].to_owned();
+        rest = rest.split_off(colon + 1);
     }
     if let Some(after_slashes) = rest.strip_prefix("//") {
         let end = after_slashes.find(['/', '?', '#']).unwrap_or(after_slashes.len());
-        split.netloc = after_slashes[..end].to_owned();
-        rest = after_slashes[end..].to_owned();
+        after_slashes[..end].clone_into(&mut split.netloc);
+        let tail = after_slashes[end..].to_owned();
+        rest = tail;
         let (open, close) = (split.netloc.contains('['), split.netloc.contains(']'));
         if open != close || (open && !check_bracketed_netloc(&split.netloc)) {
             return None;
         }
     }
     if let Some((before, fragment)) = rest.split_once('#') {
-        split.fragment = fragment.to_owned();
-        rest = before.to_owned();
+        fragment.clone_into(&mut split.fragment);
+        let kept = before.to_owned();
+        rest = kept;
     }
     if let Some((before, query)) = rest.split_once('?') {
-        split.query = query.to_owned();
-        rest = before.to_owned();
+        query.clone_into(&mut split.query);
+        let kept = before.to_owned();
+        rest = kept;
     }
     split.path = rest;
     let bare: String = split.netloc.chars().filter(|c| !"@:#?".contains(*c)).collect();
@@ -473,8 +477,8 @@ fn chars_from(text: &str, start: usize) -> &str {
 struct Visit {
     url: String,
     title: String,
-    visits_weight: f64,
-    last_visit: i64,
+    weight: f64,
+    last: i64,
     haystack: String, // lower-case "title url", what words are matched against
 }
 
@@ -504,6 +508,7 @@ fn load_history(path: &Path) -> Vec<Visit> {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>();
+        #[allow(clippy::let_and_return)] // the rows borrow the statement, which must outlive them
         rows
     });
     let Ok(rows) = rows else { return Vec::new() };
@@ -511,13 +516,7 @@ fn load_history(path: &Path) -> Vec<Visit> {
         .map(|(url, title, visits, typed, last)| {
             let title = title.unwrap_or_default();
             let haystack = lower(&format!("{title} {url}")).replace(RECORD_END, " ");
-            Visit {
-                title: title.replace(RECORD_END, " "),
-                visits_weight: weight(visits, typed),
-                last_visit: last,
-                haystack,
-                url,
-            }
+            Visit { title: title.replace(RECORD_END, " "), weight: weight(visits, typed), last, haystack, url }
         })
         .collect()
 }
@@ -598,13 +597,13 @@ impl Websites {
         Self { history, bookmarks: marks }
     }
 
-    fn from_history(&self, words: &[&str], joined: &str, now: f64) -> Vec<Site> {
+    fn history_sites(&self, words: &[&str], joined: &str, now: f64) -> Vec<Site> {
         let mut found = Vec::new();
         for (profile, history) in &self.history {
             for (candidates, visit) in history.containing(words).enumerate() {
                 let score = match_lowered(words, joined, &visit.title, visit.title_l(), &visit.url, visit.url_l());
                 if score != 0.0 {
-                    let bonus = visit.visits_weight + recency(visit.last_visit, now);
+                    let bonus = visit.weight + recency(visit.last, now);
                     let title = if visit.title.is_empty() { host_of(&visit.url) } else { visit.title.clone() };
                     found.push(Site::new(visit.url.clone(), title, score, bonus, profile.clone(), false));
                 }
@@ -616,7 +615,7 @@ impl Websites {
         found
     }
 
-    fn from_bookmarks(&self, words: &[&str], joined: &str) -> Vec<Site> {
+    fn bookmark_sites(&self, words: &[&str], joined: &str) -> Vec<Site> {
         let mut found = Vec::new();
         for (profile, marks) in &self.bookmarks {
             for (url, title) in marks {
@@ -639,7 +638,7 @@ impl Websites {
         }
         let joined = words.join(" ");
         let mut best: IndexMap<String, Site> = IndexMap::new();
-        for site in self.from_history(&words, &joined, now).into_iter().chain(self.from_bookmarks(&words, &joined)) {
+        for site in self.history_sites(&words, &joined, now).into_iter().chain(self.bookmark_sites(&words, &joined)) {
             let key = page_key(&site.url);
             if !is_search_page(&site.url) && best.get(&key).is_none_or(|kept| kept.score() < site.score()) {
                 best.insert(key, site);

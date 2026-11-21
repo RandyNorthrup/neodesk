@@ -95,11 +95,11 @@ fn by_name(a: &App, b: &App) -> Ordering {
 
 /// `apps` in `sort` order; ties and unknown values fall back to the name.
 #[must_use]
-pub fn ordered<'a>(
+pub fn ordered<'a, S: std::hash::BuildHasher>(
     apps: &[&'a App],
     sort: Sort,
     usage: &Usage,
-    packages: &HashMap<String, PackageInfo>,
+    packages: &HashMap<String, PackageInfo, S>,
 ) -> Vec<&'a App> {
     let mut sorted: Vec<&App> = apps.to_vec();
     sorted.sort_by(|a, b| by_name(a, b));
