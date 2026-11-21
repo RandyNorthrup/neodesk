@@ -49,6 +49,7 @@ To use NeoDesk's bar instead of Waybar, run `neodesk migrate --bar` (`--bar --ro
 | `neodesk launcher --print QUERY` | Print the launcher's results as text |
 | `neodesk dock wake` | Wake the orb (bind to a tap of Super) |
 | `neodesk dock toggle` | Open or close the dock |
+| `neodesk power-menu` | Open or close the power menu: Lock, Sleep, Restart, Shut down, Log out, Cancel (bind it to the power key; pressing it again closes the menu) |
 | `neodesk apps` | Open or close All applications |
 | `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `sound`, `display`, `power`, `lock`, `notifications`, `keyboard`, `datetime`, `installed-apps`, `default-apps`, `wallpaper`, `privacy`, `about`) |
 | `neodesk migrate [--rollback]` | Replace the desktop-menus prototypes with NeoDesk, or put them back ([docs/install.md](docs/install.md)) |
@@ -91,6 +92,7 @@ to sign in, NeoDesk opens `http://neverssl.com/` in your browser so the network 
 ```lua
 hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
 hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
+hl.bind("XF86PowerOff", hl.dsp.exec_cmd("neodesk power-menu"))
 ```
 
 ## Development

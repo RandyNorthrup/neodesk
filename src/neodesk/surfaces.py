@@ -13,6 +13,8 @@ from neodesk.compositor.hyprland_settings import Store as HyprStore
 from neodesk.connectivity import Connectivity
 from neodesk.dock.window import Dock, resolve_pins
 from neodesk.launcher.window import Environment, Launcher
+from neodesk.power_menu import actions as power_actions
+from neodesk.power_menu.window import PowerMenu
 from neodesk.settings.backends import bluetooth as bt
 from neodesk.settings.backends import datetime_backend as dtb
 from neodesk.settings.backends import default_apps as da
@@ -66,7 +68,7 @@ def _bluetooth(desktop: Desktop) -> bt.Bluetooth | None:
 
 
 class Surfaces:
-    """The stylesheet, wallpaper, dock, launcher, All applications and Settings of one session."""
+    """The stylesheet, wallpaper, dock, launcher, power menu, All applications and Settings of one session."""
 
     def __init__(self, xdg: paths.XdgDirs) -> None:
         """Create and show the resident surfaces."""
@@ -76,6 +78,7 @@ class Surfaces:
         self.wallpaper = Wallpaper(cfg.wallpaper, str(xdg.home))
         self.wallpaper.show()
         self.launcher = Launcher(Environment(xdg, cfg.search, self.compositor))
+        self.power_menu = PowerMenu(power_actions.Session(self.compositor).run)
         self.dock = Dock(
             self.stylesheet.theme,
             cfg.dock,
@@ -203,6 +206,7 @@ class Surfaces:
         return {
             "theme": self.restyle,
             "launcher": lambda args: {"open": self.launcher.toggle(_text(args, "query"))},
+            "power-menu": lambda _args: {"open": self.power_menu.toggle()},
             "dock": self.dock_request,
             "all-apps": lambda _args: {"open": self.all_apps.toggle()},
             "settings": lambda args: {"open": self.settings.toggle(_text(args, "page") or None)},

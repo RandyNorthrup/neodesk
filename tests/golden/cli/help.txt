@@ -1,15 +1,17 @@
 usage: neodesk [-h] [--version]
-               {config,theme,indexer,launcher,dock,apps,settings,warm,bar,ping,migrate} ...
+               {config,theme,indexer,launcher,dock,power-menu,apps,settings,warm,bar,ping,migrate} ...
 
-NeoDesk desktop components for Hyprland: launcher, dock, All applications and Settings.
+NeoDesk desktop components for Hyprland: launcher, dock, power menu, All applications and
+Settings.
 
 positional arguments:
-  {config,theme,indexer,launcher,dock,apps,settings,warm,bar,ping,migrate}
+  {config,theme,indexer,launcher,dock,power-menu,apps,settings,warm,bar,ping,migrate}
     config              create, check or show the config file
     theme               list, apply or restore desktop themes
     indexer             run, query or rebuild the file index
     launcher            open or close the launcher (the same key closes it)
     dock                wake the orb (bind to a tap of Super) or open/close the dock
+    power-menu          open or close the power menu (bind to the power key; it closes it again)
     apps                open or close All applications
     settings            open or close Settings (optionally on a page)
     warm                run the resident host (started by neodesk-warm.service)
@@ -68,6 +70,12 @@ positional arguments:
 
 options:
   -h, --help     show this help message and exit
+
+== power-menu
+usage: neodesk power-menu [-h]
+
+options:
+  -h, --help  show this help message and exit
 
 == apps
 usage: neodesk apps [-h]

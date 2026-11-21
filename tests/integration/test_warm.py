@@ -106,6 +106,24 @@ def test_launcher_command_toggles_through_the_host(warm_host: tuple[Session, Pat
     assert timed(sock, ipc.Request("launcher", {})) == {"open": True}, "two toggles closed it; a third opens"
 
 
+def test_power_menu_command_toggles_through_the_host(warm_host: tuple[Session, Path], tmp_path: Path) -> None:
+    """The power key runs ``neodesk power-menu``: it opens the menu, and pressing it again closes it."""
+    session, sock = warm_host
+    env = session.env | {"HOME": str(tmp_path / "home")}
+    for _press in range(2):
+        proc = subprocess.run(
+            [sys.executable, "-m", "neodesk", "power-menu"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+    assert timed(sock, ipc.Request("power-menu")) == {"open": True}, "two presses closed it; a third opens"
+    assert timed(sock, ipc.Request("power-menu")) == {"open": False}
+
+
 def test_launcher_without_host_reports_not_running(tmp_path: Path) -> None:
     runtime = tmp_path / "r"
     runtime.mkdir()

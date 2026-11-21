@@ -12,6 +12,7 @@ from neodesk.compositor.hyprland_settings import LuaValue
 HYPRCTL = "hyprctl"
 INSTANCE_VARIABLE = "HYPRLAND_INSTANCE_SIGNATURE"
 TIMEOUT_S = 3
+EXIT_DISPATCHER = "hl.dsp.exit()"  # Hyprland's Lua dispatcher for quitting (what ~/.local/bin/power-menu ran)
 
 type Hyprctl = Callable[[Sequence[str]], str]
 
@@ -87,6 +88,13 @@ class Hyprland(Backend):
     @override
     def monitors(self) -> list[Monitor]:
         return parse_monitors(self.hyprctl(["-j", "monitors", "all"]))
+
+    @override
+    def exit_session(self) -> None:
+        out = self.hyprctl(["dispatch", EXIT_DISPATCHER]).strip()
+        if out and out.lower() != "ok":
+            msg = f"Hyprland did not exit: {out}"
+            raise CompositorError(msg)
 
     def eval_lua(self, code: str) -> None:
         """Run Lua in Hyprland's config environment (applies a setting now, without a reload)."""
