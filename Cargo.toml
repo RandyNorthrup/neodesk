@@ -19,6 +19,11 @@ rusqlite = { version = "0.43", default-features = false }
 inotify = { version = "0.11", default-features = false }
 nix = { version = "0.32", default-features = false, features = ["poll", "signal"] }
 indexmap = "2"
+gio = "0.22"
+glib = "0.22"
+gio-unix = "0.22"
+fancy-regex = "0.20"
+wait-timeout = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

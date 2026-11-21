@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Not Installed
+Exec=neodesk-no-such-program-xyz
+TryExec=neodesk-no-such-program-xyz

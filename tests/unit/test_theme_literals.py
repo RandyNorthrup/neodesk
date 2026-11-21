@@ -31,6 +31,9 @@ def test_template_forms_for_each_syntax() -> None:
     assert literals.adopt_template("rgba(183, 110, 121, 0.4)", ROSE) == "rgba({{accent_rgb}}, 0.4)"
     assert literals.adopt_template("#b76e791", ROSE) == "#b76e791", "longer hex runs are not colours"
     assert literals.adopt_template("#123456 rgba(1, 2, 3, 1)", ROSE) == "#123456 rgba(1, 2, 3, 1)"
+    arabic = "\u0661\u0668\u0663, \u0661\u0661\u0660, \u0661\u0662\u0661"  # 183, 110, 121 in Arabic-Indic digits
+    assert literals.adopt_template(arabic, ROSE) == arabic, "only ASCII digits are colour channels"
+    assert literals.adopt_css(f"rgba({arabic}, 0.4)", ROSE) == f"rgba({arabic}, 0.4)"
 
 
 def test_template_renders_another_theme() -> None:
@@ -53,7 +56,13 @@ def test_derived_placeholders_mix_tokens() -> None:
 
 @pytest.mark.parametrize(
     ("template", "error"),
-    [("{{nope}}", "unknown placeholder"), ("{{nope~bg:0.5}}", "unknown colour 'nope'"), ("{{bg~hi:1.5}}", "0-1")],
+    [
+        ("{{nope}}", "unknown placeholder"),
+        ("{{nope~bg:0.5}}", "unknown colour 'nope'"),
+        ("{{bg~hi:1.5}}", "0-1"),
+        ("{{bg~hi:0.5.5}}", "0-1"),  # the pattern lets it through; it is no number
+        ("{{bg~hi:.}}", "0-1"),
+    ],
 )
 def test_bad_placeholders_are_errors(template: str, error: str) -> None:
     with pytest.raises(model.ThemeError, match=error):

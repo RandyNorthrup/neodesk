@@ -1,0 +1,124 @@
+//! What NeoDesk needs from a compositor, independent of which one runs. Only this module knows Hyprland
+//! ([`hyprland`], [`hyprland_settings`]).
+
+use std::fmt;
+
+pub mod hyprland;
+pub mod hyprland_settings;
+
+/// The compositor is not running, refused a request or answered something unexpected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompositorError(pub String);
+
+impl fmt::Display for CompositorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CompositorError {}
+
+/// A video mode.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mode {
+    /// Width in pixels.
+    pub width: i64,
+    /// Height in pixels.
+    pub height: i64,
+    /// Refresh rate in hertz.
+    pub refresh_hz: f64,
+}
+
+/// One output as the compositor reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Monitor {
+    /// Its connector name (`eDP-1`).
+    pub name: String,
+    /// Make and model.
+    pub description: String,
+    /// The current mode.
+    pub mode: Mode,
+    /// Every mode it offers.
+    pub available_modes: Vec<Mode>,
+    /// Position in the layout.
+    pub x: i64,
+    /// Position in the layout.
+    pub y: i64,
+    /// Scale factor.
+    pub scale: f64,
+    /// 0-7, the `wl_output` transform.
+    pub transform: i64,
+    /// Whether it has keyboard focus.
+    pub focused: bool,
+    /// Whether it is on.
+    pub enabled: bool,
+    /// Variable refresh rate.
+    pub vrr: bool,
+    /// The output it mirrors, if any.
+    pub mirror_of: Option<String>,
+}
+
+impl Monitor {
+    /// Size in logical pixels (after scale and rotation), rounded half to even as Python rounds.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // pixel sizes are far inside f64's range
+    pub fn logical_size(&self) -> (i64, i64) {
+        let width = (self.mode.width as f64 / self.scale).round_ties_even() as i64;
+        let height = (self.mode.height as f64 / self.scale).round_ties_even() as i64;
+        if self.transform % 2 == 0 { (width, height) } else { (height, width) }
+    }
+}
+
+/// One open window as the compositor reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Window {
+    /// The compositor's handle for focusing it.
+    pub address: String,
+    /// Its ext-foreign-toplevel identifier (`grim -T` captures it), "" when unknown.
+    pub stable_id: String,
+    /// Its current app id / class.
+    pub wm_class: String,
+    /// The class it had when it opened.
+    pub initial_class: String,
+    /// Its title.
+    pub title: String,
+    /// The workspace's name (`special:<name>` for a scratchpad).
+    pub workspace: String,
+}
+
+/// Compositor operations used by the dock, overlays and Settings.
+pub trait Backend {
+    /// Every output, enabled or not.
+    ///
+    /// # Errors
+    /// The compositor did not answer, or answered something unexpected.
+    fn monitors(&self) -> Result<Vec<Monitor>, CompositorError>;
+
+    /// End the graphical session (the compositor quits).
+    ///
+    /// # Errors
+    /// The compositor refused.
+    fn exit_session(&self) -> Result<(), CompositorError>;
+
+    /// Every mapped window on a workspace, most recently focused first.
+    ///
+    /// # Errors
+    /// The compositor did not answer, or answered something unexpected.
+    fn windows(&self) -> Result<Vec<Window>, CompositorError>;
+
+    /// Give `window` the keyboard (showing its workspace).
+    ///
+    /// # Errors
+    /// Not a window the compositor knows, or it refused.
+    fn focus_window(&self, window: &Window) -> Result<(), CompositorError>;
+
+    /// The output with keyboard focus (the first enabled one if none reports focus).
+    ///
+    /// # Errors
+    /// No enabled output, or the monitors could not be read.
+    fn focused_monitor(&self) -> Result<Monitor, CompositorError> {
+        let enabled: Vec<Monitor> = self.monitors()?.into_iter().filter(|m| m.enabled).collect();
+        let focused = enabled.iter().find(|m| m.focused).or_else(|| enabled.first());
+        focused.cloned().ok_or_else(|| CompositorError("the compositor reports no enabled output".to_owned()))
+    }
+}

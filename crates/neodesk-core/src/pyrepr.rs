@@ -25,6 +25,51 @@ pub fn float(value: f64) -> String {
     }
 }
 
+/// A float rounded to `digits` decimals as Python's `round(value, digits)` does: correctly rounded from the exact
+/// binary value, an exact tie going to the even digit.
+#[must_use]
+pub fn round_digits(value: f64, digits: usize) -> f64 {
+    if !value.is_finite() {
+        return value;
+    }
+    // Rust's fixed-precision formatting is exact and breaks ties to even, as CPython's dtoa does.
+    format!("{value:.digits$}").parse().unwrap_or(value)
+}
+
+/// A float as Python's `format(value, "g")` writes it: six significant digits, trailing zeros dropped, the
+/// exponent form below 1e-4 and from 1e6 (`1e-05`, `1.23457e+06`).
+#[must_use]
+pub fn format_g(value: f64) -> String {
+    const PRECISION: i32 = 6;
+    const LOWEST_FIXED_EXPONENT: i32 = -4;
+    if value.is_nan() {
+        return "nan".to_owned();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "inf" } else { "-inf" }.to_owned();
+    }
+    let scientific = format!("{value:.prec$e}", prec = (PRECISION - 1).unsigned_abs() as usize);
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let trim = |text: &str| -> String {
+        if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_owned() } else { text.to_owned() }
+    };
+    if (LOWEST_FIXED_EXPONENT..PRECISION).contains(&exponent) {
+        let decimals = (PRECISION - 1 - exponent).unsigned_abs() as usize;
+        trim(&format!("{value:.decimals$}"))
+    } else {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        format!("{}e{sign}{:02}", trim(mantissa), exponent.unsigned_abs())
+    }
+}
+
+/// Text without the white space Python's `str.strip()` removes at either end (Unicode white space and the four
+/// information separators).
+#[must_use]
+pub fn strip(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
+}
+
 /// A string as Python's `repr` quotes it: single quotes unless the text has one and no double quote.
 #[must_use]
 pub fn string(value: &str) -> String {
@@ -135,6 +180,26 @@ mod tests {
         ] {
             assert_eq!(float(value), python);
         }
+    }
+
+    #[test]
+    fn g_format_and_rounding_follow_python() {
+        for (value, python) in [
+            (0.32, "0.32"),
+            (1.0, "1"),
+            (0.0, "0"),
+            (-0.0, "-0"),
+            (0.000_01, "1e-05"),
+            (0.0001, "0.0001"),
+            (123_456.0, "123456"),
+            (1_234_567.0, "1.23457e+06"),
+            (0.123_456_789, "0.123457"),
+            (1e100, "1e+100"),
+        ] {
+            assert_eq!(format_g(value), python, "{value}");
+        }
+        assert!((round_digits(0.0625, 3) - 0.062).abs() < f64::EPSILON, "an exact tie goes to the even digit");
+        assert!((round_digits(0.1 + 0.2, 3) - 0.3).abs() < f64::EPSILON);
     }
 
     #[test]

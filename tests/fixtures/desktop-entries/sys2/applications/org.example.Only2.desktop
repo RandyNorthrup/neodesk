@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Second Only
+Exec=bash -c player
+Categories=AudioVideo;Player;
+StartupWMClass=calc-window

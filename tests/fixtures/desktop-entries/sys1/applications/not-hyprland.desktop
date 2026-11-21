@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Not On Hyprland
+Exec=head
+NotShowIn=Hyprland;
+Categories=Game;

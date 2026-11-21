@@ -31,10 +31,11 @@ _EXTREMES = {"black": BLACK, "white": WHITE}
 _HASH_HEX = re.compile(r"(?<![0-9A-Za-z])(#{1,2})([0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-fA-F])")
 # hyprlang rgba(rrggbbaa) / rgb(rrggbb)
 _HYPR_FUNC = re.compile(r"\b(rgba?)\(([0-9a-fA-F]{6})([0-9a-fA-F]{2})?\)")
-# Decimal colour triplets such as the three numbers inside a CSS rgba() call.
-_TRIPLET = re.compile(r"(?<![\d.])(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?![\d.])")
+# Decimal colour triplets such as the three numbers inside a CSS rgba() call. Digits are ASCII only: ``\d`` also
+# matched other scripts' digits, which no colour syntax accepts, and rendered them back as ASCII.
+_TRIPLET = re.compile(r"(?<![0-9.])([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})(?![0-9.])")
 _CSS_HEX = re.compile(r"(?<![0-9A-Za-z#])#([0-9a-fA-F]{6})(?![0-9a-fA-F])")
-_CSS_RGBA = re.compile(r"\brgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+)\s*)?\)")
+_CSS_RGBA = re.compile(r"\brgba?\(\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*(?:,\s*([0-9.]+)\s*)?\)")
 _LUA_STRING = re.compile(r"\"(rgba?)\(([0-9a-fA-F]{6})([0-9a-fA-F]{2})?\)\"")
 
 
@@ -79,6 +80,15 @@ def adopt_template(text: str, theme: Theme) -> str:
     return _TRIPLET.sub(triplet, _HYPR_FUNC.sub(hypr_func, _HASH_HEX.sub(hash_hex, text)))
 
 
+def _mix_amount(text: str) -> float | None:
+    """A mix amount from 0 to 1; None for anything else ("1.5", or "0.5.5", which the pattern lets through)."""
+    try:
+        amount = float(text)
+    except ValueError:
+        return None
+    return amount if 0 <= amount <= 1 else None
+
+
 def render_template(template: str, theme: Theme) -> str:
     """Fill a template's placeholders from ``theme``; unknown placeholders are an error."""
     tokens = theme.tokens()
@@ -96,8 +106,8 @@ def render_template(template: str, theme: Theme) -> str:
         spec = key.removesuffix(RGB_SUFFIX)
         derived = DERIVED.fullmatch(spec)
         if derived:
-            amount = float(derived.group(3))
-            if not 0 <= amount <= 1:
+            amount = _mix_amount(derived.group(3))
+            if amount is None:
                 msg = f"mix amount must be 0-1 in {{{{{key}}}}}"
                 raise ThemeError(msg)
             colour = colour_of(derived.group(1)).mix(colour_of(derived.group(2)), amount)

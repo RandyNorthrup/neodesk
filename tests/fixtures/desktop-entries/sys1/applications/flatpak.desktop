@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Flat App
+Exec=/usr/bin/gio launch org.example.Flat.desktop
+Icon=org.example.Flat

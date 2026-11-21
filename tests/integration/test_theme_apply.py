@@ -152,6 +152,67 @@ def test_missing_files_get_packaged_defaults_and_are_removed_on_restore(xdg_env:
     assert not (xdg_env.config_home / "kitty/kitty.conf").exists()
 
 
+def test_an_invalid_edited_template_fails_only_its_surface(desktop: tuple[paths.XdgDirs, Path]) -> None:
+    dirs, icons = desktop
+    ctx = apply.Context(dirs, runner=FakeRunner(), icon_source=icons)
+    rose, slate = model.builtin("rose-gold"), model.builtin("slate")
+    apply.apply_theme(slate, ["mako", "kitty"], ctx, rose)
+    (dirs.config_home / "neodesk/templates/mako").write_text("border-color=#{{acent}}\n")  # a typo by the user
+    report = apply.apply_theme(rose, ["mako", "kitty"], ctx, slate)
+    assert "unknown placeholder {{acent}}" in report.failed["mako"]
+    assert report.done == ["kitty"]
+    assert "background #0d0809" in (dirs.config_home / "kitty/neodesk-theme.conf").read_text()
+
+
+def test_a_file_that_is_not_utf8_fails_only_its_surface(desktop: tuple[paths.XdgDirs, Path]) -> None:
+    dirs, icons = desktop
+    (dirs.config_home / "mako/config").write_bytes(b"background-color=#b76e79\xff\n")
+    ctx = apply.Context(dirs, runner=FakeRunner(), icon_source=icons)
+    report = apply.apply_theme(model.builtin("slate"), ["mako", "kitty"], ctx, model.builtin("rose-gold"))
+    assert report.failed == {"mako": f"{dirs.config_home / 'mako/config'} is not UTF-8 text"}
+    assert report.done == ["kitty"]
+    assert "mako" not in apply.load_state(dirs), "the failed adoption is undone"
+    assert not (dirs.config_home / "mako/config.before-neodesk").exists()
+    (dirs.config_home / "mako/config").write_text("background-color=#b76e79\n")  # the user fixes the file
+    ctx = apply.Context(dirs, runner=FakeRunner(), icon_source=icons, state=apply.load_state(dirs))
+    report = apply.apply_theme(model.builtin("slate"), ["mako"], ctx, model.builtin("rose-gold"))
+    assert report.done == ["mako"], "the next apply adopts the file afresh"
+    assert (dirs.config_home / "mako/config").read_text() == "background-color=#8a9db6\n"
+
+
+@pytest.mark.parametrize("text", ["{broken", "[]", '{"mako": 1}'])
+def test_a_corrupt_state_file_is_reported(xdg_env: paths.XdgDirs, text: str) -> None:
+    xdg_env.state_dir.mkdir(parents=True)
+    (xdg_env.state_dir / apply.STATE_FILE).write_text(text)
+    with pytest.raises(apply.SurfaceError, match="is corrupt"):
+        apply.load_state(xdg_env)
+
+
+def test_a_command_without_an_answer_is_reported_not_raised(tmp_path: Path) -> None:
+    slow = tmp_path / "slow"
+    slow.write_text("#!/bin/sh\nsleep 5\n")
+    slow.chmod(0o755)
+    assert apply.run_command([str(slow)], 1) == apply.Result(apply.TIMED_OUT, "no answer within 1 s")
+    assert apply.run_command([str(tmp_path / "absent")]) == apply.Result(127, "")
+
+
+def test_the_login_screen_waits_for_the_password_prompt(
+    xdg_env: paths.XdgDirs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    timeouts: list[int] = []
+
+    def run(_argv: Sequence[str], timeout_s: int = apply.COMMAND_TIMEOUT_S) -> apply.Result:
+        timeouts.append(timeout_s)
+        return apply.Result(0, "")
+
+    monkeypatch.setattr(apply, "run_command", run)
+    ctx = apply.Context(xdg_env)
+    report = apply.apply_theme(model.builtin("slate"), ["sddm"], ctx, model.builtin("rose-gold"))
+    assert report.done == ["sddm"]
+    apply.restore(ctx)
+    assert timeouts == [client.TIMEOUT_S, client.TIMEOUT_S], "pkexec waits for the administrator password"
+
+
 def test_one_failing_surface_does_not_stop_the_others(desktop: tuple[paths.XdgDirs, Path], tmp_path: Path) -> None:
     dirs, _icons = desktop
     ctx = apply.Context(dirs, runner=FakeRunner(sddm_exit=126), icon_source=tmp_path / "absent")

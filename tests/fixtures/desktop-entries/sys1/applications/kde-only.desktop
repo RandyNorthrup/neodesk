@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=KDE Only
+Exec=echo kde
+OnlyShowIn=KDE;
+Categories=System;Settings;

@@ -99,6 +99,69 @@ class HyprSettings:
         return "\n".join(lines) + "\n"
 
 
+def _has_none(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(_has_none(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_none(item) for item in value)
+    return value is None
+
+
+def _bind(raw: object) -> Bind | None:
+    if not isinstance(raw, dict) or not set(raw) <= {"keys", "command", "release"}:
+        return None
+    keys, command, release = raw.get("keys"), raw.get("command"), raw.get("release", False)
+    if not isinstance(keys, str) or not isinstance(command, str) or not isinstance(release, bool):
+        return None
+    return Bind(keys, command, release=release)
+
+
+def _gesture(raw: object) -> Gesture | None:
+    if not isinstance(raw, dict) or not set(raw) <= {"fingers", "direction", "action"}:
+        return None
+    fingers, direction, action = raw.get("fingers"), raw.get("direction"), raw.get("action")
+    if isinstance(fingers, bool) or not isinstance(fingers, int):
+        return None
+    if not isinstance(direction, str) or not isinstance(action, str):
+        return None
+    return Gesture(fingers, direction, action)
+
+
+def parse_state(raw: object) -> HyprSettings | None:
+    """The settings a decoded state file holds; None when it is not what NeoDesk writes (wrong types or keys)."""
+    if not isinstance(raw, dict):
+        return None
+    config, monitors, env = raw.get("config", {}), raw.get("monitors", {}), raw.get("env", {})
+    binds, unbinds, shortcuts, gestures = (raw.get(key, []) for key in ("binds", "unbinds", "shortcuts", "gestures"))
+    if not (
+        isinstance(config, dict)
+        and not _has_none(config)
+        and isinstance(monitors, dict)
+        and all(isinstance(fields, dict) and not _has_none(fields) for fields in monitors.values())
+        and isinstance(env, dict)
+        and all(isinstance(value, str) for value in env.values())
+        and isinstance(binds, list)
+        and isinstance(unbinds, list)
+        and isinstance(shortcuts, list)
+        and isinstance(gestures, list)
+    ):
+        return None
+    parsed_binds = [b for b in map(_bind, binds) if b is not None]
+    parsed_shortcuts = [b for b in map(_bind, shortcuts) if b is not None]
+    parsed_gestures = [g for g in map(_gesture, gestures) if g is not None]
+    if (len(parsed_binds), len(parsed_shortcuts), len(parsed_gestures)) != (len(binds), len(shortcuts), len(gestures)):
+        return None
+    return HyprSettings(
+        config=config,
+        monitors=monitors,
+        env=env,
+        binds=parsed_binds,
+        unbinds=[str(k) for k in unbinds],
+        shortcuts=parsed_shortcuts,
+        gestures=parsed_gestures,
+    )
+
+
 def _merge(target: dict[str, LuaValue], path: Sequence[str], value: LuaValue | None) -> None:
     node = target
     for key in path[:-1]:
@@ -149,15 +212,7 @@ class Store:
             raw = json.loads(self.state_path.read_text(encoding="utf-8"))
         except OSError, ValueError:
             return HyprSettings()
-        return HyprSettings(
-            config=raw.get("config", {}),
-            monitors=raw.get("monitors", {}),
-            env=raw.get("env", {}),
-            binds=[Bind(**b) for b in raw.get("binds", [])],
-            unbinds=[str(k) for k in raw.get("unbinds", [])],
-            shortcuts=[Bind(**b) for b in raw.get("shortcuts", [])],
-            gestures=[Gesture(**g) for g in raw.get("gestures", [])],
-        )
+        return parse_state(raw) or HyprSettings()  # a state file of the wrong shape starts empty, as a broken one
 
     def _save(self) -> None:
         data = {

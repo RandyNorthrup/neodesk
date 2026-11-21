@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Wrapped
+Exec=env FOO=1 tail --flag
+Categories=Graphics;RasterGraphics;
+Keywords=paint;

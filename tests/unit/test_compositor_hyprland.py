@@ -32,7 +32,7 @@ def test_rotated_outputs_swap_logical_width_and_height() -> None:
     assert laptop.logical_size == (800, 1280)
 
 
-@pytest.mark.parametrize("text", ["not json", "[{}]", '[{"name": "x", "width": "wide"}]'])
+@pytest.mark.parametrize("text", ["not json", "[{}]", '[{"name": "x", "width": "wide"}]', "[1]", "[[]]"])
 def test_unexpected_data_is_a_compositor_error(text: str) -> None:
     with pytest.raises(base.CompositorError):
         hyprland.parse_monitors(text)
