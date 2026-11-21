@@ -2,7 +2,6 @@
 
 import os
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +15,17 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 from neodesk import config  # noqa: E402
 from neodesk.bar import bars, bluez, window  # noqa: E402
 from neodesk.bar.flyouts import bluetooth, frame  # noqa: E402
+from tests.ui.waiting import when  # noqa: E402
 
-STEP_MS = 500
 KEYBOARD = "AA:BB:CC:DD:EE:03"
+FIRST_ROWS = [
+    "Randy's Headphones",
+    "Desk Speaker",
+    "Turn Bluetooth off",
+    "Forget a device…",
+    "Bluetooth settings (bluetui)…",
+]
+FORGET_ROWS = ["Desk Speaker", "Randy's Headphones"]
 
 
 def say(label: str, ok: object) -> None:
@@ -87,97 +94,107 @@ class Scenario:
         self.flyout = bluetooth.BluetoothFlyout(self.cache, self.anchor)
         self.flyout.open()
 
-    def then(self, step: Callable[[], None], ms: int = STEP_MS) -> None:
-        def run() -> bool:
-            step()
-            return False
-
-        GLib.timeout_add(ms, run)
+    def device(self, name: str) -> bluez.DeviceInfo | None:
+        return next((d for d in self.cache.devices() if d.name == name), None)
 
     def start(self) -> bool:
         if len(self.cache.devices()) < 2:
             return True
         self.reopen()
-        self.then(self.opened)
+        when(lambda: labels(self.menu) == FIRST_ROWS and discovering(), self.opened)
         return False
 
     def opened(self) -> None:
-        say(
-            "paired and nearby devices are listed",
-            labels(self.menu)
-            == [
-                "Randy's Headphones",
-                "Desk Speaker",
-                "Turn Bluetooth off",
-                "Forget a device…",
-                "Bluetooth settings (bluetui)…",
-            ],
-        )
+        say("paired and nearby devices are listed", labels(self.menu) == FIRST_ROWS)
         say("it scans while open", discovering())
         bluez_mock().AddDevice("hci0", KEYBOARD, "Keyboard K380")  # found by the scan
-        self.then(self.found)
+        when(lambda: "Keyboard K380" in labels(self.menu), self.found)
 
     def found(self) -> None:
         say("a device found while it is open appears", "Keyboard K380" in labels(self.menu))
         choose(self.menu, "Randy's Headphones")
-        self.then(self.connected)
+        when(
+            lambda: self.connected_and_told("Randy's Headphones") and not discovering(),
+            self.connected,
+        )
+
+    def connected_and_told(self, name: str) -> bool:
+        device = self.device(name)
+        return device is not None and device.connected and f"Connected to {name}" in notifications()
 
     def connected(self) -> None:
-        say(
-            "choosing a paired device connects it",
-            next(d for d in self.cache.devices() if d.name == "Randy's Headphones").connected,
-        )
+        headphones = self.device("Randy's Headphones")
+        say("choosing a paired device connects it", headphones is not None and headphones.connected)
         say("and says so", "Connected to Randy's Headphones" in notifications())
         say("closing stops the scan", not discovering())
         self.reopen()
-        self.then(self.pair)
+        when(lambda: "Desk Speaker" in labels(self.menu), self.pair)
 
     def pair(self) -> None:
         choose(self.menu, "Desk Speaker")
-        self.then(self.paired, STEP_MS * 2)
+        when(self.paired_and_told, self.paired)
+
+    def paired_and_told(self) -> bool:
+        speaker = self.device("Desk Speaker")
+        return (
+            speaker is not None
+            and speaker.paired
+            and speaker.connected
+            and {"Paired with Desk Speaker", "Connected to Desk Speaker"} <= set(notifications())
+        )
 
     def paired(self) -> None:
-        speaker = next(d for d in self.cache.devices() if d.name == "Desk Speaker")
-        say("choosing a nearby device pairs and connects it", speaker.paired and speaker.connected)
+        speaker = self.device("Desk Speaker")
+        say(
+            "choosing a nearby device pairs and connects it",
+            speaker is not None and speaker.paired and speaker.connected,
+        )
         say("each step is told", {"Paired with Desk Speaker", "Connected to Desk Speaker"} <= set(notifications()))
         self.reopen()
-        self.then(self.forget)
+        when(lambda: "Forget a device…" in labels(self.menu), self.forget)
 
     def forget(self) -> None:
         choose(self.menu, "Forget a device…")
-        self.then(self.forget_list)
+        when(self.forget_list_shown, self.forget_list)
+
+    def forget_list_shown(self) -> bool:
+        assert self.flyout is not None
+        follow_up = self.flyout.follow_up
+        return follow_up is not None and follow_up.is_open and labels(follow_up) == FORGET_ROWS
 
     def forget_list(self) -> None:
         assert self.flyout is not None
         follow_up = self.flyout.follow_up
-        say(
-            "forget a device opens the list of paired devices",
-            follow_up is not None and follow_up.is_open and labels(follow_up) == ["Desk Speaker", "Randy's Headphones"],
-        )
-        if follow_up is not None:
+        say("forget a device opens the list of paired devices", self.forget_list_shown())
+        if follow_up is not None and follow_up.is_open:
             choose(follow_up, "Randy's Headphones")
-        self.then(self.forgotten)
+        when(lambda: self.device("Randy's Headphones") is None, self.forgotten)
 
     def forgotten(self) -> None:
-        say("choosing one forgets it", "Randy's Headphones" not in [d.name for d in self.cache.devices()])
+        say("choosing one forgets it", self.device("Randy's Headphones") is None)
         self.reopen()
-        self.then(self.power_off)
+        when(lambda: "Turn Bluetooth off" in labels(self.menu), self.power_off)
 
     def power_off(self) -> None:
         choose(self.menu, "Turn Bluetooth off")
-        self.then(self.off)
+        when(self.off_and_told, self.off)
+
+    def off_and_told(self) -> bool:
+        _path, adapter = self.cache.adapter()
+        return not adapter.get("Powered") and "Bluetooth off" in notifications()
 
     def off(self) -> None:
-        _path, adapter = self.cache.adapter()
-        say("turning Bluetooth off is done and told", not adapter.get("Powered") and "Bluetooth off" in notifications())
+        say("turning Bluetooth off is done and told", self.off_and_told())
         self.reopen()
-        self.then(self.off_menu)
+        when(self.off_menu_shown, self.off_menu)
+
+    def off_menu_shown(self) -> bool:
+        return (
+            not discovering() and "Bluetooth is off" in labels(self.menu) and "Turn Bluetooth on" in labels(self.menu)
+        )
 
     def off_menu(self) -> None:
-        say(
-            "while off, nothing scans and the menu says so",
-            not discovering() and "Bluetooth is off" in labels(self.menu) and "Turn Bluetooth on" in labels(self.menu),
-        )
+        say("while off, nothing scans and the menu says so", self.off_menu_shown())
         self.menu.close()
         manager = bars.Bars(config.BarConfig(), self.display, bars.Feeds(None, None, None, None), Path.home())
         manager.bluez = self.cache
@@ -200,7 +217,7 @@ def main() -> int:
     loop = GLib.MainLoop()
     scenario = Scenario(display, loop)
     GLib.timeout_add(100, scenario.start)
-    GLib.timeout_add_seconds(40, loop.quit)
+    GLib.timeout_add_seconds(55, loop.quit)
     loop.run()
     return 0
 

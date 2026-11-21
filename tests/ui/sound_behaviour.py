@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
 from pathlib import Path
 
 from neodesk.ui import layer_shell
@@ -17,12 +16,13 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 from neodesk import config  # noqa: E402
 from neodesk.bar import audio, bars, text, window  # noqa: E402
 from neodesk.bar.flyouts import frame, sound  # noqa: E402
+from tests.ui.waiting import when  # noqa: E402
 
 CONFIG = Path(__file__).parents[1] / "fixtures" / "pipewire" / "null-sink.conf"
 PIPEWIRE = shutil.which("pipewire") or "/usr/bin/pipewire"
 PW_METADATA = shutil.which("pw-metadata") or "/usr/bin/pw-metadata"
-STEP_MS = 400
 START_S = 5.0
+FIRST_ROWS = ["Test sink", "Second test sink", "Test microphone", "Mute output", "Mute microphone"]
 
 
 def say(label: str, ok: object) -> None:
@@ -72,78 +72,85 @@ class Scenario:
         self.flyout = sound.SoundFlyout(self.output, self.anchor)
         self.flyout.open()
 
-    def then(self, step: Callable[[], None]) -> None:
-        def run() -> bool:
-            step()
-            return False
-
-        GLib.timeout_add(STEP_MS, run)
-
     def ready(self) -> bool:
         if len(self.output.devices) < 3 or not all(d.volume for d in self.output.devices.values()):
             return True
         self.reopen()
-        self.then(self.opened)
+        when(self.listed, self.opened)
         return False
+
+    def listed(self) -> bool:
+        return names(self.menu) == FIRST_ROWS
 
     def opened(self) -> None:
         menu = self.menu
         say("the flyout opens under its item", menu.is_open and len(menu.flyout.windows) == 2)
-        say(
-            "outputs, inputs and actions are listed",
-            names(menu) == ["Test sink", "Second test sink", "Test microphone", "Mute output", "Mute microphone"],
-        )
+        say("outputs, inputs and actions are listed", self.listed())
         selected = menu.listbox.get_selected_row()
         say(
             "it starts on the current output",
             isinstance(selected, frame.MenuRow) and selected.item.active and selected.item.cells["name"] == "Test sink",
         )
         say("the sliders show the defaults' volumes", [c.value for c, _s, _l in menu.sliders] == [100, 100])
-        menu.search.set_text("second")
-        self.then(self.searched)
+        menu.search.set_text("second")  # the entry reports the change after its search delay
+        when(lambda: names(self.menu) == ["Second test sink"], self.searched)
 
     def searched(self) -> None:
         say("typing filters the rows", names(self.menu) == ["Second test sink"])
         self.menu.search.emit("activate")
-        self.then(self.chosen)
+        when(lambda: not self.menu.is_open and self.default_is_second(), self.chosen)
 
-    def chosen(self) -> None:
+    def default_is_second(self) -> bool:
+        """Whether PipeWire has stored the second sink as the configured default."""
         configured = subprocess.run(  # noqa: S603 - pw-metadata against the test's own PipeWire
             [PW_METADATA, "-n", "default"], capture_output=True, text=True, timeout=5, check=False
         ).stdout
+        return '"name": "test-sink-2"' in configured
+
+    def chosen(self) -> None:
         say("choosing a row closes the flyout", not self.menu.is_open)
-        say("and makes that output the default", '"name": "test-sink-2"' in configured)
-        self.reopen()
-        self.then(self.slid)
+        say("and makes that output the default", self.default_is_second())
+        # the next flyout's output slider is the default's: wait until WirePlumber has made it the default
+        when(lambda: self.default_name(audio.SINK) == "test-sink-2", self.slid)
+
+    def default_name(self, media_class: str) -> str:
+        device = self.output.default(media_class)
+        return device.name if device is not None else ""
 
     def slid(self) -> None:
+        self.reopen()
         _control, slider, value_label = self.menu.sliders[0]
         slider.set_value(30)
         say("dragging the output slider sets its volume", value_label.get_label() == "30%")
-        self.then(self.set_at_once)
+        when(self.set_while_dragging, self.set_at_once)
+
+    def set_while_dragging(self) -> bool:
+        """Whether PipeWire reports the volume set by the slider (the slider is never released)."""
+        default = self.output.default(audio.SINK)
+        return default is not None and default.volume == text.VolumeState(30, muted=False)
 
     def set_at_once(self) -> None:
-        default = self.output.default(audio.SINK)
-        say("at once", default is not None and default.volume == text.VolumeState(30, muted=False))
+        say("at once", self.set_while_dragging())
         microphone = self.output.default(audio.SOURCE)
         assert microphone is not None
         self.output.set_volume(microphone.id, 55)  # changed elsewhere while the flyout is open
-        self.then(self.followed)
+        when(self.followed_elsewhere, self.followed)
+
+    def followed_elsewhere(self) -> bool:
+        menu = self.menu
+        cells = next(r.item.cells for r in rows(menu) if r.item.cells.get("name") == "Test microphone")
+        return cells["volume"] == "55%" and [c.value for c, _s, _l in menu.sliders][1] == 55
 
     def followed(self) -> None:
         menu = self.menu
-        cells = next(r.item.cells for r in rows(menu) if r.item.cells.get("name") == "Test microphone")
-        say(
-            "an open flyout follows changes made elsewhere",
-            cells["volume"] == "55%" and [c.value for c, _s, _l in menu.sliders][1] == 55,
-        )
+        say("an open flyout follows changes made elsewhere", self.followed_elsewhere())
         popup = menu.flyout.windows[-1]
         keys = next(c for c in popup.observe_controllers() if c.get_name() == frame.KEYS_CONTROLLER)
         keys.emit("key-pressed", Gdk.KEY_Escape, 0, Gdk.ModifierType(0))
         say("Esc closes it", not menu.is_open)
         say("and it stops following the devices", len(self.output.listeners) == 1)
         self.reopen()
-        self.then(self.clicked_away)
+        when(lambda: self.menu.is_open, self.clicked_away)
 
     def clicked_away(self) -> None:
         catcher = self.menu.flyout.windows[0]
@@ -186,7 +193,7 @@ def main() -> int:
     loop = GLib.MainLoop()
     scenario = Scenario(display, audio.Audio(lambda: None), loop)
     GLib.timeout_add(100, scenario.ready)
-    GLib.timeout_add_seconds(30, loop.quit)
+    GLib.timeout_add_seconds(45, loop.quit)
     loop.run()
     daemon.terminate()
     daemon.wait(timeout=5)
