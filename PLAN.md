@@ -242,8 +242,11 @@ line changes (old ones kept as `*.before-reconcile`) and check out against the f
 
 Performance findings (for the performance pass):
 
-- The bar, live on the reference machine (2026-11-20, 26 min after start): 0.05 % CPU and 1.5 wakeups/s at idle, but
-  265 MB resident; where that memory goes (GTK, typelibs, libnm, WirePlumber, thumbnail textures) is to be measured.
+- Measured live on the reference machine (2026-11-21, the installed package, a minute after a restart, nothing
+  open): the warm host 3.1 % of one core and 86 wakeups/s, all on its main thread and nearly all the resting orb's
+  animation (20 frames/s by design; budget < 5 %, AC-DOCK-6), 131 MB proportional memory (295 MB resident, the rest
+  shared GTK, Mesa and typelibs); the bar 1 wakeup/s, 85 MB proportional (252 MB resident); the file index 23 MB
+  proportional. The bar's earlier 265 MB resident was mostly shared libraries (proportional 118 MB then).
 - Fixed: All applications rebuilt its grid and re-ran three pacman queries on every open, holding the warm host up
   to seconds; the UI tests' first frames compiled GTK's shaders in software with an empty Mesa cache (6-7 s).
 - The warm host opens its socket before it builds its surfaces, so a request in its first second or so (a dock or
