@@ -20,7 +20,7 @@ use crate::audio::{self, Audio, Device};
 pub const NAME: &str = "audio-menu";
 const TITLE: &str = "Sound";
 const PLACEHOLDER: &str = "Search outputs & inputs";
-/// The MacBook's own audio (Apple T2).
+/// The `MacBook`'s own audio (Apple T2).
 const T2_AUDIO: &str = "pci-0000_01_00.3";
 /// T2 nodes whose PipeWire names are generic.
 const FRIENDLY: [(&str, &str, &str); 3] = [
@@ -117,8 +117,8 @@ pub fn build(output: &Rc<Audio>) -> (Vec<Section>, Vec<Control>) {
     for (default, noun) in [(out_default.as_ref(), "output"), (in_default.as_ref(), "microphone")] {
         let Some(default) = default else { continue };
         let (percent, muted) = level(default);
-        let (muter, id) = (Rc::clone(output), default.id);
-        let mute: Action = Rc::new(move || muter.set_muted(id, !muted));
+        let (target, id) = (Rc::clone(output), default.id);
+        let mute: Action = Rc::new(move || target.set_muted(id, !muted));
         actions.items.push(
             Item::new(label(&format!("{} {noun}", if muted { "Unmute" } else { "Mute" })), Some(mute))
                 .key(&format!("mute-{noun}")),
@@ -172,7 +172,7 @@ impl SoundFlyout {
             if let Some(flyout) = weak.upgrade() {
                 let (sections, controls) = build(&flyout.output);
                 let values: Vec<i64> = controls.iter().map(|c| c.value).collect();
-                flyout.menu.update(sections, &values, None);
+                flyout.menu.update(&sections, &values, None);
             }
         }));
         self.listener.set(Some(key));

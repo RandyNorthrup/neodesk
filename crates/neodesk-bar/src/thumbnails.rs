@@ -23,7 +23,7 @@ use futures_util::StreamExt;
 use gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
-use gtk4::{gdk, glib, graphene, gsk};
+use gtk4::{gdk, glib};
 use neodesk_core::config::{self, BarConfig};
 use serde_json::Value;
 
@@ -110,13 +110,11 @@ pub fn options_of(settings: &BarConfig, home: &Path) -> Options {
     let wallpaper = if settings.preview_wallpaper.is_empty() {
         None
     } else {
-        match config::expand_home(&settings.preview_wallpaper, home) {
-            Ok(path) => Some(path),
-            Err(_) => {
-                log::warn("the thumbnails' wallpaper must be an absolute path or start with ~/");
-                None
-            }
+        let path = config::expand_home(&settings.preview_wallpaper, home).ok();
+        if path.is_none() {
+            log::warn("the thumbnails' wallpaper must be an absolute path or start with ~/");
         }
+        path
     };
     Options { width: settings.preview_width, background, wallpaper, fit: Fit::of(&settings.preview_wallpaper_fit) }
 }
@@ -251,8 +249,8 @@ fn draw_scaled(src: &Pixbuf, dest: &Pixbuf, origin: (f64, f64), factor: (f64, f6
 fn backdrop(size: (i32, i32), options: &Options, wallpaper: Option<&Pixbuf>) -> Option<Pixbuf> {
     let (tw, th) = size;
     let canvas = Pixbuf::new(Colorspace::Rgb, true, BITS_PER_SAMPLE, tw, th)?;
-    let [r, g, b, a] = options.background.map(u32::from);
-    canvas.fill((r << 24) | (g << 16) | (b << 8) | a);
+    let [red, green, blue, alpha] = options.background.map(u32::from);
+    canvas.fill((red << 24) | (green << 16) | (blue << 8) | alpha);
     if let Some(wallpaper) = wallpaper {
         let (iw, ih) = (f64::from(wallpaper.width()), f64::from(wallpaper.height()));
         let (mut sx, mut sy) = (f64::from(tw) / iw, f64::from(th) / ih);
@@ -335,13 +333,10 @@ fn start_capture(stable_id: &str) -> Option<Child> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn();
-    match child {
-        Ok(child) => Some(child),
-        Err(_) => {
-            log::warn("grim could not be started; window thumbnails need grim 1.5 or later");
-            None
-        }
+    if child.is_err() {
+        log::warn("grim could not be started; window thumbnails need grim 1.5 or later");
     }
+    child.ok()
 }
 
 /// The picture `child` sends, or None when it fails or does not finish within the timeout.
@@ -380,13 +375,11 @@ fn capture_windows(windows: &[Window]) -> Vec<Option<glib::Bytes>> {
 /// The image drawn behind the windows, or None (none set, or unreadable: logged).
 fn load_wallpaper(path: Option<&Path>) -> Option<Pixbuf> {
     let path = path.filter(|p| p.is_file())?;
-    match Pixbuf::from_file(path) {
-        Ok(pixbuf) => Some(pixbuf),
-        Err(_) => {
-            log::warn(&format!("the thumbnails' wallpaper {} could not be read", path.display()));
-            None
-        }
+    let pixbuf = Pixbuf::from_file(path).ok();
+    if pixbuf.is_none() {
+        log::warn(&format!("the thumbnails' wallpaper {} could not be read", path.display()));
     }
+    pixbuf
 }
 
 /// A finished picture's pixels, sent from the worker to the main loop.
@@ -414,11 +407,11 @@ fn worker(jobs: &mpsc::Receiver<Job>, options: &Arc<Mutex<Options>>, done: &asyn
             capture_windows(&layout.windows).into_iter().map(|shot| shot.and_then(|s| decode_ppm(&s))).collect();
         let size = thumbnail_size(layout.monitor, width_px);
         let current = options.lock().map(|o| o.clone()).unwrap_or_default();
-        if !backdrops.contains_key(&size) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = backdrops.entry(size) {
             // The full-size wallpaper is read only to make a backdrop for a new size, then let go.
             let wallpaper = load_wallpaper(current.wallpaper.as_deref());
             if let Some(made) = backdrop(size, &current, wallpaper.as_ref()) {
-                backdrops.insert(size, made);
+                slot.insert(made);
             }
         }
         let picture = backdrops.get(&size).and_then(|under| compose(&layout, &shots, under)).map(|canvas| {
@@ -430,6 +423,9 @@ fn worker(jobs: &mpsc::Receiver<Job>, options: &Arc<Mutex<Options>>, done: &asyn
         }
     }
 }
+
+/// Told which workspace got a new picture.
+pub type Captured = Rc<dyn Fn(&str)>;
 
 /// A workspace's last thumbnail.
 #[derive(Clone)]
@@ -450,13 +446,13 @@ pub struct Store {
     /// The pictures, by workspace name.
     pub pictures: RefCell<HashMap<String, Picture>>,
     capturing: RefCell<HashSet<String>>,
-    listeners: RefCell<Vec<(u64, Rc<dyn Fn(&str)>)>>,
+    listeners: RefCell<Vec<(u64, Captured)>>,
     next_listener: Cell<u64>,
     active: RefCell<String>,
     leaving: RefCell<Vec<String>>,
     leave_source: RefCell<Option<glib::SourceId>>,
     jobs: mpsc::Sender<Job>,
-    _results: RefCell<Option<glib::JoinHandle<()>>>,
+    results: RefCell<Option<glib::JoinHandle<()>>>,
 }
 
 impl Store {
@@ -485,7 +481,7 @@ impl Store {
             leaving: RefCell::new(Vec::new()),
             leave_source: RefCell::new(None),
             jobs,
-            _results: RefCell::new(None),
+            results: RefCell::new(None),
         });
         let weak = Rc::downgrade(&store);
         let handle = dbus::spawn(async move {
@@ -494,12 +490,12 @@ impl Store {
                 store.show_composed(composed);
             }
         });
-        store._results.replace(Some(handle));
+        store.results.replace(Some(handle));
         store
     }
 
     /// Start telling `listener` which workspace got a new picture; the returned key stops it.
-    pub fn listen(&self, listener: Rc<dyn Fn(&str)>) -> u64 {
+    pub fn listen(&self, listener: Captured) -> u64 {
         let key = self.next_listener.get();
         self.next_listener.set(key + 1);
         self.listeners.borrow_mut().push((key, listener));
@@ -625,7 +621,7 @@ impl Store {
                 return;
             }
         };
-        let width = self.options.lock().map(|o| o.width).unwrap_or(WIDTH_PX);
+        let width = self.options.lock().map_or(WIDTH_PX, |o| o.width);
         let job = Job::Compose { name: name.to_owned(), layout, width_px: width * i64::from(self.scale) };
         if self.jobs.send(job).is_ok() {
             self.capturing.borrow_mut().insert(name.to_owned());
@@ -642,7 +638,7 @@ impl Store {
         let texture = gdk::MemoryTexture::new(width, height, format, &bytes, stride).upcast();
         let picture = Picture { texture, captured_at: Instant::now(), scale: self.scale };
         self.pictures.borrow_mut().insert(composed.name.clone(), picture);
-        let listeners: Vec<Rc<dyn Fn(&str)>> = self.listeners.borrow().iter().map(|(_, l)| Rc::clone(l)).collect();
+        let listeners: Vec<Captured> = self.listeners.borrow().iter().map(|(_, l)| Rc::clone(l)).collect();
         for listener in listeners {
             listener(&composed.name);
         }
@@ -657,7 +653,13 @@ impl Store {
 // The thumbnail widget ----------------------------------------------------------------------------------------------
 
 mod thumbnail {
-    use super::*;
+    use std::cell::RefCell;
+
+    use gtk4::prelude::*;
+    use gtk4::subclass::prelude::*;
+    use gtk4::{glib, graphene, gsk};
+
+    use super::{Picture, logical_size};
 
     #[derive(Default)]
     pub struct Thumbnail {
@@ -676,7 +678,7 @@ mod thumbnail {
     impl WidgetImpl for Thumbnail {
         fn measure(&self, orientation: gtk4::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let Some(picture) = self.picture.borrow().clone() else { return (0, 0, -1, -1) };
-            let (width, height) = super::logical_size(&picture);
+            let (width, height) = logical_size(&picture);
             let size = if orientation == gtk4::Orientation::Horizontal { width } else { height };
             (size, size, -1, -1)
         }
@@ -716,9 +718,9 @@ impl Thumbnail {
     }
 
     /// Draw `picture` (resizing when its logical size changed).
-    pub fn show_picture(&self, picture: Picture) {
+    pub fn show_picture(&self, picture: &Picture) {
         let old = self.imp().picture.replace(Some(picture.clone()));
-        if old.is_none_or(|old| logical_size(&old) != logical_size(&picture)) {
+        if old.is_none_or(|old| logical_size(&old) != logical_size(picture)) {
             self.queue_resize();
         }
         self.queue_draw();
@@ -737,9 +739,9 @@ pub struct Preview {
 impl Preview {
     /// Previews from `store`, shown in the bar's `tooltip`.
     #[must_use]
-    pub fn new(store: Rc<Store>, tooltip: Tooltip) -> Rc<Self> {
+    pub fn new(store: &Rc<Store>, tooltip: Tooltip) -> Rc<Self> {
         let preview = Rc::new(Self {
-            store: Rc::clone(&store),
+            store: Rc::clone(store),
             tooltip,
             thumbnail: Thumbnail::new(),
             name: RefCell::new(String::new()),
@@ -785,7 +787,7 @@ impl Preview {
         self.store.refresh(name);
         let picture = self.store.pictures.borrow().get(name).cloned()?; // nothing captured yet: no preview
         self.name.replace(name.to_owned());
-        self.thumbnail.show_picture(picture);
+        self.thumbnail.show_picture(&picture);
         Some(self.thumbnail.clone().upcast())
     }
 
@@ -793,7 +795,7 @@ impl Preview {
         if name == self.showing()
             && let Some(picture) = self.store.pictures.borrow().get(name).cloned()
         {
-            self.thumbnail.show_picture(picture); // the fresh capture replaces the last one
+            self.thumbnail.show_picture(&picture); // the fresh capture replaces the last one
         }
     }
 }

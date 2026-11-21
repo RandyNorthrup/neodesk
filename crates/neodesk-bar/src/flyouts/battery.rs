@@ -67,7 +67,7 @@ pub fn duration(seconds: f64) -> String {
     }
 }
 
-fn owned(value: Value<'_>) -> OwnedValue {
+fn owned(value: &Value<'_>) -> OwnedValue {
     value.try_to_owned().unwrap_or_else(|_| OwnedValue::from(false))
 }
 
@@ -97,13 +97,13 @@ pub fn sysfs_props(battery: &Path, supplies: &Path) -> Props {
         (Some(v), Some(a)) if v != 0 && a != 0 => v as f64 * a.abs() as f64 / MICRO,
         _ => 0.0,
     };
-    props.insert("EnergyRate".into(), owned(Value::F64(rate)));
+    props.insert("EnergyRate".into(), owned(&Value::F64(rate)));
     let full = int(&battery.join("charge_full")).filter(|v| *v != 0).or_else(|| int(&battery.join("energy_full")));
     let design = int(&battery.join("charge_full_design"))
         .filter(|v| *v != 0)
         .or_else(|| int(&battery.join("energy_full_design")));
     if let (Some(full), Some(design)) = (full.filter(|v| *v != 0), design.filter(|v| *v != 0)) {
-        props.insert("Capacity".into(), owned(Value::F64(FULL_PERCENT * full as f64 / design as f64)));
+        props.insert("Capacity".into(), owned(&Value::F64(FULL_PERCENT * full as f64 / design as f64)));
     }
     if let Some(cycles) = int(&battery.join("cycle_count")) {
         props.insert("ChargeCycles".into(), OwnedValue::from(cycles));
@@ -174,7 +174,7 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
     let mut modes = Section::new("POWER MODE", None);
     match source.profile.borrow().clone() {
         None => {
-            modes.items.push(Item::new(label("Power modes unavailable (power-profiles-daemon is not running)"), None))
+            modes.items.push(Item::new(label("Power modes unavailable (power-profiles-daemon is not running)"), None));
         }
         Some(profile) => {
             for (key, name, detail) in PROFILES {
@@ -243,7 +243,7 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
 #[must_use]
 pub fn info_of(source: &Power) -> Vec<(String, String)> {
     let mut props = source.battery.borrow().clone();
-    let has_percentage = props.get("Percentage").is_some();
+    let has_percentage = props.contains_key("Percentage");
     if !has_percentage {
         props = sysfs_props(Path::new(BATTERY), Path::new(SUPPLIES));
     } else if let Some(on_battery) = source.on_battery.get() {
@@ -291,7 +291,7 @@ impl BatteryFlyout {
             let weak = Rc::downgrade(self);
             move || {
                 if let Some(flyout) = weak.upgrade() {
-                    flyout.menu.update(build(&flyout.source, &flyout.awake), &[], Some(info_of(&flyout.source)));
+                    flyout.menu.update(&build(&flyout.source, &flyout.awake), &[], Some(info_of(&flyout.source)));
                 }
             }
         };

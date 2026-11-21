@@ -36,7 +36,7 @@ pub const NAMESPACE: &str = "neodesk-bar";
 const LEFT_BUTTON: u32 = 1;
 const RIGHT_BUTTON: u32 = 3;
 const SHELL: &str = "/bin/sh";
-/// Read by the flyouts' dropdown.py: "x,width,bar_width" of the clicked item.
+/// Read by the flyouts' dropdown.py: `x,width,bar_width` of the clicked item.
 pub const ANCHOR_ENV: &str = "DROPDOWN_ANCHOR";
 /// NeoDesk's own preload must not reach the commands it starts.
 const DROPPED_ENV: [&str; 1] = ["LD_PRELOAD"];
@@ -95,6 +95,9 @@ pub fn run_command(command: &str, anchor: &str) {
     }
 }
 
+/// Runs a click command (the command, the item's place).
+pub type Run = Rc<dyn Fn(&str, &str)>;
+
 /// Opens an item's built-in flyout under it (false: it has none).
 pub type OpenFlyout = Rc<dyn Fn(&str, Anchor) -> bool>;
 
@@ -106,7 +109,7 @@ pub struct Wiring {
     /// Show a workspace.
     pub switch_to: Rc<dyn Fn(i64)>,
     /// Run a click command (the command, the item's place).
-    pub run: Rc<dyn Fn(&str, &str)>,
+    pub run: Run,
     /// The thumbnails.
     pub previews: Option<Rc<Store>>,
     /// The built-in flyouts.
@@ -158,7 +161,7 @@ struct BarInner {
     workspace_buttons: RefCell<Vec<(i64, gtk4::Button)>>,
     preview: Option<Rc<Preview>>,
     commands: RefCell<Commands>,
-    run: Rc<dyn Fn(&str, &str)>,
+    run: Run,
     switch_to: Rc<dyn Fn(i64)>,
     flyout: Option<OpenFlyout>,
 }
@@ -186,7 +189,7 @@ impl Bar {
             monitor: monitor.clone(),
             window: window.clone(),
             workspace_box: workspace_box.clone(),
-            preview: wiring.previews.as_ref().map(|store| Preview::new(Rc::clone(store), tooltip.clone())),
+            preview: wiring.previews.as_ref().map(|store| Preview::new(store, tooltip.clone())),
             tooltip,
             tips: RefCell::new(HashMap::new()),
             items: RefCell::new(HashMap::new()),
@@ -288,7 +291,7 @@ impl Bar {
         Anchor { monitor: self.0.monitor.clone(), x, width, bar_width: self.0.window.width() }
     }
 
-    /// Where `widget` is on the bar: "x,width,bar_width" (what the flyouts read from Waybar before).
+    /// Where `widget` is on the bar: `x,width,bar_width` (what the flyouts read from Waybar before).
     #[must_use]
     pub fn anchor(&self, widget: &gtk4::Widget) -> String {
         let (x, width) = self.bounds(widget);

@@ -210,8 +210,23 @@ impl Bars {
             }
         }));
         bars.0.volume.replace(Some(volume));
-        if let Some(hyprland) = &hyprland {
-            let weak = Rc::downgrade(&bars.0);
+        bars.follow_sources();
+        bars.watch_battery(system_bus.as_ref());
+        let wiring = bars.wiring(settings);
+        bars.0.wiring.replace(Some(wiring));
+        let weak = Rc::downgrade(&bars.0);
+        bars.0.monitors.connect_items_changed(move |_, _, _, _| {
+            if let Some(inner) = weak.upgrade() {
+                Bars(inner).sync();
+            }
+        });
+        bars
+    }
+
+    /// Follow every source that changes what the bars show: Hyprland, the clock, BlueZ and NetworkManager.
+    fn follow_sources(&self) {
+        if let Some(hyprland) = &self.0.hyprland {
+            let weak = Rc::downgrade(&self.0);
             hyprland.watch(
                 Rc::new(move || {
                     if let Some(inner) = weak.upgrade() {
@@ -226,7 +241,7 @@ impl Bars {
                 &sources::WORKSPACE_EVENTS,
             );
         }
-        let weak = Rc::downgrade(&bars.0);
+        let weak = Rc::downgrade(&self.0);
         sources::watch_minutes(Rc::new(move || {
             if let Some(inner) = weak.upgrade() {
                 if let Some(now) = now() {
@@ -235,16 +250,16 @@ impl Bars {
                 Bars(inner).refresh();
             }
         }));
-        let weak = Rc::downgrade(&bars.0);
-        bars.0.bluez.listeners.add(Rc::new(move || {
+        let weak = Rc::downgrade(&self.0);
+        self.0.bluez.listeners.add(Rc::new(move || {
             if let Some(inner) = weak.upgrade() {
                 let state = inner.bluez.state();
                 inner.state.borrow_mut().bluetooth = state;
                 Bars(inner).refresh();
             }
         }));
-        if let Some(network) = &network {
-            let weak = Rc::downgrade(&bars.0);
+        if let Some(network) = &self.0.network {
+            let weak = Rc::downgrade(&self.0);
             let coalesce = Coalesce::new(Rc::new(move || {
                 if let Some(inner) = weak.upgrade() {
                     let state = inner.network.as_ref().map_or_else(NetworkState::offline, |n| n.network_state());
@@ -260,12 +275,15 @@ impl Bars {
                 }
             }));
         }
-        bars.watch_battery(system_bus.as_ref());
-        let weak = Rc::downgrade(&bars.0);
+    }
+
+    /// What the bars' items do.
+    fn wiring(&self, settings: &BarConfig) -> Wiring {
+        let weak = Rc::downgrade(&self.0);
         let open: window::OpenFlyout =
             Rc::new(move |item, anchor| weak.upgrade().is_some_and(|inner| Bars(inner).open_flyout(item, anchor)));
-        let weak = Rc::downgrade(&bars.0);
-        let wiring = Wiring {
+        let weak = Rc::downgrade(&self.0);
+        Wiring {
             commands: Commands::of(settings),
             switch_to: Rc::new(move |workspace| {
                 if let Some(hyprland) = weak.upgrade().and_then(|inner| inner.hyprland.clone()) {
@@ -273,18 +291,10 @@ impl Bars {
                 }
             }),
             run: Rc::new(window::run_command),
-            previews: bars.0.previews.clone(),
+            previews: self.0.previews.clone(),
             flyout: Some(open),
             browse: Rc::new(Browse::default()),
-        };
-        bars.0.wiring.replace(Some(wiring));
-        let weak = Rc::downgrade(&bars.0);
-        bars.0.monitors.connect_items_changed(move |_, _, _, _| {
-            if let Some(inner) = weak.upgrade() {
-                Bars(inner).sync();
-            }
-        });
-        bars
+        }
     }
 
     /// Call the battery's refresh when UPower reports a change, and every minute in any case.
@@ -393,6 +403,7 @@ impl Bars {
     /// Open `item`'s built-in flyout under it, or close it when it is already open; false when it has none.
     ///
     /// As Waybar's menus did: a second click on the item closes its flyout, a click on another item swaps them.
+    #[allow(clippy::must_use_candidate)] // the click that opens a flyout has nothing to do with the answer
     pub fn open_flyout(&self, item: &str, anchor: Anchor) -> bool {
         if !FLYOUT_ITEMS.contains(&item) || (item == "network" && self.0.network.is_none()) {
             return false;
@@ -412,7 +423,7 @@ impl Bars {
             "battery" => {
                 Flyout::Battery(BatteryFlyout::new(Rc::clone(&self.0.power), Rc::clone(&self.0.keep_awake), anchor))
             }
-            "bluetooth" => Flyout::Bluetooth(BluetoothFlyout::new(Rc::clone(&self.0.bluez), anchor)),
+            "bluetooth" => Flyout::Bluetooth(BluetoothFlyout::new(&self.0.bluez, anchor)),
             _ => {
                 let Some(network) = self.0.network.clone() else { return false };
                 Flyout::Network(NetworkFlyout::new(network, anchor, self.0.network_notify.clone(), None))

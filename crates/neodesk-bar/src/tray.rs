@@ -207,6 +207,9 @@ fn tooltip_of(value: Option<&OwnedValue>) -> String {
     [text(2), text(3)].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
+/// `ToolTip`: (icon name, icon pixmaps, title, text).
+type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
+
 /// The properties of a `GetAll` reply when they have the types the specification gives (read without copying
 /// every pixel into a variant: the common case).
 #[derive(serde::Deserialize, zbus::zvariant::Type, Default)]
@@ -234,7 +237,7 @@ struct Typed {
     #[serde(rename = "ItemIsMenu", with = "zbus::zvariant::as_value::optional")]
     item_is_menu: Option<bool>,
     #[serde(rename = "ToolTip", with = "zbus::zvariant::as_value::optional")]
-    tool_tip: Option<(String, Vec<(i32, i32, Vec<u8>)>, String, String)>,
+    tool_tip: Option<ToolTip>,
 }
 
 fn pixmaps(list: Option<Vec<(i32, i32, Vec<u8>)>>) -> Vec<Pixmap> {
@@ -313,6 +316,8 @@ mod watcher_interface {
         pub changed: mpsc::UnboundedSender<()>,
     }
 
+    // The method signatures are the StatusNotifierWatcher interface: arguments not used are still part of it.
+    #[allow(clippy::unused_self, clippy::used_underscore_binding)]
     #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
     impl WatcherInterface {
         async fn register_status_notifier_item(
@@ -334,9 +339,10 @@ mod watcher_interface {
 
         async fn register_status_notifier_host(
             &self,
-            _service: String,
+            service: String,
             #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
         ) {
+            let _ = service; // every host is told the same: the bar shows the items
             let _ = Self::status_notifier_host_registered(&emitter).await;
         }
 
@@ -393,11 +399,11 @@ impl Watcher {
             let bus = bus.clone();
             dbus::spawn(async move {
                 let _ = bus.object_server().at(WATCHER_PATH, interface).await;
-                let _ = bus.request_name_with_flags(WATCHER, Default::default()).await;
+                let _ = bus.request_name_with_flags(WATCHER, enumflags2::BitFlags::default()).await;
             });
         }
         let on_change = Rc::clone(&changed);
-        let changes = dbus::spawn(async move {
+        let following = dbus::spawn(async move {
             while rx.next().await.is_some() {
                 on_change();
             }
@@ -436,7 +442,7 @@ impl Watcher {
             },
             || {},
         );
-        Self { items, _owners: owners, _changes: changes }
+        Self { items, _owners: owners, _changes: following }
     }
 
     fn keys(&self) -> Vec<String> {
@@ -488,7 +494,7 @@ impl Tray {
         let Some(bus) = bus else { return tray };
         let host = format!("org.kde.StatusNotifierHost-{}", std::process::id());
         let has_owner = glib::MainContext::default().block_on(async {
-            let _ = bus.request_name_with_flags(host.as_str(), Default::default()).await;
+            let _ = bus.request_name_with_flags(host.as_str(), enumflags2::BitFlags::default()).await;
             dbus::call_for::<_, (bool,)>(
                 &bus,
                 (dbus::DBUS, dbus::DBUS_PATH, dbus::DBUS, "NameHasOwner"),
@@ -756,7 +762,7 @@ struct TrayIcon {
 }
 
 impl TrayIcon {
-    fn new(tray: &Tray, item: Item) -> Rc<Self> {
+    fn new(tray: &Tray, item: &Item) -> Rc<Self> {
         let image = gtk4::Image::builder().pixel_size(ICON_PX).build();
         let icon = Rc::new(Self { image: image.clone(), item: RefCell::new(item.clone()), drawn: RefCell::new(None) });
         let click = gtk4::GestureClick::new();
@@ -777,7 +783,7 @@ impl TrayIcon {
                 icon.show_item(&item);
             }
         });
-        icon.show_item(&item);
+        icon.show_item(item);
         icon
     }
 
@@ -839,7 +845,7 @@ impl TrayView {
         match (item, icon) {
             (Some(item), Some(icon)) if item.shown() => icon.show_item(&item),
             (Some(item), None) if item.shown() => {
-                let icon = TrayIcon::new(&self.tray, item);
+                let icon = TrayIcon::new(&self.tray, &item);
                 self.icons.borrow_mut().insert(key.to_owned(), icon);
                 self.place(key);
             }
@@ -1055,9 +1061,7 @@ pub fn entries(layout: &Value<'_>) -> Vec<Entry> {
             _ => 0,
         };
         let icon_name = text(&props, "icon-name");
-        let icon = if !icon_name.is_empty() {
-            Some(Icon::Named(icon_name))
-        } else {
+        let icon = if icon_name.is_empty() {
             match props.get("icon-data") {
                 Some(Value::Array(bytes)) if !bytes.is_empty() && bytes.element_signature().to_string() == "y" => {
                     Some(Icon::Data(
@@ -1066,6 +1070,8 @@ pub fn entries(layout: &Value<'_>) -> Vec<Entry> {
                 }
                 _ => None,
             }
+        } else {
+            Some(Icon::Named(icon_name))
         };
         found.push(Entry {
             id: *id,
@@ -1106,7 +1112,7 @@ pub fn plain_label(label: &str) -> String {
     shown
 }
 
-/// A DBusMenu `shortcut` (`aas`, e.g. [["Control", "q"]]) as GTK labels it ("Ctrl+Q"); the first one only.
+/// A DBusMenu `shortcut` (`aas`, e.g. `[["Control", "q"]]`) as GTK labels it ("Ctrl+Q"); the first one only.
 #[must_use]
 pub fn shortcut_label(value: Option<&Value<'_>>) -> String {
     let Some(Value::Array(shortcuts)) = value else { return String::new() };

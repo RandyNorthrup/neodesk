@@ -45,7 +45,7 @@ const EDITOR: &str = "nm-connection-editor";
 const TERMINAL: &str = "kitty";
 /// `[nmdm] rescan_delay`.
 const RESCAN_DELAY: Duration = Duration::from_secs(5);
-/// networkmanager-dmenu's default notification_timeout.
+/// networkmanager-dmenu's default `notification_timeout`.
 const NOTIFY_TIMEOUT_MS: i32 = 5000;
 const ACTIVATION_WAIT_S: u32 = 30;
 const BAND_24_LIMIT: i64 = 3000;
@@ -65,7 +65,7 @@ pub const COLUMNS: [Column; 5] = [
     Column::dim("type"),
     Column::name("name"),
     Column::dim("detail"),
-    Column { key: "band", end: true, dim: true, name: false, meter: false },
+    Column::dim_end("band"),
     Column::meter("signal"),
 ];
 /// The page NeoDesk opens for a hotel or café network's sign-in (`settings.backends.network.PORTAL_PAGE`).
@@ -133,10 +133,10 @@ pub fn security(point: &AccessPoint) -> String {
     let (flags, wpa, rsn) = (point.flags, point.wpa_flags, point.rsn_flags);
     let mut text = String::new();
     if flags & nm::AP_FLAGS_PRIVACY != 0 && wpa == 0 && rsn == 0 {
-        text = " WEP".to_owned();
+        " WEP".clone_into(&mut text);
     }
     if wpa != 0 {
-        text = " WPA1".to_owned();
+        " WPA1".clone_into(&mut text);
     }
     if rsn & nm::SEC_KEY_MGMT_PSK != 0 {
         text.push_str(" WPA2");
@@ -271,13 +271,19 @@ struct Other {
     action: Action,
 }
 
+/// Starts a program in a scope of its own.
+pub type Spawn = Rc<dyn Fn(&[String])>;
+
+/// What a chosen profile does in a follow-up flyout.
+type Then = Rc<dyn Fn(&NetworkFlyout, &Profile)>;
+
 /// What the flyout reaches outside NetworkManager: pages, programs (started or looked for), the machine's links.
 #[derive(Clone)]
 pub struct Desktop {
     /// Open a page or file with its default program.
     pub open_target: Rc<dyn Fn(&str)>,
     /// Start a program in a scope of its own.
-    pub spawn: Rc<dyn Fn(&[String])>,
+    pub spawn: Spawn,
     /// The machine's internal links (names, MACs).
     pub internal: (HashSet<String>, HashSet<String>),
     /// Whether a program is installed.
@@ -605,7 +611,7 @@ impl NetworkFlyout {
             if follows {
                 let flyout = NetworkFlyout(inner);
                 if let Some(menu) = flyout.menu() {
-                    menu.update(flyout.build(), &[], None);
+                    menu.update(&flyout.build(), &[], None);
                 }
             }
         }));
@@ -725,14 +731,10 @@ impl NetworkFlyout {
                 _ => {
                     // the network was saved twice: ask which profile, as networkmanager-dmenu did
                     let (adapter, path) = (adapter.clone(), path.clone());
-                    flyout.choose(
-                        "Choose a connection",
-                        "CHOOSE CONNECTION",
-                        &saved,
-                        Rc::new(move |f: &NetworkFlyout, c: &Profile| {
-                            f.activate(c, Some(adapter.clone()), Some(path.clone()), &c.id())
-                        }),
-                    );
+                    let then: Then = Rc::new(move |f: &NetworkFlyout, c: &Profile| {
+                        f.activate(c, Some(adapter.clone()), Some(path.clone()), &c.id());
+                    });
+                    flyout.choose("Choose a connection", "CHOOSE CONNECTION", &saved, &then);
                 }
             }
         })
@@ -823,12 +825,12 @@ impl NetworkFlyout {
         });
     }
 
-    fn choose(&self, title: &str, heading: &str, connections: &[Profile], then: Rc<dyn Fn(&NetworkFlyout, &Profile)>) {
+    fn choose(&self, title: &str, heading: &str, connections: &[Profile], then: &Then) {
         let items = connections
             .iter()
             .zip(unique_names(connections))
             .map(|(connection, name)| {
-                let (then, connection) = (Rc::clone(&then), connection.clone());
+                let (then, connection) = (Rc::clone(then), connection.clone());
                 Item::new(label(&name), Some(self.act(move |f| then(f, &connection))))
             })
             .collect();
@@ -847,24 +849,16 @@ impl NetworkFlyout {
         let saved: Vec<Profile> =
             connections.iter().filter(|c| !listed.iter().any(|t| c.is_type(t)) && !is_hotspot(c)).cloned().collect();
         // networkmanager-dmenu listed these as never active, so choosing one always activates it
-        self.choose(
-            "Saved connections",
-            "SAVED CONNECTIONS",
-            &saved,
-            Rc::new(|f: &NetworkFlyout, c: &Profile| f.activate(c, None, None, &c.id())),
-        );
+        let then: Then = Rc::new(|f: &NetworkFlyout, c: &Profile| f.activate(c, None, None, &c.id()));
+        self.choose("Saved connections", "SAVED CONNECTIONS", &saved, &then);
     }
 
     /// Choose a saved profile, confirm, and delete it (never the machine's internal links: see WIRED).
     fn forget(&self) {
         let forgettable: Vec<Profile> =
             self.0.client.connections().into_iter().filter(|c| !self.is_internal(c)).collect();
-        self.choose(
-            "Forget a saved connection",
-            "CHOOSE CONNECTION TO DELETE",
-            &forgettable,
-            Rc::new(|f: &NetworkFlyout, c: &Profile| f.confirm_delete(c)),
-        );
+        let then: Then = Rc::new(|f: &NetworkFlyout, c: &Profile| f.confirm_delete(c));
+        self.choose("Forget a saved connection", "CHOOSE CONNECTION TO DELETE", &forgettable, &then);
     }
 
     fn confirm_delete(&self, connection: &Profile) {
@@ -896,7 +890,7 @@ impl NetworkFlyout {
     }
 }
 
-fn owned(value: Value<'_>) -> OwnedValue {
+fn owned(value: &Value<'_>) -> OwnedValue {
     value.try_to_owned().unwrap_or_else(|_| OwnedValue::from(false))
 }
 
@@ -904,7 +898,7 @@ fn owned(value: Value<'_>) -> OwnedValue {
 /// (NetworkManager asks the password agent for it).
 #[must_use]
 pub fn new_profile(point: &AccessPoint, adapter: &Device, sec: &str) -> HashMap<String, HashMap<String, OwnedValue>> {
-    let text = |s: &str| owned(Value::from(s.to_owned()));
+    let text = |s: &str| owned(&Value::from(s.to_owned()));
     let mut profile = HashMap::new();
     profile.insert(
         "connection".to_owned(),
@@ -916,10 +910,10 @@ pub fn new_profile(point: &AccessPoint, adapter: &Device, sec: &str) -> HashMap<
     );
     let mut wireless = HashMap::from([("mode".to_owned(), text("infrastructure"))]);
     if let Some(ssid) = &point.ssid {
-        wireless.insert("ssid".to_owned(), owned(Value::from(ssid.clone())));
+        wireless.insert("ssid".to_owned(), owned(&Value::from(ssid.clone())));
     }
     if let Some(mac) = nm::hwaddr_aton(&adapter.permanent_hw_address) {
-        wireless.insert("mac-address".to_owned(), owned(Value::from(mac)));
+        wireless.insert("mac-address".to_owned(), owned(&Value::from(mac)));
     }
     profile.insert("802-11-wireless".to_owned(), wireless);
     for config in ["ipv4", "ipv6"] {
@@ -932,7 +926,7 @@ pub fn new_profile(point: &AccessPoint, adapter: &Device, sec: &str) -> HashMap<
             secured.insert("auth-alg".to_owned(), text("open"));
         } else if sec.contains("WEP") {
             secured.insert("key-mgmt".to_owned(), text("None"));
-            secured.insert("wep-key-type".to_owned(), owned(Value::U32(2))); // NM_WEP_KEY_TYPE_PASSPHRASE
+            secured.insert("wep-key-type".to_owned(), owned(&Value::U32(2))); // NM_WEP_KEY_TYPE_PASSPHRASE
         }
         profile.insert("802-11-wireless-security".to_owned(), secured);
     }

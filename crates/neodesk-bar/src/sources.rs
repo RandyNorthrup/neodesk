@@ -286,7 +286,7 @@ impl Hyprland {
         };
         let lines = gio::DataInputStream::new(&connection.input_stream());
         self.0.events.replace(Some(connection));
-        read_events(Rc::downgrade(&self.0), lines);
+        read_events(Rc::downgrade(&self.0), &lines);
     }
 
     /// Call `changed` (coalesced) after any event whose name contains one of `events`.
@@ -300,7 +300,7 @@ impl Hyprland {
     }
 }
 
-fn read_events(hyprland: std::rc::Weak<HyprlandInner>, lines: gio::DataInputStream) {
+fn read_events(hyprland: std::rc::Weak<HyprlandInner>, lines: &gio::DataInputStream) {
     let stream = lines.clone();
     lines.read_line_utf8_async(glib::Priority::DEFAULT, gio::Cancellable::NONE, move |result| {
         let Ok(Some(line)) = result else { return }; // an error, or Hyprland went away
@@ -310,7 +310,7 @@ fn read_events(hyprland: std::rc::Weak<HyprlandInner>, lines: gio::DataInputStre
         for listener in listeners {
             listener(event, data);
         }
-        read_events(hyprland, stream);
+        read_events(hyprland, &stream);
     });
 }
 

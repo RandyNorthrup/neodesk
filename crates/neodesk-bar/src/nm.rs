@@ -611,11 +611,19 @@ impl Nm {
             waiting: RefCell::new(Vec::new()),
             subscriptions: RefCell::new(Vec::new()),
         });
+        let ready_rx = Self::follow(&nm);
+        let _ = ready_rx.await;
+        nm.fetch().await;
+        nm
+    }
+
+    /// Follow NetworkManager's signals; the receiver hears once the bus is sending them.
+    fn follow(nm: &Rc<Self>) -> oneshot::Receiver<()> {
         let (ready_tx, ready_rx) = oneshot::channel::<()>();
         let ready = RefCell::new(Some(ready_tx));
-        let weak = Rc::downgrade(&nm);
+        let weak = Rc::downgrade(nm);
         let mut subscriptions = vec![dbus::subscribe(
-            &bus,
+            &nm.bus,
             dbus::rule(None, Some(dbus::OBJECT_MANAGER), Some("InterfacesAdded"), Some(ROOT)),
             {
                 let weak = weak.clone();
@@ -634,7 +642,7 @@ impl Nm {
             },
         )];
         subscriptions.push(dbus::subscribe(
-            &bus,
+            &nm.bus,
             dbus::rule(None, Some(dbus::OBJECT_MANAGER), Some("InterfacesRemoved"), Some(ROOT)),
             {
                 let weak = weak.clone();
@@ -649,7 +657,7 @@ impl Nm {
             || {},
         ));
         subscriptions.push(dbus::subscribe(
-            &bus,
+            &nm.bus,
             dbus::rule_in(dbus::PROPERTIES, "PropertiesChanged", NM_PATH),
             {
                 let weak = weak.clone();
@@ -665,7 +673,7 @@ impl Nm {
             || {},
         ));
         subscriptions.push(dbus::subscribe(
-            &bus,
+            &nm.bus,
             dbus::rule_in(DEVICE, "StateChanged", NM_PATH),
             {
                 let weak = weak.clone();
@@ -680,7 +688,7 @@ impl Nm {
             || {},
         ));
         subscriptions.push(dbus::subscribe(
-            &bus,
+            &nm.bus,
             dbus::rule_in(CONNECTION, "Updated", NM_PATH),
             move |message| {
                 if let (Some(nm), Some(path)) = (weak.upgrade(), message.header().path().map(ToString::to_string)) {
@@ -689,9 +697,9 @@ impl Nm {
             },
             || {},
         ));
-        let (weak, restarted) = (Rc::downgrade(&nm), Rc::downgrade(&nm));
+        let restarted = Rc::downgrade(nm);
         subscriptions.push(dbus::subscribe(
-            &bus,
+            &nm.bus,
             dbus::rule_arg0(dbus::DBUS, "NameOwnerChanged", dbus::DBUS_PATH, NM),
             move |message| {
                 let Ok((_name, _old, new)) = message.body().deserialize::<(String, String, String)>() else { return };
@@ -710,11 +718,8 @@ impl Nm {
             },
             || {},
         ));
-        drop(weak);
         nm.subscriptions.replace(subscriptions);
-        let _ = ready_rx.await;
-        nm.fetch().await;
-        nm
+        ready_rx
     }
 
     /// Read every object and every profile's settings (at start, and when NetworkManager comes back).

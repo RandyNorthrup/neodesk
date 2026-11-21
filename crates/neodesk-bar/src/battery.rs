@@ -405,12 +405,12 @@ pub fn battery_state(cells: &[Cell], adapter: Option<&Adapter>) -> Option<Batter
     let capacity = percent(&totals, cells.len());
     // "some batteries can stay stuck reporting they're charging"
     if capacity == 100 && status == Power::Charging.name() {
-        status = Power::Full.name().to_owned();
+        Power::Full.name().clone_into(&mut status);
     }
     if status == Power::Unknown.name()
         && let Some(adapter) = adapter
     {
-        status = adapter_status(capacity, adapter).to_owned();
+        adapter_status(capacity, adapter).clone_into(&mut status);
     }
     let power = Power::from_name(&status).unwrap_or(Power::Unknown);
     Some(BatteryState { capacity, power, hours })

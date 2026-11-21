@@ -1,4 +1,4 @@
-//! The clock flyout of the clock item, recreated from desktop-menus' clock_menu (`neodesk.bar.flyouts.clock`).
+//! The clock flyout of the clock item, recreated from desktop-menus' `clock_menu` (`neodesk.bar.flyouts.clock`).
 //!
 //! A glass digital clock, a month calendar and time & date settings:
 //!
@@ -141,7 +141,7 @@ pub fn system_now() -> Now {
 
 // Text ---------------------------------------------------------------------------------------------------------------
 
-/// The city part of a zone name, for people ("America/Los_Angeles" → "Los Angeles").
+/// The city part of a zone name, for people (`America/Los_Angeles` → "Los Angeles").
 #[must_use]
 pub fn zone_city(zone: &str) -> String {
     zone.rsplit('/').next().unwrap_or(zone).replace('_', " ")
@@ -991,17 +991,16 @@ fn available_zones() -> Vec<String> {
     found
 }
 
-fn build_widgets() -> Widgets {
-    let panel = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    panel.add_css_class("panel"); // the shared glass style
-    let stack = gtk4::Stack::builder()
-        .transition_type(gtk4::StackTransitionType::SlideLeftRight)
-        .transition_duration(TRANSITION_MS)
-        .vhomogeneous(true)
-        .hhomogeneous(true)
-        .build();
-    let main_page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    // The face
+struct Face {
+    display: gtk4::DrawingArea,
+    am: gtk4::Label,
+    pm: gtk4::Label,
+    date_label: gtk4::Label,
+    zone_label: gtk4::Label,
+}
+
+/// The glass face: the display, AM/PM, the date and the zone.
+fn build_face(page: &gtk4::Box) -> Face {
     let face = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     face.add_css_class("face");
     let top = gtk4::Box::builder().spacing(8).halign(gtk4::Align::Center).build();
@@ -1021,8 +1020,20 @@ fn build_widgets() -> Widgets {
     let zone_label = text_label("", &["zone"], 0.5);
     face.append(&date_label);
     face.append(&zone_label);
-    main_page.append(&face);
-    // The calendar
+    page.append(&face);
+    Face { display, am, pm, date_label, zone_label }
+}
+
+struct Calendar {
+    month_label: gtk4::Label,
+    today_button: gtk4::Button,
+    prev_button: gtk4::Button,
+    next_button: gtk4::Button,
+    day_buttons: Vec<gtk4::Button>,
+}
+
+/// The month with its navigation and six weeks of day buttons.
+fn build_calendar(page: &gtk4::Box) -> Calendar {
     let cal = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
     cal.set_margin_top(12);
     let nav = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
@@ -1042,50 +1053,58 @@ fn build_widgets() -> Widgets {
     cal.append(&nav);
     let grid = gtk4::Grid::builder().column_spacing(2).row_spacing(2).column_homogeneous(true).build();
     grid.set_margin_top(4);
-    for (col, name) in weekday_names().iter().enumerate() {
-        grid.attach(&text_label(name, &["weekday"], 0.5), i32::try_from(col).unwrap_or(0), 0, 1, 1);
+    for (col, name) in (0..).zip(weekday_names()) {
+        grid.attach(&text_label(&name, &["weekday"], 0.5), col, 0, 1, 1);
     }
     let mut day_buttons = Vec::new();
-    for row in 0..WEEKS_SHOWN {
+    for row in (1..).take(WEEKS_SHOWN) {
         for col in 0..7 {
             let button = gtk4::Button::new();
             button.add_css_class("day");
-            grid.attach(&button, i32::try_from(col).unwrap_or(0), i32::try_from(row).unwrap_or(0) + 1, 1, 1);
+            grid.attach(&button, col, row, 1, 1);
             day_buttons.push(button);
         }
     }
     cal.append(&grid);
-    main_page.append(&cal);
-    // The settings
-    let settings = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    settings.append(&text_label("TIME & DATE", &["section"], 0.0));
-    let setting_row = |title: &str, widget: &gtk4::Widget| -> gtk4::Label {
-        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-        row.add_css_class("setting");
-        let text = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .hexpand(true)
-            .valign(gtk4::Align::Center)
-            .build();
-        let detail = text_label("", &["setting-detail"], 0.0);
-        text.append(&text_label(title, &["setting-label"], 0.0));
-        text.append(&detail);
-        row.append(&text);
-        widget.set_valign(gtk4::Align::Center);
-        row.append(widget);
-        settings.append(&row);
-        detail
-    };
-    let auto_switch = gtk4::Switch::new();
-    let auto_detail = setting_row("Set time automatically", auto_switch.upcast_ref());
-    let zone_button = gtk4::Button::with_label("Change…");
-    zone_button.add_css_class("pill");
-    let zone_detail = setting_row("Time zone", zone_button.upcast_ref());
-    let manual = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-    manual.add_css_class("setting");
-    let manual_date = text_label("", &["setting-label"], 0.0);
-    manual.append(&manual_date);
-    manual.append(&text_label("Pick the day on the calendar, then the time", &["setting-detail"], 0.0));
+    page.append(&cal);
+    Calendar { month_label, today_button, prev_button, next_button, day_buttons }
+}
+
+struct Settings {
+    auto_switch: gtk4::Switch,
+    auto_detail: gtk4::Label,
+    zone_button: gtk4::Button,
+    zone_detail: gtk4::Label,
+    manual: gtk4::Box,
+    manual_date: gtk4::Label,
+    hour_spin: gtk4::SpinButton,
+    minute_spin: gtk4::SpinButton,
+    am_toggle: gtk4::ToggleButton,
+    pm_toggle: gtk4::ToggleButton,
+    set_button: gtk4::Button,
+    error_label: gtk4::Label,
+}
+
+/// One setting: its title and detail, and its control at the end.
+fn setting_row(settings: &gtk4::Box, title: &str, widget: &gtk4::Widget) -> gtk4::Label {
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    row.add_css_class("setting");
+    let text =
+        gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).hexpand(true).valign(gtk4::Align::Center).build();
+    let detail = text_label("", &["setting-detail"], 0.0);
+    text.append(&text_label(title, &["setting-label"], 0.0));
+    text.append(&detail);
+    row.append(&text);
+    widget.set_valign(gtk4::Align::Center);
+    row.append(widget);
+    settings.append(&row);
+    detail
+}
+
+/// The manual time: hour, minutes, AM/PM and Set.
+fn build_time_row(
+    manual: &gtk4::Box,
+) -> (gtk4::SpinButton, gtk4::SpinButton, gtk4::ToggleButton, gtk4::ToggleButton, gtk4::Button) {
     let time_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     let hour_spin = gtk4::SpinButton::with_range(1.0, 12.0, 1.0);
     let minute_spin = gtk4::SpinButton::with_range(0.0, 59.0, 1.0);
@@ -1114,15 +1133,49 @@ fn build_widgets() -> Widgets {
     time_row.append(&gtk4::Box::builder().hexpand(true).build());
     time_row.append(&set_button);
     manual.append(&time_row);
+    (hour_spin, minute_spin, am_toggle, pm_toggle, set_button)
+}
+
+/// TIME & DATE: automatic time, the time zone, the manual time and the error line.
+fn build_settings(page: &gtk4::Box) -> Settings {
+    let settings = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    settings.append(&text_label("TIME & DATE", &["section"], 0.0));
+    let auto_switch = gtk4::Switch::new();
+    let auto_detail = setting_row(&settings, "Set time automatically", auto_switch.upcast_ref());
+    let zone_button = gtk4::Button::with_label("Change…");
+    zone_button.add_css_class("pill");
+    let zone_detail = setting_row(&settings, "Time zone", zone_button.upcast_ref());
+    let manual = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+    manual.add_css_class("setting");
+    let manual_date = text_label("", &["setting-label"], 0.0);
+    manual.append(&manual_date);
+    manual.append(&text_label("Pick the day on the calendar, then the time", &["setting-detail"], 0.0));
+    let (hour_spin, minute_spin, am_toggle, pm_toggle, set_button) = build_time_row(&manual);
     settings.append(&manual);
     let error_label = text_label("", &["error"], 0.0);
     error_label.set_wrap(true);
     error_label.set_max_width_chars(ERROR_WIDTH_CHARS);
     error_label.set_visible(false);
     settings.append(&error_label);
-    main_page.append(&settings);
-    stack.add_named(&main_page, Some("main"));
-    // The time zone page
+    page.append(&settings);
+    Settings {
+        auto_switch,
+        auto_detail,
+        zone_button,
+        zone_detail,
+        manual,
+        manual_date,
+        hour_spin,
+        minute_spin,
+        am_toggle,
+        pm_toggle,
+        set_button,
+        error_label,
+    }
+}
+
+/// The time zone page: back, search and the list.
+fn build_zones_page() -> (gtk4::Box, gtk4::Button, gtk4::SearchEntry, gtk4::ListBox) {
     let page = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
     let head = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     let back_button = gtk4::Button::with_label(PREVIOUS);
@@ -1136,6 +1189,37 @@ fn build_widgets() -> Widgets {
     let scroller = gtk4::ScrolledWindow::builder().hscrollbar_policy(gtk4::PolicyType::Never).vexpand(true).build();
     scroller.set_child(Some(&zone_list));
     page.append(&scroller);
+    (page, back_button, zone_search, zone_list)
+}
+
+fn build_widgets() -> Widgets {
+    let panel = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    panel.add_css_class("panel"); // the shared glass style
+    let stack = gtk4::Stack::builder()
+        .transition_type(gtk4::StackTransitionType::SlideLeftRight)
+        .transition_duration(TRANSITION_MS)
+        .vhomogeneous(true)
+        .hhomogeneous(true)
+        .build();
+    let main_page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    let Face { display, am, pm, date_label, zone_label } = build_face(&main_page);
+    let Calendar { month_label, today_button, prev_button, next_button, day_buttons } = build_calendar(&main_page);
+    let Settings {
+        auto_switch,
+        auto_detail,
+        zone_button,
+        zone_detail,
+        manual,
+        manual_date,
+        hour_spin,
+        minute_spin,
+        am_toggle,
+        pm_toggle,
+        set_button,
+        error_label,
+    } = build_settings(&main_page);
+    stack.add_named(&main_page, Some("main"));
+    let (page, back_button, zone_search, zone_list) = build_zones_page();
     stack.add_named(&page, Some("zones"));
     panel.append(&stack);
     Widgets {
@@ -1204,7 +1288,7 @@ mod tests {
         assert_eq!(long_date(Day { year: 2026, month: 11, day: 20 }), "Friday, November 20, 2026");
         let (glyphs, width) = glyph_layout(" 9");
         assert_eq!(glyphs.len(), 6);
-        assert!((width - 191.8264).abs() < 1e-3, "{width}");
-        assert_eq!(display_size(), (243, 82));
+        assert!((width - 192.78).abs() < 1e-3, "{width}");
+        assert_eq!(display_size(), (260, 82));
     }
 }

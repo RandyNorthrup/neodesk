@@ -7,6 +7,7 @@
 //! own D-Bus API and keeps the same state file and lid preference, so both read the same state.
 
 use std::cell::{Cell, RefCell};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -136,7 +137,7 @@ pub fn unit_path(unit: &str) -> String {
         if ch.is_ascii_alphanumeric() {
             escaped.push(ch);
         } else {
-            escaped.push_str(&format!("_{:02x}", u32::from(ch)));
+            let _ = write!(escaped, "_{:02x}", u32::from(ch));
         }
     }
     format!("{SYSTEMD_PATH}/unit/{escaped}")
@@ -365,8 +366,8 @@ impl KeepAwake {
             seconds,
         ];
         let properties: Vec<(String, OwnedValue)> = vec![
-            ("Description".to_owned(), owned(Value::from(format!("Keep awake {ends}")))),
-            ("ExecStart".to_owned(), owned(Value::from(vec![(inhibit, argv, false)]))),
+            ("Description".to_owned(), owned(&Value::from(format!("Keep awake {ends}")))),
+            ("ExecStart".to_owned(), owned(&Value::from(vec![(inhibit, argv, false)]))),
         ];
         let aux: Vec<(String, Vec<(String, OwnedValue)>)> = Vec::new();
         let body = (KEEP_AWAKE_UNIT.to_owned(), "replace".to_owned(), properties, aux);
@@ -405,7 +406,7 @@ impl KeepAwake {
     }
 }
 
-fn owned(value: Value<'_>) -> OwnedValue {
+fn owned(value: &Value<'_>) -> OwnedValue {
     value.try_to_owned().unwrap_or_else(|_| OwnedValue::from(false))
 }
 

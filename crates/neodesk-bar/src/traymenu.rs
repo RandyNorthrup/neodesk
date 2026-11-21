@@ -234,7 +234,11 @@ mark_class!(Check, check, "NeodeskTrayMenuCheck", "check", CHECK_MARK);
 mark_class!(Radio, radio, "NeodeskTrayMenuRadio", "radio", RADIO_MARK);
 
 mod arrow {
-    use super::*;
+    use gtk4::prelude::*;
+    use gtk4::subclass::prelude::*;
+    use gtk4::{gdk, glib, graphene};
+
+    use super::{ARROW_ICON, ICON_PX};
 
     #[derive(Default)]
     pub struct Arrow;
@@ -326,7 +330,13 @@ fn place(widget: &impl IsA<gtk4::Widget>, x: i32, width: i32, height: i32) {
 // An item -----------------------------------------------------------------------------------------------------------
 
 mod menu_item {
-    use super::*;
+    use std::cell::RefCell;
+
+    use gtk4::glib;
+    use gtk4::prelude::*;
+    use gtk4::subclass::prelude::*;
+
+    use super::{AcceleratorLabel, Arrow, BarLabel, Entry, TrayMenu, height_of, place, width_of};
 
     #[derive(Default)]
     pub struct MenuItem {
@@ -519,7 +529,13 @@ impl MenuItem {
 // A menu level's items ----------------------------------------------------------------------------------------------
 
 mod menu_box {
-    use super::*;
+    use std::cell::RefCell;
+
+    use gtk4::prelude::*;
+    use gtk4::subclass::prelude::*;
+    use gtk4::{glib, graphene, gsk};
+
+    use super::{MenuItem, height_of, width_of};
 
     #[derive(Default)]
     pub struct Menu {
@@ -589,6 +605,7 @@ impl Menu {
     }
 
     /// Replace the lines with `entries`; the items made, in order.
+    #[allow(clippy::must_use_candidate)] // a menu replaces its lines without needing the new items
     pub fn show_entries(&self, entries: &[Entry]) -> Vec<MenuItem> {
         let old: Vec<gtk4::Widget> = self.imp().lines.borrow_mut().drain(..).collect();
         for line in old {

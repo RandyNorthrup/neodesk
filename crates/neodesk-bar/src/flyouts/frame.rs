@@ -113,6 +113,17 @@ window.dropdown button.pill:hover { border-color: #e0bfb8; }
 /// What a chosen row does.
 pub type Action = Rc<dyn Fn()>;
 
+/// What a column holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    /// Text.
+    Text,
+    /// The name (ellipsized, bold when current).
+    Name,
+    /// Text followed by four bars filled from the row's meters.
+    Meter,
+}
+
 /// How a column is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
@@ -122,17 +133,15 @@ pub struct Column {
     pub end: bool,
     /// Dimmed.
     pub dim: bool,
-    /// The name column (ellipsized, bold when current).
-    pub name: bool,
-    /// Text followed by four bars filled from the row's meters.
-    pub meter: bool,
+    /// What it holds.
+    pub content: Content,
 }
 
 impl Column {
     /// A plain column.
     #[must_use]
     pub const fn plain(key: &'static str) -> Self {
-        Self { key, end: false, dim: false, name: false, meter: false }
+        Self { key, end: false, dim: false, content: Content::Text }
     }
 
     /// A dimmed column.
@@ -144,13 +153,19 @@ impl Column {
     /// The name column.
     #[must_use]
     pub const fn name(key: &'static str) -> Self {
-        Self { name: true, ..Self::plain(key) }
+        Self { content: Content::Name, ..Self::plain(key) }
     }
 
     /// A meter column.
     #[must_use]
     pub const fn meter(key: &'static str) -> Self {
-        Self { meter: true, ..Self::plain(key) }
+        Self { content: Content::Meter, ..Self::plain(key) }
+    }
+
+    /// A dimmed column, right-aligned.
+    #[must_use]
+    pub const fn dim_end(key: &'static str) -> Self {
+        Self { end: true, ..Self::dim(key) }
     }
 }
 
@@ -597,7 +612,12 @@ pub struct RowData {
 }
 
 mod menu_row {
-    use super::*;
+    use std::cell::RefCell;
+
+    use gtk4::glib;
+    use gtk4::subclass::prelude::*;
+
+    use super::RowData;
 
     #[derive(Default)]
     pub struct MenuRow {
@@ -758,7 +778,7 @@ impl Menu {
     /// Show the menu (starting on the current choice).
     pub fn open(&self) {
         let sections = self.0.spec.borrow().sections.clone();
-        self.populate(sections);
+        self.populate(&sections);
         let searchable = self.0.spec.borrow().searchable;
         let first = self.0.listbox.selected_row().map(Cast::upcast::<gtk4::Widget>);
         let focus: Option<gtk4::Widget> = if searchable { Some(self.0.search.clone().upcast()) } else { first };
@@ -778,8 +798,8 @@ impl Menu {
     ///
     /// Rows are rebuilt only when what they show changed: sources that report often (Bluetooth signal strengths while
     /// scanning) would otherwise rebuild the table under the pointer several times a second.
-    pub fn update(&self, sections: Vec<Section>, controls: &[i64], info: Option<Vec<(String, String)>>) {
-        if signature(&sections) != signature(&self.0.current.borrow()) {
+    pub fn update(&self, sections: &[Section], controls: &[i64], info: Option<Vec<(String, String)>>) {
+        if signature(sections) != signature(&self.0.current.borrow()) {
             self.populate(sections);
         }
         if let Some(info) = info
@@ -818,7 +838,7 @@ impl Menu {
 
     fn label_cell(&self, column: &Column, text: &str, extra: &[&str]) -> gtk4::Label {
         let label = gtk4::Label::builder().label(text).xalign(if column.end { 1.0 } else { 0.0 }).build();
-        if column.name {
+        if column.content == Content::Name {
             label.set_ellipsize(pango::EllipsizeMode::End);
             label.set_max_width_chars(i32::try_from(NAME_MAX).unwrap_or(i32::MAX));
             label.set_width_chars(NAME_WIDTH_CHARS);
@@ -880,13 +900,13 @@ impl Menu {
     // Rows ----------------------------------------------------------------------------------------------------------
 
     /// Fill the table with `sections`, keeping the selection on the same row (else the current choice).
-    pub fn populate(&self, sections: Vec<Section>) {
+    pub fn populate(&self, sections: &[Section]) {
         let listbox = &self.0.listbox;
         let selected = listbox.selected_row().and_downcast::<MenuRow>();
         let keep_key = selected.as_ref().and_then(MenuRow::data).map(|d| d.item.key);
         let had_focus = selected.as_ref().is_some_and(WidgetExt::has_focus);
         listbox.remove_all();
-        self.0.current.replace(sections.clone());
+        self.0.current.replace(sections.to_vec());
         let (mut target, mut current_row): (Option<MenuRow>, Option<MenuRow>) = (None, None);
         for (index, section) in sections.iter().enumerate() {
             for item in &section.items {
@@ -918,10 +938,11 @@ impl Menu {
             let columns = self.0.spec.borrow().columns.clone();
             for column in &columns {
                 let text = item.cells.get(column.key).cloned().unwrap_or_default();
-                if column.meter {
+                if column.content == Content::Meter {
                     line.append(&self.meter_cell(column, &text, item.meters.get(column.key).copied().flatten()));
                 } else {
-                    let extra: &[&str] = if column.name && item.active { &["current"] } else { &[] };
+                    let extra: &[&str] =
+                        if column.content == Content::Name && item.active { &["current"] } else { &[] };
                     line.append(&self.label_cell(column, &text, extra));
                 }
             }
@@ -1174,7 +1195,7 @@ mod tests {
     #[test]
     fn a_row_is_keyed_by_its_cells_unless_given_a_key() {
         let row = Item::new(cells(&[("name", "Café"), ("detail", "")]), None);
-        assert_eq!(row.key, r#"{"detail": "", "name": "Café"}"#);
+        assert_eq!(row.key, "{\"detail\": \"\", \"name\": \"Caf\\u00e9\"}");
         assert_eq!(row.key("x").key, "x");
     }
 }

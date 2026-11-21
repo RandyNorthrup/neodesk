@@ -85,11 +85,11 @@ pub struct BluetoothFlyout {
 impl BluetoothFlyout {
     /// The flyout for `bluez`'s devices, hanging from `anchor`.
     #[must_use]
-    pub fn new(bluez: Rc<BlueZ>, anchor: Option<Anchor>) -> Rc<Self> {
+    pub fn new(bluez: &Rc<BlueZ>, anchor: Option<Anchor>) -> Rc<Self> {
         let flyout = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
-            let sections = build(&bluez, weak);
+            let sections = build(bluez, weak);
             Self {
-                bluez: Rc::clone(&bluez),
+                bluez: Rc::clone(bluez),
                 anchor: anchor.clone(),
                 menu: Menu::new(NAME, anchor, MenuSpec::new(TITLE, PLACEHOLDER, &COLUMNS, sections)),
                 follow_up: RefCell::new(None),
@@ -117,7 +117,7 @@ impl BluetoothFlyout {
         let weak = Rc::downgrade(self);
         let key = self.bluez.listeners.add(Rc::new(move || {
             if let Some(flyout) = weak.upgrade() {
-                flyout.menu.update(build(&flyout.bluez, &Rc::downgrade(&flyout)), &[], None);
+                flyout.menu.update(&build(&flyout.bluez, &Rc::downgrade(&flyout)), &[], None);
             }
         }));
         self.listener.set(Some(key));

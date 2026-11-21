@@ -136,7 +136,7 @@ fn init() {
 
 /// The connection's properties: no realtime module.
 ///
-/// PipeWire's client config loads libpipewire-module-rt, which sets the process's `RLIMIT_RTTIME` to 0 (RTKit's
+/// PipeWire's client config loads libpipewire-module-rt, which sets the process's `RLIMIT_RTTIME` to 0 (`RTKit`'s
 /// condition). Every program the bar starts inherits that limit, and the first one that asks for realtime scheduling
 /// is killed outright. Reading a volume needs no realtime.
 fn client_properties() -> wp::Properties {

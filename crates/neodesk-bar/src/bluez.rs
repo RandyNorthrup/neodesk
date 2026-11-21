@@ -417,14 +417,13 @@ impl BlueZ {
             let notify = this.notify.clone();
             let body = (ADAPTER, "Powered", Value::from(on));
             this.call_with((BLUEZ.into(), path, dbus::PROPERTIES.into(), "Set"), body, CALL_TIMEOUT, move |result| {
-                match result {
-                    Err(err) => notify.send("Could not change Bluetooth power", &err.message, None, -1),
-                    Ok(()) => {
-                        notify.say(&format!("Bluetooth {}", if on { "on" } else { "off" }));
-                        if let Some(then) = then {
-                            then();
-                        }
-                    }
+                if let Err(err) = result {
+                    notify.send("Could not change Bluetooth power", &err.message, None, -1);
+                    return;
+                }
+                notify.say(&format!("Bluetooth {}", if on { "on" } else { "off" }));
+                if let Some(then) = then {
+                    then();
                 }
             });
         };
@@ -465,7 +464,7 @@ impl BlueZ {
             match result {
                 Err(err) => notify.send(&format!("Could not forget {name}"), &explain(&err.message), None, -1),
                 Ok(()) => {
-                    notify.send(&format!("Forgot {name}"), "Pair it again from Available devices to use it.", None, -1)
+                    notify.send(&format!("Forgot {name}"), "Pair it again from Available devices to use it.", None, -1);
                 }
             }
         });
@@ -541,6 +540,8 @@ impl Agent {
     }
 }
 
+// The method signatures are BlueZ's Agent1 interface: arguments that are not used are still part of it.
+#[allow(clippy::unused_self, clippy::needless_pass_by_value, clippy::used_underscore_binding)]
 #[zbus::interface(name = "org.bluez.Agent1")]
 impl Agent {
     fn release(&self) {}
@@ -569,8 +570,9 @@ impl Agent {
         &self,
         device: zbus::zvariant::ObjectPath<'_>,
         passkey: u32,
-        _entered: u16,
+        entered: u16,
     ) -> Result<(), AgentError> {
+        let _ = entered; // how many digits were typed: the notification says what to type
         self.check(&device)?;
         self.tell(format!("Pairing with {}", self.name), format!("Type {passkey:06} on it, then press Enter."));
         Ok(())
@@ -590,7 +592,8 @@ impl Agent {
         self.ask(format!("Pair with {}?", self.name), "Declined").await
     }
 
-    fn authorize_service(&self, device: zbus::zvariant::ObjectPath<'_>, _uuid: String) -> Result<(), AgentError> {
+    fn authorize_service(&self, device: zbus::zvariant::ObjectPath<'_>, uuid: String) -> Result<(), AgentError> {
+        let _ = uuid; // any service of the device being paired
         self.check(&device)
     }
 
