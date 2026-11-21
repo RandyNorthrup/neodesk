@@ -45,6 +45,7 @@ def checkout(tarball: str) -> None:
 def main() -> int:
     """Run the job named on the command line; returns the failing step's exit status (0 when every step passed)."""
     workflow, job_name, tarball, *stop_after = sys.argv[1:]
+    stop_after = [name for name in stop_after if name]  # an empty name: run the whole job
     job = yaml.safe_load(Path(workflow).read_text(encoding="utf-8"))["jobs"][job_name]
     env = (
         os.environ
@@ -72,7 +73,7 @@ def main() -> int:
             if result.returncode != 0:
                 say(f"step failed: {name} (exit {result.returncode})", error=True)
                 return result.returncode
-        if name in stop_after and name == stop_after[-1]:
+        if stop_after and name == stop_after[-1]:
             break
     say("job passed")
     return 0
