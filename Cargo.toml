@@ -10,7 +10,7 @@ license = "MIT"
 repository = "https://github.com/RandyNorthrup/neodesk"
 
 [workspace.dependencies]
-serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
 toml = { version = "1.2", features = ["preserve_order"] }
 tempfile = "3"
 # The file index: system SQLite (the same library the Python launcher reads the index with), inotify, poll(2) and

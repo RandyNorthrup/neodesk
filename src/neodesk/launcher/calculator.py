@@ -2,7 +2,9 @@
 
 The expression is parsed into a Python AST and only numbers, + - * / // % **, unary signs, the constants pi and
 e and a few one-argument functions are evaluated; anything else (names, attributes, calls to other functions) is
-not arithmetic and returns None. Exponents are capped so 9**9**9 cannot hang the launcher.
+not arithmetic and returns None. Exponents are capped so 9**9**9 cannot hang the launcher, and so is the size of a
+power's whole-number result: ((9^999)^999)^999 has small exponents but a result of billions of digits, and computing
+it hung the warm host.
 """
 
 import ast
@@ -11,6 +13,7 @@ import operator
 from collections.abc import Callable
 
 MAX_EXPONENT = 1000
+MAX_POWER_BITS = 1 << 16  # a power with a larger result is not arithmetic (nothing that large can be shown)
 MAX_INTEGER_DIGITS = 15
 SIGNIFICANT_DIGITS = 10
 MAX_LENGTH = 200
@@ -57,6 +60,8 @@ def _evaluate(node: ast.AST) -> int | float:
             a, b = _evaluate(left), _evaluate(right)
             if isinstance(op, ast.Pow) and abs(b) > MAX_EXPONENT:
                 raise _NotArithmeticError
+            if isinstance(op, ast.Pow) and _too_large(a, b):
+                raise _NotArithmeticError
             return _BINARY[type(op)](a, b)
         case ast.UnaryOp(op=op, operand=operand) if type(op) in _UNARY:
             return _UNARY[type(op)](_evaluate(operand))
@@ -66,6 +71,13 @@ def _evaluate(node: ast.AST) -> int | float:
             return FUNCTIONS[name](_evaluate(arg))
         case _:
             raise _NotArithmeticError
+
+
+def _too_large(base: float, exponent: float) -> bool:
+    """Whether ``base ** exponent`` is a whole number of more than MAX_POWER_BITS bits."""
+    if not (isinstance(base, int) and isinstance(exponent, int)):
+        return False
+    return exponent > 0 and abs(base) > 1 and abs(base).bit_length() * exponent > MAX_POWER_BITS
 
 
 def _format(value: float) -> str | None:

@@ -25,7 +25,7 @@ pub const GLASS_UNTIL: f64 = 0.3;
 /// Cubic ease-out on 0-1.
 #[must_use]
 pub fn ease_out(t: f64) -> f64 {
-    1.0 - (1.0 - t).powi(3)
+    1.0 - (1.0 - t).powf(3.0) // C pow, as Python's `**` computes it
 }
 
 /// Cubic ease-in-out on 0-1: symmetric, so running it backwards retraces it.

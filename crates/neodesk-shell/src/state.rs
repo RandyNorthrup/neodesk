@@ -126,13 +126,14 @@ fn python_number(value: &Value) -> Option<f64> {
 }
 
 /// How often and when each result was opened (persisted as JSON in the state folder).
+///
+/// Entries keep the values they were read with (an untouched `true` count is written back as `true`, a whole-second
+/// time as a whole number), as the reference kept them.
 #[derive(Debug, Clone)]
 pub struct Usage {
     path: PathBuf,
-    /// Opens per key, in insertion order.
-    pub counts: Vec<(String, i64)>,
-    /// When each key was last opened (Unix seconds), in insertion order.
-    pub last: Vec<(String, f64)>,
+    counts: Vec<(String, Value)>,
+    last: Vec<(String, Value)>,
     index: HashMap<String, usize>,
 }
 
@@ -150,9 +151,9 @@ impl Usage {
             other => other,
         };
         let section = |name: &str| data.get(name).and_then(Value::as_object).cloned().unwrap_or_default();
-        let counts: Vec<(String, i64)> =
-            section("counts").into_iter().filter_map(|(k, v)| python_int(&v).map(|n| (k, n))).collect();
-        let last = section("last").into_iter().filter_map(|(k, v)| python_number(&v).map(|n| (k, n))).collect();
+        let counts: Vec<(String, Value)> =
+            section("counts").into_iter().filter(|(_, v)| python_int(v).is_some()).collect();
+        let last = section("last").into_iter().filter(|(_, v)| python_number(v).is_some()).collect();
         let mut usage = Self { path, counts, last, index: HashMap::new() };
         usage.reindex();
         usage
@@ -165,13 +166,13 @@ impl Usage {
     /// How often `key` was opened.
     #[must_use]
     pub fn count(&self, key: &str) -> i64 {
-        self.index.get(key).map_or(0, |&i| self.counts[i].1)
+        self.index.get(key).and_then(|&i| python_int(&self.counts[i].1)).unwrap_or(0)
     }
 
     /// When `key` was last opened (0 for never).
     #[must_use]
     pub fn last_used(&self, key: &str) -> f64 {
-        self.last.iter().find(|(k, _)| k == key).map_or(0.0, |(_, t)| *t)
+        self.last.iter().find(|(k, _)| k == key).and_then(|(_, t)| python_number(t)).unwrap_or(0.0)
     }
 
     /// Ranking bonus for a result opened before.
@@ -191,26 +192,27 @@ impl Usage {
     /// # Errors
     /// The file could not be saved.
     pub fn record(&mut self, key: &str, now: f64) -> io::Result<()> {
+        let opened = self.count(key) + 1;
         if let Some(&i) = self.index.get(key) {
-            self.counts[i].1 += 1;
+            self.counts[i].1 = Value::from(opened);
         } else {
-            self.counts.push((key.to_owned(), 1));
+            self.counts.push((key.to_owned(), Value::from(opened)));
             self.index.insert(key.to_owned(), self.counts.len() - 1);
         }
         match self.last.iter_mut().find(|(k, _)| k == key) {
-            Some(entry) => entry.1 = now,
-            None => self.last.push((key.to_owned(), now)),
+            Some(entry) => entry.1 = Value::from(now),
+            None => self.last.push((key.to_owned(), Value::from(now))),
         }
         if self.counts.len() > USAGE_MAX_ENTRIES {
-            self.counts.sort_by_key(|(_, n)| -n); // stable: equal counts keep their order, as sorted() does
+            self.counts.sort_by_key(|(_, n)| -python_int(n).unwrap_or(0)); // stable, as sorted() is
             self.counts.truncate(USAGE_KEEP);
             self.reindex();
             let kept = &self.index;
             self.last.retain(|(k, _)| kept.contains_key(k));
         }
         let to_object = |pairs: Vec<(String, Value)>| Value::Object(pairs.into_iter().collect());
-        let counts = to_object(self.counts.iter().map(|(k, n)| (k.clone(), Value::from(*n))).collect());
-        let last = to_object(self.last.iter().map(|(k, t)| (k.clone(), Value::from(*t))).collect());
+        let counts = to_object(self.counts.clone());
+        let last = to_object(self.last.clone());
         let record = to_object(vec![("counts".to_owned(), counts), ("last".to_owned(), last)]);
         save(&self.path, &pyjson::dumps(&record, Style::default()))
     }
