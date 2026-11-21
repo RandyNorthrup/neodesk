@@ -1245,6 +1245,14 @@ def _restore_git(copy: Path) -> None:
     subprocess.run([GIT, "reset", "-q", "--soft", "HEAD~1"], cwd=copy, check=False, capture_output=True)  # noqa: S603
 
 
+def _revision() -> str | None:
+    """The commit the working tree is at, marked "+uncommitted" when it has changes on top."""
+    head = subprocess.run([GIT, "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False)  # noqa: S603
+    dirty = subprocess.run([GIT, "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, check=False)  # noqa: S603
+    commit = head.stdout.strip()
+    return (commit + "+uncommitted" if dirty.stdout.strip() else commit) or None
+
+
 def run_drill(drill: Drill, copy: Path) -> dict[str, object]:
     """Execute one drill in ``copy``; the returned record has ok=True only for a correct red and restored green."""
     target = copy / drill.path
@@ -1307,19 +1315,20 @@ def main() -> int:
     results = []
     with tempfile.TemporaryDirectory(prefix="neodesk-drills-") as tmp:
         copy = Path(tmp)
+        revision = _revision()  # of the tree copied now, which is what the drills run against
         _copy_repo(copy)
         for drill in selected:
             started = time.monotonic()
             record = run_drill(drill, copy)
             record["seconds"] = round(time.monotonic() - started, 1)
+            record["source_revision"] = revision
             results.append(record)
             status = "caught" if record["ok"] else "FAILED"
             print(f"{status:7} {drill.name:24} {record.get('observed') or record.get('error', '')}", flush=True)
-    source = subprocess.run([GIT, "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False)  # noqa: S603
     REPORT.parent.mkdir(exist_ok=True)
     existing = json.loads(REPORT.read_text()) if REPORT.exists() and args.names else {"drills": {}}
+    existing.pop("source_revision", None)  # each result names the revision it ran against (partial runs mix them)
     existing["drills"] |= {r["name"]: r for r in results}
-    existing["source_revision"] = source.stdout.strip() or None
     REPORT.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
     failed = [r["name"] for r in results if not r["ok"]]
     print(
