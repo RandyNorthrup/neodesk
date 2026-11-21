@@ -30,7 +30,7 @@ dev = [
     "deptry==0.25.1",
     "hypothesis==6.170.15",
     "mutmut==3.8.1",
-    "mypy==2.4.0",
+    "mypy==2.4.1",
     "pip-audit==2.10.1",
     "pre-commit==4.7.0",
     "pygobject-stubs==2.20.0",
