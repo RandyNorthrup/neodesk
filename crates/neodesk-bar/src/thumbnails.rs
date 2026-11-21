@@ -1,0 +1,837 @@
+//! Workspace hover thumbnails, ported from the owner's waybar-workspace-preview plugin with the same behaviour
+//! (`neodesk.bar.thumbnails`).
+//!
+//! Every window on a workspace is captured (`grim -T <stableId>`, which also works on hidden workspaces) and drawn,
+//! bottom to top, where it sits on the monitor, over the wallpaper. Every workspace is captured once at the start so
+//! the first hover already has a picture; a workspace is captured again 250 ms after it is left, and on hover when its
+//! picture is older than 1.5 s (the last picture shows at once; the fresh one replaces it).
+//!
+//! Capturing, decoding and composing run on one worker thread: the bar's main loop only turns the finished picture
+//! into a texture. The preview is the hovered button's tooltip (tooltip.rs).
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use futures_channel::mpsc as async_mpsc;
+use futures_util::StreamExt;
+use gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
+use gtk4::prelude::*;
+use gtk4::subclass::prelude::*;
+use gtk4::{gdk, glib, graphene, gsk};
+use neodesk_core::config::{self, BarConfig};
+use serde_json::Value;
+
+use crate::sources::{self, Hyprland, py_int, py_str};
+use crate::tooltip::{Query, Tooltip};
+use crate::{dbus, log, theming};
+
+/// The plugin's default width (logical pixels).
+pub const WIDTH_PX: i64 = 320;
+/// After switching away from a workspace, before capturing it.
+const LEAVE_DELAY: Duration = Duration::from_millis(250);
+/// On hover, re-capture a picture older than this.
+const REFRESH_AGE: Duration = Duration::from_millis(1500);
+const GRIM: &str = "grim";
+/// A capture that never comes back must not block the rest.
+const GRIM_TIMEOUT: Duration = Duration::from_secs(3);
+const GRIM_POLL: Duration = Duration::from_millis(5);
+const DEFAULT_ASPECT: f64 = 10.0 / 16.0;
+const BITS_PER_SAMPLE: i32 = 8;
+const PPM_HEADER_FIELDS: usize = 4;
+/// Hyprland's focusHistoryID is -1 or small; unknown windows go to the bottom.
+const NO_FOCUS_HISTORY: i64 = 1000;
+const FULLSCREEN: i64 = 2;
+const FLOATING: i64 = 1;
+const TILED: i64 = 0;
+/// Hyprland monitor transforms that turn the output sideways.
+const TRANSFORMS_ROTATED: [i64; 4] = [1, 3, 5, 7];
+const CSS: &str = "
+.workspace-preview-image { border: 1px solid rgba(224, 191, 184, 0.22); border-radius: 8px; }
+";
+
+/// How the wallpaper fills the thumbnail (the plugin's `wallpaper-fit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    /// Cover.
+    Fill,
+    /// Contain.
+    Fit,
+    /// Centred, never enlarged.
+    Center,
+    /// Distorted to fill.
+    Stretch,
+}
+
+impl Fit {
+    fn of(name: &str) -> Self {
+        match name {
+            "fit" => Fit::Fit,
+            "center" => Fit::Center,
+            "stretch" => Fit::Stretch,
+            _ => Fit::Fill,
+        }
+    }
+}
+
+/// What the thumbnails look like.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    /// Width in logical pixels.
+    pub width: i64,
+    /// RGBA.
+    pub background: [u8; 4],
+    /// Drawn behind the windows.
+    pub wallpaper: Option<PathBuf>,
+    /// How it fills the thumbnail.
+    pub fit: Fit,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { width: WIDTH_PX, background: [0, 0, 0, 255], wallpaper: None, fit: Fit::Fill }
+    }
+}
+
+/// The thumbnail options set in `[bar]` (the plugin's `width`, `background`, `wallpaper`...).
+#[must_use]
+pub fn options_of(settings: &BarConfig, home: &Path) -> Options {
+    // the plugin's default, transparent, when the colour does not parse
+    let rgba =
+        gdk::RGBA::parse(settings.preview_background.as_str()).unwrap_or_else(|_| gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let channel = |c: f32| (f64::from(c).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+    let background = [channel(rgba.red()), channel(rgba.green()), channel(rgba.blue()), channel(rgba.alpha())];
+    let wallpaper = if settings.preview_wallpaper.is_empty() {
+        None
+    } else {
+        match config::expand_home(&settings.preview_wallpaper, home) {
+            Ok(path) => Some(path),
+            Err(_) => {
+                log::warn("the thumbnails' wallpaper must be an absolute path or start with ~/");
+                None
+            }
+        }
+    };
+    Options { width: settings.preview_width, background, wallpaper, fit: Fit::of(&settings.preview_wallpaper_fit) }
+}
+
+/// A window to draw: where it is on its monitor (logical pixels) and how to capture it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Window {
+    /// grim's window id.
+    pub stable_id: String,
+    /// Left.
+    pub x: f64,
+    /// Top.
+    pub y: f64,
+    /// Width.
+    pub width: f64,
+    /// Height.
+    pub height: f64,
+    /// Tiled, floating, fullscreen: drawn in that order.
+    pub layer: i64,
+    /// 0 is the most recently focused.
+    pub focus_history: i64,
+}
+
+/// The monitor a workspace is on, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Monitor {
+    /// Width.
+    pub width: f64,
+    /// Height.
+    pub height: f64,
+    /// Scale.
+    pub scale: f64,
+}
+
+/// A workspace to draw: its monitor and its windows, bottom to top.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    /// Its monitor.
+    pub monitor: Monitor,
+    /// Its windows, bottom to top.
+    pub windows: Vec<Window>,
+}
+
+/// The thumbnail's size in pixels: `width_px` wide, the monitor's proportions.
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+pub fn thumbnail_size(monitor: Monitor, width_px: i64) -> (i32, i32) {
+    let aspect = if monitor.width > 0.0 { monitor.height / monitor.width } else { DEFAULT_ASPECT };
+    let height = (width_px as f64 * aspect).round_ties_even() as i64;
+    (i32::try_from(width_px.max(1)).unwrap_or(i32::MAX), i32::try_from(height.max(1)).unwrap_or(i32::MAX))
+}
+
+/// Bottom to top: tiled, then floating, then fullscreen; within a layer, least recently focused first.
+#[must_use]
+pub fn drawing_order(mut windows: Vec<Window>) -> Vec<Window> {
+    windows.sort_by_key(|w| (w.layer, -w.focus_history));
+    windows
+}
+
+fn number(value: Option<&Value>, default: f64) -> f64 {
+    match value {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(default),
+        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+        _ => default,
+    }
+}
+
+fn truthy(value: Option<&Value>) -> bool {
+    value.is_some_and(neodesk_core::pyvalue::truthy)
+}
+
+/// The monitor and windows of workspace `name` from Hyprland's JSON, or None when it does not exist.
+#[must_use]
+pub fn workspace_layout(name: &str, listed: &Value, monitors: &Value, clients: &Value) -> Option<Layout> {
+    let as_list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let workspace = as_list(listed).into_iter().find(|w| w.get("name").and_then(Value::as_str) == Some(name))?;
+    let found = as_list(monitors).into_iter().find(|m| m.get("name") == workspace.get("monitor"))?;
+    let scale = Some(number(found.get("scale"), 1.0)).filter(|s| *s != 0.0).unwrap_or(1.0);
+    let (mut width, mut height) = (number(found.get("width"), 0.0) / scale, number(found.get("height"), 0.0) / scale);
+    if TRANSFORMS_ROTATED.contains(&found.get("transform").and_then(py_int).unwrap_or(0)) {
+        (width, height) = (height, width);
+    }
+    let (origin_x, origin_y) = (number(found.get("x"), 0.0), number(found.get("y"), 0.0));
+    let mut windows = Vec::new();
+    for client in as_list(clients) {
+        let on = client.get("workspace").and_then(|w| w.get("name")).and_then(Value::as_str) == Some(name);
+        let mapped = client.get("mapped").is_none_or(neodesk_core::pyvalue::truthy);
+        if !on || !mapped {
+            continue;
+        }
+        let pair = |key: &str| {
+            let items = client.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+            (number(items.first(), 0.0), number(items.get(1), 0.0))
+        };
+        let ((x, y), (w, h)) = (pair("at"), pair("size"));
+        let layer = if truthy(client.get("fullscreen")) {
+            FULLSCREEN
+        } else if truthy(client.get("floating")) {
+            FLOATING
+        } else {
+            TILED
+        };
+        windows.push(Window {
+            stable_id: client.get("stableId").map(py_str).unwrap_or_default(),
+            x: x - origin_x,
+            y: y - origin_y,
+            width: w,
+            height: h,
+            layer,
+            focus_history: client.get("focusHistoryID").and_then(py_int).unwrap_or(NO_FOCUS_HISTORY),
+        });
+    }
+    Some(Layout { monitor: Monitor { width, height, scale }, windows: drawing_order(windows) })
+}
+
+/// `src` scaled by `factor` with its top-left at `origin`, drawn onto `dest` and clipped to it.
+#[allow(clippy::cast_possible_truncation)]
+fn draw_scaled(src: &Pixbuf, dest: &Pixbuf, origin: (f64, f64), factor: (f64, f64)) {
+    let ((ox, oy), (sx, sy)) = (origin, factor);
+    let (dw, dh) = (dest.width(), dest.height());
+    let x0 = (ox.floor() as i32).max(0);
+    let y0 = (oy.floor() as i32).max(0);
+    let x1 = ((ox + f64::from(src.width()) * sx).ceil() as i32).min(dw);
+    let y1 = ((oy + f64::from(src.height()) * sy).ceil() as i32).min(dh);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    src.composite(dest, x0, y0, x1 - x0, y1 - y0, ox, oy, sx, sy, InterpType::Bilinear, 255);
+}
+
+/// What every thumbnail of this size starts from: the background colour and the wallpaper over it.
+fn backdrop(size: (i32, i32), options: &Options, wallpaper: Option<&Pixbuf>) -> Option<Pixbuf> {
+    let (tw, th) = size;
+    let canvas = Pixbuf::new(Colorspace::Rgb, true, BITS_PER_SAMPLE, tw, th)?;
+    let [r, g, b, a] = options.background.map(u32::from);
+    canvas.fill((r << 24) | (g << 16) | (b << 8) | a);
+    if let Some(wallpaper) = wallpaper {
+        let (iw, ih) = (f64::from(wallpaper.width()), f64::from(wallpaper.height()));
+        let (mut sx, mut sy) = (f64::from(tw) / iw, f64::from(th) / ih);
+        match options.fit {
+            Fit::Fit => (sx, sy) = (sx.min(sy), sx.min(sy)),
+            Fit::Center => {
+                let s = sx.max(sy).min(1.0);
+                (sx, sy) = (s, s);
+            }
+            Fit::Fill => (sx, sy) = (sx.max(sy), sx.max(sy)),
+            Fit::Stretch => {}
+        }
+        draw_scaled(wallpaper, &canvas, ((f64::from(tw) - iw * sx) / 2.0, (f64::from(th) - ih * sy) / 2.0), (sx, sy));
+    }
+    Some(canvas)
+}
+
+/// The thumbnail: `under` (the backdrop, left untouched), then every captured window where it sits.
+fn compose(layout: &Layout, shots: &[Option<Pixbuf>], under: &Pixbuf) -> Option<Pixbuf> {
+    let canvas = under.copy()?;
+    let factor = if layout.monitor.width > 0.0 { f64::from(canvas.width()) / layout.monitor.width } else { 1.0 };
+    for (window, shot) in layout.windows.iter().zip(shots) {
+        let Some(shot) = shot else { continue };
+        let (x, y, w, h) = (window.x * factor, window.y * factor, window.width * factor, window.height * factor);
+        draw_scaled(shot, &canvas, (x, y), (w / f64::from(shot.width()), h / f64::from(shot.height())));
+    }
+    Some(canvas)
+}
+
+/// A grim capture (binary PPM: a short header, then raw RGB) as a pixbuf sharing the pixels, or None.
+///
+/// No decoder runs: the pixels after the header are the picture.
+#[must_use]
+pub fn decode_ppm(raw: &glib::Bytes) -> Option<Pixbuf> {
+    let bytes: &[u8] = raw;
+    let mut fields: Vec<&[u8]> = Vec::new();
+    let mut offset = 0;
+    while fields.len() < PPM_HEADER_FIELDS {
+        while offset < bytes.len() && bytes[offset].is_ascii_whitespace() {
+            offset += 1;
+        }
+        if bytes.get(offset) == Some(&b'#') {
+            // a comment runs to the end of its line
+            offset = bytes[offset..].iter().position(|b| *b == b'\n').map_or(bytes.len(), |p| offset + p + 1);
+            continue;
+        }
+        let end = bytes[offset..].iter().position(u8::is_ascii_whitespace).map_or(bytes.len(), |p| offset + p);
+        if end == offset {
+            return None;
+        }
+        fields.push(&bytes[offset..end]);
+        offset = end;
+    }
+    offset += 1; // the single whitespace byte that ends the header
+    let digits = |field: &[u8]| -> Option<i32> {
+        (!field.is_empty() && field.iter().all(u8::is_ascii_digit))
+            .then(|| std::str::from_utf8(field).ok()?.parse().ok())
+            .flatten()
+    };
+    if fields[0] != b"P6" || fields[3] != b"255" {
+        return None;
+    }
+    let (width, height) = (digits(fields[1])?, digits(fields[2])?);
+    let size = usize::try_from(width).ok()? * usize::try_from(height).ok()? * 3;
+    if width <= 0 || height <= 0 || offset + size > bytes.len() {
+        return None;
+    }
+    let pixels = glib::Bytes::from_bytes(raw, offset..offset + size);
+    Some(Pixbuf::from_bytes(&pixels, Colorspace::Rgb, false, BITS_PER_SAMPLE, width, height, width * 3))
+}
+
+/// Start grim capturing one window to a pipe, or None.
+fn start_capture(stable_id: &str) -> Option<Child> {
+    if stable_id.is_empty() {
+        return None;
+    }
+    let child = Command::new(GRIM)
+        .args(["-T", stable_id, "-t", "ppm", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    match child {
+        Ok(child) => Some(child),
+        Err(_) => {
+            log::warn("grim could not be started; window thumbnails need grim 1.5 or later");
+            None
+        }
+    }
+}
+
+/// The picture `child` sends, or None when it fails or does not finish within the timeout.
+fn finish_capture(child: Option<Child>, deadline: Instant) -> Option<glib::Bytes> {
+    let mut child = child?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        out
+    });
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(GRIM_POLL),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    }
+    let status = child.wait().ok()?;
+    let out = reader.join().ok()?;
+    (status.success() && !out.is_empty()).then(|| glib::Bytes::from_owned(out))
+}
+
+/// Every window's pixels from grim, all at once (on the worker thread); a capture that does not come back in time is
+/// given up, so one stuck window never holds up the others.
+fn capture_windows(windows: &[Window]) -> Vec<Option<glib::Bytes>> {
+    let started: Vec<Option<Child>> = windows.iter().map(|w| start_capture(&w.stable_id)).collect();
+    started.into_iter().map(|child| finish_capture(child, Instant::now() + GRIM_TIMEOUT)).collect()
+}
+
+/// The image drawn behind the windows, or None (none set, or unreadable: logged).
+fn load_wallpaper(path: Option<&Path>) -> Option<Pixbuf> {
+    let path = path.filter(|p| p.is_file())?;
+    match Pixbuf::from_file(path) {
+        Ok(pixbuf) => Some(pixbuf),
+        Err(_) => {
+            log::warn(&format!("the thumbnails' wallpaper {} could not be read", path.display()));
+            None
+        }
+    }
+}
+
+/// A finished picture's pixels, sent from the worker to the main loop.
+struct Composed {
+    name: String,
+    picture: Option<(glib::Bytes, i32, i32, usize, bool)>,
+}
+
+enum Job {
+    Compose { name: String, layout: Layout, width_px: i64 },
+    ClearBackdrops,
+}
+
+fn worker(jobs: &mpsc::Receiver<Job>, options: &Arc<Mutex<Options>>, done: &async_mpsc::UnboundedSender<Composed>) {
+    let mut backdrops: HashMap<(i32, i32), Pixbuf> = HashMap::new();
+    while let Ok(job) = jobs.recv() {
+        let (name, layout, width_px) = match job {
+            Job::ClearBackdrops => {
+                backdrops.clear();
+                continue;
+            }
+            Job::Compose { name, layout, width_px } => (name, layout, width_px),
+        };
+        let shots: Vec<Option<Pixbuf>> =
+            capture_windows(&layout.windows).into_iter().map(|shot| shot.and_then(|s| decode_ppm(&s))).collect();
+        let size = thumbnail_size(layout.monitor, width_px);
+        let current = options.lock().map(|o| o.clone()).unwrap_or_default();
+        if !backdrops.contains_key(&size) {
+            // The full-size wallpaper is read only to make a backdrop for a new size, then let go.
+            let wallpaper = load_wallpaper(current.wallpaper.as_deref());
+            if let Some(made) = backdrop(size, &current, wallpaper.as_ref()) {
+                backdrops.insert(size, made);
+            }
+        }
+        let picture = backdrops.get(&size).and_then(|under| compose(&layout, &shots, under)).map(|canvas| {
+            let stride = usize::try_from(canvas.rowstride()).unwrap_or(0);
+            (canvas.read_pixel_bytes(), canvas.width(), canvas.height(), stride, canvas.has_alpha())
+        });
+        if done.unbounded_send(Composed { name, picture }).is_err() {
+            return;
+        }
+    }
+}
+
+/// A workspace's last thumbnail.
+#[derive(Clone)]
+pub struct Picture {
+    /// The picture.
+    pub texture: gdk::Texture,
+    /// When it was captured.
+    pub captured_at: Instant,
+    /// The output scale it was captured at.
+    pub scale: i32,
+}
+
+/// One thumbnail per workspace, kept fresh (shared by every bar).
+pub struct Store {
+    hyprland: Hyprland,
+    options: Arc<Mutex<Options>>,
+    scale: i32,
+    /// The pictures, by workspace name.
+    pub pictures: RefCell<HashMap<String, Picture>>,
+    capturing: RefCell<HashSet<String>>,
+    listeners: RefCell<Vec<(u64, Rc<dyn Fn(&str)>)>>,
+    next_listener: Cell<u64>,
+    active: RefCell<String>,
+    leaving: RefCell<Vec<String>>,
+    leave_source: RefCell<Option<glib::SourceId>>,
+    jobs: mpsc::Sender<Job>,
+    _results: RefCell<Option<glib::JoinHandle<()>>>,
+}
+
+impl Store {
+    /// A store capturing at `scale` (the sharpest monitor's), with the worker thread started.
+    #[must_use]
+    pub fn new(hyprland: Hyprland, options: Options, scale: i32) -> Rc<Self> {
+        let (jobs, received) = mpsc::channel();
+        let (done, mut results) = async_mpsc::unbounded();
+        let shared = Arc::new(Mutex::new(options));
+        let worker_options = Arc::clone(&shared);
+        let spawned = std::thread::Builder::new()
+            .name("thumbnails".to_owned())
+            .spawn(move || worker(&received, &worker_options, &done));
+        if spawned.is_err() {
+            log::warn("the thumbnails' worker could not be started: no workspace previews");
+        }
+        let store = Rc::new(Self {
+            hyprland,
+            options: shared,
+            scale,
+            pictures: RefCell::new(HashMap::new()),
+            capturing: RefCell::new(HashSet::new()),
+            listeners: RefCell::new(Vec::new()),
+            next_listener: Cell::new(0),
+            active: RefCell::new(String::new()),
+            leaving: RefCell::new(Vec::new()),
+            leave_source: RefCell::new(None),
+            jobs,
+            _results: RefCell::new(None),
+        });
+        let weak = Rc::downgrade(&store);
+        let handle = dbus::spawn(async move {
+            while let Some(composed) = results.next().await {
+                let Some(store) = weak.upgrade() else { return };
+                store.show_composed(composed);
+            }
+        });
+        store._results.replace(Some(handle));
+        store
+    }
+
+    /// Start telling `listener` which workspace got a new picture; the returned key stops it.
+    pub fn listen(&self, listener: Rc<dyn Fn(&str)>) -> u64 {
+        let key = self.next_listener.get();
+        self.next_listener.set(key + 1);
+        self.listeners.borrow_mut().push((key, listener));
+        key
+    }
+
+    /// Stop telling the listener `key`.
+    pub fn unlisten(&self, key: u64) {
+        self.listeners.borrow_mut().retain(|(k, _)| *k != key);
+    }
+
+    /// Capture every workspace, then follow Hyprland.
+    pub fn start(self: &Rc<Self>) {
+        let names = (|| -> Result<(String, Vec<String>), String> {
+            let active: Value =
+                serde_json::from_str(&self.hyprland.request("j/activeworkspace").map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+            let listed: Value =
+                serde_json::from_str(&self.hyprland.request("j/workspaces").map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+            let names = listed
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|w| w.get("name").map(py_str))
+                .filter(|n| !n.starts_with(sources::SPECIAL_PREFIX))
+                .collect();
+            Ok((active.get("name").map(py_str).unwrap_or_default(), names))
+        })();
+        let names = match names {
+            Ok((active, names)) => {
+                self.active.replace(active);
+                names
+            }
+            Err(err) => {
+                log::warn(&format!("could not list the workspaces to capture\n{err}"));
+                Vec::new()
+            }
+        };
+        for name in names {
+            self.capture(&name);
+        }
+        let weak = Rc::downgrade(self);
+        self.hyprland.listen(Rc::new(move |event, data| {
+            if let Some(store) = weak.upgrade() {
+                store.event(event, data);
+            }
+        }));
+    }
+
+    /// New thumbnail settings: the backdrops are made again and every workspace is captured again.
+    pub fn use_options(&self, options: Options) {
+        let Ok(mut current) = self.options.lock() else { return };
+        if *current == options {
+            return;
+        }
+        *current = options; // captures asked for from now on use the new width
+        drop(current);
+        let _ = self.jobs.send(Job::ClearBackdrops); // between two captures: none uses the old backdrops after it
+        let names: Vec<String> = self.pictures.borrow().keys().cloned().collect();
+        for name in names {
+            self.capture(&name);
+        }
+    }
+
+    fn event(self: &Rc<Self>, event: &str, data: &str) {
+        if event != "workspacev2" {
+            return;
+        }
+        let name = data.split_once(',').map_or(data, |(_, name)| name).to_owned();
+        let left = self.active.replace(name.clone());
+        if !left.is_empty() && left != name {
+            if !self.leaving.borrow().contains(&left) {
+                self.leaving.borrow_mut().push(left);
+            }
+            if let Some(source) = self.leave_source.borrow_mut().take() {
+                source.remove();
+            }
+            let weak = Rc::downgrade(self);
+            let source = glib::timeout_add_local_once(LEAVE_DELAY, move || {
+                let Some(store) = weak.upgrade() else { return };
+                store.leave_source.replace(None);
+                let active = store.active.borrow().clone();
+                let leaving: Vec<String> = store.leaving.borrow_mut().drain(..).collect();
+                for name in leaving.into_iter().filter(|n| *n != active) {
+                    store.capture(&name);
+                }
+            });
+            self.leave_source.replace(Some(source));
+        }
+    }
+
+    /// Re-capture `name` if its picture is older than 1.5 s (on hover).
+    pub fn refresh(&self, name: &str) {
+        let stale = self
+            .pictures
+            .borrow()
+            .get(name)
+            .is_none_or(|p| p.scale < self.scale || p.captured_at.elapsed() >= REFRESH_AGE);
+        if stale {
+            self.capture(name);
+        }
+    }
+
+    /// Capture every window of workspace `name` and compose its thumbnail (asynchronously).
+    pub fn capture(&self, name: &str) {
+        if self.capturing.borrow().contains(name) {
+            return;
+        }
+        let read = || -> Result<Option<Layout>, String> {
+            let ask = |what: &str| -> Result<Value, String> {
+                serde_json::from_str(&self.hyprland.request(what).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())
+            };
+            Ok(workspace_layout(name, &ask("j/workspaces")?, &ask("j/monitors")?, &ask("j/clients")?))
+        };
+        let layout = match read() {
+            Ok(Some(layout)) => layout,
+            Ok(None) => return,
+            Err(err) => {
+                log::warn(&format!("could not read workspace {name}\n{err}"));
+                return;
+            }
+        };
+        let width = self.options.lock().map(|o| o.width).unwrap_or(WIDTH_PX);
+        let job = Job::Compose { name: name.to_owned(), layout, width_px: width * i64::from(self.scale) };
+        if self.jobs.send(job).is_ok() {
+            self.capturing.borrow_mut().insert(name.to_owned());
+        }
+    }
+
+    fn show_composed(&self, composed: Composed) {
+        self.capturing.borrow_mut().remove(&composed.name);
+        let Some((bytes, width, height, stride, alpha)) = composed.picture else {
+            log::warn(&format!("the thumbnail of workspace {} could not be drawn", composed.name));
+            return;
+        };
+        let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
+        let texture = gdk::MemoryTexture::new(width, height, format, &bytes, stride).upcast();
+        let picture = Picture { texture, captured_at: Instant::now(), scale: self.scale };
+        self.pictures.borrow_mut().insert(composed.name.clone(), picture);
+        let listeners: Vec<Rc<dyn Fn(&str)>> = self.listeners.borrow().iter().map(|(_, l)| Rc::clone(l)).collect();
+        for listener in listeners {
+            listener(&composed.name);
+        }
+    }
+
+    /// A picture placed in the store as if captured (for showing fixed states).
+    pub fn put(&self, name: &str, picture: Picture) {
+        self.pictures.borrow_mut().insert(name.to_owned(), picture);
+    }
+}
+
+// The thumbnail widget ----------------------------------------------------------------------------------------------
+
+mod thumbnail {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Thumbnail {
+        pub picture: RefCell<Option<Picture>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Thumbnail {
+        const NAME: &'static str = "NeodeskWorkspaceThumbnail";
+        type Type = super::Thumbnail;
+        type ParentType = gtk4::Widget;
+    }
+
+    impl ObjectImpl for Thumbnail {}
+
+    impl WidgetImpl for Thumbnail {
+        fn measure(&self, orientation: gtk4::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            let Some(picture) = self.picture.borrow().clone() else { return (0, 0, -1, -1) };
+            let (width, height) = super::logical_size(&picture);
+            let size = if orientation == gtk4::Orientation::Horizontal { width } else { height };
+            (size, size, -1, -1)
+        }
+
+        fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+            let Some(picture) = self.picture.borrow().clone() else { return };
+            let widget = self.obj();
+            #[allow(clippy::cast_precision_loss)]
+            let bounds = graphene::Rect::new(0.0, 0.0, widget.width() as f32, widget.height() as f32);
+            snapshot.append_scaled_texture(&picture.texture, gsk::ScalingFilter::Trilinear, &bounds);
+        }
+    }
+}
+
+glib::wrapper! {
+    /// A picture captured at the output's scale, drawn at its logical size (so it stays sharp).
+    pub struct Thumbnail(ObjectSubclass<thumbnail::Thumbnail>)
+        @extends gtk4::Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn logical_size(picture: &Picture) -> (i32, i32) {
+    let scale = f64::from(picture.scale.max(1));
+    (
+        (f64::from(picture.texture.width()) / scale).round_ties_even() as i32,
+        (f64::from(picture.texture.height()) / scale).round_ties_even() as i32,
+    )
+}
+
+impl Thumbnail {
+    fn new() -> Self {
+        glib::Object::builder()
+            .property("css-classes", vec!["workspace-preview-image".to_owned()])
+            .property("overflow", gtk4::Overflow::Hidden)
+            .build()
+    }
+
+    /// Draw `picture` (resizing when its logical size changed).
+    pub fn show_picture(&self, picture: Picture) {
+        let old = self.imp().picture.replace(Some(picture.clone()));
+        if old.is_none_or(|old| logical_size(&old) != logical_size(&picture)) {
+            self.queue_resize();
+        }
+        self.queue_draw();
+    }
+}
+
+/// A bar's workspace previews: the thumbnail shown as the hovered button's tooltip.
+pub struct Preview {
+    store: Rc<Store>,
+    tooltip: Tooltip,
+    thumbnail: Thumbnail,
+    name: RefCell<String>,
+    listener: Cell<u64>,
+}
+
+impl Preview {
+    /// Previews from `store`, shown in the bar's `tooltip`.
+    #[must_use]
+    pub fn new(store: Rc<Store>, tooltip: Tooltip) -> Rc<Self> {
+        let preview = Rc::new(Self {
+            store: Rc::clone(&store),
+            tooltip,
+            thumbnail: Thumbnail::new(),
+            name: RefCell::new(String::new()),
+            listener: Cell::new(0),
+        });
+        let weak = Rc::downgrade(&preview);
+        let key = store.listen(Rc::new(move |name| {
+            if let Some(preview) = weak.upgrade() {
+                preview.captured(name);
+            }
+        }));
+        preview.listener.set(key);
+        preview
+    }
+
+    /// The workspace whose preview is on screen ("" when none is).
+    #[must_use]
+    pub fn showing(&self) -> String {
+        let shown = self.tooltip.content().is_some_and(|c| c == *self.thumbnail.upcast_ref::<gtk4::Widget>());
+        if shown { self.name.borrow().clone() } else { String::new() }
+    }
+
+    /// The thumbnail widget.
+    #[must_use]
+    pub fn thumbnail(&self) -> &Thumbnail {
+        &self.thumbnail
+    }
+
+    /// Stop following the store (the bar is going away).
+    pub fn close(&self) {
+        self.store.unlisten(self.listener.get());
+    }
+
+    /// The pointer entered or moved on `name`'s button: (re)start the wait before its preview shows.
+    pub fn hover(self: &Rc<Self>, name: &str, button: &gtk4::Widget, x: f64) {
+        let (weak, name) = (Rc::downgrade(self), name.to_owned());
+        let query: Query = Rc::new(move || weak.upgrade().and_then(|preview| preview.query(&name)));
+        self.tooltip.hover(button, x, query);
+    }
+
+    /// The preview of `name` when it shows (a stale picture is captured again), or None before any capture.
+    fn query(&self, name: &str) -> Option<gtk4::Widget> {
+        self.store.refresh(name);
+        let picture = self.store.pictures.borrow().get(name).cloned()?; // nothing captured yet: no preview
+        self.name.replace(name.to_owned());
+        self.thumbnail.show_picture(picture);
+        Some(self.thumbnail.clone().upcast())
+    }
+
+    fn captured(&self, name: &str) {
+        if name == self.showing()
+            && let Some(picture) = self.store.pictures.borrow().get(name).cloned()
+        {
+            self.thumbnail.show_picture(picture); // the fresh capture replaces the last one
+        }
+    }
+}
+
+/// The thumbnail's look (its frame is the tooltip's), in the bar's theme.
+pub fn install_css(display: &gdk::Display) {
+    theming::install(display, "thumbnails", CSS, theming::ABOVE_APPLICATION);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workspace_layout_puts_windows_where_they_sit() {
+        let listed = serde_json::json!([{"name": "1", "monitor": "eDP-1"}]);
+        let monitors =
+            serde_json::json!([{"name": "eDP-1", "width": 2560, "height": 1600, "scale": 2.0, "x": 0, "y": 0}]);
+        let clients = serde_json::json!([
+            {"workspace": {"name": "1"}, "at": [10, 40], "size": [600, 400], "stableId": "a", "floating": true, "focusHistoryID": 0},
+            {"workspace": {"name": "1"}, "at": [0, 30], "size": [1280, 770], "stableId": "b", "focusHistoryID": 1},
+            {"workspace": {"name": "2"}, "at": [0, 0], "size": [1, 1], "stableId": "c"}
+        ]);
+        let layout = workspace_layout("1", &listed, &monitors, &clients).unwrap();
+        assert_eq!(layout.monitor, Monitor { width: 1280.0, height: 800.0, scale: 2.0 });
+        let ids: Vec<&str> = layout.windows.iter().map(|w| w.stable_id.as_str()).collect();
+        assert_eq!(ids, ["b", "a"]); // tiled under floating
+        assert_eq!(thumbnail_size(layout.monitor, 640), (640, 400));
+        assert!(workspace_layout("9", &listed, &monitors, &clients).is_none());
+    }
+
+    #[test]
+    fn a_ppm_decodes_without_a_decoder() {
+        let mut data = b"P6\n# grim\n2 1\n255\n".to_vec();
+        data.extend_from_slice(&[255, 0, 0, 0, 255, 0]);
+        let pixbuf = decode_ppm(&glib::Bytes::from_owned(data)).unwrap();
+        assert_eq!((pixbuf.width(), pixbuf.height(), pixbuf.has_alpha()), (2, 1, false));
+        assert!(decode_ppm(&glib::Bytes::from_static(b"P5\n1 1\n255\n\0")).is_none());
+        assert!(decode_ppm(&glib::Bytes::from_static(b"P6\n2 2\n255\n\0\0\0")).is_none());
+    }
+}

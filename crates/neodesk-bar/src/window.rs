@@ -1,0 +1,437 @@
+//! The bar surface: one per monitor, 30 px at the top, the owner's Waybar recreated (`neodesk.bar.window`).
+//!
+//! Look (`~/.config/waybar/style.css`): DejaVu Sans 12 px; a rose gold gradient (#b76e79, #e0bfb8, #b76e79) with
+//! #2b1a1e text; workspace buttons 0 8 px, #5c3a40, the active one white on rgba(43, 26, 30, 0.35); every other item
+//! padded 0 10 px. Layout: workspaces on the left, the clock in the middle, Bluetooth, network, volume, battery and the
+//! tray on the right.
+//!
+//! Hovering an item shows Waybar's tooltip for it (tooltip.rs): none on the clock or on Bluetooth, the text on the
+//! network item, the output's name on the volume item and the time estimate on the battery item (text.rs).
+//!
+//! An item with a command configured runs it, as Waybar's `on-click` (or `on-click-right`) did, with
+//! `DROPDOWN_ANCHOR` set to where the item is so a flyout program can hang from it. Without one, a left click opens
+//! the item's flyout built into the bar (bars.rs).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gtk4::prelude::*;
+use gtk4::{gdk, glib};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer};
+use neodesk_core::config::BarConfig;
+
+use crate::flyouts::frame::Anchor;
+use crate::label::BarLabel;
+use crate::sources::Workspaces;
+use crate::text::{self, BatteryState, BluetoothState, NetworkState, VolumeState};
+use crate::thumbnails::{Preview, Store};
+use crate::tooltip::{self, Browse, Query, Tooltip, py_round};
+use crate::{layer, log, theming, tray};
+
+/// The bar's height.
+pub const HEIGHT_PX: i32 = 30;
+/// The bar's layer namespace and CSS class.
+pub const NAMESPACE: &str = "neodesk-bar";
+const LEFT_BUTTON: u32 = 1;
+const RIGHT_BUTTON: u32 = 3;
+const SHELL: &str = "/bin/sh";
+/// Read by the flyouts' dropdown.py: "x,width,bar_width" of the clicked item.
+pub const ANCHOR_ENV: &str = "DROPDOWN_ANCHOR";
+/// NeoDesk's own preload must not reach the commands it starts.
+const DROPPED_ENV: [&str; 1] = ["LD_PRELOAD"];
+/// The items on the right, in order.
+pub const RIGHT_ITEMS: [&str; 4] = ["bluetooth", "network", "volume", "battery"];
+const CSS: &str = "
+window.neodesk-bar { background: linear-gradient(90deg, #b76e79, #e0bfb8, #b76e79); color: #2b1a1e; }
+window.neodesk-bar label { font-family: \"DejaVu Sans\"; font-size: 12px; }
+window.neodesk-bar .workspaces button {
+  padding: 0 8px; color: #5c3a40; background: transparent; border: none; box-shadow: none; outline: none;
+  text-shadow: none; min-height: 0;
+  min-width: 16px; border-radius: 5px;  /* what GTK 3's theme gave Waybar's buttons: 32 px wide, rounded */
+}
+window.neodesk-bar .workspaces button.active { color: #ffffff; background: rgba(43, 26, 30, 0.35); }
+window.neodesk-bar .item { padding: 0 10px; }
+";
+
+/// What clicking each item runs (empty: the built-in flyout, where the item has one), from `[bar]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Commands {
+    /// Left clicks.
+    pub left: HashMap<&'static str, String>,
+    /// Right clicks.
+    pub right: HashMap<&'static str, String>,
+}
+
+impl Commands {
+    /// The commands configured in `settings`.
+    #[must_use]
+    pub fn of(settings: &BarConfig) -> Self {
+        Self {
+            left: HashMap::from([
+                ("clock", settings.clock_click.clone()),
+                ("bluetooth", settings.bluetooth_click.clone()),
+                ("network", settings.network_click.clone()),
+                ("volume", settings.volume_click.clone()),
+                ("battery", settings.battery_click.clone()),
+            ]),
+            right: HashMap::from([
+                ("bluetooth", settings.bluetooth_right_click.clone()),
+                ("network", settings.network_right_click.clone()),
+            ]),
+        }
+    }
+}
+
+/// Run a configured `on-click` command through `sh -c` (as Waybar did), with the item's place, in its own systemd
+/// scope (a terminal opened from the bar stays open when the bar restarts).
+pub fn run_command(command: &str, anchor: &str) {
+    let mut env: HashMap<String, String> =
+        std::env::vars().filter(|(key, _)| !DROPPED_ENV.contains(&key.as_str())).collect();
+    env.insert(ANCHOR_ENV.to_owned(), anchor.to_owned());
+    let argv = [SHELL.to_owned(), "-c".to_owned(), command.to_owned()];
+    if let Err(err) = neodesk_core::launching::spawn(&argv, Some(&env)) {
+        log::warn(&format!("{command} could not be started: {err}"));
+    }
+}
+
+/// Opens an item's built-in flyout under it (false: it has none).
+pub type OpenFlyout = Rc<dyn Fn(&str, Anchor) -> bool>;
+
+/// What a bar's items do: their click commands, switching workspaces, and the hover thumbnails.
+#[derive(Clone)]
+pub struct Wiring {
+    /// The click commands.
+    pub commands: Commands,
+    /// Show a workspace.
+    pub switch_to: Rc<dyn Fn(i64)>,
+    /// Run a click command (the command, the item's place).
+    pub run: Rc<dyn Fn(&str, &str)>,
+    /// The thumbnails.
+    pub previews: Option<Rc<Store>>,
+    /// The built-in flyouts.
+    pub flyout: Option<OpenFlyout>,
+    /// GTK 3's tooltip browsing, shared by the bars.
+    pub browse: Rc<Browse>,
+}
+
+/// Everything the bars show, shared by every monitor's bar.
+#[derive(Debug, Clone)]
+pub struct State {
+    /// The workspaces.
+    pub workspaces: Workspaces,
+    /// The time (None only when GLib cannot tell it).
+    pub now: Option<glib::DateTime>,
+    /// Bluetooth (None until BlueZ has answered, or without an adapter).
+    pub bluetooth: Option<BluetoothState>,
+    /// The network.
+    pub network: NetworkState,
+    /// The shown output's volume.
+    pub volume: Option<VolumeState>,
+    /// The battery.
+    pub battery: Option<BatteryState>,
+    /// The default output's description ("" without one).
+    pub output: String,
+}
+
+/// Each item's tooltip, as Waybar's ("": none).
+#[must_use]
+pub fn tooltips(state: &State) -> HashMap<&'static str, String> {
+    HashMap::from([
+        ("clock", String::new()),     // "tooltip": false
+        ("bluetooth", String::new()), // no tooltip-format: Waybar's default is empty
+        ("network", text::network_tooltip(&state.network)),
+        ("volume", text::volume_tooltip(&state.output)),
+        ("battery", text::battery_tooltip(state.battery.as_ref())),
+    ])
+}
+
+struct BarInner {
+    connector: String,
+    monitor: gdk::Monitor,
+    window: gtk4::Window,
+    workspace_box: gtk4::Box,
+    tooltip: Tooltip,
+    tips: RefCell<HashMap<&'static str, String>>,
+    items: RefCell<HashMap<&'static str, BarLabel>>,
+    tray: gtk4::Box,
+    workspace_buttons: RefCell<Vec<(i64, gtk4::Button)>>,
+    preview: Option<Rc<Preview>>,
+    commands: RefCell<Commands>,
+    run: Rc<dyn Fn(&str, &str)>,
+    switch_to: Rc<dyn Fn(i64)>,
+    flyout: Option<OpenFlyout>,
+}
+
+/// One monitor's bar.
+#[derive(Clone)]
+pub struct Bar(Rc<BarInner>);
+
+impl Bar {
+    /// A bar for `monitor` (named `connector`, e.g. eDP-1), doing what `wiring` says.
+    #[must_use]
+    pub fn new(monitor: &gdk::Monitor, connector: &str, wiring: &Wiring) -> Self {
+        let window = gtk4::Window::builder().title("Bar").decorated(false).build();
+        window.add_css_class(NAMESPACE);
+        window.set_default_size(-1, HEIGHT_PX);
+        layer::init(&window, NAMESPACE, Layer::Top, KeyboardMode::None);
+        layer::anchor(&window, &[Edge::Top, Edge::Left, Edge::Right], &[]);
+        layer::reserve_space(&window);
+        layer::set_monitor(&window, monitor);
+        let workspace_box = gtk4::Box::builder().css_classes(["workspaces"]).build();
+        let tooltip = Tooltip::new(monitor, &window, Rc::clone(&wiring.browse));
+        let tray_box = gtk4::Box::builder().css_classes(["item", "tray"]).spacing(tray::SPACING_PX).build();
+        let bar = Self(Rc::new(BarInner {
+            connector: connector.to_owned(),
+            monitor: monitor.clone(),
+            window: window.clone(),
+            workspace_box: workspace_box.clone(),
+            preview: wiring.previews.as_ref().map(|store| Preview::new(Rc::clone(store), tooltip.clone())),
+            tooltip,
+            tips: RefCell::new(HashMap::new()),
+            items: RefCell::new(HashMap::new()),
+            tray: tray_box.clone(),
+            workspace_buttons: RefCell::new(Vec::new()),
+            commands: RefCell::new(wiring.commands.clone()),
+            run: Rc::clone(&wiring.run),
+            switch_to: Rc::clone(&wiring.switch_to),
+            flyout: wiring.flyout.clone(),
+        }));
+        let right = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        for name in RIGHT_ITEMS {
+            right.append(&bar.item(name));
+        }
+        right.append(&tray_box);
+        let layout = gtk4::CenterBox::builder().height_request(HEIGHT_PX).build();
+        layout.set_start_widget(Some(&workspace_box));
+        layout.set_center_widget(Some(&bar.item("clock")));
+        layout.set_end_widget(Some(&right));
+        window.set_child(Some(&layout));
+        bar
+    }
+
+    fn item(&self, name: &'static str) -> BarLabel {
+        let item = BarLabel::new("", &["item", name], gtk4::AccessibleRole::Button); // a click opens its flyout
+        let click = gtk4::GestureClick::new();
+        click.set_button(0);
+        let (weak, clicked) = (Rc::downgrade(&self.0), item.downgrade());
+        click.connect_pressed(move |gesture, _, _, _| {
+            if let (Some(inner), Some(item)) = (weak.upgrade(), clicked.upgrade()) {
+                Bar(inner).clicked(name, item.upcast_ref(), gesture.current_button());
+            }
+        });
+        item.add_controller(click);
+        let motion = gtk4::EventControllerMotion::new();
+        let hover = {
+            let (weak, hovered) = (Rc::downgrade(&self.0), item.downgrade());
+            move |x: f64| {
+                if let (Some(inner), Some(item)) = (weak.upgrade(), hovered.upgrade()) {
+                    let bar = Bar(inner);
+                    let query = bar.tip_query(name);
+                    bar.0.tooltip.hover(item.upcast_ref(), x, query);
+                }
+            }
+        };
+        let on_enter = hover.clone();
+        motion.connect_enter(move |_, x, _| on_enter(x));
+        motion.connect_motion(move |_, x, _| hover(x));
+        let (weak, left) = (Rc::downgrade(&self.0), item.downgrade());
+        motion.connect_leave(move |_| {
+            if let (Some(inner), Some(item)) = (weak.upgrade(), left.upgrade()) {
+                inner.tooltip.leave(item.upcast_ref());
+            }
+        });
+        item.add_controller(motion);
+        self.0.items.borrow_mut().insert(name, item.clone());
+        item
+    }
+
+    fn tip_query(&self, name: &'static str) -> Query {
+        let weak = Rc::downgrade(&self.0);
+        Rc::new(move || {
+            let inner = weak.upgrade()?;
+            let shown = inner.tips.borrow().get(name).cloned().unwrap_or_default();
+            inner.tooltip.text(&shown)
+        })
+    }
+
+    fn clicked(&self, name: &str, item: &gtk4::Widget, button: u32) {
+        self.0.tooltip.hide(); // a press hides the tooltip, as it hid Waybar's
+        let command = {
+            let commands = self.0.commands.borrow();
+            let set = match button {
+                LEFT_BUTTON => Some(&commands.left),
+                RIGHT_BUTTON => Some(&commands.right),
+                _ => None,
+            };
+            set.and_then(|s| s.get(name)).cloned().unwrap_or_default()
+        };
+        if !command.is_empty() {
+            // a configured command takes the place of the built-in flyout, as Waybar's on-click did
+            (self.0.run)(&command, &self.anchor(item));
+        } else if button == LEFT_BUTTON
+            && let Some(flyout) = &self.0.flyout
+        {
+            flyout(name, self.place(item));
+        }
+    }
+
+    fn bounds(&self, widget: &gtk4::Widget) -> (i32, i32) {
+        let [x, _, width, _] = tooltip::bounds_in(widget, &self.0.window);
+        (py_round(x), py_round(width))
+    }
+
+    /// Where `widget` is, for a flyout to hang from it.
+    #[must_use]
+    pub fn place(&self, widget: &gtk4::Widget) -> Anchor {
+        let (x, width) = self.bounds(widget);
+        Anchor { monitor: self.0.monitor.clone(), x, width, bar_width: self.0.window.width() }
+    }
+
+    /// Where `widget` is on the bar: "x,width,bar_width" (what the flyouts read from Waybar before).
+    #[must_use]
+    pub fn anchor(&self, widget: &gtk4::Widget) -> String {
+        let (x, width) = self.bounds(widget);
+        format!("{x},{width},{}", self.0.window.width())
+    }
+
+    /// The bar's window.
+    #[must_use]
+    pub fn window(&self) -> &gtk4::Window {
+        &self.0.window
+    }
+
+    /// The tray's row of icons.
+    #[must_use]
+    pub fn tray(&self) -> &gtk4::Box {
+        &self.0.tray
+    }
+
+    /// The bar's monitor's connector.
+    #[must_use]
+    pub fn connector(&self) -> &str {
+        &self.0.connector
+    }
+
+    /// An item by name.
+    #[must_use]
+    pub fn item_named(&self, name: &str) -> Option<BarLabel> {
+        self.0.items.borrow().get(name).cloned()
+    }
+
+    /// The bar's tooltip.
+    #[must_use]
+    pub fn tooltip(&self) -> &Tooltip {
+        &self.0.tooltip
+    }
+
+    /// New click commands.
+    pub fn set_commands(&self, commands: Commands) {
+        self.0.commands.replace(commands);
+    }
+
+    /// Put the bar on screen.
+    pub fn show(&self) {
+        self.0.window.present();
+    }
+
+    /// Take the bar away (its monitor went away).
+    pub fn close(&self) {
+        if let Some(preview) = &self.0.preview {
+            preview.close();
+        }
+        self.0.tooltip.close();
+        self.0.window.destroy();
+    }
+
+    /// Show `state`.
+    pub fn update(&self, state: &State) {
+        self.update_workspaces(&state.workspaces);
+        self.set("clock", &state.now.as_ref().map(text::clock).unwrap_or_default());
+        self.set("bluetooth", &text::bluetooth(state.bluetooth.as_ref()));
+        self.set("network", &text::network(&state.network));
+        self.set("volume", &text::volume(state.volume.as_ref()));
+        self.set("battery", &text::battery(state.battery.as_ref()));
+        let new = tooltips(state);
+        let old = self.0.tips.replace(new.clone());
+        for (name, shown) in &new {
+            if old.get(name) != Some(shown)
+                && let Some(item) = self.item_named(name)
+            {
+                self.0.tooltip.refresh(item.upcast_ref(), &self.tip_query(name));
+            }
+        }
+    }
+
+    fn set(&self, name: &str, shown: &str) {
+        if let Some(item) = self.item_named(name) {
+            item.set_label(shown); // names itself for screen readers; nothing is redone when the text is the same
+            item.set_visible(!shown.is_empty());
+        }
+    }
+
+    fn update_workspaces(&self, workspaces: &Workspaces) {
+        let wanted = workspaces.on(&self.0.connector);
+        let current: Vec<i64> = self.0.workspace_buttons.borrow().iter().map(|(id, _)| *id).collect();
+        if wanted.iter().map(|w| w.id).collect::<Vec<_>>() != current {
+            while let Some(child) = self.0.workspace_box.first_child() {
+                self.0.workspace_box.remove(&child);
+            }
+            let mut buttons = Vec::new();
+            for workspace in &wanted {
+                let button = gtk4::Button::builder()
+                    .child(&BarLabel::new(&workspace.name, &[], gtk4::AccessibleRole::Label))
+                    .focus_on_click(false)
+                    .build();
+                let (weak, number) = (Rc::downgrade(&self.0), workspace.id);
+                button.connect_clicked(move |_| {
+                    if let Some(inner) = weak.upgrade() {
+                        inner.tooltip.hide(); // a click hides a tooltip, as it hid Waybar's
+                        (inner.switch_to)(number);
+                    }
+                });
+                self.hover_preview(&button, &workspace.name);
+                self.0.workspace_box.append(&button);
+                buttons.push((workspace.id, button));
+            }
+            self.0.workspace_buttons.replace(buttons);
+        }
+        let active = workspaces.active.get(&self.0.connector);
+        for (number, button) in self.0.workspace_buttons.borrow().iter() {
+            if Some(number) == active {
+                button.add_css_class("active");
+            } else {
+                button.remove_css_class("active");
+            }
+        }
+    }
+
+    fn hover_preview(&self, button: &gtk4::Button, name: &str) {
+        let Some(preview) = &self.0.preview else { return };
+        let motion = gtk4::EventControllerMotion::new();
+        let hover = {
+            let (preview, hovered, name) = (Rc::downgrade(preview), button.downgrade(), name.to_owned());
+            move |x: f64| {
+                if let (Some(preview), Some(button)) = (preview.upgrade(), hovered.upgrade()) {
+                    preview.hover(&name, button.upcast_ref(), x);
+                }
+            }
+        };
+        let on_enter = hover.clone();
+        motion.connect_enter(move |_, x, _| on_enter(x));
+        motion.connect_motion(move |_, x, _| hover(x));
+        let (weak, left) = (Rc::downgrade(&self.0), button.downgrade());
+        motion.connect_leave(move |_| {
+            if let (Some(inner), Some(button)) = (weak.upgrade(), left.upgrade()) {
+                inner.tooltip.leave(button.upcast_ref());
+            }
+        });
+        button.add_controller(motion);
+    }
+}
+
+/// The bar's look and its tooltips', in the bar's theme (above NeoDesk's theme, which styles buttons).
+pub fn install_css(display: &gdk::Display) {
+    tooltip::install_css(display);
+    theming::install(display, "bar", CSS, theming::ABOVE_APPLICATION);
+}

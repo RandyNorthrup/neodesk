@@ -1,0 +1,489 @@
+//! Every monitor's bar, fed from one set of sources (`neodesk.bar.bars`).
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk4::prelude::*;
+use gtk4::{gdk, gio, glib};
+use neodesk_core::config::BarConfig;
+use neodesk_core::paths;
+use zbus::Connection;
+
+use crate::audio::{self, Audio};
+use crate::bluez::BlueZ;
+use crate::dbus::notify::Notifier;
+use crate::dbus::{self, Subscription};
+use crate::flyouts::battery::BatteryFlyout;
+use crate::flyouts::bluetooth::BluetoothFlyout;
+use crate::flyouts::clock::{self, ClockFlyout};
+use crate::flyouts::frame::{Anchor, Menu};
+use crate::flyouts::network::NetworkFlyout;
+use crate::flyouts::sound::SoundFlyout;
+use crate::nm::{Event, Nm};
+use crate::power::{KeepAwake, Power};
+use crate::sources::{self, Coalesce, Hyprland, Workspaces};
+use crate::text::NetworkState;
+use crate::thumbnails::{self, Store};
+use crate::timedate::TimeDate;
+use crate::tooltip::Browse;
+use crate::tray::Tray;
+use crate::window::{self, Bar, Commands, State, Wiring};
+use crate::{battery, log, traymenu};
+
+/// The items with a built-in flyout.
+pub const FLYOUT_ITEMS: [&str; 5] = ["clock", "volume", "battery", "bluetooth", "network"];
+/// The kernel's capacity also changes without UPower saying so.
+const BATTERY_REFRESH: Duration = Duration::from_secs(60);
+const UPOWER_DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
+
+/// Where the bar's state comes from (None: not available here, e.g. no NetworkManager).
+pub struct Feeds {
+    /// Hyprland's sockets.
+    pub hyprland: Option<Hyprland>,
+    /// NetworkManager.
+    pub network: Option<Rc<Nm>>,
+    /// The system bus.
+    pub system_bus: Option<Connection>,
+    /// The session bus.
+    pub session_bus: Option<Connection>,
+}
+
+/// The open flyout.
+#[derive(Clone)]
+pub enum Flyout {
+    /// The clock's.
+    Clock(ClockFlyout),
+    /// The volume item's.
+    Sound(Rc<SoundFlyout>),
+    /// The battery item's.
+    Battery(Rc<BatteryFlyout>),
+    /// The Bluetooth item's.
+    Bluetooth(Rc<BluetoothFlyout>),
+    /// The network item's.
+    Network(NetworkFlyout),
+}
+
+impl Flyout {
+    /// What it has on screen: itself, or its menu and any follow-up (which device to forget...).
+    fn menus(&self) -> Vec<Closable> {
+        match self {
+            Flyout::Clock(clock) => vec![Closable::Clock(clock.clone())],
+            Flyout::Sound(sound) => vec![Closable::Menu(sound.menu.clone())],
+            Flyout::Battery(power) => vec![Closable::Menu(power.menu.clone())],
+            Flyout::Bluetooth(bluetooth) => {
+                let mut menus = vec![Closable::Menu(bluetooth.menu.clone())];
+                menus.extend(bluetooth.follow_up.borrow().clone().map(Closable::Menu));
+                menus
+            }
+            Flyout::Network(network) => {
+                let mut menus: Vec<Closable> = network.menu().into_iter().map(Closable::Menu).collect();
+                menus.extend(network.follow_up().map(Closable::Menu));
+                menus
+            }
+        }
+    }
+}
+
+enum Closable {
+    Clock(ClockFlyout),
+    Menu(Menu),
+}
+
+impl Closable {
+    fn is_open(&self) -> bool {
+        match self {
+            Closable::Clock(clock) => clock.is_open(),
+            Closable::Menu(menu) => menu.is_open(),
+        }
+    }
+
+    fn close(&self) {
+        match self {
+            Closable::Clock(clock) => clock.close(),
+            Closable::Menu(menu) => menu.close(),
+        }
+    }
+}
+
+struct Inner {
+    settings: RefCell<BarConfig>,
+    display: gdk::Display,
+    home: PathBuf,
+    hyprland: Option<Hyprland>,
+    network: Option<Rc<Nm>>,
+    bluez: Rc<BlueZ>,
+    timedate: Rc<TimeDate>,
+    network_notify: Notifier,
+    bars: RefCell<HashMap<String, Bar>>,
+    state: RefCell<State>,
+    tray: Tray,
+    previews: Option<Rc<Store>>,
+    volume: RefCell<Option<Rc<Audio>>>,
+    power: Rc<Power>,
+    keep_awake: Rc<KeepAwake>,
+    flyout: RefCell<Option<Flyout>>,
+    flyout_item: RefCell<Option<String>>,
+    wiring: RefCell<Option<Wiring>>,
+    waiting: RefCell<HashSet<gdk::Monitor>>,
+    monitors: gio::ListModel,
+    subscriptions: RefCell<Vec<Subscription>>,
+}
+
+/// Keeps one bar on every monitor and all of them up to date.
+#[derive(Clone)]
+pub struct Bars(Rc<Inner>);
+
+fn sharpest_scale(display: &gdk::Display) -> i32 {
+    let monitors = display.monitors();
+    (0..monitors.n_items())
+        .filter_map(|i| monitors.item(i).and_downcast::<gdk::Monitor>())
+        .map(|m| m.scale_factor())
+        .max()
+        .unwrap_or(1)
+}
+
+fn now() -> Option<glib::DateTime> {
+    glib::DateTime::now_local().ok()
+}
+
+impl Bars {
+    /// Read everything once and start following changes (nothing is shown until `show`).
+    #[must_use]
+    pub fn new(settings: &BarConfig, display: &gdk::Display, feeds: Feeds, home: PathBuf) -> Self {
+        let Feeds { hyprland, network, system_bus, session_bus } = feeds;
+        let bluez = BlueZ::new(system_bus.clone(), session_bus.clone());
+        let timedate = TimeDate::new(system_bus.clone());
+        let network_notify = Notifier::new(session_bus.clone(), "networkmanager-dmenu", ""); // as its notify-send did
+        window::install_css(display);
+        let workspaces =
+            hyprland.as_ref().map_or_else(Workspaces::default, |h| read_workspaces(h, &Workspaces::default()));
+        let state = State {
+            workspaces,
+            now: now(),
+            bluetooth: None, // known once BlueZ has answered
+            network: network.as_ref().map_or_else(NetworkState::offline, |n| n.network_state()),
+            volume: None,
+            battery: battery::read(std::path::Path::new(battery::POWER_SUPPLY)),
+            output: String::new(),
+        };
+        let tray = Tray::new(session_bus.clone());
+        traymenu::install_css(display);
+        let previews = hyprland.as_ref().map(|hyprland| {
+            thumbnails::install_css(display);
+            let store = Store::new(hyprland.clone(), thumbnails::options_of(settings, &home), sharpest_scale(display));
+            store.start();
+            store
+        });
+        let xdg = paths::resolve().ok();
+        let state_home = xdg.as_ref().map(|x| x.state_home.clone()).unwrap_or_default();
+        let runtime = xdg.as_ref().and_then(|x| x.runtime_dir.clone()).unwrap_or_else(|| state_home.clone()); // the state file is only read while the unit runs
+        let bars = Self(Rc::new(Inner {
+            settings: RefCell::new(settings.clone()),
+            display: display.clone(),
+            home,
+            hyprland: hyprland.clone(),
+            network: network.clone(),
+            bluez,
+            timedate,
+            network_notify,
+            bars: RefCell::new(HashMap::new()),
+            state: RefCell::new(state),
+            tray,
+            previews,
+            volume: RefCell::new(None),
+            power: Power::new(system_bus.clone()),
+            keep_awake: KeepAwake::new(session_bus, runtime.join("keep-awake.json"), state_home.join("keep-awake-lid")),
+            flyout: RefCell::new(None),
+            flyout_item: RefCell::new(None),
+            wiring: RefCell::new(None),
+            waiting: RefCell::new(HashSet::new()),
+            monitors: display.monitors(),
+            subscriptions: RefCell::new(Vec::new()),
+        }));
+        let weak = Rc::downgrade(&bars.0);
+        let volume = Audio::new(Rc::new(move || {
+            if let Some(inner) = weak.upgrade() {
+                Bars(inner).volume_changed();
+            }
+        }));
+        bars.0.volume.replace(Some(volume));
+        if let Some(hyprland) = &hyprland {
+            let weak = Rc::downgrade(&bars.0);
+            hyprland.watch(
+                Rc::new(move || {
+                    if let Some(inner) = weak.upgrade() {
+                        let bars = Bars(inner);
+                        let previous = bars.0.state.borrow().workspaces.clone();
+                        if let Some(workspaces) = bars.0.hyprland.as_ref().map(|h| read_workspaces(h, &previous)) {
+                            bars.0.state.borrow_mut().workspaces = workspaces;
+                        }
+                        bars.refresh();
+                    }
+                }),
+                &sources::WORKSPACE_EVENTS,
+            );
+        }
+        let weak = Rc::downgrade(&bars.0);
+        sources::watch_minutes(Rc::new(move || {
+            if let Some(inner) = weak.upgrade() {
+                if let Some(now) = now() {
+                    inner.state.borrow_mut().now = Some(now);
+                }
+                Bars(inner).refresh();
+            }
+        }));
+        let weak = Rc::downgrade(&bars.0);
+        bars.0.bluez.listeners.add(Rc::new(move || {
+            if let Some(inner) = weak.upgrade() {
+                let state = inner.bluez.state();
+                inner.state.borrow_mut().bluetooth = state;
+                Bars(inner).refresh();
+            }
+        }));
+        if let Some(network) = &network {
+            let weak = Rc::downgrade(&bars.0);
+            let coalesce = Coalesce::new(Rc::new(move || {
+                if let Some(inner) = weak.upgrade() {
+                    let state = inner.network.as_ref().map_or_else(NetworkState::offline, |n| n.network_state());
+                    inner.state.borrow_mut().network = state;
+                    Bars(inner).refresh();
+                }
+            }));
+            network.listen(Rc::new(move |event| {
+                if let Event::Manager(props) = event
+                    && props.iter().any(|p| matches!(p.as_str(), "PrimaryConnection" | "State" | "ActiveConnections"))
+                {
+                    coalesce.poke();
+                }
+            }));
+        }
+        bars.watch_battery(system_bus.as_ref());
+        let weak = Rc::downgrade(&bars.0);
+        let open: window::OpenFlyout =
+            Rc::new(move |item, anchor| weak.upgrade().is_some_and(|inner| Bars(inner).open_flyout(item, anchor)));
+        let weak = Rc::downgrade(&bars.0);
+        let wiring = Wiring {
+            commands: Commands::of(settings),
+            switch_to: Rc::new(move |workspace| {
+                if let Some(hyprland) = weak.upgrade().and_then(|inner| inner.hyprland.clone()) {
+                    hyprland.switch_to(workspace);
+                }
+            }),
+            run: Rc::new(window::run_command),
+            previews: bars.0.previews.clone(),
+            flyout: Some(open),
+            browse: Rc::new(Browse::default()),
+        };
+        bars.0.wiring.replace(Some(wiring));
+        let weak = Rc::downgrade(&bars.0);
+        bars.0.monitors.connect_items_changed(move |_, _, _, _| {
+            if let Some(inner) = weak.upgrade() {
+                Bars(inner).sync();
+            }
+        });
+        bars
+    }
+
+    /// Call the battery's refresh when UPower reports a change, and every minute in any case.
+    fn watch_battery(&self, bus: Option<&Connection>) {
+        let weak = Rc::downgrade(&self.0);
+        let coalesce = Coalesce::new(Rc::new(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.state.borrow_mut().battery = battery::read(std::path::Path::new(battery::POWER_SUPPLY));
+                Bars(inner).refresh();
+            }
+        }));
+        if let Some(bus) = bus {
+            let poke = coalesce.clone();
+            let subscription = dbus::subscribe(
+                bus,
+                dbus::rule(None, Some(dbus::PROPERTIES), Some("PropertiesChanged"), Some(UPOWER_DISPLAY)),
+                move |_| poke.poke(),
+                || {},
+            );
+            self.0.subscriptions.borrow_mut().push(subscription);
+        }
+        glib::timeout_add_local(BATTERY_REFRESH, move || {
+            coalesce.poke();
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// Put a bar on every monitor.
+    pub fn show(&self) {
+        self.sync();
+    }
+
+    /// The bars, by connector.
+    #[must_use]
+    pub fn bars(&self) -> HashMap<String, Bar> {
+        self.0.bars.borrow().clone()
+    }
+
+    /// The state the bars show.
+    #[must_use]
+    pub fn state(&self) -> State {
+        self.0.state.borrow().clone()
+    }
+
+    /// One bar per monitor: add bars for new monitors, drop those of monitors that went away.
+    pub fn sync(&self) {
+        let mut present: HashMap<String, gdk::Monitor> = HashMap::new();
+        let mut order: Vec<String> = Vec::new();
+        for index in 0..self.0.monitors.n_items() {
+            let Some(monitor) = self.0.monitors.item(index).and_downcast::<gdk::Monitor>() else { continue };
+            match monitor.connector() {
+                Some(connector) if !connector.is_empty() => {
+                    order.push(connector.to_string());
+                    present.insert(connector.to_string(), monitor);
+                }
+                _ => {
+                    // GTK lists a new monitor before it knows its name: wait for it
+                    if self.0.waiting.borrow_mut().insert(monitor.clone()) {
+                        let weak = Rc::downgrade(&self.0);
+                        monitor.connect_connector_notify(move |monitor| {
+                            if let Some(inner) = weak.upgrade() {
+                                inner.waiting.borrow_mut().remove(monitor);
+                                Bars(inner).sync();
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        let gone: Vec<String> =
+            self.0.bars.borrow().keys().filter(|name| !present.contains_key(*name)).cloned().collect();
+        for name in gone {
+            if let Some(bar) = self.0.bars.borrow_mut().remove(&name) {
+                bar.close();
+            }
+        }
+        let Some(wiring) = self.0.wiring.borrow().clone() else { return };
+        for name in order {
+            if self.0.bars.borrow().contains_key(&name) {
+                continue;
+            }
+            let Some(monitor) = present.get(&name) else { continue };
+            let bar = Bar::new(monitor, &name, &wiring);
+            bar.update(&self.0.state.borrow());
+            self.0.tray.widgets(bar.tray());
+            bar.show();
+            self.0.bars.borrow_mut().insert(name, bar);
+        }
+    }
+
+    /// New `[bar]` settings, at once: the click commands and the thumbnails (the items and look are fixed).
+    pub fn apply_settings(&self, settings: &BarConfig) {
+        self.0.settings.replace(settings.clone());
+        let commands = Commands::of(settings);
+        if let Some(wiring) = self.0.wiring.borrow_mut().as_mut() {
+            wiring.commands = commands.clone();
+        }
+        for bar in self.0.bars.borrow().values() {
+            bar.set_commands(commands.clone());
+        }
+        if let Some(previews) = &self.0.previews {
+            previews.use_options(thumbnails::options_of(settings, &self.0.home));
+        }
+    }
+
+    /// Open `item`'s built-in flyout under it, or close it when it is already open; false when it has none.
+    ///
+    /// As Waybar's menus did: a second click on the item closes its flyout, a click on another item swaps them.
+    pub fn open_flyout(&self, item: &str, anchor: Anchor) -> bool {
+        if !FLYOUT_ITEMS.contains(&item) || (item == "network" && self.0.network.is_none()) {
+            return false;
+        }
+        let was_open = self.open_item();
+        self.close_flyout();
+        if was_open.as_deref() == Some(item) {
+            return true;
+        }
+        let anchor = Some(anchor);
+        let flyout = match item {
+            "clock" => Flyout::Clock(ClockFlyout::new(Rc::clone(&self.0.timedate), anchor, clock::system_now())),
+            "volume" => {
+                let Some(volume) = self.0.volume.borrow().clone() else { return false };
+                Flyout::Sound(SoundFlyout::new(volume, anchor))
+            }
+            "battery" => {
+                Flyout::Battery(BatteryFlyout::new(Rc::clone(&self.0.power), Rc::clone(&self.0.keep_awake), anchor))
+            }
+            "bluetooth" => Flyout::Bluetooth(BluetoothFlyout::new(Rc::clone(&self.0.bluez), anchor)),
+            _ => {
+                let Some(network) = self.0.network.clone() else { return false };
+                Flyout::Network(NetworkFlyout::new(network, anchor, self.0.network_notify.clone(), None))
+            }
+        };
+        self.0.flyout_item.replace(Some(item.to_owned()));
+        self.0.flyout.replace(Some(flyout.clone()));
+        match flyout {
+            Flyout::Clock(clock) => clock.open(),
+            Flyout::Sound(sound) => sound.open(),
+            Flyout::Battery(power) => power.open(),
+            Flyout::Bluetooth(bluetooth) => bluetooth.open(),
+            Flyout::Network(network) => network.open(),
+        }
+        true
+    }
+
+    fn menus(&self) -> Vec<Closable> {
+        self.0.flyout.borrow().as_ref().map(Flyout::menus).unwrap_or_default()
+    }
+
+    /// The item whose flyout (or a follow-up of it) is on screen.
+    #[must_use]
+    pub fn open_item(&self) -> Option<String> {
+        if self.menus().iter().any(Closable::is_open) { self.0.flyout_item.borrow().clone() } else { None }
+    }
+
+    /// The open flyout.
+    #[must_use]
+    pub fn flyout(&self) -> Option<Flyout> {
+        self.0.flyout.borrow().clone()
+    }
+
+    /// Close the open flyout and its follow-ups.
+    pub fn close_flyout(&self) {
+        for menu in self.menus() {
+            menu.close();
+        }
+    }
+
+    fn refresh(&self) {
+        let state = self.0.state.borrow().clone();
+        for bar in self.0.bars.borrow().values() {
+            bar.update(&state);
+        }
+    }
+
+    fn volume_changed(&self) {
+        let Some(volume) = self.0.volume.borrow().clone() else { return };
+        {
+            let mut state = self.0.state.borrow_mut();
+            state.volume = volume.state.get();
+            state.output = volume.default(audio::SINK).map(|d| d.description).unwrap_or_default();
+        }
+        self.refresh();
+    }
+
+    /// The display the bars are on.
+    #[must_use]
+    pub fn display(&self) -> &gdk::Display {
+        &self.0.display
+    }
+}
+
+/// The workspaces now: none when Hyprland's socket failed, `previous` when its answer could not be read.
+fn read_workspaces(hyprland: &Hyprland, previous: &Workspaces) -> Workspaces {
+    match hyprland.workspaces() {
+        Ok(workspaces) => workspaces,
+        Err(err) => {
+            log::warn(&format!("could not ask Hyprland for its workspaces\n{err}"));
+            if err.io { Workspaces::default() } else { previous.clone() }
+        }
+    }
+}

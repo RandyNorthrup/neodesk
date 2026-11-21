@@ -1,0 +1,1119 @@
+//! NetworkManager for the bar and its network flyout: NetworkManager's objects, cached and kept current by its own
+//! signals, as libnm's `NMClient` kept them for the Python bar.
+//!
+//! The objects come from NetworkManager's object manager (`/org/freedesktop`), each connection profile's settings from
+//! its `GetSettings`, and every change NetworkManager announces is applied to the cache. Listeners are told what
+//! changed in the terms libnm's signals used (a manager property, a connection added or removed, a device's
+//! property, its access points, its state), so the bar and the flyout follow exactly what they followed through
+//! libnm. The accessors reproduce libnm's: a profile's settings, an access point's SSID as text
+//! (`nm_utils_ssid_to_utf8`), whether a profile fits an access point (`nm_access_point_connection_valid`).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use futures_channel::oneshot;
+use indexmap::IndexMap;
+use zbus::Connection;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+use crate::dbus::{self, CallError, Props, Subscription};
+use crate::text::{Link, NetworkState};
+
+/// NetworkManager's bus name.
+pub const NM: &str = "org.freedesktop.NetworkManager";
+/// NetworkManager's manager object.
+pub const NM_PATH: &str = "/org/freedesktop/NetworkManager";
+const ROOT: &str = "/org/freedesktop";
+const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
+const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
+const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
+const CALL_TIMEOUT: Duration = Duration::from_secs(25); // libnm's default D-Bus timeout
+/// NetworkManager's device types.
+pub const DEVICE_TYPE_ETHERNET: i64 = 1;
+/// A Wi-Fi adapter.
+pub const DEVICE_TYPE_WIFI: i64 = 2;
+/// `NM_DEVICE_STATE_ACTIVATED`.
+pub const DEVICE_STATE_ACTIVATED: u32 = 100;
+/// `NM_802_11_MODE_UNKNOWN`, `ADHOC`, `INFRA`, `AP`.
+pub const MODE_UNKNOWN: i64 = 0;
+const MODE_ADHOC: i64 = 1;
+const MODE_INFRA: i64 = 2;
+/// The adapter is a hotspot.
+pub const MODE_AP: i64 = 3;
+/// `NM_802_11_AP_FLAGS_PRIVACY`.
+pub const AP_FLAGS_PRIVACY: i64 = 0x1;
+const SEC_PAIR_WEP40: i64 = 0x1;
+const SEC_PAIR_WEP104: i64 = 0x2;
+const SEC_PAIR_TKIP: i64 = 0x4;
+const SEC_PAIR_CCMP: i64 = 0x8;
+const SEC_GROUP_WEP40: i64 = 0x10;
+const SEC_GROUP_WEP104: i64 = 0x20;
+const SEC_GROUP_TKIP: i64 = 0x40;
+const SEC_GROUP_CCMP: i64 = 0x80;
+/// `NM_802_11_AP_SEC_KEY_MGMT_PSK`.
+pub const SEC_KEY_MGMT_PSK: i64 = 0x100;
+/// `NM_802_11_AP_SEC_KEY_MGMT_802_1X`.
+pub const SEC_KEY_MGMT_802_1X: i64 = 0x200;
+/// `NM_802_11_AP_SEC_KEY_MGMT_SAE`.
+pub const SEC_KEY_MGMT_SAE: i64 = 0x400;
+/// `NM_802_11_AP_SEC_KEY_MGMT_OWE`.
+pub const SEC_KEY_MGMT_OWE: i64 = 0x800;
+const SEC_KEY_MGMT_OWE_TM: i64 = 0x1000;
+const SEC_KEY_MGMT_EAP_SUITE_B_192: i64 = 0x2000;
+const FREQ_MIN_2GHZ: i64 = 2412;
+const FREQ_MAX_2GHZ: i64 = 2484;
+const FREQ_MIN_5GHZ: i64 = 4915;
+const FREQ_MAX_5GHZ: i64 = 5825;
+const FREQ_MIN_6GHZ: i64 = 5955;
+const FREQ_MAX_6GHZ: i64 = 7115;
+/// `NM_CONNECTIVITY_PORTAL` and `NM_CONNECTIVITY_LIMITED`.
+pub const CONNECTIVITY_PORTAL: i64 = 2;
+/// Limited connectivity.
+pub const CONNECTIVITY_LIMITED: i64 = 3;
+
+/// The manager's properties the bar and the flyout follow (told when NetworkManager comes or goes).
+const MANAGER_PROPS: [&str; 6] =
+    ["PrimaryConnection", "State", "ActiveConnections", "WirelessEnabled", "NetworkingEnabled", "Connectivity"];
+
+/// A profile's settings (`a{sa{sv}}`): setting name, then property.
+pub type Settings = HashMap<String, Props>;
+
+/// What changed, in libnm's terms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// The manager's properties (`notify::<name>` on the client).
+    Manager(Vec<String>),
+    /// A profile appeared (`connection-added`), its settings read.
+    ConnectionAdded(String),
+    /// A profile went (`connection-removed`).
+    ConnectionRemoved(String),
+    /// A device's properties (`notify::<name>` on the device).
+    Device(String, Vec<String>),
+    /// A Wi-Fi adapter's access points came or went (`access-point-added`/`-removed`).
+    AccessPoints(String),
+    /// A device's state changed (`state-changed`: new, old, reason).
+    DeviceState(String, u32, u32, u32),
+}
+
+type Interfaces = IndexMap<String, Props>;
+
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+struct Managed(IndexMap<OwnedObjectPath, IndexMap<String, HashMap<String, OwnedValue>>>);
+
+impl zbus::zvariant::Type for Managed {
+    const SIGNATURE: &'static zbus::zvariant::Signature =
+        <HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>> as zbus::zvariant::Type>::SIGNATURE;
+}
+
+type Listener = Rc<dyn Fn(&Event)>;
+
+/// NetworkManager's objects and profiles, cached; listeners hear about every change.
+pub struct Nm {
+    bus: Connection,
+    objects: RefCell<IndexMap<String, Interfaces>>,
+    settings: RefCell<HashMap<String, Settings>>,
+    listeners: RefCell<Vec<(u64, Listener)>>,
+    next_listener: std::cell::Cell<u64>,
+    /// Activations waiting for their active connection to appear.
+    waiting: RefCell<Vec<(String, oneshot::Sender<()>)>>,
+    subscriptions: RefCell<Vec<Subscription>>,
+}
+
+fn bytes_of(value: &Value<'_>) -> Option<Vec<u8>> {
+    match value {
+        Value::Array(array) => array.iter().map(|item| if let Value::U8(b) = item { Some(*b) } else { None }).collect(),
+        Value::Value(inner) => bytes_of(inner),
+        _ => None,
+    }
+}
+
+fn paths_of(value: Option<&OwnedValue>) -> Vec<String> {
+    match value.map(|v| &**v) {
+        Some(Value::Array(array)) => array.iter().map(dbus::value_string).filter(|p| !p.is_empty()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn strings_of(value: Option<&OwnedValue>) -> Vec<String> {
+    match value.map(|v| &**v) {
+        Some(Value::Array(array)) => array.iter().map(dbus::value_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A hardware address as libnm writes it from bytes: upper-case hex pairs joined by colons.
+#[must_use]
+pub fn hwaddr_ntoa(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
+}
+
+/// A hardware address's bytes (`nm_utils_hwaddr_aton`), or None when it is not one.
+#[must_use]
+pub fn hwaddr_aton(text: &str) -> Option<Vec<u8>> {
+    text.split(':')
+        .map(|part| (part.len() <= 2 && !part.is_empty()).then(|| u8::from_str_radix(part, 16).ok()).flatten())
+        .collect()
+}
+
+/// An SSID as text (`nm_utils_ssid_to_utf8`): as it is when it is UTF-8, else converted from the system's charset,
+/// ISO-8859-1 or windows-1251, in that order.
+#[must_use]
+pub fn ssid_to_utf8(ssid: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(ssid) {
+        return text.to_owned();
+    }
+    let (is_utf8, charset) = glib::charset();
+    let mut encodings: Vec<String> = Vec::new();
+    if !is_utf8 && let Some(charset) = charset {
+        encodings.push(charset.to_string());
+    }
+    encodings.extend(["iso-8859-1".to_owned(), "windows-1251".to_owned()]);
+    for encoding in &encodings {
+        if let Ok((converted, _)) = glib::convert(ssid, "UTF-8", encoding) {
+            return String::from_utf8_lossy(&converted).into_owned();
+        }
+    }
+    ssid.iter().map(|b| if (0x20..=0x7e).contains(b) { char::from(*b) } else { '?' }).collect()
+}
+
+/// A profile, as libnm's `NMConnection` reads its settings.
+#[derive(Debug, Clone, Default)]
+pub struct Profile {
+    /// Its object path.
+    pub path: String,
+    /// Its settings.
+    pub settings: Settings,
+}
+
+impl Profile {
+    fn get(&self, setting: &str, key: &str) -> Option<&OwnedValue> {
+        self.settings.get(setting)?.get(key)
+    }
+
+    fn text(&self, setting: &str, key: &str) -> Option<String> {
+        self.get(setting, key).map(|v| dbus::value_string(v))
+    }
+
+    /// connection.id.
+    #[must_use]
+    pub fn id(&self) -> String {
+        self.text("connection", "id").unwrap_or_default()
+    }
+
+    /// connection.uuid.
+    #[must_use]
+    pub fn uuid(&self) -> String {
+        self.text("connection", "uuid").unwrap_or_default()
+    }
+
+    /// Whether connection.type is `kind` (`nm_connection_is_type`).
+    #[must_use]
+    pub fn is_type(&self, kind: &str) -> bool {
+        self.text("connection", "type").as_deref() == Some(kind)
+    }
+
+    /// connection.interface-name (None when unset).
+    #[must_use]
+    pub fn interface_name(&self) -> Option<String> {
+        self.text("connection", "interface-name")
+    }
+
+    /// connection.timestamp (0 when unset).
+    #[must_use]
+    pub fn timestamp(&self) -> i64 {
+        self.get("connection", "timestamp").and_then(|v| dbus::value_integer(v)).unwrap_or(0)
+    }
+
+    /// Whether the profile has a Wi-Fi setting.
+    #[must_use]
+    pub fn has_wireless(&self) -> bool {
+        self.settings.contains_key("802-11-wireless")
+    }
+
+    /// Whether the profile has a wired setting.
+    #[must_use]
+    pub fn has_wired(&self) -> bool {
+        self.settings.contains_key("802-3-ethernet")
+    }
+
+    /// 802-11-wireless.mode (None when unset).
+    #[must_use]
+    pub fn wireless_mode(&self) -> Option<String> {
+        self.text("802-11-wireless", "mode")
+    }
+
+    /// 802-11-wireless.ssid's bytes (None when unset).
+    #[must_use]
+    pub fn wireless_ssid(&self) -> Option<Vec<u8>> {
+        self.get("802-11-wireless", "ssid").and_then(|v| bytes_of(v))
+    }
+
+    fn mac(&self, setting: &str) -> Option<String> {
+        let value = self.get(setting, "mac-address")?;
+        bytes_of(value).map(|b| hwaddr_ntoa(&b)).or_else(|| Some(dbus::value_string(value))).filter(|m| !m.is_empty())
+    }
+
+    /// 802-11-wireless.mac-address as text (None when unset).
+    #[must_use]
+    pub fn wireless_mac(&self) -> Option<String> {
+        self.mac("802-11-wireless")
+    }
+
+    /// 802-3-ethernet.mac-address as text (None when unset).
+    #[must_use]
+    pub fn wired_mac(&self) -> Option<String> {
+        self.mac("802-3-ethernet")
+    }
+
+    /// vpn.service-type (None without a VPN setting).
+    #[must_use]
+    pub fn vpn_service(&self) -> Option<String> {
+        self.settings.get("vpn").map(|vpn| vpn.get("service-type").map(|v| dbus::value_string(v)).unwrap_or_default())
+    }
+
+    /// Whether the profile has a VPN setting.
+    #[must_use]
+    pub fn has_vpn(&self) -> bool {
+        self.settings.contains_key("vpn")
+    }
+}
+
+/// An access point as libnm reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccessPoint {
+    /// Its object path.
+    pub path: String,
+    /// Its SSID's bytes (None when it has none).
+    pub ssid: Option<Vec<u8>>,
+    /// Its BSSID.
+    pub bssid: String,
+    /// MHz.
+    pub frequency: i64,
+    /// Percent.
+    pub strength: i64,
+    /// `NM80211Mode`.
+    pub mode: i64,
+    /// `NM80211ApFlags`.
+    pub flags: i64,
+    /// WPA flags.
+    pub wpa_flags: i64,
+    /// RSN flags.
+    pub rsn_flags: i64,
+}
+
+impl AccessPoint {
+    /// The network's name as text ("" for a hidden one).
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.ssid.as_deref().map(ssid_to_utf8).unwrap_or_default()
+    }
+}
+
+fn match_cipher(cipher: &str, expected: &str, wpa: i64, rsn: i64, flag: i64) -> bool {
+    cipher == expected && (wpa & flag != 0 || rsn & flag != 0)
+}
+
+fn ciphers_match(list: &[String], candidates: &[(&str, i64)], wpa: i64, rsn: i64) -> bool {
+    list.is_empty() || list.iter().any(|c| candidates.iter().any(|(name, flag)| match_cipher(c, name, wpa, rsn, *flag)))
+}
+
+/// `nm_setting_wireless_ap_security_compatible` (libnm 1.58).
+#[must_use]
+pub fn security_compatible(profile: &Profile, flags: i64, wpa: i64, rsn: i64, mode: i64) -> bool {
+    let Some(security) = profile.settings.get("802-11-wireless-security") else {
+        if wpa == SEC_KEY_MGMT_OWE_TM || rsn == SEC_KEY_MGMT_OWE_TM {
+            return true; // an OWE-TM network can be used without security
+        }
+        return flags & AP_FLAGS_PRIVACY == 0 && wpa == 0 && rsn == 0;
+    };
+    let Some(key_mgmt) = security.get("key-mgmt").map(|v| dbus::value_string(v)) else { return false };
+    let pairwise = strings_of(security.get("pairwise"));
+    let group = strings_of(security.get("group"));
+    if key_mgmt == "none" {
+        return flags & AP_FLAGS_PRIVACY != 0 && wpa == 0 && rsn == 0; // static WEP
+    }
+    if mode == MODE_ADHOC && (key_mgmt != "wpa-psk" || rsn & SEC_KEY_MGMT_PSK == 0) {
+        return false;
+    }
+    if key_mgmt == "ieee8021x" {
+        if flags & AP_FLAGS_PRIVACY == 0 {
+            return false;
+        }
+        if wpa != 0 {
+            if wpa & SEC_KEY_MGMT_802_1X == 0 {
+                return false;
+            }
+            if wpa & (SEC_PAIR_WEP40 | SEC_PAIR_WEP104) == 0 || wpa & (SEC_GROUP_WEP40 | SEC_GROUP_WEP104) == 0 {
+                return false;
+            }
+            let pair = [("wep40", SEC_PAIR_WEP40), ("wep104", SEC_PAIR_WEP104)];
+            let groups = [("wep40", SEC_GROUP_WEP40), ("wep104", SEC_GROUP_WEP104)];
+            return ciphers_match(&pairwise, &pair, wpa, wpa) && ciphers_match(&group, &groups, wpa, wpa);
+        }
+        return true;
+    }
+    if matches!(key_mgmt.as_str(), "wpa-psk" | "wpa-eap" | "sae" | "owe") {
+        let needed = match key_mgmt.as_str() {
+            "wpa-psk" => SEC_KEY_MGMT_PSK,
+            "wpa-eap" => SEC_KEY_MGMT_802_1X,
+            "sae" => SEC_KEY_MGMT_SAE,
+            _ => SEC_KEY_MGMT_OWE | SEC_KEY_MGMT_OWE_TM,
+        };
+        if wpa & needed == 0 && rsn & needed == 0 {
+            return false;
+        }
+        let pair = [("tkip", SEC_PAIR_TKIP), ("ccmp", SEC_PAIR_CCMP)];
+        let groups = [
+            ("wep40", SEC_GROUP_WEP40),
+            ("wep104", SEC_GROUP_WEP104),
+            ("tkip", SEC_GROUP_TKIP),
+            ("ccmp", SEC_GROUP_CCMP),
+        ];
+        return ciphers_match(&pairwise, &pair, wpa, rsn) && ciphers_match(&group, &groups, wpa, rsn);
+    }
+    if key_mgmt == "wpa-eap-suite-b-192" {
+        return rsn & SEC_KEY_MGMT_EAP_SUITE_B_192 != 0;
+    }
+    false
+}
+
+/// libnm's channel tables (channel, MHz), as nm-utils.c lists them.
+const CHANNELS_5GHZ: [(i64, i64); 34] = [
+    (32, 5160),
+    (36, 5180),
+    (40, 5200),
+    (44, 5220),
+    (48, 5240),
+    (52, 5260),
+    (56, 5280),
+    (60, 5300),
+    (64, 5320),
+    (100, 5500),
+    (104, 5520),
+    (108, 5540),
+    (112, 5560),
+    (116, 5580),
+    (120, 5600),
+    (124, 5620),
+    (128, 5640),
+    (132, 5660),
+    (136, 5680),
+    (140, 5700),
+    (144, 5720),
+    (149, 5745),
+    (153, 5765),
+    (157, 5785),
+    (161, 5805),
+    (165, 5825),
+    (183, 4915),
+    (184, 4920),
+    (185, 4925),
+    (187, 4935),
+    (188, 4940),
+    (189, 4945),
+    (192, 4960),
+    (196, 4980),
+];
+const CHANNELS_2GHZ: [(i64, i64); 14] = [
+    (1, 2412),
+    (2, 2417),
+    (3, 2422),
+    (4, 2427),
+    (5, 2432),
+    (6, 2437),
+    (7, 2442),
+    (8, 2447),
+    (9, 2452),
+    (10, 2457),
+    (11, 2462),
+    (12, 2467),
+    (13, 2472),
+    (14, 2484),
+];
+const CHANNELS_6GHZ: [(i64, i64); 58] = [
+    (1, 5955),
+    (5, 5975),
+    (9, 5995),
+    (13, 6015),
+    (17, 6035),
+    (21, 6055),
+    (25, 6075),
+    (29, 6095),
+    (33, 6115),
+    (37, 6135),
+    (41, 6155),
+    (45, 6175),
+    (49, 6195),
+    (53, 6215),
+    (57, 6235),
+    (61, 6255),
+    (65, 6275),
+    (69, 6295),
+    (73, 6315),
+    (77, 6335),
+    (81, 6355),
+    (85, 6375),
+    (89, 6395),
+    (93, 6415),
+    (97, 6435),
+    (101, 6455),
+    (105, 6475),
+    (109, 6495),
+    (113, 6515),
+    (117, 6535),
+    (121, 6555),
+    (125, 6575),
+    (129, 6595),
+    (133, 6615),
+    (137, 6635),
+    (141, 6655),
+    (145, 6675),
+    (149, 6695),
+    (153, 6715),
+    (157, 6735),
+    (161, 6755),
+    (169, 6775),
+    (173, 6815),
+    (177, 6835),
+    (181, 6855),
+    (185, 6875),
+    (189, 6895),
+    (193, 6915),
+    (197, 6935),
+    (201, 6955),
+    (205, 6975),
+    (209, 6995),
+    (213, 7015),
+    (217, 7035),
+    (221, 7055),
+    (225, 7075),
+    (229, 7095),
+    (233, 7115),
+];
+
+/// The channel of a frequency (`nm_utils_wifi_freq_to_channel`), 0 when it is not in libnm's table.
+#[must_use]
+pub fn freq_to_channel(freq: i64) -> i64 {
+    let table: &[(i64, i64)] = if freq >= FREQ_MIN_6GHZ {
+        &CHANNELS_6GHZ
+    } else if freq >= FREQ_MIN_5GHZ {
+        &CHANNELS_5GHZ
+    } else {
+        &CHANNELS_2GHZ
+    };
+    table.iter().find(|(_, f)| *f == freq).map_or(0, |(channel, _)| *channel)
+}
+
+/// `nm_access_point_connection_valid` (libnm 1.58): whether `profile` can be used with `point`.
+#[must_use]
+pub fn connection_valid(point: &AccessPoint, profile: &Profile) -> bool {
+    if !profile.is_type("802-11-wireless") || !profile.has_wireless() {
+        return false;
+    }
+    let (Some(ap_ssid), Some(ssid)) = (point.ssid.as_ref(), profile.wireless_ssid()) else { return false };
+    if *ap_ssid != ssid {
+        return false;
+    }
+    if point.bssid.is_empty() {
+        return false;
+    }
+    if let Some(bssid) = profile.get("802-11-wireless", "bssid") {
+        let wanted = bytes_of(bssid).or_else(|| hwaddr_aton(&dbus::value_string(bssid)));
+        if hwaddr_aton(&point.bssid).is_none() || hwaddr_aton(&point.bssid) != wanted {
+            return false;
+        }
+    }
+    if point.mode == MODE_UNKNOWN {
+        return false;
+    }
+    if let Some(mode) = profile.wireless_mode() {
+        if (mode == "infrastructure" && point.mode != MODE_INFRA) || (mode == "adhoc" && point.mode != MODE_ADHOC) {
+            return false;
+        }
+        if mode == "ap" {
+            return false; // a hotspot never matches an access point
+        }
+    }
+    if point.frequency != 0 {
+        let band = profile.text("802-11-wireless", "band");
+        let range = match band.as_deref() {
+            Some("a") => Some((FREQ_MIN_5GHZ, FREQ_MAX_5GHZ)),
+            Some("bg") => Some((FREQ_MIN_2GHZ, FREQ_MAX_2GHZ)),
+            Some("6GHz") => Some((FREQ_MIN_6GHZ, FREQ_MAX_6GHZ)),
+            _ => None,
+        };
+        if let Some((low, high)) = range
+            && !(low..=high).contains(&point.frequency)
+        {
+            return false;
+        }
+        let channel = profile.get("802-11-wireless", "channel").and_then(|v| dbus::value_integer(v)).unwrap_or(0);
+        if channel != 0 && freq_to_channel(point.frequency) != channel {
+            return false;
+        }
+    }
+    security_compatible(profile, point.flags, point.wpa_flags, point.rsn_flags, point.mode)
+}
+
+/// An active connection as libnm reads it.
+#[derive(Debug, Clone, Default)]
+pub struct Active {
+    /// Its object path.
+    pub path: String,
+    /// Its profile's object path.
+    pub connection: String,
+    /// Its name.
+    pub id: String,
+    /// Its profile's UUID.
+    pub uuid: String,
+    /// Its devices' object paths.
+    pub devices: Vec<String>,
+}
+
+/// A device as libnm reads it.
+#[derive(Debug, Clone, Default)]
+pub struct Device {
+    /// Its object path.
+    pub path: String,
+    /// `NMDeviceType`.
+    pub device_type: i64,
+    /// Its interface name.
+    pub interface: String,
+    /// `NMDeviceState`.
+    pub state: u32,
+    /// A Wi-Fi adapter's permanent hardware address.
+    pub permanent_hw_address: String,
+    /// A Wi-Fi adapter's mode.
+    pub mode: i64,
+    /// A Wi-Fi adapter's access point in use.
+    pub active_access_point: Option<String>,
+    /// A Wi-Fi adapter's access points.
+    pub access_points: Vec<String>,
+}
+
+impl Nm {
+    /// Follow NetworkManager on the system `bus`; the cache is filled before this returns, as libnm's `NMClient.new`
+    /// filled it (empty while NetworkManager is not running: it is read when it starts, as libnm read it).
+    pub async fn new(bus: Connection) -> Rc<Self> {
+        let nm = Rc::new(Self {
+            bus: bus.clone(),
+            objects: RefCell::new(IndexMap::new()),
+            settings: RefCell::new(HashMap::new()),
+            listeners: RefCell::new(Vec::new()),
+            next_listener: std::cell::Cell::new(0),
+            waiting: RefCell::new(Vec::new()),
+            subscriptions: RefCell::new(Vec::new()),
+        });
+        let (ready_tx, ready_rx) = oneshot::channel::<()>();
+        let ready = RefCell::new(Some(ready_tx));
+        let weak = Rc::downgrade(&nm);
+        let mut subscriptions = vec![dbus::subscribe(
+            &bus,
+            dbus::rule(None, Some(dbus::OBJECT_MANAGER), Some("InterfacesAdded"), Some(ROOT)),
+            {
+                let weak = weak.clone();
+                move |message| {
+                    type Added = (OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>);
+                    if let (Some(nm), Ok((path, interfaces))) = (weak.upgrade(), message.body().deserialize::<Added>())
+                    {
+                        Nm::added(&nm, path.as_str(), interfaces);
+                    }
+                }
+            },
+            move || {
+                if let Some(tx) = ready.borrow_mut().take() {
+                    let _ = tx.send(());
+                }
+            },
+        )];
+        subscriptions.push(dbus::subscribe(
+            &bus,
+            dbus::rule(None, Some(dbus::OBJECT_MANAGER), Some("InterfacesRemoved"), Some(ROOT)),
+            {
+                let weak = weak.clone();
+                move |message| {
+                    if let (Some(nm), Ok((path, interfaces))) =
+                        (weak.upgrade(), message.body().deserialize::<(OwnedObjectPath, Vec<String>)>())
+                    {
+                        nm.removed(path.as_str(), &interfaces);
+                    }
+                }
+            },
+            || {},
+        ));
+        subscriptions.push(dbus::subscribe(
+            &bus,
+            dbus::rule_in(dbus::PROPERTIES, "PropertiesChanged", NM_PATH),
+            {
+                let weak = weak.clone();
+                move |message| {
+                    let path = message.header().path().map(ToString::to_string);
+                    let body = message.body();
+                    let args = body.deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>();
+                    if let (Some(nm), Some(path), Ok((interface, changed, _gone))) = (weak.upgrade(), path, args) {
+                        Nm::changed(&nm, &path, &interface, changed);
+                    }
+                }
+            },
+            || {},
+        ));
+        subscriptions.push(dbus::subscribe(
+            &bus,
+            dbus::rule_in(DEVICE, "StateChanged", NM_PATH),
+            {
+                let weak = weak.clone();
+                move |message| {
+                    let path = message.header().path().map(ToString::to_string);
+                    let args = message.body().deserialize::<(u32, u32, u32)>();
+                    if let (Some(nm), Some(path), Ok((new, old, reason))) = (weak.upgrade(), path, args) {
+                        nm.emit(&Event::DeviceState(path, new, old, reason));
+                    }
+                }
+            },
+            || {},
+        ));
+        subscriptions.push(dbus::subscribe(
+            &bus,
+            dbus::rule_in(CONNECTION, "Updated", NM_PATH),
+            move |message| {
+                if let (Some(nm), Some(path)) = (weak.upgrade(), message.header().path().map(ToString::to_string)) {
+                    Nm::fetch_settings(&nm, path, false);
+                }
+            },
+            || {},
+        ));
+        let (weak, restarted) = (Rc::downgrade(&nm), Rc::downgrade(&nm));
+        subscriptions.push(dbus::subscribe(
+            &bus,
+            dbus::rule_arg0(dbus::DBUS, "NameOwnerChanged", dbus::DBUS_PATH, NM),
+            move |message| {
+                let Ok((_name, _old, new)) = message.body().deserialize::<(String, String, String)>() else { return };
+                let Some(nm) = restarted.upgrade() else { return };
+                // NetworkManager went or came back: libnm forgot its objects, or read them afresh
+                nm.objects.borrow_mut().clear();
+                nm.settings.borrow_mut().clear();
+                if new.is_empty() {
+                    nm.emit(&Event::Manager(MANAGER_PROPS.iter().map(|p| (*p).to_owned()).collect()));
+                } else {
+                    dbus::spawn(async move {
+                        nm.fetch().await;
+                        nm.emit(&Event::Manager(MANAGER_PROPS.iter().map(|p| (*p).to_owned()).collect()));
+                    });
+                }
+            },
+            || {},
+        ));
+        drop(weak);
+        nm.subscriptions.replace(subscriptions);
+        let _ = ready_rx.await;
+        nm.fetch().await;
+        nm
+    }
+
+    /// Read every object and every profile's settings (at start, and when NetworkManager comes back).
+    async fn fetch(&self) {
+        let reply: Result<Managed, CallError> =
+            dbus::call_for(&self.bus, (NM, ROOT, dbus::OBJECT_MANAGER, "GetManagedObjects"), &(), CALL_TIMEOUT).await;
+        let Ok(managed) = reply else { return }; // not running: nothing to hold until it starts
+        let mut objects = IndexMap::new();
+        for (path, interfaces) in managed.0 {
+            objects.insert(path.to_string(), interfaces.into_iter().collect::<Interfaces>());
+        }
+        let connections: Vec<String> =
+            objects.iter().filter(|(_, i)| i.contains_key(CONNECTION)).map(|(p, _)| p.clone()).collect();
+        self.objects.replace(objects);
+        for path in connections {
+            if let Ok((settings,)) =
+                dbus::call_for::<_, (Settings,)>(&self.bus, (NM, &path, CONNECTION, "GetSettings"), &(), CALL_TIMEOUT)
+                    .await
+            {
+                self.settings.borrow_mut().insert(path, settings);
+            }
+        }
+    }
+
+    /// Start telling `listener` about every change; the returned key stops it.
+    pub fn listen(&self, listener: Listener) -> u64 {
+        let key = self.next_listener.get();
+        self.next_listener.set(key + 1);
+        self.listeners.borrow_mut().push((key, listener));
+        key
+    }
+
+    /// Stop telling the listener `key`.
+    pub fn unlisten(&self, key: u64) {
+        self.listeners.borrow_mut().retain(|(k, _)| *k != key);
+    }
+
+    fn emit(&self, event: &Event) {
+        let listeners: Vec<Listener> = self.listeners.borrow().iter().map(|(_, l)| Rc::clone(l)).collect();
+        for listener in listeners {
+            listener(event);
+        }
+    }
+
+    fn added(this: &Rc<Self>, path: &str, interfaces: HashMap<String, HashMap<String, OwnedValue>>) {
+        let is_connection = interfaces.contains_key(CONNECTION);
+        {
+            let mut objects = this.objects.borrow_mut();
+            let held = objects.entry(path.to_owned()).or_default();
+            held.extend(interfaces);
+        }
+        let mut waiting = this.waiting.borrow_mut();
+        let (done, rest): (Vec<_>, Vec<_>) = waiting.drain(..).partition(|(p, _)| p == path);
+        *waiting = rest;
+        drop(waiting);
+        for (_, tx) in done {
+            let _ = tx.send(());
+        }
+        if is_connection && this.listed_connections().iter().any(|c| c == path) {
+            Nm::fetch_settings(this, path.to_owned(), true);
+        }
+    }
+
+    fn removed(&self, path: &str, interfaces: &[String]) {
+        let mut objects = self.objects.borrow_mut();
+        if let Some(held) = objects.get_mut(path) {
+            for interface in interfaces {
+                held.shift_remove(interface);
+            }
+            if held.is_empty() {
+                objects.shift_remove(path);
+            }
+        }
+    }
+
+    fn fetch_settings(this: &Rc<Self>, path: String, announce: bool) {
+        let (bus, weak) = (this.bus.clone(), Rc::downgrade(this));
+        dbus::spawn(async move {
+            let reply =
+                dbus::call_for::<_, (Settings,)>(&bus, (NM, &path, CONNECTION, "GetSettings"), &(), CALL_TIMEOUT).await;
+            let (Some(nm), Ok((settings,))) = (weak.upgrade(), reply) else { return };
+            let known = nm.settings.borrow_mut().insert(path.clone(), settings).is_some();
+            if announce && !known {
+                nm.emit(&Event::ConnectionAdded(path));
+            }
+        });
+    }
+
+    fn changed(this: &Rc<Self>, path: &str, interface: &str, changed: HashMap<String, OwnedValue>) {
+        let names: Vec<String> = changed.keys().cloned().collect();
+        let old_connections = this.listed_connections();
+        let old_points = this.points_of(path);
+        {
+            let mut objects = this.objects.borrow_mut();
+            let Some(held) = objects.get_mut(path) else { return };
+            held.entry(interface.to_owned()).or_default().extend(changed);
+        }
+        if path == NM_PATH && interface == NM {
+            this.emit(&Event::Manager(names));
+        } else if path == SETTINGS_PATH && interface == SETTINGS && names.iter().any(|n| n == "Connections") {
+            let now = this.listed_connections();
+            for gone in old_connections.iter().filter(|c| !now.contains(c)) {
+                this.settings.borrow_mut().remove(gone);
+                this.emit(&Event::ConnectionRemoved(gone.clone()));
+            }
+            for new in now.iter().filter(|c| !old_connections.contains(c)) {
+                if this.objects.borrow().get(new).is_some_and(|i| i.contains_key(CONNECTION)) {
+                    Nm::fetch_settings(this, new.clone(), true);
+                }
+            }
+        } else if interface == WIRELESS || interface == DEVICE {
+            if interface == WIRELESS && names.iter().any(|n| n == "AccessPoints") && this.points_of(path) != old_points
+            {
+                this.emit(&Event::AccessPoints(path.to_owned()));
+            }
+            this.emit(&Event::Device(path.to_owned(), names));
+        }
+    }
+
+    fn props(&self, path: &str, interface: &str) -> Option<Props> {
+        self.objects.borrow().get(path)?.get(interface).cloned()
+    }
+
+    fn manager(&self) -> Props {
+        self.props(NM_PATH, NM).unwrap_or_default()
+    }
+
+    fn listed_connections(&self) -> Vec<String> {
+        paths_of(self.props(SETTINGS_PATH, SETTINGS).unwrap_or_default().get("Connections"))
+    }
+
+    fn points_of(&self, device: &str) -> Vec<String> {
+        paths_of(self.props(device, WIRELESS).unwrap_or_default().get("AccessPoints"))
+    }
+
+    /// An object's path if it is in the cache with `interface` (libnm hands out only objects it holds).
+    fn held(&self, path: &str, interface: &str) -> Option<String> {
+        (path != "/" && self.objects.borrow().get(path).is_some_and(|i| i.contains_key(interface)))
+            .then(|| path.to_owned())
+    }
+
+    /// The access point at `path`, if NetworkManager has it.
+    #[must_use]
+    pub fn access_point(&self, path: &str) -> Option<AccessPoint> {
+        let props = self.props(path, ACCESS_POINT)?;
+        let int = |name: &str| dbus::integer(&props, name).unwrap_or(0);
+        Some(AccessPoint {
+            path: path.to_owned(),
+            ssid: props.get("Ssid").and_then(|v| bytes_of(v)).filter(|b| !b.is_empty()),
+            bssid: dbus::string(&props, "HwAddress"),
+            frequency: int("Frequency"),
+            strength: int("Strength"),
+            mode: int("Mode"),
+            flags: int("Flags"),
+            wpa_flags: int("WpaFlags"),
+            rsn_flags: int("RsnFlags"),
+        })
+    }
+
+    /// The device at `path`, if NetworkManager has it.
+    #[must_use]
+    pub fn device(&self, path: &str) -> Option<Device> {
+        let props = self.props(path, DEVICE)?;
+        let wireless = self.props(path, WIRELESS).unwrap_or_default();
+        Some(Device {
+            path: path.to_owned(),
+            device_type: dbus::integer(&props, "DeviceType").unwrap_or(0),
+            interface: dbus::string(&props, "Interface"),
+            state: u32::try_from(dbus::integer(&props, "State").unwrap_or(0)).unwrap_or(0),
+            permanent_hw_address: dbus::string(&wireless, "PermHwAddress"),
+            mode: dbus::integer(&wireless, "Mode").unwrap_or(0),
+            active_access_point: self.held(&dbus::string(&wireless, "ActiveAccessPoint"), ACCESS_POINT),
+            access_points: paths_of(wireless.get("AccessPoints"))
+                .into_iter()
+                .filter(|p| self.held(p, ACCESS_POINT).is_some())
+                .collect(),
+        })
+    }
+
+    /// Every device, in NetworkManager's order.
+    #[must_use]
+    pub fn devices(&self) -> Vec<Device> {
+        paths_of(self.manager().get("Devices")).iter().filter_map(|p| self.device(p)).collect()
+    }
+
+    /// The (first) Wi-Fi adapter.
+    #[must_use]
+    pub fn wifi_adapter(&self) -> Option<Device> {
+        self.devices().into_iter().find(|d| d.device_type == DEVICE_TYPE_WIFI)
+    }
+
+    /// The active connection at `path`, if NetworkManager has it.
+    #[must_use]
+    pub fn active(&self, path: &str) -> Option<Active> {
+        let props = self.props(path, ACTIVE)?;
+        Some(Active {
+            path: path.to_owned(),
+            connection: dbus::string(&props, "Connection"),
+            id: dbus::string(&props, "Id"),
+            uuid: dbus::string(&props, "Uuid"),
+            devices: paths_of(props.get("Devices")).into_iter().filter(|p| self.held(p, DEVICE).is_some()).collect(),
+        })
+    }
+
+    /// The active connections, in NetworkManager's order.
+    #[must_use]
+    pub fn active_connections(&self) -> Vec<Active> {
+        paths_of(self.manager().get("ActiveConnections")).iter().filter_map(|p| self.active(p)).collect()
+    }
+
+    /// The profiles whose settings are read, in NetworkManager's order.
+    #[must_use]
+    pub fn connections(&self) -> Vec<Profile> {
+        let settings = self.settings.borrow();
+        self.listed_connections()
+            .into_iter()
+            .filter_map(|path| settings.get(&path).map(|s| Profile { path: path.clone(), settings: s.clone() }))
+            .collect()
+    }
+
+    /// The profile at `path`, if its settings are read.
+    #[must_use]
+    pub fn connection(&self, path: &str) -> Option<Profile> {
+        self.settings.borrow().get(path).map(|s| Profile { path: path.to_owned(), settings: s.clone() })
+    }
+
+    /// A manager property that is a boolean.
+    #[must_use]
+    pub fn manager_flag(&self, name: &str) -> bool {
+        dbus::boolean(&self.manager(), name)
+    }
+
+    /// The connectivity NetworkManager found.
+    #[must_use]
+    pub fn connectivity(&self) -> i64 {
+        dbus::integer(&self.manager(), "Connectivity").unwrap_or(0)
+    }
+
+    /// How the computer is online, from the primary connection (the bar's network item).
+    #[must_use]
+    pub fn network_state(&self) -> NetworkState {
+        let primary = dbus::string(&self.manager(), "PrimaryConnection");
+        let device = self.active(&primary).and_then(|a| a.devices.first().and_then(|d| self.device(d)));
+        match device {
+            Some(device) if device.device_type == DEVICE_TYPE_WIFI => {
+                let name = device
+                    .active_access_point
+                    .and_then(|p| self.access_point(&p))
+                    .map(|p| p.name())
+                    .unwrap_or_default();
+                NetworkState { link: Link::Wifi, essid: name }
+            }
+            Some(device) if device.device_type == DEVICE_TYPE_ETHERNET => {
+                NetworkState { link: Link::Ethernet, essid: String::new() }
+            }
+            _ => NetworkState::offline(),
+        }
+    }
+
+    // Acting ---------------------------------------------------------------------------------------------------------
+
+    async fn appeared(&self, path: &str) {
+        if self.held(path, ACTIVE).is_some() {
+            return;
+        }
+        let (tx, rx) = oneshot::channel();
+        self.waiting.borrow_mut().push((path.to_owned(), tx));
+        let _ = glib::future_with_timeout(CALL_TIMEOUT, rx).await;
+    }
+
+    /// Activate `profile` (on `device`, through the access point `point`), as `activate_connection_async`.
+    ///
+    /// # Errors
+    /// NetworkManager refused.
+    pub async fn activate(
+        &self,
+        profile: &str,
+        device: Option<&str>,
+        point: Option<&str>,
+    ) -> Result<Option<Active>, CallError> {
+        let object = |p: Option<&str>| {
+            OwnedObjectPath::try_from(p.unwrap_or("/")).unwrap_or_else(|_| OwnedObjectPath::default())
+        };
+        let body = (object(Some(profile)), object(device), object(point));
+        let (active,): (OwnedObjectPath,) =
+            dbus::call_for(&self.bus, (NM, NM_PATH, NM, "ActivateConnection"), &body, CALL_TIMEOUT).await?;
+        self.appeared(active.as_str()).await;
+        Ok(self.active(active.as_str()))
+    }
+
+    /// Add `settings` as a profile and activate it, as `add_and_activate_connection_async`.
+    ///
+    /// # Errors
+    /// NetworkManager refused.
+    pub async fn add_and_activate(
+        &self,
+        settings: HashMap<String, HashMap<String, OwnedValue>>,
+        device: &str,
+        point: &str,
+    ) -> Result<Option<Active>, CallError> {
+        let object = |p: &str| OwnedObjectPath::try_from(p).unwrap_or_else(|_| OwnedObjectPath::default());
+        let body = (settings, object(device), object(point));
+        let (_profile, active): (OwnedObjectPath, OwnedObjectPath) =
+            dbus::call_for(&self.bus, (NM, NM_PATH, NM, "AddAndActivateConnection"), &body, CALL_TIMEOUT).await?;
+        self.appeared(active.as_str()).await;
+        Ok(self.active(active.as_str()))
+    }
+
+    /// Deactivate an active connection.
+    ///
+    /// # Errors
+    /// NetworkManager refused.
+    pub async fn deactivate(&self, active: &str) -> Result<(), CallError> {
+        let path = OwnedObjectPath::try_from(active).map_err(|e| CallError { name: None, message: e.to_string() })?;
+        dbus::call(&self.bus, (NM, NM_PATH, NM, "DeactivateConnection"), &(path,), CALL_TIMEOUT).await.map(|_| ())
+    }
+
+    /// Delete a profile.
+    ///
+    /// # Errors
+    /// NetworkManager refused.
+    pub async fn delete(&self, profile: &str) -> Result<(), CallError> {
+        dbus::call(&self.bus, (NM, profile, CONNECTION, "Delete"), &(), CALL_TIMEOUT).await.map(|_| ())
+    }
+
+    /// Ask a Wi-Fi adapter to scan.
+    ///
+    /// # Errors
+    /// NetworkManager refused.
+    pub async fn request_scan(&self, device: &str) -> Result<(), CallError> {
+        let options: HashMap<String, OwnedValue> = HashMap::new();
+        dbus::call(&self.bus, (NM, device, WIRELESS, "RequestScan"), &(options,), CALL_TIMEOUT).await.map(|_| ())
+    }
+
+    /// Set a manager property that is a boolean (`dbus_set_property`), without waiting.
+    pub fn set_flag(&self, name: &str, on: bool) {
+        let (bus, body) = (self.bus.clone(), (NM.to_owned(), name.to_owned(), Value::from(on)));
+        dbus::spawn(async move {
+            let _ = dbus::call(&bus, (NM, NM_PATH, dbus::PROPERTIES, "Set"), &body, Duration::from_secs(25)).await;
+        });
+    }
+
+    /// Turn networking on (`Enable(true)`), without waiting.
+    pub fn enable(&self) {
+        let bus = self.bus.clone();
+        dbus::spawn(async move {
+            let _ = dbus::call(&bus, (NM, NM_PATH, NM, "Enable"), &(true,), CALL_TIMEOUT).await;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(settings: &[(&str, &[(&str, Value<'static>)])]) -> Profile {
+        let mut all = Settings::new();
+        for (name, props) in settings {
+            let props: Props = props.iter().map(|(k, v)| ((*k).to_owned(), v.try_to_owned().unwrap())).collect();
+            all.insert((*name).to_owned(), props);
+        }
+        Profile { path: "/p".to_owned(), settings: all }
+    }
+
+    fn point(security: i64) -> AccessPoint {
+        AccessPoint {
+            path: "/ap".into(),
+            ssid: Some(b"Home".to_vec()),
+            bssid: "aa:bb:cc:dd:ee:ff".into(),
+            frequency: 5180,
+            strength: 80,
+            mode: 2,
+            flags: i64::from(security != 0),
+            wpa_flags: security,
+            rsn_flags: security,
+        }
+    }
+
+    #[test]
+    fn a_saved_profile_fits_its_network() {
+        let saved = profile(&[
+            ("connection", &[("type", Value::from("802-11-wireless")), ("id", Value::from("Home"))]),
+            ("802-11-wireless", &[("ssid", Value::from(b"Home".to_vec())), ("mode", Value::from("infrastructure"))]),
+            ("802-11-wireless-security", &[("key-mgmt", Value::from("wpa-psk"))]),
+        ]);
+        assert!(connection_valid(&point(SEC_KEY_MGMT_PSK), &saved));
+        assert!(!connection_valid(&point(0), &saved)); // the network became open: not this profile
+        let mut other = point(SEC_KEY_MGMT_PSK);
+        other.ssid = Some(b"Cafe".to_vec());
+        assert!(!connection_valid(&other, &saved));
+    }
+
+    #[test]
+    fn ssids_and_addresses_read_as_libnm_reads_them() {
+        assert_eq!(ssid_to_utf8(b"Caf\xe9"), "Café");
+        assert_eq!(ssid_to_utf8("Wi-Fi ✓".as_bytes()), "Wi-Fi ✓");
+        assert_eq!(hwaddr_ntoa(&[0x11, 0xab, 0, 1, 2, 3]), "11:AB:00:01:02:03");
+        assert_eq!(hwaddr_aton("aa:bb:cc:dd:ee:ff"), Some(vec![0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]));
+        assert_eq!(freq_to_channel(2437), 6);
+        assert_eq!(freq_to_channel(5180), 36);
+    }
+}

@@ -1,0 +1,14 @@
+# Generated with gir 0.22.4 (https://github.com/gtk-rs/gir) from gir/Wp-0.5.gir (WirePlumber 0.5.18's own GIR file,
+# copied from /usr/share/gir-1.0) and the GLib, GObject and Gio GIR files of gtk-rs/gir-files at tag 0.22.6:
+#   gir -c Gir.toml -d gir -d <gir-files> -o .
+# Two hand edits follow each generation: the GIR file's one nameless <type> (wp_client_update_permissions_array's
+# pw_permission) is given name="gpointer" so gir can read the file, and src/lib.rs gets `mod pipewire; pub use
+# pipewire::*;` after its `use` lines (src/pipewire.rs declares the PipeWire and SPA C types as opaque structures).
+[options]
+library = "Wp"
+version = "0.5"
+min_cfg_version = "0.5"
+target_path = "."
+work_mode = "sys"
+single_version_file = true
+external_libraries = ["GLib", "GObject", "Gio"]
