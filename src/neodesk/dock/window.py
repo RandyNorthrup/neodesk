@@ -185,6 +185,11 @@ class Dock:
         catcher.set_child(Gtk.Box())
         return catcher
 
+    def set_reduced_motion(self, reduced: bool) -> None:  # noqa: FBT001 - one setting, named by the method
+        """Animations off (or on again) for the burst and the orb, at once."""
+        self.reduced_motion = reduced
+        self.orb.reduced_motion = reduced
+
     def apply_settings(self, settings: config.DockConfig, apps: Sequence[desktop_entries.App]) -> None:
         """Use new dock settings (sizes, spacing, magnification, wake behaviour, pins, monitor) at once."""
         self.settings = settings

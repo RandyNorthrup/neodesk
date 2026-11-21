@@ -355,7 +355,6 @@ class Store:
     active: str = ""
     leaving: set[str] = field(default_factory=set)
     _leave_source: int = 0
-    _wallpaper: GdkPixbuf.Pixbuf | None = None
     _backdrops: dict[tuple[int, int], GdkPixbuf.Pixbuf] = field(default_factory=dict)  # used by the worker only
     # Decoding and scaling happen on one worker thread (gdk-pixbuf runs without Python's lock): the bar's main
     # loop only turns the finished picture into a texture.
@@ -363,7 +362,6 @@ class Store:
 
     def start(self) -> None:
         """Capture every workspace, then follow Hyprland."""
-        self._wallpaper = load_wallpaper(self.options.wallpaper)
         try:
             self.active = str(json.loads(self.hyprland.request("j/activeworkspace")).get("name", ""))
             listed = json.loads(self.hyprland.request("j/workspaces"))
@@ -382,7 +380,6 @@ class Store:
         self.options = options  # captures asked for from now on use the new width
 
         def swap() -> None:  # on the worker, between two captures: no capture uses the old backdrops after it
-            self._wallpaper = load_wallpaper(options.wallpaper)
             self._backdrops.clear()
 
         self._worker.submit(swap)
@@ -437,7 +434,10 @@ class Store:
             size = thumbnail_size(layout.monitor, width_px)
             under = self._backdrops.get(size)
             if under is None:
-                under = self._backdrops[size] = backdrop(size, Look(self.options, self._wallpaper))
+                # The full-size wallpaper is read only to make a backdrop for a new size, then let go: kept, it
+                # was the largest single thing the bar held (a 2560x1600 image is 16 MB).
+                wallpaper = load_wallpaper(self.options.wallpaper)
+                under = self._backdrops[size] = backdrop(size, Look(self.options, wallpaper))
             return compose(layout, shots, under)
 
         def finished(future: Future[GdkPixbuf.Pixbuf]) -> None:  # on the worker thread

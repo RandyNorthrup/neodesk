@@ -142,7 +142,7 @@ rule has no reason below.
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
 | `E402` | 146 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 45 more |
-| `FBT001` | 23 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
+| `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 14 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
 | `FBT003` | 9 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |

@@ -6,13 +6,17 @@ import sys
 import time
 from pathlib import Path
 
+import gi
 import pytest
 
-from neodesk import paths
-from tests.ui.harness import headless_sway
-from tests.ui.test_dock import app_env, run
-from tests.ui.test_harness import _pixel
-from tests.ui.test_uikit import accessible_tree
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
+
+from neodesk import paths  # noqa: E402
+from tests.ui.harness import headless_sway  # noqa: E402
+from tests.ui.test_dock import app_env, run  # noqa: E402
+from tests.ui.test_harness import _pixel  # noqa: E402
+from tests.ui.test_uikit import accessible_tree  # noqa: E402
 
 pytestmark = pytest.mark.ui
 
@@ -75,6 +79,31 @@ def test_every_settings_control_is_named(
     interactive = [n for n in nodes if n["interactive"] and n["showing"]]
     assert interactive, "the page has controls"
     assert [n for n in interactive if not n["name"]] == []
+
+
+def test_wallpaper_image_is_drawn_once_off_the_main_loop(tmp_path: Path) -> None:
+    image = tmp_path / "wall.png"
+    pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 40)
+    assert pixbuf is not None
+    pixbuf.fill(0x10C04000)
+    pixbuf.savev(str(image), "png", [], [])
+    grim = shutil.which("grim")
+    assert grim
+    with headless_sway(tmp_path) as session:
+        proc = subprocess.Popen(  # noqa: S603 - our interpreter and our own script
+            [sys.executable, str(HERE / "wallpaper_image.py"), str(image)],
+            env=session.env,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert proc.stdout is not None
+            assert proc.stdout.readline().strip() == "drawn, decoded 1 time(s), on the main thread: False"
+            shot = subprocess.run([grim, "-t", "ppm", "-"], env=session.env, capture_output=True, check=True).stdout  # noqa: S603
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+    assert _pixel(shot, 640, 400) == (0x10, 0xC0, 0x40)
 
 
 def test_wallpaper_colour_is_drawn(tmp_path: Path) -> None:

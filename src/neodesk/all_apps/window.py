@@ -216,12 +216,12 @@ class _Face:
         footer.add_css_class("allapps-footer")
         # Where the button goes: back to all apps, or to the favourites (a solid star in every icon theme; some
         # themes draw "non-starred" at a third of the opacity, which is near-invisible on glass).
-        star = Gtk.Button(icon_name="view-app-grid-symbolic" if favorites_only else "starred-symbolic")
-        star.add_css_class("allapps-star")
-        star.add_css_class("accent-text")
-        a11y.name(star, "Show all applications" if favorites_only else "Show favorites")
-        star.connect("clicked", lambda *_: owner.flip())
-        footer.append(star)
+        self.star = Gtk.Button(icon_name="view-app-grid-symbolic" if favorites_only else "starred-symbolic")
+        self.star.add_css_class("allapps-star")
+        self.star.add_css_class("accent-text")
+        a11y.name(self.star, "Show all applications" if favorites_only else "Show favorites")
+        self.star.connect("clicked", lambda *_: owner.flip())
+        footer.append(self.star)
         body.append(footer)
         self.tiles: list[tuple[Gtk.Button, desktop_entries.App]] = []
 

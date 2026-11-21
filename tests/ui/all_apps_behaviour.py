@@ -62,7 +62,7 @@ def flip_to_front(overlay: window.AllApps, then: Callable[[], object]) -> None:
         if overlay.card.busy:
             return True
         if overlay.card.showing_back:
-            overlay.flip()
+            overlay.back.star.emit("clicked")  # the back's button (all applications) turns it round again
             return True
         then()
         return False
@@ -120,7 +120,7 @@ def main() -> int:
         pinned = config.load(dirs.config_file).dock.pinned
         print(f"pin updates the config and the dock: {browser.id in pinned and len(pins_seen) == 1}", flush=True)
         print(f"menu reflects the pin: {front.menu_items(browser)[2].label == 'Unpin from dock'}", flush=True)
-        overlay.flip()
+        front.star.emit("clicked")  # the star at the bottom of the card
         GLib.timeout_add(2 * flip.HALF_TURN_MS + 100, step_back)
         return False
 

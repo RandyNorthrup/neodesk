@@ -169,6 +169,7 @@ class Surfaces:
 
     def _config_changed(self, changed: config.Config) -> None:
         self.dock.apply_settings(changed.dock, desktop_entries.installed())
+        self.dock.set_reduced_motion(changed.appearance.animations != "full")  # All applications reads it on opening
         self.launcher.env.settings = changed.search
         self.wallpaper.update(changed.wallpaper)
 

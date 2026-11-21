@@ -28,6 +28,7 @@ LATER_ID = "test-later.desktop"
 LATER_FILE = Path(os.environ["XDG_DATA_HOME"]) / "applications" / LATER_ID
 LATER_ENTRY = "[Desktop Entry]\nType=Application\nName=Later\nExec=/usr/bin/true\n"
 BURST_WAIT_MS = 900
+BUTTON_ACTIVATE_MS = 500  # GtkButton emits clicked ~250 ms after it is activated
 POLL_MS = 30
 FRAME_WAIT_MS = 1000
 TWO_OUTPUTS = 2
@@ -325,6 +326,37 @@ def when_settled(dock: window.Dock, then: Callable[[], object]) -> None:
     GLib.timeout_add(POLL_MS, poll)
 
 
+def apex(dock: window.Dock, opened_all: list[bool], then: Callable[[], bool]) -> None:
+    """The apex tile opens All applications; then the burst again, animated."""
+    dock.open()
+    dock.tiles[dock.apex][0].emit("clicked")
+    print(f"the apex tile opens All applications: {opened_all == [True]}", flush=True)
+    dock.reduced_motion = False
+    dock.open()
+    GLib.timeout_add(BURST_WAIT_MS, then)
+
+
+def enter_and_close(
+    dock: window.Dock, launched: list[str], expected: str, visible_tiles: Callable[[], int], then: Callable[[], None]
+) -> None:
+    """Enter on a tile launches it; with reduced motion the dock closes at once."""
+    dock.open()
+    app_tile = next(tile for tile, app in dock.tiles if app is not None)
+    app_tile.grab_focus()
+    launches = len(launched)
+    app_tile.activate()  # what Enter (and Space) on the focused tile does; GTK clicks it once it shows pressed
+
+    def entered() -> bool:
+        print(f"enter on a tile launches its app: {launched[launches:] == [expected] and not dock.is_open}", flush=True)
+        dock.open()
+        dock.close()
+        print(f"with reduced motion it closes at once: {visible_tiles() == 0 and dock._tick_id is None}", flush=True)
+        then()
+        return False
+
+    GLib.timeout_add(BUTTON_ACTIVATE_MS, entered)
+
+
 def main() -> int:
     Gtk.init()
     theme = model.builtin("rose-gold")
@@ -387,12 +419,9 @@ def main() -> int:
         app_tile = next(tile for tile, app in dock.tiles if app is not None)
         app_tile.emit("clicked")
         print(f"a tile launches its app and closes: {launched == [apps[0].filename] and not dock.is_open}", flush=True)
-        dock.open()
-        dock.tiles[dock.apex][0].emit("clicked")
-        print(f"the apex tile opens All applications: {opened_all == [True]}", flush=True)
-        dock.reduced_motion = False
-        dock.open()
-        GLib.timeout_add(BURST_WAIT_MS, step_apex_animated)
+        enter_and_close(
+            dock, launched, apps[0].filename, visible_tiles, lambda: apex(dock, opened_all, step_apex_animated)
+        )
         return False
 
     def step_apex_animated() -> bool:
@@ -425,7 +454,7 @@ def main() -> int:
         )
         orb.set_awake(True)
         print(f"the awake orb follows the frame clock: {orb._tick_id is not None and orb._timer is None}", flush=True)
-        orb.reduced_motion = True
+        dock.set_reduced_motion(True)  # what turning Animations off in Settings does
         print(f"reduced motion stops the orb: {orb._tick_id is None and orb._timer is None}", flush=True)
         magnify(dock, apps, lambda: follow_monitor(dock, apps, lambda: follow_installs(dock, loop)))
 

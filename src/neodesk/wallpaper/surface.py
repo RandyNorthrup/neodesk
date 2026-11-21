@@ -1,6 +1,8 @@
 """The desktop background: one background-layer surface per monitor, redrawn when settings or monitors change."""
 
+import logging
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import gi
@@ -20,6 +22,7 @@ FITS = {
     "stretch": Gtk.ContentFit.FILL,
 }
 SLIDESHOW_CHECK_S = 60
+log = logging.getLogger(__name__)
 
 
 class Wallpaper:
@@ -33,6 +36,11 @@ class Wallpaper:
         self.home = home_dir
         self.connector = connector or (lambda m: m.get_connector() or "")
         self.windows: dict[str, tuple[Gtk.Window, Gtk.Picture, Gtk.CssProvider]] = {}
+        # Images are decoded on a worker (a 2560x1600 wallpaper took ~0.2 s, all of it holding up the desktop's
+        # main loop at login), and only when the image a surface shows changes: the slideshow check asked again
+        # every minute.
+        self._images: dict[str, tuple[str, float] | None] = {}
+        self._decoder = ThreadPoolExecutor(1, "wallpaper")
         display = Gdk.Display.get_default()
         if display is None:
             msg = "no display"
@@ -64,6 +72,7 @@ class Wallpaper:
                 present[self.connector(monitor)] = monitor
         for name in set(self.windows) - set(present):
             self.windows.pop(name)[0].destroy()
+            self._images.pop(name, None)
         for name, monitor in present.items():
             if name not in self.windows:
                 self.windows[name] = self._surface(monitor, name)
@@ -71,8 +80,39 @@ class Wallpaper:
             chosen = wallpaper.background(self.settings, name, Path(self.home))
             provider.load_from_string(f"window.wallpaper-{_css_name(name)} {{ background: {chosen.colour}; }}")
             picture.set_content_fit(FITS.get(chosen.fit, Gtk.ContentFit.COVER))
-            picture.set_file(Gio.File.new_for_path(str(chosen.image)) if chosen.image else None)
+            self._show_image(name, picture, chosen.image)
             window.present()
+
+    def _show_image(self, name: str, picture: Gtk.Picture, image: Path | None) -> None:
+        """Show ``image`` on ``picture``, decoded off the main loop; nothing to do when it is already shown."""
+        try:
+            wanted = (str(image), image.stat().st_mtime) if image is not None else None
+        except OSError:
+            wanted = None  # gone: the colour shows, as for no image
+        if self._images.get(name, False) == wanted:
+            return
+        self._images[name] = wanted
+        if wanted is None:
+            picture.set_paintable(None)
+            return
+
+        def decode() -> Gdk.Texture:  # on the worker
+            return Gdk.Texture.new_from_file(Gio.File.new_for_path(wanted[0]))
+
+        def decoded(future: Future[Gdk.Texture]) -> None:  # on the worker: hand over to the main loop
+            GLib.idle_add(self._decoded, name, picture, wanted, future)
+
+        self._decoder.submit(decode).add_done_callback(decoded)
+
+    def _decoded(self, name: str, picture: Gtk.Picture, wanted: tuple[str, float], future: Future[Gdk.Texture]) -> bool:
+        if self._images.get(name) != wanted:
+            return False  # another image was asked for meanwhile
+        try:
+            picture.set_paintable(future.result())
+        except GLib.Error as error:
+            log.warning("the wallpaper %s could not be shown: %s", wanted[0], error.message)
+            picture.set_paintable(None)
+        return False
 
     def _surface(self, monitor: Gdk.Monitor, name: str) -> tuple[Gtk.Window, Gtk.Picture, Gtk.CssProvider]:
         window = Gtk.Window(title=f"Wallpaper {name}")
