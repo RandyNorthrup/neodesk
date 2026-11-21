@@ -15,3 +15,4 @@ packaging/arch/pkg/
 packaging/arch/src/
 .env
 .audit-requirements.txt
+.claude/
