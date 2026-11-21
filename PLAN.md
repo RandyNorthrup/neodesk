@@ -216,8 +216,6 @@ No task is `verified`: evidence receipts have not been recorded in the ledger (t
 
 Missing features (the brief or a criterion asks for them; they are not built):
 
-- Dock: arc spacing and magnification (brief, Settings > Dock, Advanced; AC-DOCKSET-2) exist in neither the config,
-  the dock nor Settings (TASK-M6-SHELL).
 - Bar: the tray menus' rose gold style and theming from the theme tokens (TASK-BAR).
 
 Owner decisions:
@@ -2158,6 +2156,46 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "tests/unit/test_settings_backends.py",
           "action": "create"
+        },
+        {
+          "path": "src/neodesk/config.py",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/dock/layout.py",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/dock/window.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/unit/test_dock_layout.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/unit/test_settings_pages.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/golden/settings/dock.txt",
+          "action": "modify"
+        },
+        {
+          "path": "tests/ui/dock_behaviour.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/ui/test_dock.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/red/drills.py",
+          "action": "modify"
+        },
+        {
+          "path": "docs/config.md",
+          "action": "modify"
         }
       ],
       "status": "active",

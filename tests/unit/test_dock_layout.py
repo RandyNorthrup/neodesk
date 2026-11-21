@@ -1,4 +1,4 @@
-"""AC-DOCK-1/3 geometry: symmetric arc within the span, no overlaps, smooth wake, staggered burst."""
+"""AC-DOCK-1/3, AC-DOCKSET-2 geometry: the arc, its spacing and magnification, smooth wake, staggered burst."""
 
 import itertools
 import math
@@ -8,10 +8,16 @@ import pytest
 from neodesk.dock import layout, wake
 from neodesk.dock.window import burst_frame, burst_total_ms
 
+SPACINGS = (0.6, 1.0, 1.6)  # the [dock] arc_spacing range and its default
+# The dock's own spacing: full-size tiles 0.112 rad apart on the 754 px circle, so their centres are a chord apart.
+OWN_PITCH_PX = 2 * 754 * math.sin(0.112 / 2)
+OWN_GAP_PX = OWN_PITCH_PX - 56
 
+
+@pytest.mark.parametrize("spacing", SPACINGS)
 @pytest.mark.parametrize("pinned", range(layout.MAX_PINS + 1))
-def test_arc_is_symmetric_within_the_span_and_never_overlaps(pinned: int) -> None:
-    slots, apex = layout.arc(pinned)
+def test_arc_is_symmetric_within_the_span_and_never_overlaps(pinned: int, spacing: float) -> None:
+    slots, apex = layout.arc(pinned, spacing)
     assert len(slots) == pinned + 1
     assert slots[apex].x == pytest.approx(0)
     assert slots[apex].y == min(s.y for s in slots), "All applications is the highest tile"
@@ -21,8 +27,81 @@ def test_arc_is_symmetric_within_the_span_and_never_overlaps(pinned: int) -> Non
         assert -angles[0] == pytest.approx(layout.ARC_SPREAD_RAD / 2, abs=0.06) or pinned < 9
     for a, b in itertools.pairwise(slots):
         assert b.x > a.x
-        assert math.hypot(b.x - a.x, b.y - a.y) >= (a.size + b.size) / 2, "tiles touch or overlap"
+        assert math.hypot(b.x - a.x, b.y - a.y) >= (a.size + b.size) / 2 + spacing * 6 - 1e-9, "tiles too close"
     assert all(layout.MIN_TILE_PX <= s.size <= layout.TILE_PX for s in slots)
+
+
+def pitch(slots: list[layout.Slot], apex: int) -> float:
+    """Distance between the centres of the apex tile and its left neighbour."""
+    a, b = slots[apex - 1], slots[apex]
+    return math.hypot(b.x - a.x, b.y - a.y)
+
+
+def test_default_spacing_is_the_docks_own() -> None:
+    slots, apex = layout.arc(4)
+    assert pitch(slots, apex) == pytest.approx(OWN_PITCH_PX)
+    assert layout.arc(4, 1.0) == layout.arc(4)
+
+
+@pytest.mark.parametrize("spacing", SPACINGS)
+def test_arc_spacing_scales_the_gap_between_tiles(spacing: float) -> None:
+    slots, apex = layout.arc(4, spacing)
+    assert slots[apex].size == 56, "with room to spare the tiles keep their size"
+    assert pitch(slots, apex) - 56 == pytest.approx(spacing * OWN_GAP_PX)
+
+
+def test_wider_spacing_never_widens_a_full_arc_past_the_spread() -> None:
+    own, apex = layout.arc(16)
+    wide, _ = layout.arc(16, 1.6)
+    assert wide[0].x == pytest.approx(own[0].x), "the arc keeps its width"
+    assert wide[0].size < own[0].size, "the tiles shrink to make the wider gap"
+    assert pitch(wide, apex) - wide[0].size == pytest.approx(1.6 * 6)
+
+
+def test_spacing_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="positive"):
+        layout.arc(4, 0)
+
+
+def centre(slot: layout.Slot) -> tuple[float, float]:
+    return (slot.x, slot.y)
+
+
+def test_magnification_grows_the_tile_under_the_pointer_and_less_farther_along_the_arc() -> None:
+    slots, apex = layout.arc(8)
+    scales = layout.magnified(slots, centre(slots[apex]), 2.0)
+    assert scales[apex] == pytest.approx(2.0)
+    right = scales[apex:]
+    assert right == sorted(right, reverse=True), "growth falls off along the arc"
+    assert 1 < scales[apex + 1] < 2
+    # 56 px tiles 84.4 px apart: two tiles away is 168.8 px along the arc, past 2.5 tile widths (140 px).
+    assert scales[apex + 2] == 1.0
+    assert scales[: apex + 1] == scales[apex:][::-1], "both sides grow alike"
+
+
+def test_a_pointer_between_two_tiles_grows_both_alike() -> None:
+    slots, apex = layout.arc(4)
+    a, b = slots[apex], slots[apex + 1]
+    scales = layout.magnified(slots, ((a.x + b.x) / 2, (a.y + b.y) / 2), 1.5)
+    assert scales[apex] == pytest.approx(scales[apex + 1])
+    assert 1 < scales[apex] < 1.5
+
+
+def test_no_growth_without_a_pointer_on_the_tiles_or_at_magnification_one() -> None:
+    slots, apex = layout.arc(4)
+    on_apex = centre(slots[apex])
+    assert layout.magnified(slots, None, 2.0) == [1.0] * 5
+    assert layout.magnified(slots, on_apex, 1.0) == [1.0] * 5
+    assert layout.magnified(slots, (0.0, 0.0), 2.0) == [1.0] * 5, "the pointer on the orb, below the tiles"
+    assert layout.magnified(slots, (0.0, on_apex[1] - 120), 2.0) == [1.0] * 5, "the pointer well above the arc"
+    # Just above the apex tile's grown top edge (56 px tile at 2x: 56 px above its centre) it still grows a little.
+    assert 1 < layout.magnified(slots, (0.0, on_apex[1] - 60), 2.0)[apex] < 2
+
+
+def test_extent_leaves_room_for_the_largest_tile() -> None:
+    slots, _ = layout.arc(4)
+    width, height = layout.extent(slots)
+    assert layout.extent(slots, 2.0) == pytest.approx((width + 56, height + 56))
 
 
 def test_odd_pin_counts_keep_both_halves_the_same_width() -> None:

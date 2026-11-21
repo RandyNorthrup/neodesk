@@ -1,6 +1,7 @@
 """Drives the dock inside a real compositor and prints one result per line."""
 
 import dataclasses
+import math
 import os
 import subprocess
 import sys
@@ -28,6 +29,7 @@ LATER_FILE = Path(os.environ["XDG_DATA_HOME"]) / "applications" / LATER_ID
 LATER_ENTRY = "[Desktop Entry]\nType=Application\nName=Later\nExec=/usr/bin/true\n"
 BURST_WAIT_MS = 900
 POLL_MS = 30
+FRAME_WAIT_MS = 1000
 TWO_OUTPUTS = 2
 SWAYMSG = "/usr/bin/swaymsg"  # by full path: the tests shadow the user's tools, and this is the test's own Sway
 GRIM = "/usr/bin/grim"
@@ -93,6 +95,187 @@ def follow_monitor(dock: window.Dock, apps: list[desktop_entries.App], then: Cal
         return False
 
     GLib.timeout_add(POLL_MS, added)
+
+
+def tile_bounds(dock: window.Dock) -> list[tuple[float, float, float]]:
+    """Each tile as drawn: its centre (surface coordinates) and width."""
+    found = []
+    for tile, _app in dock.tiles:
+        ok, rect = tile.compute_bounds(dock.fixed)
+        assert ok
+        found.append((rect.get_x() + rect.get_width() / 2, rect.get_y() + rect.get_height() / 2, rect.get_width()))
+    return found
+
+
+def picked_tile(dock: window.Dock, x: float, y: float) -> int | None:
+    """Which tile a click at (x, y) lands on."""
+    widget = dock.fixed.pick(x, y, Gtk.PickFlags.DEFAULT)
+    tiles: list[Gtk.Widget] = [tile for tile, _app in dock.tiles]
+    while widget is not None and widget not in tiles:
+        widget = widget.get_parent()
+    return None if widget is None else tiles.index(widget)
+
+
+def after_frame(dock: window.Dock, then: Callable[[], None]) -> None:
+    """Call ``then`` once the dock has laid out and painted a frame: transforms just set are then in effect.
+
+    A change that draws nothing new damages nothing, and the compositor then sends no frame: after FRAME_WAIT_MS
+    ``then`` runs anyway and measures the layout as it is, which is what the screen shows.
+    """
+    clock = dock.window.get_frame_clock()
+    assert clock is not None
+    done: list[bool] = []
+
+    def step() -> bool:
+        then()
+        return False
+
+    def once(*_args: object) -> bool:
+        if not done:
+            done.append(True)
+            clock.disconnect(paint)
+            GLib.idle_add(step)
+        return False
+
+    paint = clock.connect("after-paint", once)
+    GLib.timeout_add(FRAME_WAIT_MS, once)
+    dock.fixed.queue_draw()
+
+
+def icon_of(dock: window.Dock, index: int) -> Gtk.Image:
+    image = dock.tiles[index][0].get_child()
+    assert isinstance(image, Gtk.Image)
+    return image
+
+
+def follow_icon_theme(dock: window.Dock, then: Callable[[], None]) -> None:
+    """The icons are looked up once, for the largest tile: another icon theme looks them up again."""
+    before = icon_of(dock, 0).get_paintable()
+    settings = Gtk.Settings.get_default()
+    assert settings is not None
+    previous = settings.get_property("gtk-icon-theme-name")
+    settings.set_property("gtk-icon-theme-name", "hicolor")
+
+    def rethemed() -> bool:
+        print(
+            f"another icon theme renders the icons again: {icon_of(dock, 0).get_paintable() is not before}", flush=True
+        )
+        settings.set_property("gtk-icon-theme-name", previous)
+        then()
+        return False
+
+    GLib.timeout_add(SETTLE_MS, rethemed)
+
+
+def on_surface(dock: window.Dock) -> list[tuple[float, float]]:
+    """The tiles' resting centres in surface coordinates."""
+    cx, cy = dock.orb_centre
+    return [(cx + s.x, cy + s.y) for s in dock.slots]
+
+
+def move_then(dock: window.Dock, x: float, y: float, step: Callable[[], None]) -> bool:
+    """Move the pointer to (x, y), then call ``step`` once the dock has drawn the result."""
+    dock._moved(Gtk.EventControllerMotion(), x, y)
+    after_frame(dock, step)
+    return False
+
+
+def magnify(dock: window.Dock, apps: list[desktop_entries.App], then: Callable[[], None]) -> None:
+    """AC-DOCKSET-2: arc spacing and magnification, applied together by apply_settings, in the open dock.
+
+    Each check moves the pointer, waits for the dock to draw that, and measures the tiles as laid out.
+    """
+    own = dataclasses.replace(dock.settings, pinned=tuple(a.id for a in apps), arc_spacing=1.0, magnification=1.0)
+    seen: dict[str, float] = {}
+
+    def gap(bounds: list[tuple[float, float, float]]) -> float:
+        (ax, ay, _), (bx, by, _) = bounds[dock.apex - 1], bounds[dock.apex]
+        return math.hypot(bx - ax, by - ay) - seen["width"]
+
+    def all_own_size() -> bool:
+        return all(abs(w - seen["width"]) < 0.5 for _x, _y, w in tile_bounds(dock))
+
+    def at_own_settings() -> None:
+        bounds = tile_bounds(dock)
+        seen["width"] = dock.slots[0].size
+        seen["gap"] = gap(bounds)
+        print(f"at magnification 1 no tile grows under the pointer: {all_own_size()}", flush=True)
+        dock.close()
+        dock.apply_settings(dataclasses.replace(own, arc_spacing=1.6, magnification=2.0), apps)
+        dock.open()
+        GLib.timeout_add(BURST_WAIT_MS, lambda: move_then(dock, *on_surface(dock)[0], grown))  # the leftmost tile
+
+    def grown() -> None:
+        bounds = tile_bounds(dock)
+        ratios = [w / seen["width"] for _x, _y, w in bounds]
+        spaced = abs(gap(bounds) / seen["gap"] - 1.6) < 0.02
+        print(f"arc spacing scales the gap between tiles: {spaced}", flush=True)
+        # The rightmost tile is two tiles along the arc from the pointer: it does not grow.
+        grows = abs(ratios[0] - 2.0) < 0.02 and 1.0 < ratios[1] < 2.0 and abs(ratios[2] - 1.0) < 0.01
+        print(f"the tile under the pointer grows by the magnification, and less farther along: {grows}", flush=True)
+        at = on_surface(dock)
+        kept = all(abs(x - sx) < 0.5 and abs(y - sy) < 0.5 for (x, y, _w), (sx, sy) in zip(bounds, at, strict=True))
+        print(f"growing tiles keep their centres: {kept}", flush=True)
+        # Past the resting tile's edge (half a width out), inside the doubled tile (a width out): it takes the click.
+        edge = picked_tile(dock, at[0][0] - 0.8 * seen["width"], at[0][1])
+        print(f"the grown tile takes clicks on all of it: {edge == 0 and picked_tile(dock, *at[0]) == 0}", flush=True)
+        paintable = icon_of(dock, 0).get_paintable()
+        sharp = paintable is not None and paintable.get_intrinsic_width() >= int(seen["width"] * 0.6 * 2)
+        print(f"icons are rendered for the grown tile, so they stay sharp: {sharp}", flush=True)
+        move_then(dock, *dock.orb_centre, shrunk)  # down on the orb, off the row of tiles
+
+    def shrunk() -> None:
+        print(f"tiles shrink back when the pointer leaves them: {all_own_size()}", flush=True)
+        dock.reduced_motion = True
+        move_then(dock, *on_surface(dock)[0], still)
+
+    def still() -> None:
+        print(f"reduced motion turns magnification off: {all_own_size()}", flush=True)
+        dock.close()
+        dock.reduced_motion = False
+        overlapping(dock, apps, dataclasses.replace(own, magnification=2.0), restore)
+
+    def restore() -> None:
+        dock._left(Gtk.EventControllerMotion())  # the orb rests, and stays resting through the change below
+        when_settled(dock, settled)
+
+    def settled() -> None:
+        dock.apply_settings(own, apps)  # rebuilds the tiles and puts the orb back: it must stay where it is shown
+        after_frame(dock, orb_in_place)
+
+    def orb_in_place() -> None:
+        ok, rect = dock.orb_button.compute_bounds(dock.fixed)
+        cx, cy = dock.orb_centre_at(rect.get_width() / dock.settings.orb_size)  # wherever it is in its easing
+        x, y = rect.get_x() + rect.get_width() / 2, rect.get_y() + rect.get_height() / 2
+        kept = ok and abs(x - cx) < 0.5 and abs(y - cy) < 0.5
+        print(f"the orb keeps its place when the settings change: {kept}", flush=True)
+        then()
+
+    dock.reduced_motion = False
+    dock.apply_settings(own, apps)
+    dock.open()
+    GLib.timeout_add(BURST_WAIT_MS, lambda: move_then(dock, *on_surface(dock)[0], at_own_settings))
+
+
+def overlapping(
+    dock: window.Dock, apps: list[desktop_entries.App], settings: config.DockConfig, then: Callable[[], None]
+) -> None:
+    """At the dock's own spacing, grown neighbours overlap: the tile under the pointer is drawn (and clicked) on top."""
+
+    def on_top() -> None:
+        (x, y), (nx, _ny) = on_surface(dock)[dock.apex], on_surface(dock)[dock.apex + 1]
+        width = dock.slots[dock.apex].size
+        overlap = x + 0.9 * width  # inside the doubled apex tile
+        neighbour = tile_bounds(dock)[dock.apex + 1][2]
+        on_both = overlap > nx - neighbour / 2  # the point is on the grown neighbour too
+        drawn_over = on_both and picked_tile(dock, overlap, y) == dock.apex
+        print(f"the tile under the pointer is drawn over its neighbours: {drawn_over}", flush=True)
+        dock.close()
+        follow_icon_theme(dock, then)
+
+    dock.apply_settings(settings, apps)
+    dock.open()
+    GLib.timeout_add(BURST_WAIT_MS, lambda: move_then(dock, *on_surface(dock)[dock.apex], on_top))
 
 
 def follow_installs(dock: window.Dock, loop: GLib.MainLoop) -> None:
@@ -244,7 +427,7 @@ def main() -> int:
         print(f"the awake orb follows the frame clock: {orb._tick_id is not None and orb._timer is None}", flush=True)
         orb.reduced_motion = True
         print(f"reduced motion stops the orb: {orb._tick_id is None and orb._timer is None}", flush=True)
-        follow_monitor(dock, apps, lambda: follow_installs(dock, loop))
+        magnify(dock, apps, lambda: follow_monitor(dock, apps, lambda: follow_installs(dock, loop)))
 
     GLib.timeout_add(SETTLE_MS, step_rest)
     loop.run()

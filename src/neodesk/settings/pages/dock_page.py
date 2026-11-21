@@ -1,4 +1,4 @@
-"""Settings, Dock page: pinned apps, the wake key and approach; wake distance, sizes, speed and monitor."""
+"""Settings, Dock page: pinned apps, the wake key and approach; wake distance, sizes, spacing, speed, monitor."""
 
 import time
 from collections.abc import Callable, Sequence
@@ -161,6 +161,25 @@ class DockPage:
                         lambda: self.dock().orb_size,
                         lambda v: self.desktop.set_config("dock", "orb_size", int(v)),
                         unit=" px",
+                    ),
+                    c.Slider(
+                        "Arc spacing",
+                        0.6,
+                        1.6,
+                        0.1,
+                        lambda: self.dock().arc_spacing,
+                        lambda v: self.desktop.set_config("dock", "arc_spacing", float(v)),
+                        unit="x",
+                    ),
+                    c.Slider(
+                        "Magnification",
+                        1.0,
+                        2.0,
+                        0.1,
+                        lambda: self.dock().magnification,
+                        lambda v: self.desktop.set_config("dock", "magnification", float(v)),
+                        unit="x",
+                        description="How much the tile under the pointer grows (1x: not at all)",
                     ),
                     c.Slider(
                         "Animation speed",
