@@ -205,11 +205,30 @@ is documented), `docs/config.md` (every key with default and range), `docs/insta
 Changelog), SECURITY.md, AGENTS.md/CLAUDE.md (canonical rules: scan → reuse → create, gates, red drills, brief
 updates). README screenshots use staged neutral content, never personal data.
 
-## Definition of done (v0.1.0)
+## Definition of done (v0.1.0): the certification standard
 
-Every ledger criterion verified with current evidence; all gates and the maintained red-drill set pass in CI on the
-release tag; manual reference-machine checks recorded; the package installs in a clean Arch container and on the
-owner's machine via `neodesk migrate`, with rollback tested; the owner signs off on the brief's success measures.
+Agreed with the owner on 2026-11-21: NeoDesk is done when it meets this standard, proven with recorded evidence on
+the owner's machine (the reference machine), not only in the test compositor. "Quality on par with software that
+controls a spacecraft." Nothing is handed to the owner to check.
+
+1. **Every requirement proven.** Each feature in the brief is traced to tests that demonstrate it, on the reference
+   machine as well as in the test compositor. Nothing is partly tested.
+2. **Zero known defects.** Every bug found is fixed at its root cause with a test that would catch its return.
+3. **Survives failures.** PipeWire, NetworkManager, BlueZ, UPower, D-Bus services and Hyprland's IPC are killed and
+   restarted while NeoDesk runs; monitors are unplugged and replugged; the machine suspends and resumes; the config
+   is corrupted. NeoDesk recovers by itself every time: no crash, no restart, no frozen surface.
+4. **Runs for days without degrading.** A 24-hour soak on the reference machine with memory, CPU and wakeups logged:
+   no growth, no leaks, no creep, and no NeoDesk errors or warnings in the journal.
+5. **Fast, with margin, on the reference hardware.** A key press reaches its surface on screen in ≤ 50 ms; motion
+   holds 60 fps; continuous effects (the resting orb) run at the lowest rate that looks smooth; idle CPU, wakeups,
+   memory and start-up are measured and reduced. Performance work keeps the look and the behaviour.
+6. **Strict engineering.** Strict typing and lint with no unexplained suppression; a high mutation score on all
+   logic; no unhandled exception anywhere.
+7. **Independent review** of the whole codebase.
+8. **A certification report** with every measurement, test result and failure-injection outcome.
+
+The ledger's acceptance criteria are part of item 1; the earlier "manual reference-machine checks" are run and
+recorded by the agent on the reference machine (owner, 2026-11-21: "you need to test everything else not me").
 
 ## Assessment (2026-11-20)
 
