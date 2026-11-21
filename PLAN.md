@@ -252,6 +252,19 @@ command; 2 the file index; 3 the bar; 4 the dock, launcher and All applications,
 transition agreed on 2026-11-21; 5 the key OSD, power menu and switcher; 6 Settings; 7 the viewer and the helper;
 8 the Python package is removed and packaging becomes native only.
 
+Progress:
+
+- **Step 1, core and the command** (2026-11-21): `neodesk-core` (config, paths, protocol; 28 config files and 7
+  edits reproduced from the reference, `tests/conformance/`), the native `neodesk` command (every key's request,
+  `ping`, `stats`, `config`, `--version`; side by side with the Python command in `test_native_cli.py`), installed.
+  A key reaches the desktop process in 1.3 ms (the Python command took 158 ms).
+- **Step 2, the file index** (2026-11-21, ported, certification pending its follow-ups): `crates/neodesk-indexer`
+  writes the reference's index file byte for byte and each implementation reads the other's; socket replies are
+  compared request by request; the service and live-update suites drive both. At 200 000 entries: 8.3 MB peak RSS
+  and a 1.9 s scan (Python 46 MB, 5.6 s), no wake-ups at idle, a new file searchable in ≤ 0.45 s. Four defects
+  found were fixed in both. Known difference: the wording after "message is not UTF-8 JSON:" comes from each
+  parser (accepted: the protocol's contract is the prefix).
+
 Conformance: the pixel goldens and the process-level suites (IPC, the command line, services, migration) drive the
 native binaries unchanged. Behaviour scenarios that reach into Python objects are rewritten outside-in: they drive
 the binaries through their requests, the AT-SPI tree and simulated input, and read results from the screen, the

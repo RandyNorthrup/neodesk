@@ -99,6 +99,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   the bar's rollback waits for it.
 
 ### Changed
+- NeoDesk is becoming fully native (Rust). The `neodesk` command every key runs is native: a key reaches NeoDesk in
+  about a millisecond (it took 158 ms). The file index is native (`neodesk-indexer`): about 3× faster to build,
+  about 5× less memory (8 MB at 200 000 entries), no wake-ups at idle, and the same index file.
 
 - Accent text colours are slightly lighter than the design canvas so text keeps WCAG AA contrast on glass over a
   white wallpaper.
@@ -106,6 +109,11 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- A file whose name is not valid UTF-8 no longer stops the file index (it stayed "building").
+- Files changed while the index was being built, or just after, are no longer missed until the next rescan.
+- A build-output marker created directly in an indexed folder no longer empties the index, and the marker file
+  itself is no longer listed.
+- `neodesk indexer rebuild` reports a refused rebuild (an invalid config) as a message instead of a traceback.
 
 - A migration rollback restored whole files, which would have undone every change made to them since (Settings'
   own lines, edits by hand) and overwritten files already put back by hand. It now undoes only the migration's own
