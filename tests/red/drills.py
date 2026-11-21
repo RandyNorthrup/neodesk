@@ -163,9 +163,9 @@ DRILLS = [
     Drill(
         "test-warm-dispatch",
         "The warm host rejects unknown commands by name",
-        "src/neodesk/warm.py",
-        'return ipc.reply_error(f"unknown command {request.cmd!r}")',
-        "return ipc.reply_ok(None)",
+        "src/neodesk/ipc.py",
+        'return reply_error(f"unknown command {request.cmd!r}")',
+        "return reply_ok(None)",
         _pytest("tests/integration/test_warm.py"),
         r"DID NOT RAISE",
     ),

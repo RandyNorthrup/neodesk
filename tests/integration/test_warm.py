@@ -22,6 +22,16 @@ NO_SYSTEM_BUS = "unix:path=/nonexistent/neodesk-test-system-bus"
 POLL_S = 0.05
 
 
+# Every request here gets this budget: the tests are about what the host answers, not how fast (the timing budgets have
+# their own tests). The first opening of a surface builds it, and on a loaded machine the host's start-up can hold a
+# request up for a second or more (PLAN.md, Assessment).
+UI_TIMEOUT_S = 10.0
+
+
+def timed(sock: Path, request: ipc.Request) -> ipc.JsonValue:
+    return ipc.call(sock, request, timeout=UI_TIMEOUT_S)
+
+
 @pytest.fixture
 def warm_host(tmp_path: Path) -> Iterator[tuple[Session, Path]]:
     with headless_sway(tmp_path) as session:
@@ -48,7 +58,7 @@ def warm_host(tmp_path: Path) -> Iterator[tuple[Session, Path]]:
 
 def test_ping_answers_with_the_host_pid(warm_host: tuple[Session, Path]) -> None:
     _session, sock = warm_host
-    result = ipc.call(sock, ipc.Request("ping"))
+    result = timed(sock, ipc.Request("ping"))
     assert isinstance(result, dict)
     assert isinstance(result["pid"], int)
     assert result["pid"] != os.getpid()
@@ -57,7 +67,7 @@ def test_ping_answers_with_the_host_pid(warm_host: tuple[Session, Path]) -> None
 def test_unknown_commands_and_malformed_requests_are_rejected(warm_host: tuple[Session, Path]) -> None:
     _session, sock = warm_host
     with pytest.raises(ipc.RemoteError, match="unknown command 'nope'"):
-        ipc.call(sock, ipc.Request("nope"))
+        timed(sock, ipc.Request("nope"))
     import socket  # noqa: PLC0415
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as raw:
@@ -69,11 +79,11 @@ def test_unknown_commands_and_malformed_requests_are_rejected(warm_host: tuple[S
 
 def test_theme_requests_restyle_or_are_rejected(warm_host: tuple[Session, Path]) -> None:
     _session, sock = warm_host
-    assert ipc.call(sock, ipc.Request("theme", {"theme": "slate"})) == {"theme": "slate"}
+    assert timed(sock, ipc.Request("theme", {"theme": "slate"})) == {"theme": "slate"}
     with pytest.raises(ipc.RemoteError, match="unknown theme 'pink'"):
-        ipc.call(sock, ipc.Request("theme", {"theme": "pink"}))
+        timed(sock, ipc.Request("theme", {"theme": "pink"}))
     with pytest.raises(ipc.RemoteError, match="expected a theme name"):
-        ipc.call(sock, ipc.Request("theme", {"theme": 3}))
+        timed(sock, ipc.Request("theme", {"theme": 3}))
 
 
 def test_launcher_command_toggles_through_the_host(warm_host: tuple[Session, Path], tmp_path: Path) -> None:
@@ -93,7 +103,7 @@ def test_launcher_command_toggles_through_the_host(warm_host: tuple[Session, Pat
     )
     assert second.returncode == 0, second.stderr
     sock = session.runtime_dir / "neodesk-warm.sock"
-    assert ipc.call(sock, ipc.Request("launcher", {})) == {"open": True}, "two toggles closed it; a third opens"
+    assert timed(sock, ipc.Request("launcher", {})) == {"open": True}, "two toggles closed it; a third opens"
 
 
 def test_launcher_without_host_reports_not_running(tmp_path: Path) -> None:
@@ -122,13 +132,6 @@ def test_launcher_print_lists_sections(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.splitlines()[:2] == ["CALCULATOR", "   " + f"{'42':<40} {'Calculator':<20} 2*21 ="]
-
-
-UI_TIMEOUT_S = 10.0  # the first opening of a surface builds it (timing budgets are measured on the reference machine)
-
-
-def timed(sock: Path, request: ipc.Request) -> ipc.JsonValue:
-    return ipc.call(sock, request, timeout=UI_TIMEOUT_S)
 
 
 def test_surface_requests(warm_host: tuple[Session, Path]) -> None:

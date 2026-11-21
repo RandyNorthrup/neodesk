@@ -2,6 +2,9 @@
 
 Sway implements wlr-layer-shell like Hyprland, and runs without a GPU or input devices
 (``WLR_BACKENDS=headless``, pixman renderer), so GTK layer-shell surfaces can be exercised in CI.
+
+Each session also has a private D-Bus session bus: what runs inside never reaches the developer's own session (their
+notification daemon, accessibility bus, tray). Tests that bring mocked services pass their own bus address.
 """
 
 import contextlib
@@ -12,7 +15,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -21,6 +24,20 @@ STARTUP_TIMEOUT_S = 10.0
 SOCKET_ROOT = "/tmp"  # noqa: S108 - private 0700 folder created with mkdtemp
 POLL_INTERVAL_S = 0.05
 SWAY_CONFIG = "output HEADLESS-1 resolution 1280x800 scale 1\n"
+# A session bus without service directories: nothing installed on the machine (portals, notification daemons) is
+# started by a test; a test that needs a service brings a mock of it.
+BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:path={socket}</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
 
 
 class CompositorUnavailableError(RuntimeError):
@@ -33,6 +50,35 @@ class Session:
 
     env: dict[str, str]
     runtime_dir: Path
+
+
+@dataclass(frozen=True)
+class Bus:
+    """A private D-Bus session bus."""
+
+    process: subprocess.Popen[bytes]
+    address: str
+
+
+def _session_bus(runtime: Path, env: dict[str, str]) -> Bus:
+    daemon = shutil.which("dbus-daemon")
+    if daemon is None:
+        msg = "dbus-daemon is needed for the session's private bus"
+        raise CompositorUnavailableError(msg)
+    config = runtime / "bus.conf"
+    config.write_text(BUS_CONFIG.format(socket=runtime / "bus"), encoding="utf-8")
+    process = subprocess.Popen(  # noqa: S603 - the system's dbus-daemon, with fixed arguments
+        [daemon, f"--config-file={config}", "--nofork", "--print-address=1"],
+        env=env,
+        stdout=subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    address = process.stdout.readline().decode().strip()
+    if not address:
+        process.kill()
+        msg = "the session's private bus did not start"
+        raise CompositorUnavailableError(msg)
+    return Bus(process, address)
 
 
 @contextlib.contextmanager
@@ -59,22 +105,40 @@ def headless_sway(workdir: Path) -> Iterator[Session]:
         "GDK_BACKEND": "wayland",
     }
     log = (workdir / "sway.log").open("w")
+    bus = _session_bus(runtime, env)
+    try:
+        env["DBUS_SESSION_BUS_ADDRESS"] = bus.address
+        with _sway(sway, config_path, env, log) as proc:
+            deadline = time.monotonic() + STARTUP_TIMEOUT_S
+            display = None
+            while display is None:
+                if proc.poll() is not None or time.monotonic() > deadline:
+                    msg = f"sway did not start; see {workdir / 'sway.log'}"
+                    raise CompositorUnavailableError(msg)
+                display = next((p.name for p in runtime.glob("wayland-*") if not p.name.endswith(".lock")), None)
+                time.sleep(POLL_INTERVAL_S)
+            yield Session(env | {"WAYLAND_DISPLAY": display}, runtime)
+    finally:
+        log.close()
+        _stop(bus.process)
+        if bus.process.stdout is not None:
+            bus.process.stdout.close()
+        shutil.rmtree(runtime, ignore_errors=True)
+
+
+@contextlib.contextmanager
+def _sway(sway: str, config_path: Path, env: dict[str, str], log: IO[str]) -> Iterator[subprocess.Popen[bytes]]:
     proc = subprocess.Popen([sway, "-c", str(config_path)], env=env, stdout=log, stderr=subprocess.STDOUT)  # noqa: S603
     try:
-        deadline = time.monotonic() + STARTUP_TIMEOUT_S
-        display = None
-        while display is None:
-            if proc.poll() is not None or time.monotonic() > deadline:
-                msg = f"sway did not start; see {workdir / 'sway.log'}"
-                raise CompositorUnavailableError(msg)
-            display = next((p.name for p in runtime.glob("wayland-*") if not p.name.endswith(".lock")), None)
-            time.sleep(POLL_INTERVAL_S)
-        yield Session(env | {"WAYLAND_DISPLAY": display}, runtime)
+        yield proc
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=STARTUP_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        log.close()
-        shutil.rmtree(runtime, ignore_errors=True)
+        _stop(proc)
+
+
+def _stop(proc: subprocess.Popen[bytes]) -> None:
+    proc.terminate()
+    try:
+        proc.wait(timeout=STARTUP_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()

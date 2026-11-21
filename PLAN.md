@@ -141,7 +141,7 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 139 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 42 more |
+| `E402` | 143 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 44 more |
 | `FBT001` | 23 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 14 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 11 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
@@ -248,6 +248,11 @@ Criteria only partly proven by tests (the behaviour exists; these parts have no 
 | AC-A11Y-1 | the launcher, All applications, the bar and flyouts are not walked; keyboard reach is not asserted |
 | AC-BAR-1 | neodesk-bar.service; "without polling" (the battery has a minute timer) |
 | AC-BAR-6 | pixel identity of the flyouts (compared by hand, no goldens); no program started; the power flyout following changes while open |
+
+Performance findings (for the performance pass):
+
+- The warm host opens its socket before it builds its surfaces, so a request in its first second or so (a dock or
+  launcher key right after login) waits until the build is done (measured 0.8–1.5 s on a loaded machine).
 
 Never run: CI (the repository has no remote), the container package check (AC-PKG-1), the release workflow
 (AC-REL-1). Mutation testing last ran on 2026-11-19, before the bar. Manual checks not yet recorded: AC-A11Y-2,
