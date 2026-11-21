@@ -13,7 +13,7 @@ optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard
             'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)'
             'pipewire-pulse: the Sound page (with wireplumber)' 'hyprsunset: night light'
             'power-profiles-daemon: power modes' 'upower: battery status' 'hypridle: idle, lock and sleep timers'
-            'fprintd: fingerprints' 'mako: the Notifications page')
+            'fprintd: fingerprints' 'mako: the Notifications page' 'gimp: Edit in GIMP in the image viewer')
 makedepends=('python-build' 'python-installer' 'python-hatchling')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).
@@ -34,5 +34,7 @@ package() {
 	install -Dm755 data/bin/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"
+	install -Dm644 data/applications/org.neodesk.ImageViewer.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

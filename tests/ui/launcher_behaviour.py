@@ -2,6 +2,7 @@
 
 import os
 import sys
+from collections.abc import Sequence
 
 from neodesk.ui import layer_shell
 
@@ -24,7 +25,11 @@ NONE = Gdk.ModifierType(0)
 
 def check_default_opener(dirs: paths.XdgDirs) -> None:
     calls: list[tuple[str, str]] = []
-    launching.launch_app = lambda desktop_file, run=None: calls.append(("launch", desktop_file))  # noqa: ARG005
+
+    def launch_app(desktop_file: str, run: object = None, *, files: Sequence[str] = ()) -> None:  # noqa: ARG001
+        calls.append(("launch", desktop_file))
+
+    launching.launch_app = launch_app
     launching.open_target = lambda target, run=None: calls.append(("open", target))  # noqa: ARG005
     launching.copy_text = lambda text: calls.append(("copy", text))
     launching.reveal = lambda path, run=None: calls.append(("reveal", path))  # noqa: ARG005

@@ -15,7 +15,9 @@ if TYPE_CHECKING:
     from neodesk.theme import apply
 
 EXIT_OK = 0
-DESCRIPTION = "NeoDesk desktop components for Hyprland: launcher, dock, All applications and Settings."
+DESCRIPTION = (
+    "NeoDesk desktop components for Hyprland: launcher, dock, All applications, Settings and the image viewer."
+)
 EXIT_FAILED = 1
 SYSTEMCTL = "/usr/bin/systemctl"
 SYSTEMCTL_TIMEOUT_S = 30
@@ -237,6 +239,12 @@ def _launcher_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
     return _warm_request(dirs, ipc.Request("launcher", {"query": query}))
 
 
+def _view_command(files: Sequence[str]) -> int:
+    from neodesk.viewer import app  # noqa: PLC0415 - imports GTK; only this command needs it
+
+    return app.run(files)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The argument parser for every ``neodesk`` subcommand."""
     parser = argparse.ArgumentParser(prog="neodesk", description=DESCRIPTION)
@@ -260,6 +268,8 @@ def build_parser() -> argparse.ArgumentParser:
     settings.add_argument(
         "page", nargs="?", default="", help="a page: network, bluetooth, sound, display, power, keyboard, …"
     )
+    view = sub.add_parser("view", help="show pictures, each file in its own window (the image viewer)")
+    view.add_argument("files", nargs="*", metavar="FILE", help="images to open")
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
     sub.add_parser("bar", help="run the bar, in place of Waybar (started by neodesk-bar.service)")
     sub.add_parser("ping", help="check that the warm host answers")
@@ -282,6 +292,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "settings": lambda: _warm_request(dirs, ipc.Request("settings", {"page": args.page})),
         "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
+        "view": lambda: _view_command(args.files),
         "warm": lambda: _warm_command(dirs),
         "bar": lambda: _bar_command(dirs),
         "migrate": lambda: _migrate_command(dirs, rollback=args.rollback, bar=args.bar),

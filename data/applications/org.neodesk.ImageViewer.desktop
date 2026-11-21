@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Image Viewer
+GenericName=Image Viewer
+Comment=View pictures; edit them in GIMP
+Exec=neodesk view %F
+Icon=image-x-generic
+Terminal=false
+Categories=Graphics;Viewer;GTK;
+Keywords=photo;picture;image;viewer;
+StartupWMClass=org.neodesk.ImageViewer
+MimeType=image/avif;image/bmp;image/gif;image/heic;image/heif;image/ico;image/icon;image/jpeg;image/jxl;image/png;image/qoi;image/qtif;image/raw;image/svg;image/svg+xml;image/svg+xml-compressed;image/svg-xml;image/tiff;image/vnd.adobe.svg+xml;image/vnd.microsoft.icon;image/webp;image/wmf;image/x-MS-bmp;image/x-bmp;image/x-dds;image/x-exr;image/x-icns;image/x-ico;image/x-icon;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-qoi;image/x-quicktime;image/x-tga;image/x-win-bitmap;image/x-wmf;image/x-xbitmap;image/x-xpixmap;

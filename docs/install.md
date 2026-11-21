@@ -66,6 +66,13 @@ hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
 hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
 ```
 
+## The image viewer
+
+The package installs Image Viewer (`neodesk view`, desktop entry `org.neodesk.ImageViewer.desktop`) for every picture
+type the prototype viewer handled; it needs no service. It becomes the app pictures open with once it is chosen for
+**Images** in Settings › Default apps (or as the default for those types in `~/.config/mimeapps.list`). Edit in GIMP
+needs `gimp`.
+
 ## Using NeoDesk's bar
 
 The package installs `neodesk-bar.service` but does not enable it. To replace Waybar:

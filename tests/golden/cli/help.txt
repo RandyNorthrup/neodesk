@@ -1,10 +1,11 @@
 usage: neodesk [-h] [--version]
-               {config,theme,indexer,launcher,dock,apps,settings,warm,bar,ping,migrate} ...
+               {config,theme,indexer,launcher,dock,apps,settings,view,warm,bar,ping,migrate} ...
 
-NeoDesk desktop components for Hyprland: launcher, dock, All applications and Settings.
+NeoDesk desktop components for Hyprland: launcher, dock, All applications, Settings and the image
+viewer.
 
 positional arguments:
-  {config,theme,indexer,launcher,dock,apps,settings,warm,bar,ping,migrate}
+  {config,theme,indexer,launcher,dock,apps,settings,view,warm,bar,ping,migrate}
     config              create, check or show the config file
     theme               list, apply or restore desktop themes
     indexer             run, query or rebuild the file index
@@ -12,6 +13,7 @@ positional arguments:
     dock                wake the orb (bind to a tap of Super) or open/close the dock
     apps                open or close All applications
     settings            open or close Settings (optionally on a page)
+    view                show pictures, each file in its own window (the image viewer)
     warm                run the resident host (started by neodesk-warm.service)
     bar                 run the bar, in place of Waybar (started by neodesk-bar.service)
     ping                check that the warm host answers
@@ -80,6 +82,15 @@ usage: neodesk settings [-h] [page]
 
 positional arguments:
   page        a page: network, bluetooth, sound, display, power, keyboard, …
+
+options:
+  -h, --help  show this help message and exit
+
+== view
+usage: neodesk view [-h] [FILE ...]
+
+positional arguments:
+  FILE        images to open
 
 options:
   -h, --help  show this help message and exit
