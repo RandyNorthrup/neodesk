@@ -131,26 +131,6 @@ pub fn decode_body(body: &[u8]) -> Result<Map<String, Value>, IpcError> {
     }
 }
 
-/// A JSON value as Python's `repr` shows what `json.loads` made of it.
-fn json_repr(value: Option<&Value>) -> String {
-    match value {
-        None | Some(Value::Null) => "None".to_owned(),
-        Some(Value::Bool(b)) => if *b { "True" } else { "False" }.to_owned(),
-        Some(Value::Number(n)) => n.as_f64().filter(|_| n.is_f64()).map_or_else(|| n.to_string(), pyrepr::float),
-        Some(Value::String(s)) => pyrepr::string(s),
-        Some(Value::Array(items)) => {
-            format!("[{}]", items.iter().map(|i| json_repr(Some(i))).collect::<Vec<_>>().join(", "))
-        }
-        Some(Value::Object(map)) => format!(
-            "{{{}}}",
-            map.iter()
-                .map(|(k, v)| format!("{}: {}", pyrepr::string(k), json_repr(Some(v))))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}
-
 /// Validate a decoded request.
 ///
 /// # Errors
@@ -158,7 +138,10 @@ fn json_repr(value: Option<&Value>) -> String {
 pub fn parse_request(payload: &Map<String, Value>) -> Result<Request, IpcError> {
     if payload.get("v").and_then(Value::as_i64) != Some(PROTOCOL_VERSION) || payload.get("v").is_some_and(Value::is_f64)
     {
-        return Err(IpcError::Protocol(format!("unsupported protocol version {}", json_repr(payload.get("v")))));
+        return Err(IpcError::Protocol(format!(
+            "unsupported protocol version {}",
+            payload.get("v").map_or_else(|| "None".to_owned(), pyrepr::json)
+        )));
     }
     let cmd = match payload.get("cmd") {
         Some(Value::String(cmd)) if !cmd.is_empty() => cmd.clone(),

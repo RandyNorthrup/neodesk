@@ -13,6 +13,12 @@ repository = "https://github.com/RandyNorthrup/neodesk"
 serde_json = { version = "1.0", features = ["preserve_order"] }
 toml = { version = "1.2", features = ["preserve_order"] }
 tempfile = "3"
+# The file index: system SQLite (the same library the Python launcher reads the index with), inotify, poll(2) and
+# signalfd(2) for the indexer's event loop, and an insertion-ordered map for its queued changes.
+rusqlite = { version = "0.43", default-features = false }
+inotify = { version = "0.11", default-features = false }
+nix = { version = "0.32", default-features = false, features = ["poll", "signal"] }
+indexmap = "2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

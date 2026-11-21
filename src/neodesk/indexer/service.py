@@ -56,24 +56,33 @@ class Indexer:
         self.last_scan_s = 0.0
 
     def rescan(self) -> bool:
-        """Rebuild the whole index from the filesystem; keeps the periodic timer running."""
+        """Rebuild the whole index from the filesystem; keeps the periodic timer running.
+
+        Each folder is watched as the walk enters it, before it is read, so nothing changed during or right after
+        the scan is missed (watching after the scan lost such changes until the next rescan); the index reads
+        ready only once every folder is watched.
+        """
         started = time.monotonic()
         folders: list[str] = []
 
         def entries() -> object:
             for root in self.rules.roots:
-                yield from walker.walk(str(root), root, self.rules, folders)
+                yield from walker.walk(str(root), root, self.rules, folders, self.watch_once)
 
         count = self.db.replace_all(entries())  # type: ignore[arg-type]  # generator of Entry
-        self.db.set_state(store.IndexState.READY)
-        wanted = set(folders)
-        for folder in set(self.monitors) - wanted:
+        for folder in set(self.monitors) - set(folders):
             self.monitors.pop(folder).cancel()
-        for folder in wanted - set(self.monitors):
-            self.watch(folder)
+        self.db.set_state(store.IndexState.READY)
         self.last_scan_s = time.monotonic() - started
         self.log(f"indexed {count} entries, watching {len(self.monitors)} folders in {self.last_scan_s:.2f} s")
         return True
+
+    def watch_once(self, folder: str) -> bool:
+        """Watch ``folder`` unless it is watched already; whether a new watch was set up."""
+        if folder in self.monitors:
+            return False
+        self.watch(folder)
+        return folder in self.monitors
 
     def watch(self, folder: str) -> None:
         """Monitor ``folder`` for changes."""
@@ -112,8 +121,11 @@ class Indexer:
     def added(self, path: str, *, subtree: bool = True) -> None:
         """Index ``path`` (and, for a new folder, everything in it)."""
         name, parent = os.path.basename(path), os.path.dirname(path)
-        if name in walker.SKIP_MARKERS:  # the folder just became build output: drop what is inside it
+        if name in walker.SKIP_MARKERS and not self.rules.is_root(parent):
+            # The folder just became build output: drop what is inside it, the marker too, as a walk would. A root's
+            # own contents are always indexed, so a marker there is an ordinary file.
             self.removed_below(parent)
+            return
         root = self.rules.root_of(path)
         if root is None or not walker.indexable(name) or self.rules.is_excluded(path):
             return
@@ -126,15 +138,22 @@ class Indexer:
         self.upserts[path] = walker.make_entry(path, is_dir, st.st_mtime, root)
         if is_dir and subtree:
             folders: list[str] = []
-            for entry in walker.walk(path, root, self.rules, folders):
+            entered: list[str] = []
+
+            def enter(folder: str) -> None:
+                if self.watch_once(folder):
+                    entered.append(folder)
+
+            for entry in walker.walk(path, root, self.rules, folders, enter):
                 self.upserts[entry.path] = entry
-            for folder in folders:
-                if folder not in self.monitors:
-                    self.watch(folder)
+            for folder in set(entered) - set(folders):  # found to be build output once read
+                self.monitors.pop(folder).cancel()
         self.schedule()
 
     def removed(self, path: str) -> None:
-        """Forget ``path`` and everything below it."""
+        """Forget ``path`` and everything below it (a path that is not UTF-8 was never indexed)."""
+        if not walker.storable(path):
+            return
         for queued in [p for p in self.upserts if p == path or p.startswith(path + os.sep)]:
             del self.upserts[queued]
         self.removals.add(path)

@@ -735,7 +735,8 @@ pub fn write(config: &Config, path: &Path) -> io::Result<()> {
 }
 
 /// The OS's own description of an I/O error, without Rust's " (os error N)".
-fn strerror(err: &io::Error) -> String {
+#[must_use]
+pub fn strerror(err: &io::Error) -> String {
     let text = err.to_string();
     text.split(" (os error").next().unwrap_or(&text).to_owned()
 }

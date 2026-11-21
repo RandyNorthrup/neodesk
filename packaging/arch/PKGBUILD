@@ -8,10 +8,11 @@ url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
 # Typelibs and libraries NeoDesk loads itself: GTK's own (graphene, gdk-pixbuf2, pango) by GObject introspection,
 # WirePlumber's for the bar's volume and the volume keys, and the four the power menu draws with as fuzzel did
-# (fontconfig, freetype2, harfbuzz, pixman, through ctypes); grim captures the thumbnails.
+# (fontconfig, freetype2, harfbuzz, pixman, through ctypes); grim captures the thumbnails; the native file index links
+# the system SQLite, the same library the Python launcher reads the index with.
 depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'libglvnd' 'python-tomli-w' 'libnm'
          'libsecret' 'libwireplumber' 'grim' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
-         'pixman')
+         'pixman' 'sqlite')
 optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links'
             'networkmanager: the Network page' 'bluez: the Bluetooth page'
             'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)'
@@ -40,6 +41,8 @@ package() {
 	cd "$pkgname-$pkgver" || exit 1
 	python -m installer --destdir="$pkgdir" dist/*.whl
 	install -Dm755 target/release/neodesk "$pkgdir/usr/bin/neodesk"  # the native command
+	# The native file index; the command starts it from its own folder for `neodesk indexer` (the unit runs that).
+	install -Dm755 target/release/neodesk-indexer "$pkgdir/usr/bin/neodesk-indexer"
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"

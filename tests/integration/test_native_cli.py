@@ -5,7 +5,7 @@ command sends must be the ones the Python command sends (with the key press's st
 """
 
 import os
-import shutil
+import re
 import subprocess
 import sys
 import threading
@@ -13,18 +13,16 @@ from pathlib import Path
 
 import pytest
 
-from neodesk import ipc, paths
+from neodesk import config, ipc, paths
+from tests.integration.indexer_scenario import CARGO, ROOT, Service, native_dir
 
-ROOT = Path(__file__).parents[2]
-CARGO = shutil.which("cargo")
 pytestmark = pytest.mark.skipif(CARGO is None, reason="the Rust toolchain builds the native command")
+SCAN_TIME = re.compile(r"'last_scan_s': [0-9.e-]+")
 
 
 @pytest.fixture(scope="module")
 def native() -> Path:
-    assert CARGO is not None
-    subprocess.run([CARGO, "build", "--quiet", "-p", "neodesk"], cwd=ROOT, check=True, timeout=600)  # noqa: S603
-    return ROOT / "target" / "debug" / "neodesk"
+    return native_dir() / "neodesk"
 
 
 def both(native: Path, args: list[str], env: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], ...]:
@@ -140,3 +138,40 @@ def test_each_keys_request_is_the_python_commands(native: Path, xdg_env: paths.X
     assert isinstance(started_ours, float)
     assert isinstance(started_reference, float)
     assert ours.args == reference.args
+
+
+def test_the_indexer_commands_match_without_a_service(native: Path, xdg_env: paths.XdgDirs) -> None:
+    env = environment(xdg_env)
+    assert same(native, ["indexer", "status"], env).returncode == 3
+    same(native, ["indexer", "rebuild"], env)
+    assert same(native, ["indexer", "search", "tax"], env).stderr == "neodesk: the file index is missing\n"
+    assert same(native, ["indexer", "search"], env).returncode == 0, "no words: nothing to look for"
+    for args in (["indexer"], ["indexer", "nope"], ["indexer", "search", "-x"], ["indexer", "--help"]):
+        same(native, args, env)
+
+
+def test_the_indexer_commands_match_with_a_service(native: Path, xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    env = environment(xdg_env)
+    for rel in ("Documents/tax-return-2026.pdf", "Documents/old tax/notes.txt", "Taxes", "Résumé tax.odt"):
+        path = xdg_env.home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if "." in rel:
+            path.write_text("x")
+        else:
+            path.mkdir()
+    with Service("python", xdg_env, tmp_path / "indexer.log"):
+        searched = same(native, ["indexer", "search", "tax"], env)
+        assert searched.stdout.count("\n") == 4, searched.stdout
+        same(native, ["indexer", "search", "TAX", "old"], env)
+        ours, reference = both(native, ["indexer", "status"], env)
+        assert (ours.returncode, ours.stderr) == (reference.returncode, reference.stderr) == (0, "")
+        assert SCAN_TIME.sub("", ours.stdout) == SCAN_TIME.sub("", reference.stdout)
+        assert ours.stdout.startswith("{'files': 3, 'folders': 3, 'watched': 4, 'last_scan_s': ")
+        assert same(native, ["indexer", "rebuild"], env).stdout == "rebuilding\n"
+        config.write(config.DEFAULT, xdg_env.config_file)
+        xdg_env.config_file.write_text("[search]\nindexed_folders = ['Music']\n", encoding="utf-8")
+        refused = same(native, ["indexer", "rebuild"], env)
+        assert (refused.returncode, refused.stderr) == (
+            1,
+            "neodesk: rebuild: folder 'Music' must be absolute or start with ~\n",
+        )
