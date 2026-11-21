@@ -1,5 +1,6 @@
 """AC-INDEX-2: what the indexer leaves out."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,35 @@ def test_walking_a_new_build_folder_yields_nothing(tmp_path: Path) -> None:
     build(tmp_path, ["proj/build/CACHEDIR.TAG", "proj/build/out.o"])
     rules = walker.Rules((tmp_path,), frozenset())
     assert list(walker.walk(str(tmp_path / "proj/build"), tmp_path, rules, [])) == []
+
+
+def test_names_that_are_not_utf8_are_left_out(tmp_path: Path) -> None:
+    """SQLite stores text; such a name used to stop the whole scan (UnicodeEncodeError in the insert)."""
+    build(tmp_path, ["ok.txt", "dir/keep.txt"])
+    for raw in (b"/bad-\xff.txt", b"/dir/bad-\xfe"):
+        os.close(os.open(os.fsencode(tmp_path) + raw, os.O_CREAT | os.O_WRONLY, 0o644))
+    found, _ = names(tmp_path)
+    assert found == {"ok.txt", "dir", "dir/keep.txt"}
+    assert walker.storable("Résumé")
+    assert not walker.storable("bad-\udcff")
+
+
+def test_each_folder_is_entered_before_it_is_read(tmp_path: Path) -> None:
+    """The service watches a folder when it is entered, so nothing created while the walk runs is missed."""
+    build(tmp_path, ["a/x.txt", "build/CACHEDIR.TAG", "node_modules/m/y.js", ".hidden/z"])
+    rules = walker.Rules((tmp_path,), frozenset())
+    entered: list[str] = []
+
+    def enter(folder: str) -> None:
+        entered.append(folder)
+        if folder == str(tmp_path / "a"):
+            (tmp_path / "a" / "late.txt").write_text("x")  # created after entering, before reading: listed
+
+    folders: list[str] = []
+    found = {Path(e.path).name for e in walker.walk(str(tmp_path), tmp_path, rules, folders, enter)}
+    assert "late.txt" in found
+    assert sorted(entered) == sorted(str(tmp_path / f) for f in ("", "a", "build")), "build is read to find out"
+    assert sorted(folders) == sorted(str(tmp_path / f) for f in ("", "a"))
 
 
 def test_root_lookup_and_exclusion_matching() -> None:

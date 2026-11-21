@@ -1,0 +1,22 @@
+[package]
+name = "neodesk-indexer"
+description = "NeoDesk's file index: walks and follows the indexed folders into the SQLite index the launcher searches"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neodesk-core = { path = "../neodesk-core" }
+serde_json.workspace = true
+rusqlite.workspace = true
+inotify.workspace = true
+nix.workspace = true
+indexmap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -2,7 +2,8 @@
 //!
 //! Every NeoDesk key runs it, so it starts in about a millisecond and sends the key's request straight to the
 //! resident desktop process. It handles the surfaces' requests, `ping`, `stats`, `config` and `--version` itself,
-//! with the same arguments, output, messages and exit codes as the Python command. Anything else (help, a
+//! with the same arguments, output, messages and exit codes as the Python command; `indexer` runs the native file
+//! index (`neodesk-indexer`, beside this command) in its place. Anything else (help, a
 //! subcommand not yet native, an argument it does not recognise) is handed to the Python command unchanged, so its
 //! behaviour stays exactly as it was until that part is native too.
 
@@ -13,9 +14,9 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use neodesk_core::config;
 use neodesk_core::ipc::{self, IpcError, Request};
 use neodesk_core::paths::{self, XdgDirs};
+use neodesk_core::{config, pyrepr};
 use serde_json::Value;
 
 const VERSION: &str = "0.1.0.dev0"; // as the Python package reports it
@@ -46,6 +47,9 @@ const OSD_ACTIONS: &[&str] = &[
 ];
 /// The interpreter the Python command runs with (the one its package is installed for).
 const PYTHON: &str = "/usr/bin/python3";
+/// The native file index's program, installed in the same folder as this command.
+const INDEXER: &str = "neodesk-indexer";
+const INDEXER_ACTIONS: &[&str] = &["serve", "status", "rebuild", "search"];
 
 /// What the command line asks for, when it is something this command does itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +62,8 @@ enum Native {
     Surface(Request),
     /// A key OSD action: the host makes the change, or the Python command makes it without a host.
     Osd(String),
+    /// `indexer ACTION [WORDS]`: the native file index runs it (the words after `indexer`).
+    Indexer(Vec<String>),
 }
 
 /// The command line as this command understands it, or None to hand it to the Python command.
@@ -82,6 +88,11 @@ fn parse(args: &[String]) -> Option<Native> {
             Native::Surface(Request::new("launcher").with("query", query.join(" ")))
         }
         ["switcher", options @ ..] => Native::Surface(switcher(options)?),
+        ["indexer", action, rest @ ..]
+            if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
+        {
+            Native::Indexer(words[1..].iter().map(|w| (*w).to_owned()).collect())
+        }
         _ => return None,
     })
 }
@@ -180,35 +191,11 @@ fn osd(dirs: &XdgDirs, action: &str, args: &[String]) -> u8 {
 fn ping(dirs: &XdgDirs) -> u8 {
     let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
     if let Ok(result) = ipc::call(&socket, &Request::new("ping"), ipc::DEFAULT_TIMEOUT) {
-        say(&python_dict(&result));
+        say(&pyrepr::printed(&result));
         EXIT_OK
     } else {
         complain("the warm host is not running");
         EXIT_NOT_RUNNING
-    }
-}
-
-/// A JSON object of plain values as Python prints a dict (`{'pid': 12, 'version': '0.1.0.dev0'}`).
-fn python_dict(value: &Value) -> String {
-    match value {
-        Value::Object(map) => {
-            let items: Vec<String> = map.iter().map(|(k, v)| format!("'{k}': {}", python_value(v))).collect();
-            format!("{{{}}}", items.join(", "))
-        }
-        other => python_value(other),
-    }
-}
-
-fn python_value(value: &Value) -> String {
-    match value {
-        Value::Null => "None".to_owned(),
-        Value::Bool(b) => if *b { "True" } else { "False" }.to_owned(),
-        Value::Number(n) => {
-            n.as_f64().filter(|_| n.is_f64()).map_or_else(|| n.to_string(), neodesk_core::pyrepr::float)
-        }
-        Value::String(s) => neodesk_core::pyrepr::string(s),
-        Value::Array(items) => format!("[{}]", items.iter().map(python_value).collect::<Vec<_>>().join(", ")),
-        Value::Object(_) => python_dict(value),
     }
 }
 
@@ -225,7 +212,7 @@ fn stats(dirs: &XdgDirs) -> u8 {
     let mut kinds: Vec<_> = latency.into_iter().collect();
     kinds.sort_by(|a, b| a.0.cmp(&b.0));
     for (kind, figures) in kinds {
-        let figure = |name: &str| figures.get(name).map_or_else(|| "None".to_owned(), python_value);
+        let figure = |name: &str| figures.get(name).map_or_else(|| "None".to_owned(), pyrepr::json);
         let count = figures.get("count").and_then(Value::as_u64).unwrap_or(0);
         say(&format!(
             "{kind:12} {count:>4} opened  median {} ms  p95 {} ms  worst {} ms",
@@ -266,11 +253,26 @@ fn hand_over(args: &[String]) -> u8 {
     EXIT_FAILED
 }
 
+/// Run the native file index (`neodesk-indexer`, installed beside this command) in place of this process.
+fn indexer(words: &[String]) -> u8 {
+    let program = std::env::current_exe().map(|exe| exe.with_file_name(INDEXER));
+    let err = match program {
+        Ok(program) => Command::new(program).args(words.iter().map(OsString::from)).exec(),
+        Err(err) => err,
+    };
+    complain(&format!("cannot run {INDEXER}: {err}"));
+    EXIT_FAILED
+}
+
 fn run(args: &[String]) -> u8 {
     let Some(native) = parse(args) else { return hand_over(args) };
-    if native == Native::Version {
-        say(&format!("neodesk {VERSION}"));
-        return EXIT_OK;
+    match &native {
+        Native::Version => {
+            say(&format!("neodesk {VERSION}"));
+            return EXIT_OK;
+        }
+        Native::Indexer(words) => return indexer(words),
+        _ => {}
     }
     let dirs = match paths::resolve() {
         Ok(dirs) => dirs,
@@ -280,7 +282,7 @@ fn run(args: &[String]) -> u8 {
         }
     };
     match native {
-        Native::Version => EXIT_OK,
+        Native::Version | Native::Indexer(_) => EXIT_OK,
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
         Native::Config(action) => config_command(&dirs, &action),
@@ -316,6 +318,8 @@ mod tests {
             Some(Native::Surface(Request::new("settings").with("page", "network")))
         );
         assert_eq!(parse(&words("osd volume-up")), Some(Native::Osd("volume-up".to_owned())));
+        assert_eq!(parse(&words("indexer serve")), Some(Native::Indexer(words("serve"))));
+        assert_eq!(parse(&words("indexer search tax return")), Some(Native::Indexer(words("search tax return"))));
         assert_eq!(
             parse(&words("switcher --view list --preview 2.5")),
             Some(Native::Surface(Request::new("switcher").with("view", "list").with("preview", 2.5)))
@@ -345,6 +349,10 @@ mod tests {
             "migrate --desktop",
             "settings --help",
             "view a.png",
+            "indexer",
+            "indexer nope",
+            "indexer search -x",
+            "indexer search -- tax",
         ] {
             assert_eq!(parse(&words(line)), None, "{line:?}");
         }
@@ -353,8 +361,9 @@ mod tests {
     #[test]
     fn values_print_as_python_prints_them() {
         let pong = serde_json::json!({"pid": 12, "version": "0.1.0.dev0"});
-        assert_eq!(python_dict(&pong), "{'pid': 12, 'version': '0.1.0.dev0'}");
-        assert_eq!(python_value(&serde_json::json!(51.0)), "51.0");
-        assert_eq!(python_value(&serde_json::json!(null)), "None");
+        assert_eq!(pyrepr::printed(&pong), "{'pid': 12, 'version': '0.1.0.dev0'}");
+        assert_eq!(pyrepr::json(&serde_json::json!(51.0)), "51.0");
+        assert_eq!(pyrepr::printed(&serde_json::json!("rebuilding")), "rebuilding");
+        assert_eq!(pyrepr::json(&serde_json::json!(null)), "None");
     }
 }

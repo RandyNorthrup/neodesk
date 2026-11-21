@@ -1,89 +1,99 @@
-"""AC-INDEX-1: creations, renames, moves and deletions show up in searches within one second."""
+"""AC-INDEX-1: creations, renames, moves and deletions show up in searches within one second.
 
+Each scenario runs against both implementations (the Python reference and the native binary), started as the unit
+starts them and read through the Python launcher's own query, so the native index is proven readable as it changes.
+"""
+
+import os
 import shutil
-import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from gi.repository import GLib
 
-from neodesk.indexer import service, store, walker
+from neodesk import config, paths
+from neodesk.indexer import store
+from tests.integration.indexer_scenario import IMPLEMENTATIONS, Service, names
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+    from collections.abc import Iterator
 
 pytestmark = pytest.mark.integration
 
 UPDATE_BUDGET_S = 1.0
+TAG = "Signature: 8a477f597d28d172789f06886806bc55"
 
 
-@pytest.fixture
-def live(tmp_path: Path) -> tuple[Path, Path, service.Indexer]:
-    home = tmp_path / "home"
-    (home / "docs").mkdir(parents=True)
+@pytest.fixture(params=IMPLEMENTATIONS)
+def live(request: pytest.FixtureRequest, xdg_env: paths.XdgDirs, tmp_path: Path) -> Iterator[Service]:
+    home = xdg_env.home
+    (home / "docs").mkdir()
     (home / "docs" / "plan.txt").write_text("x")
-    db_path = tmp_path / "index.db"
-    db = store.Store(db_path)
-    rules = walker.Rules((home,), frozenset({str(home / "private")}))
-    indexer = service.Indexer(db, rules, log=lambda _m: None)
-    indexer.rescan()
-    return home, db_path, indexer
+    config.write(config.with_value(config.DEFAULT, "search", "excluded_folders", ("~/private",)), xdg_env.config_file)
+    with Service(request.param, xdg_env, tmp_path / "indexer.log") as service:
+        yield service
+    assert service.returncode == 0, service.text()
 
 
-def names(db: Path, query: str) -> set[str]:
-    return {h.name for h in store.search(db, query)}
+def test_initial_scan_is_searchable(live: Service) -> None:
+    assert names(live.db, "plan") == {"plan.txt"}
 
 
-def wait_until(condition: Callable[[], bool]) -> float:
-    """Run the GLib loop until ``condition`` holds; returns the seconds it took (fails after the budget)."""
-    started = time.monotonic()
-    context = GLib.MainContext.default()
-    while not condition():
-        if time.monotonic() - started > UPDATE_BUDGET_S:
-            pytest.fail("the index did not reflect the change within the budget")
-        context.iteration(may_block=False)
-        time.sleep(0.01)
-    return time.monotonic() - started
-
-
-def test_initial_scan_is_searchable(live: tuple[Path, Path, service.Indexer]) -> None:
-    _home, db, _indexer = live
-    assert names(db, "plan") == {"plan.txt"}
-
-
-def test_create_rename_move_delete(live: tuple[Path, Path, service.Indexer]) -> None:
-    home, db, _indexer = live
+def test_create_rename_move_delete(live: Service) -> None:
+    home, db = live.dirs.home, live.db
     (home / "docs" / "budget.ods").write_text("x")
-    wait_until(lambda: names(db, "budget") == {"budget.ods"})
+    live.wait_for(lambda: names(db, "budget") == {"budget.ods"}, UPDATE_BUDGET_S)
     (home / "docs" / "budget.ods").rename(home / "docs" / "forecast.ods")
-    wait_until(lambda: names(db, "forecast") == {"forecast.ods"} and names(db, "budget") == set())
+    live.wait_for(lambda: names(db, "forecast") == {"forecast.ods"} and names(db, "budget") == set(), UPDATE_BUDGET_S)
     (home / "archive").mkdir()
     (home / "docs").rename(home / "archive" / "docs")
-    wait_until(lambda: {h.path for h in store.search(db, "plan")} == {str(home / "archive/docs/plan.txt")})
+    live.wait_for(
+        lambda: {h.path for h in store.search(db, "plan")} == {str(home / "archive/docs/plan.txt")}, UPDATE_BUDGET_S
+    )
     shutil.rmtree(home / "archive")
-    wait_until(lambda: names(db, "plan") == set() and names(db, "archive") == set())
+    live.wait_for(lambda: names(db, "plan") == set() and names(db, "archive") == set(), UPDATE_BUDGET_S)
 
 
-def test_new_folder_with_contents_and_late_build_marker(live: tuple[Path, Path, service.Indexer]) -> None:
-    home, db, _indexer = live
+def test_new_folder_with_contents_and_late_build_marker(live: Service) -> None:
+    home, db = live.dirs.home, live.db
     staging = home.parent / "staging"
     (staging / "proj" / "src").mkdir(parents=True)
     (staging / "proj" / "src" / "engine.rs").write_text("x")
     staging.joinpath("proj").rename(home / "proj")  # moved in with contents
-    wait_until(lambda: names(db, "engine") == {"engine.rs"})
-    (home / "proj" / "src" / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55")
-    wait_until(lambda: names(db, "engine") == set() and "src" in names(db, "src"))
+    live.wait_for(lambda: names(db, "engine") == {"engine.rs"}, UPDATE_BUDGET_S)
+    (home / "proj" / "src" / "CACHEDIR.TAG").write_text(TAG)
+    live.wait_for(lambda: names(db, "engine") == set() and "src" in names(db, "src"), UPDATE_BUDGET_S)
+    assert names(db, "cachedir") == set(), "the marker is inside build output too: a rescan does not list it"
 
 
-def test_hidden_and_excluded_paths_never_appear(live: tuple[Path, Path, service.Indexer]) -> None:
-    home, db, indexer = live
+def test_a_build_marker_in_the_indexed_folder_itself_hides_nothing(live: Service) -> None:
+    """A root's own contents are always indexed (as a scan does); its marker used to empty the whole index."""
+    home, db = live.dirs.home, live.db
+    (home / "CACHEDIR.TAG").write_text(TAG)
+    live.wait_for(lambda: names(db, "cachedir") == {"CACHEDIR.TAG"}, UPDATE_BUDGET_S)
+    (home / "docs" / "budget.ods").write_text("x")
+    live.wait_for(lambda: names(db, "budget") == {"budget.ods"}, UPDATE_BUDGET_S)
+    assert names(db, "plan") == {"plan.txt"}
+
+
+def test_hidden_and_excluded_paths_never_appear(live: Service) -> None:
+    home, db = live.dirs.home, live.db
     (home / "private").mkdir()
     (home / "private" / "secret-plan.txt").write_text("x")
     (home / ".cache-plan").write_text("x")
     (home / "visible-plan.txt").write_text("x")
-    wait_until(lambda: "visible-plan.txt" in names(db, "plan"))
+    live.wait_for(lambda: "visible-plan.txt" in names(db, "plan"), UPDATE_BUDGET_S)
     assert names(db, "plan") == {"plan.txt", "visible-plan.txt"}
-    status = indexer.status({})
+    status = live.call("status")
     assert isinstance(status, dict)
     assert status["files"] == 2
+
+
+def test_names_that_are_not_utf8_are_left_out_and_the_rest_still_lands(live: Service) -> None:
+    """A name that is not UTF-8 cannot be stored as text; it used to make the reference drop the whole batch."""
+    home, db = live.dirs.home, live.db
+    bad = os.fsencode(home / "docs") + b"/bad-\xff-plan.txt"
+    os.close(os.open(bad, os.O_CREAT | os.O_WRONLY, 0o644))
+    (home / "docs" / "good-plan.txt").write_text("x")
+    Path(os.fsdecode(bad)).unlink()
+    live.wait_for(lambda: names(db, "plan") == {"plan.txt", "good-plan.txt"}, UPDATE_BUDGET_S)

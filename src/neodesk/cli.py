@@ -112,6 +112,9 @@ def _indexer_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
     except OSError:
         print("neodesk: the indexer is not running (systemctl --user start neodesk-indexer)", file=sys.stderr)
         return EXIT_NOT_RUNNING
+    except (ipc.RemoteError, ipc.ProtocolError) as err:  # it refused (an invalid config) or broke off its answer
+        print(f"neodesk: {err}", file=sys.stderr)
+        return EXIT_FAILED
     print(result)
     return EXIT_OK
 

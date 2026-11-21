@@ -2224,6 +2224,145 @@ DRILLS = [
         _pytest("tests/ui/test_switcher.py"),
         r"the search box shows its caret at once: False",
     ),
+    # The native file index (crates/neodesk-indexer) and the defects found in the reference while porting it.
+    Drill(
+        "native-index-moved-in",
+        "AC-INDEX-1 (native): files moved into an indexed folder become searchable within a second",
+        "crates/neodesk-indexer/src/service.rs",
+        "            if mask.intersects(EventMask::CREATE | EventMask::MOVED_TO) {",
+        "            if mask.intersects(EventMask::CREATE) {",
+        _pytest("tests/integration/test_indexer_live.py", "-k", "native"),
+        r"did not reflect the change within the budget \(native\)",
+    ),
+    Drill(
+        "native-index-watches-on-scan",
+        "AC-INDEX-1 (native): the scan watches every folder it indexes",
+        "crates/neodesk-indexer/src/service.rs",
+        "            watches.watch_once(folder);",
+        "            let _ = (&watches, folder);",
+        _pytest("tests/integration/test_indexer_live.py", "-k", "native"),
+        r"did not reflect the change within the budget \(native\)",
+    ),
+    Drill(
+        "native-index-exclusion",
+        "AC-INDEX-2 (native): configured exclusions leave the folder and its contents out",
+        "crates/neodesk-indexer/src/walker.rs",
+        "        if !rules.excluded.is_empty() && rules.is_excluded(&path) {",
+        "        if rules.excluded.is_empty() && rules.is_excluded(&path) {",
+        ("cargo", "test", "-p", "neodesk-indexer", "--lib"),
+        r"the folder itself is left out",
+    ),
+    Drill(
+        "native-index-late-marker",
+        "AC-INDEX-2 (native): a build marker in an indexed folder's subfolder hides its contents, not the root's",
+        "crates/neodesk-indexer/src/service.rs",
+        "        if walker::SKIP_MARKERS.contains(&name) && !self.rules.roots.iter().any(|r| r == parent) {",
+        "        if walker::SKIP_MARKERS.contains(&name) {",
+        _pytest("tests/integration/test_indexer_live.py", "-k", "native and marker"),
+        r"FAILED .*test_a_build_marker_in_the_indexed_folder_itself_hides_nothing\[native\]",
+    ),
+    Drill(
+        "native-index-same-file",
+        "the native index file is the reference's byte for byte (the Python launcher reads it)",
+        "crates/neodesk-indexer/src/store.rs",
+        "    path   TEXT PRIMARY KEY,",
+        "    path   TEXT PRIMARY KEY ,",
+        _pytest("tests/integration/test_indexer_native.py", "-k", "byte_for_byte or each_reads"),
+        r"FAILED .*test_both_build_the_same_file_byte_for_byte",
+    ),
+    Drill(
+        "native-index-replies",
+        "the native indexer's socket answers status exactly as the reference does",
+        "crates/neodesk-indexer/src/service.rs",
+        '            "watched": self.watches.by_folder.len(),',
+        '            "watching": self.watches.by_folder.len(),',
+        _pytest("tests/integration/test_indexer_native.py", "-k", "socket"),
+        r"FAILED .*test_the_socket_answers_as_the_reference_does",
+    ),
+    Drill(
+        "native-index-corrupt-kept",
+        "a corrupt index is moved aside whole, its write-ahead log too, before a fresh one is built",
+        "crates/neodesk-indexer/src/store.rs",
+        "            Err((failed, _)) => failed,",
+        "            Err((failed, _)) => {\n                drop(failed);\n"
+        "                None::<Connection>\n            }",
+        _pytest("tests/integration/test_indexer_service.py", "-k", "corrupt and native"),
+        r"FAILED .*test_a_corrupt_index_is_moved_aside_and_rebuilt\[native\]",
+    ),
+    Drill(
+        "native-command-runs-indexer",
+        "`neodesk indexer serve` (the unit's command) runs the native indexer, not the Python one",
+        "crates/neodesk/src/main.rs",
+        "        Native::Indexer(words) => return indexer(words),",
+        "        Native::Indexer(_) => return hand_over(args),",
+        _pytest("tests/integration/test_indexer_service.py", "-k", "missing and native"),
+        r"the native indexer runs as python",
+    ),
+    Drill(
+        "index-low-priority",
+        "the file index runs at low CPU and idle I/O priority",
+        "data/systemd/neodesk-indexer.service",
+        "Nice=10\n",
+        "Nice=0\n",
+        _pytest("tests/unit/test_units.py", "-k", "low_priority"),
+        r"FAILED .*test_the_index_runs_at_low_priority",
+    ),
+    Drill(
+        "index-watch-before-ready",
+        "the reference watches each folder as it scans it: changes right after the index reads ready were lost",
+        "src/neodesk/indexer/service.py",
+        "                yield from walker.walk(str(root), root, self.rules, folders, self.watch_once)\n\n"
+        "        count = self.db.replace_all(entries())  # type: ignore[arg-type]  # generator of Entry\n"
+        "        for folder in set(self.monitors) - set(folders):\n"
+        "            self.monitors.pop(folder).cancel()\n"
+        "        self.db.set_state(store.IndexState.READY)\n",
+        "                yield from walker.walk(str(root), root, self.rules, folders)\n\n"
+        "        count = self.db.replace_all(entries())  # type: ignore[arg-type]  # generator of Entry\n"
+        "        self.db.set_state(store.IndexState.READY)\n"
+        "        for folder in set(self.monitors) - set(folders):\n"
+        "            self.monitors.pop(folder).cancel()\n"
+        "        for folder in set(folders) - set(self.monitors):\n"
+        "            self.watch(folder)\n",
+        _pytest("tests/integration/test_indexer_live.py", "-k", "python"),
+        r"did not reflect the change within the budget \(python\)",
+    ),
+    Drill(
+        "index-not-utf8",
+        "a name that is not UTF-8 is left out (one stopped the reference's whole scan)",
+        "src/neodesk/indexer/walker.py",
+        '    return not name.startswith(".") and storable(name)',
+        '    return not name.startswith(".")',
+        _pytest("tests/unit/test_indexer_walker.py", "tests/integration/test_indexer_service.py", "-k", "utf8"),
+        r"FAILED .*test_a_name_that_is_not_utf8_does_not_stop_the_scan\[python\]",
+    ),
+    Drill(
+        "index-root-marker",
+        "a build marker in the indexed folder itself hides nothing (it emptied the reference's index)",
+        "src/neodesk/indexer/service.py",
+        "        if name in walker.SKIP_MARKERS and not self.rules.is_root(parent):",
+        "        if name in walker.SKIP_MARKERS:",
+        _pytest("tests/integration/test_indexer_live.py", "-k", "python and marker"),
+        r"FAILED .*test_a_build_marker_in_the_indexed_folder_itself_hides_nothing\[python\]",
+    ),
+    Drill(
+        "index-marker-not-listed",
+        "a late build marker leaves the index as a scan would: the marker itself is not listed",
+        "src/neodesk/indexer/service.py",
+        "            self.removed_below(parent)\n            return\n",
+        "            self.removed_below(parent)\n",
+        _pytest("tests/integration/test_indexer_live.py", "-k", "python and late_build_marker"),
+        r"the marker is inside build output too",
+    ),
+    Drill(
+        "indexer-command-refusal",
+        "`neodesk indexer rebuild` reports a refusal (an invalid config) as a message, not a traceback",
+        "src/neodesk/cli.py",
+        "    except (ipc.RemoteError, ipc.ProtocolError) as err:  # it refused (an invalid config) or broke off its "
+        'answer\n        print(f"neodesk: {err}", file=sys.stderr)\n        return EXIT_FAILED\n',
+        "",
+        _pytest("tests/integration/test_indexer_service.py", "-k", "settings_rebuild and python"),
+        r"the command reports the refusal, not a traceback",
+    ),
 ]
 
 

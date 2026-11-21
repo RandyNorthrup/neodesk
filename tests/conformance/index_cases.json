@@ -1,0 +1,360 @@
+{
+ "lower": [
+  {
+   "name": "Report.PDF",
+   "lower": "report.pdf"
+  },
+  {
+   "name": "ΣΊΣΥΦΟΣ.txt",
+   "lower": "σίσυφοσ.txt"
+  },
+  {
+   "name": "ΌΣΟΣ ΚΑΙ ΌΣΟΣ",
+   "lower": "όσος και όσος"
+  },
+  {
+   "name": "İstanbul",
+   "lower": "i̇stanbul"
+  },
+  {
+   "name": "STRASSE ẞ",
+   "lower": "strasse ß"
+  },
+  {
+   "name": "ǅungla",
+   "lower": "ǆungla"
+  },
+  {
+   "name": "Ⅻ chapter",
+   "lower": "ⅻ chapter"
+  },
+  {
+   "name": "ﬁle",
+   "lower": "ﬁle"
+  },
+  {
+   "name": "Résumé final.docx",
+   "lower": "résumé final.docx"
+  },
+  {
+   "name": "ΑΣ.",
+   "lower": "ας."
+  },
+  {
+   "name": "xİy",
+   "lower": "xi̇y"
+  },
+  {
+   "name": "emoji 😀 Notes",
+   "lower": "emoji 😀 notes"
+  },
+  {
+   "name": "ＡＢＣ wide",
+   "lower": "ａｂｃ wide"
+  },
+  {
+   "name": "Ꭰ cherokee",
+   "lower": "ꭰ cherokee"
+  }
+ ],
+ "score": [
+  {
+   "name": "report.pdf",
+   "query": "report",
+   "words": [
+    "report"
+   ],
+   "score": 100
+  },
+  {
+   "name": "report.pdf",
+   "query": "Report.PDF",
+   "words": [
+    "report.pdf"
+   ],
+   "score": 100
+  },
+  {
+   "name": ".bashrc",
+   "query": ".bashrc",
+   "words": [
+    ".bashrc"
+   ],
+   "score": 100
+  },
+  {
+   "name": ".bashrc",
+   "query": "bashrc",
+   "words": [
+    "bashrc"
+   ],
+   "score": 50.0
+  },
+  {
+   "name": "a.b.c",
+   "query": "a.b",
+   "words": [
+    "a.b"
+   ],
+   "score": 100
+  },
+  {
+   "name": "archive.tar.gz",
+   "query": "archive.tar",
+   "words": [
+    "archive.tar"
+   ],
+   "score": 100
+  },
+  {
+   "name": "Reports",
+   "query": "report",
+   "words": [
+    "report"
+   ],
+   "score": 85
+  },
+  {
+   "name": "old report final.docx",
+   "query": "report final",
+   "words": [
+    "report",
+    "final"
+   ],
+   "score": 50.0
+  },
+  {
+   "name": "old report final.docx",
+   "query": "final  report",
+   "words": [
+    "final",
+    "report"
+   ],
+   "score": 50.0
+  },
+  {
+   "name": "myreport.txt",
+   "query": "report",
+   "words": [
+    "report"
+   ],
+   "score": 30.0
+  },
+  {
+   "name": "new_report.md",
+   "query": "report",
+   "words": [
+    "report"
+   ],
+   "score": 50.0
+  },
+  {
+   "name": "a-plan b",
+   "query": "plan b",
+   "words": [
+    "plan",
+    "b"
+   ],
+   "score": 50.0
+  },
+  {
+   "name": "x(plan)",
+   "query": "plan",
+   "words": [
+    "plan"
+   ],
+   "score": 50.0
+  },
+  {
+   "name": "x[plan]",
+   "query": "plan",
+   "words": [
+    "plan"
+   ],
+   "score": 50.0
+  },
+  {
+   "name": "x.plan",
+   "query": "plan",
+   "words": [
+    "plan"
+   ],
+   "score": 50.0
+  },
+  {
+   "name": "ΣΊΣΥΦΟΣ.txt",
+   "query": "σίσυφος",
+   "words": [
+    "σίσυφος"
+   ],
+   "score": 30.0
+  },
+  {
+   "name": "Résumé final.docx",
+   "query": "RÉSUMÉ",
+   "words": [
+    "résumé"
+   ],
+   "score": 85
+  },
+  {
+   "name": "café crème",
+   "query": "crème café",
+   "words": [
+    "crème",
+    "café"
+   ],
+   "score": 55.0
+  },
+  {
+   "name": "tab\tseparated name",
+   "query": "separated",
+   "words": [
+    "separated"
+   ],
+   "score": 30.0
+  },
+  {
+   "name": "unit\u001fsep",
+   "query": "sep",
+   "words": [
+    "sep"
+   ],
+   "score": 30.0
+  },
+  {
+   "name": "nbsp name",
+   "query": "name",
+   "words": [
+    "name"
+   ],
+   "score": 30.0
+  },
+  {
+   "name": "İstanbul",
+   "query": "i̇stanbul",
+   "words": [
+    "i̇stanbul"
+   ],
+   "score": 100
+  },
+  {
+   "name": "aaa",
+   "query": "aa aa",
+   "words": [
+    "aa",
+    "aa"
+   ],
+   "score": 60.0
+  },
+  {
+   "name": "é",
+   "query": "é",
+   "words": [
+    "é"
+   ],
+   "score": 100
+  }
+ ],
+ "folders": [
+  {
+   "home": "/home/u",
+   "indexed": [
+    "~"
+   ],
+   "excluded": [],
+   "roots": [
+    "/home/u"
+   ],
+   "out": []
+  },
+  {
+   "home": "/home/u/",
+   "indexed": [
+    "~/",
+    "~/Music/",
+    "~//etc",
+    "/data//x/./y/"
+   ],
+   "excluded": [
+    "~/tmp",
+    "~/a/../b",
+    "/x/./y//",
+    "~/tmp/."
+   ],
+   "roots": [
+    "/home/u",
+    "/home/u/Music",
+    "/etc",
+    "/data/x/y"
+   ],
+   "out": [
+    "/home/u/b",
+    "/home/u/tmp",
+    "/x/y"
+   ]
+  },
+  {
+   "home": "/home/u",
+   "indexed": [
+    "//net/share",
+    "///three",
+    "~/a/../b"
+   ],
+   "excluded": [
+    "//net/share/x",
+    "///three/x",
+    "/../root"
+   ],
+   "roots": [
+    "//net/share",
+    "/three",
+    "/home/u/a/../b"
+   ],
+   "out": [
+    "//net/share/x",
+    "/root",
+    "/three/x"
+   ]
+  },
+  {
+   "home": "//home//u/.",
+   "indexed": [
+    "~",
+    "~/Documents"
+   ],
+   "excluded": [
+    "~/Documents/../Private/."
+   ],
+   "roots": [
+    "//home/u",
+    "//home/u/Documents"
+   ],
+   "out": [
+    "//home/u/Private"
+   ]
+  }
+ ],
+ "depth": [
+  {
+   "path": "/h/a.txt",
+   "root": "/h",
+   "depth": 0
+  },
+  {
+   "path": "/h/x/y/b.txt",
+   "root": "/h",
+   "depth": 2
+  },
+  {
+   "path": "/a.txt",
+   "root": "/",
+   "depth": -1
+  },
+  {
+   "path": "/h/x",
+   "root": "/h/x",
+   "depth": -1
+  }
+ ]
+}

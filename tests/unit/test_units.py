@@ -79,3 +79,10 @@ def test_systemd_accepts_each_unit(name: str, tmp_path: Path) -> None:
     shutil.rmtree(runtime, ignore_errors=True)
     assert checked.returncode == 0, checked.stderr
     assert checked.stderr == "", checked.stderr
+
+
+def test_the_index_runs_at_low_priority() -> None:
+    """Indexing never competes with what the user is doing (the native indexer is exec'd in place: it inherits it)."""
+    service = unit("neodesk-indexer.service")["Service"]
+    assert service["Nice"] == "10"
+    assert service["IOSchedulingClass"] == "idle"

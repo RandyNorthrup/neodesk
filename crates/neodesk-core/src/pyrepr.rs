@@ -78,6 +78,29 @@ pub fn toml_value(value: &toml::Value) -> String {
     }
 }
 
+/// A JSON value as Python's `repr` shows what `json.loads` made of it (`{'files': 3, 'ok': True}`).
+#[must_use]
+pub fn json(value: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match value {
+        Value::Null => "None".to_owned(),
+        Value::Bool(b) => if *b { "True" } else { "False" }.to_owned(),
+        Value::Number(n) => n.as_f64().filter(|_| n.is_f64()).map_or_else(|| n.to_string(), float),
+        Value::String(s) => string(s),
+        Value::Array(items) => format!("[{}]", items.iter().map(json).collect::<Vec<_>>().join(", ")),
+        Value::Object(map) => format!(
+            "{{{}}}",
+            map.iter().map(|(k, v)| format!("{}: {}", string(k), json(v))).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+/// What Python's `print(value)` writes for a value `json.loads` made: a string as it is, anything else as `repr`.
+#[must_use]
+pub fn printed(value: &serde_json::Value) -> String {
+    value.as_str().map_or_else(|| json(value), str::to_owned)
+}
+
 /// A list of strings as Python's `repr` shows it.
 #[must_use]
 pub fn string_list(items: &[String]) -> String {
