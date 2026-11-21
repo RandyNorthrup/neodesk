@@ -25,7 +25,7 @@ jobs:
         run: >-
           pacman -Syu --noconfirm --needed git python python-gobject gtk4 gtk4-layer-shell python-tomli-w
           python-cairo python-dbus sway grim wtype dbus uv just shellcheck shfmt actionlint zizmor gitleaks osv-scanner
-          libnm libsecret gnome-keyring util-linux
+          libnm libsecret gnome-keyring util-linux pipewire wireplumber libwireplumber ttf-dejavu
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

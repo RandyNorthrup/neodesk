@@ -75,6 +75,10 @@ build:
 package:
     packaging/arch/check-in-container.sh
 
+# CI's quality job on the current commit, in CI's own pinned container and package list (a recipe: quality, test-red...).
+ci-local step="quality":
+    packaging/ci-in-container.sh {{step}}
+
 # Red drills: every gate and the maintained behaviour drills must fail on an injected defect, then pass again.
 test-red: _tmpdir
     {{venv}}/python tests/red/drills.py
