@@ -3,7 +3,7 @@
 import pytest
 from gi.repository import Gtk
 
-from neodesk.bar import theming, thumbnails, traymenu, window
+from neodesk.bar import theming, thumbnails, tooltip, traymenu, window
 from neodesk.bar.flyouts import clock, frame
 from neodesk.theme import model
 
@@ -13,6 +13,7 @@ BAR_CSS = {
     "clock": clock.CSS,
     "tray menu": traymenu.CSS,
     "thumbnails": thumbnails.CSS,
+    "tooltip": tooltip.CSS,
 }
 SLATE = model.builtin("slate")
 

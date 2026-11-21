@@ -93,7 +93,9 @@ passwords you choose to save are kept in your login keyring (the Secret Service,
 
 NeoDesk's bar recreates the Waybar setup it replaces: workspaces on the left, the clock in the middle, Bluetooth,
 network, volume, battery and the tray on the right, with the same text and look. Hovering a workspace button
-shows a thumbnail of that workspace, as the waybar-workspace-preview plugin did. The bar stays off until it takes over
+shows a thumbnail of that workspace, as the waybar-workspace-preview plugin did, and hovering an item shows Waybar's
+tooltip for it: the network item's text, the default output's name, and the battery's time to empty or full (or
+its state); the clock and Bluetooth have none. The bar stays off until it takes over
 from Waybar with `neodesk migrate --bar` (docs/install.md), which fills this section from Waybar's configuration. Changes to `[bar]` apply at
 once while the bar runs (a file that does not check out is ignored and the bar keeps its settings), and setting
 `enabled = false` ends it. The bar, its flyouts, tray menus and tooltips follow `[appearance] theme`, at once when it changes (in Rose

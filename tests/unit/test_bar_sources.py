@@ -155,25 +155,151 @@ def test_minute_tick_calls_back_and_reschedules(monkeypatch: pytest.MonkeyPatch)
     assert len(ticks) == 2
 
 
-def write_battery(supply: Path, name: str, capacity: str, status: str) -> None:
+def write_supply(supply: Path, name: str, attributes: dict[str, object]) -> Path:
+    """A power supply folder as the kernel lists it (a battery needs ``uevent``, as Waybar checks)."""
     folder = supply / name
     folder.mkdir(parents=True)
-    (folder / "capacity").write_text(f"{capacity}\n", encoding="utf-8")
-    (folder / "status").write_text(f"{status}\n", encoding="utf-8")
+    for attribute, value in attributes.items():
+        (folder / attribute).write_text(f"{value}\n", encoding="utf-8")
+    return folder
 
 
-def test_battery_reads_the_first_battery(tmp_path: Path) -> None:
-    write_battery(tmp_path, "BAT0", "82", "Discharging")
-    write_battery(tmp_path, "BAT1", "10", "Charging")
-    (tmp_path / "AC").mkdir()
-    assert sources.battery(tmp_path) == text.BatteryState(82, text.Power.DISCHARGING)
+@pytest.fixture(autouse=True)
+def _listed_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Power supplies listed by name (the order on disk depends on the filesystem here; it decides the charger)."""
+    listed = sources.listed
+    monkeypatch.setattr(sources, "listed", lambda folder: sorted(listed(folder), key=lambda path: path.name))
 
 
-def test_battery_skips_unreadable_ones_and_unknown_states(tmp_path: Path) -> None:
-    write_battery(tmp_path, "BAT0", "n/a", "Full")
-    write_battery(tmp_path, "BAT1", "55", "Weird")
-    assert sources.battery(tmp_path) == text.BatteryState(55, text.Power.UNKNOWN)
+def macbook(supply: Path, status: str, current: int, online: int = 0, charge_now: int = 3_000_000) -> None:
+    """The owner's MacBook: BAT0 reports charge (µAh), voltage and current; ADP1 says whether it is online."""
+    write_supply(supply, "ADP1", {"type": "Mains", "online": online, "uevent": ""})
+    write_supply(
+        supply,
+        "BAT0",
+        {
+            "type": "Battery",
+            "status": status,
+            "capacity": 1,  # the kernel's own figure is not what Waybar shows when charge is known
+            "charge_now": charge_now,
+            "charge_full": 4_381_000,
+            "voltage_now": 12_000_000,
+            "current_now": current,
+            "uevent": "",
+        },
+    )
+
+
+# Every expected state below is what Waybar 0.16.0 showed for the same files (headless Sway, fake power_supply):
+# the item and its tooltip.
+@pytest.mark.parametrize(
+    ("reading", "shown", "tooltip"),
+    [
+        (("Discharging", 1_234_567, 3_000_000), "On battery 68%", "Empty in 2 h 25 min"),
+        (("Charging", 1_234_567, 3_000_000), "Charging 68%", "Full in 1 h 7 min"),
+        (("Discharging", 0, 3_000_000), "On battery 68%", "Discharging"),  # no current: no estimate
+        (("Discharging", 200_000_000, 3_000_000), "On battery 68%", "Empty in "),  # under a minute: Waybar's blank
+        (("Charging", 50_000, 4_379_000), "Plugged in 100%", "Full in 0 h 2 min"),  # 100 % while charging is full
+        (("Full", 0, 4_373_000), "Plugged in 100%", "Full"),
+    ],
+)
+def test_battery_reads_as_waybar(tmp_path: Path, reading: tuple[str, int, int], shown: str, tooltip: str) -> None:
+    status, current, charge_now = reading
+    macbook(tmp_path, status, current, charge_now=charge_now)
+    state = sources.battery(tmp_path)
+    assert text.battery(state) == shown
+    assert text.battery_tooltip(state) == tooltip
+
+
+def test_the_charger_is_the_last_supply_listed_with_online_or_status(tmp_path: Path) -> None:
+    """Waybar's adapter is whatever comes last; on the owner's machine that is the battery, which has no online.
+
+    So an online charger listed first is never asked, and "Not charging" or an unknown state is not taken for
+    Plugged (as Waybar showed); listed last, it is.
+    """
+    macbook(tmp_path, "Not charging", 0, online=1)  # listed ADP1, BAT0, as on the MacBook
+    assert sources.battery(tmp_path) == text.BatteryState(68, text.Power.NOT_CHARGING)
+    charger = write_supply(tmp_path, "ZAC", {"type": "Mains", "online": 1, "uevent": ""})  # listed last
+    assert sources.battery(tmp_path) == text.BatteryState(68, text.Power.PLUGGED)
+    assert text.battery_tooltip(sources.battery(tmp_path)) == "Plugged"
+    (charger / "online").write_text("0\n", encoding="utf-8")
+    assert sources.battery(tmp_path) == text.BatteryState(68, text.Power.NOT_CHARGING)
+
+
+@pytest.mark.parametrize(
+    ("online", "charge_now", "power"),
+    [(0, 3_000_000, text.Power.DISCHARGING), (1, 3_000_000, text.Power.PLUGGED), (0, 4_381_000, text.Power.FULL)],
+)
+def test_an_unknown_state_is_the_chargers(tmp_path: Path, online: int, charge_now: int, power: text.Power) -> None:
+    write_supply(tmp_path, "BAT0", {"type": "Battery", "status": "Unknown", "charge_now": charge_now, "uevent": ""})
+    (tmp_path / "BAT0" / "charge_full").write_text("4381000\n", encoding="utf-8")
+    write_supply(tmp_path, "ZAC", {"type": "Mains", "online": online, "uevent": ""})
+    state = sources.battery(tmp_path)
+    assert state is not None
+    assert state.power is power
+
+
+def test_batteries_are_added_up(tmp_path: Path) -> None:
+    """Two batteries: the average capacity, the "smallest" state, and the estimate from their energy and power."""
+    write_supply(
+        tmp_path,
+        "BAT0",
+        {
+            "type": "Battery",
+            "status": "Full",
+            "capacity": 1,  # worked out from energy instead
+            "energy_now": 50_000_000,
+            "energy_full": 50_000_000,
+            "power_now": 0,
+            "uevent": "",
+        },
+    )
+    write_supply(
+        tmp_path,
+        "BAT1",
+        {
+            "type": "Battery",
+            "status": "Discharging",
+            "capacity": 1,  # worked out from energy instead
+            "energy_now": 25_000_000,
+            "energy_full": 50_000_000,
+            "power_now": -10_000_000,
+            "uevent": "",
+        },
+    )
+    assert sources.battery(tmp_path) == text.BatteryState(75, text.Power.DISCHARGING, 7.5)
+    assert text.battery_tooltip(sources.battery(tmp_path)) == "Empty in 7 h 30 min"
+
+
+def test_the_kernels_time_to_empty_comes_first(tmp_path: Path) -> None:
+    write_supply(
+        tmp_path,
+        "BAT0",
+        {
+            "type": "Battery",
+            "status": "Discharging",
+            "capacity": 40,
+            "time_to_empty_now": 5400,
+            "energy_now": 1,
+            "power_now": 1,
+            "uevent": "",
+        },
+    )
+    assert text.battery_tooltip(sources.battery(tmp_path)) == "Empty in 1 h 30 min"
+
+
+def test_what_waybar_does_not_take_for_a_battery(tmp_path: Path) -> None:
+    write_supply(tmp_path, "BAT0", {"type": "Battery", "status": "Full", "capacity": 90})  # no uevent
+    write_supply(
+        tmp_path,
+        "hidpp_battery_0",
+        {"type": "Battery", "status": "Discharging", "capacity": 5, "scope": "Device", "uevent": ""},
+    )  # a mouse's battery
+    write_supply(tmp_path, "AC", {"type": "Mains", "online": 1, "uevent": ""})
+    assert sources.battery(tmp_path) is None
     assert sources.battery(tmp_path / "none") is None
+    write_supply(tmp_path, "BAT1", {"type": "Battery", "status": "Weird", "capacity": 55, "uevent": ""})
+    assert sources.battery(tmp_path) == text.BatteryState(55, text.Power.UNKNOWN)
 
 
 def test_battery_refreshes_every_minute_without_upower(monkeypatch: pytest.MonkeyPatch) -> None:

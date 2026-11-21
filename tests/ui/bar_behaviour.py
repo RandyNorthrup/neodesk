@@ -11,14 +11,22 @@ layer_shell.ensure_preloaded()
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from neodesk import config  # noqa: E402
-from neodesk.bar import bars, sources, thumbnails, tray, window  # noqa: E402
+from neodesk.bar import bars, sources, text, thumbnails, tooltip, tray, window  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
+from tests.ui.waiting import when  # noqa: E402
 
 MAPPED_MS = 400
 CHECK_EARLY_MS = 300  # before GTK 3's 500 ms hover wait: no preview yet
 CHECK_LATE_MS = 400  # 700 ms after entering: the preview is up
 BROWSE_CHECK_MS = 150  # browsing: the next preview shows after 60 ms
+POINTER_X = -8.0  # in the network item's left padding: more than 32 px left of its centre
+ITEM_PADDING_PX = 10  # the items' "padding: 0 10px"
+QUIET_MS = 700  # longer than the hover wait, and than browsing lasts after a tooltip hides
+LONG_OUTPUT = (
+    "A sound card whose description is far longer than seventy characters, "
+    "so long that its tooltip wraps onto two lines"
+)
 WIDTH = 1280
 
 
@@ -47,6 +55,110 @@ def motion_of(button: Gtk.Widget) -> Gtk.EventControllerMotion:
         if isinstance(controller, Gtk.EventControllerMotion):
             return controller
     raise LookupError
+
+
+def item_tooltips(bar: window.Bar, state: window.State, done: Callable[[], None]) -> Callable[[], bool]:
+    """The items' tooltips, step by step; returns the first step (``done`` runs after the last)."""
+    tip = bar.tooltip
+
+    def shows(item: str, shown: str) -> bool:
+        return tip.window.get_visible() and tip.owner is bar.items[item] and tip.label.get_label() == shown
+
+    def step_item_tooltip() -> bool:
+        network = bar.items["network"]
+        motion_of(network).emit("enter", POINTER_X, 10.0)  # near its left end: the tooltip follows the pointer
+        GLib.timeout_add(CHECK_EARLY_MS, step_item_early)
+        return False
+
+    def step_item_early() -> bool:
+        say("no item tooltip before the hover wait", not tip.window.get_visible())
+        when(tip.window.get_visible, step_item_shown)
+        return False
+
+    def step_item_shown() -> None:
+        network = bar.items["network"]
+        say("resting on the network item shows its text, as Waybar did", shows("network", "Wi-Fi Wireless"))
+        say("in the tooltip's glass", tip.frame.has_css_class(tooltip.FRAME) and tip.content is tip.label)
+        ok, bounds = network.compute_bounds(bar.window)
+        left = layer_shell._lib.get_margin(tip.window, layer_shell._lib.Edge.LEFT)
+        top = layer_shell._lib.get_margin(tip.window, layer_shell._lib.Edge.TOP)
+        width = tip.frame.get_preferred_size()[1].width
+        pointer = bounds.get_x() + ITEM_PADDING_PX + POINTER_X  # events are relative to the item's text
+        # GTK 3: centred under the item grown by 4 px, moved to within 32 px of the pointer
+        centre = round(bounds.get_x()) - 4 + (round(bounds.get_width()) + 8) // 2
+        expected = centre + min(0, round(pointer) - centre + 32) - width // 2
+        say("it hangs 4 px under the bar, within 32 px of the pointer", ok and (left, top) == (expected, 4))
+        motion_of(network).emit("motion", 30.0, 12.0)
+        say("moving on the item keeps it", shows("network", "Wi-Fi Wireless"))
+        motion_of(network).emit("leave")
+        say("leaving the item hides it", not tip.window.get_visible())
+        motion_of(bar.items["volume"]).emit("enter", 10.0, 10.0)
+        GLib.timeout_add(BROWSE_CHECK_MS, step_volume)
+
+    def step_volume() -> bool:
+        say("the next item's tooltip shows at once while browsing", shows("volume", "Built-in Audio Analog Stereo"))
+        state.output = "USB Headset"
+        bar.update(state)
+        say("a tooltip that is up follows its item's state", shows("volume", "USB Headset"))
+        one_line = tip.label.get_height()
+        state.output = LONG_OUTPUT
+        bar.update(state)
+        when(lambda: tip.label.get_height() > one_line, step_wrapped)
+        return False
+
+    def step_wrapped() -> None:
+        label = tip.label
+        width, height = label.layout().get_pixel_size()
+        unwrapped = label.layout().copy()
+        unwrapped.set_width(-1)
+        say(
+            "a long text wraps at GTK 3's 70 characters",
+            label.layout().get_line_count() == 2 and width < unwrapped.get_pixel_size()[0] and height > 0,
+        )
+        bar._clicked("volume", bar.items["volume"], 2)  # a middle click: no command, no flyout
+        say("a click hides the tooltip", not tip.window.get_visible())
+        GLib.timeout_add(QUIET_MS, quiet_items(bar, state, done))
+
+    return step_item_tooltip
+
+
+def quiet_items(bar: window.Bar, state: window.State, done: Callable[[], None]) -> Callable[[], bool]:
+    """The battery's tooltip, then the items without one; returns the first step."""
+    tip = bar.tooltip
+
+    def step_battery() -> bool:
+        state.battery = text.BatteryState(68, text.Power.DISCHARGING, 2.430001735687256)
+        bar.update(state)
+        battery = bar.items["battery"]
+        motion_of(battery).emit("enter", battery.get_width() / 2, 10.0)
+        when(tip.window.get_visible, step_battery_shown)
+        return False
+
+    def step_battery_shown() -> None:
+        say(
+            "the battery's tooltip is Waybar's estimate",
+            tip.owner is bar.items["battery"] and tip.label.get_label() == "Empty in 2 h 25 min",
+        )
+        right = (
+            layer_shell._lib.get_margin(tip.window, layer_shell._lib.Edge.LEFT)
+            + tip.frame.get_preferred_size()[1].width
+        )
+        say("slid to the monitor's edge, as GTK 3 slid it", right == WIDTH)
+        motion_of(bar.items["battery"]).emit("leave")
+        GLib.timeout_add(QUIET_MS, step_silent)
+
+    def step_silent() -> bool:
+        for name in ("clock", "bluetooth"):
+            motion_of(bar.items[name]).emit("enter", 5.0, 10.0)
+        GLib.timeout_add(QUIET_MS, step_silent_checked)
+        return False
+
+    def step_silent_checked() -> bool:
+        say("the clock and Bluetooth have no tooltip, as in Waybar", not tip.window.get_visible() and tip.owner is None)
+        done()
+        return False
+
+    return step_battery
 
 
 def main() -> int:
@@ -105,28 +217,30 @@ def main() -> int:
         return False
 
     def step_early() -> bool:
-        say("no preview before the hover wait", not preview.window.get_visible())
+        say("no preview before the hover wait", not bar.tooltip.window.get_visible())
         motion_of(bar.workspace_buttons[1]).emit("motion", 6.0, 10.0)  # moving restarts the wait, as in GTK 3
         GLib.timeout_add(CHECK_EARLY_MS, step_still_waiting)
         return False
 
     def step_still_waiting() -> bool:
-        say("moving on the button restarts the wait", not preview.window.get_visible())
+        say("moving on the button restarts the wait", not bar.tooltip.window.get_visible())
         GLib.timeout_add(CHECK_LATE_MS, step_shown)
         return False
 
     def step_shown() -> bool:
-        say("the preview shows after resting on the button", preview.window.get_visible() and preview.showing == "1")
+        say(
+            "the preview shows after resting on the button", bar.tooltip.window.get_visible() and preview.showing == "1"
+        )
         say(
             "the preview is the thumbnail at 320 px",
             (preview.thumbnail.get_width(), preview.thumbnail.get_height()) == (320, 200),
         )
         say("hovering refreshes the picture", store.refreshed == ["1"])
-        left = layer_shell._lib.get_margin(preview.window, layer_shell._lib.Edge.LEFT)
-        top = layer_shell._lib.get_margin(preview.window, layer_shell._lib.Edge.TOP)
-        say("it hangs 4 px under the bar, slid to stay on screen", (left, top) == (0, thumbnails.GAP_PX))
+        left = layer_shell._lib.get_margin(bar.tooltip.window, layer_shell._lib.Edge.LEFT)
+        top = layer_shell._lib.get_margin(bar.tooltip.window, layer_shell._lib.Edge.TOP)
+        say("it hangs 4 px under the bar, slid to stay on screen", (left, top) == (0, tooltip.ANCHOR_PADDING_PX))
         motion_of(bar.workspace_buttons[1]).emit("leave")
-        say("leaving the button hides it", not preview.window.get_visible())
+        say("leaving the button hides it", not bar.tooltip.window.get_visible())
         motion_of(bar.workspace_buttons[2]).emit("enter", 4.0, 10.0)
         GLib.timeout_add(BROWSE_CHECK_MS, step_browsing)
         return False
@@ -134,7 +248,7 @@ def main() -> int:
     def step_browsing() -> bool:
         say("the next button's preview shows at once while browsing", preview.showing == "2")
         bar.workspace_buttons[2].emit("clicked")
-        say("a click hides the preview", not preview.window.get_visible())
+        say("a click hides the preview", not bar.tooltip.window.get_visible())
         state.workspaces = sources.Workspaces(
             tuple(sources.Workspace(n, str(n), connector) for n in (1, 2, 3)), {connector: 3}
         )
@@ -173,12 +287,15 @@ def main() -> int:
         icons.items["chatmon"] = tray.Item("chatmon", ":1.9", "/x", status="Passive")
         icons._notify("chatmon")
         say("a passive item is hidden", not bar.tray.get_visible())
-        bar.close()
-        loop.quit()
+        GLib.timeout_add(QUIET_MS, item_tooltips(bar, state, finish))  # once the preview's browsing is over
         return False
 
+    def finish() -> None:
+        bar.close()
+        loop.quit()
+
     GLib.timeout_add(MAPPED_MS, step_mapped)
-    GLib.timeout_add_seconds(20, loop.quit)
+    GLib.timeout_add_seconds(40, loop.quit)
     loop.run()
     return 0
 
