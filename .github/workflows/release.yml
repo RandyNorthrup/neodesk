@@ -1,8 +1,9 @@
 name: Release
 
-# Runs when a version tag is pushed (v0.1.0 …): the full gates, then the sdist and wheel, their checksums, a
-# PKGBUILD with the real checksum (for the AUR), build-provenance attestations, and a draft GitHub release that
-# the owner reviews and publishes.
+# Runs when a version tag is pushed (v0.1.0 …): a check that the tag, pyproject and the CHANGELOG heading agree, the
+# full gates, then the sdist and wheel, a CycloneDX SBOM of their locked runtime dependencies, checksums of all three,
+# a PKGBUILD with the real checksum (for the AUR), build-provenance and SBOM attestations, and a draft GitHub release
+# that the owner reviews and publishes.
 
 on:
   push:
@@ -43,22 +44,43 @@ jobs:
         run: |
           uv venv --system-site-packages .venv
           uv sync --locked --no-install-package pygobject --no-install-package pycairo --no-install-package dbus-python
-      - name: Every gate
-        run: just quality-ci
-      - name: The tag matches the version
+      # Before the gates, so a mismatch fails in seconds rather than after them (AC-REL-1).
+      - name: The tag, pyproject and the CHANGELOG heading agree
         env:
           TAG: ${{ github.ref_name }}
         run: |
           version="$(.venv/bin/python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
-          test "v$version" = "$TAG"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match the pyproject version $version"
+            exit 1
+          fi
+          if ! awk -v heading="## [$version]" 'index($0, heading) == 1 { found = 1 } END { exit !found }' CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version]' heading"
+            exit 1
+          fi
+      - name: Every gate
+        run: just quality-ci
       - name: Build the sdist and wheel
         run: uv build --sdist --wheel --out-dir dist
+      # The runtime dependencies exactly as uv.lock pins them, installed alone (no dev group, no system site
+      # packages) so the SBOM lists only what the wheel pulls in, with the dependency graph from pyproject.
+      - name: The SBOM
+        id: sbom
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          sbom="dist/neodesk-${TAG#v}.cdx.json"
+          UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/sbom-env" uv sync --locked --no-dev --no-install-project
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" uvx --from cyclonedx-bom==8.0.1 cyclonedx-py environment \
+            --pyproject pyproject.toml --mc-type application --sv 1.6 --of JSON --output-reproducible --validate \
+            -o "$sbom" "$RUNNER_TEMP/sbom-env/bin/python"
+          echo "path=$sbom" >> "$GITHUB_OUTPUT"
       - name: Checksums and the AUR PKGBUILD
         env:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          sha256sum ./*.tar.gz ./*.whl > SHA256SUMS
+          sha256sum ./*.tar.gz ./*.whl ./*.cdx.json > SHA256SUMS
           git -C .. archive --format=tar.gz --prefix="neodesk-${TAG#v}/" -o "neodesk-${TAG#v}-source.tar.gz" "$TAG"
           sum="$(sha256sum "neodesk-${TAG#v}-source.tar.gz" | cut -d' ' -f1)"
           # The PKGBUILD downloads this exact tarball from the release (GitHub's own tag archive can differ byte-wise).
@@ -67,7 +89,11 @@ jobs:
             ../packaging/arch/PKGBUILD > PKGBUILD
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
+          subject-path: "dist/*.tar.gz, dist/*.whl, dist/*.cdx.json"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
           subject-path: "dist/*.tar.gz, dist/*.whl"
+          sbom-path: ${{ steps.sbom.outputs.path }}
       - name: Draft the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
