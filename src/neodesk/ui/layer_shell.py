@@ -20,6 +20,10 @@ if TYPE_CHECKING:
     from gi.repository import Gtk
 
 LIBRARY = "/usr/lib/libgtk4-layer-shell.so"
+# The background of a surface that only catches clicks (a click outside a flyout or the open dock closes it). A
+# fully transparent GTK window gives the compositor nothing to show: Hyprland never maps it, and the click falls
+# through to whatever is underneath. One step of alpha (1/255) is invisible and makes it a surface.
+CATCHER_BACKGROUND = "rgba(0, 0, 0, 0.004)"
 PRELOAD_VAR = "LD_PRELOAD"
 
 _lib: Any = importlib.import_module("gi.repository.Gtk4LayerShell")

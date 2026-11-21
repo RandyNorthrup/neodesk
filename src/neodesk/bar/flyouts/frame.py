@@ -43,9 +43,12 @@ PANEL_GLASS = """background: linear-gradient(170deg, rgba(74, 44, 51, 0.62) 0%, 
          border: 1px solid rgba(224, 191, 184, 0.32); border-top: none; border-radius: 0 0 20px 20px;
          padding: 16px 18px 14px 18px; color: #e0bfb8; backdrop-filter: blur(18px);
          box-shadow: inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35);"""
-CSS = (
+WINDOW_CSS = f"""
+window.dropdown {{ background: transparent; }}
+window.click-catcher {{ background: {layer_shell.CATCHER_BACKGROUND}; }}
+"""  # the flyout windows' own backgrounds
+SHARED_CSS = (
     """
-window.dropdown, window.click-catcher { background: transparent; }
 window.dropdown .panel { """
     + PANEL_GLASS
     + """ }
@@ -106,6 +109,7 @@ window.dropdown button.pill:checked, window.dropdown button.pill.primary { backg
 window.dropdown button.pill:hover { border-color: #e0bfb8; }
 """
 )
+CSS = WINDOW_CSS + SHARED_CSS  # every flyout rule, installed once per display
 
 FLYOUT_SCOPE = "window.dropdown"
 
@@ -114,10 +118,9 @@ def css_scoped(scope: str) -> str:
     """The shared rose gold rules (entries, pill buttons, scrolled lists...) for the windows ``scope`` selects.
 
     desktop-menus' window switcher drew its widgets with these same rules; it lives in a process with other surfaces,
-    so they are scoped to its own window as the flyouts' are to theirs (the first rule, the flyout windows' own
-    background, selects nothing else).
+    so they are scoped to its own window as the flyouts' are to theirs.
     """
-    return CSS.replace(f"{FLYOUT_SCOPE} ", f"{scope} ")
+    return SHARED_CSS.replace(f"{FLYOUT_SCOPE} ", f"{scope} ")
 
 
 type Action = Callable[[], object]

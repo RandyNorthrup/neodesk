@@ -43,12 +43,16 @@ US_PER_S = 1_000_000
 ORB_EASE_S = 0.12  # the orb covers ~95 % of a change in size or brightness in three of these
 SETTLED = 0.002  # close enough to the target to stop easing
 FALLBACK_FPS = 60  # the first eased frame has no previous frame to measure from
-CSS = """
+CSS = (
+    """
 .dock-tile { border-radius: 16px; padding: 0; min-width: 0; min-height: 0; }
 .dock-orb { background: none; border: none; padding: 0; border-radius: 999px; }
 .dock-orb:focus-visible { box-shadow: 0 0 0 2px #ffffff; }
-.dock-catcher { background: transparent; }
+.dock-catcher { background: """
+    + layer_shell.CATCHER_BACKGROUND
+    + """; }
 """
+)
 
 
 def placed(x: float, y: float, scale: float, half: float) -> Gsk.Transform:

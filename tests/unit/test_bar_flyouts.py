@@ -156,9 +156,24 @@ def test_the_shared_look_can_be_scoped_to_another_window() -> None:
     scoped = frame.css_scoped("window.switcher")
     rules = re.sub(r"/\*.*?\*/", "", scoped, flags=re.DOTALL)
     selectors = [rule.split("{", 1)[0] for rule in rules.split("}") if "{" in rule]
-    groups = [s.strip() for selector in selectors[1:] for s in selector.split(",")]  # the first: the flyouts' windows
+    groups = [s.strip() for selector in selectors for s in selector.split(",")]
     assert groups
     assert all(group.startswith("window.switcher ") for group in groups), groups
     assert "window.switcher entry {" in scoped
     assert "window.dropdown " not in scoped
-    assert scoped.count("{") == frame.CSS.count("{")
+    assert scoped.count("{") == frame.SHARED_CSS.count("{"), "every shared rule, and only those"
+
+
+def test_click_catchers_are_never_fully_transparent() -> None:
+    """A click-catcher is drawn, however faintly.
+
+    Hyprland does not map a fully transparent surface, so a transparent catcher let outside clicks fall through: the
+    open dock and a flyout did not close on a click elsewhere.
+    """
+    from neodesk.dock import window as dock_window  # noqa: PLC0415 - imports the dock only for its CSS
+    from neodesk.ui import layer_shell  # noqa: PLC0415
+
+    alpha = float(layer_shell.CATCHER_BACKGROUND.rsplit(",", 1)[1].rstrip(") "))
+    assert 0 < alpha < 0.01, "invisible, but a surface the compositor maps"
+    assert f".dock-catcher {{ background: {layer_shell.CATCHER_BACKGROUND}; }}" in dock_window.CSS
+    assert f"window.click-catcher {{ background: {layer_shell.CATCHER_BACKGROUND}; }}" in frame.CSS
