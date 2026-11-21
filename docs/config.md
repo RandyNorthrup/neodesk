@@ -3,7 +3,10 @@
 NeoDesk reads one file: `$XDG_CONFIG_HOME/neodesk/config.toml` (normally `~/.config/neodesk/config.toml`). It is
 created with every default the first time NeoDesk reads it (when the resident host or the file index starts, or on
 `neodesk config check` or `show`). NeoDesk Settings rewrites it; values you edit
-by hand are kept, comments are regenerated.
+by hand are kept, comments are regenerated. The running resident host and the bar follow the file: a change saved by
+hand applies at once, without a restart (a `theme` changed this way recolours NeoDesk; `neodesk theme apply` also
+themes the other programs). A file that does not parse is ignored until it does, and the running desktop keeps its
+settings meanwhile.
 
 An unknown section or key, a value of the wrong type or outside its range, or a list with duplicates stops NeoDesk
 with a message naming the file, line and key. Colours, image paths and folders are checked where they are used: a bad

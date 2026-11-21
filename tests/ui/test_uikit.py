@@ -8,12 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from neodesk import paths
 from tests.ui.harness import headless_sway
 
 pytestmark = pytest.mark.ui
 
 HERE = Path(__file__).parent
 PROBE_TIMEOUT_S = 60
+NO_BUS = "unix:path=/nonexistent/neodesk-test-system-bus"  # the host must not reach this computer's services
 
 
 def accessible_tree(
@@ -83,3 +85,21 @@ def test_overlay_closes_on_escape_and_outside_clicks_and_flip_respects_reduced_m
         "orb awake in new theme: True forest-green",
         "system reduced motion is a bool: True",
     ]
+
+
+def test_a_theme_reaches_every_surface_from_settings_or_the_file(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}", "DBUS_SYSTEM_BUS_ADDRESS": NO_BUS}
+    with headless_sway(tmp_path) as session:
+        proc = subprocess.run(  # noqa: S603 - our interpreter and our own script
+            [sys.executable, str(HERE / "surfaces_theme.py")],
+            env=session.env | env,
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_S,
+            check=False,
+        )
+    assert proc.stdout.splitlines() == [
+        "a theme chosen in Settings reaches every surface: True",
+        "and so does one written into the file: True",
+    ], proc.stderr[-3000:]

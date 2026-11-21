@@ -1,5 +1,6 @@
 """AC-DOCK-1/3/4/5 and AC-DOCKSET-2 (arc spacing, magnification) in the real dock, AC-A11Y-1 for its controls."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -94,3 +95,41 @@ def test_dock_controls_are_named(xdg_env: paths.XdgDirs, tmp_path: Path, monkeyp
     buttons = [n for n in nodes if n["interactive"]]
     assert {n["name"] for n in buttons} >= {"NeoDesk dock", "All applications", "Test Browser", "Calculator"}
     assert all(n["name"] for n in buttons)
+
+
+def test_a_tile_starts_its_app_through_the_real_launch_path(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    """AC-DOCK-4 end to end: the tile, launching.launch_app, gio launch, systemd-run and the app itself.
+
+    Only systemd-run is the test's own (the real one would put the app in this computer's user manager): it records
+    how it was asked and runs the command.
+    """
+    data = tmp_path / "data"
+    (data / "applications").mkdir(parents=True)
+    launched, record = tmp_path / "launched", tmp_path / "systemd-run.args"
+    (data / "applications" / "launch-probe.desktop").write_text(
+        f'[Desktop Entry]\nType=Application\nName=Launch Probe\nExec=sh -c "echo ran > {launched}"\n', encoding="utf-8"
+    )
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    fake = tools / "systemd-run"
+    fake.write_text(
+        f'#!/bin/sh\nprintf "%s\\0" "$@" > {record}\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    root = Path(__file__).resolve().parents[2]
+    env = {
+        "HOME": str(xdg_env.home),
+        "XDG_DATA_DIRS": str(data),
+        "XDG_DATA_HOME": str(data),
+        "GSETTINGS_SCHEMA_DIR": "/usr/share/glib-2.0/schemas",
+        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": f"{root / 'src'}:{root}",
+        "NEODESK_TEST_LAUNCHED": str(launched),
+        "NEODESK_TEST_SYSTEMD_RUN": str(record),
+    }
+    assert run("dock_launch.py", tmp_path, env) == [
+        "the tile starts its app: True",
+        "in its own systemd scope, through gio launch: True",
+        "and the dock folds back into the orb: True",
+    ]

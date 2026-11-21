@@ -122,6 +122,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 - All applications rebuilt every tile and started another package query each time it opened, which held the warm
   host up to seconds under load; it now reuses its tiles, reads the app list again only when apps are installed or
   removed (an app installed while it shows appears at once), and reads the packages once per app list.
+- A config file edited by hand reached the bar at once but the resident host (dock, launcher, wallpaper, theme)
+  only after a restart; it follows the file now. A theme chosen in Settings recoloured NeoDesk's stylesheet but not
+  the orb or the recreated surfaces.
 - The image viewer enlarged pictures smaller than the window past their actual size while its zoom said 100 %, and a
   long error message (an unreadable file) widened the window past the screen.
 - Default apps: resetting a default removed the type's other associations, setting one added an association, and

@@ -4,7 +4,7 @@ import logging
 
 from gi.repository import Gio, GLib
 
-from neodesk import app_overrides, config, desktop_entries, ipc, launching, paths
+from neodesk import app_overrides, config, config_watch, desktop_entries, ipc, launching, paths
 from neodesk.all_apps.window import AllApps
 from neodesk.bar import theming
 from neodesk.compositor.base import CompositorError
@@ -111,6 +111,8 @@ class Surfaces:
         self.dock.show()
         self.desktop = Desktop(xdg)
         self.desktop.on_config_changed.append(self._config_changed)
+        self._applied = cfg  # the settings the surfaces show (a save by Settings is applied once, not again)
+        self.config_follow = config_watch.Follow(xdg.config_file, self._file_changed, "the warm host")
         hypr = HyprStore(xdg, self.compositor.eval_lua, self.compositor.reload)
         try:
             dock_page.apply_wake_key(hypr, cfg.dock.wake_key)
@@ -128,7 +130,7 @@ class Surfaces:
         apply_theme = appearance.apply_in_background(self.desktop)
         self.settings = Settings(
             [
-                appearance.Appearance(self.desktop, Interface(), hypr, self.stylesheet.use, apply_theme).spec(),
+                appearance.Appearance(self.desktop, Interface(), hypr, self._restyle, apply_theme).spec(),
                 dock_page.DockPage(self.desktop, hypr, self.compositor).spec(),
                 network_page.NetworkPage(network).spec(),
                 bluetooth_page.BluetoothPage(bluetooth, sound).spec(),
@@ -190,7 +192,23 @@ class Surfaces:
         settings = config.with_value(config.load(self.desktop.dirs.config_file), "dock", "pinned", pinned).dock
         self.dock.set_pins(resolve_pins(settings, desktop_entries.installed()))
 
+    def _restyle(self, theme: model.Theme, look: config.AppearanceConfig | None = None) -> None:
+        """Every surface in ``theme`` (and the glass ``look``): the stylesheet, the orb and the recreations' CSS."""
+        self.stylesheet.use(theme, look)
+        self.dock.orb.set_theme(self.stylesheet.theme)
+        theming.use(self.stylesheet.theme)
+
+    def _file_changed(self, changed: config.Config) -> None:
+        """The config file changed outside Settings (by hand, or another process): apply what differs."""
+        if changed == self._applied:
+            return  # Settings' own save, already applied
+        previous = self._applied
+        self._config_changed(changed)
+        if changed.appearance != previous.appearance:
+            self._restyle(model.builtin(changed.appearance.theme), changed.appearance)
+
     def _config_changed(self, changed: config.Config) -> None:
+        self._applied = changed
         self.dock.apply_settings(changed.dock, desktop_entries.installed())
         self.dock.set_reduced_motion(changed.appearance.animations != "full")  # All applications reads it on opening
         self.launcher.env.settings = changed.search
@@ -203,11 +221,9 @@ class Surfaces:
             msg = "theme: expected a theme name"
             raise ValueError(msg)  # noqa: TRY004 - a bad request argument; ipc.dispatch reports ValueErrors
         try:
-            self.stylesheet.use(model.builtin(key))
+            self._restyle(model.builtin(key))
         except model.ThemeError as err:
             raise ValueError(str(err)) from err
-        self.dock.orb.set_theme(self.stylesheet.theme)
-        theming.use(self.stylesheet.theme)
         return {"theme": key}
 
     def dock_request(self, args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:

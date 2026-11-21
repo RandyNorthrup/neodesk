@@ -18,21 +18,12 @@ gi.require_version("GLibUnix", "2.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, GLibUnix, Gtk  # noqa: E402 - must follow gi.require_version
 
-from neodesk import config, paths  # noqa: E402
+from neodesk import config, config_watch, paths  # noqa: E402
 from neodesk.bar import bars, sources, theming  # noqa: E402
 from neodesk.settings.backends import network as net  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 
 log = logging.getLogger(__name__)
-RELOAD_DELAY_MS = 100  # a save is several file events: read the file once they have settled
-RELOAD_EVENTS = frozenset(
-    {
-        Gio.FileMonitorEvent.CHANGES_DONE_HINT,
-        Gio.FileMonitorEvent.CREATED,
-        Gio.FileMonitorEvent.MOVED_IN,
-        Gio.FileMonitorEvent.RENAMED,  # NeoDesk saves the config by renaming a finished copy over it
-    }
-)
 
 
 class Reload:
@@ -40,32 +31,14 @@ class Reload:
 
     def __init__(self, path: Path, apply: Callable[[config.Config], None], stop: Callable[[], None]) -> None:
         """Watch ``path``; ``apply`` gets the new settings, ``stop`` ends the bar."""
-        self.path, self.apply, self.stop = path, apply, stop
-        self._pending = 0
-        self.monitor = Gio.File.new_for_path(str(path)).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
-        self.monitor.connect("changed", self._changed)
+        self.apply, self.stop = apply, stop
+        self.follow = config_watch.Follow(path, self._changed, "the bar")
 
-    def _changed(
-        self, _monitor: Gio.FileMonitor, _file: Gio.File, _other: Gio.File | None, event: Gio.FileMonitorEvent
-    ) -> None:
-        if event not in RELOAD_EVENTS:
-            return
-        if self._pending:
-            GLib.source_remove(self._pending)
-        self._pending = GLib.timeout_add(RELOAD_DELAY_MS, self._reload)
-
-    def _reload(self) -> bool:
-        self._pending = 0
-        try:
-            settings = config.parse(self.path.read_text(encoding="utf-8"), self.path)
-        except (OSError, config.ConfigError) as error:
-            log.warning("the bar keeps its settings: %s", error)  # a half-edited file must not take the bar down
-            return False
+    def _changed(self, settings: config.Config) -> None:
         if settings.bar.enabled:
             self.apply(settings)
         else:
             self.stop()
-        return False
 
 
 def feeds() -> bars.Feeds:
@@ -116,5 +89,5 @@ def serve(dirs: paths.XdgDirs, settings: config.Config) -> int:
         GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signum, stop)
     display.connect("closed", lambda *_: loop.quit())
     loop.run()
-    reload.monitor.cancel()
+    reload.follow.monitor.cancel()
     return 0

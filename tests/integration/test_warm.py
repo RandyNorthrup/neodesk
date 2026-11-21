@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from neodesk import ipc
+from neodesk import ipc, paths
 from neodesk.osd.card import window as osd_window
 from tests.ui.harness import Session, headless_sway
 
@@ -196,20 +196,43 @@ def test_switcher_requests_toggle_and_reject_bad_arguments(warm_host: tuple[Sess
             timed(sock, ipc.Request("switcher", {"preview": preview}))
 
 
+CARD = f"{1280 - osd_window.MARGIN - osd_window.WIDTH // 2},{osd_window.MARGIN + 6} 1x1"  # the OSD card's glass
+
+
+def card_glass(session: Session, sock: Path) -> bytes:
+    """Show the volume card and read one pixel of its glass."""
+    timed(sock, ipc.Request("osd", {"action": "show-volume"}))
+    time.sleep(CARD_SETTLE_S)  # the card is drawn on the next frame
+    env = {k: v for k, v in session.env.items() if k != "LD_PRELOAD"}
+    shot = subprocess.run(["/usr/bin/grim", "-t", "ppm", "-g", CARD, "-"], env=env, capture_output=True, check=True)  # noqa: S603
+    return shot.stdout[-3:]
+
+
 def test_a_theme_change_recolours_the_hosts_recreated_surfaces(warm_host: tuple[Session, Path]) -> None:
     """The key OSD card (like the switcher, power menu and viewer, written in Rose Gold) follows the theme."""
     session, sock = warm_host
-    card = f"{1280 - osd_window.MARGIN - osd_window.WIDTH // 2},{osd_window.MARGIN + 6} 1x1"  # the card's glass
-    env = {k: v for k, v in session.env.items() if k != "LD_PRELOAD"}
 
     def glass() -> bytes:
-        time.sleep(CARD_SETTLE_S)  # the card is drawn on the next frame
-        shot = subprocess.run(["/usr/bin/grim", "-t", "ppm", "-g", card, "-"], env=env, capture_output=True, check=True)  # noqa: S603
-        return shot.stdout[-3:]
+        return card_glass(session, sock)
 
-    timed(sock, ipc.Request("osd", {"action": "show-volume"}))
     rose = glass()
     assert timed(sock, ipc.Request("theme", {"theme": "slate"})) == {"theme": "slate"}
-    timed(sock, ipc.Request("osd", {"action": "show-volume"}))
     slate = glass()
     assert rose != slate, f"the card kept its colour: {rose!r}"
+
+
+def test_a_config_file_edited_by_hand_reaches_the_running_host(warm_host: tuple[Session, Path], tmp_path: Path) -> None:
+    """The host follows config.toml as the bar does: no restart for a hand edit (or another program's save)."""
+    session, sock = warm_host
+    path = paths.resolve(session.env | {"HOME": str(tmp_path / "home")}).config_file
+    rose = card_glass(session, sock)
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('theme = "rose-gold"', 'theme = "slate"'), encoding="utf-8"
+    )
+    deadline = time.monotonic() + READY_TIMEOUT_S
+    while card_glass(session, sock) == rose and time.monotonic() < deadline:
+        pass
+    assert card_glass(session, sock) != rose, "the host kept the theme the file no longer names"
+    path.write_text("[appearance]\ntheme = 3\n", encoding="utf-8")  # a broken file is ignored: the host keeps going
+    time.sleep(CARD_SETTLE_S)
+    assert timed(sock, ipc.Request("ping")) is not None
