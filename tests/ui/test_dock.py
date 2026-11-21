@@ -133,3 +133,16 @@ def test_a_tile_starts_its_app_through_the_real_launch_path(xdg_env: paths.XdgDi
         "in its own systemd scope, through gio launch: True",
         "and the dock folds back into the orb: True",
     ]
+
+
+def test_the_running_dock_acts_on_its_settings(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    """AC-DOCKSET-1, -2: wake on approach, the wake distance and the animation speed change what the dock does."""
+    root = Path(__file__).resolve().parents[2]
+    env = app_env(tmp_path, xdg_env) | {"PYTHONPATH": f"{root / 'src'}:{root}"}
+    assert run("dock_settings.py", tmp_path, env) == [
+        "by default the pointer near the orb wakes it: True",
+        "with wake on approach off it does not: True",
+        "a shorter wake distance leaves it asleep there: True",
+        "a longer one wakes it from farther: True",
+        "the animation speed sets how long the burst takes: True",
+    ]
