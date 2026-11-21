@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -118,10 +119,31 @@ def _systemctl(args: Sequence[str]) -> int:
     return proc.returncode
 
 
-def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool) -> int:
-    from neodesk import migrate  # noqa: PLC0415 - keeps other commands light
+def _waybar(action: str) -> int:
+    """pgrep/pkill on the running Waybar (by its exact process name)."""
+    tool = shutil.which(action) or action
+    return subprocess.run([tool, "-x", "waybar"], capture_output=True, check=False).returncode  # noqa: S603
 
-    work = migrate.Migration(migrate.Layout.of(dirs), _systemctl)
+
+def _stop_waybar() -> None:
+    _waybar("pkill")  # nothing to stop is fine: Waybar may have ended on its own
+
+
+def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool, bar: bool) -> int:
+    from neodesk import launching, migrate  # noqa: PLC0415 - keeps other commands light
+
+    if bar:
+        work: migrate.Migration | migrate.BarSwitch = migrate.BarSwitch(
+            migrate.BarLayout(dirs.config_home, dirs.state_dir),
+            _systemctl,
+            waybar_running=lambda: _waybar("pgrep") == 0,
+            stop_waybar=_stop_waybar,
+            start_waybar=lambda: launching.spawn(["waybar"]),
+        )
+        finished = "Waybar is back." if rollback else "NeoDesk's bar is on (and starts with the session)."
+    else:
+        work = migrate.Migration(migrate.Layout.of(dirs), _systemctl)
+        finished = "Rolled back." if rollback else "Migrated. Log out and in once so Hyprland reloads everything."
     try:
         steps = work.rollback() if rollback else work.run()
     except migrate.MigrationError as err:
@@ -129,7 +151,7 @@ def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool) -> int:
         return EXIT_FAILED
     for step in steps:
         print(step)
-    print("Rolled back." if rollback else "Migrated. Log out and in once so Hyprland reloads everything.")
+    print(finished)
     return EXIT_OK
 
 
@@ -243,6 +265,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("ping", help="check that the warm host answers")
     migrate = sub.add_parser("migrate", help="replace the desktop-menus prototypes with NeoDesk (or undo it)")
     migrate.add_argument("--rollback", action="store_true", help="put everything back as it was before")
+    migrate.add_argument("--bar", action="store_true", help="NeoDesk's bar in place of Waybar (with --rollback: back)")
     return parser
 
 
@@ -261,7 +284,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "theme": lambda: _theme_command(args, dirs),
         "warm": lambda: _warm_command(dirs),
         "bar": lambda: _bar_command(dirs),
-        "migrate": lambda: _migrate_command(dirs, rollback=args.rollback),
+        "migrate": lambda: _migrate_command(dirs, rollback=args.rollback, bar=args.bar),
     }
     return commands[args.command]()
 

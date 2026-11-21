@@ -61,6 +61,8 @@ All notable changes to NeoDesk are recorded here. The format follows
   (UPower, power profiles, keep awake), Bluetooth (a BlueZ cache kept current by its signals, pairing agent) and
   Wi-Fi & VPN (NetworkManager). A second click on an item closes its flyout; a click on another item swaps them.
 - The bar follows its settings: changes to `[bar]` apply at once, and `enabled = false` ends it.
+- `neodesk migrate --bar [--rollback]`: NeoDesk's bar takes over from Waybar with Waybar's settings (desktop-menus'
+  flyout scripts give way to the built-in flyouts), and Waybar comes back byte-identical on rollback.
 
 ### Changed
 

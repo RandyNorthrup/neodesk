@@ -65,11 +65,19 @@ hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
 
 ## Using NeoDesk's bar
 
-The package installs `neodesk-bar.service` but does not enable it. To replace Waybar, set `[bar] enabled = true` in
-`~/.config/neodesk/config.toml`, remove Waybar from Hyprland's autostart, and run:
+The package installs `neodesk-bar.service` but does not enable it. To replace Waybar:
 
 ```sh
-systemctl --user enable --now neodesk-bar.service
+neodesk migrate --bar
+```
+
+It copies Waybar's click commands and the workspace-preview plugin's settings into `[bar]` (clicks that opened the
+desktop-menus flyouts are left empty: the bar has those flyouts built in), sets `enabled = true`, takes the
+`hl.exec_cmd("waybar")` line out of `hyprland.lua`, stops Waybar and enables `neodesk-bar.service`. Every file it
+changes is kept as `<name>.before-neodesk-bar`. To go back to Waybar:
+
+```sh
+neodesk migrate --bar --rollback
 ```
 
 ## Removing NeoDesk

@@ -253,3 +253,212 @@ def _remove_created(created: dict[str, str]) -> list[str]:
         elif path.is_file():
             done.append(f"kept {path} (changed since the migration)")
     return done
+
+
+# ── The bar: NeoDesk's bar takes over from Waybar ────────────────────────────────────────────────────────────────────
+
+BAR_BACKUP = ".before-neodesk-bar"
+BAR_MANIFEST = "bar-migration.json"
+BAR_UNIT = "neodesk-bar"
+_WAYBAR_START = re.compile(r'^[ \t]*hl\.exec_cmd\("waybar[^"]*"\)[ \t]*(--[^\n]*)?\n', re.MULTILINE)
+WAYBAR_ITEMS = {
+    "clock": "clock",
+    "bluetooth": "bluetooth",
+    "network": "network",
+    "pulseaudio": "volume",
+    "battery": "battery",
+}
+BUILT_IN_FLYOUTS = frozenset({"clock-menu", "bt-menu", "wifi-menu", "audio-menu", "battery-menu"})  # desktop-menus'
+PREVIEW_KEYS = {
+    "width": "preview_width",
+    "wallpaper": "preview_wallpaper",
+    "wallpaper-fit": "preview_wallpaper_fit",
+    "background": "preview_background",
+}  # waybar-workspace-preview's options
+
+
+def strip_jsonc(text: str) -> str:
+    """JSON from Waybar's JSONC: comments and trailing commas removed (strings are left alone)."""
+    out, i, in_string = [], 0, False
+    while i < len(text):
+        char = text[i]
+        if in_string:
+            out.append(char)
+            if char == "\\":
+                out.append(text[i + 1 : i + 2])
+                i += 1
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+            out.append(char)
+        elif text.startswith("//", i):
+            i = text.find("\n", i)
+            if i < 0:
+                break
+            continue
+        elif text.startswith("/*", i):
+            i = text.find("*/", i) + 2 if text.find("*/", i) >= 0 else len(text)
+            continue
+        else:
+            out.append(char)
+        i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def bar_settings(waybar: dict[str, object]) -> dict[str, config.Value]:
+    """[bar] values equivalent to Waybar's config: its click commands and its thumbnail plugin's options.
+
+    A click that ran one of desktop-menus' flyout scripts is left empty: the bar has that flyout built in.
+    """
+    found: dict[str, config.Value] = {}
+    for module, item in WAYBAR_ITEMS.items():
+        settings = waybar.get(module)
+        if not isinstance(settings, dict):
+            continue
+        for click, key in (("on-click", f"{item}_click"), ("on-click-right", f"{item}_right_click")):
+            command = settings.get(click)
+            if not isinstance(command, str) or key not in config.BarConfig.__dataclass_fields__:
+                continue
+            script = Path(shlex.split(command)[0]).name if command.strip() else ""
+            found[key] = "" if script in BUILT_IN_FLYOUTS else command
+    preview = waybar.get("cffi/workspace-preview")
+    if isinstance(preview, dict):
+        for option, key in PREVIEW_KEYS.items():
+            if isinstance(value := preview.get(option), str | int) and not isinstance(value, bool):
+                found[key] = value
+    return found
+
+
+@dataclass(frozen=True)
+class BarLayout:
+    """Where Waybar's and NeoDesk's settings live (tests point these at a temporary home)."""
+
+    config_home: Path
+    state_dir: Path
+
+    @property
+    def waybar_config(self) -> Path:
+        """Waybar's configuration."""
+        return self.config_home / "waybar" / "config.jsonc"
+
+    @property
+    def hyprland_lua(self) -> Path:
+        """Hyprland's configuration (it starts Waybar)."""
+        return self.config_home / "hypr" / "hyprland.lua"
+
+    @property
+    def config_file(self) -> Path:
+        """NeoDesk's configuration."""
+        return self.config_home / paths.APP_NAME / paths.CONFIG_FILE_NAME
+
+    @property
+    def manifest(self) -> Path:
+        """What the switch did."""
+        return self.state_dir / BAR_MANIFEST
+
+
+class BarSwitch:
+    """NeoDesk's bar in place of Waybar, and back (``neodesk migrate --bar [--rollback]``)."""
+
+    def __init__(
+        self,
+        layout: BarLayout,
+        systemctl: Systemctl,
+        waybar_running: Callable[[], bool],
+        stop_waybar: Callable[[], None],
+        start_waybar: Callable[[], None],
+    ) -> None:
+        """``systemctl`` runs ``systemctl --user``; the waybar callables find, stop and start the running Waybar."""
+        self.layout, self.systemctl = layout, systemctl
+        self.waybar_running, self.stop_waybar, self.start_waybar = waybar_running, stop_waybar, start_waybar
+
+    def done(self) -> bool:
+        """Whether NeoDesk's bar has taken over (and not been rolled back)."""
+        return self.layout.manifest.is_file()
+
+    def _neodesk_config(self) -> str:
+        settings = config.load(self.layout.config_file) if self.layout.config_file.is_file() else config.DEFAULT
+        found: dict[str, config.Value] = {}
+        if self.layout.waybar_config.is_file():
+            text = strip_jsonc(self.layout.waybar_config.read_text(encoding="utf-8"))
+            try:
+                waybar = json.loads(text)
+            except ValueError as err:
+                msg = f"{self.layout.waybar_config} could not be read ({err}); nothing was changed"
+                raise MigrationError(msg) from err
+            found = bar_settings(waybar if isinstance(waybar, dict) else {})
+        for key, value in {**found, "enabled": True}.items():
+            settings = config.with_value(settings, "bar", key, value)
+        return config.render(settings)
+
+    def _plan(self) -> list[tuple[Path, str]]:
+        edits = [(self.layout.config_file, self._neodesk_config())]
+        if self.layout.hyprland_lua.is_file():
+            before = self.layout.hyprland_lua.read_text(encoding="utf-8")
+            after = _WAYBAR_START.sub("", before)
+            if after != before:
+                edits.append((self.layout.hyprland_lua, after))
+        return edits
+
+    def run(self) -> list[str]:
+        """Switch to NeoDesk's bar; returns what was done. Refuses to run twice, over a backup, or without the unit."""
+        if self.done():
+            msg = f"the bar has already taken over (see {self.layout.manifest}); use --bar --rollback first"
+            raise MigrationError(msg)
+        if self.systemctl(["cat", f"{BAR_UNIT}.service"]) != 0:
+            msg = f"{BAR_UNIT}.service not found: install the neodesk package first (nothing was changed)"
+            raise MigrationError(msg)
+        edits = self._plan()
+        for path, _after in edits:
+            if path.with_name(path.name + BAR_BACKUP).exists():
+                msg = f"{path.name}{BAR_BACKUP} already exists; move it away first so nothing is overwritten"
+                raise MigrationError(msg)
+        done: list[str] = []
+        edited: dict[str, str] = {}
+        created: dict[str, str] = {}
+        for path, after in edits:
+            if path.is_file():
+                backup = path.with_name(path.name + BAR_BACKUP)
+                backup.write_bytes(path.read_bytes())
+                edited[str(path)] = _sha(backup)
+                done.append(f"edited {path.name} (kept {backup.name})")
+                path.write_text(after, encoding="utf-8")
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(after, encoding="utf-8")
+                created[str(path)] = _sha(path)
+                done.append(f"created {path.name}")
+        record = {"edited": edited, "created": created, "waybar_was_running": self.waybar_running()}
+        self.layout.manifest.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.manifest.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        if record["waybar_was_running"]:
+            self.stop_waybar()
+            done.append("stopped Waybar")
+        self.systemctl(["enable", "--now", f"{BAR_UNIT}.service"])
+        done.append(f"started {BAR_UNIT}")
+        return done
+
+    def rollback(self) -> list[str]:
+        """Put Waybar back: the files byte-identical, NeoDesk's bar off, Waybar started if it was running."""
+        if not self.done():
+            msg = "nothing to roll back: NeoDesk's bar has not taken over"
+            raise MigrationError(msg)
+        record = json.loads(self.layout.manifest.read_text(encoding="utf-8"))
+        for name, digest in record["edited"].items():  # check every copy before touching anything
+            backup = Path(name).with_name(Path(name).name + BAR_BACKUP)
+            if not backup.is_file() or _sha(backup) != digest:
+                msg = f"{backup} is missing or changed since the switch; nothing was rolled back"
+                raise MigrationError(msg)
+        self.systemctl(["disable", "--now", f"{BAR_UNIT}.service"])
+        done = [f"stopped {BAR_UNIT}"]
+        for name in record["edited"]:
+            path = Path(name)
+            path.with_name(path.name + BAR_BACKUP).replace(path)
+            done.append(f"restored {path.name}")
+        done += _remove_created(record.get("created", {}))
+        if record.get("waybar_was_running"):
+            self.start_waybar()
+            done.append("started Waybar")
+        self.layout.manifest.unlink()
+        return done

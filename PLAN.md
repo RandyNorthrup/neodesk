@@ -218,7 +218,7 @@ Missing features (the brief or a criterion asks for them; they are not built):
 
 - Dock: arc spacing and magnification (brief, Settings > Dock, Advanced; AC-DOCKSET-2) exist in neither the config,
   the dock nor Settings (TASK-M6-SHELL).
-- Bar: the tray menus' rose gold style, theming from the theme tokens, and the switch-over from Waybar (TASK-BAR).
+- Bar: the tray menus' rose gold style and theming from the theme tokens (TASK-BAR).
 
 Owner decisions:
 
@@ -248,6 +248,11 @@ Criteria only partly proven by tests (the behaviour exists; these parts have no 
 | AC-A11Y-1 | the launcher, All applications, the bar and flyouts are not walked; keyboard reach is not asserted |
 | AC-BAR-1 | neodesk-bar.service; "without polling" (the battery has a minute timer) |
 | AC-BAR-6 | pixel identity of the flyouts (compared by hand, no goldens); no program started; the power flyout following changes while open |
+
+Hazard on the owner's machine: `~/.local/state/neodesk/migration.json` was written by an earlier `neodesk migrate`
+that still moved the desktop-menus scripts and edited Waybar's configuration; those files were restored by hand
+since. A `neodesk migrate --rollback` now would put back stale copies (this morning's `hyprland.lua` among them)
+over the current files. It must be reconciled with the owner before any rollback.
 
 Performance findings (for the performance pass):
 
@@ -623,7 +628,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-BAR-3",
         "AC-BAR-4",
         "AC-BAR-5",
-        "AC-BAR-6"
+        "AC-BAR-6",
+        "AC-BAR-7"
       ],
       "superseded_by": null
     }
@@ -1529,6 +1535,18 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "given": "The clock, volume, battery, Bluetooth or network item with no command configured",
       "when": "It is clicked",
       "then": "Its flyout opens inside the bar's process (no program started), recreated from desktop-menus' clock, sound, power, bt-menu and wifi-menu: the same rows, labels, order, actions and notifications, identical to the pixel with the same data; it follows its source (timedated, WirePlumber, UPower and systemd, BlueZ, NetworkManager) by signal while open, a second click or Esc closes it, and its questions (which profile, are you sure, pairing codes) are asked in flyouts of the same style",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-BAR-7",
+      "requirement": "REQ-BAR",
+      "given": "Waybar started by Hyprland with the owner's config",
+      "when": "neodesk migrate --bar runs (and later --bar --rollback)",
+      "then": "[bar] gets Waybar's click commands (desktop-menus' flyout scripts give way to the built-in flyouts) and the workspace-preview settings, enabled = true; Waybar's start line leaves hyprland.lua; Waybar stops and neodesk-bar.service is enabled; every changed file is kept as .before-neodesk-bar, and the rollback restores them byte-identical, disables the bar and starts Waybar again",
       "checks": [
         "behavior",
         "red"
@@ -2451,7 +2469,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-BAR-3",
         "AC-BAR-4",
         "AC-BAR-5",
-        "AC-BAR-6"
+        "AC-BAR-6",
+        "AC-BAR-7"
       ],
       "depends_on": [
         "TASK-M6-SHELL"
@@ -2716,6 +2735,18 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "tests/ui/waiting.py",
           "action": "create"
+        },
+        {
+          "path": "src/neodesk/migrate.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/unit/test_migrate_bar.py",
+          "action": "create"
+        },
+        {
+          "path": "docs/install.md",
+          "action": "modify"
         }
       ],
       "status": "active",

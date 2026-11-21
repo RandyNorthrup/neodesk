@@ -32,8 +32,7 @@ makepkg -si
 systemctl --user enable --now neodesk-warm.service neodesk-indexer.service
 ```
 
-To use NeoDesk's bar instead of Waybar, set `[bar] enabled = true` in the config, stop Waybar from starting, and
-`systemctl --user enable --now neodesk-bar.service`.
+To use NeoDesk's bar instead of Waybar, run `neodesk migrate --bar` (`--bar --rollback` puts Waybar back).
 
 ## Commands
 
@@ -53,6 +52,7 @@ To use NeoDesk's bar instead of Waybar, set `[bar] enabled = true` in the config
 | `neodesk apps` | Open or close All applications |
 | `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `sound`, `display`, `power`, `lock`, `notifications`, `keyboard`, `datetime`, `installed-apps`, `default-apps`, `wallpaper`, `privacy`, `about`) |
 | `neodesk migrate [--rollback]` | Replace the desktop-menus prototypes with NeoDesk, or put them back ([docs/install.md](docs/install.md)) |
+| `neodesk migrate --bar [--rollback]` | NeoDesk's bar in place of Waybar, with Waybar's settings, or Waybar back |
 | `neodesk indexer serve` | Run the file index (normally `neodesk-indexer.service`) |
 | `neodesk indexer search WORDS` | Search file and folder names |
 | `neodesk indexer status` / `rebuild` | Show index counts / rebuild it now |

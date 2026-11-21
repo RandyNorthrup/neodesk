@@ -1121,6 +1121,15 @@ DRILLS = [
         r"FAILED .*test_a_changed_click_command_applies_at_once",
     ),
     Drill(
+        "bar-switch-built-in-flyouts",
+        "the switch-over test rejects copying desktop-menus' flyout scripts instead of using the built-in flyouts",
+        "src/neodesk/migrate.py",
+        'found[key] = "" if script in BUILT_IN_FLYOUTS else command',
+        "found[key] = command",
+        _pytest("tests/unit/test_migrate_bar.py"),
+        r"FAILED .*test_waybar_settings_become_bar_settings",
+    ),
+    Drill(
         "wifi-one-row-per-network",
         "the Wi-Fi flyout test rejects a network listed once per access point",
         "src/neodesk/bar/flyouts/network.py",
