@@ -65,6 +65,8 @@ All notable changes to NeoDesk are recorded here. The format follows
   Wi-Fi & VPN (NetworkManager). A second click on an item closes its flyout; a click on another item swaps them.
 - The bar follows its settings: changes to `[bar]` apply at once, and `enabled = false` ends it.
 - The bar, its flyouts, tray menus and tooltips follow the desktop theme, at once when it changes.
+- The bar's five flyouts are pixel-compared against desktop-menus' own pictures of the same data (14 states, the
+  whole output).
 - The bar's item tooltips, as Waybar showed them (pixel-compared with Waybar's): the network item's text, the
   default output's name on the volume item, and the battery's "Empty in 2 h 25 min" / "Full in 1 h 7 min" estimate
   or its state; none on the clock or Bluetooth. They have GTK 3's look, wrapping, hover and browse timing and

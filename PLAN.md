@@ -231,7 +231,7 @@ Criteria only partly proven by tests (the behaviour exists; these parts have no 
 | AC-DOCK-2 | Super+F not toggling the dock: Hyprland's release-bind rule, checkable only on the real session (a nested Hyprland 0.56 needs xdg_wm_base 6, which Sway lacks); the bind's form is tested |
 | AC-INPUT-2 | disable while typing; Hyprland applying the settings (the Lua sent to it is tested) |
 | AC-DATETIME-1 | timedated keeping the zone and automatic time across a restart (a mock cannot show it) |
-| AC-BAR-6 | pixel identity of the flyouts (compared by hand, no goldens); no program started; the power flyout following changes while open |
+| AC-BAR-6 | no program started; the power flyout following changes while open (pixel identity: tests/ui/test_flyouts.py against goldens drawn by desktop-menus itself, 14 states; NeoDesk differs on purpose in two ways: no GTK blue on sliders or focused fields, and the clock flyout with automatic time off is centred under the clock, where the original centred it before timedated answered and then grew to the right) |
 
 Reconciled on the owner's machine (2026-11-20): `migration.json` had been written by an earlier `neodesk migrate`
 whose files were partly restored by hand since, and a rollback restored whole files; both records were rebuilt as
