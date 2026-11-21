@@ -35,6 +35,7 @@ WAVE_INSET = 0.18  # lobes stay inside the disc
 FEATHER_START = 0.82  # the disc is solid to 82 % of its radius, then fades out
 REST_FPS = 20
 ACTIVE_FPS = 60
+FRAME_SLACK_US = 1000  # frame times jitter around the period: a 60 Hz frame 16 666 us after the last counts
 MS_PER_S, US_PER_S = 1000, 1_000_000
 GLOW_ALPHA = 0.55
 GLOW_OFFSET = 0.45  # glow centres sit this far out (of the radius)
@@ -158,6 +159,15 @@ def spots(t: float, theme: Theme, width: float, height: float, *, awake: bool) -
     return found
 
 
+def frame_due(now_us: int, last_us: int) -> bool:
+    """Whether the awake orb draws a frame at ``now_us``, its last drawn at ``last_us`` (at most ACTIVE_FPS a second).
+
+    Frame times jitter around the display's period, so a frame counts if it is due within FRAME_SLACK_US: with the
+    exact period, a 60 Hz display's frames 16 666 us apart missed the 16 666.7 us mark and every other one was dropped.
+    """
+    return now_us - last_us >= US_PER_S / ACTIVE_FPS - FRAME_SLACK_US
+
+
 def _rgb(colour: Rgb) -> tuple[float, float, float]:
     return colour.r / CHANNEL_MAX, colour.g / CHANNEL_MAX, colour.b / CHANNEL_MAX
 
@@ -236,7 +246,7 @@ class OrbWidget(Gtk.GLArea):
 
     def _tick(self, _widget: Gtk.Widget, clock: object) -> bool:
         now = clock.get_frame_time()  # type: ignore[attr-defined]  # Gdk.FrameClock
-        if now - self._last_frame_us >= US_PER_S / ACTIVE_FPS:
+        if frame_due(now, self._last_frame_us):
             self._t = now / US_PER_S
             self._last_frame_us = now
             self.queue_render()

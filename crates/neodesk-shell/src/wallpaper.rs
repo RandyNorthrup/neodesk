@@ -128,6 +128,7 @@ struct State {
     surfaces: HashMap<String, Surface>,
     images: HashMap<String, Shown>,
     monitors: gio::ListModel,
+    unnamed: Vec<gtk::gdk::Monitor>,
 }
 
 /// Background surfaces for every monitor.
@@ -152,6 +153,7 @@ impl Wallpaper {
                 surfaces: HashMap::new(),
                 images: HashMap::new(),
                 monitors: monitors.clone(),
+                unnamed: Vec::new(),
             })),
         };
         let weak = Rc::downgrade(&wallpaper.state);
@@ -181,10 +183,26 @@ impl Wallpaper {
     /// Match the surfaces to the monitors and draw the right background on each.
     pub fn sync(&self) {
         let monitors = self.state.borrow().monitors.clone();
-        let present: Vec<(String, gtk::gdk::Monitor)> = (0..monitors.n_items())
-            .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
-            .map(|m| (m.connector().map(|c| c.to_string()).unwrap_or_default(), m))
-            .collect();
+        let mut present: Vec<(String, gtk::gdk::Monitor)> = Vec::new();
+        for monitor in (0..monitors.n_items()).filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>()) {
+            match monitor.connector() {
+                Some(name) if !name.is_empty() => present.push((name.to_string(), monitor)),
+                _ => {
+                    // GTK lists a new monitor before it knows its name: its surface is made once it does (made
+                    // without a name, it stayed nameless and a second surface came for the name: fixed in both).
+                    let mut state = self.state.borrow_mut();
+                    if !state.unnamed.contains(&monitor) {
+                        state.unnamed.push(monitor.clone());
+                        let weak = Rc::downgrade(&self.state);
+                        monitor.connect_connector_notify(move |_| {
+                            if let Some(state) = weak.upgrade() {
+                                Self { state }.sync();
+                            }
+                        });
+                    }
+                }
+            }
+        }
         let gone: Vec<String> = {
             let state = self.state.borrow();
             state.surfaces.keys().filter(|name| !present.iter().any(|(n, _)| n == *name)).cloned().collect()

@@ -28,6 +28,8 @@ const WAVE_INSET: f64 = 0.18; // lobes stay inside the disc
 pub const REST_FPS: u32 = 20;
 /// The awake orb at most this many.
 pub const ACTIVE_FPS: f64 = 60.0;
+/// Frame times jitter around the display's period: a 60 Hz frame 16 666 µs after the last still counts.
+pub const FRAME_SLACK_US: f64 = 1000.0;
 const US_PER_S: f64 = 1_000_000.0;
 const MS_PER: u32 = 1000;
 const GLOW_ALPHA: f64 = 0.55;
@@ -174,6 +176,18 @@ pub fn spots(t: f64, theme: &Theme, width: f64, height: f64, awake: bool) -> Vec
         });
     }
     found
+}
+
+/// Whether the awake orb draws a frame at `now_us`, its last drawn at `last_us` (at most [`ACTIVE_FPS`] a second).
+///
+/// Frame times jitter around the display's period, so a frame counts if it is due within [`FRAME_SLACK_US`]: with
+/// the exact period, a 60 Hz display's frames 16 666 µs apart missed the 16 666.7 µs mark and every other one was
+/// dropped (fixed in both implementations).
+#[must_use]
+pub fn frame_due(now_us: i64, last_us: i64) -> bool {
+    #[allow(clippy::cast_precision_loss)] // microseconds between frames
+    let elapsed = (now_us - last_us) as f64;
+    elapsed >= US_PER_S / ACTIVE_FPS - FRAME_SLACK_US
 }
 
 #[allow(clippy::cast_possible_truncation)] // uniforms are 32-bit floats, as the reference handed them over
@@ -339,7 +353,7 @@ fn schedule(weak: &Weak<State>, area: &glib::WeakRef<gtk::GLArea>) {
             let Some(state) = weak.upgrade() else { return glib::ControlFlow::Break };
             let now = clock.frame_time();
             #[allow(clippy::cast_precision_loss)] // microseconds since boot
-            if (now - state.last_frame_us.get()) as f64 >= US_PER_S / ACTIVE_FPS {
+            if frame_due(now, state.last_frame_us.get()) {
                 state.t.set(now as f64 / US_PER_S);
                 state.last_frame_us.set(now);
                 area.queue_render();
@@ -421,6 +435,13 @@ fn render(area: &gtk::GLArea, state: &State) -> glib::Propagation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_awake_orb_draws_every_frame_of_a_60_hz_display() {
+        let frames = [0, 16_666, 33_333, 50_000, 66_666];
+        assert!(frames.windows(2).all(|pair| frame_due(pair[1], pair[0])));
+        assert!(!frame_due(8_333, 0), "a 120 Hz display's next frame is too soon");
+    }
 
     #[test]
     fn the_orb_is_ten_spots_dimmer_at_rest() {

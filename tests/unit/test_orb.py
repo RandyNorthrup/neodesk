@@ -1,5 +1,7 @@
+
 """Orb geometry: lobes pulse within bounds, layers turn in opposite directions (the twist)."""
 
+import itertools
 import math
 
 import pytest
@@ -59,3 +61,11 @@ def test_glows_dim_at_rest_and_lobes_stay_inside_the_disc() -> None:
     glows = slice(0, orb.GLOWS)
     assert all(r.alpha < a.alpha for r, a in zip(resting[glows], awake[glows], strict=True))
     assert all(max(s.rx, s.ry) <= 36 * (1 - orb.WAVE_INSET) + 1e-9 for s in awake[orb.GLOWS :])
+
+
+def test_the_awake_orb_draws_every_frame_of_a_60_hz_display_and_at_most_60_a_second() -> None:
+    frames = [0, 16_666, 33_333, 50_000, 66_666]  # a 60 Hz display's frame times, jittering around the period
+    drawn = [now for previous, now in itertools.pairwise(frames) if orb.frame_due(now, previous)]
+    assert drawn == frames[1:]
+    assert not orb.frame_due(8_333, 0), "a 120 Hz display's next frame is too soon"
+    assert orb.frame_due(16_667, 0)

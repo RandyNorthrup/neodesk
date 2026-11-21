@@ -1,0 +1,336 @@
+"""Drive the native desktop process (neodesk-shell) from outside, as a user and the desktop do.
+
+The same driver runs the Python warm host (the reference) where a scenario compares the two.
+
+A scenario starts the binary in the headless compositor with a private home, session bus and accessibility bus, then
+uses only what is outside the process: its socket's requests, simulated pointer and keys (Sway's seat commands and
+wtype), its accessibility tree (tests/ui/atspi_cli.py), the screen (grim) and the files it reads and writes.
+"""
+
+import contextlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from neodesk import ipc
+from tests.ui.harness import Session, headless_sway
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+ROOT = Path(__file__).resolve().parents[2]
+PYTHON_HOST = [sys.executable, "-m", "neodesk", "warm"]  # the reference, for side-by-side comparisons
+HERE = Path(__file__).parent
+APPS = HERE.parent / "fixtures" / "applications"
+BINARY = Path(os.environ.get("NEODESK_SHELL", ROOT / "target" / "debug" / "neodesk-shell"))
+NO_SYSTEM_BUS = "unix:path=/nonexistent/neodesk-test-system-bus"
+BUS_LAUNCHER = "/usr/lib/at-spi-bus-launcher"
+REGISTRY = "/usr/lib/at-spi2-registryd"
+GRIM, SWAYMSG = "/usr/bin/grim", "/usr/bin/swaymsg"
+INPUT = BINARY.parent / "examples" / "test_input"  # one virtual keyboard and pointer for the whole session
+READY_TIMEOUT_S = 15.0
+REQUEST_TIMEOUT_S = 10.0
+POLL_S = 0.05
+WAIT_S = 10.0
+A11Y_START_S = 1.0
+SCREEN = (1280, 800)
+FAKE_SYSTEMD_RUN = '#!/bin/sh\nprintf "%s\\0" "$@" >> {record}\nprintf "\\n" >> {record}\n'
+FAKE_RUN_AND_EXEC = (
+    '#!/bin/sh\nprintf "%s\\0" "$@" >> {record}\nprintf "\\n" >> {record}\n'
+    'while [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n'
+)
+
+
+@dataclass
+class Screen:
+    """A screenshot: width, height and RGB bytes, row by row."""
+
+    width: int
+    height: int
+    pixels: bytes
+
+    def at(self, x: int, y: int) -> tuple[int, int, int]:
+        """The colour at (x, y)."""
+        start = (y * self.width + x) * 3
+        r, g, b = self.pixels[start : start + 3]
+        return r, g, b
+
+    def brightness(self, box: tuple[int, int, int, int]) -> float:
+        """Mean of all channels over the box (x, y, width, height)."""
+        x0, y0, w, h = box
+        total = sum(sum(self.at(x, y)) for y in range(y0, y0 + h) for x in range(x0, x0 + w))
+        return total / (3 * w * h)
+
+
+def decode_ppm(data: bytes) -> Screen:
+    """A binary PPM (P6, 8 bits) as grim writes it."""
+    parts = data.split(maxsplit=4)
+    width, height = int(parts[1]), int(parts[2])
+    return Screen(width, height, parts[4][: width * height * 3])
+
+
+@dataclass
+class Shell:
+    """A running native desktop process and everything outside it a scenario uses."""
+
+    session: Session
+    home: Path
+    data: Path
+    env: dict[str, str]
+    process: subprocess.Popen[bytes]
+    log: Path
+    launched: Path
+    input: subprocess.Popen[str]
+    helpers: list[subprocess.Popen[bytes]] = field(default_factory=list)
+
+    @property
+    def socket(self) -> Path:
+        """The warm socket."""
+        return self.session.runtime_dir / "neodesk-warm.sock"
+
+    @property
+    def config_file(self) -> Path:
+        """NeoDesk's config file."""
+        return self.home / ".config" / "neodesk" / "config.toml"
+
+    def request(self, cmd: str, **args: ipc.JsonValue) -> ipc.JsonValue:
+        """Send a request to the warm socket; returns its result."""
+        return ipc.call(self.socket, ipc.Request(cmd, args), timeout=REQUEST_TIMEOUT_S)
+
+    def neodesk(self, *words: str) -> subprocess.CompletedProcess[str]:
+        """Run the native ``neodesk`` command (a key press)."""
+        command = BINARY.with_name("neodesk")
+        return subprocess.run(  # noqa: S603 - the repository's own binary
+            [str(command), *words], env=self.env, capture_output=True, text=True, timeout=REQUEST_TIMEOUT_S, check=False
+        )
+
+    def _plain(self) -> dict[str, str]:
+        return {k: v for k, v in self.env.items() if k != "LD_PRELOAD"}
+
+    def tree(self) -> list[dict[str, object]]:
+        """The process's accessibility tree, one node per entry."""
+        proc = subprocess.run(  # noqa: S603 - our interpreter and our own script
+            [sys.executable, str(HERE / "atspi_cli.py"), str(self.process.pid), "dump"],
+            env=self._plain(),
+            capture_output=True,
+            text=True,
+            timeout=REQUEST_TIMEOUT_S * 3,
+            check=False,
+        )
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
+
+    def showing(self, name: str, role: str | None = None) -> list[dict[str, object]]:
+        """The showing nodes called ``name`` (of ``role``)."""
+        return [n for n in self.tree() if n["name"] == name and n["showing"] and (role is None or n["role"] == role)]
+
+    def act(self, name: str, role: str | None = None) -> bool:
+        """Activate the showing node called ``name`` (a click, through its accessible action)."""
+        proc = subprocess.run(  # noqa: S603 - our interpreter and our own script
+            [sys.executable, str(HERE / "atspi_cli.py"), str(self.process.pid), "act", name, *([role] if role else [])],
+            env=self._plain(),
+            capture_output=True,
+            text=True,
+            timeout=REQUEST_TIMEOUT_S * 3,
+            check=False,
+        )
+        return proc.returncode == 0
+
+    def _sway(self, *command: str) -> None:
+        sock = next(self.session.runtime_dir.glob("sway-ipc.*.sock"))
+        subprocess.run([SWAYMSG, "-s", str(sock), *command], env=self._plain(), check=True, capture_output=True)  # noqa: S603
+
+    def pointer(self, x: float, y: float) -> None:
+        """Move the pointer to (x, y) on the screen."""
+        self._input(f"move {round(x)} {round(y)}")
+
+    def click(self, x: float, y: float, button: str = "left") -> None:
+        """Click at (x, y) on the screen (``button``: left or right)."""
+        self.pointer(x, y)
+        self._input(f"press {button}")
+        self._input(f"release {button}")
+
+    def _input(self, line: str) -> None:
+        assert self.input.stdin is not None
+        assert self.input.stdout is not None
+        self.input.stdin.write(line + "\n")
+        self.input.stdin.flush()
+        answer = self.input.stdout.readline().strip()
+        if answer != "ok":
+            msg = f"the test input could not do {line!r}: {answer!r}"
+            raise RuntimeError(msg)
+
+    def key(self, *names: str, modifier: str = "") -> None:
+        """Press keys by name (Escape, Return, Down…), with Ctrl or Shift when ``modifier`` says so."""
+        for name in names:
+            self._input(f"{modifier or 'key'} {name}")
+
+    def type(self, text: str) -> None:
+        """Type ``text`` on the keyboard."""
+        self._input(f"type {text}")
+
+    def screen(self, output: str | None = None) -> Screen:
+        """A screenshot (of ``output``, or the first)."""
+        argv = [GRIM, "-t", "ppm", *(["-o", output] if output else []), "-"]
+        shot = subprocess.run(argv, env=self._plain(), check=True, capture_output=True)  # noqa: S603
+        return decode_ppm(shot.stdout)
+
+    def configure(self, text: str) -> None:
+        """Replace the config file (the process follows it)."""
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.config_file.with_suffix(".tmp")
+        temporary.write_text(text, encoding="utf-8")
+        temporary.replace(self.config_file)  # as NeoDesk saves it: a finished copy renamed over the file
+
+    def launches(self) -> list[list[str]]:
+        """Every command started in a systemd scope so far (the test's systemd-run records them)."""
+        if not self.launched.exists():
+            return []
+        return [line.split("\0")[:-1] for line in self.launched.read_text(encoding="utf-8").splitlines() if line]
+
+
+def extents(node: dict[str, object]) -> tuple[int, int, int, int]:
+    """A node's extents: x, y, width, height in its window."""
+    box = node.get("extents")
+    if not isinstance(box, list) or len(box) != 4:
+        msg = f"no extents: {node}"
+        raise TypeError(msg)
+    x, y, w, h = (int(v) for v in box)
+    return x, y, w, h
+
+
+def name_of(node: dict[str, object]) -> str:
+    """A node's accessible name."""
+    return str(node.get("name", ""))
+
+
+def wait_for(ready: Callable[[], object], timeout: float = WAIT_S) -> bool:
+    """Whether ``ready()`` became true within ``timeout`` seconds (it is asked until it is)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if ready():
+            return True
+        time.sleep(POLL_S)
+    return bool(ready())
+
+
+def _gdbus(env: dict[str, str], *args: str) -> str:
+    proc = subprocess.run(["gdbus", "call", *args], env=env, capture_output=True, text=True, check=False)  # noqa: S603, S607
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def _owned(env: dict[str, str], bus: list[str], name: str) -> bool:
+    answer = _gdbus(
+        env, *bus, "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
+        "--method", "org.freedesktop.DBus.NameHasOwner", name,
+    )  # fmt: skip
+    return answer == "(true,)"
+
+
+def _start_a11y(env: dict[str, str]) -> list[subprocess.Popen[bytes]]:
+    """The accessibility bus and its registry, on the session's private bus (no systemd activation there).
+
+    Each is waited for by its bus name, so the process starts with both there and registers at once.
+    """
+    bus = subprocess.Popen([BUS_LAUNCHER, "--launch-immediately"], env=env)  # noqa: S603
+    if not wait_for(lambda: _owned(env, ["--session"], "org.a11y.Bus"), READY_TIMEOUT_S):
+        msg = "the accessibility bus did not start"
+        raise RuntimeError(msg)
+    registry = subprocess.Popen([REGISTRY], env=env)  # noqa: S603
+    address = _gdbus(env, "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
+                     "--method", "org.a11y.Bus.GetAddress")  # fmt: skip
+    a11y_bus = ["--address", address.removeprefix("('").removesuffix("',)")]
+    if not wait_for(lambda: _owned(env, a11y_bus, "org.a11y.atspi.Registry"), READY_TIMEOUT_S):
+        msg = "the accessibility registry did not start"
+        raise RuntimeError(msg)
+    return [bus, registry]
+
+
+@contextlib.contextmanager
+def running(  # noqa: PLR0913 - the options of a scenario, by keyword
+    tmp_path: Path,
+    config: str = "",
+    *,
+    gpu: bool = False,
+    extra_env: dict[str, str] | None = None,
+    run_launched: bool = False,
+    a11y: bool = True,
+    command: list[str] | None = None,
+    apps: dict[str, str] | None = None,
+) -> Iterator[Shell]:
+    """Start the native desktop process (or ``command``, the reference) in a headless Sway; stop it all on exit.
+
+    ``config`` is the config file's text. The fixture apps are the only installed apps. Commands the process starts
+    in a systemd scope are recorded (``Shell.launches``) and, with ``run_launched``, also run. ``apps`` adds desktop
+    entries (file name: text) to the fixture apps.
+    """
+    with headless_sway(tmp_path, gpu=gpu) as session:
+        home, data, tools = tmp_path / "home", tmp_path / "data", tmp_path / "bin"
+        (data / "applications").mkdir(parents=True)
+        for desktop in APPS.iterdir():
+            (data / "applications" / desktop.name).write_bytes(desktop.read_bytes())
+        for name, entry in (apps or {}).items():
+            (data / "applications" / name).write_text(entry, encoding="utf-8")
+        tools.mkdir()
+        launched = tmp_path / "systemd-run.record"
+        script = FAKE_RUN_AND_EXEC if run_launched else FAKE_SYSTEMD_RUN
+        (tools / "systemd-run").write_text(script.format(record=launched), encoding="utf-8")
+        (tools / "systemd-run").chmod(0o755)
+        home.mkdir()
+        env = (
+            session.env
+            | {
+                "HOME": str(home),
+                "XDG_DATA_DIRS": str(data),
+                "XDG_DATA_HOME": str(data),
+                "GSETTINGS_SCHEMA_DIR": "/usr/share/glib-2.0/schemas",
+                "DBUS_SYSTEM_BUS_ADDRESS": NO_SYSTEM_BUS,
+                "PYTHONPATH": str(ROOT / "src"),
+                "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+                "NO_AT_BRIDGE": "0",
+                "GTK_A11Y": "atspi" if a11y else "none",
+            }
+            | (extra_env or {})
+        )
+        if config:
+            (home / ".config" / "neodesk").mkdir(parents=True)
+            (home / ".config" / "neodesk" / "config.toml").write_text(config, encoding="utf-8")
+        helpers = _start_a11y(env) if a11y else []
+        devices = subprocess.Popen(  # noqa: S603 - the repository's own test tool
+            [str(INPUT)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        assert devices.stdout is not None
+        if devices.stdout.readline().strip() != "ready":
+            msg = "the test keyboard and pointer did not start"
+            raise RuntimeError(msg)
+        log = tmp_path / "shell.log"
+        with log.open("w") as out:
+            process = subprocess.Popen(command or [str(BINARY)], env=env, stdout=out, stderr=subprocess.STDOUT)  # noqa: S603
+        shell = Shell(session, home, data, env, process, log, launched, devices, helpers)
+        try:
+            if not wait_for(shell.socket.exists, READY_TIMEOUT_S) or process.poll() is not None:
+                msg = f"neodesk-shell did not start: {log.read_text(encoding='utf-8')[-3000:]}"
+                raise RuntimeError(msg)
+            yield shell
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=READY_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            devices.terminate()
+            devices.wait(timeout=READY_TIMEOUT_S)
+            for helper in helpers:
+                helper.terminate()
+                helper.wait(timeout=READY_TIMEOUT_S)
+
+
+def binary_built() -> bool:
+    """Whether the native binaries are there to test (``cargo build`` makes them)."""
+    return all(path.exists() for path in (BINARY, BINARY.with_name("neodesk"), INPUT)) and bool(shutil.which(GRIM))

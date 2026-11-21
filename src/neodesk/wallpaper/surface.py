@@ -41,6 +41,7 @@ class Wallpaper:
         # every minute.
         self._images: dict[str, tuple[str, float] | None] = {}
         self._decoder = ThreadPoolExecutor(1, "wallpaper")
+        self._unnamed: set[Gdk.Monitor] = set()  # monitors whose name GTK does not know yet
         display = Gdk.Display.get_default()
         if display is None:
             msg = "no display"
@@ -68,8 +69,17 @@ class Wallpaper:
         present = {}
         for index in range(self.monitors.get_n_items()):
             monitor = self.monitors.get_item(index)
-            if isinstance(monitor, Gdk.Monitor):
-                present[self.connector(monitor)] = monitor
+            if not isinstance(monitor, Gdk.Monitor):
+                continue
+            name = self.connector(monitor)
+            if not name:
+                # GTK lists a new monitor before it knows its name: its surface is made once it does (made without
+                # a name, it stayed nameless and a second surface came for the name, a stray window on hot-plug).
+                if monitor not in self._unnamed:
+                    self._unnamed.add(monitor)
+                    monitor.connect("notify::connector", lambda *_: self.sync())
+                continue
+            present[name] = monitor
         for name in set(self.windows) - set(present):
             self.windows.pop(name)[0].destroy()
             self._images.pop(name, None)

@@ -34,6 +34,10 @@ soup = { package = "soup3", version = "0.9" }
 num-bigint = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
+# The UI tests' input (crates/neodesk-shell/examples/test_input.rs): one virtual keyboard and pointer that stay.
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
