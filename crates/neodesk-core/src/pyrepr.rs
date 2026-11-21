@@ -84,6 +84,16 @@ pub fn string_list(items: &[String]) -> String {
     format!("[{}]", items.iter().map(|s| string(s)).collect::<Vec<_>>().join(", "))
 }
 
+/// A tuple of strings as Python's `repr` shows it: `('a', 'b')`, `('a',)`, `()`.
+#[must_use]
+pub fn string_tuple(items: &[String]) -> String {
+    match items {
+        [] => "()".to_owned(),
+        [one] => format!("({},)", string(one)),
+        many => format!("({})", many.iter().map(|s| string(s)).collect::<Vec<_>>().join(", ")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,6 +112,13 @@ mod tests {
         ] {
             assert_eq!(float(value), python);
         }
+    }
+
+    #[test]
+    fn tuples_print_as_python_prints_them() {
+        assert_eq!(string_tuple(&[]), "()");
+        assert_eq!(string_tuple(&["~".to_owned()]), "('~',)");
+        assert_eq!(string_tuple(&["a".to_owned(), "b".to_owned()]), "('a', 'b')");
     }
 
     #[test]

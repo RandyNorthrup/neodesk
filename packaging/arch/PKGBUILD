@@ -18,20 +18,28 @@ optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard
             'pipewire-pulse: the Sound page (with wireplumber)' 'hyprsunset: night light'
             'power-profiles-daemon: power modes' 'upower: battery status' 'hypridle: idle, lock and sleep timers'
             'fprintd: fingerprints' 'mako: the Notifications page' 'gimp: Edit in GIMP in the image viewer')
-makedepends=('python-build' 'python-installer' 'python-hatchling')
+makedepends=('python-build' 'python-installer' 'python-hatchling' 'rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
+prepare() {
+	cd "$pkgname-$pkgver" || exit 1
+	# The native crates' sources, fetched here (the build itself runs offline).
+	cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
 build() {
 	cd "$pkgname-$pkgver" || exit 1
 	python -m build --wheel --no-isolation
+	CARGO_TARGET_DIR=target cargo build --frozen --release --workspace
 }
 
 package() {
 	cd "$pkgname-$pkgver" || exit 1
 	python -m installer --destdir="$pkgdir" dist/*.whl
+	install -Dm755 target/release/neodesk "$pkgdir/usr/bin/neodesk"  # the native command
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"

@@ -58,7 +58,7 @@ def outcome(text: str) -> dict[str, str]:
 
 def main() -> int:
     cases = [{"text": text, **outcome(text)} for text in TEXTS]
-    edits = [
+    edits: list[tuple[str, str, config.Value | list[str]]] = [
         ("dock", "magnification", 1.8),
         ("dock", "pinned", ["x.desktop"]),
         ("appearance", "theme", "pink"),

@@ -2,5 +2,6 @@
 //! themes and desktop entries. Every NeoDesk binary builds on it.
 
 pub mod config;
+pub mod ipc;
 pub mod paths;
 pub mod pyrepr;

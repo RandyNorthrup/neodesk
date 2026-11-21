@@ -1,0 +1,360 @@
+//! The `neodesk` command.
+//!
+//! Every NeoDesk key runs it, so it starts in about a millisecond and sends the key's request straight to the
+//! resident desktop process. It handles the surfaces' requests, `ping`, `stats`, `config` and `--version` itself,
+//! with the same arguments, output, messages and exit codes as the Python command. Anything else (help, a
+//! subcommand not yet native, an argument it does not recognise) is handed to the Python command unchanged, so its
+//! behaviour stays exactly as it was until that part is native too.
+
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+use std::time::Duration;
+
+use neodesk_core::config;
+use neodesk_core::ipc::{self, IpcError, Request};
+use neodesk_core::paths::{self, XdgDirs};
+use serde_json::Value;
+
+const VERSION: &str = "0.1.0.dev0"; // as the Python package reports it
+const EXIT_OK: u8 = 0;
+const EXIT_FAILED: u8 = 1;
+const EXIT_NOT_RUNNING: u8 = 3;
+/// Opening a surface may read app lists and browser history first.
+const UI_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const DOCK_ACTIONS: &[&str] = &["wake", "toggle"];
+const SWITCHER_VIEWS: &[&str] = &["grid", "list", "gallery"];
+const CONFIG_ACTIONS: &[&str] = &["check", "show", "path"];
+/// The key OSD's actions (`neodesk.osd.keys.ACTIONS`).
+const OSD_ACTIONS: &[&str] = &[
+    "brightness-up",
+    "brightness-down",
+    "kbd-up",
+    "kbd-down",
+    "volume-up",
+    "volume-down",
+    "mute",
+    "media-play-pause",
+    "media-next",
+    "media-previous",
+    "show-brightness",
+    "show-kbd",
+    "show-volume",
+    "show-media",
+];
+/// The interpreter the Python command runs with (the one its package is installed for).
+const PYTHON: &str = "/usr/bin/python3";
+
+/// What the command line asks for, when it is something this command does itself.
+#[derive(Debug, Clone, PartialEq)]
+enum Native {
+    Version,
+    Ping,
+    Stats,
+    Config(String),
+    /// A request for the resident process (a key).
+    Surface(Request),
+    /// A key OSD action: the host makes the change, or the Python command makes it without a host.
+    Osd(String),
+}
+
+/// The command line as this command understands it, or None to hand it to the Python command.
+fn parse(args: &[String]) -> Option<Native> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if words.iter().any(|w| matches!(*w, "-h" | "--help")) {
+        return None;
+    }
+    let one_of = |word: &str, choices: &[&str]| choices.contains(&word).then(|| word.to_owned());
+    Some(match words.as_slice() {
+        ["--version"] => Native::Version,
+        ["ping"] => Native::Ping,
+        ["stats"] => Native::Stats,
+        ["config", action] => Native::Config(one_of(action, CONFIG_ACTIONS)?),
+        ["dock", action] => Native::Surface(Request::new("dock").with("action", one_of(action, DOCK_ACTIONS)?)),
+        ["power-menu"] => Native::Surface(Request::new("power-menu")),
+        ["apps"] => Native::Surface(Request::new("all-apps")),
+        ["settings"] => Native::Surface(Request::new("settings").with("page", "")),
+        ["settings", page] if !page.starts_with('-') => Native::Surface(Request::new("settings").with("page", *page)),
+        ["osd", action] => Native::Osd(one_of(action, OSD_ACTIONS)?),
+        ["launcher", query @ ..] if query.iter().all(|w| !w.starts_with('-')) => {
+            Native::Surface(Request::new("launcher").with("query", query.join(" ")))
+        }
+        ["switcher", options @ ..] => Native::Surface(switcher(options)?),
+        _ => return None,
+    })
+}
+
+/// `neodesk switcher [--view VIEW] [--preview SECONDS]` (`--print` lists windows: the Python command does that).
+fn switcher(options: &[&str]) -> Option<Request> {
+    let mut view = String::new();
+    let mut preview: Option<f64> = None;
+    let mut rest = options.iter();
+    while let Some(option) = rest.next() {
+        let (name, inline) = option.split_once('=').map_or((*option, None), |(n, v)| (n, Some(v)));
+        let value = inline.map(str::to_owned).or_else(|| rest.next().map(|v| (*v).to_owned()))?;
+        match name {
+            "--view" if SWITCHER_VIEWS.contains(&value.as_str()) => view = value,
+            "--preview" => preview = Some(value.parse::<f64>().ok().filter(|s| *s > 0.0 && s.is_finite())?),
+            _ => return None,
+        }
+    }
+    let mut request = Request::new("switcher").with("view", view);
+    if let Some(seconds) = preview {
+        request = request.with("preview", seconds);
+    }
+    Some(request)
+}
+
+fn say(text: &str) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "{text}");
+}
+
+fn complain(text: &str) {
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "neodesk: {text}");
+}
+
+/// The request with this process's start (the key press): the host measures how long its surface took to show.
+fn with_start(request: Request) -> Request {
+    match ipc::this_process_started() {
+        Some(started) => request.with("started", started),
+        None => request,
+    }
+}
+
+fn warm_socket(dirs: &XdgDirs) -> Result<PathBuf, u8> {
+    dirs.socket(ipc::WARM_SOCKET).map_err(|err| {
+        complain(&err.to_string());
+        EXIT_FAILED
+    })
+}
+
+fn surface(dirs: &XdgDirs, request: Request) -> u8 {
+    let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
+    match ipc::call(&socket, &with_start(request), UI_REQUEST_TIMEOUT) {
+        Ok(_) => EXIT_OK,
+        Err(IpcError::Io(err)) if timed_out(&err) => {
+            complain("the warm host did not answer in time");
+            EXIT_FAILED
+        }
+        Err(IpcError::Io(_)) => {
+            complain("the warm host is not running (systemctl --user start neodesk-warm)");
+            EXIT_NOT_RUNNING
+        }
+        Err(err) => {
+            complain(&err.to_string());
+            EXIT_FAILED
+        }
+    }
+}
+
+fn timed_out(err: &io::Error) -> bool {
+    matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
+}
+
+fn not_running(err: &io::Error) -> bool {
+    matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
+}
+
+/// A key OSD action: the host makes the change and shows the card; without a host the Python command makes the
+/// change itself (through the same code the host uses). A host that took the request is never asked twice.
+fn osd(dirs: &XdgDirs, action: &str, args: &[String]) -> u8 {
+    let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
+    match ipc::call(&socket, &with_start(Request::new("osd").with("action", action)), ipc::DEFAULT_TIMEOUT) {
+        Ok(_) => EXIT_OK,
+        Err(IpcError::Io(err)) if not_running(&err) => hand_over(args),
+        Err(IpcError::Io(err)) if timed_out(&err) => {
+            complain("the warm host did not answer in time");
+            EXIT_FAILED
+        }
+        Err(err) => {
+            complain(&err.to_string());
+            EXIT_FAILED
+        }
+    }
+}
+
+fn ping(dirs: &XdgDirs) -> u8 {
+    let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
+    if let Ok(result) = ipc::call(&socket, &Request::new("ping"), ipc::DEFAULT_TIMEOUT) {
+        say(&python_dict(&result));
+        EXIT_OK
+    } else {
+        complain("the warm host is not running");
+        EXIT_NOT_RUNNING
+    }
+}
+
+/// A JSON object of plain values as Python prints a dict (`{'pid': 12, 'version': '0.1.0.dev0'}`).
+fn python_dict(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let items: Vec<String> = map.iter().map(|(k, v)| format!("'{k}': {}", python_value(v))).collect();
+            format!("{{{}}}", items.join(", "))
+        }
+        other => python_value(other),
+    }
+}
+
+fn python_value(value: &Value) -> String {
+    match value {
+        Value::Null => "None".to_owned(),
+        Value::Bool(b) => if *b { "True" } else { "False" }.to_owned(),
+        Value::Number(n) => {
+            n.as_f64().filter(|_| n.is_f64()).map_or_else(|| n.to_string(), neodesk_core::pyrepr::float)
+        }
+        Value::String(s) => neodesk_core::pyrepr::string(s),
+        Value::Array(items) => format!("[{}]", items.iter().map(python_value).collect::<Vec<_>>().join(", ")),
+        Value::Object(_) => python_dict(value),
+    }
+}
+
+fn stats(dirs: &XdgDirs) -> u8 {
+    let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
+    let Ok(result) = ipc::call(&socket, &Request::new("stats"), ipc::DEFAULT_TIMEOUT) else {
+        complain("the warm host is not running");
+        return EXIT_NOT_RUNNING;
+    };
+    let latency = result.get("latency").and_then(Value::as_object).cloned().unwrap_or_default();
+    if latency.is_empty() {
+        say("no key-to-screen measurements yet (they are taken when a key opens a surface)");
+    }
+    let mut kinds: Vec<_> = latency.into_iter().collect();
+    kinds.sort_by(|a, b| a.0.cmp(&b.0));
+    for (kind, figures) in kinds {
+        let figure = |name: &str| figures.get(name).map_or_else(|| "None".to_owned(), python_value);
+        let count = figures.get("count").and_then(Value::as_u64).unwrap_or(0);
+        say(&format!(
+            "{kind:12} {count:>4} opened  median {} ms  p95 {} ms  worst {} ms",
+            figure("median_ms"),
+            figure("p95_ms"),
+            figure("worst_ms")
+        ));
+    }
+    EXIT_OK
+}
+
+fn config_command(dirs: &XdgDirs, action: &str) -> u8 {
+    let path = dirs.config_file();
+    if action == "path" {
+        say(&path.display().to_string());
+        return EXIT_OK;
+    }
+    match config::load(&path) {
+        Err(err) => {
+            complain(&err.to_string());
+            EXIT_FAILED
+        }
+        Ok(loaded) => {
+            if action == "show" {
+                for (section, key, value) in loaded.entries() {
+                    say(&format!("{section}.{key} = {}", value.python_repr()));
+                }
+            }
+            EXIT_OK
+        }
+    }
+}
+
+/// Run the Python command with the same arguments, in place of this process.
+fn hand_over(args: &[String]) -> u8 {
+    let err = Command::new(PYTHON).arg("-m").arg("neodesk").args(args.iter().map(OsString::from)).exec();
+    complain(&format!("cannot run the Python command: {err}"));
+    EXIT_FAILED
+}
+
+fn run(args: &[String]) -> u8 {
+    let Some(native) = parse(args) else { return hand_over(args) };
+    if native == Native::Version {
+        say(&format!("neodesk {VERSION}"));
+        return EXIT_OK;
+    }
+    let dirs = match paths::resolve() {
+        Ok(dirs) => dirs,
+        Err(err) => {
+            complain(&err.to_string());
+            return EXIT_FAILED;
+        }
+    };
+    match native {
+        Native::Version => EXIT_OK,
+        Native::Ping => ping(&dirs),
+        Native::Stats => stats(&dirs),
+        Native::Config(action) => config_command(&dirs, &action),
+        Native::Surface(request) => surface(&dirs, request),
+        Native::Osd(action) => osd(&dirs, &action, args),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    ExitCode::from(run(&args))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_keys_requests_are_built_natively() {
+        assert_eq!(parse(&words("dock toggle")), Some(Native::Surface(Request::new("dock").with("action", "toggle"))));
+        assert_eq!(parse(&words("apps")), Some(Native::Surface(Request::new("all-apps"))));
+        assert_eq!(
+            parse(&words("launcher open the pod bay")),
+            Some(Native::Surface(Request::new("launcher").with("query", "open the pod bay")))
+        );
+        assert_eq!(parse(&words("launcher")), Some(Native::Surface(Request::new("launcher").with("query", ""))));
+        assert_eq!(
+            parse(&words("settings network")),
+            Some(Native::Surface(Request::new("settings").with("page", "network")))
+        );
+        assert_eq!(parse(&words("osd volume-up")), Some(Native::Osd("volume-up".to_owned())));
+        assert_eq!(
+            parse(&words("switcher --view list --preview 2.5")),
+            Some(Native::Surface(Request::new("switcher").with("view", "list").with("preview", 2.5)))
+        );
+        assert_eq!(
+            parse(&words("switcher --view=gallery")),
+            Some(Native::Surface(Request::new("switcher").with("view", "gallery")))
+        );
+    }
+
+    #[test]
+    fn anything_else_goes_to_the_python_command() {
+        for line in [
+            "",
+            "--help",
+            "dock",
+            "dock fly",
+            "osd eject",
+            "launcher --print calc",
+            "switcher --print",
+            "switcher --view wall",
+            "switcher --preview 0",
+            "switcher --preview soon",
+            "config",
+            "config edit",
+            "theme list",
+            "migrate --desktop",
+            "settings --help",
+            "view a.png",
+        ] {
+            assert_eq!(parse(&words(line)), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn values_print_as_python_prints_them() {
+        let pong = serde_json::json!({"pid": 12, "version": "0.1.0.dev0"});
+        assert_eq!(python_dict(&pong), "{'pid': 12, 'version': '0.1.0.dev0'}");
+        assert_eq!(python_value(&serde_json::json!(51.0)), "51.0");
+        assert_eq!(python_value(&serde_json::json!(null)), "None");
+    }
+}

@@ -124,6 +124,18 @@ pub enum Value {
 }
 
 impl Value {
+    /// The value as Python's `repr` shows the Python config's value (what `neodesk config show` prints).
+    #[must_use]
+    pub fn python_repr(&self) -> String {
+        match self {
+            Self::Bool(b) => if *b { "True" } else { "False" }.to_owned(),
+            Self::Int(i) => i.to_string(),
+            Self::Float(f) => pyrepr::float(*f),
+            Self::Str(s) => pyrepr::string(s),
+            Self::List(items) => pyrepr::string_tuple(items),
+        }
+    }
+
     /// The value as TOML would hold it (for checking it like a value read from the file).
     fn to_toml(&self) -> toml::Value {
         match self {

@@ -18,8 +18,8 @@ classifiers = [
 # they cannot be installed from PyPI with their typelibs, so they are not listed here.
 dependencies = ["tomli-w>=1.2"]
 
-[project.scripts]
-neodesk = "neodesk.cli:main"
+# No console script: /usr/bin/neodesk is the native command (crates/neodesk), which hands the subcommands that are
+# not native yet to `python3 -m neodesk`.
 
 [project.urls]
 Source = "https://github.com/RandyNorthrup/neodesk"
