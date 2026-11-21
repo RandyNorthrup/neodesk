@@ -6,6 +6,7 @@ from gi.repository import Gio, GLib
 
 from neodesk import app_overrides, config, desktop_entries, ipc, launching, paths
 from neodesk.all_apps.window import AllApps
+from neodesk.bar import theming
 from neodesk.compositor.base import CompositorError
 from neodesk.compositor.hyprland import Hyprland
 from neodesk.compositor.hyprland_settings import Store as HyprStore
@@ -89,6 +90,7 @@ class Surfaces:
         """Create and show the resident surfaces."""
         cfg = config.load(xdg.config_file)
         self.stylesheet = Stylesheet(model.builtin(cfg.appearance.theme), cfg.appearance)
+        theming.use(self.stylesheet.theme)  # the recreated surfaces' rose gold CSS, in the same theme
         self.compositor = Hyprland()
         self.wallpaper = Wallpaper(cfg.wallpaper, str(xdg.home))
         self.wallpaper.show()
@@ -205,6 +207,7 @@ class Surfaces:
         except model.ThemeError as err:
             raise ValueError(str(err)) from err
         self.dock.orb.set_theme(self.stylesheet.theme)
+        theming.use(self.stylesheet.theme)
         return {"theme": key}
 
     def dock_request(self, args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:

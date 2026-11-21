@@ -14,6 +14,9 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, Gtk  # noqa: E402 - must follow gi.require_version
 
+from neodesk import config, paths  # noqa: E402
+from neodesk.bar import theming  # noqa: E402
+from neodesk.theme import model  # noqa: E402
 from neodesk.viewer import window  # noqa: E402
 
 APP_ID = "org.neodesk.ImageViewer"
@@ -63,4 +66,12 @@ def run(files: Sequence[str]) -> int:
     """Show ``files`` (each in its own window) until the last window closes; returns the exit status."""
     # As URIs: GApplication reads its arguments as options first, and a file name may start with "-".
     uris = [Gio.File.new_for_commandline_arg(name).get_uri() for name in files]
+    theming.use(model.builtin(_theme()))  # the desktop's theme (each start reads it)
     return ViewerApp().run([sys.argv[0], *uris])
+
+
+def _theme() -> str:
+    try:
+        return config.load(paths.resolve().config_file).appearance.theme
+    except config.ConfigError:
+        return config.DEFAULT.appearance.theme  # a broken config still shows pictures

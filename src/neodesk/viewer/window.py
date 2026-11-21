@@ -33,6 +33,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402 - must follow gi.require_version
 
 from neodesk import launching  # noqa: E402
+from neodesk.bar import theming  # noqa: E402
 from neodesk.settings.backends.default_apps import desktop_info  # noqa: E402
 from neodesk.ui import a11y  # noqa: E402
 from neodesk.viewer import folder, zoom  # noqa: E402
@@ -529,7 +530,5 @@ def _editor_icon() -> str:
 
 def install_style(display: Gdk.Display) -> None:
     """The viewer's CSS and GTK's dark widget style (the CSS assumes it) for every window on ``display``."""
-    provider = Gtk.CssProvider()
-    provider.load_from_string(CSS)
-    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    theming.install(display, "viewer", CSS)  # the prototype's rose gold, in the desktop's theme
     Gtk.Settings.get_for_display(display).props.gtk_interface_color_scheme = Gtk.InterfaceColorScheme.DARK

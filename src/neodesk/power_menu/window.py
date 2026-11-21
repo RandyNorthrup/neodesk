@@ -14,6 +14,7 @@ from collections.abc import Callable
 
 from gi.repository import Gdk, GLib, Gtk
 
+from neodesk.bar import theming
 from neodesk.power_menu import model, render
 from neodesk.power_menu.font import FontError
 from neodesk.power_menu.native import NativeError
@@ -86,11 +87,9 @@ class PowerMenu:
         self.run = run
         self.window = Gtk.Window(title=TITLE)
         self.window.add_css_class(CSS_CLASS)
-        provider = Gtk.CssProvider()
-        provider.load_from_string(CSS)
         display = Gdk.Display.get_default()
         if display is not None:
-            Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            theming.install(display, "power menu", CSS)
         layer_shell.init(self.window, NAMESPACE, layer_shell.Layer.OVERLAY, layer_shell.Keyboard.EXCLUSIVE)
         layer_shell.anchor(self.window, set())
         a11y.name(self.window, TITLE)
@@ -109,7 +108,7 @@ class PowerMenu:
         self.window.connect("close-request", self._close_request)
         self.window.connect("realize", self._realized)
         self.menu = model.Menu()
-        self.renderers: dict[tuple[float, float, float], render.Renderer] = {}  # by scale, points and dpi
+        self.renderers: dict[tuple[float, float, float, str], render.Renderer] = {}  # by scale, points, dpi, theme
         self.renderer: render.Renderer | None = None
         self.pointer = (0, 0)
         self._was_active = False
@@ -139,10 +138,11 @@ class PowerMenu:
 
     def _use_scale(self, scale: float) -> bool:
         font = render.font_size(outputs(), scale)
-        key = (scale, *font)
+        theme = theming.current()
+        key = (scale, *font, theme.key)
         if key not in self.renderers:
             try:
-                self.renderers[key] = render.Renderer(scale, font)
+                self.renderers[key] = render.Renderer(scale, font, render.themed(theme))
             except FontError, NativeError:
                 log.exception("the power menu cannot load its font")
                 return False

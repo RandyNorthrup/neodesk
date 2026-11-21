@@ -16,9 +16,11 @@ import math
 import struct
 from dataclasses import dataclass
 
+from neodesk.bar import theming
 from neodesk.power_menu import native
 from neodesk.power_menu.font import Font, Glyph
 from neodesk.power_menu.model import LINES, Menu
+from neodesk.theme import model
 
 FONT_FAMILY = "sans"
 FONT_POINTS = 13.0
@@ -63,6 +65,17 @@ class Colors:
     selection_text: Rgba = Rgba(0xFFFFFFFF)
     selection_match: Rgba = Rgba(0xB76E79FF)
     border: Rgba = Rgba(0xB76E79FF)
+
+
+def themed(theme: model.Theme) -> Colors:
+    """The script's colours in ``theme`` (Rose Gold: exactly the script's); alpha is kept."""
+
+    def moved(rgba: Rgba) -> Rgba:
+        r, g, b = theming.colour(((rgba.hex >> 24) & 0xFF, (rgba.hex >> 16) & 0xFF, (rgba.hex >> 8) & 0xFF), theme)
+        return Rgba((r << 24) | (g << 16) | (b << 8) | (rgba.hex & 0xFF))
+
+    base = Colors()
+    return Colors(**{name: moved(getattr(base, name)) for name in base.__dataclass_fields__})
 
 
 def f32(value: float) -> float:

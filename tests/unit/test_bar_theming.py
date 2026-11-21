@@ -5,7 +5,12 @@ from gi.repository import Gtk
 
 from neodesk.bar import theming, thumbnails, tooltip, traymenu, window
 from neodesk.bar.flyouts import clock, frame
+from neodesk.osd.card import window as osd_window
+from neodesk.power_menu import render as power_render
+from neodesk.power_menu import window as power_window
+from neodesk.switcher import window as switcher_window
 from neodesk.theme import model
+from neodesk.viewer import window as viewer_window
 
 BAR_CSS = {
     "bar": window.CSS,
@@ -14,6 +19,10 @@ BAR_CSS = {
     "tray menu": traymenu.CSS,
     "thumbnails": thumbnails.CSS,
     "tooltip": tooltip.CSS,
+    "key OSD": osd_window.CSS,
+    "switcher": frame.css_scoped(switcher_window.SCOPE) + switcher_window.CSS,
+    "power menu": power_window.CSS,
+    "viewer": viewer_window.CSS,
 }
 SLATE = model.builtin("slate")
 
@@ -54,3 +63,12 @@ def test_every_part_of_the_bar_parses_in_every_theme(theme: str, name: str) -> N
     provider.connect("parsing-error", lambda _p, _section, error: errors.append(error.message))
     provider.load_from_string(theming.recolour(BAR_CSS[name], model.builtin(theme)))
     assert errors == []
+
+
+def test_the_power_menus_own_pixels_follow_the_theme() -> None:
+    assert power_render.themed(model.builtin("rose-gold")) == power_render.Colors(), "Rose Gold: the script's colours"
+    slate, rose = power_render.themed(SLATE), power_render.Colors()
+    accent = SLATE.tokens()["accent"].channels
+    assert slate.border.hex >> 8 == (accent[0] << 16) | (accent[1] << 8) | accent[2]
+    assert slate.background.hex & 0xFF == rose.background.hex & 0xFF, "the translucency is kept"
+    assert slate.selection_text == rose.selection_text, "white stays white"

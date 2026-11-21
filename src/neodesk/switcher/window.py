@@ -35,7 +35,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402 - must follow gi.require_version
 
 from neodesk import desktop_entries  # noqa: E402
-from neodesk.bar import thumbnails  # noqa: E402
+from neodesk.bar import theming, thumbnails  # noqa: E402
 from neodesk.bar.flyouts import frame  # noqa: E402
 from neodesk.compositor.base import Backend, CompositorError, Monitor  # noqa: E402
 from neodesk.switcher import model  # noqa: E402
@@ -202,11 +202,11 @@ class Switcher:
     ) -> None:
         """Build the surface (hidden); windows come from ``compositor`` and are captured with ``capture``."""
         self.compositor, self.state_dir, self.apps, self.capture = compositor, state_dir, apps, capture
-        provider = Gtk.CssProvider()
-        provider.load_from_string(frame.css_scoped(SCOPE) + CSS)
         display = Gdk.Display.get_default()
-        if display is not None:
-            Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        if display is not None:  # the prototype's rose gold, in the desktop's theme
+            theming.install(
+                display, "switcher", frame.css_scoped(SCOPE) + CSS, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+            )
         self.surface = overlay.Overlay(NAMESPACE, ACCESSIBLE_NAME, scrim=False, on_closed=self._closed)
         self.surface.outside = self._on_background  # a click on no window, the search or the toggle closes it
         self.surface.close_on_focus_loss = False  # as the original: only Esc, a click, the key or a choice close it

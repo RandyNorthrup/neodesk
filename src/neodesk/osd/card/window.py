@@ -14,7 +14,7 @@ import cairo
 from gi.repository import Gdk, GLib, Gtk, Pango
 
 from neodesk import ipc
-from neodesk.bar import audio
+from neodesk.bar import audio, theming
 from neodesk.bar.flyouts import frame, sound
 from neodesk.osd import actions, cards, keys
 from neodesk.osd.players import Players
@@ -67,9 +67,7 @@ class Osd:
         if display is None:
             msg = "no display: the key OSD needs the graphical session"
             raise RuntimeError(msg)
-        provider = Gtk.CssProvider()
-        provider.load_from_string(CSS)
-        Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        theming.install(display, "osd", CSS)  # the prototype's rose gold card, in the desktop's theme
         self.lights, self.players = lights, players
         self.output = audio.Audio(self._sound_changed)
         players.follow(self._player_changed)

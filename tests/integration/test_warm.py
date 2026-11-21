@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from neodesk import ipc
+from neodesk.osd.card import window as osd_window
 from tests.ui.harness import Session, headless_sway
 
 if TYPE_CHECKING:
@@ -26,6 +27,7 @@ POLL_S = 0.05
 # their own tests). The first opening of a surface builds it, and on a loaded machine the host's start-up can hold a
 # request up for a second or more (PLAN.md, Assessment).
 UI_TIMEOUT_S = 10.0
+CARD_SETTLE_S = 0.8
 
 
 def timed(sock: Path, request: ipc.Request) -> ipc.JsonValue:
@@ -192,3 +194,22 @@ def test_switcher_requests_toggle_and_reject_bad_arguments(warm_host: tuple[Sess
     for preview in (0, -1, True, "2"):
         with pytest.raises(ipc.RemoteError, match="preview must be a number of seconds above 0"):
             timed(sock, ipc.Request("switcher", {"preview": preview}))
+
+
+def test_a_theme_change_recolours_the_hosts_recreated_surfaces(warm_host: tuple[Session, Path]) -> None:
+    """The key OSD card (like the switcher, power menu and viewer, written in Rose Gold) follows the theme."""
+    session, sock = warm_host
+    card = f"{1280 - osd_window.MARGIN - osd_window.WIDTH // 2},{osd_window.MARGIN + 6} 1x1"  # the card's glass
+    env = {k: v for k, v in session.env.items() if k != "LD_PRELOAD"}
+
+    def glass() -> bytes:
+        time.sleep(CARD_SETTLE_S)  # the card is drawn on the next frame
+        shot = subprocess.run(["/usr/bin/grim", "-t", "ppm", "-g", card, "-"], env=env, capture_output=True, check=True)  # noqa: S603
+        return shot.stdout[-3:]
+
+    timed(sock, ipc.Request("osd", {"action": "show-volume"}))
+    rose = glass()
+    assert timed(sock, ipc.Request("theme", {"theme": "slate"})) == {"theme": "slate"}
+    timed(sock, ipc.Request("osd", {"action": "show-volume"}))
+    slate = glass()
+    assert rose != slate, f"the card kept its colour: {rose!r}"

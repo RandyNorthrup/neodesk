@@ -6,7 +6,8 @@ colour becomes the other theme's token, and a colour near one (a lighter or dark
 it. White, black and the warning red mean the same in every theme and stay as they are.
 
 All the bar's CSS goes through :func:`install`, which keeps each provider, so a theme change while the bar runs
-(``[appearance] theme`` in the config) recolours everything at once.
+(``[appearance] theme`` in the config) recolours everything at once. The warm host's recreations (the key OSD, the
+window switcher, the power menu) and the image viewer go through it the same way.
 """
 
 import re
@@ -42,6 +43,13 @@ def _move(colour: Rgb, source: dict[str, Rgb], target: dict[str, Rgb]) -> Rgb:
     moved = (t + c - s for t, c, s in zip(target[nearest], colour, source[nearest], strict=True))
     r, g, b = (max(0, min(CHANNEL_MAX, channel)) for channel in moved)
     return r, g, b
+
+
+def colour(rgb: Rgb, theme: model.Theme) -> Rgb:
+    """One colour (written in Rose Gold) in ``theme``'s colours."""
+    if theme.key == SOURCE_THEME:
+        return rgb
+    return _move(rgb, _palette(model.builtin(SOURCE_THEME)), _palette(theme))
 
 
 def recolour(css: str, theme: model.Theme) -> str:
