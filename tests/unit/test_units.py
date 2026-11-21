@@ -1,6 +1,7 @@
 """The packaged systemd user units: valid for systemd, tied to the graphical session, running real commands."""
 
 import configparser
+import os
 import shlex
 import shutil
 import subprocess
@@ -64,7 +65,12 @@ def test_systemd_accepts_each_unit(name: str, tmp_path: Path) -> None:
     text = (UNITS / name).read_text(encoding="utf-8")
     (tmp_path / name).write_text(text.replace(INSTALLED_EXEC, f"{sys.executable} -m neodesk"), encoding="utf-8")
     checked = subprocess.run(  # noqa: S603 - systemd's own checker on a copy of our unit
-        [analyze, "--user", "verify", str(tmp_path / name)], capture_output=True, text=True, timeout=30, check=False
+        [analyze, "--user", "verify", str(tmp_path / name)],
+        env=os.environ | {"XDG_RUNTIME_DIR": str(tmp_path)},  # a user manager's runtime folder (CI has no session)
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
     assert checked.returncode == 0, checked.stderr
     assert checked.stderr == "", checked.stderr
