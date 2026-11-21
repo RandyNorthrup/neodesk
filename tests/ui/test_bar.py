@@ -419,3 +419,25 @@ def test_the_bar_items_are_named(xdg_env: paths.XdgDirs, tmp_path: Path) -> None
     shown = [n for n in nodes if n["interactive"] and n["showing"]]
     assert len(shown) >= 6, shown  # two workspaces and the five items
     assert [n for n in shown if not n["name"]] == []
+
+
+def test_the_open_power_flyout_follows_its_sources(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}", "NEODESK_TEST_SCRATCH": str(tmp_path)}
+    assert run("battery_follow.py", tmp_path, env) == [
+        "the power mode follows while open: True",
+        "and so does the battery: True",
+        "and keep awake: True",
+        "closed, it no longer listens: True",
+    ]
+
+
+def test_the_flyouts_open_inside_the_bars_process(
+    xdg_env: paths.XdgDirs, tmp_path: Path, mocked_nm: dict[str, str]
+) -> None:
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"} | mocked_nm
+    assert run("flyouts_in_process.py", tmp_path, env) == [
+        "every item opens its built-in flyout: True",
+        "and no program was started: True",
+    ]

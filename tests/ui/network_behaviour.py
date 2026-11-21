@@ -156,7 +156,10 @@ class Scenario:
         self.anchor = frame.Anchor(monitor, 900, 60, 1280)
         self.opened_pages: list[str] = []
         self.started: list[list[str]] = []
-        self.desktop = network.Desktop(self.opened_pages.append, self.started.append, ({"t2br0"}, set()))
+        self.installed = {network.EDITOR}  # what the settings row may open: decided here, not by this computer
+        self.desktop = network.Desktop(
+            self.opened_pages.append, self.started.append, ({"t2br0"}, set()), installed=self.installed.__contains__
+        )
         self.flyout: network.NetworkFlyout | None = None
 
     @property
@@ -277,12 +280,23 @@ class Scenario:
         )
         self.reopen()
         choose(self.menu, "Show current Wi-Fi password")
-        self.reopen()
-        choose(self.menu, "Network settings: edit, add or import VPN…")
+        for installed in ({network.EDITOR}, {"nmtui"}, set()):
+            self.installed.clear()
+            self.installed.update(installed)
+            self.reopen()
+            choose(self.menu, "Network settings: edit, add or import VPN…")
+        when(lambda: "No network connection editor installed" in notifications(), self.edited)
+
+    def edited(self) -> None:
         say(
             "the password and the settings open as before",
-            self.started[0] == ["kitty", "--hold", "nmcli", "device", "wifi", "show-password"]
-            and self.started[1][-1] in {"nm-connection-editor", "nmtui"},
+            self.started
+            == [
+                ["kitty", "--hold", "nmcli", "device", "wifi", "show-password"],
+                [network.EDITOR],
+                [network.TERMINAL, "-e", "nmtui"],
+            ]
+            and "No network connection editor installed" in notifications(),  # neither installed: it says so
         )
         network.RESCAN_DELAY_S = 1
         self.reopen()
