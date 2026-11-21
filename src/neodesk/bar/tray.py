@@ -5,6 +5,7 @@ nothing else is, and takes the role over when the program holding it (Waybar) qu
 theme name or ARGB pixels), a title, a tooltip and a status; Waybar's behaviour is kept: 16 px icons 8 px apart,
 passive items hidden, the attention icon while an item needs attention. A left click activates the item, a middle
 click is its secondary action, and a right click opens its menu (``com.canonical.dbusmenu``) or asks it for its own.
+The menu opens at the pointer and looks and behaves as Waybar's GTK 3 menu did (traymenu.py).
 
 Cost: an item's properties are read from the D-Bus message as it is (icon pixels stay one block of bytes, handed
 to the GPU texture without being copied or converted), bursts of change signals are read once, and only the icon
@@ -24,6 +25,8 @@ gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402 - must follow gi.require_version
+
+from neodesk.bar import traymenu  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +48,7 @@ NEEDS_ATTENTION, PASSIVE = "NeedsAttention", "Passive"
 BYTES_PER_PIXEL = 4
 TOOLTIP_TITLE, TOOLTIP_TEXT = 2, 3  # ToolTip is (icon name, icon pixmaps, title, text)
 CALL_TIMEOUT_MS = 2000
-TOGGLED = 1  # DBusMenu toggle-state: 1 on, 0 off, -1 indeterminate
+TOGGLED, MIXED = 1, -1  # DBusMenu toggle-state: 1 on, 0 off, -1 indeterminate
 WATCHER_XML = """
 <node>
   <interface name="org.kde.StatusNotifierWatcher">
@@ -445,7 +448,7 @@ class Tray:
             call(self.bus, (item.bus_name, item.path, ITEM, "SecondaryActivate"), at)
         elif button == RIGHT or (button == LEFT and item.item_is_menu):
             if item.menu:
-                DBusMenu(self.bus, item.bus_name, item.menu).popup(widget)
+                DBusMenu(self.bus, item.bus_name, item.menu).popup(widget, x, y)
             else:
                 call(self.bus, (item.bus_name, item.path, ITEM, "ContextMenu"), at)
         elif button == LEFT:
@@ -549,22 +552,20 @@ class TrayView:
 
 
 class DBusMenu:
-    """An item's menu (``com.canonical.dbusmenu``) shown under its icon, kept current while it is open."""
+    """An item's menu (``com.canonical.dbusmenu``), shown where it was asked for and kept current while open."""
 
     def __init__(self, bus: Gio.DBusConnection, bus_name: str, path: str) -> None:
         """The menu at ``path`` of ``bus_name``."""
         self.bus, self.bus_name, self.path = bus, bus_name, path
-        self.actions = Gio.SimpleActionGroup()
-        self.popover: Gtk.PopoverMenu | None = None
+        self.popover: traymenu.TrayMenu | None = None
         self._subscriptions: list[int] = []
 
-    def popup(self, under: Gtk.Widget) -> None:
-        """Let the app prepare the menu (some fill it only now), read it, and show it under ``under``."""
+    def popup(self, under: Gtk.Widget, x: float, y: float) -> None:
+        """Let the app prepare the menu (some fill it only now), read it, and show it at (x, y) in ``under``."""
 
-        def shown(model: Gio.Menu) -> None:
-            popover = Gtk.PopoverMenu.new_from_model(model)
-            popover.set_has_arrow(False)
-            under.insert_action_group("dbusmenu", self.actions)
+        def shown(lines: tuple[traymenu.Entry, ...]) -> None:
+            hooks = traymenu.Hooks(chosen=self.clicked, opened=self._submenu_opened, closed=self._submenu_closed)
+            popover = traymenu.TrayMenu(lines, hooks)
             popover.set_parent(under)
             popover.connect("closed", self._closed)
             self.popover = popover
@@ -581,31 +582,34 @@ class DBusMenu:
                     )
                 )
             self._event(0, "opened")
-            popover.popup()
+            popover.popup_at(x, y)
 
+        self._about_to_show(0, lambda: self._read(shown))  # whatever the answer, read the layout after it
+
+    def _about_to_show(self, item_id: int, then: Callable[[], None] | None = None) -> None:
         call(
             self.bus,
             (self.bus_name, self.path, MENU, "AboutToShow"),
-            GLib.Variant("(i)", (0,)),
+            GLib.Variant("(i)", (item_id,)),
             "(b)",
-            lambda _reply: self._read(shown),  # whatever the answer, read the layout after it
+            None if then is None else lambda _reply: then(),
         )
 
-    def _read(self, then: Callable[[Gio.Menu], None]) -> None:
+    def _read(self, then: Callable[[tuple[traymenu.Entry, ...]], None]) -> None:
         def got(reply: GLib.Variant | None) -> None:
             if reply is None:
                 log.warning("the tray item's menu could not be read")
                 return
-            then(self.model(reply.get_child_value(1)))
+            then(entries(reply.get_child_value(1)))
 
         params = GLib.Variant("(iias)", (0, -1, []))
         call(self.bus, (self.bus_name, self.path, MENU, "GetLayout"), params, "(u(ia{sv}av))", got)
 
-    def _replace(self, model: Gio.Menu) -> None:
+    def _replace(self, shown: tuple[traymenu.Entry, ...]) -> None:
         if self.popover is not None:
-            self.popover.set_menu_model(model)
+            self.popover.show_entries(shown)
 
-    def _closed(self, popover: Gtk.PopoverMenu) -> None:
+    def _closed(self, popover: traymenu.TrayMenu) -> None:
         for subscription in self._subscriptions:
             self.bus.signal_unsubscribe(subscription)
         self._subscriptions.clear()
@@ -613,53 +617,13 @@ class DBusMenu:
         self.popover = None
         GLib.idle_add(_unparent, popover)  # after GTK has finished closing it
 
-    def model(self, layout: GLib.Variant) -> Gio.Menu:
-        """A GTK menu model of a DBusMenu layout ``(ia{sv}av)``; separators start sections, as GTK draws them."""
-        menu, section = Gio.Menu(), Gio.Menu()
-        children = layout.get_child_value(2)
-        for index in range(children.n_children()):
-            child = children.get_child_value(index).get_variant()
-            child_id = child.get_child_value(0).get_int32()
-            props = properties(child.get_child_value(1))
-            if not _bool(props.get("visible"), default=True):
-                continue
-            if _string(props.get("type")) == "separator":
-                if section.get_n_items():
-                    menu.append_section(None, section)
-                section = Gio.Menu()
-                continue
-            section.append_item(self._entry(child_id, props, child))
-        if section.get_n_items():
-            menu.append_section(None, section)
-        return menu
+    def _submenu_opened(self, item_id: int) -> None:
+        """A submenu opens: the app is told, as libdbusmenu-gtk told it (some fill submenus only now)."""
+        self._about_to_show(item_id)
+        self._event(item_id, "opened")
 
-    def _entry(self, child_id: int, props: dict[str, GLib.Variant], child: GLib.Variant) -> Gio.MenuItem:
-        label = _string(props.get("label"))
-        if _string(props.get("children-display")) == "submenu" or child.get_child_value(2).n_children():
-            return Gio.MenuItem.new_submenu(label, self.model(child))
-        toggle = _string(props.get("toggle-type"))
-        state = props.get("toggle-state")
-        on = state is not None and state.get_type_string() == "i" and state.get_int32() == TOGGLED
-        name = f"item{child_id}"
-        if toggle == "checkmark":
-            action = Gio.SimpleAction.new_stateful(name, None, GLib.Variant("b", on))
-        elif toggle == "radio":
-            action = Gio.SimpleAction.new_stateful(name, GLib.VariantType("s"), GLib.Variant("s", "on" if on else ""))
-        else:
-            action = Gio.SimpleAction.new(name, None)
-        action.set_enabled(_bool(props.get("enabled"), default=True))
-        action.connect("activate", lambda *_a: self.clicked(child_id))
-        self.actions.add_action(action)
-        entry = Gio.MenuItem.new(label, f"dbusmenu.{name}")
-        if toggle == "radio":
-            entry.set_action_and_target_value(f"dbusmenu.{name}", GLib.Variant("s", "on"))
-        icon_name = _string(props.get("icon-name"))
-        icon_data = props.get("icon-data")
-        if icon_name:
-            entry.set_icon(Gio.ThemedIcon.new(icon_name))
-        elif icon_data is not None and icon_data.get_type_string() == "ay" and icon_data.get_size():
-            entry.set_icon(Gio.BytesIcon.new(icon_data.get_data_as_bytes()))
-        return entry
+    def _submenu_closed(self, item_id: int) -> None:
+        self._event(item_id, "closed")
 
     def clicked(self, item_id: int) -> None:
         """Tell the app its menu item was chosen."""
@@ -670,8 +634,78 @@ class DBusMenu:
         call(self.bus, (self.bus_name, self.path, MENU, "Event"), event)
 
 
+def entries(layout: GLib.Variant) -> tuple[traymenu.Entry, ...]:
+    """The visible entries of a DBusMenu layout ``(ia{sv}av)``, separators included where the app put them."""
+    found = []
+    children = layout.get_child_value(2)
+    for index in range(children.n_children()):
+        child = children.get_child_value(index).get_variant()
+        child_id = child.get_child_value(0).get_int32()
+        props = properties(child.get_child_value(1))
+        if not _bool(props.get("visible"), default=True):
+            continue
+        if _string(props.get("type")) == "separator":
+            found.append(traymenu.Entry(child_id, separator=True))
+            continue
+        submenu = _string(props.get("children-display")) == "submenu" or child.get_child_value(2).n_children() > 0
+        state = props.get("toggle-state")
+        value = state.get_int32() if state is not None and state.get_type_string() == "i" else 0
+        found.append(
+            traymenu.Entry(
+                child_id,
+                label=plain_label(_string(props.get("label"))),
+                enabled=_bool(props.get("enabled"), default=True),
+                toggle=TOGGLES.get(_string(props.get("toggle-type")), traymenu.Toggle.NONE),
+                mark=MARKS.get(value, traymenu.Mark.OFF),
+                icon=_icon(props),
+                accelerator=shortcut_label(props.get("shortcut")),
+                children=entries(child) if submenu else None,
+            )
+        )
+    return tuple(found)
+
+
+TOGGLES = {"checkmark": traymenu.Toggle.CHECK, "radio": traymenu.Toggle.RADIO}
+MARKS = {TOGGLED: traymenu.Mark.ON, MIXED: traymenu.Mark.MIXED}
+MODIFIERS = {"Control": "<Control>", "Alt": "<Alt>", "Shift": "<Shift>", "Super": "<Super>"}  # as libdbusmenu reads
+
+
+def plain_label(label: str) -> str:
+    """A label without its mnemonic underscores ("_Open" shows "Open", "__" shows "_"), as GTK 3 drew it."""
+    shown, escaped = [], False
+    for char in label:
+        if char == "_" and not escaped:
+            escaped = True
+            continue
+        shown.append(char)
+        escaped = False
+    return "".join(shown)
+
+
+def shortcut_label(variant: GLib.Variant | None) -> str:
+    """A DBusMenu ``shortcut`` (``aas``, e.g. [["Control", "q"]]) as GTK labels it ("Ctrl+Q"); the first one only."""
+    if variant is None or variant.get_type_string() != "aas" or not variant.n_children():
+        return ""
+    keys = [str(key) for key in variant.get_child_value(0).unpack()]
+    if not keys or any(key not in MODIFIERS for key in keys[:-1]):
+        return ""
+    ok, keyval, mods = Gtk.accelerator_parse("".join(MODIFIERS[key] for key in keys[:-1]) + keys[-1])
+    return Gtk.accelerator_get_label(keyval, mods) if ok and keyval else ""
+
+
+def _icon(props: dict[str, GLib.Variant]) -> Gio.Icon | None:
+    icon_name = _string(props.get("icon-name"))
+    icon_data = props.get("icon-data")
+    if icon_name:
+        return Gio.ThemedIcon.new(icon_name)
+    if icon_data is not None and icon_data.get_type_string() == "ay" and icon_data.get_size():
+        return Gio.BytesIcon.new(icon_data.get_data_as_bytes())
+    return None
+
+
 def _unparent(widget: Gtk.Widget) -> bool:
-    widget.unparent()
+    if widget.get_parent() is not None:
+        widget.unparent()
     return False
 
 

@@ -68,10 +68,45 @@ def test_bars_follow_monitors_and_sources(xdg_env: paths.XdgDirs, tmp_path: Path
         "a registered tray item appears on the bar: True",
         "a right click opens the item's menu under it: True",
         "the app was told the menu is about to show: True",
+        "the menu has the tray menus' own style: True",
+        "its items are GTK 3's 26 px: True",
+        "the menu is drawn in GTK 3's RoseGold colours: True",
+        "with its rose separator: True",
+        "it hangs from the pointer, flipped to its left as GTK 3 flipped it: True",
+        "the selected item has GTK 3's rose highlight: True",
         "choosing a menu entry tells the app: True",
+        "and closes the menu: True",
         "the items refresh when their sources change: True",
         "a new monitor gets its own bar, named for its output: True",
         "an unplugged monitor's bar goes: True",
+    ]
+
+
+def test_the_tray_menu_is_waybars_gtk3_menu(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}  # the script imports tests.unit
+    assert run("tray_menu_behaviour.py", tmp_path, env) == [
+        "the menu is GTK 3's size for this layout: True",
+        "its items sit where GTK 3 put them: True",
+        "the separator is a 1 px line across the menu: True",
+        "labels start after the toggle space: True",
+        "an icon shows before its label: True",
+        "a submenu's arrow ends the item: True",
+        "nothing is selected when the menu opens: True",
+        "Down selects the first item: True",
+        "the next Down skips the separator and the disabled item: True",
+        "Up wraps around to the last item: True",
+        "Right opens the submenu: True",
+        "and the app is told it opened: True",
+        "its first item is selected: True",
+        "its item stays selected in the menu: True",
+        "Left closes the submenu: True",
+        "and the app is told it closed: True",
+        "Enter chooses the selected item: True",
+        "and choosing closes the menu: True",
+        "a disabled item cannot be chosen: True",
+        "Esc closes the menu without choosing: True",
+        "a check item is a checkbox menu item for screen readers: True",
     ]
 
 

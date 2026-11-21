@@ -13,7 +13,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gdk, Gio  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config, paths  # noqa: E402
-from neodesk.bar import audio, bluez, power, sources, text, thumbnails, timedate, tray, window  # noqa: E402
+from neodesk.bar import audio, bluez, power, sources, text, thumbnails, timedate, tray, traymenu, window  # noqa: E402
 from neodesk.bar.flyouts import battery, bluetooth, clock, network, sound  # noqa: E402
 from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
 from neodesk.bar.notify import Notifier  # noqa: E402
@@ -72,6 +72,7 @@ class Bars:
             battery=sources.battery(),
         )
         self.tray = tray.Tray(feeds.session_bus)
+        traymenu.install_css(display)
         self.previews: thumbnails.Store | None = None
         if hyprland is not None:
             thumbnails.install_css(display)

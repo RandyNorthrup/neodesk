@@ -218,8 +218,8 @@ Missing features (the brief or a criterion asks for them; they are not built):
 
 - Dock: arc spacing and magnification (brief, Settings > Dock, Advanced; AC-DOCKSET-2) exist in neither the config,
   the dock nor Settings (TASK-M6-SHELL).
-- Bar: the tray menus' rose gold style, settings reload without a restart, theming from the theme tokens, and the
-  switch-over from Waybar (TASK-BAR).
+- Bar: settings reload without a restart, theming from the theme tokens, and the switch-over from Waybar
+  (TASK-BAR).
 
 Owner decisions:
 
@@ -2704,6 +2704,14 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "tests/ui/test_dock.py",
           "action": "modify"
+        },
+        {
+          "path": "src/neodesk/bar/traymenu.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/tray_menu_behaviour.py",
+          "action": "create"
         }
       ],
       "status": "active",
