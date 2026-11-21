@@ -71,6 +71,12 @@ class Launcher:
         self.suggest_source: int | None = None
         self.apps: list[desktop_entries.App] = []
         self.websites: sources_web.Websites | None = None
+        self._websites_wanted = (
+            0  # the newest history read asked for; an older one (the launcher closed since) is dropped
+        )
+        self.apps_stale = True
+        self._app_monitor = Gio.AppInfoMonitor.get()  # kept: GIO stops telling once it is dropped
+        self._app_monitor.connect("changed", lambda *_: setattr(self, "apps_stale", True))
         self.usage = ranking.Usage(env.dirs.state_dir / ranking.USAGE_FILE)
         self.favicons: dict[str, Gio.Icon | None] = {}
         self._build()
@@ -120,11 +126,10 @@ class Launcher:
         if self.surface.is_open:
             self.surface.close()
             return False
-        self.apps = desktop_entries.installed()
+        if self.apps_stale:  # GIO says when apps are installed or removed; reading them on every open cost ~30 ms
+            self.apps, self.apps_stale = desktop_entries.installed(), False
         if self.env.settings.browser_history and self.websites is None:
-            self.websites = sources_web.Websites(
-                sources_web.profiles(self.env.dirs.config_home, self.env.settings.browsers)
-            )
+            self._read_websites()
         height = FALLBACK_SCREEN_HEIGHT
         if self.env.compositor is not None:
             try:
@@ -140,6 +145,28 @@ class Launcher:
         self.entry.grab_focus()
         self.entry.set_position(-1)
         return True
+
+    def _read_websites(self) -> None:
+        """Read the browsers' history and bookmarks on a worker thread; their results join the list when ready.
+
+        Reading and weighing the history took ~250 ms (most of the launcher's opening time) on the main loop. The
+        launcher now appears at once with apps and files, and websites follow; history is still dropped on close.
+        """
+        self._websites_wanted += 1
+        wanted = self._websites_wanted
+        profiles = sources_web.profiles(self.env.dirs.config_home, self.env.settings.browsers)
+
+        def read() -> None:
+            websites = sources_web.Websites(profiles)
+            GLib.idle_add(self._websites_read, wanted, websites)
+
+        threading.Thread(target=read, name="launcher-history", daemon=True).start()
+
+    def _websites_read(self, wanted: int, websites: sources_web.Websites) -> bool:
+        if wanted == self._websites_wanted and self.is_open:
+            self.websites = websites
+            self.refresh(keep_selection=True)  # what was typed meanwhile gets its websites too
+        return False
 
     def sources(self) -> ranking.Sources:
         """Where results come from right now."""
@@ -287,6 +314,7 @@ class Launcher:
 
     def _closed(self) -> None:
         self.websites = None  # history is re-read on the next open; nothing of it stays in memory
+        self._websites_wanted += 1  # a read still running is for an open that is over
         self.favicons.clear()
         if self.suggest_source is not None:
             GLib.source_remove(self.suggest_source)

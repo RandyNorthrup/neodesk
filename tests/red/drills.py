@@ -1508,6 +1508,17 @@ DRILLS = [
         r"magnify off: it does not: False",
     ),
     Drill(
+        "launcher-history-off-the-main-loop",
+        "the launcher opens without waiting for the browsers' history",
+        "src/neodesk/launcher/window.py",
+        "            self._read_websites()\n",
+        "            self.websites = sources_web.Websites(\n"
+        "                sources_web.profiles(self.env.dirs.config_home, self.env.settings.browsers)\n"
+        "            )\n",
+        _pytest("tests/ui/test_launcher.py", "-k", "history"),
+        r"it opens without waiting for the history: False",
+    ),
+    Drill(
         "flyout-sliders-named",
         "the accessibility test rejects a flyout slider a screen reader cannot name",
         "src/neodesk/bar/flyouts/frame.py",

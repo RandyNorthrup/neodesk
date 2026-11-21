@@ -8,6 +8,7 @@ import pytest
 
 from neodesk import paths
 from tests.ui.harness import headless_sway
+from tests.ui.test_dock import run
 from tests.ui.test_uikit import accessible_tree, unreachable
 
 pytestmark = pytest.mark.ui
@@ -60,3 +61,13 @@ def test_the_launcher_is_named_and_reachable_by_keyboard(xdg_env: paths.XdgDirs,
     nodes = accessible_tree(HERE / "launcher_a11y.py", tmp_path, extra=extra)
     assert [n for n in nodes if n["interactive"] and n["showing"]], "nothing interactive was found"
     assert unreachable(nodes) == []
+
+
+def test_the_launcher_opens_before_the_browsers_history_is_read(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}
+    assert run("launcher_history.py", tmp_path, env) == [
+        "it opens without waiting for the history: True",
+        "the history's sites then join the results: True",
+        "a launcher closed meanwhile keeps none of it: True",
+    ]
