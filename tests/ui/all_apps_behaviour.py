@@ -9,7 +9,7 @@ from neodesk.ui import layer_shell
 
 layer_shell.ensure_preloaded()
 
-from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from neodesk import config  # noqa: E402
 from neodesk.all_apps import window  # noqa: E402
@@ -181,7 +181,13 @@ def main() -> int:
         print(f"typing keeps every letter in order: {text == TYPED}", flush=True)
         print(f"the cursor stays after the last letter: {front.search.get_position() == len(TYPED)}", flush=True)
         print(f"the typed search filters: {labels(front) == ['Test Browser']}", flush=True)
-        overlay.surface.close()
+        escape = next(
+            c
+            for c in overlay.surface.window.observe_controllers()
+            if isinstance(c, Gtk.EventControllerKey) and c.get_propagation_phase() == Gtk.PropagationPhase.CAPTURE
+        )
+        escape.emit("key-pressed", Gdk.KEY_Escape, 0, Gdk.ModifierType(0))  # taken before the focused search sees it
+        print(f"Esc closes it, the search focused: {not overlay.is_open}", flush=True)
         overlay.open()
         print(f"opening again starts with an empty search: {front.search.get_text() == ''}", flush=True)
         kept = [tile for tile, _app in front.tiles]

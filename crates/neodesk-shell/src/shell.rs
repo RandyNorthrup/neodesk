@@ -88,6 +88,8 @@ pub struct Shell {
     handlers: HashMap<String, Handler>,
     handover: Option<Handover>,
     _follow: Option<Follow>,
+    /// The dock, as All applications reaches it (its callbacks hold it weakly: it lives as long as the shell).
+    _dock: Rc<RefCell<Option<Dock>>>,
 }
 
 impl Shell {
@@ -162,7 +164,7 @@ impl Shell {
             })
             .ok();
         let handlers = surfaces.handlers();
-        Ok(Self { surfaces, handlers, handover, _follow: follow })
+        Ok(Self { surfaces, handlers, handover, _follow: follow, _dock: dock_cell })
     }
 
     fn all_apps(dirs: &XdgDirs, dock: &Rc<RefCell<Option<Dock>>>) -> AllApps {

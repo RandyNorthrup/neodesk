@@ -32,6 +32,7 @@ def test_all_apps_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "typing keeps every letter in order: True",
         "the cursor stays after the last letter: True",
         "the typed search filters: True",
+        "Esc closes it, the search focused: True",
         "opening again starts with an empty search: True",
         "opening again keeps the tiles and reads the packages once: True",
         "a refused uninstall says why and keeps the app: True",

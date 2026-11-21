@@ -305,7 +305,8 @@ impl Dock {
         let weak = self.weak();
         motion.connect_leave(move |_| Self::with(&weak, Self::left));
         inner.window.add_controller(motion);
-        let keys = gtk::EventControllerKey::new();
+        // Taken first (the capture phase): the sheet's focused search field would swallow Esc (fixed in both).
+        let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
         let weak = self.weak();
         keys.connect_key_pressed(move |_, keyval, _, _| {
             let mut handled = false;
@@ -473,7 +474,9 @@ impl Dock {
             state.apex = apex;
             Self::size(&state)
         };
-        inner.window.set_default_size(width, height);
+        if !inner.state.borrow().full_screen {
+            inner.window.set_default_size(width, height); // covering the output, it keeps the output's size
+        }
         inner.stage.set_frame(width, height);
         let look = inner.state.borrow().look;
         self.show_look(look);
@@ -702,14 +705,11 @@ impl Dock {
         let Some(surface) = self.inner.window.surface() else { return };
         let state = self.inner.state.borrow();
         let (width, height) = Self::size(&state);
-        let region = if state.full_screen {
-            gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
-                0,
-                0,
-                self.inner.window.width().max(width),
-                self.inner.window.height().max(height),
-            ))
-        } else if state.is_open || state.fold != Fold::None {
+        if state.full_screen {
+            surface.set_input_region(None); // all of it, whatever size the compositor has made it yet
+            return;
+        }
+        let region = if state.is_open || state.fold != Fold::None {
             gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(0, 0, width, height))
         } else {
             let (cx, _) = Self::orb_centre_at(&state, 1.0);
@@ -928,21 +928,38 @@ impl Dock {
         }
     }
 
+    /// The size of the output the dock is on (logical pixels), for the surface to cover it.
+    fn output_size(&self) -> Option<(i32, i32)> {
+        let window = &self.inner.window;
+        let surface = window.surface()?;
+        let monitor = WidgetExt::display(window).monitor_at_surface(&surface)?;
+        let geometry = monitor.geometry();
+        Some((geometry.width(), geometry.height()))
+    }
+
+    /// Cover the output (the sheet) or shrink back to the resting dock.
+    ///
+    /// The surface stays anchored to the bottom edge and changes only its size, which the client sets with the
+    /// frame drawn at that size: the compositor never shows the old frame in the new place (changing the anchors
+    /// instead showed the resting dock in the output's corner for a frame). The dock is drawn bottom-centred in
+    /// whatever size the surface has, so nothing on screen moves.
     fn set_full_screen(&self, full: bool) {
         let window = &self.inner.window;
         if self.inner.state.borrow().full_screen == full {
             return;
         }
         self.inner.state.borrow_mut().full_screen = full;
+        let (width, height) = Self::size(&self.inner.state.borrow());
         if full {
             self.inner.catcher.set_visible(false);
-            layer::anchor(window, &layer::ALL_EDGES, &[]);
+            let (out_w, out_h) = self.output_size().unwrap_or((width, height));
             layer::cover_others(window);
             layer::set_layer(window, Layer::Overlay);
             layer::set_keyboard(window, KeyboardMode::Exclusive);
+            window.set_default_size(out_w.max(width), out_h.max(height));
         } else {
-            layer::anchor(window, &[Edge::Bottom], &[]);
             layer::respect_others(window);
+            window.set_default_size(width, height);
         }
         self.update_input_region();
     }

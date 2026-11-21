@@ -82,11 +82,22 @@ class AllApps:
         self.card = flip.FlipCard(self.front.root, self.back.root)
         self.card.set_size_request(SHEET_WIDTH_PX, SHEET_HEIGHT_PX)
         self.surface.set_child(self.card)
+        # Esc closes it from anywhere on the sheet: the focused search field swallowed it in the bubble phase, so Esc
+        # never closed All applications. Taken first, in the capture phase (a menu has its own surface and keys).
+        escape = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        escape.connect("key-pressed", self._key_pressed)
+        self.surface.window.add_controller(escape)
 
     @property
     def is_open(self) -> bool:
         """Whether the overlay is showing."""
         return self.surface.is_open
+
+    def _key_pressed(self, _c: Gtk.EventControllerKey, keyval: int, _code: int, _state: Gdk.ModifierType) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
 
     def prepare(self) -> None:
         """Do the first open's slow work in advance (the warm host calls this once it has started).
