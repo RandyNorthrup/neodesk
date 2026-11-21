@@ -1445,6 +1445,15 @@ DRILLS = [
         r"the Animations setting reaches the running dock: False",
     ),
     Drill(
+        "bar-items-are-buttons",
+        "a screen reader is told the bar's items are buttons (a click opens their flyout)",
+        "src/neodesk/bar/window.py",
+        'BarLabel(css_classes=["item", name], role=Gtk.AccessibleRole.BUTTON)',
+        'BarLabel(css_classes=["item", name])',
+        _pytest("tests/ui/test_bar.py", "-k", "items_are_named"),
+        r"assert 2 >= 6",
+    ),
+    Drill(
         "flyout-sliders-named",
         "the accessibility test rejects a flyout slider a screen reader cannot name",
         "src/neodesk/bar/flyouts/frame.py",

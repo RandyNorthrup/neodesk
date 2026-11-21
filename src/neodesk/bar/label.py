@@ -68,9 +68,13 @@ class BarLabel(Gtk.Widget):
         css_classes: list[str] | None = None,
         shadow: Shadow | None = None,
         max_width_chars: int = 0,
+        role: Gtk.AccessibleRole = Gtk.AccessibleRole.LABEL,
     ) -> None:
-        """A label showing ``text``; with ``max_width_chars``, it wraps as a GTK 3 label set to wrap does."""
-        super().__init__(css_classes=css_classes or [], accessible_role=Gtk.AccessibleRole.LABEL)
+        """A label showing ``text``; with ``max_width_chars``, it wraps as a GTK 3 label set to wrap does.
+
+        ``role`` is what a screen reader says it is: a bar item that opens a flyout on a click is a button.
+        """
+        super().__init__(css_classes=css_classes or [], accessible_role=role)
         self.shadow, self.max_width_chars = shadow, max_width_chars
         self._text = ""
         self._layout: Pango.Layout | None = None

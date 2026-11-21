@@ -151,7 +151,7 @@ class Bar:
         self.preview = thumbnails.Preview(wiring.previews, self.tooltip) if wiring.previews else None
 
     def _item(self, name: str) -> BarLabel:
-        item = BarLabel(css_classes=["item", name])
+        item = BarLabel(css_classes=["item", name], role=Gtk.AccessibleRole.BUTTON)  # a click opens its flyout
         click = Gtk.GestureClick(button=0)
         click.connect("pressed", lambda gesture, *_: self._clicked(name, item, gesture.get_current_button()))
         item.add_controller(click)

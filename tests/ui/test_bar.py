@@ -402,3 +402,17 @@ def test_a_flyout_is_named_and_reachable_by_keyboard(xdg_env: paths.XdgDirs, tmp
     nodes = accessible_tree(HERE / "flyout_a11y.py", tmp_path, extra=extra)
     assert any(n["role"] == "slider" for n in nodes)
     assert unreachable(nodes) == []
+
+
+def test_the_bar_items_are_named(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    """AC-A11Y-1: every item on the bar has a name a screen reader can say.
+
+    The bar takes no keyboard focus, as Waybar's never did (a bar that took it would steal it from the window being
+    typed in); what its items do is reachable from the keyboard through their keys and Settings.
+    """
+    root = Path(__file__).resolve().parents[2]
+    extra = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}
+    nodes = accessible_tree(HERE / "bar_a11y.py", tmp_path, extra=extra)
+    shown = [n for n in nodes if n["interactive"] and n["showing"]]
+    assert len(shown) >= 6, shown  # two workspaces and the five items
+    assert [n for n in shown if not n["name"]] == []
