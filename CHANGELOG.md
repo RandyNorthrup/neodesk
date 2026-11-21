@@ -58,6 +58,12 @@ All notable changes to NeoDesk are recorded here. The format follows
 - Flyouts built into the bar, recreated from the desktop-menus originals: sound (WirePlumber), battery and power
   (UPower, power profiles, keep awake), Bluetooth (a BlueZ cache kept current by its signals, pairing agent) and
   Wi-Fi & VPN (NetworkManager). A second click on an item closes its flyout; a click on another item swaps them.
+- Dock arc spacing and magnification (`[dock] arc_spacing`, `magnification`; Settings > Dock > Advanced): spacing
+  widens or tightens the gaps between the tiles (the arc never grows past its full width; tiles shrink instead),
+  and magnification grows the tile under the pointer, and its neighbours less, while the dock is open, as on the
+  macOS dock (not with reduced animations). Both default to 1, the dock's look until now. Grown tiles keep their
+  centres, are drawn over their neighbours and take clicks on all of their area, and icons are rendered for the
+  grown size so they stay sharp.
 
 ### Changed
 
@@ -72,3 +78,5 @@ All notable changes to NeoDesk are recorded here. The format follows
 - The dock's monitor setting was saved but never applied; the dock now shows on the chosen output (and follows
   monitors being plugged in).
 - The package did not depend on `libwireplumber` and `grim`, which the bar needs.
+- After any dock setting changed (or the pins were rebuilt) while the orb was resting with animations on, the orb
+  was drawn in the dock surface's corner instead of the bottom centre until the pointer came near.

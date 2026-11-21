@@ -1,4 +1,4 @@
-"""AC-DOCK-1/3/4/5 in the real dock, and AC-A11Y-1 for its controls."""
+"""AC-DOCK-1/3/4/5 and AC-DOCKSET-2 (arc spacing, magnification) in the real dock, AC-A11Y-1 for its controls."""
 
 import subprocess
 import sys
@@ -65,6 +65,17 @@ def test_dock_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the resting orb uses a timer, not the frame clock: True",
         "the awake orb follows the frame clock: True",
         "reduced motion stops the orb: True",
+        "at magnification 1 no tile grows under the pointer: True",
+        "arc spacing scales the gap between tiles: True",
+        "the tile under the pointer grows by the magnification, and less farther along: True",
+        "growing tiles keep their centres: True",
+        "the grown tile takes clicks on all of it: True",
+        "icons are rendered for the grown tile, so they stay sharp: True",
+        "tiles shrink back when the pointer leaves them: True",
+        "reduced motion turns magnification off: True",
+        "the tile under the pointer is drawn over its neighbours: True",
+        "another icon theme renders the icons again: True",
+        "the orb keeps its place when the settings change: True",
         "the dock moves to the monitor its settings name: True",
         "a monitor that is not connected leaves the choice to the compositor: True",
         "a pinned app that is not installed has no tile: True",

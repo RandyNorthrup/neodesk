@@ -2,7 +2,8 @@
 
 At rest only a small zone around the orb receives the pointer (the rest of the surface lets clicks through to the
 windows below), and the orb grows as the pointer approaches. Clicking the orb (or Enter while it has focus) bursts
-the pinned apps out; clicking a tile launches it and folds the dock back. Esc or leaving the dock closes it.
+the pinned apps out; clicking a tile launches it and folds the dock back. Esc or leaving the dock closes it. While it
+is open, the tiles near the pointer grow by the ``magnification`` setting (not with reduced motion).
 """
 
 import functools
@@ -35,6 +36,8 @@ WAKE_STRIP_PX = 44
 FOLDED_SCALE = 0.35
 LEAVE_CLOSE_MS = 1200
 ICON_FRACTION = 0.6
+ALL_APPS_ICON = "view-app-grid-symbolic"
+FALLBACK_ICON = "application-x-executable"  # an app without an icon of its own
 MICROSECONDS_PER_MS = 1000
 US_PER_S = 1_000_000
 ORB_EASE_S = 0.12  # the orb covers ~95 % of a change in size or brightness in three of these
@@ -106,6 +109,8 @@ class Dock:
     """The dock surface. ``set_pins`` rebuilds the tiles; ``toggle`` opens/closes; ``wake`` wakes the orb."""
 
     pins_stale = False  # apps changed while the dock was open: rebuild when it closes
+    _stacking: list[int]  # tile indices from the bottom of the drawing order to the top (set by set_pins)
+    _grown: list[float]  # how much each tile was last drawn grown (set by _place_tiles)
     _app_monitor: Gio.AppInfoMonitor | None = None  # set by follow_installed_apps
 
     def __init__(
@@ -165,7 +170,7 @@ class Dock:
         self.window.connect("realize", lambda *_: self._update_input_region())
         self.catcher = self._click_catcher()
         self.set_pins([])
-        self._follow_monitors(display)
+        self._follow_display(display)
 
     def _click_catcher(self) -> Gtk.Window:
         """An invisible full-screen surface under the open dock: a click anywhere else on screen closes it."""
@@ -181,15 +186,21 @@ class Dock:
         return catcher
 
     def apply_settings(self, settings: config.DockConfig, apps: Sequence[desktop_entries.App]) -> None:
-        """Use new dock settings (sizes, wake behaviour, pins, monitor) at once."""
+        """Use new dock settings (sizes, spacing, magnification, wake behaviour, pins, monitor) at once."""
         self.settings = settings
         self.orb.set_size_request(settings.orb_size, settings.orb_size)
         self.set_pins(resolve_pins(settings, apps))
         self._update_input_region()
         self._place_on_monitor()
 
-    def _follow_monitors(self, display: Gdk.Display | None) -> None:
-        """Keep the dock on its configured output as monitors are plugged in and out."""
+    def _follow_display(self, display: Gdk.Display | None) -> None:
+        """Keep the dock on its configured output as monitors come and go, and its icons sharp.
+
+        The icons are looked up once for the tiles' largest size, so they are looked up again when the icon theme
+        or the screen's scale changes.
+        """
+        Gtk.IconTheme.get_for_display(self.window.get_display()).connect("changed", lambda *_: self._refresh_icons())
+        self.window.connect("notify::scale-factor", lambda *_: self._refresh_icons())
         if display is not None:
             display.get_monitors().connect("items-changed", self._monitors_changed)
         self._place_on_monitor()
@@ -212,8 +223,8 @@ class Dock:
 
     @property
     def size(self) -> tuple[int, int]:
-        """The surface size: room for the arc above the orb."""
-        width, height = layout.extent(self.slots)
+        """The surface size: room for the arc above the orb, and for its tiles at their largest."""
+        width, height = layout.extent(self.slots, self.settings.magnification)
         orb_px = self.settings.orb_size
         return (
             math.ceil(max(width, self.settings.wake_distance * 2) + 2 * SURFACE_MARGIN_PX),
@@ -236,17 +247,20 @@ class Dock:
             self.fixed.remove(tile)
         if self.orb_button.get_parent() is not None:
             self.fixed.remove(self.orb_button)
-        self.slots, self.apex = layout.arc(len(apps))
+        self.slots, self.apex = layout.arc(len(apps), self.settings.arc_spacing)
         ordered: list[desktop_entries.App | None] = [*apps[: self.apex], None, *apps[self.apex :]]
         self.tiles = []
         for slot, app in zip(self.slots, ordered, strict=True):
             tile = self._tile(app, slot.size)
             self.fixed.put(tile, 0, 0)
             self.tiles.append((tile, app))
+        self._stacking = list(range(len(self.tiles)))
         width, height = self.size
         self.window.set_default_size(width, height)
         self.fixed.set_size_request(width, height)
         self.fixed.put(self.orb_button, 0, 0)
+        # put() leaves the orb untransformed in the corner; _place_orb only moves it when its look changes
+        self._show_look(self._look)
         self._place_orb()
         self._place_tiles(elapsed_ms=None)
 
@@ -273,13 +287,30 @@ class Dock:
         if [a.id for a in wanted] != [a.id for _tile, a in self.tiles if a is not None]:
             self.set_pins(wanted)
 
+    def _icon(self, app: desktop_entries.App | None, size: float) -> Gtk.IconPaintable:
+        """A tile's icon, drawn at ``size`` but rendered for the tile at its largest, so a grown tile stays sharp."""
+        if app is not None and app.icon is not None:
+            icon = app.icon
+        else:
+            icon = Gio.ThemedIcon.new(ALL_APPS_ICON if app is None else FALLBACK_ICON)
+        return Gtk.IconTheme.get_for_display(self.window.get_display()).lookup_by_gicon(
+            icon,
+            round(size * ICON_FRACTION * self.settings.magnification),
+            self.window.get_scale_factor(),
+            Gtk.TextDirection.NONE,
+            Gtk.IconLookupFlags(0),
+        )
+
+    def _refresh_icons(self) -> None:
+        """Look the icons up again (another icon theme, another screen scale)."""
+        for (tile, app), slot in zip(self.tiles, self.slots, strict=True):
+            image = tile.get_child()
+            if isinstance(image, Gtk.Image):
+                image.set_from_paintable(self._icon(app, slot.size))
+
     def _tile(self, app: desktop_entries.App | None, size: float) -> Gtk.Button:
         label = app.name if app is not None else "All applications"
-        image = (
-            Gtk.Image.new_from_gicon(app.icon)
-            if app is not None and app.icon is not None
-            else Gtk.Image.new_from_icon_name("view-app-grid-symbolic" if app is None else "application-x-executable")
-        )
+        image = Gtk.Image.new_from_paintable(self._icon(app, size))
         image.set_pixel_size(round(size * ICON_FRACTION))
         tile = Gtk.Button(child=image)
         tile.add_css_class("neodesk-glass")
@@ -337,19 +368,41 @@ class Dock:
         self.fixed.set_child_transform(self.orb_button, placed(cx, cy, look.scale, half))
         self.orb_button.set_opacity(look.opacity)
 
+    @property
+    def magnification(self) -> float:
+        """How much the tile under the pointer grows: the setting, or 1 (none) with reduced motion."""
+        return 1.0 if self.reduced_motion else self.settings.magnification
+
+    def tile_scales(self) -> list[float]:
+        """How much each tile grows for the pointer where it is now (all 1 while the dock is closed)."""
+        cx, cy = self.orb_centre
+        pointer = (self.pointer[0] - cx, self.pointer[1] - cy) if self.is_open and self.pointer is not None else None
+        return layout.magnified(self.slots, pointer, self.magnification)
+
     def _place_tiles(self, elapsed_ms: float | None) -> None:
         cx, cy = self.orb_centre
-        for (tile, _app), slot in zip(self.tiles, self.slots, strict=True):
+        grown = self._grown = self.tile_scales()
+        for (tile, _app), slot, grow in zip(self.tiles, self.slots, grown, strict=True):
             if elapsed_ms is None:
                 frame = TileFrame(slot.x, slot.y, 1.0, 1.0) if self.is_open else TileFrame(0, 0, FOLDED_SCALE, 0)
             else:
                 frame = burst_frame(slot, self.apex, elapsed_ms, speed=self.settings.animation_speed)
             half = slot.size / 2
-            transform = placed(cx + frame.dx, cy + frame.dy, frame.scale, half)
+            transform = placed(cx + frame.dx, cy + frame.dy, frame.scale * grow, half)
             self.fixed.set_child_transform(tile, transform)
             tile.set_opacity(frame.opacity)
             tile.set_visible(frame.opacity > 0)
             tile.set_can_target(self.is_open)
+        self._stack(grown)
+
+    def _stack(self, grown: list[float]) -> None:
+        """Draw larger tiles over smaller ones, so a grown tile is whole and takes the clicks on all of it."""
+        order = sorted(range(len(self.tiles)), key=lambda i: grown[i])  # stable: equal tiles stay left to right
+        if order == self._stacking:
+            return
+        for index in order:
+            self.tiles[index][0].insert_before(self.fixed, self.orb_button)  # the orb stays on top
+        self._stacking = order
 
     def _update_input_region(self) -> None:
         surface = self.window.get_surface()
@@ -477,15 +530,21 @@ class Dock:
 
     # Input --------------------------------------------------------------------------------------------------
 
+    def _regrow(self) -> None:
+        """Re-place the open tiles if the pointer changed how much they grow (during the burst, its frames do)."""
+        if self.is_open and self._tick_id is None and self.tile_scales() != self._grown:
+            self._place_tiles(elapsed_ms=None)
+
     def _distance(self) -> float | None:
-        if self.pointer is None:
+        if self.pointer is None or not self.settings.wake_on_approach:
             return None
         cx, cy = self.orb_centre_at(wake.REST_SCALE)  # from the resting orb, the one the pointer approaches
         return math.hypot(self.pointer[0] - cx, self.pointer[1] - cy)
 
     def _moved(self, _controller: Gtk.EventControllerMotion, x: float, y: float) -> None:
-        self.pointer = (x, y) if self.settings.wake_on_approach else None
+        self.pointer = (x, y)
         self._place_orb()
+        self._regrow()
 
     def _entered(self, _controller: Gtk.EventControllerMotion, x: float, y: float) -> None:
         if self._leave_source is not None:
@@ -496,6 +555,7 @@ class Dock:
     def _left(self, _controller: Gtk.EventControllerMotion) -> None:
         self.pointer = None
         self._place_orb()
+        self._regrow()
         if self.is_open and self._leave_source is None:
 
             def close_if_still_away() -> bool:

@@ -86,6 +86,15 @@ class DockConfig:
         90, "How near (logical pixels) the pointer must come to the resting orb to wake it", min=40, max=400
     )
     orb_size: int = _setting(72, "Diameter of the awake orb in logical pixels", min=48, max=128)
+    arc_spacing: float = _setting(
+        1.0, "Gap between the tiles on the arc (1 = the dock's own spacing, 1.5 = half as wide again)", min=0.6, max=1.6
+    )
+    magnification: float = _setting(
+        1.0,
+        "How much the tile under the pointer grows while the dock is open (1 = none; none with reduced animations)",
+        min=1.0,
+        max=2.0,
+    )
     animation_speed: float = _setting(1.0, "Burst animation speed (2 = twice as fast)", min=0.25, max=4.0)
     monitor: str = _setting("", "Output that shows the dock, e.g. eDP-1 (empty: the compositor chooses)")
 
