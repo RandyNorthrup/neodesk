@@ -254,8 +254,10 @@ Performance findings (for the performance pass):
 
 On the owner's machine (2026-11-21): `neodesk migrate --desktop` has run (owner: "run what you need"); the keys run
 NeoDesk's commands, NeoDesk's viewer opens images, desktop-osd and desktop-menus are stopped and archived, so no
-prototype is left running (REQ-DESKTOP). The repository is on GitHub (private, owner's choice), but GitHub did not
-start CI's jobs: the account's Actions billing (payments or spending limit) must be fixed by the owner.
+prototype is left running (REQ-DESKTOP). The repository is on GitHub (private, owner's choice); the account has no
+private Actions minutes, so the CI and Release workflows are disabled there and CI runs as `just ci-local`: the same
+job, steps and pinned container, on this machine (making the repository public or adding a self-hosted runner would
+let GitHub run it).
 Run locally: CI's quality job passes in
 its own pinned container, run by its own steps through `just ci-local` (2026-11-21: 1261 tests, 93.20 % coverage;
 the red drills after four were repointed), and the container package check (AC-PKG-1) passes, namcap without
