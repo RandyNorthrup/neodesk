@@ -46,8 +46,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 - `neodesk migrate [--rollback]`: replaces the prototypes' password agent, captive-portal helper, file index and
   launcher with NeoDesk's and carries the swaybg wallpaper over, keeping every changed file as `.before-neodesk`;
   Waybar and its flyouts are left untouched; rollback restores everything byte-identical.
-- A release workflow (gates, sdist and wheel, checksums, an AUR-ready PKGBUILD, build-provenance attestations, a
-  draft release) and `docs/install.md`.
+- A release workflow (a tag, pyproject and CHANGELOG heading check, gates, sdist and wheel, a CycloneDX SBOM of the
+  locked runtime dependencies, checksums, an AUR-ready PKGBUILD, build-provenance and SBOM attestations, a draft
+  release) and `docs/install.md`.
 - `neodesk-helper`, a polkit-authorised root helper limited to theming the login screen, removing packages, the
   lid and power-key actions, the low-battery action, the battery charge limit, the wrong-password lockout and the time servers.
 - A desktop entry for Settings, so it can be found in app launchers.

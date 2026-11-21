@@ -218,7 +218,6 @@ Missing features (the brief or a criterion asks for them; they are not built):
 
 - Dock: arc spacing and magnification (brief, Settings > Dock, Advanced; AC-DOCKSET-2) exist in neither the config,
   the dock nor Settings (TASK-M6-SHELL).
-- Release workflow: no SBOM step (AC-REL-1) (TASK-M11-RELEASE).
 - Bar: the clock flyout, the tray menus' rose gold style, settings reload without a restart, theming from the theme
   tokens, and the switch-over from Waybar (TASK-BAR).
 
