@@ -17,8 +17,9 @@ from Waybar).
 
 Arch Linux (or Arch-based) with Hyprland, Python 3.14, GTK 4.24+, `gtk4-layer-shell`, `python-gobject`,
 `python-cairo`, `python-tomli-w`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber` (the bar and the volume keys),
-`grim` (1.5 or later: the bar's and the window switcher's thumbnails); optional `papirus-icon-theme` for themed folder icons, NetworkManager
-for the Network page, BlueZ for the Bluetooth page and a Secret Service (such as `gnome-keyring`) to save Wi-Fi and
+`grim` (1.5 or later: the bar's and the window switcher's thumbnails), and `fontconfig`, `freetype2`, `harfbuzz` and
+`pixman` (the power menu draws its text as fuzzel did); optional `papirus-icon-theme` for themed folder icons,
+NetworkManager for the Network page, BlueZ for the Bluetooth page and a Secret Service (such as `gnome-keyring`) to save Wi-Fi and
 VPN passwords.
 
 ## Install
