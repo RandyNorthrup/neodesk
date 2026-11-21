@@ -169,3 +169,12 @@ def test_an_unreadable_waybar_config_changes_nothing(layout: migrate.BarLayout, 
     with pytest.raises(migrate.MigrationError, match="could not be read"):
         switch(layout, Session()).run()
     assert snapshot(tmp_path) == before
+
+
+def test_waybar_does_not_come_back_while_the_prototypes_are_retired(layout: migrate.BarLayout) -> None:
+    session = Session()
+    switch(layout, session).run()
+    (layout.state_dir / migrate.DESKTOP_MANIFEST).write_text("{}", encoding="utf-8")
+    with pytest.raises(migrate.MigrationError, match="--desktop --rollback first"):
+        switch(layout, session).rollback()
+    assert layout.manifest.is_file(), "nothing was rolled back"

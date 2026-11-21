@@ -133,11 +133,23 @@ def _stop_waybar() -> None:
     _waybar("pkill")  # nothing to stop is fine: Waybar may have ended on its own
 
 
-def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool, bar: bool) -> int:
+def _installed(app_id: str) -> bool:
+    from gi.repository import Gio  # noqa: PLC0415 - only the desktop switch asks
+
+    return Gio.DesktopAppInfo.new(app_id) is not None
+
+
+def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool, bar: bool, desktop: bool) -> int:
     from neodesk import launching, migrate  # noqa: PLC0415 - keeps other commands light
 
-    if bar:
-        work: migrate.Migration | migrate.BarSwitch = migrate.BarSwitch(
+    work: migrate.Migration | migrate.BarSwitch | migrate.DesktopSwitch
+    if desktop:
+        work = migrate.DesktopSwitch(migrate.DesktopLayout.of(dirs), _systemctl, _installed)
+        finished = (
+            "The prototypes are back." if rollback else "NeoDesk's power menu, switcher, key OSD and viewer are in use."
+        )
+    elif bar:
+        work = migrate.BarSwitch(
             migrate.BarLayout(dirs.config_home, dirs.state_dir),
             _systemctl,
             waybar_running=lambda: _waybar("pgrep") == 0,
@@ -349,7 +361,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("ping", help="check that the warm host answers")
     migrate = sub.add_parser("migrate", help="replace the desktop-menus prototypes with NeoDesk (or undo it)")
     migrate.add_argument("--rollback", action="store_true", help="put everything back as it was before")
-    migrate.add_argument("--bar", action="store_true", help="NeoDesk's bar in place of Waybar (with --rollback: back)")
+    which = migrate.add_mutually_exclusive_group()
+    which.add_argument("--bar", action="store_true", help="NeoDesk's bar in place of Waybar (with --rollback: back)")
+    which.add_argument(
+        "--desktop",
+        action="store_true",
+        help="NeoDesk's power menu, switcher, key OSD and viewer in place of the prototypes (after --bar)",
+    )
     return parser
 
 
@@ -372,7 +390,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "view": lambda: _view_command(args.files),
         "warm": lambda: _warm_command(dirs),
         "bar": lambda: _bar_command(dirs),
-        "migrate": lambda: _migrate_command(dirs, rollback=args.rollback, bar=args.bar),
+        "migrate": lambda: _migrate_command(dirs, rollback=args.rollback, bar=args.bar, desktop=args.desktop),
     }
     return commands[args.command]()
 

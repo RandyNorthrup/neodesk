@@ -568,6 +568,9 @@ class BarSwitch:
         if not self.done():
             msg = "nothing to roll back: NeoDesk's bar has not taken over"
             raise MigrationError(msg)
+        if (self.layout.state_dir / DESKTOP_MANIFEST).is_file():
+            msg = "the prototypes are retired and Waybar's menus need them: run --desktop --rollback first"
+            raise MigrationError(msg)
         record = json.loads(self.layout.manifest.read_text(encoding="utf-8"))
         undo = plan_undo(record, BAR_BACKUP)  # everything is checked before anything is touched
         self.systemctl(["disable", "--now", f"{BAR_UNIT}.service"])
@@ -576,5 +579,201 @@ class BarSwitch:
         if record.get("waybar_was_running"):
             self.start_waybar()
             done.append("started Waybar")
+        self.layout.manifest.unlink()
+        return done
+
+
+# ── The rest of the desktop: the power menu, window switcher, key OSD and image viewer take over ────────────────────
+
+DESKTOP_BACKUP = ".before-neodesk-desktop"
+DESKTOP_MANIFEST = "desktop-migration.json"
+PROTOTYPE_UNITS = ("desktop-osd", "desktop-menus")  # the key OSD's and the menus' (power, switcher, flyouts) hosts
+PROTOTYPE_SCRIPTS = ("osd", "power-menu", "window-switcher", "image-viewer")
+PROTOTYPE_VIEWER = "local.ImageViewer.desktop"
+NEODESK_VIEWER = "org.neodesk.ImageViewer.desktop"
+_SCRIPT_PATH = (
+    r'(?:[^"\s]*/)?\.local/bin/'  # how hyprland.lua names a prototype: ~/.local/bin/x or /home/u/.local/bin/x
+)
+_KEY_COMMANDS = (
+    (re.compile(rf'hl\.dsp\.exec_cmd\("{_SCRIPT_PATH}osd( [^"]*)"\)'), r'hl.dsp.exec_cmd("neodesk osd\1")'),
+    (re.compile(rf'hl\.dsp\.exec_cmd\("{_SCRIPT_PATH}power-menu"\)'), 'hl.dsp.exec_cmd("neodesk power-menu")'),
+    (
+        re.compile(rf'hl\.dsp\.exec_cmd\("{_SCRIPT_PATH}window-switcher( [^"]*)?"\)'),
+        r'hl.dsp.exec_cmd("neodesk switcher\1")',
+    ),
+)
+_OSD_COMMENT = re.compile(r"^(--[^\n]*)~/\.local/bin/osd([^\n]*)\(desktop-osd\.service\)", re.MULTILINE)
+
+
+def edit_desktop_keys(text: str) -> str:
+    """hyprland.lua with the keys bound to NeoDesk's commands and the prototypes' services no longer started."""
+    for pattern, replacement in _KEY_COMMANDS:
+        text = pattern.sub(replacement, text)  # an unmatched group (no arguments) adds nothing
+    text = _OSD_COMMENT.sub(r"\1neodesk osd\2(NeoDesk's warm host)", text)
+
+    def services(match: re.Match[str]) -> str:
+        return match.group(1) + " ".join(u for u in match.group(2).split() if u not in PROTOTYPE_UNITS)
+
+    return _START_LINE.sub(services, text)
+
+
+def edit_image_default(text: str) -> str:
+    """mimeapps.list with NeoDesk's image viewer wherever the prototype's was named."""
+    return re.sub(rf"(?<=[=;]){re.escape(PROTOTYPE_VIEWER)}(?=;|$)", NEODESK_VIEWER, text, flags=re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class DesktopLayout:
+    """Where the prototypes and their settings live (tests point these at a temporary home)."""
+
+    home: Path
+    config_home: Path
+    data_home: Path
+    state_dir: Path
+
+    @classmethod
+    def of(cls, dirs: paths.XdgDirs) -> DesktopLayout:
+        """The user's real layout."""
+        return cls(dirs.home, dirs.config_home, dirs.data_home, dirs.state_dir)
+
+    @property
+    def hyprland_lua(self) -> Path:
+        """Hyprland's configuration (the key bindings and the services it starts)."""
+        return self.config_home / "hypr" / "hyprland.lua"
+
+    @property
+    def mimeapps(self) -> Path:
+        """The user's default apps."""
+        return self.config_home / "mimeapps.list"
+
+    @property
+    def units(self) -> Path:
+        """The user's systemd units."""
+        return self.config_home / "systemd" / "user"
+
+    @property
+    def scripts(self) -> Path:
+        """The prototypes' launchers."""
+        return self.home / ".local" / "bin"
+
+    @property
+    def viewer_entry(self) -> Path:
+        """The prototype viewer's desktop entry."""
+        return self.data_home / "applications" / PROTOTYPE_VIEWER
+
+    @property
+    def switcher_view(self) -> tuple[Path, Path]:
+        """The view the prototype switcher remembered, and where NeoDesk's remembers it."""
+        return self.state_dir.parent / "window-switcher" / "view", self.state_dir / "switcher-view"
+
+    @property
+    def manifest(self) -> Path:
+        """What the switch did."""
+        return self.state_dir / DESKTOP_MANIFEST
+
+    @property
+    def bar_manifest(self) -> Path:
+        """The bar switch's record (Waybar's flyouts need desktop-menus until the bar has taken over)."""
+        return self.state_dir / BAR_MANIFEST
+
+
+class DesktopSwitch:
+    """NeoDesk's power menu, switcher, key OSD and viewer in place of the prototypes (``neodesk migrate --desktop``)."""
+
+    def __init__(self, layout: DesktopLayout, systemctl: Systemctl, installed: Callable[[str], bool]) -> None:
+        """``systemctl`` runs ``systemctl --user``; ``installed`` says whether a desktop entry id is installed."""
+        self.layout, self.systemctl, self.installed = layout, systemctl, installed
+
+    def done(self) -> bool:
+        """Whether NeoDesk has taken over from the prototypes (and not been rolled back)."""
+        return self.layout.manifest.is_file()
+
+    def _edits(self) -> list[tuple[Path, str]]:
+        edits = []
+        for path, edit in ((self.layout.hyprland_lua, edit_desktop_keys), (self.layout.mimeapps, edit_image_default)):
+            if path.is_file():
+                before = path.read_text(encoding="utf-8")
+                if (after := edit(before)) != before:
+                    edits.append((path, after))
+        return edits
+
+    def _moves(self) -> list[Path]:
+        candidates = [
+            *(self.layout.units / f"{u}.service" for u in PROTOTYPE_UNITS),
+            *(self.layout.scripts / s for s in PROTOTYPE_SCRIPTS),
+            self.layout.viewer_entry,
+        ]
+        return [p for p in candidates if p.is_file()]
+
+    def _check_ready(self, edits: list[tuple[Path, str]], moves: list[Path]) -> None:
+        if self.done():
+            msg = f"the prototypes are already retired (see {self.layout.manifest}); use --desktop --rollback first"
+            raise MigrationError(msg)
+        if not self.layout.bar_manifest.is_file():
+            msg = (
+                "switch the bar first (neodesk migrate --bar): Waybar's menus need desktop-menus (nothing was changed)"
+            )
+            raise MigrationError(msg)
+        if self.systemctl(["cat", "neodesk-warm.service"]) != 0 or not self.installed(NEODESK_VIEWER):
+            msg = "NeoDesk's warm host or image viewer is not installed: install the neodesk package first"
+            msg += " (nothing was changed)"
+            raise MigrationError(msg)
+        for path in [*(p for p, _ in edits), *moves]:
+            if path.with_name(path.name + DESKTOP_BACKUP).exists():
+                msg = f"{path.name}{DESKTOP_BACKUP} already exists; move it away first so nothing is overwritten"
+                raise MigrationError(msg)
+
+    def run(self) -> list[str]:
+        """Retire the prototypes; returns what was done. Refuses before the bar switch, twice, or over a backup."""
+        edits, moves = self._edits(), self._moves()
+        self._check_ready(edits, moves)
+        done: list[str] = []
+        active = [u for u in PROTOTYPE_UNITS if self.systemctl(["is-active", "--quiet", f"{u}.service"]) == 0]
+        enabled = [u for u in PROTOTYPE_UNITS if self.systemctl(["is-enabled", "--quiet", f"{u}.service"]) == 0]
+        for unit in active:
+            self.systemctl(["stop", f"{unit}.service"])
+            done.append(f"stopped {unit}")
+        for unit in enabled:
+            self.systemctl(["disable", f"{unit}.service"])
+        changes: dict[str, list[dict[str, list[str]]]] = {}
+        moved: dict[str, str] = {}
+        created: dict[str, str] = {}
+        for path, after in edits:
+            backup = path.with_name(path.name + DESKTOP_BACKUP)
+            backup.write_bytes(path.read_bytes())
+            changes[str(path)] = _record(hunks(path.read_text(encoding="utf-8"), after))
+            path.write_text(after, encoding="utf-8")
+            done.append(f"edited {path.name} (kept {backup.name})")
+        for path in moves:
+            moved[str(path)] = _sha(path)
+            path.rename(path.with_name(path.name + DESKTOP_BACKUP))
+            done.append(f"archived {path.name}")
+        old_view, new_view = self.layout.switcher_view
+        if old_view.is_file() and not new_view.exists():
+            new_view.parent.mkdir(parents=True, exist_ok=True)
+            new_view.write_bytes(old_view.read_bytes())
+            created[str(new_view)] = _sha(new_view)
+            done.append("carried the switcher's view over")
+        record = {"changes": changes, "moved": moved, "created": created, "enabled": enabled, "active": active}
+        self.layout.manifest.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.manifest.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        self.systemctl(["daemon-reload"])
+        return done
+
+    def rollback(self) -> list[str]:
+        """Bring the prototypes back: the switch's lines and moves undone, their services as they were."""
+        if not self.done():
+            msg = "nothing to roll back: the prototypes have not been retired"
+            raise MigrationError(msg)
+        record = json.loads(self.layout.manifest.read_text(encoding="utf-8"))
+        undo = plan_undo(record, DESKTOP_BACKUP)  # everything is checked before anything is touched
+        done = apply_undo(undo, DESKTOP_BACKUP)
+        done += _remove_created(record.get("created", {}))
+        self.systemctl(["daemon-reload"])
+        for unit in record.get("enabled", []):
+            self.systemctl(["enable", f"{unit}.service"])
+        for unit in record.get("active", []):
+            self.systemctl(["start", f"{unit}.service"])
+            done.append(f"started {unit}")
         self.layout.manifest.unlink()
         return done

@@ -157,6 +157,28 @@ def test_migrate_bar_switches_and_gives_waybar_back(
     assert "nothing to roll back" in capsys.readouterr().err
 
 
+def test_migrate_desktop_retires_the_prototypes_and_brings_them_back(
+    xdg_env: paths.XdgDirs, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hypr = xdg_env.config_home / "hypr"
+    hypr.mkdir(parents=True)
+    (hypr / "hyprland.lua").write_text('hl.bind("XF86PowerOff", hl.dsp.exec_cmd("~/.local/bin/power-menu"))\n')
+    (xdg_env.state_dir).mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cli, "SYSTEMCTL", "/usr/bin/true")  # the warm host's unit "exists", nothing is changed
+    monkeypatch.setattr(cli, "_installed", lambda app_id: app_id == "org.neodesk.ImageViewer.desktop")
+    assert cli.main(["migrate", "--desktop"]) == cli.EXIT_FAILED
+    assert "switch the bar first" in capsys.readouterr().err
+    (xdg_env.state_dir / "bar-migration.json").write_text("{}", encoding="utf-8")
+    assert cli.main(["migrate", "--desktop"]) == cli.EXIT_OK
+    assert "power menu, switcher, key OSD and viewer are in use" in capsys.readouterr().out
+    assert 'exec_cmd("neodesk power-menu")' in (hypr / "hyprland.lua").read_text(encoding="utf-8")
+    assert cli.main(["migrate", "--desktop", "--rollback"]) == cli.EXIT_OK
+    assert "The prototypes are back." in capsys.readouterr().out
+    assert "~/.local/bin/power-menu" in (hypr / "hyprland.lua").read_text(encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", "--bar", "--desktop"])  # one switch at a time
+
+
 HELP = Path(__file__).parents[1] / "golden" / "cli" / "help.txt"
 
 

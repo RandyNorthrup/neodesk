@@ -146,7 +146,7 @@ rule has no reason below.
 |---|---|---|---|
 | `E402` | 172 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 51 more |
 | `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
-| `PLC0415` | 20 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
+| `PLC0415` | 21 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
 | `FBT003` | 9 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `PLR2004` | 5 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `bar/tray.py`, `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
@@ -217,11 +217,8 @@ An audit of the code, tests and docs against this plan and the brief. Task statu
 No task is `verified`: evidence receipts have not been recorded in the ledger (the gate and drill results are in
 `reports/`).
 
-Missing features (the brief or a criterion asks for them; they are not built):
-
-
-- The power menu, window switcher, key OSD and image viewer are still the prototypes (TASK-DESKTOP, being recreated),
-  and so desktop-menus and desktop-osd still run.
+Missing features (the brief or a criterion asks for them; they are not built): none. The power menu, window
+switcher, key OSD and image viewer are recreated (TASK-DESKTOP); `neodesk migrate --desktop` retires the prototypes.
 
 Owner decisions:
 
@@ -235,20 +232,10 @@ Criteria only partly proven by tests (the behaviour exists; these parts have no 
 | AC-DOCK-4 | launching with Enter; the dock's real launch path (tests use a recorder) |
 | AC-DOCK-5 | closing under reduced motion; the Animations setting reaching the dock |
 | AC-ALL-3 | pressing the footer star; the favourites view matching the front |
-| AC-APPEARANCE-1 | icon theme; font, text size and animations surviving a restart |
-| AC-APPEARANCE-2 | blur, corner radius, cursor theme |
-| AC-DOCKSET-1 | wake on approach |
-| AC-DOCKSET-2 | wake distance and animation speed controls |
-| AC-WALLPAPER-1 | fit, the Show switch, setting a valid colour |
-| AC-WALLPAPER-2 | the slideshow interval control |
-| AC-INPUT-1 | tap to click, repeat rate |
-| AC-INPUT-2 | switch-layout shortcut, setting the keyboard backlight, disable while typing, pointer acceleration |
-| AC-DATETIME-1 | the page following a change made elsewhere; 12/24 h surviving a restart |
-| AC-PRIVACY-1 | the browser-history toggle |
-| AC-PRIVACY-2 | adding an exclusion; a successful rebuild |
-| AC-ABOUT-1 | setting the device name |
-| AC-DEF-2 | that only the targeted entries change and [Added Associations] is kept |
-| AC-A11Y-1 | the launcher, All applications, the bar and flyouts are not walked; keyboard reach is not asserted |
+| AC-DOCKSET-1, -2 | the dock acting on wake on approach, wake distance and animation speed (saved and announced to the surfaces is tested) |
+| AC-INPUT-2 | disable while typing; Hyprland applying the settings (the Lua sent to it is tested) |
+| AC-DATETIME-1 | timedated keeping the zone and automatic time across a restart (a mock cannot show it) |
+| AC-A11Y-1 | the bar's own items (the launcher, All applications, a flyout, the viewer, the dock, Settings and the kit are walked, with keyboard reach) |
 | AC-BAR-1 | neodesk-bar.service; "without polling" (the battery has a minute timer) |
 | AC-BAR-6 | pixel identity of the flyouts (compared by hand, no goldens); no program started; the power flyout following changes while open |
 
@@ -260,6 +247,8 @@ Performance findings (for the performance pass):
 
 - The bar, live on the reference machine (2026-11-20, 26 min after start): 0.05 % CPU and 1.5 wakeups/s at idle, but
   265 MB resident; where that memory goes (GTK, typelibs, libnm, WirePlumber, thumbnail textures) is to be measured.
+- Fixed: All applications rebuilt its grid and re-ran three pacman queries on every open, holding the warm host up
+  to seconds; the UI tests' first frames compiled GTK's shaders in software with an empty Mesa cache (6-7 s).
 - The warm host opens its socket before it builds its surfaces, so a request in its first second or so (a dock or
   launcher key right after login) waits until the build is done (measured 0.8–1.5 s on a loaded machine).
 
@@ -1573,9 +1562,9 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     {
       "id": "AC-DESK-1",
       "requirement": "REQ-DESKTOP",
-      "given": "The owner's desktop",
+      "given": "The warm host is running and the power key is bound to `neodesk power-menu`",
       "when": "The power key is pressed",
-      "then": "neodesk power-menu opens the power menu exactly as the fuzzel menu looked (Lock, Sleep, Restart, Shut down, Log out, Cancel; type to filter); a choice goes to logind (or Hyprland's exit) and a second press closes it",
+      "then": "the power menu appears centred with Lock, Sleep, Restart, Shut down, Log out and Cancel, identical pixel for pixel (placement included) to `~/.local/bin/power-menu`'s fuzzel window at 1x and 2x; typing filters the entries as fuzzel does; arrows, Tab, the pointer and Enter choose; Lock, Sleep, Restart and Shut down call logind's LockSession(\"auto\"), Suspend(true), Reboot(true) and PowerOff(true) with interactive authorisation and Log out ends the Hyprland session; Esc, a right click, Cancel, losing the keyboard or the power key again close it without acting",
       "checks": [
         "behavior",
         "red"
@@ -1585,9 +1574,9 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     {
       "id": "AC-DESK-2",
       "requirement": "REQ-DESKTOP",
-      "given": "The owner's desktop",
-      "when": "The Mission Control key is pressed",
-      "then": "neodesk's window switcher shows every open window as the prototype did (same look, thumbnails captured off the main loop); keys and pointer choose one and it is focused; the key again closes it",
+      "given": "Windows open on numbered and special workspaces",
+      "when": "The Mission Control key runs `neodesk switcher`",
+      "then": "a full-screen glass layer shows every mapped window, most recent first, with app icon, name, title and workspace badge, the previous window selected and thumbnails filled in from worker threads; arrows/Tab move, typing filters, Ctrl+1/2/3 switch grid/list/gallery (remembered); Enter or a click focuses the window through the compositor backend, and Esc, a background click or the key again close it without switching; grid, list, gallery, empty and filtered states are pixel-identical to desktop-menus' window_switcher.py and `--print` is byte-identical",
       "checks": [
         "behavior",
         "red"
@@ -1597,9 +1586,9 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     {
       "id": "AC-DESK-3",
       "requirement": "REQ-DESKTOP",
-      "given": "The owner's desktop",
-      "when": "A brightness, keyboard-backlight, volume, mute or media key is pressed",
-      "then": "the change is made through the system's own interfaces and the same card as the prototype's shows at the top right with the new value; the keys keep working when NeoDesk's host is not running",
+      "given": "The warm host is running and the default output is at 40 %",
+      "when": "`neodesk osd volume-up` runs (a top-row key), or another brightness, keyboard-backlight, volume, mute or media action",
+      "then": "the output is at 45 % through WirePlumber (brightness through logind's SetBrightness, media through MPRIS) and a card with the new value and the output's name appears 12 px from the top and right, pixel-identical to the prototype's; repeated presses update it and keep it up and it goes 1.6 s after the last; without the host the same command still makes the change and exits 0, without a card",
       "checks": [
         "behavior",
         "red"
@@ -1609,9 +1598,9 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     {
       "id": "AC-DESK-4",
       "requirement": "REQ-DESKTOP",
-      "given": "The owner's desktop",
-      "when": "An image is opened (the default app for images)",
-      "then": "NeoDesk's image viewer shows it exactly as the prototype did, with the same navigation through the folder, zoom, fit and Edit in GIMP",
+      "given": "A folder with `b 2.png`, `b 10.png`, an unreadable `broken.png`, a JPEG whose EXIF turns it 90° and non-picture or hidden files",
+      "when": "`neodesk view \"b 2.png\"` runs (the default app for images) and the user steps, zooms, fits, rotates, leaves full screen and closes, or runs `neodesk view` again",
+      "then": "the window steps through those four in natural order (previous/next off at the ends), decoding off the main loop; the unreadable file says \"Cannot show this image\" without widening the window; the photo shows upright and R turns only the view; zoom stays between 5 % and 3200 % around the pointer or centre, a fitted picture is never larger than its actual size, 0/F fit and 1/F give 100 %; a second call opens a window in the running viewer, Ctrl+W closes that window only and Esc leaves full screen, then closes; every compared state matches the prototype pixel for pixel",
       "checks": [
         "behavior",
         "red"
@@ -1622,8 +1611,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "id": "AC-DESK-5",
       "requirement": "REQ-DESKTOP",
       "given": "The owner's desktop",
-      "when": "neodesk migrate runs on a machine with the prototypes",
-      "then": "the keys are rebound to NeoDesk's commands, the image default moves to NeoDesk's viewer, desktop-menus and desktop-osd stop and are archived, and the rollback undoes exactly that",
+      "when": "`neodesk migrate --desktop` runs on a machine with the prototypes, after `neodesk migrate --bar`",
+      "then": "the power, top-row and Mission Control keys run NeoDesk's commands (their options kept), mimeapps.list names NeoDesk's viewer where it named the prototype's, desktop-osd and desktop-menus are stopped, no longer started by hyprland.lua and archived with the prototypes' scripts and viewer entry, the switcher keeps its last view; it refuses (changing nothing) before the bar switch, twice or over a backup; `--desktop --rollback` undoes exactly that (later edits kept) and restarts the prototypes, and the bar's rollback waits for it",
       "checks": [
         "behavior",
         "red"
@@ -2924,9 +2913,61 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "src/neodesk/migrate.py",
           "action": "modify"
+        },
+        {
+          "path": "src/neodesk/power_menu",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/switcher",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/osd",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/viewer",
+          "action": "create"
+        },
+        {
+          "path": "data/applications/org.neodesk.ImageViewer.desktop",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/compositor/hyprland.py",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/surfaces.py",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/cli.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/unit/test_migrate_desktop.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_power_menu.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_switcher.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_osd.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_viewer.py",
+          "action": "create"
         }
       ],
-      "status": "active",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null

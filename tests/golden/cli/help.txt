@@ -144,9 +144,11 @@ options:
   -h, --help  show this help message and exit
 
 == migrate
-usage: neodesk migrate [-h] [--rollback] [--bar]
+usage: neodesk migrate [-h] [--rollback] [--bar | --desktop]
 
 options:
   -h, --help  show this help message and exit
   --rollback  put everything back as it was before
   --bar       NeoDesk's bar in place of Waybar (with --rollback: back)
+  --desktop   NeoDesk's power menu, switcher, key OSD and viewer in place of the prototypes (after
+              --bar)

@@ -38,8 +38,9 @@ configuration, those unit files and launch scripts), rebinds every key that ran 
 launcher (`SUPER + SPACE`, and F4) to `neodesk launcher`, carries the
 wallpaper `swaybg` was showing into NeoDesk's `[wallpaper]` settings (and stops starting `swaybg`, since NeoDesk
 draws the wallpaper), and starts `neodesk-warm` and `neodesk-indexer`. Your Waybar flyouts (the desktop-menus
-service and the `*-menu` scripts), the key OSD and the window switcher stay exactly as they are, and Waybar's
-configuration is not touched. Log out and back in once afterwards so Hyprland picks everything up.
+service and the `*-menu` scripts), the power menu, the key OSD, the window switcher and the image viewer stay exactly
+as they are, and Waybar's configuration is not touched: `neodesk migrate --bar` and then `neodesk migrate --desktop`
+(below) move those over. Log out and back in once afterwards so Hyprland picks everything up.
 
 To go back:
 
@@ -51,7 +52,7 @@ This undoes exactly the lines the migration changed, keeping whatever else chang
 lines, your edits), and moves the archived files back; a file left as the migration wrote it comes back
 byte-identical. It checks everything first and changes nothing if one of the migration's lines is no longer there
 or a moved file is back with other content, and tells you which. It then restarts the prototypes' services as they
-were. `neodesk migrate --bar --rollback` works the same way.
+were. `neodesk migrate --bar --rollback` and `neodesk migrate --desktop --rollback` work the same way.
 
 ## Without the prototypes
 
@@ -112,12 +113,13 @@ through logind, so no extra permissions are needed.
 
 The package installs Image Viewer (`neodesk view`, desktop entry `org.neodesk.ImageViewer.desktop`) for every picture
 type the prototype viewer handled; it needs no service. It becomes the app pictures open with once it is chosen for
-**Images** in Settings › Default apps (or as the default for those types in `~/.config/mimeapps.list`). Edit in GIMP
-needs `gimp`.
+**Images** in Settings › Default apps (or as the default for those types in `~/.config/mimeapps.list`), which
+`neodesk migrate --desktop` does for you. Edit in GIMP needs `gimp`.
 
-The window switcher shows every open window as a thumbnail (captured with `grim`, which must be 1.5 or later).
-`neodesk migrate` leaves the prototype's `window-switcher` key as it is; to use NeoDesk's, change that binding to the
-line above.
+## The window switcher
+
+`neodesk switcher` shows every open window as a thumbnail (captured with `grim`, which must be 1.5 or later); bind it
+to the Mission Control key as above, or let `neodesk migrate --desktop` rebind the prototype's.
 
 ## Using NeoDesk's bar
 
@@ -136,10 +138,30 @@ changes is kept as `<name>.before-neodesk-bar`. To go back to Waybar:
 neodesk migrate --bar --rollback
 ```
 
+## Retiring the prototypes
+
+Once NeoDesk's bar has taken over (Waybar's flyouts need the desktop-menus service, so this refuses before
+`neodesk migrate --bar`):
+
+```sh
+neodesk migrate --desktop
+```
+
+It rebinds the keys that ran the prototypes: the power key to `neodesk power-menu`, the top-row keys to
+`neodesk osd ACTION` and the Mission Control key to `neodesk switcher` (with any options it had). It makes NeoDesk's
+image viewer the default wherever `mimeapps.list` named the prototype's, stops `desktop-osd` and `desktop-menus`
+and takes them out of the line Hyprland starts services with, and archives their unit files, the `osd`,
+`power-menu`, `window-switcher` and `image-viewer` scripts and the prototype viewer's desktop entry (so the menus
+list one Image Viewer). The switcher opens in the view the prototype's last used. Every file it changes or moves is
+kept as `<name>.before-neodesk-desktop`; `neodesk migrate --desktop --rollback` brings it all back, and
+`neodesk migrate --bar --rollback` waits until it has.
+
 ## Removing NeoDesk
 
 ```sh
-neodesk migrate --rollback     # if you migrated
+neodesk migrate --desktop --rollback   # if you retired the prototypes
+neodesk migrate --bar --rollback       # if NeoDesk's bar took over
+neodesk migrate --rollback             # if you migrated
 neodesk theme restore          # your themed files, byte-identical
 systemctl --user disable --now neodesk-warm.service neodesk-indexer.service neodesk-bar.service
 sudo pacman -Rns neodesk

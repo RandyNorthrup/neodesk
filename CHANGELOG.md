@@ -77,6 +77,22 @@ All notable changes to NeoDesk are recorded here. The format follows
   macOS dock (not with reduced animations). Both default to 1, the dock's look until now. Grown tiles keep their
   centres, are drawn over their neighbours and take clicks on all of their area, and icons are rendered for the
   grown size so they stay sharp.
+- The power menu (`neodesk power-menu`), recreated from the fuzzel menu and drawn pixel for pixel as fuzzel drew it
+  (Lock, Sleep, Restart, Shut down, Log out, Cancel; type to filter); choices go to logind with interactive
+  authorisation, Log out ends the Hyprland session, a second press closes it.
+- The window switcher (`neodesk switcher`, `--view grid|list|gallery`, `--preview SECONDS`, `--print`), recreated
+  from desktop-menus' (pixel-identical in every view): every open window most recent first with thumbnails captured
+  off the main loop, type to filter, keys, pointer and Ctrl+1/2/3; the chosen window is focused through Hyprland.
+- The key OSD (`neodesk osd ACTION`), recreated from desktop-osd (pixel-identical cards): screen and keyboard
+  brightness through logind, volume and mute through WirePlumber, media keys through MPRIS; the keys still work,
+  without a card, when the warm host is not running.
+- The image viewer (`neodesk view`, `org.neodesk.ImageViewer.desktop`), recreated from the prototype
+  (pixel-identical): the folder's pictures in natural order, zoom, fit, rotation, full screen, Edit in GIMP and Show
+  in Files, decoded off the main loop; a second `neodesk view` opens its files in the running viewer.
+- `neodesk migrate --desktop [--rollback]`: the power, top-row and Mission Control keys move to NeoDesk's commands,
+  NeoDesk's viewer becomes the image default, desktop-osd and desktop-menus stop and are archived with the
+  prototypes' scripts and the old viewer entry (the switcher keeps its last view); it waits for the bar switch, and
+  the bar's rollback waits for it.
 
 ### Changed
 
@@ -99,5 +115,20 @@ All notable changes to NeoDesk are recorded here. The format follows
   as Waybar did (charge over full charge, every battery added up, a charging battery at 100 % shown as full, an
   unknown state taken from the charger), so it says what Waybar said in every state.
 - The workspace thumbnail sat 1 px further inside its frame than in Waybar's tooltip.
+- The bar's volume item showed the default output even while sound went to another one; as Waybar did, it now shows
+  the default while it plays and otherwise the output that does. The Bluetooth item named the first connected device
+  by name; as Waybar did, it now names the one that connected last.
+- The flyouts' volume sliders, search field and rows had no accessible names (a screen reader said only "slider").
+- All applications rebuilt every tile and started another package query each time it opened, which held the warm
+  host up to seconds under load; it now reuses its tiles, reads the app list again only when apps are installed or
+  removed (an app installed while it shows appears at once), and reads the packages once per app list.
+- The image viewer enlarged pictures smaller than the window past their actual size while its zoom said 100 %, and a
+  long error message (an unreadable file) widened the window past the screen.
+- Default apps: resetting a default removed the type's other associations, setting one added an association, and
+  every change dropped `mimeapps.list`'s comments; only the chosen `[Default Applications]` lines change now.
+- Rebuild the index (Settings > Search & privacy) ignored folders left out since the indexer started, and a refused
+  rebuild crashed the page.
+- Appearance and Keyboard & touchpad accepted values their settings do not allow (an unknown theme or cursor, a blank
+  font, out-of-range sizes, repeat and pointer values); refusals from system services showed D-Bus's own prefixes.
 - After any dock setting changed (or the pins were rebuilt) while the orb was resting with animations on, the orb
   was drawn in the dock surface's corner instead of the bottom centre until the pointer came near.
