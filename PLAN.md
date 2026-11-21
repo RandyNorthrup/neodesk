@@ -252,7 +252,11 @@ Performance findings (for the performance pass):
 - The warm host opens its socket before it builds its surfaces, so a request in its first second or so (a dock or
   launcher key right after login) waits until the build is done (measured 0.8–1.5 s on a loaded machine).
 
-Run locally, not yet on GitHub (the repository has no remote; pushing needs the owner): CI's quality job passes in
+On the owner's machine (2026-11-21): `neodesk migrate --desktop` has run (owner: "run what you need"); the keys run
+NeoDesk's commands, NeoDesk's viewer opens images, desktop-osd and desktop-menus are stopped and archived, so no
+prototype is left running (REQ-DESKTOP). The repository is on GitHub (private, owner's choice), but GitHub did not
+start CI's jobs: the account's Actions billing (payments or spending limit) must be fixed by the owner.
+Run locally: CI's quality job passes in
 its own pinned container, run by its own steps through `just ci-local` (2026-11-21: 1261 tests, 93.20 % coverage;
 the red drills after four were repointed), and the container package check (AC-PKG-1) passes, namcap without
 errors. Never run: the release workflow (AC-REL-1). Manual checks not yet recorded: AC-A11Y-2,
