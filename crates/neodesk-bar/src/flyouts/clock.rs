@@ -23,7 +23,7 @@ use gtk4::{gdk, glib};
 
 use super::frame::{self, Align, Anchor, Flyout, KeyHandler};
 use crate::theming;
-use crate::timedate::{self, TimeDate};
+use crate::timedate::{self, TimeSource};
 
 /// The flyout's layer namespace.
 pub const NAME: &str = "clock-menu";
@@ -458,7 +458,7 @@ struct Widgets {
 }
 
 struct Inner {
-    source: Rc<TimeDate>,
+    source: Rc<dyn TimeSource>,
     now: Now,
     flyout: Flyout,
     year: Cell<i32>,
@@ -483,7 +483,7 @@ pub struct ClockFlyout(Rc<Inner>);
 impl ClockFlyout {
     /// The flyout for `source`'s time and date, hanging from `anchor`; `now` tells the time.
     #[must_use]
-    pub fn new(source: Rc<TimeDate>, anchor: Option<Anchor>, now: Now) -> Self {
+    pub fn new(source: Rc<dyn TimeSource>, anchor: Option<Anchor>, now: Now) -> Self {
         let moment = now();
         let today = moment.as_ref().map_or(Day { year: 1970, month: 1, day: 1 }, Day::of);
         let widgets = build_widgets();
@@ -587,13 +587,13 @@ impl ClockFlyout {
     /// Whether it still follows timedated and ticks.
     #[must_use]
     pub fn following(&self) -> bool {
-        self.0.listener.get().is_some_and(|k| self.0.source.listeners.contains(k)) || self.0.tick.borrow().is_some()
+        self.0.listener.get().is_some_and(|k| self.0.source.listeners().contains(k)) || self.0.tick.borrow().is_some()
     }
 
     /// The time zone: timedated's once it has answered, /etc/localtime's until then.
     #[must_use]
     pub fn zone(&self) -> String {
-        self.0.source.state.borrow().as_ref().map_or_else(timedate::system_zone, |s| s.timezone.clone())
+        self.0.source.state().map_or_else(timedate::system_zone, |s| s.timezone)
     }
 
     /// Show it, with the state already known; ask timedated for the current state and follow it.
@@ -607,7 +607,7 @@ impl ClockFlyout {
         self.manual_fill_now();
         self.show_state();
         let weak = self.weak();
-        let key = self.0.source.listeners.add(Rc::new(move || Self::with(&weak, ClockFlyout::show_state)));
+        let key = self.0.source.listeners().add(Rc::new(move || Self::with(&weak, ClockFlyout::show_state)));
         self.0.listener.set(Some(key));
         self.0.source.refresh();
         self.tick();
@@ -626,7 +626,7 @@ impl ClockFlyout {
 
     fn closed(&self) {
         if let Some(key) = self.0.listener.take() {
-            self.0.source.listeners.remove(key);
+            self.0.source.listeners().remove(key);
         }
         if let Some(source) = self.0.tick.borrow_mut().take() {
             source.remove();
@@ -740,7 +740,7 @@ impl ClockFlyout {
     /// Show what timedated reports (or "Checking…" until it has answered).
     fn show_state(&self) {
         let w = &self.0.widgets;
-        let state = self.0.source.state.borrow().clone();
+        let state = self.0.source.state();
         let Some(state) = state else {
             w.auto_switch.set_sensitive(false);
             w.auto_detail.set_label("Checking…");

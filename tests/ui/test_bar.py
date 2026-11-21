@@ -18,6 +18,7 @@ from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_versi
 
 from neodesk import config, paths  # noqa: E402
 from neodesk.theme import model  # noqa: E402
+from tests.ui import native_bar  # noqa: E402
 from tests.ui.harness import headless_sway  # noqa: E402
 from tests.ui.test_dock import run  # noqa: E402
 from tests.ui.test_harness import _pixel  # noqa: E402
@@ -177,6 +178,19 @@ def test_the_bar_looks_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path) -> No
     if UPDATE:
         GOLDEN.parent.mkdir(parents=True, exist_ok=True)
         GOLDEN.write_bytes(shot.read_bytes())
+    seen, reviewed = GdkPixbuf.Pixbuf.new_from_file(str(shot)), GdkPixbuf.Pixbuf.new_from_file(str(GOLDEN))
+    assert seen is not None
+    assert reviewed is not None
+    assert (seen.get_width(), seen.get_height()) == (reviewed.get_width(), reviewed.get_height())
+    assert _differing(seen, reviewed) == 0
+
+
+def test_the_native_bar_looks_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    """The native bar (crates/neodesk-bar) at 2x against the same reviewed picture, in the same harness."""
+    shot = tmp_path / "bar.png"
+    native_bar.run(
+        [str(native_bar.look()), "bar", str(shot)], tmp_path, {"HOME": str(xdg_env.home)}, native_bar.scale_2x
+    )
     seen, reviewed = GdkPixbuf.Pixbuf.new_from_file(str(shot)), GdkPixbuf.Pixbuf.new_from_file(str(GOLDEN))
     assert seen is not None
     assert reviewed is not None

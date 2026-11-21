@@ -415,7 +415,7 @@ impl Bars {
         }
         let anchor = Some(anchor);
         let flyout = match item {
-            "clock" => Flyout::Clock(ClockFlyout::new(Rc::clone(&self.0.timedate), anchor, clock::system_now())),
+            "clock" => Flyout::Clock(ClockFlyout::new(self.0.timedate.clone(), anchor, clock::system_now())),
             "volume" => {
                 let Some(volume) = self.0.volume.borrow().clone() else { return false };
                 Flyout::Sound(SoundFlyout::new(volume, anchor))

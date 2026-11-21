@@ -5,7 +5,7 @@
 //! timedatectl worded them ("Failed to set time zone: ...").
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use zbus::Connection;
@@ -37,7 +37,25 @@ pub struct TimeState {
 /// Gets "" on success, else timedatectl's message.
 pub type Done = Box<dyn FnOnce(String)>;
 
-/// The system time zone straight from /etc/localtime (instant, before timedated has answered).
+/// What the clock flyout reads and changes: timedated, or a stand-in that has already answered.
+pub trait TimeSource {
+    /// The state (None until timedated has answered).
+    fn state(&self) -> Option<TimeState>;
+    /// Who hears every change.
+    fn listeners(&self) -> &Listeners;
+    /// Read the state again.
+    fn refresh(&self);
+    /// The time zones `timedatectl list-timezones` lists.
+    fn zones(&self, then: Box<dyn FnOnce(Vec<String>)>);
+    /// Turn automatic time on or off (timedatectl set-ntp).
+    fn set_ntp(&self, on: bool, done: Done);
+    /// Change the time zone (timedatectl set-timezone).
+    fn set_timezone(&self, zone: &str, done: Done);
+    /// Set the clock to a moment, in seconds since the epoch (timedatectl set-time).
+    fn set_time(&self, epoch_seconds: f64, done: Done);
+}
+
+/// The system time zone straight from a localtime link (instant, before timedated has answered).
 #[must_use]
 pub fn local_zone(localtime: &str) -> String {
     let target =
@@ -66,10 +84,9 @@ pub fn state_of(props: &Props) -> TimeState {
 /// timedated's state (None until it has answered), followed by signal; listeners hear every change.
 pub struct TimeDate {
     bus: Option<Connection>,
-    /// The state (None until timedated has answered).
-    pub state: RefCell<Option<TimeState>>,
-    /// An open clock flyout.
-    pub listeners: Listeners,
+    me: Weak<TimeDate>,
+    state: RefCell<Option<TimeState>>,
+    listeners: Listeners,
     subscription: RefCell<Option<Subscription>>,
 }
 
@@ -77,8 +94,9 @@ impl TimeDate {
     /// Follow timedated on the system `bus` (None: nothing to follow).
     #[must_use]
     pub fn new(bus: Option<Connection>) -> Rc<Self> {
-        let timedate = Rc::new(Self {
+        let timedate = Rc::new_cyclic(|me| Self {
             bus: bus.clone(),
+            me: me.clone(),
             state: RefCell::new(None),
             listeners: Listeners::default(),
             subscription: RefCell::new(None),
@@ -100,42 +118,7 @@ impl TimeDate {
         timedate
     }
 
-    /// A stand-in that has already answered with `state` and follows nothing (for showing fixed states).
-    #[must_use]
-    pub fn answered(state: TimeState) -> Rc<Self> {
-        let timedate = Self::new(None);
-        timedate.state.replace(Some(state));
-        timedate
-    }
-
-    /// Read timedated's properties again (it is started on demand and exits when idle).
-    pub fn refresh(self: &Rc<Self>) {
-        let Some(bus) = self.bus.clone() else { return };
-        let weak = Rc::downgrade(self);
-        dbus::spawn(async move {
-            let reply: Result<(Props,), _> =
-                dbus::call_for(&bus, (TIMEDATE, TIMEDATE_PATH, dbus::PROPERTIES, "GetAll"), &(TIMEDATE,), READ_TIMEOUT)
-                    .await;
-            let (Some(timedate), Ok((props,))) = (weak.upgrade(), reply) else { return };
-            timedate.state.replace(Some(state_of(&props)));
-            timedate.listeners.notify();
-        });
-    }
-
-    /// The time zones `timedatectl list-timezones` lists (empty without timedated).
-    pub fn zones(&self, then: Box<dyn FnOnce(Vec<String>)>) {
-        let Some(bus) = self.bus.clone() else {
-            then(Vec::new());
-            return;
-        };
-        dbus::spawn(async move {
-            let reply: Result<(Vec<String>,), _> =
-                dbus::call_for(&bus, (TIMEDATE, TIMEDATE_PATH, TIMEDATE, "ListTimezones"), &(), READ_TIMEOUT).await;
-            then(reply.map(|(zones,)| zones).unwrap_or_default());
-        });
-    }
-
-    fn change<B>(self: &Rc<Self>, method: &'static str, body: B, what: &'static str, done: Done)
+    fn change<B>(&self, method: &'static str, body: B, what: &'static str, done: Done)
     where
         B: serde::Serialize + zbus::zvariant::DynamicType + 'static,
     {
@@ -143,11 +126,10 @@ impl TimeDate {
             done(format!("Failed to set {what}: timedated is not available"));
             return;
         };
-        let weak = Rc::downgrade(self);
+        let weak = self.me.clone();
         dbus::spawn(async move {
-            let result =
-                dbus::call_interactive(&bus, (TIMEDATE, TIMEDATE_PATH, TIMEDATE, method), &body, CHANGE_TIMEOUT).await;
-            match result {
+            let target = (TIMEDATE, TIMEDATE_PATH, TIMEDATE, method);
+            match dbus::call_interactive(&bus, target, &body, CHANGE_TIMEOUT).await {
                 Err(err) => done(format!("Failed to set {what}: {}", err.plain())), // as timedatectl prints it
                 Ok(()) => done(String::new()),
             }
@@ -156,20 +138,53 @@ impl TimeDate {
             }
         });
     }
+}
 
-    /// Turn automatic time on or off (timedatectl set-ntp).
-    pub fn set_ntp(self: &Rc<Self>, on: bool, done: Done) {
+impl TimeSource for TimeDate {
+    fn state(&self) -> Option<TimeState> {
+        self.state.borrow().clone()
+    }
+
+    fn listeners(&self) -> &Listeners {
+        &self.listeners
+    }
+
+    /// Read timedated's properties again (it is started on demand and exits when idle).
+    fn refresh(&self) {
+        let Some(bus) = self.bus.clone() else { return };
+        let weak = self.me.clone();
+        dbus::spawn(async move {
+            let target = (TIMEDATE, TIMEDATE_PATH, dbus::PROPERTIES, "GetAll");
+            let reply: Result<(Props,), _> = dbus::call_for(&bus, target, &(TIMEDATE,), READ_TIMEOUT).await;
+            let (Some(timedate), Ok((props,))) = (weak.upgrade(), reply) else { return };
+            timedate.state.replace(Some(state_of(&props)));
+            timedate.listeners.notify();
+        });
+    }
+
+    /// The time zones (empty without timedated).
+    fn zones(&self, then: Box<dyn FnOnce(Vec<String>)>) {
+        let Some(bus) = self.bus.clone() else {
+            then(Vec::new());
+            return;
+        };
+        dbus::spawn(async move {
+            let target = (TIMEDATE, TIMEDATE_PATH, TIMEDATE, "ListTimezones");
+            let reply: Result<(Vec<String>,), _> = dbus::call_for(&bus, target, &(), READ_TIMEOUT).await;
+            then(reply.map(|(zones,)| zones).unwrap_or_default());
+        });
+    }
+
+    fn set_ntp(&self, on: bool, done: Done) {
         self.change("SetNTP", (on, true), "ntp", done);
     }
 
-    /// Change the time zone (timedatectl set-timezone).
-    pub fn set_timezone(self: &Rc<Self>, zone: &str, done: Done) {
+    fn set_timezone(&self, zone: &str, done: Done) {
         self.change("SetTimezone", (zone.to_owned(), true), "time zone", done);
     }
 
-    /// Set the clock to a moment, in seconds since the epoch (timedatectl set-time).
     #[allow(clippy::cast_possible_truncation)]
-    pub fn set_time(self: &Rc<Self>, epoch_seconds: f64, done: Done) {
+    fn set_time(&self, epoch_seconds: f64, done: Done) {
         self.change("SetTime", ((epoch_seconds * USEC).trunc() as i64, false, true), "time", done);
     }
 }
@@ -188,5 +203,14 @@ mod tests {
         std::os::unix::fs::symlink(zoneinfo.join("Los_Angeles"), &link).unwrap();
         assert_eq!(local_zone(link.to_str().unwrap()), "America/Los_Angeles");
         assert_eq!(local_zone("/nonexistent/localtime"), "UTC");
+    }
+
+    #[test]
+    fn without_timedated_a_change_says_so() {
+        let timedate = TimeDate::new(None);
+        let said = Rc::new(RefCell::new(String::new()));
+        let heard = Rc::clone(&said);
+        timedate.set_timezone("UTC", Box::new(move |message| heard.replace(message).clone_from(&String::new())));
+        assert_eq!(*said.borrow(), "Failed to set time zone: timedated is not available");
     }
 }

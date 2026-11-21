@@ -3,7 +3,8 @@
 //! Every NeoDesk key runs it, so it starts in about a millisecond and sends the key's request straight to the
 //! resident desktop process. It handles the surfaces' requests, `ping`, `stats`, `config` and `--version` itself,
 //! with the same arguments, output, messages and exit codes as the Python command; `indexer` runs the native file
-//! index (`neodesk-indexer`, beside this command) in its place. Anything else (help, a
+//! index (`neodesk-indexer`, beside this command) and `bar` the native bar (`neodesk-bar`) in its place. Anything
+//! else (help, a
 //! subcommand not yet native, an argument it does not recognise) is handed to the Python command unchanged, so its
 //! behaviour stays exactly as it was until that part is native too.
 
@@ -50,6 +51,8 @@ const PYTHON: &str = "/usr/bin/python3";
 /// The native file index's program, installed in the same folder as this command.
 const INDEXER: &str = "neodesk-indexer";
 const INDEXER_ACTIONS: &[&str] = &["serve", "status", "rebuild", "search"];
+/// The native bar's program, installed in the same folder as this command.
+const BAR: &str = "neodesk-bar";
 
 /// What the command line asks for, when it is something this command does itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +67,8 @@ enum Native {
     Osd(String),
     /// `indexer ACTION [WORDS]`: the native file index runs it (the words after `indexer`).
     Indexer(Vec<String>),
+    /// `bar`: the native bar runs in this process's place.
+    Bar,
 }
 
 /// The command line as this command understands it, or None to hand it to the Python command.
@@ -88,6 +93,7 @@ fn parse(args: &[String]) -> Option<Native> {
             Native::Surface(Request::new("launcher").with("query", query.join(" ")))
         }
         ["switcher", options @ ..] => Native::Surface(switcher(options)?),
+        ["bar"] => Native::Bar,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
         {
@@ -253,14 +259,14 @@ fn hand_over(args: &[String]) -> u8 {
     EXIT_FAILED
 }
 
-/// Run the native file index (`neodesk-indexer`, installed beside this command) in place of this process.
-fn indexer(words: &[String]) -> u8 {
-    let program = std::env::current_exe().map(|exe| exe.with_file_name(INDEXER));
+/// Run `name` (a native NeoDesk program, installed beside this command) with `words`, in place of this process.
+fn exec_beside(name: &str, words: &[String]) -> u8 {
+    let program = std::env::current_exe().map(|exe| exe.with_file_name(name));
     let err = match program {
         Ok(program) => Command::new(program).args(words.iter().map(OsString::from)).exec(),
         Err(err) => err,
     };
-    complain(&format!("cannot run {INDEXER}: {err}"));
+    complain(&format!("cannot run {name}: {err}"));
     EXIT_FAILED
 }
 
@@ -271,7 +277,8 @@ fn run(args: &[String]) -> u8 {
             say(&format!("neodesk {VERSION}"));
             return EXIT_OK;
         }
-        Native::Indexer(words) => return indexer(words),
+        Native::Indexer(words) => return exec_beside(INDEXER, words),
+        Native::Bar => return exec_beside(BAR, &[]),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -282,7 +289,7 @@ fn run(args: &[String]) -> u8 {
         }
     };
     match native {
-        Native::Version | Native::Indexer(_) => EXIT_OK,
+        Native::Version | Native::Indexer(_) | Native::Bar => EXIT_OK,
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
         Native::Config(action) => config_command(&dirs, &action),
@@ -320,6 +327,7 @@ mod tests {
         assert_eq!(parse(&words("osd volume-up")), Some(Native::Osd("volume-up".to_owned())));
         assert_eq!(parse(&words("indexer serve")), Some(Native::Indexer(words("serve"))));
         assert_eq!(parse(&words("indexer search tax return")), Some(Native::Indexer(words("search tax return"))));
+        assert_eq!(parse(&words("bar")), Some(Native::Bar));
         assert_eq!(
             parse(&words("switcher --view list --preview 2.5")),
             Some(Native::Surface(Request::new("switcher").with("view", "list").with("preview", 2.5)))
@@ -353,6 +361,8 @@ mod tests {
             "indexer nope",
             "indexer search -x",
             "indexer search -- tax",
+            "bar --help",
+            "bar now",
         ] {
             assert_eq!(parse(&words(line)), None, "{line:?}");
         }
