@@ -1,15 +1,16 @@
 usage: neodesk [-h] [--version]
-               {config,theme,indexer,launcher,dock,power-menu,apps,settings,osd,view,warm,bar,ping,migrate} ...
+               {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,osd,view,warm,bar,ping,migrate} ...
 
-NeoDesk desktop components for Hyprland: launcher, dock, power menu, key OSD, All applications,
-Settings and the image viewer.
+NeoDesk desktop components for Hyprland: launcher, window switcher, dock, power menu, key OSD, All
+applications, Settings and the image viewer.
 
 positional arguments:
-  {config,theme,indexer,launcher,dock,power-menu,apps,settings,osd,view,warm,bar,ping,migrate}
+  {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,osd,view,warm,bar,ping,migrate}
     config              create, check or show the config file
     theme               list, apply or restore desktop themes
     indexer             run, query or rebuild the file index
     launcher            open or close the launcher (the same key closes it)
+    switcher            show every open window to switch to (the same key closes it)
     dock                wake the orb (bind to a tap of Super) or open/close the dock
     power-menu          open or close the power menu (bind to the power key; it closes it again)
     apps                open or close All applications
@@ -63,6 +64,16 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
   --print     print the results for QUERY instead of showing them
+
+== switcher
+usage: neodesk switcher [-h] [--print] [--preview SECONDS] [--view {grid,list,gallery}]
+
+options:
+  -h, --help            show this help message and exit
+  --print               list the windows as text instead of showing them
+  --preview SECONDS     show it for SECONDS without taking the keyboard
+  --view {grid,list,gallery}
+                        open in this view (default: the last)
 
 == dock
 usage: neodesk dock [-h] {wake,toggle}

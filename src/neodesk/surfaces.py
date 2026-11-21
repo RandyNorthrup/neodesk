@@ -41,6 +41,8 @@ from neodesk.settings.pages import notifications as notifications_page
 from neodesk.settings.pages import power as power_page
 from neodesk.settings.pages import sound as sound_page
 from neodesk.settings.window import Settings
+from neodesk.switcher.model import View
+from neodesk.switcher.window import Switcher
 from neodesk.theme import apply, model
 from neodesk.ui import prompt
 from neodesk.ui.style import Stylesheet
@@ -52,6 +54,18 @@ log = logging.getLogger(__name__)
 def _text(args: dict[str, ipc.JsonValue], key: str) -> str:
     value = args.get(key, "")
     return value if isinstance(value, str) else ""
+
+
+def _switcher_args(args: dict[str, ipc.JsonValue]) -> tuple[View | None, float | None]:
+    """The view (None: the one used last) and preview seconds (None: a normal opening) a request asks for."""
+    view, preview = _text(args, "view"), args.get("preview")
+    if view and view not in View:
+        msg = f"switcher: unknown view {view!r} ({', '.join(View)})"
+        raise ValueError(msg)
+    if preview is not None and (isinstance(preview, bool) or not isinstance(preview, int | float) or preview <= 0):
+        msg = f"switcher: preview must be a number of seconds above 0, not {preview!r}"
+        raise ValueError(msg)
+    return (View(view) if view else None), (float(preview) if preview is not None else None)
 
 
 def _network(desktop: Desktop) -> net.Network | None:
@@ -69,7 +83,7 @@ def _bluetooth(desktop: Desktop) -> bt.Bluetooth | None:
 
 
 class Surfaces:
-    """The stylesheet, wallpaper, dock, launcher, power menu, All applications, Settings and key OSD of one session."""
+    """One session's stylesheet, wallpaper, dock, launcher, switcher, power menu, All applications, Settings, OSD."""
 
     def __init__(self, xdg: paths.XdgDirs) -> None:
         """Create and show the resident surfaces."""
@@ -80,6 +94,7 @@ class Surfaces:
         self.wallpaper.show()
         self.launcher = Launcher(Environment(xdg, cfg.search, self.compositor))
         self.power_menu = PowerMenu(power_actions.Session(self.compositor).run)
+        self.switcher = Switcher(self.compositor, xdg.state_dir)
         self.dock = Dock(
             self.stylesheet.theme,
             cfg.dock,
@@ -210,6 +225,7 @@ class Surfaces:
             "theme": self.restyle,
             "launcher": lambda args: {"open": self.launcher.toggle(_text(args, "query"))},
             "power-menu": lambda _args: {"open": self.power_menu.toggle()},
+            "switcher": lambda args: {"open": self.switcher.toggle(*_switcher_args(args))},
             "dock": self.dock_request,
             "all-apps": lambda _args: {"open": self.all_apps.toggle()},
             "settings": lambda args: {"open": self.settings.toggle(_text(args, "page") or None)},

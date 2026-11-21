@@ -64,6 +64,7 @@ and add to `~/.config/hypr/hyprland.lua`:
 ```lua
 hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
 hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
+hl.bind("XF86LaunchA", hl.dsp.exec_cmd("neodesk switcher"))  -- the Mission Control key (F3)
 ```
 
 ## The power menu
@@ -113,6 +114,10 @@ The package installs Image Viewer (`neodesk view`, desktop entry `org.neodesk.Im
 type the prototype viewer handled; it needs no service. It becomes the app pictures open with once it is chosen for
 **Images** in Settings › Default apps (or as the default for those types in `~/.config/mimeapps.list`). Edit in GIMP
 needs `gimp`.
+
+The window switcher shows every open window as a thumbnail (captured with `grim`, which must be 1.5 or later).
+`neodesk migrate` leaves the prototype's `window-switcher` key as it is; to use NeoDesk's, change that binding to the
+line above.
 
 ## Using NeoDesk's bar
 

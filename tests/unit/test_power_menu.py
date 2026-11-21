@@ -12,7 +12,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gio, GLib  # noqa: E402 - must follow gi.require_version
 
 from neodesk.compositor import hyprland  # noqa: E402
-from neodesk.compositor.base import Backend, CompositorError, Monitor  # noqa: E402
+from neodesk.compositor.base import Backend, CompositorError, Monitor, Window  # noqa: E402
 from neodesk.power_menu import actions, model, render  # noqa: E402
 from neodesk.power_menu.model import Action, Edit, Key, Menu, Outcome  # noqa: E402
 
@@ -408,6 +408,15 @@ class FakeCompositor(Backend):
         if self.error:
             raise CompositorError(self.error)
         self.exits += 1
+
+    @override
+    def windows(self) -> list[Window]:
+        return []
+
+    @override
+    def focus_window(self, window: Window) -> None:
+        msg = f"the power menu focuses no window: {window.address}"
+        raise AssertionError(msg)
 
 
 class FakeBus:

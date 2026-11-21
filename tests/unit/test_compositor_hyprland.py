@@ -84,3 +84,53 @@ def test_hyprctl_failures_become_compositor_errors(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(hyprland, "HYPRCTL", "false")
     with pytest.raises(base.CompositorError, match="failed"):
         hyprland.run_hyprctl(["version"])
+
+
+CLIENTS = """[
+ {"address": "0x55a1", "mapped": true, "workspace": {"id": 2, "name": "2"}, "class": "kitty",
+  "initialClass": "kitty", "title": "shell", "focusHistoryID": 1, "stableId": "1a2b"},
+ {"address": "0x55a2", "mapped": true, "workspace": {"name": "special:gba"}, "class": "",
+  "initialClass": "mgba", "title": "Game", "focusHistoryID": 2, "stableId": "3c4d"},
+ {"address": "0x55a3", "mapped": false, "workspace": {"id": 1, "name": "1"}, "class": "hidden",
+  "title": "unmapped", "focusHistoryID": 3},
+ {"address": "0x55a4", "mapped": true, "workspace": {"id": -1, "name": ""}, "class": "popup",
+  "title": "unmanaged", "focusHistoryID": 4},
+ {"address": "0x55a5", "mapped": true, "workspace": {"id": 1, "name": "1"}, "class": "firefox",
+  "initialClass": "firefox", "title": "Web", "focusHistoryID": 0, "stableId": "5e6f"},
+ {"address": "0x55a6", "mapped": true, "workspace": {"id": 3, "name": "3"}, "class": "new", "title": "No history"}
+]"""
+
+
+def test_windows_are_the_mapped_ones_on_a_workspace_most_recent_first() -> None:
+    fake = Fake(CLIENTS)
+    windows = hyprland.Hyprland(fake).windows()
+    assert fake.calls == [["-j", "clients"]]
+    assert [w.title for w in windows] == ["Web", "shell", "Game", "No history"]
+    assert windows[2] == base.Window("0x55a2", "3c4d", "", "mgba", "Game", "special:gba")
+    assert windows[3].stable_id == ""  # not reported: nothing to capture
+
+
+@pytest.mark.parametrize(
+    "text", ["not json", '[{"mapped": true}]', '[{"address": "0x1", "mapped": true, "workspace": 3}]']
+)
+def test_unexpected_window_data_is_a_compositor_error(text: str) -> None:
+    with pytest.raises(base.CompositorError, match="unexpected window data"):
+        hyprland.Hyprland(Fake(text)).windows()
+
+
+def test_focusing_a_window_dispatches_to_its_address() -> None:
+    ok = Fake("ok")
+    hyprland.Hyprland(ok).focus_window(base.Window("0x55a1", "", "kitty", "", "", "2"))
+    assert ok.calls == [["dispatch", 'hl.dsp.focus({ window = "address:0x55a1" })']]
+    with pytest.raises(base.CompositorError, match="did not focus"):
+        hyprland.Hyprland(Fake("warning: hl.focus: window not found")).focus_window(
+            base.Window("0x55a1", "", "", "", "", "")
+        )
+
+
+@pytest.mark.parametrize("address", ["", "55a1", '0x1" }) hl.dsp.exec_cmd("x', "0xzz"])
+def test_anything_but_a_window_address_never_reaches_hyprctl(address: str) -> None:
+    fake = Fake("ok")
+    with pytest.raises(base.CompositorError, match="not a Hyprland window address"):
+        hyprland.Hyprland(fake).focus_window(base.Window(address, "", "", "", "", ""))
+    assert fake.calls == []

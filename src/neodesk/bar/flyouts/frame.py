@@ -107,6 +107,19 @@ window.dropdown button.pill:hover { border-color: #e0bfb8; }
 """
 )
 
+FLYOUT_SCOPE = "window.dropdown"
+
+
+def css_scoped(scope: str) -> str:
+    """The shared rose gold rules (entries, pill buttons, scrolled lists...) for the windows ``scope`` selects.
+
+    desktop-menus' window switcher drew its widgets with these same rules; it lives in a process with other surfaces,
+    so they are scoped to its own window as the flyouts' are to theirs (the first rule, the flyout windows' own
+    background, selects nothing else).
+    """
+    return CSS.replace(f"{FLYOUT_SCOPE} ", f"{scope} ")
+
+
 type Action = Callable[[], object]
 
 

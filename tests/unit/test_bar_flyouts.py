@@ -1,6 +1,7 @@
 """The flyouts' frame and the sound flyout's wording, as desktop-menus had them."""
 
 import datetime as dt
+import re
 import time
 from pathlib import Path
 
@@ -149,3 +150,15 @@ def test_the_lid_option_shows_the_saved_preference_while_off(tmp_path: Path) -> 
 )
 def test_durations(seconds: int, text: str) -> None:
     assert battery.duration(seconds) == text
+
+
+def test_the_shared_look_can_be_scoped_to_another_window() -> None:
+    scoped = frame.css_scoped("window.switcher")
+    rules = re.sub(r"/\*.*?\*/", "", scoped, flags=re.DOTALL)
+    selectors = [rule.split("{", 1)[0] for rule in rules.split("}") if "{" in rule]
+    groups = [s.strip() for selector in selectors[1:] for s in selector.split(",")]  # the first: the flyouts' windows
+    assert groups
+    assert all(group.startswith("window.switcher ") for group in groups), groups
+    assert "window.switcher entry {" in scoped
+    assert "window.dropdown " not in scoped
+    assert scoped.count("{") == frame.CSS.count("{")

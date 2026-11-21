@@ -11,7 +11,7 @@ layer_shell.ensure_preloaded()
 
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from neodesk.compositor.base import Backend, Monitor  # noqa: E402
+from neodesk.compositor.base import Backend, Monitor, Window  # noqa: E402
 from neodesk.power_menu import actions, window  # noqa: E402
 from tests.ui.waiting import when  # noqa: E402
 
@@ -33,6 +33,15 @@ class FakeCompositor(Backend):
     @override
     def exit_session(self) -> None:
         self.exits += 1
+
+    @override
+    def windows(self) -> list[Window]:
+        return []
+
+    @override
+    def focus_window(self, window: Window) -> None:
+        msg = f"the power menu focuses no window: {window.address}"
+        raise AssertionError(msg)
 
 
 def logind_calls(bus: Gio.DBusConnection) -> list[tuple[str, list[object]]]:

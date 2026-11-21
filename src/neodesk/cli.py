@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 
 EXIT_OK = 0
 DESCRIPTION = (
-    "NeoDesk desktop components for Hyprland: launcher, dock, power menu, key OSD, All applications, Settings and the"
-    " image viewer."
+    "NeoDesk desktop components for Hyprland: launcher, window switcher, dock, power menu, key OSD, All applications,"
+    " Settings and the image viewer."
 )
 EXIT_FAILED = 1
 SYSTEMCTL = "/usr/bin/systemctl"
@@ -273,6 +273,43 @@ def _view_command(files: Sequence[str]) -> int:
     return app.run(files)
 
 
+def _print_windows() -> int:
+    from neodesk import desktop_entries  # noqa: PLC0415 - Gio only, no display needed
+    from neodesk.compositor.base import CompositorError  # noqa: PLC0415
+    from neodesk.compositor.hyprland import Hyprland  # noqa: PLC0415
+    from neodesk.switcher import model  # noqa: PLC0415
+
+    try:
+        windows = Hyprland().windows()
+    except CompositorError as err:
+        print(f"neodesk: {err}", file=sys.stderr)
+        return EXIT_FAILED
+    for line in model.print_lines(windows, desktop_entries.by_window_class()):
+        print(line)
+    return EXIT_OK
+
+
+def _switcher_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
+    if args.print:
+        return _print_windows()
+    request: dict[str, ipc.JsonValue] = {"view": args.view or ""}
+    if args.preview is not None:
+        request["preview"] = args.preview
+    return _warm_request(dirs, ipc.Request("switcher", request))
+
+
+def _seconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError as err:
+        msg = f"not a number of seconds: {text!r}"
+        raise argparse.ArgumentTypeError(msg) from err
+    if not value > 0:
+        msg = f"must be above 0: {text!r}"
+        raise argparse.ArgumentTypeError(msg)
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The argument parser for every ``neodesk`` subcommand."""
     parser = argparse.ArgumentParser(prog="neodesk", description=DESCRIPTION)
@@ -289,6 +326,12 @@ def build_parser() -> argparse.ArgumentParser:
     launcher = sub.add_parser("launcher", help="open or close the launcher (the same key closes it)")
     launcher.add_argument("--print", action="store_true", help="print the results for QUERY instead of showing them")
     launcher.add_argument("query", nargs="*", help="text to search for")
+    switcher = sub.add_parser("switcher", help="show every open window to switch to (the same key closes it)")
+    switcher.add_argument("--print", action="store_true", help="list the windows as text instead of showing them")
+    switcher.add_argument(
+        "--preview", type=_seconds, metavar="SECONDS", help="show it for SECONDS without taking the keyboard"
+    )
+    switcher.add_argument("--view", choices=("grid", "list", "gallery"), help="open in this view (default: the last)")
     dock = sub.add_parser("dock", help="wake the orb (bind to a tap of Super) or open/close the dock")
     dock.add_argument("action", choices=("wake", "toggle"))
     sub.add_parser("power-menu", help="open or close the power menu (bind to the power key; it closes it again)")
@@ -318,6 +361,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "config": lambda: _config_command(args, dirs),
         "ping": lambda: _ping_command(dirs),
         "launcher": lambda: _launcher_command(args, dirs),
+        "switcher": lambda: _switcher_command(args, dirs),
         "dock": lambda: _warm_request(dirs, ipc.Request("dock", {"action": args.action})),
         "power-menu": lambda: _warm_request(dirs, ipc.Request("power-menu")),
         "apps": lambda: _warm_request(dirs, ipc.Request("all-apps")),
