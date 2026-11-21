@@ -21,6 +21,7 @@ HYPRLAND = f"""hl.on("hyprland.start", function()
 end)
 hl.exec_cmd("swaybg -c 1a0f12 -i /home/someone/Pictures/rose.png -m fit")
 hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("/home/someone/.local/bin/launcher"))  -- launcher
+hl.bind("XF86LaunchB", hl.dsp.exec_cmd("/home/someone/.local/bin/launcher"))
 hl.bind("XF86LaunchA", hl.dsp.exec_cmd("/home/someone/.local/bin/window-switcher"))
 """
 WAYBAR = """{
@@ -96,6 +97,7 @@ def test_migrate_then_roll_back_byte_identical(layout: migrate.Layout, tmp_path:
     hypr = layout.hyprland_lua.read_text(encoding="utf-8")
     assert "systemctl --user start hyprpolkitagent desktop-menus desktop-osd neodesk-warm neodesk-indexer" in hypr
     assert 'hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))  -- launcher' in hypr
+    assert 'hl.bind("XF86LaunchB", hl.dsp.exec_cmd("neodesk launcher"))' in hypr  # F4 on the owner's keyboard
     assert "window-switcher" in hypr  # v0.2.0 replaces it; it stays
     assert "swaybg" not in hypr  # NeoDesk draws the wallpaper
     wallpaper = config.load(layout.config_file).wallpaper

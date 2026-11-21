@@ -31,8 +31,9 @@ REPLACED_SCRIPTS = ("launcher", "captive-portal-helper")
 _SWAYBG = re.compile(r'^\s*hl\.exec_cmd\("(swaybg [^"]*)"\)\s*(--.*)?\n', re.MULTILINE)
 SWAYBG_FITS = {"fill": "fill", "fit": "fit", "center": "centre", "stretch": "stretch", "tile": "fill"}
 _START_LINE = re.compile(r"(systemctl --user start )([^\"']*)")
-_LAUNCHER_BIND = re.compile(r'hl\.bind\("SUPER \+ SPACE",\s*hl\.dsp\.exec_cmd\("[^"]*/launcher"\)')
-NEODESK_LAUNCHER = 'hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher")'
+# Any key bound to the prototype launcher (Super+Space, and F4 / XF86LaunchB on the owner's keyboard)
+_LAUNCHER_COMMAND = re.compile(r'hl\.dsp\.exec_cmd\("[^"]*/\.local/bin/launcher"\)')
+NEODESK_LAUNCHER = 'hl.dsp.exec_cmd("neodesk launcher")'
 
 type Systemctl = Callable[[Sequence[str]], int]
 
@@ -220,7 +221,7 @@ def edit_hyprland(text: str) -> str:
 
     text = _START_LINE.sub(services, text)
     text = _SWAYBG.sub("", text)  # NeoDesk draws the wallpaper now (its settings come from this line)
-    return _LAUNCHER_BIND.sub(NEODESK_LAUNCHER, text)
+    return _LAUNCHER_COMMAND.sub(NEODESK_LAUNCHER, text)
 
 
 def swaybg_wallpaper(text: str) -> dict[str, str]:

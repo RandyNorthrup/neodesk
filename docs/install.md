@@ -34,8 +34,8 @@ neodesk migrate
 
 It stops and disables the services of the prototypes NeoDesk recreates (the password agent, the captive portal
 helper and the file index), keeps every file it changes or moves as `<name>.before-neodesk` (Hyprland's
-configuration, those unit files and launch scripts), rebinds the prototype launcher's `SUPER + SPACE` to
-`neodesk launcher`, carries the
+configuration, those unit files and launch scripts), rebinds every key that ran the prototype
+launcher (`SUPER + SPACE`, and F4) to `neodesk launcher`, carries the
 wallpaper `swaybg` was showing into NeoDesk's `[wallpaper]` settings (and stops starting `swaybg`, since NeoDesk
 draws the wallpaper), and starts `neodesk-warm` and `neodesk-indexer`. Your Waybar flyouts (the desktop-menus
 service and the `*-menu` scripts), the key OSD and the window switcher stay exactly as they are, and Waybar's
