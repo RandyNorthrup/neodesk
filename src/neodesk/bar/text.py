@@ -8,13 +8,25 @@
     pulseaudio  "Vol {volume}%" / "Muted"
     battery     "On battery {capacity}%" / "Charging {capacity}%" / "Plugged in {capacity}%" (full, plugged,
                 not charging)
+
+Tooltips: the clock had ``"tooltip": false``; the other items had no ``tooltip-format``, so they showed Waybar
+0.16.0's defaults (src/modules/*.cpp at tag 0.16.0, checked against Waybar itself in a headless Sway):
+
+    bluetooth   none: its default tooltip format is empty (bluetooth.cpp, ``tooltip_format`` stays "")
+    network     the item's own text (network.cpp: ``setTooltipMarkup(text)``)
+    pulseaudio  the output's description, on one line (pulseaudio.cpp: ``setTooltipMarkup(sink_desc)``)
+    battery     "Empty in <H> h <M> min" / "Full in <H> h <M> min", or the state when there is no estimate
+                (battery.cpp: ``{timeTo}``)
 """
 
 import datetime as dt
+import struct
 from dataclasses import dataclass
 from enum import StrEnum
 
 CLOCK_FORMAT = "%a %b %d  %I:%M %p"
+LINE_BREAKS = str.maketrans(dict.fromkeys("\n\r\u2028\u2029", " "))  # what Pango breaks lines at (toSingleLine)
+MINUTES_PER_HOUR = 60
 
 
 def clock(now: dt.datetime) -> str:
@@ -67,6 +79,16 @@ def network(state: NetworkState) -> str:
     return "Offline"
 
 
+def network_tooltip(state: NetworkState) -> str:
+    """The network item's tooltip: without a ``tooltip-format`` Waybar shows the item's own text."""
+    return network(state)
+
+
+def volume_tooltip(output: str) -> str:
+    """The volume item's tooltip: the default output's description on one line ("" without an output: none)."""
+    return output.translate(LINE_BREAKS)
+
+
 @dataclass(frozen=True)
 class VolumeState:
     """The default output."""
@@ -83,21 +105,27 @@ def volume(state: VolumeState | None) -> str:
 
 
 class Power(StrEnum):
-    """The battery's state as the kernel reports it (``/sys/class/power_supply/BAT*/status``)."""
+    """The battery's state as Waybar names it: the kernel's (``/sys/class/power_supply/BAT*/status``), or Plugged."""
 
     DISCHARGING = "Discharging"
     CHARGING = "Charging"
     FULL = "Full"
     NOT_CHARGING = "Not charging"
+    PLUGGED = "Plugged"  # Waybar's own: on the charger while the battery says discharging or not charging
     UNKNOWN = "Unknown"
 
 
 @dataclass(frozen=True)
 class BatteryState:
-    """Charge and state."""
+    """Charge, state and Waybar's estimate.
+
+    ``hours`` is Waybar's ``time_remaining``, a C float: hours until empty when positive, until full when negative,
+    0 when there is no estimate.
+    """
 
     capacity: int
     power: Power
+    hours: float = 0.0
 
 
 def battery(state: BatteryState | None) -> str:
@@ -110,6 +138,36 @@ def battery(state: BatteryState | None) -> str:
         return ""
     if state.power is Power.CHARGING:
         return f"Charging {state.capacity}%"
-    if state.power in {Power.FULL, Power.NOT_CHARGING}:
+    if state.power in {Power.FULL, Power.NOT_CHARGING, Power.PLUGGED}:
         return f"Plugged in {state.capacity}%"
     return f"On battery {state.capacity}%"
+
+
+def f32(value: float) -> float:
+    """``value`` rounded to a C float, as Waybar's battery arithmetic keeps it."""
+    rounded: float = struct.unpack("f", struct.pack("f", value))[0]
+    return rounded
+
+
+def time_remaining(hours: float) -> str:
+    """Waybar's ``formatTimeRemaining``: "<H> h <M> min", truncated, in float arithmetic; "" under a minute."""
+    hours = abs(hours)
+    whole = int(hours)
+    minutes = int(f32(MINUTES_PER_HOUR * f32(hours - whole)))
+    if whole == 0 and minutes == 0:
+        return ""
+    return f"{whole} h {minutes} min"
+
+
+def battery_tooltip(state: BatteryState | None) -> str:
+    """The battery item's tooltip: "Empty in ..." / "Full in ..." with an estimate, else the state ("": none).
+
+    Under a minute the estimate is empty and the tooltip is "Empty in " with its space, as Waybar showed it.
+    """
+    if state is None:
+        return ""
+    if state.hours > 0:
+        return f"Empty in {time_remaining(state.hours)}"
+    if state.hours < 0:
+        return f"Full in {time_remaining(state.hours)}"
+    return state.power.value

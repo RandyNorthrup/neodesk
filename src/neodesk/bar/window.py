@@ -5,15 +5,20 @@ Look (``~/.config/waybar/style.css``): DejaVu Sans 12 px; a rose gold gradient (
 padded 0 10 px. Layout: workspaces on the left, the clock in the middle, Bluetooth, network, volume, battery and
 the tray on the right.
 
+Hovering an item shows Waybar's tooltip for it (tooltip.py): none on the clock (``"tooltip": false``) or on
+Bluetooth (its default tooltip is empty), the text on the network item, the output's name on the volume item and the
+time estimate on the battery item (text.py).
+
 An item with a command configured runs it, as Waybar's ``on-click`` (or ``on-click-right``) did, with
 ``DROPDOWN_ANCHOR`` set to where the item is so a flyout program can hang from it. Without one, a left click opens
 the item's flyout built into the bar (bars.py).
 """
 
 import datetime as dt
+import functools
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import gi
 
@@ -22,7 +27,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config, launching  # noqa: E402
-from neodesk.bar import sources, text, thumbnails, tray  # noqa: E402
+from neodesk.bar import sources, text, thumbnails, tooltip, tray  # noqa: E402
 from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
 from neodesk.bar.label import BarLabel  # noqa: E402
 from neodesk.ui import layer_shell  # noqa: E402
@@ -87,6 +92,7 @@ class Wiring:
     run: Callable[[str, str], None] = run_command
     previews: thumbnails.Store | None = None
     flyout: Callable[[str, Anchor], bool] | None = None  # opens an item's built-in flyout; False: it has none
+    browse: tooltip.Browse = field(default_factory=tooltip.Browse)  # GTK 3's tooltip browsing, shared by the bars
 
 
 @dataclass
@@ -99,6 +105,18 @@ class State:
     network: text.NetworkState
     volume: text.VolumeState | None
     battery: text.BatteryState | None
+    output: str = ""  # the default output's description ("" without one)
+
+
+def tooltips(state: State) -> dict[str, str]:
+    """Each item's tooltip, as Waybar's ("": none)."""
+    return {
+        "clock": "",  # "tooltip": false
+        "bluetooth": "",  # no tooltip-format: Waybar's default is empty
+        "network": text.network_tooltip(state.network),
+        "volume": text.volume_tooltip(state.output),
+        "battery": text.battery_tooltip(state.battery),
+    }
 
 
 class Bar:
@@ -116,6 +134,8 @@ class Bar:
         layer_shell.reserve_space(self.window)
         layer_shell.set_monitor(self.window, monitor)
         self.workspace_box = Gtk.Box(css_classes=["workspaces"])
+        self.tooltip = tooltip.Tooltip(monitor, self.window, wiring.browse)
+        self.tips: dict[str, str] = {}
         self.items: dict[str, BarLabel] = {}
         right = Gtk.Box()
         for name in ("bluetooth", "network", "volume", "battery"):
@@ -128,17 +148,26 @@ class Bar:
         layout.set_end_widget(right)
         self.window.set_child(layout)
         self.workspace_buttons: dict[int, Gtk.Button] = {}
-        self.preview = thumbnails.Preview(wiring.previews, monitor) if wiring.previews else None
+        self.preview = thumbnails.Preview(wiring.previews, self.tooltip) if wiring.previews else None
 
     def _item(self, name: str) -> BarLabel:
         item = BarLabel(css_classes=["item", name])
         click = Gtk.GestureClick(button=0)
         click.connect("pressed", lambda gesture, *_: self._clicked(name, item, gesture.get_current_button()))
         item.add_controller(click)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", lambda _m, x, _y: self.tooltip.hover(item, x, lambda: self._tip(name)))
+        motion.connect("motion", lambda _m, x, _y: self.tooltip.hover(item, x, lambda: self._tip(name)))
+        motion.connect("leave", lambda *_: self.tooltip.leave(item))
+        item.add_controller(motion)
         self.items[name] = item
         return item
 
+    def _tip(self, name: str) -> Gtk.Widget | None:
+        return self.tooltip.text(self.tips.get(name, ""))
+
     def _clicked(self, name: str, item: Gtk.Widget, button: int) -> None:
+        self.tooltip.hide()  # a press hides the tooltip, as it hid Waybar's
         commands = (
             self.commands.left if button == LEFT_BUTTON else self.commands.right if button == RIGHT_BUTTON else {}
         )
@@ -168,6 +197,7 @@ class Bar:
         """Take the bar away (its monitor went away)."""
         if self.preview is not None:
             self.preview.close()
+        self.tooltip.close()
         self.window.destroy()
 
     def update(self, state: State) -> None:
@@ -178,6 +208,10 @@ class Bar:
         self._set("network", text.network(state.network))
         self._set("volume", text.volume(state.volume))
         self._set("battery", text.battery(state.battery))
+        tips, self.tips = self.tips, tooltips(state)
+        for name, shown in self.tips.items():
+            if shown != tips.get(name):
+                self.tooltip.refresh(self.items[name], functools.partial(self._tip, name))
 
     def _set(self, name: str, shown: str) -> None:
         item = self.items[name]
@@ -185,8 +219,7 @@ class Bar:
         item.set_visible(bool(shown))
 
     def _switch(self, number: int) -> None:
-        if self.preview is not None:
-            self.preview.leave()  # a click hides a tooltip, as it hid Waybar's
+        self.tooltip.hide()  # a click hides a tooltip, as it hid Waybar's
         self.switch_to(number)
 
     def _hover_preview(self, button: Gtk.Button, name: str) -> None:
@@ -194,9 +227,9 @@ class Bar:
             return
         preview = self.preview
         motion = Gtk.EventControllerMotion()
-        motion.connect("enter", lambda *_: preview.hover(name, button, self.window))
-        motion.connect("motion", lambda *_: preview.hover(name, button, self.window))
-        motion.connect("leave", lambda *_: preview.leave())
+        motion.connect("enter", lambda _m, x, _y: preview.hover(name, button, x))
+        motion.connect("motion", lambda _m, x, _y: preview.hover(name, button, x))
+        motion.connect("leave", lambda *_: self.tooltip.leave(button))
         button.add_controller(motion)
 
     def _update_workspaces(self, workspaces: sources.Workspaces) -> None:
@@ -220,7 +253,8 @@ class Bar:
 
 
 def install_css(display: Gdk.Display) -> Gtk.CssProvider:
-    """The bar's look (above NeoDesk's theme, which styles buttons for its glass panels)."""
+    """The bar's look, and its tooltips' (above NeoDesk's theme, which styles buttons for its glass panels)."""
+    tooltip.install_css(display)
     provider = Gtk.CssProvider()
     provider.load_from_string(CSS)
     Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)

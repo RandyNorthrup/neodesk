@@ -64,6 +64,10 @@ All notable changes to NeoDesk are recorded here. The format follows
   (UPower, power profiles, keep awake), Bluetooth (a BlueZ cache kept current by its signals, pairing agent) and
   Wi-Fi & VPN (NetworkManager). A second click on an item closes its flyout; a click on another item swaps them.
 - The bar follows its settings: changes to `[bar]` apply at once, and `enabled = false` ends it.
+- The bar's item tooltips, as Waybar showed them (pixel-compared with Waybar's): the network item's text, the
+  default output's name on the volume item, and the battery's "Empty in 2 h 25 min" / "Full in 1 h 7 min" estimate
+  or its state; none on the clock or Bluetooth. They have GTK 3's look, wrapping, hover and browse timing and
+  placement, shared with the workspace thumbnails.
 - `neodesk migrate --bar [--rollback]`: NeoDesk's bar takes over from Waybar with Waybar's settings (desktop-menus'
   flyout scripts give way to the built-in flyouts), and Waybar comes back byte-identical on rollback.
 - Dock arc spacing and magnification (`[dock] arc_spacing`, `magnification`; Settings > Dock > Advanced): spacing
@@ -86,5 +90,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 - The dock's monitor setting was saved but never applied; the dock now shows on the chosen output (and follows
   monitors being plugged in).
 - The package did not depend on `libwireplumber` and `grim`, which the bar needs.
+- The bar's battery item read only the first battery's `capacity` and `status` files; it now reads the batteries
+  as Waybar did (charge over full charge, every battery added up, a charging battery at 100 % shown as full, an
+  unknown state taken from the charger), so it says what Waybar said in every state.
+- The workspace thumbnail sat 1 px further inside its frame than in Waybar's tooltip.
 - After any dock setting changed (or the pins were rebuilt) while the orb was resting with animations on, the orb
   was drawn in the dock surface's corner instead of the bottom centre until the pointer came near.

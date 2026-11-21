@@ -227,6 +227,8 @@ class Bars:
 
     def _volume_changed(self) -> None:
         self.state.volume = self.volume.state
+        output = self.volume.default(audio.SINK)
+        self.state.output = output.description if output is not None else ""
         self._refresh()
 
     def _battery_changed(self) -> None:
@@ -246,4 +248,5 @@ def state_example() -> window.State:
         network=text.NetworkState(text.Link.WIFI, "Wireless"),
         volume=text.VolumeState(40, muted=False),
         battery=text.BatteryState(100, text.Power.FULL),
+        output="Built-in Audio Analog Stereo",
     )

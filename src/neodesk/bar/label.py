@@ -7,18 +7,23 @@ own, set up exactly as GTK 4 sets one up when asked for manual font rendering (`
 the desktop's hinting style and antialiasing from the GTK settings, hinted metrics, glyphs rounded to pixels), and
 hands the layout to GTK's renderer. Font and colour still come from the bar's CSS: the widget's CSS name is
 ``label``.
+
+Two things GTK 3's labels did are set per label (a custom widget cannot read them from CSS): a text shadow without
+blur, and wrapping at ``max-width-chars`` (the tooltip's label has both).
 """
 
+from dataclasses import dataclass
 from typing import override
 
 import cairo
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
 gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Graphene, Gtk, Pango, PangoCairo  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gdk, Graphene, Gtk, Pango, PangoCairo  # noqa: E402 - must follow gi.require_version
 
 HINT_STYLES = {
     "hintnone": cairo.HINT_STYLE_NONE,
@@ -43,14 +48,30 @@ def gtk3_font_options(settings: Gtk.Settings) -> cairo.FontOptions:
     return options
 
 
+@dataclass(frozen=True)
+class Shadow:
+    """A text shadow without blur (CSS ``text-shadow: <dx> <dy> <color>``): the text again, under it, moved."""
+
+    color: Gdk.RGBA
+    dx: float
+    dy: float
+
+
 class BarLabel(Gtk.Widget):
     """A line of text drawn like Waybar's; ``label`` is its text."""
 
     __gtype_name__ = "NeodeskBarLabel"
 
-    def __init__(self, text: str = "", css_classes: list[str] | None = None) -> None:
-        """A label showing ``text``."""
+    def __init__(
+        self,
+        text: str = "",
+        css_classes: list[str] | None = None,
+        shadow: Shadow | None = None,
+        max_width_chars: int = 0,
+    ) -> None:
+        """A label showing ``text``; with ``max_width_chars``, it wraps as a GTK 3 label set to wrap does."""
         super().__init__(css_classes=css_classes or [], accessible_role=Gtk.AccessibleRole.LABEL)
+        self.shadow, self.max_width_chars = shadow, max_width_chars
         self._text = ""
         self._layout: Pango.Layout | None = None
         self._serial = -1  # of the widget's own Pango context: GTK bumps it when the font or the settings change
@@ -86,6 +107,8 @@ class BarLabel(Gtk.Widget):
         context.set_round_glyph_positions(True)
         layout = Pango.Layout.new(context)
         layout.set_text(self._text, -1)
+        if self.max_width_chars > 0:
+            _wrap(layout, self.max_width_chars)
         self._layout, self._serial = layout, own.get_serial()
         return layout
 
@@ -108,8 +131,30 @@ class BarLabel(Gtk.Widget):
         top = (self.get_height() - height) // 2
         snapshot.save()
         snapshot.translate(_point(left, top))
+        if self.shadow is not None:
+            snapshot.translate(_point(self.shadow.dx, self.shadow.dy))
+            snapshot.append_layout(layout, self.shadow.color)
+            snapshot.translate(_point(-self.shadow.dx, -self.shadow.dy))
         snapshot.append_layout(layout, self.get_color())
         snapshot.restore()
+
+
+def _wrap(layout: Pango.Layout, max_width_chars: int) -> None:
+    """Wrap ``layout`` where a GTK 3 label with ``wrap`` and ``max-width-chars`` wraps when given its natural width.
+
+    GTK 3 (``gtk_label_get_preferred_layout_size``): text wider than ``max_width_chars`` average characters is
+    wrapped at that width, or at its longest word when that is wider; shorter text is not wrapped.
+    """
+    context = layout.get_context()
+    metrics = context.get_metrics(context.get_font_description(), context.get_language())
+    char_width = max(metrics.get_approximate_char_width(), metrics.get_approximate_digit_width())
+    limit = char_width * max_width_chars
+    layout.set_wrap(Pango.WrapMode.WORD)
+    if layout.get_extents()[1].width <= limit:
+        return
+    layout.set_width(0)  # as narrow as it goes: its longest word
+    smallest = layout.get_extents()[1].width
+    layout.set_width(max(smallest, limit))
 
 
 def _point(x: float, y: float) -> Graphene.Point:

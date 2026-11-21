@@ -52,7 +52,9 @@ neodesk (one Python package, entry points per command)
 ├── desktop_entries, app_overrides, mime_defaults, launching
 ├── helper/                       privileged polkit helper (fixed actions, validated arguments)
 ├── bar/                          the bar (replaces Waybar; own process, neodesk-bar.service): items, SNI tray,
-│                                 workspace thumbnails, flyouts built in (flyouts/), in-process sources
+│                                 workspace thumbnails, flyouts built in (flyouts/), in-process sources;
+│                                 tooltip.py is GTK 3's tooltip (look, timing, placement), moved out of
+│                                 thumbnails.py when the items got Waybar's tooltips, so both share one
 └── migrate                       prototype replacement and rollback
 ```
 
@@ -141,7 +143,7 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 146 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 45 more |
+| `E402` | 149 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 46 more |
 | `FBT001` | 23 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 14 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
@@ -1475,7 +1477,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-BAR",
       "given": "Every monitor of the session",
       "when": "NeoDesk's bar is enabled",
-      "then": "`neodesk bar` (its own process, neodesk-bar.service; it exits while the bar is disabled) shows one 30 px bar per monitor that draws text glyph for glyph as Waybar's GTK 3 did (golden picture, checked against Waybar), reserves its space and shows the owner's workspaces (special ones hidden), clock, Bluetooth, network, volume and battery with Waybar's exact text and CSS; it follows Hyprland, NetworkManager, BlueZ, PipeWire and UPower without polling, and follows monitors being added and removed",
+      "then": "`neodesk bar` (its own process, neodesk-bar.service; it exits while the bar is disabled) shows one 30 px bar per monitor that draws text glyph for glyph as Waybar's GTK 3 did (golden picture, checked against Waybar), reserves its space and shows the owner's workspaces (special ones hidden), clock, Bluetooth, network, volume and battery with Waybar's exact text and CSS, and Waybar's tooltips; it follows Hyprland, NetworkManager, BlueZ, PipeWire and UPower without polling, and follows monitors being added and removed",
       "checks": [
         "behavior",
         "red"
@@ -2795,6 +2797,14 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "tests/ui/tray_menu_behaviour.py",
           "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/tooltip.py",
+          "action": "create"
+        },
+        {
+          "path": "pyproject.toml",
+          "action": "modify"
         }
       ],
       "status": "active",

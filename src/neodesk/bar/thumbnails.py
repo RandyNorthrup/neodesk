@@ -6,7 +6,8 @@ start so the first hover already has a picture; a workspace is captured again 25
 hover when its picture is older than 1.5 s (the last picture shows at once; the fresh one replaces it).
 
 The owner's settings were: 320 px wide, their wallpaper with ``fit``, a black background, and no window list.
-The preview hangs under the hovered button in the same frosted glass as the Waybar tooltip it replaces.
+The preview is the hovered button's tooltip (tooltip.py): the plugin answered Waybar's tooltip query with it, so it
+has the tooltip's glass, timing and placement.
 """
 
 import json
@@ -32,7 +33,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Graphene, Gsk, Gtk  # noqa: E402
 
 from neodesk import config  # noqa: E402
 from neodesk.bar import sources  # noqa: E402
-from neodesk.ui import layer_shell  # noqa: E402
+from neodesk.bar.tooltip import Tooltip  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -41,14 +42,6 @@ LEAVE_DELAY_MS = 250  # after switching away from a workspace, before capturing 
 REFRESH_AGE_S = 1.5  # on hover, re-capture a picture older than this
 GRIM = "grim"
 GRIM_TIMEOUT_MS = 3000  # a capture that never comes back must not block the rest
-# GTK 3's tooltip timing (gtktooltip.c), which Waybar's previews had: the preview shows once the pointer has rested
-# on a button this long (any motion restarts the wait); while browsing (a preview is up, or one hid less than
-# BROWSE_DISABLE_MS ago) the wait is BROWSE_MS.
-HOVER_MS = 500
-BROWSE_MS = 60
-BROWSE_DISABLE_MS = 500
-GAP_PX = 4  # GTK 3 anchors a tooltip to its widget grown by 4 px: it hangs 4 px below the bar
-NAMESPACE = "neodesk-bar-preview"
 DEFAULT_ASPECT = 10 / 16
 BITS_PER_SAMPLE = 8
 PPM_HEADER_FIELDS = 4  # magic, width, height, maximum value
@@ -56,14 +49,6 @@ NO_FOCUS_HISTORY = 1000  # Hyprland's focusHistoryID is -1 or small; unknown win
 FULLSCREEN, FLOATING, TILED = 2, 1, 0
 TRANSFORMS_ROTATED = {1, 3, 5, 7}  # Hyprland monitor transforms that turn the output sideways
 CSS = """
-window.neodesk-bar-preview { background: transparent; }
-.workspace-preview {  /* Waybar's tooltip: 1 px border, 4 px padding, and GTK 3's own 6 px margin inside it */
-  background: linear-gradient(170deg, rgba(74, 44, 51, 0.70) 0%, rgba(20, 12, 14, 0.66) 45%,
-                                      rgba(13, 8, 9, 0.74) 100%);
-  border: 1px solid rgba(224, 191, 184, 0.32); border-radius: 14px; padding: 10px;
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35);
-  backdrop-filter: blur(18px);
-}
 .workspace-preview-image { border: 1px solid rgba(224, 191, 184, 0.22); border-radius: 8px; }
 """
 
@@ -498,90 +483,37 @@ class Thumbnail(Gtk.Widget):
 
 
 class Preview:
-    """The glass window under a hovered workspace button (one per bar)."""
+    """A bar's workspace previews: the thumbnail shown as the hovered button's tooltip."""
 
-    def __init__(self, store: Store, monitor: Gdk.Monitor) -> None:
-        """A hidden preview for the bar on ``monitor`` (it hangs below the bar's reserved space)."""
-        self.store = store
-        self.window = Gtk.Window(title="Workspace preview", decorated=False)
-        self.window.add_css_class(NAMESPACE)
-        layer_shell.init(self.window, NAMESPACE, layer_shell.Layer.TOP, layer_shell.Keyboard.NONE)
-        layer_shell.set_monitor(self.window, monitor)
-        self.window.set_can_target(False)  # the pointer stays with the bar under it
-        self.frame = Gtk.Box(css_classes=["workspace-preview"])
+    def __init__(self, store: Store, tooltip: Tooltip) -> None:
+        """Previews from ``store``, shown in the bar's ``tooltip``."""
+        self.store, self.tooltip = store, tooltip
         self.thumbnail = Thumbnail()
-        self.frame.append(self.thumbnail)
-        self.window.set_child(self.frame)
-        self.showing = ""
-        self.browsing = False
-        self._timer = 0
-        self._browse_expiry = 0
+        self._name = ""
         store.listeners.append(self._captured)
 
+    @property
+    def showing(self) -> str:
+        """The workspace whose preview is on screen ("" when none is)."""
+        return self._name if self.tooltip.content is self.thumbnail else ""
+
     def close(self) -> None:
-        """Remove the preview (its bar is going away)."""
-        self._cancel()
-        if self._browse_expiry:
-            GLib.source_remove(self._browse_expiry)
-            self._browse_expiry = 0
+        """Stop following the store (the bar is going away)."""
         self.store.listeners.remove(self._captured)
-        self.window.destroy()
 
-    def hover(self, name: str, button: Gtk.Widget, bar: Gtk.Window) -> None:
+    def hover(self, name: str, button: Gtk.Widget, x: float) -> None:
         """The pointer entered or moved on ``name``'s button: (re)start the wait before its preview shows."""
-        if self.showing == name:
-            return
-        self._cancel()
-        wait = BROWSE_MS if self.browsing else HOVER_MS
-        self._timer = GLib.timeout_add(wait, self._delayed, name, button, bar)
+        self.tooltip.hover(button, x, lambda: self._query(name))
 
-    def _delayed(self, name: str, button: Gtk.Widget, bar: Gtk.Window) -> bool:
-        self._timer = 0
-        self.show(name, button, bar)
-        return False
-
-    def leave(self) -> None:
-        """The pointer left the button (or it was clicked): hide the preview."""
-        self._cancel()
-        if not self.showing:
-            return
-        self.showing = ""
-        self.window.set_visible(False)
-        if not self._browse_expiry:
-            self._browse_expiry = GLib.timeout_add(BROWSE_DISABLE_MS, self._stop_browsing)
-
-    def _stop_browsing(self) -> bool:
-        self._browse_expiry = 0
-        self.browsing = False
-        return False
-
-    def _cancel(self) -> None:
-        if self._timer:
-            GLib.source_remove(self._timer)
-            self._timer = 0
-
-    def show(self, name: str, button: Gtk.Widget, bar: Gtk.Window) -> None:
-        """Show ``name``'s picture under ``button`` (centred on it, kept on screen)."""
-        self._timer = 0
+    def _query(self, name: str) -> Gtk.Widget | None:
+        """The preview of ``name`` when it shows (a stale picture is captured again), or None before any capture."""
         self.store.refresh(name)
         picture = self.store.pictures.get(name)
         if picture is None:
-            return  # nothing captured yet: like the plugin, no preview rather than an empty one
-        self.showing, self.browsing = name, True
-        if self._browse_expiry:
-            GLib.source_remove(self._browse_expiry)
-            self._browse_expiry = 0
+            return None  # nothing captured yet: like the plugin, no preview rather than an empty one
+        self._name = name
         self.thumbnail.show_picture(picture)
-        width = self.frame.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
-        ok, bounds = button.compute_bounds(bar)
-        centre = bounds.get_x() + bounds.get_width() / 2 if ok else 0
-        left = max(0, min(round(centre - width / 2), bar.get_width() - width))  # GDK_ANCHOR_SLIDE_X
-        layer_shell.anchor(
-            self.window,
-            {layer_shell.Edge.TOP, layer_shell.Edge.LEFT},
-            {layer_shell.Edge.TOP: GAP_PX, layer_shell.Edge.LEFT: left},
-        )
-        self.window.present()
+        return self.thumbnail
 
     def _captured(self, name: str) -> None:
         if name == self.showing:
@@ -589,7 +521,7 @@ class Preview:
 
 
 def install_css(display: Gdk.Display) -> Gtk.CssProvider:
-    """The preview's look (the Waybar tooltip's frosted rose gold glass)."""
+    """The thumbnail's look (its frame is the tooltip's: tooltip.install_css)."""
     provider = Gtk.CssProvider()
     provider.load_from_string(CSS)
     Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)

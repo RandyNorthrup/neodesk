@@ -52,6 +52,19 @@ def test_bar_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "at Waybar's 16 px: True",
         "a tooltip change keeps the icon as it is: True",
         "a passive item is hidden: True",
+        "no item tooltip before the hover wait: True",
+        "resting on the network item shows its text, as Waybar did: True",
+        "in the tooltip's glass: True",
+        "it hangs 4 px under the bar, within 32 px of the pointer: True",
+        "moving on the item keeps it: True",
+        "leaving the item hides it: True",
+        "the next item's tooltip shows at once while browsing: True",
+        "a tooltip that is up follows its item's state: True",
+        "a long text wraps at GTK 3's 70 characters: True",
+        "a click hides the tooltip: True",
+        "the battery's tooltip is Waybar's estimate: True",
+        "slid to the monitor's edge, as GTK 3 slid it: True",
+        "the clock and Bluetooth have no tooltip, as in Waybar: True",
     ]
 
 
