@@ -254,6 +254,8 @@ over the current files. It must be reconciled with the owner before any rollback
 
 Performance findings (for the performance pass):
 
+- The bar, live on the reference machine (2026-11-20, 26 min after start): 0.05 % CPU and 1.5 wakeups/s at idle, but
+  265 MB resident; where that memory goes (GTK, typelibs, libnm, WirePlumber, thumbnail textures) is to be measured.
 - The warm host opens its socket before it builds its surfaces, so a request in its first second or so (a dock or
   launcher key right after login) waits until the build is done (measured 0.8–1.5 s on a loaded machine).
 

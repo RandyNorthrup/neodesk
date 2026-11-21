@@ -647,7 +647,7 @@ DRILLS = [
         + "".join(f"    n += {i}\n" for i in range(60))
         + "    return n\n",
         _just("test"),
-        r"FAIL Required test coverage of \d+% not reached",
+        r"FAIL Required test coverage of \d+(\.\d+)?% not reached",
     ),
     Drill(
         "vulture",
@@ -1463,6 +1463,8 @@ def main() -> int:
     REPORT.parent.mkdir(exist_ok=True)
     existing = json.loads(REPORT.read_text()) if REPORT.exists() and args.names else {"drills": {}}
     existing.pop("source_revision", None)  # each result names the revision it ran against (partial runs mix them)
+    known = {d.name for d in DRILLS}  # a drill that was removed takes its old result with it
+    existing["drills"] = {name: r for name, r in existing["drills"].items() if name in known}
     existing["drills"] |= {r["name"]: r for r in results}
     REPORT.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
     failed = [r["name"] for r in results if not r["ok"]]

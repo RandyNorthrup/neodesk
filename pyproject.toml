@@ -76,6 +76,9 @@ show_missing = true
 skip_covered = true
 # Set from the measured M0 baseline (PLAN.md, Quality gates); raise as tests improve, never lower.
 fail_under = 93
+# Two decimals: with coverage's default of none, the floor is judged on the rounded total, so 92.5 % passed a 93 %
+# floor (pytest-cov printed "not reached" and still exited 0).
+precision = 2
 
 [tool.vulture]
 paths = ["src", "tests", "vulture_allowlist.py"]

@@ -162,7 +162,7 @@
     "test-warm-dispatch": {
       "name": "test-warm-dispatch",
       "claim": "The warm host rejects unknown commands by name",
-      "path": "src/neodesk/warm.py",
+      "path": "src/neodesk/ipc.py",
       "command": [
         ".venv/bin/pytest",
         "-p",
@@ -172,13 +172,14 @@
       ],
       "expected": "DID NOT RAISE",
       "baseline_exit": 0,
-      "mutated_sha256": "4eb7f1468ddb909a665c95034dcf9a6ed1dd62389917e349fa104d6a15016f7a",
+      "mutated_sha256": "db711f39b75d84504b807ff81ef3109bcf5a94753c5eadd9cf6cb0c50a2ec437",
       "mutated_exit": 1,
       "observed": "DID NOT RAISE",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 7.9
+      "seconds": 74.2,
+      "source_revision": "34fb406521da43ca294190ae452272250416ef88+uncommitted"
     },
     "test-ui-anchor": {
       "name": "test-ui-anchor",
@@ -209,15 +210,16 @@
         "/usr/bin/just",
         "test"
       ],
-      "expected": "FAIL Required test coverage of \\d+% not reached",
+      "expected": "FAIL Required test coverage of \\d+(\\.\\d+)?% not reached",
       "baseline_exit": 0,
-      "mutated_sha256": "d33b45508ea7d60bcb3dc3b302a487830d7a523975a89cda2a79335a8d16497d",
+      "mutated_sha256": "34c69460347036b529f0c3640c35db6631bb28a8a6ec55a310f2a8c71aef636d",
       "mutated_exit": 1,
       "observed": "FAIL Required test coverage of 93% not reached",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 19.7
+      "seconds": 1439.0,
+      "source_revision": "7299cfa1f2bbf57a6769952f77423684114565d6+uncommitted"
     },
     "vulture": {
       "name": "vulture",
@@ -1810,30 +1812,6 @@
       "ok": true,
       "seconds": 38.8
     },
-    "settings-width": {
-      "name": "settings-width",
-      "claim": "the Settings test rejects a sheet too narrow for its widest page (it stretches when that page is shown)",
-      "path": "src/neodesk/settings/window.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/ui/test_settings.py",
-        "-k",
-        "behaviour"
-      ],
-      "expected": "every page fits one fixed sheet: (False|\\[)",
-      "baseline_exit": 0,
-      "mutated_sha256": "5286086589f8b1679c073bb8b09995a41b8dae27edcd5924471856f79112b847",
-      "mutated_exit": 0,
-      "observed": null,
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": false,
-      "output": ".                                                                        [100%]\n1 passed, 17 deselected in 21.01s\n",
-      "seconds": 68.7
-    },
     "long-names": {
       "name": "long-names",
       "claim": "the Settings test rejects a long network name stretching the sheet instead of ending in an ellipsis",
@@ -2639,8 +2617,78 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 47.3,
-      "source_revision": "e17f4795974c1835617f13927cf299ced6379172+uncommitted"
+      "seconds": 34.8,
+      "source_revision": "34fb406521da43ca294190ae452272250416ef88+uncommitted"
+    },
+    "clock-stops-ticking": {
+      "name": "clock-stops-ticking",
+      "claim": "the clock flyout test rejects a clock that keeps redrawing every second after the flyout closed",
+      "path": "src/neodesk/bar/flyouts/clock.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "clock_flyout"
+      ],
+      "expected": "closing stops the clock and stops following timedated: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "9404ce8c45a26e090e844b20f9c8c205d27f09373880a1f674563b02355d6db4",
+      "mutated_exit": 1,
+      "observed": "closing stops the clock and stops following timedated: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 28.2,
+      "source_revision": "34fb406521da43ca294190ae452272250416ef88+uncommitted"
+    },
+    "clock-built-in": {
+      "name": "clock-built-in",
+      "claim": "the clock flyout test rejects a bar whose clock item opens nothing without a command",
+      "path": "src/neodesk/bar/bars.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar.py",
+        "-k",
+        "clock_flyout"
+      ],
+      "expected": "the clock item opens the built-in flyout: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "cde772910e10a5ffb269c713a61aa7609e38ba4bdde890ada41b907f6a5bf154",
+      "mutated_exit": 1,
+      "observed": "the clock item opens the built-in flyout: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 27.2,
+      "source_revision": "34fb406521da43ca294190ae452272250416ef88+uncommitted"
+    },
+    "bar-settings-reload": {
+      "name": "bar-settings-reload",
+      "claim": "the reload test rejects a bar that ignores a changed config file until it restarts",
+      "path": "src/neodesk/bar/main.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bar_reload.py"
+      ],
+      "expected": "FAILED .*test_a_changed_click_command_applies_at_once",
+      "baseline_exit": 0,
+      "mutated_sha256": "c20bb8b525c97040f12b71aeee156fe529389137439902f0901ef6bb7a1f85df",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bar_reload.py::test_a_changed_click_command_applies_at_once",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 8.7,
+      "source_revision": "34fb406521da43ca294190ae452272250416ef88+uncommitted"
     }
   }
 }
