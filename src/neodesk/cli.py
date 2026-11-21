@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from neodesk.theme import apply
 
 EXIT_OK = 0
-DESCRIPTION = "NeoDesk desktop components for Hyprland: launcher, dock, All applications and Settings."
+DESCRIPTION = "NeoDesk desktop components for Hyprland: launcher, dock, power menu, All applications and Settings."
 EXIT_FAILED = 1
 SYSTEMCTL = "/usr/bin/systemctl"
 SYSTEMCTL_TIMEOUT_S = 30
@@ -255,6 +255,7 @@ def build_parser() -> argparse.ArgumentParser:
     launcher.add_argument("query", nargs="*", help="text to search for")
     dock = sub.add_parser("dock", help="wake the orb (bind to a tap of Super) or open/close the dock")
     dock.add_argument("action", choices=("wake", "toggle"))
+    sub.add_parser("power-menu", help="open or close the power menu (bind to the power key; it closes it again)")
     sub.add_parser("apps", help="open or close All applications")
     settings = sub.add_parser("settings", help="open or close Settings (optionally on a page)")
     settings.add_argument(
@@ -278,6 +279,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "ping": lambda: _ping_command(dirs),
         "launcher": lambda: _launcher_command(args, dirs),
         "dock": lambda: _warm_request(dirs, ipc.Request("dock", {"action": args.action})),
+        "power-menu": lambda: _warm_request(dirs, ipc.Request("power-menu")),
         "apps": lambda: _warm_request(dirs, ipc.Request("all-apps")),
         "settings": lambda: _warm_request(dirs, ipc.Request("settings", {"page": args.page})),
         "indexer": lambda: _indexer_command(args, dirs),

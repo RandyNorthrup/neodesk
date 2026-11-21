@@ -48,6 +48,10 @@ class Backend(abc.ABC):
     def monitors(self) -> list[Monitor]:
         """Every output, enabled or not."""
 
+    @abc.abstractmethod
+    def exit_session(self) -> None:
+        """End the graphical session (the compositor quits); CompositorError when it refuses."""
+
     def focused_monitor(self) -> Monitor:
         """The output with keyboard focus (the first enabled one if none reports focus)."""
         enabled = [m for m in self.monitors() if m.enabled]

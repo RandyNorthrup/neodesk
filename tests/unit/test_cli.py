@@ -179,6 +179,7 @@ def test_help_text_matches_golden(monkeypatch: pytest.MonkeyPatch) -> None:
         (["dock", "wake"], "dock", {"action": "wake"}),
         (["dock", "toggle"], "dock", {"action": "toggle"}),
         (["apps"], "all-apps", {}),
+        (["power-menu"], "power-menu", {}),
         (["settings"], "settings", {"page": ""}),
         (["settings", "sound"], "settings", {"page": "sound"}),
     ],

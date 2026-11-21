@@ -63,6 +63,22 @@ hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
 hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
 ```
 
+## The power menu
+
+`neodesk power-menu` opens the power menu that `~/.local/bin/power-menu` showed with fuzzel: the same window,
+drawn pixel for pixel as fuzzel drew it, in the middle of the screen. Type to filter, move with the arrow keys (or
+the pointer), Enter or a click chooses, Esc or a right click cancels, and running the command again closes it.
+Lock, Sleep, Restart and Shut down go to logind over D-Bus (as `loginctl lock-session` and `systemctl suspend`,
+`reboot` and `poweroff` did, so polkit asks for a password when they did); Log out quits Hyprland. Bind it to the
+power key in `~/.config/hypr/hyprland.lua`, in place of the script:
+
+```lua
+hl.bind("XF86PowerOff", hl.dsp.exec_cmd("neodesk power-menu"))
+```
+
+The key must reach Hyprland, so logind must not act on it itself: Settings → Power → Power button → "Do nothing"
+(`HandlePowerKey=ignore`). The warm host must be running (`neodesk-warm.service`).
+
 ## Using NeoDesk's bar
 
 The package installs `neodesk-bar.service` but does not enable it. To replace Waybar:
