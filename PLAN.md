@@ -216,7 +216,7 @@ No task is `verified`: evidence receipts have not been recorded in the ledger (t
 
 Missing features (the brief or a criterion asks for them; they are not built):
 
-- Bar: the tray menus' rose gold style and theming from the theme tokens (TASK-BAR).
+- Bar: theming from the theme tokens (TASK-BAR).
 
 Owner decisions:
 
@@ -2785,6 +2785,14 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "docs/install.md",
           "action": "modify"
+        },
+        {
+          "path": "src/neodesk/bar/traymenu.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/tray_menu_behaviour.py",
+          "action": "create"
         }
       ],
       "status": "active",

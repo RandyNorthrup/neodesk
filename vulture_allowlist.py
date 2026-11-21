@@ -4,6 +4,7 @@ Run by vulture only (listed in [tool.vulture] paths); never imported at runtime.
 """
 
 from neodesk.bar.thumbnails import Thumbnail
+from neodesk.bar.traymenu import Menu, MenuItem
 from neodesk.ui import layer_shell
 from neodesk.warm import WarmHost
 
@@ -12,5 +13,5 @@ LAYERS = (layer_shell.Layer.BACKGROUND, layer_shell.Layer.BOTTOM, layer_shell.La
 KEYBOARD_MODES = (layer_shell.Keyboard.EXCLUSIVE, layer_shell.Keyboard.ON_DEMAND)
 EDGES = (layer_shell.Edge.LEFT, layer_shell.Edge.RIGHT, layer_shell.Edge.TOP, layer_shell.Edge.BOTTOM)
 
-# GObject virtual functions, called by GTK: when the application activates, and to size a widget.
-VFUNCS = (WarmHost.do_activate, Thumbnail.do_measure)
+# GObject virtual functions, called by GTK: when the application activates, and to size and lay out a widget.
+VFUNCS = (WarmHost.do_activate, Thumbnail.do_measure, Menu.do_size_allocate, MenuItem.do_size_allocate)

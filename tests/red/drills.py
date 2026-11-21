@@ -1076,6 +1076,15 @@ DRILLS = [
         r"the bar draws text as Waybar's GTK 3 did: False",
     ),
     Drill(
+        "tray-menu-style",
+        "the bar test rejects tray menus left in GTK 4's default look instead of Waybar's GTK 3 RoseGold menus",
+        "src/neodesk/bar/bars.py",
+        "        traymenu.install_css(display)\n",
+        "",
+        _pytest("tests/ui/test_bar.py", "-k", "bars_follow"),
+        r"its items are GTK 3's 26 px: False",  # the first line the unstyled menu fails (GTK 4's sizes)
+    ),
+    Drill(
         "bar-look",
         "the bar's golden picture rejects text no longer centred as a label centres it",
         "src/neodesk/bar/label.py",

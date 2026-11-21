@@ -13,7 +13,7 @@ gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
-from neodesk.bar import tray  # noqa: E402
+from neodesk.bar import tray, traymenu  # noqa: E402
 from tests.unit.test_bar_sources import spin  # noqa: E402
 
 ITEM_XML = """
@@ -276,45 +276,121 @@ def test_clicks_call_the_item(connect: Connect) -> None:
     assert app.calls == ["Activate(3, 6)", "SecondaryActivate(1, 1)", "ContextMenu(1, 1)"]
 
 
-def label(menu: Gio.MenuModel, index: int) -> str:
-    value = menu.get_item_attribute_value(index, "label")
-    assert value is not None
-    return str(value.unpack())
+def test_the_menu_follows_dbusmenu() -> None:
+    shown = tray.entries(LAYOUT_VARIANT)
+    assert [(e.id, e.label, e.separator) for e in shown] == [
+        (1, "Open", False),
+        (2, "", True),  # the separator stays where the app put it, as libdbusmenu-gtk showed it
+        (3, "Quit", False),
+        (5, "More", False),  # "Hidden" (4) is not shown
+        (7, "Mute", False),
+        (8, "Away", False),
+    ]
+    open_, _separator, quit_, more, mute, away = shown
+    assert open_.enabled
+    assert not quit_.enabled
+    assert more.children is not None
+    assert [(e.id, e.label) for e in more.children] == [(6, "Settings")]
+    assert open_.children is None  # not a submenu
+    assert (mute.toggle, mute.mark) == (traymenu.Toggle.CHECK, traymenu.Mark.ON)
+    assert isinstance(mute.icon, Gio.ThemedIcon)
+    assert mute.icon.get_names()[0] == "audio-volume-muted"
+    assert (away.toggle, away.mark) == (traymenu.Toggle.RADIO, traymenu.Mark.OFF)
+    assert (open_.toggle, open_.icon, open_.accelerator) == (traymenu.Toggle.NONE, None, "")
 
 
-def test_the_menu_model_follows_dbusmenu(connect: Connect) -> None:
+def test_menu_entries_read_every_dbusmenu_property() -> None:
+    png = GLib.Variant("ay", b"\x89PNG fake")
+    layout = GLib.Variant(
+        "(ia{sv}av)",
+        (
+            0,
+            {},
+            [
+                GLib.Variant(
+                    "(ia{sv}av)",
+                    (
+                        1,
+                        {
+                            "label": GLib.Variant("s", "_Save __as"),
+                            "shortcut": GLib.Variant("aas", [["Control", "Shift", "s"]]),
+                            "icon-data": png,
+                            "toggle-type": GLib.Variant("s", "checkmark"),
+                            "toggle-state": GLib.Variant("i", -1),
+                        },
+                        [],
+                    ),
+                ),
+                GLib.Variant(
+                    "(ia{sv}av)",
+                    (
+                        2,
+                        {"label": GLib.Variant("s", "Parent")},
+                        [GLib.Variant("(ia{sv}av)", (3, {"label": GLib.Variant("s", "Child")}, []))],
+                    ),
+                ),
+                GLib.Variant(
+                    "(ia{sv}av)", (4, {"label": GLib.Variant("i", 7), "enabled": GLib.Variant("s", "no")}, [])
+                ),
+            ],
+        ),
+    )
+    save, parent, odd = tray.entries(layout)
+    assert save.label == "Save _as"
+    assert save.accelerator == "Shift+Ctrl+S"
+    assert isinstance(save.icon, Gio.BytesIcon)
+    assert save.mark == traymenu.Mark.MIXED
+    assert parent.children is not None  # children make a submenu even without children-display
+    assert [e.label for e in parent.children] == ["Child"]
+    assert (odd.label, odd.enabled) == ("", True)  # wrongly typed properties read as absent
+
+
+@pytest.mark.parametrize(
+    ("label", "shown"),
+    [("_Open", "Open"), ("Save __as", "Save _as"), ("a_b_c", "abc"), ("Plain", "Plain"), ("", ""), ("end_", "end")],
+)
+def test_mnemonic_underscores_are_not_shown(label: str, shown: str) -> None:
+    assert tray.plain_label(label) == shown
+
+
+@pytest.mark.parametrize(
+    ("shortcut", "label"),
+    [
+        ([["Control", "o"]], "Ctrl+O"),
+        ([["Control", "Shift", "q"]], "Shift+Ctrl+Q"),
+        ([["Alt", "F4"]], "Alt+F4"),
+        ([["Super", "Delete"]], "Super+Delete"),
+        ([["Control", "q"], ["Alt", "x"]], "Ctrl+Q"),  # only the first shortcut is shown, as libdbusmenu-gtk did
+        ([["Hyper", "q"]], ""),  # not a DBusMenu modifier
+        ([["Control", "nosuchkey"]], ""),
+        ([[]], ""),
+        ([], ""),
+    ],
+)
+def test_shortcuts_are_labelled_as_gtk_labels_them(shortcut: list[list[str]], label: str) -> None:
+    assert tray.shortcut_label(GLib.Variant("aas", shortcut)) == label
+
+
+def test_a_shortcut_of_the_wrong_type_is_ignored() -> None:
+    assert tray.shortcut_label(GLib.Variant("s", "Ctrl+Q")) == ""
+    assert tray.shortcut_label(None) == ""
+
+
+def test_menu_events_reach_the_app(connect: Connect) -> None:
     app = FakeApp(connect())
     app.export()
     menu = tray.DBusMenu(connect(), app.bus.get_unique_name() or "", "/MenuBar")
-    model = menu.model(LAYOUT_VARIANT)
-    assert model.get_n_items() == 2  # the separator starts a second section
-    first, second = (model.get_item_link(i, "section") for i in range(2))
-    assert first is not None
-    assert second is not None
-    assert label(first, 0) == "Open"
-    labels = [label(second, i) for i in range(second.get_n_items())]
-    assert labels == ["Quit", "More", "Mute", "Away"]  # "Hidden" is not shown
-    assert second.get_item_link(1, "submenu") is not None
-    mute = menu.actions.lookup_action("item7")
-    away = menu.actions.lookup_action("item8")
-    assert mute is not None
-    assert away is not None
-    mute_state, away_state = mute.get_state(), away.get_state()
-    assert mute_state is not None
-    assert away_state is not None
-    assert mute_state.get_boolean()  # a ticked checkmark
-    assert away_state.get_string() == ""  # an unselected radio entry
-    target = second.get_item_attribute_value(3, "target")
-    assert target is not None
-    assert target.get_string() == "on"  # drawn as a radio button
-    icon = second.get_item_attribute_value(2, "icon")
-    assert icon is not None
-    action = menu.actions.lookup_action("item3")
-    assert action is not None
-    assert not action.get_enabled()
-    menu.actions.activate_action("item1", None)
-    assert spin(lambda: any(call.startswith("Event") for call in app.calls))
-    assert app.calls[-1].startswith("Event(1, 'clicked'")
+    menu.clicked(1)
+    menu._submenu_opened(5)
+    menu._submenu_closed(5)
+    assert spin(lambda: len(app.calls) == 4)
+    # one connection keeps the calls in order: a submenu is prepared, then announced, as libdbusmenu-gtk did
+    assert app.calls == [
+        "Event(1, 'clicked', 0, 0)",
+        "AboutToShow(5,)",
+        "Event(5, 'opened', 0, 0)",
+        "Event(5, 'closed', 0, 0)",
+    ]
 
 
 @pytest.mark.parametrize(
