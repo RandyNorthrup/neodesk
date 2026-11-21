@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from gi.repository import Gio, GioUnix, GLib
 
 from neodesk import app_state
 from neodesk.all_apps import model
@@ -102,3 +103,25 @@ def test_pins_resolve_tokens_and_change() -> None:
     assert pins.unpin(("@terminal", "code.desktop"), "terminal.desktop", APPS) == ("code.desktop",)
     assert pins.is_pinned(("@terminal",), "terminal.desktop", APPS)
     assert not pins.is_pinned(("@terminal",), "code.desktop", APPS)
+
+
+def _entry(name: str, program: str, *, hidden: bool) -> Gio.AppInfo:
+    text = (
+        f"[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/{program} %U\nNoDisplay={str(hidden).lower()}\n"
+    )
+    keys = GLib.KeyFile()
+    keys.load_from_data(text, len(text.encode()), GLib.KeyFileFlags.NONE)
+    info = GioUnix.DesktopAppInfo.new_from_keyfile(keys)
+    assert info is not None
+    return info
+
+
+def test_a_hidden_default_pins_the_shown_app_running_the_same_program() -> None:
+    """Chrome's default-browser entry (com.google.Chrome.desktop) is hidden; the dock pins google-chrome.desktop."""
+    shown = App("google-chrome.desktop", "Google Chrome", "", "", (), "google-chrome-stable", ("Network",), "", None)
+    others = [*APPS, shown]
+    assert pins.shown_id(_entry("Google Chrome", "google-chrome-stable", hidden=True), others) == shown.id
+    assert pins.shown_id(_entry("Google Chrome", "google-chrome-stable", hidden=True), APPS) is None
+    visible = _entry("Code", "code", hidden=False)
+    assert pins.shown_id(visible, others) == visible.get_id(), "a shown default is pinned as it is"
+    assert pins.shown_id(None, others) is None

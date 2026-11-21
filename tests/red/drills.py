@@ -1490,6 +1490,15 @@ DRILLS = [
         r"the power mode follows while open: False",
     ),
     Drill(
+        "dock-pins-hidden-default",
+        "a role pin whose default app is a hidden alias pins the shown app running the same program",
+        "src/neodesk/dock/pins.py",
+        "    return next((a.id for a in apps if program and a.executable == program), None)\n",
+        "    return info.get_id()\n",
+        _pytest("tests/unit/test_all_apps_model.py", "-k", "hidden_default"),
+        r"FAILED .*test_a_hidden_default_pins_the_shown_app",
+    ),
+    Drill(
         "flyout-sliders-named",
         "the accessibility test rejects a flyout slider a screen reader cannot name",
         "src/neodesk/bar/flyouts/frame.py",

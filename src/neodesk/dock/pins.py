@@ -1,6 +1,7 @@
 """The dock's pinned apps: configured ids or role tokens, resolved to installed apps."""
 
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 import gi
 
@@ -16,12 +17,26 @@ TERMINAL_CATEGORY = "TerminalEmulator"
 TEXT_EDITOR_CATEGORY = "TextEditor"
 
 
-def _default_id(content_type: str | None = None, scheme: str | None = None) -> str | None:
+def shown_id(info: Gio.AppInfo | None, apps: Sequence[App]) -> str | None:
+    """The app the menus show for ``info``: itself, or the shown app running the same program when it is hidden.
+
+    A default may be a hidden alias: Chrome makes com.google.Chrome.desktop (NoDisplay) the default browser so menus
+    list it once, as google-chrome.desktop. Pinned by role, the alias would leave the dock without its browser.
+    """
+    if info is None:
+        return None
+    if info.should_show():
+        return info.get_id()
+    program = Path(info.get_executable() or "").name
+    return next((a.id for a in apps if program and a.executable == program), None)
+
+
+def _default_id(apps: Sequence[App], content_type: str | None = None, scheme: str | None = None) -> str | None:
     if scheme is not None:
         info = Gio.AppInfo.get_default_for_uri_scheme(scheme)
     else:
         info = Gio.AppInfo.get_default_for_type(content_type or "", must_support_uris=False)
-    return info.get_id() if info is not None else None
+    return shown_id(info, apps)
 
 
 def _first_with_category(apps: Sequence[App], category: str) -> str | None:
@@ -35,11 +50,11 @@ def _preferred_terminal(apps: Sequence[App]) -> str | None:
 
 
 ROLES: dict[str, Callable[[Sequence[App]], str | None]] = {
-    "@file-manager": lambda _apps: _default_id(content_type="inode/directory"),
-    "@web-browser": lambda _apps: _default_id(scheme="https"),
+    "@file-manager": lambda apps: _default_id(apps, content_type="inode/directory"),
+    "@web-browser": lambda apps: _default_id(apps, scheme="https"),
     "@terminal": lambda apps: _preferred_terminal(apps) or _first_with_category(apps, TERMINAL_CATEGORY),
     "@text-editor": lambda apps: (
-        _default_id(content_type="text/plain") or _first_with_category(apps, TEXT_EDITOR_CATEGORY)
+        _default_id(apps, content_type="text/plain") or _first_with_category(apps, TEXT_EDITOR_CATEGORY)
     ),
 }
 
