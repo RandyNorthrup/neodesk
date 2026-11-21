@@ -24,7 +24,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402 - must follow gi.require_version
 
 from neodesk.bar import theming  # noqa: E402
-from neodesk.ui import layer_shell  # noqa: E402
+from neodesk.ui import a11y, layer_shell  # noqa: E402
 
 NAME_MAX = 28  # longer names are shortened with an ellipsis
 MAX_LIST_HEIGHT = 560
@@ -372,6 +372,8 @@ class MenuRow(Gtk.ListBoxRow):
         """A row showing ``child``."""
         super().__init__(child=child)
         self.section, self.item, self.search = section, item, search
+        # what the row says, for screen readers (its cells are separate labels)
+        a11y.name(self, " ".join(str(text) for text in item.cells.values() if text))
 
 
 @dataclass
@@ -406,6 +408,7 @@ class Menu:
         self.current = spec.sections
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
         self.search = Gtk.SearchEntry(placeholder_text=spec.placeholder)
+        a11y.name(self.search, spec.placeholder)
         self.sliders: list[tuple[Control, Gtk.Scale, Gtk.Label]] = []
         self.info_grid: Gtk.Grid | None = None
         self.panel = self._panel()
@@ -662,6 +665,7 @@ class Menu:
             slider.set_draw_value(False)
             slider.set_hexpand(True)
             slider.add_css_class("control")
+            a11y.name(slider, control.label)
             slider.connect("value-changed", self._moved, control, value_label)
             grid.attach(name_label, 0, index, 1, 1)
             grid.attach(slider, 1, index, 1, 1)

@@ -6,6 +6,9 @@ import pytest
 
 from neodesk import paths
 from tests.ui.test_dock import app_env, run
+from tests.ui.test_uikit import accessible_tree, unreachable
+
+HERE = Path(__file__).parent
 
 pytestmark = pytest.mark.ui
 
@@ -34,3 +37,12 @@ def test_all_apps_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "system apps cannot be uninstalled: True",
         "open launches and closes: True",
     ]
+
+
+def test_all_applications_is_named_and_reachable_by_keyboard(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    """AC-A11Y-1: search, chips, tiles and the star have names and take keyboard focus."""
+    root = Path(__file__).resolve().parents[2]
+    extra = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}
+    nodes = accessible_tree(HERE / "all_apps_a11y.py", tmp_path, extra=extra)
+    assert any(n["name"] == "Show favorites" for n in nodes)
+    assert unreachable(nodes) == []

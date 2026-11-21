@@ -8,6 +8,7 @@ import pytest
 
 from neodesk import paths
 from tests.ui.harness import headless_sway
+from tests.ui.test_uikit import accessible_tree, unreachable
 
 pytestmark = pytest.mark.ui
 
@@ -50,3 +51,12 @@ def test_launcher_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "default opener uses the desktop: True",
         "usage recorded except searches and copies: True",
     ]
+
+
+def test_the_launcher_is_named_and_reachable_by_keyboard(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    """AC-A11Y-1: the search field and every result row have a name and take keyboard focus."""
+    root = Path(__file__).resolve().parents[2]
+    extra = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}
+    nodes = accessible_tree(HERE / "launcher_a11y.py", tmp_path, extra=extra)
+    assert [n for n in nodes if n["interactive"] and n["showing"]], "nothing interactive was found"
+    assert unreachable(nodes) == []

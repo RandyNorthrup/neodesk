@@ -16,13 +16,15 @@ HERE = Path(__file__).parent
 PROBE_TIMEOUT_S = 60
 
 
-def accessible_tree(script: Path, tmp_path: Path, args: list[str] | None = None) -> list[dict[str, object]]:
+def accessible_tree(
+    script: Path, tmp_path: Path, args: list[str] | None = None, extra: dict[str, str] | None = None
+) -> list[dict[str, object]]:
     dbus = shutil.which("dbus-run-session")
     assert dbus, "dbus-run-session (dbus) is needed for the accessibility bus"
     with headless_sway(tmp_path) as session:
         proc = subprocess.run(  # noqa: S603 - our interpreter and our own probe script
             [dbus, "--", sys.executable, str(HERE / "atspi_probe.py"), str(script), *(args or [])],
-            env=session.env,
+            env=session.env | (extra or {}),
             capture_output=True,
             text=True,
             timeout=PROBE_TIMEOUT_S,
@@ -32,6 +34,13 @@ def accessible_tree(script: Path, tmp_path: Path, args: list[str] | None = None)
     assert nodes, f"no accessibility tree: {proc.stderr[-2000:]}"
     assert "error" not in nodes[0], nodes[0]
     return nodes
+
+
+def unreachable(nodes: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Interactive elements on screen without a name, or that the keyboard cannot reach (AC-A11Y-1)."""
+    shown = [n for n in nodes if n["interactive"] and n["showing"] and n["sensitive"]]
+    # A GTK drop-down takes the keyboard on its own button, which is not in the tree: Tab still reaches it.
+    return [n for n in shown if not n["name"] or (not n["focusable"] and n["role"] != "combo box")]
 
 
 def test_every_interactive_kit_element_is_named(tmp_path: Path) -> None:

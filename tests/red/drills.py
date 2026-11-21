@@ -1310,6 +1310,15 @@ DRILLS = [
         r"AssertionError",
     ),
     Drill(
+        "flyout-sliders-named",
+        "the accessibility test rejects a flyout slider a screen reader cannot name",
+        "src/neodesk/bar/flyouts/frame.py",
+        "            a11y.name(slider, control.label)\n",
+        "",
+        _pytest("tests/ui/test_bar.py", "-k", "reachable"),
+        r"AssertionError",
+    ),
+    Drill(
         "wifi-one-row-per-network",
         "the Wi-Fi flyout test rejects a network listed once per access point",
         "src/neodesk/bar/flyouts/network.py",

@@ -21,8 +21,10 @@ from neodesk.theme import model  # noqa: E402
 from tests.ui.harness import headless_sway  # noqa: E402
 from tests.ui.test_dock import run  # noqa: E402
 from tests.ui.test_harness import _pixel  # noqa: E402
+from tests.ui.test_uikit import accessible_tree, unreachable  # noqa: E402
 
 START_S = 15.0
+HERE = Path(__file__).parent
 BAR_LEFT_EDGE = (0xB7, 0x6E, 0x79)
 
 pytestmark = pytest.mark.ui
@@ -391,3 +393,12 @@ def test_the_bar_follows_the_theme(xdg_env: paths.XdgDirs, tmp_path: Path) -> No
     env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}
     slate = model.builtin("slate").tokens()["accent"].channels
     assert run("bar_theme.py", tmp_path, env) == [f"rose gold: {BAR_LEFT_EDGE}", f"slate: {slate}"]
+
+
+def test_a_flyout_is_named_and_reachable_by_keyboard(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    """AC-A11Y-1: a flyout's search, sliders and rows have names and take keyboard focus."""
+    root = Path(__file__).resolve().parents[2]
+    extra = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}
+    nodes = accessible_tree(HERE / "flyout_a11y.py", tmp_path, extra=extra)
+    assert any(n["role"] == "slider" for n in nodes)
+    assert unreachable(nodes) == []
