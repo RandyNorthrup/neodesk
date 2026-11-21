@@ -6,7 +6,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 image=$(sed -n 's/^ *image: *//p' "$root/.github/workflows/ci.yml" | head -n1)
-options=$(sed -n 's/^ *options: *//p' "$root/.github/workflows/ci.yml" | head -n1)  # the container's own options
+options=$(sed -n 's/^ *options: *//p' "$root/.github/workflows/ci.yml" | head -n1) # the container's own options
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git -C "$root" archive --format=tar --prefix=checkout/ -o "$work/checkout.tar" HEAD
