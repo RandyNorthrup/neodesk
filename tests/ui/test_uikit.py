@@ -100,6 +100,7 @@ def test_a_theme_reaches_every_surface_from_settings_or_the_file(xdg_env: paths.
             check=False,
         )
     assert proc.stdout.splitlines() == [
+        "the Animations setting reaches the running dock: True",
         "a theme chosen in Settings reaches every surface: True",
         "and so does one written into the file: True",
     ], proc.stderr[-3000:]

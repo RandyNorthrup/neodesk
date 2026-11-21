@@ -38,6 +38,17 @@ def main() -> int:
         if isinstance(control, controls.Choice) and control.label == "Theme"
     )
     loop = GLib.MainLoop()
+    animations = next(
+        control
+        for spec in (page.basic, page.advanced)
+        for section in spec()
+        for control in section.controls
+        if isinstance(control, controls.Choice) and control.label == "Animations"
+    )
+    animations.set("off")
+    off = surfaces.dock.reduced_motion and surfaces.dock.orb.reduced_motion
+    animations.set("full")
+    print(f"the Animations setting reaches the running dock: {off and not surfaces.dock.reduced_motion}", flush=True)
     choice.set("slate")
     print(f"a theme chosen in Settings reaches every surface: {themes(surfaces) == ('slate',) * 3}", flush=True)
     text = dirs.config_file.read_text(encoding="utf-8")

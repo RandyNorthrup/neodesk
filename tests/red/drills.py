@@ -1436,6 +1436,15 @@ DRILLS = [
         r"the host kept the theme the file no longer names",
     ),
     Drill(
+        "animations-reach-the-dock",
+        "the Animations setting reaches the running dock",
+        "src/neodesk/surfaces.py",
+        '        self.dock.set_reduced_motion(changed.appearance.animations != "full")',
+        "        pass",
+        _pytest("tests/ui/test_uikit.py", "-k", "every_surface"),
+        r"the Animations setting reaches the running dock: False",
+    ),
+    Drill(
         "flyout-sliders-named",
         "the accessibility test rejects a flyout slider a screen reader cannot name",
         "src/neodesk/bar/flyouts/frame.py",
