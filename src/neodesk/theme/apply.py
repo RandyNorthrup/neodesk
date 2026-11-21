@@ -13,7 +13,6 @@ import contextlib
 import json
 import shutil
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -91,14 +90,6 @@ class Context:
         return self.dirs.config_home / paths.APP_NAME / "templates"
 
 
-def _write(path: Path, text: str) -> None:
-    """Atomically replace ``path`` with ``text``."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False, prefix=".neodesk-") as tmp:
-        tmp.write(text)
-    Path(tmp.name).replace(path)
-
-
 def _packaged(name: str) -> str:
     return resources.files("neodesk.theme.templates").joinpath(name).read_text(encoding="utf-8")
 
@@ -172,11 +163,13 @@ class TemplateSurface(Surface):
         target = self.target(ctx.dirs)
         _backup(ctx, self.name, target)
         text = literals.adopt_template(target.read_text(encoding="utf-8"), current) if target.exists() else None
-        _write(self._template(ctx), text if text is not None else _packaged(self.default_template))
+        paths.write_atomic(self._template(ctx), text if text is not None else _packaged(self.default_template))
 
     @override
     def apply(self, ctx: Context, theme: Theme) -> None:
-        _write(self.target(ctx.dirs), literals.render_template(self._template(ctx).read_text(encoding="utf-8"), theme))
+        paths.write_atomic(
+            self.target(ctx.dirs), literals.render_template(self._template(ctx).read_text(encoding="utf-8"), theme)
+        )
 
     @override
     def reload(self, ctx: Context) -> None:
@@ -209,11 +202,11 @@ class WaybarSurface(Surface):
         _backup(ctx, self.name, target)
         body = literals.adopt_css(target.read_text(encoding="utf-8"), current) if target.exists() else None
         header = f'@import url("file://{self._colours(ctx)}");\n'
-        _write(target, header + (body if body is not None else _packaged("waybar.css")))
+        paths.write_atomic(target, header + (body if body is not None else _packaged("waybar.css")))
 
     @override
     def apply(self, ctx: Context, theme: Theme) -> None:
-        _write(self._colours(ctx), literals.css_definitions(theme))
+        paths.write_atomic(self._colours(ctx), literals.css_definitions(theme))
 
     @override
     def reload(self, ctx: Context) -> None:
@@ -247,12 +240,14 @@ class HyprlandSurface(Surface):
             raise SurfaceError(msg)
         _backup(ctx, self.name, target)
         header = f'local {literals.LUA_TABLE} = dofile("{self._table(ctx)}")\n'
-        _write(self._table(ctx), literals.lua_table(current))  # must exist before Hyprland re-reads its config
-        _write(target, header + literals.adopt_lua(target.read_text(encoding="utf-8"), current))
+        paths.write_atomic(
+            self._table(ctx), literals.lua_table(current)
+        )  # must exist before Hyprland re-reads its config
+        paths.write_atomic(target, header + literals.adopt_lua(target.read_text(encoding="utf-8"), current))
 
     @override
     def apply(self, ctx: Context, theme: Theme) -> None:
-        _write(self._table(ctx), literals.lua_table(theme))
+        paths.write_atomic(self._table(ctx), literals.lua_table(theme))
 
     @override
     def reload(self, ctx: Context) -> None:
@@ -282,14 +277,14 @@ class KittySurface(Surface):
         _backup(ctx, self.name, include)
         text = target.read_text(encoding="utf-8") if target.exists() else ""
         separator = "" if not text or text.endswith("\n") else "\n"
-        _write(include, kitty.render(current))
-        _write(
+        paths.write_atomic(include, kitty.render(current))
+        paths.write_atomic(
             target, f"{text}{separator}\n# NeoDesk theme colours (keep last so they win)\ninclude {self.include_name}\n"
         )
 
     @override
     def apply(self, ctx: Context, theme: Theme) -> None:
-        _write(self._paths(ctx)[1], kitty.render(theme))
+        paths.write_atomic(self._paths(ctx)[1], kitty.render(theme))
 
     @override
     def reload(self, ctx: Context) -> None:
@@ -329,8 +324,10 @@ class GtkSurface(Surface):
 
     @override
     def apply(self, ctx: Context, theme: Theme) -> None:
-        _write(self._theme_file(ctx, GTK_THEME), literals.render_template(_packaged("gtk3.css"), theme))
-        _write(self._theme_file(ctx, GTK_GLASS_THEME), literals.render_template(_packaged("gtk3-glass.css"), theme))
+        paths.write_atomic(self._theme_file(ctx, GTK_THEME), literals.render_template(_packaged("gtk3.css"), theme))
+        paths.write_atomic(
+            self._theme_file(ctx, GTK_GLASS_THEME), literals.render_template(_packaged("gtk3-glass.css"), theme)
+        )
 
     @override
     def reload(self, ctx: Context) -> None:
@@ -386,7 +383,7 @@ class IconSurface(Surface):
             if written:
                 self._link_aliases(places, staging / size_dir / "places")
                 directories.append(f"{size_dir}/places")
-        _write(staging / "index.theme", self._index(directories))
+        paths.write_atomic(staging / "index.theme", self._index(directories))
         old = dest.with_name(f".{ICON_THEME}-old")
         shutil.rmtree(old, ignore_errors=True)
         if dest.exists():
@@ -506,7 +503,7 @@ def load_state(dirs: paths.XdgDirs) -> dict[str, dict[str, object]]:
 
 
 def _save_state(ctx: Context) -> None:
-    _write(_state_path(ctx.dirs), json.dumps(ctx.state, indent=2, sort_keys=True) + "\n")
+    paths.write_atomic(_state_path(ctx.dirs), json.dumps(ctx.state, indent=2, sort_keys=True) + "\n")
 
 
 @dataclass(frozen=True)

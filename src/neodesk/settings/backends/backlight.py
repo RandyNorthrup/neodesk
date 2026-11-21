@@ -4,6 +4,8 @@ from pathlib import Path
 
 import gi
 
+from neodesk import dbus_error
+
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
@@ -68,5 +70,5 @@ class Backlight:
                 None,
             )
         except GLib.Error as err:
-            msg = f"the level was not changed: {err.message}"
+            msg = f"the level was not changed: {dbus_error.plain(err)}"
             raise SettingError(msg) from err

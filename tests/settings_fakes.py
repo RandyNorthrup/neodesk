@@ -1,12 +1,17 @@
-"""In-memory Network and Bluetooth backends for page and UI tests (the real ones are tested against mocks)."""
+"""In-memory backends for page and UI tests (the real ones are tested against mocks), and GSettings kept on disk."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
+from gi.repository import Gio
+
+from neodesk.compositor.hyprland_settings import HyprSettings
 from neodesk.settings import controls as c
 from neodesk.settings.backends import bluetooth as bt
 from neodesk.settings.backends import network as net
+from neodesk.settings.backends.interface import SCHEMA, Interface
 
 HOME_UUID = "11111111-1111-4111-8111-111111111111"
 VPN_UUID = "22222222-2222-4222-8222-222222222222"
@@ -180,6 +185,26 @@ class FakeBluetooth:
 
     def set_trusted(self, path: str, on: bool) -> None:  # noqa: FBT001
         (self.trusted.add if on else self.trusted.discard)(path)
+
+
+def controls(sections: Sequence[c.Section]) -> dict[str, Any]:  # each test knows which kind of control it reads
+    """A page's controls by label."""
+    return {control.label: control for section in sections for control in section.controls}
+
+
+class FakeEnv:
+    """The environment part of NeoDesk's Hyprland settings (Date & time sets LC_TIME there)."""
+
+    def __init__(self) -> None:
+        self.settings = HyprSettings()
+
+    def set_env(self, name: str, value: str) -> None:
+        self.settings.env[name] = value
+
+
+def keyfile_interface(path: Path) -> Interface:
+    """GTK's interface settings kept in a file (dconf keeps them on disk the same way); a new one is a restart."""
+    return Interface(Gio.Settings.new_with_backend(SCHEMA, Gio.keyfile_settings_backend_new(str(path), "/", None)))
 
 
 PIPEWIRE_DUMP = (Path(__file__).parent / "fixtures" / "pipewire" / "dump.json").read_text(encoding="utf-8")

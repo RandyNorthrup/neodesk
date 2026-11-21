@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import gi
 
+from neodesk import dbus_error
+
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
@@ -152,8 +154,7 @@ class Bluetooth:
             try:
                 bus.call_finish(result)
             except GLib.Error as err:
-                Gio.dbus_error_strip_remote_error(err)  # "org.bluez.Error.Failed: …" -> "…"
-                self.on_done(f"{method} failed: {err.message}")
+                self.on_done(f"{method} failed: {dbus_error.plain(err)}")  # without "org.bluez.Error…:"
                 return
             if then is not None:
                 then()

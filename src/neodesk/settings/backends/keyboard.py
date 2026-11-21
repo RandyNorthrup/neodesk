@@ -34,6 +34,12 @@ SWITCH = {
 }
 GROUPS = {"caps": CAPS, "compose": COMPOSE, "switch": SWITCH}
 ACCEL = {"adaptive": "Adaptive", "flat": "Flat (none)"}
+# The numeric input options Settings changes, with the range it accepts (Hyprland itself checks none of them).
+NUMBERS: dict[tuple[str, ...], tuple[float, float]] = {
+    ("input", "repeat_delay"): (100, 1000),  # ms before a held key repeats
+    ("input", "repeat_rate"): (10, 80),  # repeats per second
+    ("input", "sensitivity"): (-1, 1),  # pointer speed; libinput's range
+}
 WORKSPACE_SWIPE = Gesture(3, "horizontal", "workspace")
 MAX_LAYOUTS = 4
 _KEYS = re.compile(r"((SUPER|SHIFT|CTRL|CONTROL|ALT|MOD[1-5])\s*\+\s*)*[A-Za-z0-9_]{1,24}", re.IGNORECASE)
@@ -135,6 +141,21 @@ class Keyboard:
     def set(self, *path: str, value: LuaValue) -> None:
         """Change an input option now and for later sessions."""
         self.store.set_option(path, value)
+
+    def set_number(self, *path: str, value: float) -> None:
+        """Change a numeric input option (one of NUMBERS) within its range."""
+        low, high = NUMBERS[path]
+        if not low <= value <= high:
+            msg = f"{path[-1].replace('_', ' ')} is {low:g} to {high:g}, not {value:g}"
+            raise SettingError(msg)
+        self.set(*path, value=value)
+
+    def set_accel_profile(self, profile: str) -> None:
+        """Pointer acceleration: one of ACCEL."""
+        if profile not in ACCEL:
+            msg = f"{profile!r} is not a pointer acceleration profile"
+            raise SettingError(msg)
+        self.set("input", "accel_profile", value=profile)
 
     # Layouts and XKB options ----------------------------------------------------------------------------------
 

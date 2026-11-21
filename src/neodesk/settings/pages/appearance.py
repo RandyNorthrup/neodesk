@@ -12,6 +12,7 @@ from neodesk.theme import apply, model
 
 TEXT_SCALES = [("0.9", "Small"), ("1.0", "Default"), ("1.15", "Large"), ("1.3", "Larger"), ("1.5", "Largest")]
 CURSOR_SIZES = (16, 24, 32, 48, 64)
+CURSOR_SIZE_HINT = f"the cursor size is one of {', '.join(map(str, CURSOR_SIZES))} px"
 SURFACE_LABELS = {
     "waybar": "Waybar (the top bar)",
     "gtk": "GTK 3 apps",
@@ -74,15 +75,47 @@ class Appearance:
         look = self.appearance()
         self.restyle(model.builtin(look.theme), look)
 
+    def set_icon_theme(self, name: str) -> None:
+        """Icon theme for GTK apps (only an installed one)."""
+        if name not in icon_themes(self.desktop.dirs.data_home):
+            msg = f"{name!r} is not an installed icon theme"
+            raise c.SettingError(msg)
+        self.interface.set("icon-theme", name)
+
+    def set_font(self, value: str) -> None:
+        """Interface font for GTK apps, as family and size (e.g. Inter 11)."""
+        if not value.strip():
+            msg = "type a font family and size, e.g. Inter 11"
+            raise c.SettingError(msg)
+        self.interface.set("font-name", value.strip())
+
+    def set_text_scale(self, value: str) -> None:
+        """Text size for GTK apps (one of TEXT_SCALES)."""
+        if value not in dict(TEXT_SCALES):
+            msg = f"{value!r} is not a text size here"
+            raise c.SettingError(msg)
+        self.interface.set_number("text-scaling-factor", float(value))
+
     def set_cursor(self, theme: str | None = None, size: int | None = None) -> None:
         """Cursor theme and size for GTK apps and Hyprland (new windows use it)."""
-        name = theme or self.interface.get("cursor-theme")
-        px = size or self.interface.get_int("cursor-size")
+        if theme is not None and theme not in cursor_themes(self.desktop.dirs.data_home):
+            msg = f"{theme!r} is not an installed cursor theme"
+            raise c.SettingError(msg)
+        if size is not None and size not in CURSOR_SIZES:
+            raise c.SettingError(CURSOR_SIZE_HINT)
+        name = theme if theme is not None else self.interface.get("cursor-theme")
+        px = size if size is not None else self.interface.get_int("cursor-size")
         self.interface.set("cursor-theme", name)
         self.interface.set_int("cursor-size", px)
         if self.hypr is not None:
             self.hypr.set_env("XCURSOR_THEME", name)
             self.hypr.set_env("XCURSOR_SIZE", str(px))
+
+    def set_cursor_size(self, value: str) -> None:
+        """Cursor size as the menu gives it (pixels, as text)."""
+        if value not in {str(px) for px in CURSOR_SIZES}:
+            raise c.SettingError(CURSOR_SIZE_HINT)
+        self.set_cursor(size=int(value))
 
     def text_scale(self) -> str:
         """The text size option nearest the current scale."""
@@ -121,7 +154,7 @@ class Appearance:
                         "Icons",
                         lambda: [(n, n) for n in icon_themes(data)],
                         lambda: interface.get("icon-theme"),
-                        lambda v: interface.set("icon-theme", v),
+                        self.set_icon_theme,
                     ),
                 ],
             ),
@@ -131,7 +164,7 @@ class Appearance:
                     c.Text(
                         "Interface font",
                         lambda: interface.get("font-name"),
-                        lambda v: interface.set("font-name", v),
+                        self.set_font,
                         placeholder="Sans 11",
                         description="Font family and size, e.g. Inter 11",
                     ),
@@ -139,7 +172,7 @@ class Appearance:
                         "Text size",
                         lambda: TEXT_SCALES,
                         self.text_scale,
-                        lambda v: interface.set_number("text-scaling-factor", float(v)),
+                        self.set_text_scale,
                     ),
                 ],
             ),
@@ -206,7 +239,7 @@ class Appearance:
                         "Cursor size",
                         lambda: [(str(s), f"{s} px") for s in CURSOR_SIZES],
                         lambda: str(self.interface.get_int("cursor-size")),
-                        lambda v: self.set_cursor(size=int(v)),
+                        self.set_cursor_size,
                     ),
                 ],
             ),

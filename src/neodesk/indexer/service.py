@@ -29,6 +29,7 @@ SOCKET_NAME = "indexer"
 SECONDS_PER_MINUTE = 60
 
 type Log = Callable[[str], None]
+type LoadRules = Callable[[], walker.Rules]
 
 
 def rules_from(cfg: config.Config, home: Path) -> walker.Rules:
@@ -41,11 +42,12 @@ def rules_from(cfg: config.Config, home: Path) -> walker.Rules:
 class Indexer:
     """Keeps the store in step with the filesystem."""
 
-    def __init__(self, db: store.Store, rules: walker.Rules, log: Log) -> None:
-        """Index ``rules.roots`` into ``db``."""
+    def __init__(self, db: store.Store, rules: walker.Rules, log: Log, load_rules: LoadRules | None = None) -> None:
+        """Index ``rules.roots`` into ``db``; ``load_rules`` reads them afresh when a rebuild is asked for."""
         self.db = db
         self.rules = rules
         self.log = log
+        self.load_rules = load_rules
         self.monitors: dict[str, Gio.FileMonitor] = {}
         self.upserts: dict[str, walker.Entry] = {}
         self.removals: set[str] = set()
@@ -173,7 +175,12 @@ class Indexer:
         }
 
     def rebuild(self, _args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
-        """IPC: rescan now."""
+        """IPC: rescan now, with the folders the config names now (Settings changes them while this runs).
+
+        An invalid config raises ConfigError, which the caller gets as the error reply; the index is left as it is.
+        """
+        if self.load_rules is not None:
+            self.rules = self.load_rules()
         self.db.set_state(store.IndexState.BUILDING)
         GLib.idle_add(self.rescan_once)
         return "rebuilding"
@@ -193,7 +200,7 @@ def serve(dirs: paths.XdgDirs | None = None, log: Log | None = None) -> int:
     if db.rebuilt_from_corruption:
         emit("the index was corrupt; it was moved aside and is being rebuilt")
     db.set_state(store.IndexState.BUILDING)
-    indexer = Indexer(db, rules_from(cfg, xdg.home), emit)
+    indexer = Indexer(db, rules_from(cfg, xdg.home), emit, lambda: rules_from(config.load(xdg.config_file), xdg.home))
     loop = GLib.MainLoop()
     with ipc.listening(xdg.socket(SOCKET_NAME)) as server:
         handlers: dict[str, ipc.Handler] = {"status": indexer.status, "rebuild": indexer.rebuild}

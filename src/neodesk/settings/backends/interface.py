@@ -5,7 +5,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
 from neodesk.settings.controls import SettingError  # noqa: E402
 
@@ -20,15 +20,23 @@ class Interface:
         """Use ``settings`` (tests pass a memory-backed one) or the real schema."""
         self.settings = settings or Gio.Settings.new(SCHEMA)
 
+    def _write(self, key: str, value: GLib.Variant) -> None:
+        """Change ``key``; a value its schema does not allow is refused as such, not reported as a lock."""
+        schema = self.settings.props.settings_schema  # every Gio.Settings has one; typed as optional
+        if schema is not None and not schema.get_key(key).range_check(value):
+            msg = f"{value.unpack()!r} is not a valid {key}"
+            raise SettingError(msg)
+        if not self.settings.set_value(key, value):
+            msg = f"{key} cannot be changed (it is locked)"
+            raise SettingError(msg)
+
     def get(self, key: str) -> str:
         """A string setting."""
         return self.settings.get_string(key)
 
     def set(self, key: str, value: str) -> None:
         """Change a string setting."""
-        if not self.settings.set_string(key, value):
-            msg = f"{key} cannot be changed (it is locked)"
-            raise SettingError(msg)
+        self._write(key, GLib.Variant("s", value))
 
     def get_number(self, key: str) -> float:
         """A double setting."""
@@ -36,9 +44,7 @@ class Interface:
 
     def set_number(self, key: str, value: float) -> None:
         """Change a double setting."""
-        if not self.settings.set_double(key, value):
-            msg = f"{key} cannot be changed (it is locked)"
-            raise SettingError(msg)
+        self._write(key, GLib.Variant("d", value))
 
     def get_int(self, key: str) -> int:
         """An integer setting."""
@@ -46,9 +52,7 @@ class Interface:
 
     def set_int(self, key: str, value: int) -> None:
         """Change an integer setting."""
-        if not self.settings.set_int(key, value):
-            msg = f"{key} cannot be changed (it is locked)"
-            raise SettingError(msg)
+        self._write(key, GLib.Variant("i", value))
 
     def get_bool(self, key: str) -> bool:
         """A boolean setting."""
@@ -56,9 +60,7 @@ class Interface:
 
     def set_bool(self, key: str, value: bool) -> None:  # noqa: FBT001 - mirrors Gio.Settings
         """Change a boolean setting."""
-        if not self.settings.set_boolean(key, value):
-            msg = f"{key} cannot be changed (it is locked)"
-            raise SettingError(msg)
+        self._write(key, GLib.Variant("b", value))
 
 
 def _theme_dirs(home_data: Path) -> list[Path]:

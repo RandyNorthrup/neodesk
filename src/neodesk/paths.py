@@ -6,6 +6,7 @@ error rather than a fallback to a shared directory.
 """
 
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -66,6 +67,14 @@ class XdgDirs:
             msg = "XDG_RUNTIME_DIR is not set to an absolute path; NeoDesk cannot create private sockets"
             raise RuntimeDirMissingError(msg)
         return self.runtime_dir / f"{APP_NAME}-{name}{SOCKET_SUFFIX}"
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Replace ``path`` with ``text`` in one step (readers see the old file or the new one), creating its folder."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False, prefix=".neodesk-") as tmp:
+        tmp.write(text)
+    Path(tmp.name).replace(path)
 
 
 def _absolute(value: str | None) -> Path | None:

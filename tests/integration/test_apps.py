@@ -1,4 +1,4 @@
-"""AC-APPS-2/3, AC-DEF-1/2: overrides and default apps with GIO, checked against `gio mime`."""
+"""AC-APPS-2/3, AC-DEF-1/2: overrides and default apps (and the Default apps page) with GIO, checked by `gio mime`."""
 
 import os
 import shutil
@@ -47,4 +47,4 @@ def test_default_apps_and_overrides(tmp_path: Path) -> None:
     lines = proc.stdout.splitlines()
     failed = [line for line in lines if not line.endswith("True")]
     assert not failed, "\n".join(failed)
-    assert len(lines) == 30
+    assert len(lines) == 38
