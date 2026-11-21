@@ -8,6 +8,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from neodesk import __version__, config, ipc, paths
+from neodesk.osd import keys
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -230,6 +231,32 @@ def _warm_request(dirs: paths.XdgDirs, request: ipc.Request) -> int:
     return EXIT_OK
 
 
+def _osd_command(dirs: paths.XdgDirs, action: str) -> int:
+    """Hand a key to the warm host (it makes the change and shows the card), or make the change here without one."""
+    try:
+        ipc.call(dirs.socket("warm"), ipc.Request("osd", {"action": action}))
+    except FileNotFoundError, ConnectionRefusedError:
+        return _osd_without_host(action)
+    except TimeoutError:  # the host has the request and may have made the change: making it again would be twice
+        print("neodesk: the warm host did not answer in time", file=sys.stderr)
+        return EXIT_FAILED
+    except (OSError, ipc.RemoteError) as err:
+        print(f"neodesk: {err}", file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_OK
+
+
+def _osd_without_host(action: str) -> int:
+    from neodesk.osd import actions  # noqa: PLC0415 - WirePlumber and D-Bus only when the host is not running
+
+    try:
+        actions.without_host(action)
+    except (ValueError, LookupError, OSError) as err:
+        print(f"neodesk: osd {action}: {err}", file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_OK
+
+
 def _launcher_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
     query = " ".join(args.query)
     if args.print:
@@ -261,6 +288,8 @@ def build_parser() -> argparse.ArgumentParser:
     settings.add_argument(
         "page", nargs="?", default="", help="a page: network, bluetooth, sound, display, power, keyboard, …"
     )
+    osd = sub.add_parser("osd", help="a top-row key: make its change and show the card (bind the keys to it)")
+    osd.add_argument("action", choices=keys.ACTIONS, metavar="action", help=", ".join(keys.ACTIONS))
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
     sub.add_parser("bar", help="run the bar, in place of Waybar (started by neodesk-bar.service)")
     sub.add_parser("ping", help="check that the warm host answers")
@@ -282,6 +311,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "power-menu": lambda: _warm_request(dirs, ipc.Request("power-menu")),
         "apps": lambda: _warm_request(dirs, ipc.Request("all-apps")),
         "settings": lambda: _warm_request(dirs, ipc.Request("settings", {"page": args.page})),
+        "osd": lambda: _osd_command(dirs, args.action),
         "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
         "warm": lambda: _warm_command(dirs),

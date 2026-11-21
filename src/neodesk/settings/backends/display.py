@@ -17,7 +17,7 @@ from gi.repository import Gio  # noqa: E402 - must follow gi.require_version
 
 from neodesk.compositor.base import CompositorError, Monitor  # noqa: E402
 from neodesk.compositor.hyprland_settings import LuaValue  # noqa: E402
-from neodesk.settings.backends.backlight import Backlight  # noqa: E402
+from neodesk.settings.backends.backlight import SCREENS, Backlight  # noqa: E402
 from neodesk.settings.backends.tools import Runner, run_tool  # noqa: E402
 from neodesk.settings.controls import SettingError  # noqa: E402
 
@@ -69,7 +69,7 @@ class Display:
         monitors: Callable[[], list[Monitor]],
         apply: Apply,
         bus: Gio.DBusConnection | None = None,
-        backlight: Path = Path("/sys/class/backlight"),
+        backlight: Path = SCREENS,
     ) -> None:
         """``monitors`` and ``apply`` come from the compositor and the Hyprland settings store."""
         self._monitors, self._apply = monitors, apply

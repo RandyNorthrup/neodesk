@@ -174,7 +174,5 @@ def _sink(node: int, *, playing: bool) -> audio.Device:
         (1, [_sink(1, playing=False), _sink(2, playing=True), _sink(3, playing=True)], 2),  # the first that plays
     ],
 )
-def test_the_volume_item_shows_the_output_waybar_would(
-    default: int, devices: list[audio.Device], shown: int
-) -> None:
+def test_the_volume_item_shows_the_output_waybar_would(default: int, devices: list[audio.Device], shown: int) -> None:
     assert audio.shown_sink(default, devices) == shown

@@ -82,6 +82,31 @@ hl.bind("XF86PowerOff", hl.dsp.exec_cmd("neodesk power-menu"))
 The key must reach Hyprland, so logind must not act on it itself: Settings → Power → Power button → "Do nothing"
 (`HandlePowerKey=ignore`). The warm host must be running (`neodesk-warm.service`).
 
+## The top-row keys
+
+`neodesk osd ACTION` makes a key's change and shows the card at the top right (the resident host draws it; without
+the host the change is still made, without a card). Bind the keys in `~/.config/hypr/hyprland.lua`, in place of any
+other command bound to them:
+
+```lua
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("neodesk osd volume-up"), { locked = true, repeating = true })
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("neodesk osd volume-down"), { locked = true, repeating = true })
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd("neodesk osd mute"), { locked = true })
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("neodesk osd brightness-up"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("neodesk osd brightness-down"), { locked = true, repeating = true })
+hl.bind("XF86KbdBrightnessUp", hl.dsp.exec_cmd("neodesk osd kbd-up"), { locked = true, repeating = true })
+hl.bind("XF86KbdBrightnessDown", hl.dsp.exec_cmd("neodesk osd kbd-down"), { locked = true, repeating = true })
+hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("neodesk osd media-previous"), { locked = true })
+hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("neodesk osd media-play-pause"), { locked = true })
+hl.bind("XF86AudioPause", hl.dsp.exec_cmd("neodesk osd media-play-pause"), { locked = true })
+hl.bind("XF86AudioNext", hl.dsp.exec_cmd("neodesk osd media-next"), { locked = true })
+```
+
+`locked = true` keeps the keys working on the lock screen; `repeating = true` repeats a held key. The screen steps
+5 % and never goes fully dark, the keyboard backlight steps 10 % and can go off, the volume steps 5 % and volume up
+stops at 100 %; the media keys control the player that is playing (or else the one last used). Brightness is set
+through logind, so no extra permissions are needed.
+
 ## Using NeoDesk's bar
 
 The package installs `neodesk-bar.service` but does not enable it. To replace Waybar:

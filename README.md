@@ -4,18 +4,20 @@ Glass desktop components for [Hyprland](https://hyprland.org/) on Arch Linux: an
 orb, a Spotlight-style launcher backed by a live file index, an All applications overlay and a complete Settings
 app, in five dark-glass themes. NeoDesk keeps Hyprland as the compositor and recreates the rest of the desktop as it is,
 including its own bar in place of Waybar (`neodesk bar`, off until `[bar] enabled = true`): the same items, tray and
-workspace thumbnails, with the clock, volume, battery, Bluetooth and Wi-Fi & VPN flyouts built in; the switch-over
-from Waybar is still in progress.
+workspace thumbnails, with the clock, volume, battery, Bluetooth and Wi-Fi & VPN flyouts built in (`neodesk migrate --bar` switches over
+from Waybar).
 
 > **Status: in development (v0.1.0 not yet released).** What works today: the validated config file, the resident
 > host process, the desktop-wide theme engine (five themes), the live file index, the launcher, the Arc Burst dock,
-> All applications, Settings (all 16 pages), the privileged helper, `neodesk migrate` and the bar (see above). What is
-> left is tracked in [PLAN.md](PLAN.md); this README lists only what exists.
+> All applications, Settings (all 16 pages), the privileged helper, `neodesk migrate`, the bar (see above), the power
+> menu (`neodesk power-menu`) and the key OSD (`neodesk osd`). What is left is tracked in [PLAN.md](PLAN.md); this
+> README lists only what exists.
 
 ## Requirements
 
 Arch Linux (or Arch-based) with Hyprland, Python 3.14, GTK 4.24+, `gtk4-layer-shell`, `python-gobject`,
-`python-cairo`, `python-tomli-w`, `libglvnd`, `libnm`, `libsecret`, and for the bar `libwireplumber` and `grim`; optional `papirus-icon-theme` for themed folder icons, NetworkManager
+`python-cairo`, `python-tomli-w`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber` (the bar and the volume keys),
+`grim` for the bar; optional `papirus-icon-theme` for themed folder icons, NetworkManager
 for the Network page, BlueZ for the Bluetooth page and a Secret Service (such as `gnome-keyring`) to save Wi-Fi and
 VPN passwords.
 
@@ -52,6 +54,7 @@ To use NeoDesk's bar instead of Waybar, run `neodesk migrate --bar` (`--bar --ro
 | `neodesk power-menu` | Open or close the power menu: Lock, Sleep, Restart, Shut down, Log out, Cancel (bind it to the power key; pressing it again closes the menu) |
 | `neodesk apps` | Open or close All applications |
 | `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `sound`, `display`, `power`, `lock`, `notifications`, `keyboard`, `datetime`, `installed-apps`, `default-apps`, `wallpaper`, `privacy`, `about`) |
+| `neodesk osd ACTION` | A top-row key: make its change and show the rose gold card at the top right for 1.6 s. `brightness-up`/`-down` (screen, through logind), `kbd-up`/`-down` (keyboard backlight), `volume-up`/`-down` and `mute` (the default output, through WirePlumber), `media-play-pause`/`-next`/`-previous` (MPRIS), `show-brightness`/`-kbd`/`-volume`/`-media` (a card without a change). Without the resident host the change is still made, without a card |
 | `neodesk migrate [--rollback]` | Replace the desktop-menus prototypes with NeoDesk, or put them back ([docs/install.md](docs/install.md)) |
 | `neodesk migrate --bar [--rollback]` | NeoDesk's bar in place of Waybar, with Waybar's settings, or Waybar back |
 | `neodesk indexer serve` | Run the file index (normally `neodesk-indexer.service`) |
@@ -93,7 +96,10 @@ to sign in, NeoDesk opens `http://neverssl.com/` in your browser so the network 
 hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("neodesk launcher"))
 hl.bind("SUPER + A", hl.dsp.exec_cmd("neodesk apps"))
 hl.bind("XF86PowerOff", hl.dsp.exec_cmd("neodesk power-menu"))
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("neodesk osd volume-up"), { locked = true, repeating = true })
 ```
+
+All the top-row keys are in [docs/install.md](docs/install.md#the-top-row-keys).
 
 ## Development
 

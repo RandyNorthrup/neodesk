@@ -1,7 +1,6 @@
 """Every resident NeoDesk surface, created once in the warm host, and the requests that drive them."""
 
 import logging
-from pathlib import Path
 
 from gi.repository import Gio, GLib
 
@@ -13,6 +12,9 @@ from neodesk.compositor.hyprland_settings import Store as HyprStore
 from neodesk.connectivity import Connectivity
 from neodesk.dock.window import Dock, resolve_pins
 from neodesk.launcher.window import Environment, Launcher
+from neodesk.osd import actions as osd_actions
+from neodesk.osd.card.window import Osd
+from neodesk.osd.players import Players
 from neodesk.power_menu import actions as power_actions
 from neodesk.power_menu.window import PowerMenu
 from neodesk.settings.backends import bluetooth as bt
@@ -26,7 +28,6 @@ from neodesk.settings.backends import network as net
 from neodesk.settings.backends import notifications as nt
 from neodesk.settings.backends import power as pwr
 from neodesk.settings.backends import sound as snd
-from neodesk.settings.backends.backlight import Backlight
 from neodesk.settings.backends.interface import Interface
 from neodesk.settings.context import Desktop
 from neodesk.settings.pages import about, appearance, datetime_page, dock_page, installed_apps, privacy, wallpaper_page
@@ -68,7 +69,7 @@ def _bluetooth(desktop: Desktop) -> bt.Bluetooth | None:
 
 
 class Surfaces:
-    """The stylesheet, wallpaper, dock, launcher, power menu, All applications and Settings of one session."""
+    """The stylesheet, wallpaper, dock, launcher, power menu, All applications, Settings and key OSD of one session."""
 
     def __init__(self, xdg: paths.XdgDirs) -> None:
         """Create and show the resident surfaces."""
@@ -99,6 +100,8 @@ class Surfaces:
         except CompositorError:
             log.exception("could not bind the dock key in Hyprland; tapping Super will not open the dock")
         self.prompt = prompt.Prompt()
+        lights = osd_actions.system_lights()
+        self.osd = Osd(lights, Players(Gio.bus_get_sync(Gio.BusType.SESSION, None)))
         network, bluetooth = _network(self.desktop), _bluetooth(self.desktop)
         self.connectivity = Connectivity(network, bluetooth, self.prompt, self.desktop.changed, self._login_pages)
         sound = sound_page.SoundPage(snd.Sound(xdg.config_home), Interface(Gio.Settings.new(sound_page.SOUND_SCHEMA)))
@@ -132,7 +135,7 @@ class Surfaces:
                 notifications_page.NotificationsPage(self.desktop, self._mako(xdg)).spec(),
                 keyboard_page.KeyboardPage(
                     kb.Keyboard(hypr, self.compositor.option, xdg.config_home / "hypr" / "hyprland.lua"),
-                    Backlight("leds", Path("/sys/class/leds"), "kbd_backlight"),
+                    lights.keyboard.backlight,
                 ).spec(),
                 datetime_page.DateTimePage(dtb.DateTime(Interface(), hypr)).spec(),
                 installed_apps.InstalledAppsPage(app_overrides.Overrides(xdg)).spec(),
@@ -210,4 +213,5 @@ class Surfaces:
             "dock": self.dock_request,
             "all-apps": lambda _args: {"open": self.all_apps.toggle()},
             "settings": lambda args: {"open": self.settings.toggle(_text(args, "page") or None)},
+            "osd": self.osd.request,
         }

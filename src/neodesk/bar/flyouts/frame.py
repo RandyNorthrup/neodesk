@@ -36,15 +36,19 @@ NAME_WIDTH_CHARS = 16
 CONTROL_VALUE_CHARS = 5
 METER_TEXT_CHARS = 4
 KEYS_CONTROLLER = "flyout-keys"  # the popup's own key handler (GTK adds others to every window)
-CSS = """
-window.dropdown, window.click-catcher { background: transparent; }
-/* Frosted rose gold glass (the same for every flyout): the backdrop-filter makes GTK ask Hyprland to blur what is
-   behind the panel (ext-background-effect), so decoration.blur must stay enabled in hyprland.lua. */
-window.dropdown .panel { background: linear-gradient(170deg, rgba(74, 44, 51, 0.62) 0%, rgba(20, 12, 14, 0.58) 45%,
+# Frosted rose gold glass (the same for every flyout, and the key OSD's card): the backdrop-filter makes GTK ask
+# Hyprland to blur what is behind the panel (ext-background-effect), so decoration.blur must stay enabled.
+PANEL_GLASS = """background: linear-gradient(170deg, rgba(74, 44, 51, 0.62) 0%, rgba(20, 12, 14, 0.58) 45%,
                                      rgba(13, 8, 9, 0.66) 100%);
          border: 1px solid rgba(224, 191, 184, 0.32); border-top: none; border-radius: 0 0 20px 20px;
          padding: 16px 18px 14px 18px; color: #e0bfb8; backdrop-filter: blur(18px);
-         box-shadow: inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35); }
+         box-shadow: inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35);"""
+CSS = (
+    """
+window.dropdown, window.click-catcher { background: transparent; }
+window.dropdown .panel { """
+    + PANEL_GLASS
+    + """ }
 window.dropdown .title { font-weight: bold; font-size: 12pt; color: #f0d4cf; margin: 0 4px 8px 4px; }
 window.dropdown entry { background: rgba(26, 16, 19, 0.75); color: #e0bfb8; border: 1px solid rgba(183, 110, 121, 0.45);
         border-radius: 8px; min-height: 30px; caret-color: #b76e79; box-shadow: none; outline: none; }
@@ -101,6 +105,7 @@ window.dropdown button.pill:checked, window.dropdown button.pill.primary { backg
                                                                           font-weight: bold; }
 window.dropdown button.pill:hover { border-color: #e0bfb8; }
 """
+)
 
 type Action = Callable[[], object]
 

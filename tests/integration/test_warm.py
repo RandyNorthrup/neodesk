@@ -166,3 +166,14 @@ def test_surface_requests(warm_host: tuple[Session, Path]) -> None:
     assert timed(sock, ipc.Request("settings", {})) == {"open": False}
     with pytest.raises(ipc.RemoteError, match="no Settings page 'games'"):
         timed(sock, ipc.Request("settings", {"page": "games"}))
+
+
+def test_the_host_shows_the_key_osd(warm_host: tuple[Session, Path]) -> None:
+    """The warm host owns the key OSD: its requests reach it (no PipeWire or player here: the card says so)."""
+    _session, sock = warm_host
+    assert timed(sock, ipc.Request("osd", {"action": "show-volume"})) == {"card": "volume"}
+    assert timed(sock, ipc.Request("osd", {"action": "media-next"})) == {"card": "media"}
+    with pytest.raises(ipc.RemoteError, match="unknown action 'eject'"):
+        timed(sock, ipc.Request("osd", {"action": "eject"}))
+    with pytest.raises(ipc.RemoteError, match="unknown action None"):
+        timed(sock, ipc.Request("osd", {}))
