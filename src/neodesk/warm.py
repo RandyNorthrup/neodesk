@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     import socket
 
 APP_ID = "org.neodesk.Warm"
-SOCKET_NAME = "warm"
+SOCKET_NAME = ipc.WARM_SOCKET
 
 
 class WarmHost(Gtk.Application):

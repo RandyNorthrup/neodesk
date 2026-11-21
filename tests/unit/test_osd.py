@@ -6,6 +6,7 @@ back from the code under test.
 
 import socket
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import override
@@ -399,7 +400,11 @@ def test_the_command_hands_the_key_to_the_running_host(xdg_env: paths.XdgDirs, m
     thread = serve_once(xdg_env.socket("warm"), lambda _r: ipc.reply_ok({"card": "volume"}), seen)
     assert cli.main(["osd", "volume-up"]) == cli.EXIT_OK
     thread.join()
-    assert seen == [ipc.Request("osd", {"action": "volume-up"})]
+    assert [request.cmd for request in seen] == ["osd"]
+    assert seen[0].args["action"] == "volume-up"
+    started = seen[0].args["started"]  # the key press, for the host's key-to-screen measurement
+    assert isinstance(started, float)
+    assert 0 <= time.clock_gettime(time.CLOCK_BOOTTIME) - started < 60, "this process's start, on the boot clock"
     assert made == [], "the host made the change: the command must not make it again"
 
 

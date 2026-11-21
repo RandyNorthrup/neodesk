@@ -1,8 +1,9 @@
 """Every resident NeoDesk surface, created once in the warm host, and the requests that drive them."""
 
 import logging
+from collections.abc import Callable
 
-from gi.repository import Gio, GLib
+from gi.repository import Gio, GLib, Gtk
 
 from neodesk import app_overrides, config, config_watch, desktop_entries, ipc, launching, paths
 from neodesk.all_apps.window import AllApps
@@ -45,7 +46,7 @@ from neodesk.settings.window import Settings
 from neodesk.switcher.model import View
 from neodesk.switcher.window import Switcher
 from neodesk.theme import apply, model
-from neodesk.ui import prompt
+from neodesk.ui import latency, prompt
 from neodesk.ui.style import Stylesheet
 from neodesk.wallpaper.surface import Wallpaper
 
@@ -89,6 +90,7 @@ class Surfaces:
     def __init__(self, xdg: paths.XdgDirs) -> None:
         """Create and show the resident surfaces."""
         cfg = config.load(xdg.config_file)
+        self.latency = latency.Latency()  # key-to-screen times, for `neodesk stats`
         self.stylesheet = Stylesheet(model.builtin(cfg.appearance.theme), cfg.appearance)
         theming.use(self.stylesheet.theme)  # the recreated surfaces' rose gold CSS, in the same theme
         self.compositor = Hyprland()
@@ -240,13 +242,42 @@ class Surfaces:
 
     def handlers(self) -> dict[str, ipc.Handler]:
         """The requests the warm host answers for these surfaces."""
+        timed = self._timed
         return {
             "theme": self.restyle,
-            "launcher": lambda args: {"open": self.launcher.toggle(_text(args, "query"))},
-            "power-menu": lambda _args: {"open": self.power_menu.toggle()},
-            "switcher": lambda args: {"open": self.switcher.toggle(*_switcher_args(args))},
-            "dock": self.dock_request,
-            "all-apps": lambda _args: {"open": self.all_apps.toggle()},
-            "settings": lambda args: {"open": self.settings.toggle(_text(args, "page") or None)},
-            "osd": self.osd.request,
+            "launcher": timed(
+                "launcher",
+                lambda args: {"open": self.launcher.toggle(_text(args, "query"))},
+                lambda: self.launcher.surface.window,
+            ),
+            "power-menu": timed(
+                "power-menu", lambda _args: {"open": self.power_menu.toggle()}, lambda: self.power_menu.window
+            ),
+            "switcher": timed(
+                "switcher",
+                lambda args: {"open": self.switcher.toggle(*_switcher_args(args))},
+                lambda: self.switcher.window,
+            ),
+            "dock": timed("dock", self.dock_request, lambda: self.dock.window),
+            "all-apps": timed(
+                "all-apps", lambda _args: {"open": self.all_apps.toggle()}, lambda: self.all_apps.surface.window
+            ),
+            "settings": timed(
+                "settings",
+                lambda args: {"open": self.settings.toggle(_text(args, "page") or None)},
+                lambda: self.settings.surface.window,
+            ),
+            "osd": timed("osd", self.osd.request, lambda: self.osd.window),
+            "stats": lambda _args: {"latency": self.latency.stats()},
         }
+
+    def _timed(self, kind: str, handler: ipc.Handler, window: Callable[[], Gtk.Window]) -> ipc.Handler:
+        """``handler``, and the time from the key press to the frame that shows what it opened (ui.latency)."""
+
+        def run(args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
+            result = handler(args)
+            if not (isinstance(result, dict) and result.get("open") is False):  # nothing appeared when it closed
+                self.latency.watch(kind, window(), latency.started_of(args))
+            return result
+
+        return run

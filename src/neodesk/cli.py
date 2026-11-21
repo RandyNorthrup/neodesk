@@ -82,7 +82,7 @@ def _theme_change(args: argparse.Namespace, dirs: paths.XdgDirs, cfg: config.Con
             config.write(config.with_value(cfg, "appearance", "theme", key), dirs.config_file)
         # Restyle NeoDesk's own surfaces if they are running; if not, they read the configured theme at start.
         with contextlib.suppress(OSError):
-            ipc.call(dirs.socket("warm"), ipc.Request("theme", {"theme": key}))
+            ipc.call(dirs.socket(ipc.WARM_SOCKET), ipc.Request("theme", {"theme": key}))
     for name in report.done:
         print(f"{name:12} ok")
     for name, error in report.failed.items():
@@ -172,14 +172,31 @@ def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool, bar: bool, desktop:
 
 
 def _ping_command(dirs: paths.XdgDirs) -> int:
-    from neodesk import warm  # noqa: PLC0415 - socket name only; avoids importing GTK for other commands
-
     try:
-        result = ipc.call(dirs.socket(warm.SOCKET_NAME), ipc.Request("ping"))
+        result = ipc.call(dirs.socket(ipc.WARM_SOCKET), ipc.Request("ping"))
     except OSError:
         print("neodesk: the warm host is not running", file=sys.stderr)
         return EXIT_NOT_RUNNING
     print(result)
+    return EXIT_OK
+
+
+def _stats_command(dirs: paths.XdgDirs) -> int:
+    """The warm host's measurements: key-to-screen latency per surface since it started."""
+    try:
+        result = ipc.call(dirs.socket(ipc.WARM_SOCKET), ipc.Request("stats"))
+    except OSError:
+        print("neodesk: the warm host is not running", file=sys.stderr)
+        return EXIT_NOT_RUNNING
+    latency = result.get("latency", {}) if isinstance(result, dict) else {}
+    if not latency:
+        print("no key-to-screen measurements yet (they are taken when a key opens a surface)")
+    for kind, values in sorted(latency.items()) if isinstance(latency, dict) else []:
+        figures = values if isinstance(values, dict) else {}
+        print(
+            f"{kind:12s} {figures.get('count', 0):>4} opened  median {figures.get('median_ms')} ms"
+            f"  p95 {figures.get('p95_ms')} ms  worst {figures.get('worst_ms')} ms"
+        )
     return EXIT_OK
 
 
@@ -231,9 +248,15 @@ def _print_results(query: str, dirs: paths.XdgDirs) -> int:
     return EXIT_OK
 
 
+def _with_start(request: ipc.Request) -> ipc.Request:
+    """``request`` with this process's start (the key press): the host measures how long its surface took to show."""
+    started = ipc.process_started()
+    return ipc.Request(request.cmd, {**request.args, "started": started}) if started is not None else request
+
+
 def _warm_request(dirs: paths.XdgDirs, request: ipc.Request) -> int:
     try:
-        ipc.call(dirs.socket("warm"), request, timeout=UI_REQUEST_TIMEOUT_S)
+        ipc.call(dirs.socket(ipc.WARM_SOCKET), _with_start(request), timeout=UI_REQUEST_TIMEOUT_S)
     except TimeoutError:
         print("neodesk: the warm host did not answer in time", file=sys.stderr)
         return EXIT_FAILED
@@ -249,7 +272,7 @@ def _warm_request(dirs: paths.XdgDirs, request: ipc.Request) -> int:
 def _osd_command(dirs: paths.XdgDirs, action: str) -> int:
     """Hand a key to the warm host (it makes the change and shows the card), or make the change here without one."""
     try:
-        ipc.call(dirs.socket("warm"), ipc.Request("osd", {"action": action}))
+        ipc.call(dirs.socket(ipc.WARM_SOCKET), _with_start(ipc.Request("osd", {"action": action})))
     except FileNotFoundError, ConnectionRefusedError:
         return _osd_without_host(action)
     except TimeoutError:  # the host has the request and may have made the change: making it again would be twice
@@ -359,6 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
     sub.add_parser("bar", help="run the bar, in place of Waybar (started by neodesk-bar.service)")
     sub.add_parser("ping", help="check that the warm host answers")
+    sub.add_parser("stats", help="the warm host's measurements (key-to-screen latency per surface)")
     migrate = sub.add_parser("migrate", help="replace the desktop-menus prototypes with NeoDesk (or undo it)")
     migrate.add_argument("--rollback", action="store_true", help="put everything back as it was before")
     which = migrate.add_mutually_exclusive_group()
@@ -378,6 +402,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands: dict[str, Callable[[], int]] = {
         "config": lambda: _config_command(args, dirs),
         "ping": lambda: _ping_command(dirs),
+        "stats": lambda: _stats_command(dirs),
         "launcher": lambda: _launcher_command(args, dirs),
         "switcher": lambda: _switcher_command(args, dirs),
         "dock": lambda: _warm_request(dirs, ipc.Request("dock", {"action": args.action})),

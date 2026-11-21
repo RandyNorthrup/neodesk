@@ -236,3 +236,28 @@ def test_a_config_file_edited_by_hand_reaches_the_running_host(warm_host: tuple[
     path.write_text("[appearance]\ntheme = 3\n", encoding="utf-8")  # a broken file is ignored: the host keeps going
     time.sleep(CARD_SETTLE_S)
     assert timed(sock, ipc.Request("ping")) is not None
+
+
+def latency_figures(sock: Path) -> dict[str, dict[str, float]]:
+    """The host's key-to-screen figures per surface (`neodesk stats`)."""
+    answer = timed(sock, ipc.Request("stats"))
+    assert isinstance(answer, dict)
+    figures = answer["latency"]
+    assert isinstance(figures, dict)
+    return {kind: {k: float(v) for k, v in values.items()} for kind, values in figures.items()}  # type: ignore[union-attr,arg-type]
+
+
+def test_key_to_screen_latency_is_measured(warm_host: tuple[Session, Path]) -> None:
+    """A surface request carrying its command's start is timed to the first frame; `stats` reports it."""
+    _session, sock = warm_host
+    assert latency_figures(sock) == {}
+    started = ipc.process_started()
+    assert timed(sock, ipc.Request("launcher", {"query": "", "started": started})) == {"open": True}
+    deadline = time.monotonic() + UI_TIMEOUT_S
+    while not latency_figures(sock) and time.monotonic() < deadline:
+        time.sleep(POLL_S)
+    figures = latency_figures(sock)
+    assert figures["launcher"]["count"] == 1
+    assert 0 < figures["launcher"]["median_ms"] < 60_000
+    assert timed(sock, ipc.Request("launcher", {"started": started})) == {"open": False}
+    assert latency_figures(sock)["launcher"]["count"] == 1, "closing is not timed"
