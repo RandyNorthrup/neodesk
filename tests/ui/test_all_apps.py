@@ -28,6 +28,7 @@ def test_all_apps_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "pin updates the config and the dock: True",
         "menu reflects the pin: True",
         "star flips to favorites: True",
+        "the favourites side is laid out as the front: True",
         "typing keeps every letter in order: True",
         "the cursor stays after the last letter: True",
         "the typed search filters: True",

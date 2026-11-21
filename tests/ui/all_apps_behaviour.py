@@ -84,6 +84,18 @@ def counted_catalogue(files: tuple[str, ...]) -> dict[str, packages.PackageInfo]
     return _real_catalogue(files)
 
 
+def same_layout(front: window._Face, back: window._Face) -> bool:
+    """The same search, chips, sort and tile size on both sides; only the tiles shown (and the prompt) differ."""
+    tile_size = {t.get_width() for t, _a in front.tiles} == {t.get_width() for t, _a in back.tiles}
+    return (
+        list(front.chip_buttons) == list(back.chip_buttons)
+        and back.search.get_visible()  # its own placeholder: "Search favorites"
+        and front.sort_menu.get_selected() == back.sort_menu.get_selected()
+        and front.root.get_width() == back.root.get_width()
+        and tile_size
+    )
+
+
 def finish(overlay: window.AllApps, launched: list[str], loop: GLib.MainLoop) -> None:
     front = overlay.front
     print(f"an app installed while it shows appears: {'New Editor' in labels(front)}", flush=True)
@@ -152,6 +164,7 @@ def main() -> int:
         if overlay.card.busy:  # the test compositor draws slowly; wait for the card rather than a fixed time
             return True
         print(f"star flips to favorites: {overlay.card.showing_back}", flush=True)
+        print(f"the favourites side is laid out as the front: {same_layout(overlay.front, overlay.back)}", flush=True)
         GLib.timeout_add(POLL_MS, step_flip_to_front)
         return False
 
