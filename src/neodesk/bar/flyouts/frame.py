@@ -23,6 +23,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402 - must follow gi.require_version
 
+from neodesk.bar import theming  # noqa: E402
 from neodesk.ui import layer_shell  # noqa: E402
 
 NAME_MAX = 28  # longer names are shortened with an ellipsis
@@ -217,17 +218,9 @@ def signature(sections: Sequence[Section]) -> tuple[object, ...]:
     )
 
 
-_installed: set[Gdk.Display] = set()
-
-
 def install_css(display: Gdk.Display) -> None:
-    """The flyouts' look on ``display`` (once)."""
-    if display in _installed:
-        return
-    provider = Gtk.CssProvider()
-    provider.load_from_string(CSS)
-    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    _installed.add(display)
+    """The flyouts' look on ``display`` (once), in the bar's theme."""
+    theming.install(display, "flyouts", CSS)
 
 
 type KeyHandler = Callable[[int, Gdk.ModifierType], bool]

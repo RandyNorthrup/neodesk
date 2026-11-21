@@ -42,6 +42,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk  # noqa: E402 - must follow gi.require_version
 
+from neodesk.bar import theming  # noqa: E402
 from neodesk.bar.label import BarLabel  # noqa: E402
 
 CSS_CLASS = "neodesk-tray-menu"
@@ -542,14 +543,6 @@ def _unparent(widget: Gtk.Widget) -> bool:
     return False
 
 
-_installed: set[Gdk.Display] = set()
-
-
 def install_css(display: Gdk.Display) -> None:
-    """The tray menus' look on ``display`` (once), scoped to their popovers, above NeoDesk's theme."""
-    if display in _installed:
-        return
-    provider = Gtk.CssProvider()
-    provider.load_from_string(CSS)
-    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
-    _installed.add(display)
+    """The tray menus' look on ``display`` (once) in the bar's theme, scoped to their popovers."""
+    theming.install(display, "tray-menu", CSS, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)

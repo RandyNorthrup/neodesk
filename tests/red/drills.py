@@ -1265,6 +1265,15 @@ DRILLS = [
         r"reduced motion stops the orb: False",
     ),
     Drill(
+        "bar-follows-theme",
+        "the bar test rejects a theme change that leaves the running bar in its old colours",
+        "src/neodesk/bar/theming.py",
+        "    for provider, css in _state.providers:\n        provider.load_from_string(recolour(css, theme))\n",
+        "",
+        _pytest("tests/ui/test_bar.py", "-k", "follows_the_theme"),
+        r"AssertionError",
+    ),
+    Drill(
         "wifi-one-row-per-network",
         "the Wi-Fi flyout test rejects a network listed once per access point",
         "src/neodesk/bar/flyouts/network.py",

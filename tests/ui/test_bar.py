@@ -17,6 +17,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config, paths  # noqa: E402
+from neodesk.theme import model  # noqa: E402
 from tests.ui.harness import headless_sway  # noqa: E402
 from tests.ui.test_dock import run  # noqa: E402
 from tests.ui.test_harness import _pixel  # noqa: E402
@@ -368,3 +369,10 @@ def test_the_clock_flyout(xdg_env: paths.XdgDirs, tmp_path: Path, mocked_timedat
         "the clock item opens the built-in flyout: True",
         "and a second click closes it: True",
     ]
+
+
+def test_the_bar_follows_the_theme(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[2]
+    env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}
+    slate = model.builtin("slate").tokens()["accent"].channels
+    assert run("bar_theme.py", tmp_path, env) == [f"rose gold: {BAR_LEFT_EDGE}", f"slate: {slate}"]

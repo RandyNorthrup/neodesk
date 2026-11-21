@@ -19,8 +19,9 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, GLibUnix, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config, paths  # noqa: E402
-from neodesk.bar import bars, sources  # noqa: E402
+from neodesk.bar import bars, sources, theming  # noqa: E402
 from neodesk.settings.backends import network as net  # noqa: E402
+from neodesk.theme import model  # noqa: E402
 
 log = logging.getLogger(__name__)
 RELOAD_DELAY_MS = 100  # a save is several file events: read the file once they have settled
@@ -35,10 +36,10 @@ RELOAD_EVENTS = frozenset(
 
 
 class Reload:
-    """Follows the config file: ``[bar]`` changes apply at once, and turning the bar off ends it (as at start)."""
+    """Follows the config file: ``[bar]`` and the theme apply at once, and turning the bar off ends it (as at start)."""
 
-    def __init__(self, path: Path, apply: Callable[[config.BarConfig], None], stop: Callable[[], None]) -> None:
-        """Watch ``path``; ``apply`` gets new bar settings, ``stop`` ends the bar."""
+    def __init__(self, path: Path, apply: Callable[[config.Config], None], stop: Callable[[], None]) -> None:
+        """Watch ``path``; ``apply`` gets the new settings, ``stop`` ends the bar."""
         self.path, self.apply, self.stop = path, apply, stop
         self._pending = 0
         self.monitor = Gio.File.new_for_path(str(path)).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
@@ -61,7 +62,7 @@ class Reload:
             log.warning("the bar keeps its settings: %s", error)  # a half-edited file must not take the bar down
             return False
         if settings.bar.enabled:
-            self.apply(settings.bar)
+            self.apply(settings)
         else:
             self.stop()
         return False
@@ -96,10 +97,16 @@ def serve(dirs: paths.XdgDirs, settings: config.Config) -> int:
     if display is None:
         log.error("no Wayland display: the bar must run inside the graphical session")
         return 1
+    theming.use(model.builtin(settings.appearance.theme))
     shown = bars.Bars(settings.bar, display, feeds(), dirs.home)
     shown.show()
     loop = GLib.MainLoop()
-    reload = Reload(dirs.config_file, shown.apply_settings, loop.quit)
+
+    def apply(changed: config.Config) -> None:
+        theming.use(model.builtin(changed.appearance.theme))
+        shown.apply_settings(changed.bar)
+
+    reload = Reload(dirs.config_file, apply, loop.quit)
 
     def stop() -> bool:
         loop.quit()

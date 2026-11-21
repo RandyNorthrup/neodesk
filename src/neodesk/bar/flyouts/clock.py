@@ -27,7 +27,7 @@ gi.require_version("GLib", "2.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402 - must follow gi.require_version
 
-from neodesk.bar import timedate  # noqa: E402
+from neodesk.bar import theming, timedate  # noqa: E402
 from neodesk.bar.flyouts.frame import Anchor, Flyout, install_css  # noqa: E402
 
 NAME = "clock-menu"
@@ -95,7 +95,6 @@ window.dropdown button.day.selected { box-shadow: inset 0 0 0 1px #e0bfb8; }
 window.dropdown button.day.today { background: linear-gradient(180deg, #d79aa3, #b76e79); color: #1a0f12;
                    font-weight: bold; box-shadow: 0 0 10px rgba(183, 110, 121, 0.55); }
 """
-_installed: set[Gdk.Display] = set()
 
 type Now = Callable[[], dt.datetime]
 type Point = tuple[float, float]
@@ -292,14 +291,9 @@ def _label(text: str = "", css: tuple[str, ...] = (), xalign: float = 0.0) -> Gt
 
 
 def _install_css(display: Gdk.Display) -> None:
-    """The clock's own look, after the frame's (as the original appended it to the shared CSS)."""
+    """The clock's own look, after the frame's (as the original appended it to the shared CSS), in the bar's theme."""
     install_css(display)
-    if display in _installed:
-        return
-    provider = Gtk.CssProvider()
-    provider.load_from_string(CSS)
-    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    _installed.add(display)
+    theming.install(display, "clock", CSS)
 
 
 # ── flyout ────────────────────────────────────────────────────────────────────────────────────────────────────────

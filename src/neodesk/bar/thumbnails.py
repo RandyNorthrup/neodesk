@@ -31,7 +31,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Graphene, Gsk, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config  # noqa: E402
-from neodesk.bar import sources  # noqa: E402
+from neodesk.bar import sources, theming  # noqa: E402
 from neodesk.ui import layer_shell  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -588,9 +588,6 @@ class Preview:
             self.thumbnail.show_picture(self.store.pictures[name])  # the fresh capture replaces the last one
 
 
-def install_css(display: Gdk.Display) -> Gtk.CssProvider:
-    """The preview's look (the Waybar tooltip's frosted rose gold glass)."""
-    provider = Gtk.CssProvider()
-    provider.load_from_string(CSS)
-    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
-    return provider
+def install_css(display: Gdk.Display) -> None:
+    """The preview's look (the Waybar tooltip's frosted glass, in the bar's theme)."""
+    theming.install(display, "thumbnails", CSS, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)

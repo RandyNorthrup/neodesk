@@ -34,7 +34,7 @@ def save(path: Path, settings: config.Config) -> None:
 class Watched:
     path: Path
     reload: main.Reload
-    applied: list[config.BarConfig] = dataclasses.field(default_factory=list)
+    applied: list[config.Config] = dataclasses.field(default_factory=list)
     stopped: list[bool] = dataclasses.field(default_factory=list)
 
 
@@ -42,7 +42,7 @@ class Watched:
 def watched(tmp_path: Path) -> Watched:
     path = tmp_path / "config.toml"
     save(path, dataclasses.replace(config.Config(), bar=config.BarConfig(enabled=True)))
-    applied: list[config.BarConfig] = []
+    applied: list[config.Config] = []
     stopped: list[bool] = []
     reload = main.Reload(path, applied.append, lambda: stopped.append(True))
     return Watched(path, reload, applied, stopped)
@@ -53,7 +53,7 @@ def test_a_changed_click_command_applies_at_once(watched: Watched) -> None:
     bar = config.BarConfig(enabled=True, volume_click="pavucontrol")
     save(path, dataclasses.replace(config.Config(), bar=bar))
     assert spin(lambda: applied)
-    assert applied[-1] == bar
+    assert applied[-1].bar == bar
     assert not stopped
 
 

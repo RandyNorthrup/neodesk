@@ -141,7 +141,7 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 146 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 45 more |
+| `E402` | 151 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 46 more |
 | `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 14 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
@@ -216,7 +216,6 @@ No task is `verified`: evidence receipts have not been recorded in the ledger (t
 
 Missing features (the brief or a criterion asks for them; they are not built):
 
-- Bar: theming from the theme tokens (TASK-BAR).
 
 Owner decisions:
 
@@ -687,7 +686,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-THEME-APPLY",
       "given": "A running session",
       "when": "The user applies another theme",
-      "then": "Every surface is rewritten and its reload is triggered (makoctl reload, kitty SIGUSR1, hyprctl reload, Waybar SIGUSR2, GTK settings) within 3 s; SDDM is applied through the privileged helper",
+      "then": "Every surface is rewritten and its reload is triggered (makoctl reload, kitty SIGUSR1, hyprctl reload, Waybar SIGUSR2, NeoDesk's bar and its flyouts from the config, GTK settings) within 3 s; SDDM is applied through the privileged helper",
       "checks": [
         "behavior",
         "red"
@@ -2793,6 +2792,26 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         },
         {
           "path": "tests/ui/tray_menu_behaviour.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/bar/theming.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/unit/test_bar_theming.py",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/bar_theme.py",
+          "action": "create"
+        },
+        {
+          "path": "src/neodesk/wallpaper/surface.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/ui/wallpaper_image.py",
           "action": "create"
         }
       ],

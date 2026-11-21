@@ -61,7 +61,7 @@ class Bars:
         self.bluez = bluez.BlueZ(feeds.system_bus, feeds.session_bus)
         self.timedate = timedate.TimeDate(feeds.system_bus)
         self.network_notify = Notifier(feeds.session_bus, "networkmanager-dmenu")  # as its notify-send did
-        self.css = window.install_css(display)
+        window.install_css(display)
         self.bars: dict[str, window.Bar] = {}
         self.state = window.State(
             workspaces=self._workspaces(),

@@ -22,7 +22,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config, launching  # noqa: E402
-from neodesk.bar import sources, text, thumbnails, tray  # noqa: E402
+from neodesk.bar import sources, text, theming, thumbnails, tray  # noqa: E402
 from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
 from neodesk.bar.label import BarLabel  # noqa: E402
 from neodesk.ui import layer_shell  # noqa: E402
@@ -219,9 +219,6 @@ class Bar:
                 button.remove_css_class("active")
 
 
-def install_css(display: Gdk.Display) -> Gtk.CssProvider:
-    """The bar's look (above NeoDesk's theme, which styles buttons for its glass panels)."""
-    provider = Gtk.CssProvider()
-    provider.load_from_string(CSS)
-    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
-    return provider
+def install_css(display: Gdk.Display) -> None:
+    """The bar's look in its theme (above NeoDesk's theme, which styles buttons for its glass panels)."""
+    theming.install(display, "bar", CSS, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
