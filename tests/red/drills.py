@@ -1499,6 +1499,15 @@ DRILLS = [
         r"FAILED .*test_a_hidden_default_pins_the_shown_app",
     ),
     Drill(
+        "dock-magnify-off",
+        "with magnify off, the tile under the pointer does not grow",
+        "src/neodesk/dock/window.py",
+        "        return 1.0 if self.reduced_motion or not self.settings.magnify else self.settings.magnification\n",
+        "        return 1.0 if self.reduced_motion else self.settings.magnification\n",
+        _pytest("tests/ui/test_dock.py", "-k", "acts_on"),
+        r"magnify off: it does not: False",
+    ),
+    Drill(
         "flyout-sliders-named",
         "the accessibility test rejects a flyout slider a screen reader cannot name",
         "src/neodesk/bar/flyouts/frame.py",

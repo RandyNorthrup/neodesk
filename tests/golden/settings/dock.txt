@@ -3,6 +3,9 @@ BASIC
  Pinned apps
   Items 'Pinned apps, left to right' add='Add…' reorderable=True
   Choice 'Pin an app'
+ Magnification
+  Toggle 'Magnify on hover' — The tile under the pointer grows while the dock is open, its neighbours a little less
+  Slider 'Size' — How much the tile under the pointer grows [1..2 step 0.1x]
  Waking the orb
   Choice 'Wake key' — Tapping Super alone opens the dock; Super used in a shortcut does not
     · 'super-tap': Tap Super
@@ -13,7 +16,6 @@ ADVANCED
   Slider 'Wake distance' [40..400 step 10 px]
   Slider 'Orb size' [48..128 step 4 px]
   Slider 'Arc spacing' [0.6..1.6 step 0.1x]
-  Slider 'Magnification' — How much the tile under the pointer grows (1x: not at all) [1..2 step 0.1x]
   Slider 'Animation speed' [0.25..4 step 0.25x]
  Placement
   Choice 'Monitor'

@@ -233,7 +233,7 @@ class Dock:
     @property
     def size(self) -> tuple[int, int]:
         """The surface size: room for the arc above the orb, and for its tiles at their largest."""
-        width, height = layout.extent(self.slots, self.settings.magnification)
+        width, height = layout.extent(self.slots, self.magnification)  # room for the tiles as they can grow
         orb_px = self.settings.orb_size
         return (
             math.ceil(max(width, self.settings.wake_distance * 2) + 2 * SURFACE_MARGIN_PX),
@@ -379,8 +379,8 @@ class Dock:
 
     @property
     def magnification(self) -> float:
-        """How much the tile under the pointer grows: the setting, or 1 (none) with reduced motion."""
-        return 1.0 if self.reduced_motion else self.settings.magnification
+        """How much the tile under the pointer grows: the setting, or 1 (none) when magnify is off or motion reduced."""
+        return 1.0 if self.reduced_motion or not self.settings.magnify else self.settings.magnification
 
     def tile_scales(self) -> list[float]:
         """How much each tile grows for the pointer where it is now (all 1 while the dock is closed)."""

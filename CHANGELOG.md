@@ -65,6 +65,8 @@ All notable changes to NeoDesk are recorded here. The format follows
   Wi-Fi & VPN (NetworkManager). A second click on an item closes its flyout; a click on another item swaps them.
 - The bar follows its settings: changes to `[bar]` apply at once, and `enabled = false` ends it.
 - The bar, its flyouts, tray menus and tooltips follow the desktop theme, at once when it changes.
+- Dock magnification as on the macOS dock: Settings > Dock > Magnification has a "Magnify on hover" switch (on by
+  default) and its size (`[dock] magnify`, `magnification`, now 1.5 by default).
 - The bar's five flyouts are pixel-compared against desktop-menus' own pictures of the same data (14 states, the
   whole output).
 - The bar's item tooltips, as Waybar showed them (pixel-compared with Waybar's): the network item's text, the
@@ -124,6 +126,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 - All applications rebuilt every tile and started another package query each time it opened, which held the warm
   host up to seconds under load; it now reuses its tiles, reads the app list again only when apps are installed or
   removed (an app installed while it shows appears at once), and reads the packages once per app list.
+- A click outside the open dock or a bar flyout did nothing on Hyprland: their click-catchers were fully
+  transparent, and Hyprland does not map such a surface. They close on a click elsewhere now.
+- The dock had no browser tile when the default browser is a hidden alias (Chrome's com.google.Chrome.desktop).
 - A config file edited by hand reached the bar at once but the resident host (dock, launcher, wallpaper, theme)
   only after a restart; it follows the file now. A theme chosen in Settings recoloured NeoDesk's stylesheet but not
   the orb or the recreated surfaces.

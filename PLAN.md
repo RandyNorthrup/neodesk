@@ -148,7 +148,7 @@ rule has no reason below.
 | `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 21 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
-| `FBT003` | 9 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
+| `FBT003` | 10 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `PLR2004` | 5 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `bar/tray.py`, `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
 | `attr-defined` | 5 | an attribute PyGObject adds at run time | `dock/window.py`, `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py` and 1 more |
 | `PLR0913` | 3 | a signature fixed by libnm or GIO | `bar/bluez.py`, `launcher/sources_web.py`, `settings/backends/password_agent.py` |
@@ -1043,7 +1043,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-SET-DOCKSET",
       "given": "The Dock page's Advanced section",
       "when": "Each Advanced control is changed",
-      "then": "The real system setting changes (wake distance, orb size, arc spacing/magnification, animation speed, dock monitor); invalid input is rejected with a message and leaves the system unchanged",
+      "then": "The real system setting changes (wake distance, orb size, arc spacing, magnify on hover (on by default, as the macOS dock) and its size, animation speed, dock monitor); invalid input is rejected with a message and leaves the system unchanged",
       "checks": [
         "behavior",
         "red"

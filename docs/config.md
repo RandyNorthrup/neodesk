@@ -43,7 +43,8 @@ colour or image is ignored, and a relative search folder stops the file index. C
 | `wake_distance` | `90` | 40 to 400 | How near (logical pixels) the pointer must come |
 | `orb_size` | `72` | 48 to 128 | Diameter of the awake orb |
 | `arc_spacing` | `1.0` | 0.6 to 1.6 | Gap between the tiles on the arc, as a multiple of the dock's own (the arc never grows past its full width: with many pins the tiles shrink instead) |
-| `magnification` | `1.0` | 1.0 to 2.0 | How much the tile under the pointer grows while the dock is open; its neighbours grow less (1: no growth; none with reduced or no animations) |
+| `magnify` | `true` | `true`, `false` | Magnify the tiles under the pointer while the dock is open, as the macOS dock (Settings > Dock > Magnification) |
+| `magnification` | `1.5` | 1.0 to 2.0 | How much the tile under the pointer grows when `magnify` is on; its neighbours grow less (none with reduced or no animations) |
 | `animation_speed` | `1.0` | 0.25 to 4.0 | Burst animation speed |
 | `monitor` | `""` | an output name | Output that shows the dock (empty: the compositor chooses) |
 

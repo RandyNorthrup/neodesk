@@ -29,6 +29,18 @@ def awake(dock: window.Dock, distance: float) -> bool:
     return woken
 
 
+def grown(dock: window.Dock, settings: config.DockConfig) -> float:
+    """How much the tile under the pointer grows with ``settings``, the dock open and the pointer on the first tile."""
+    dock.apply_settings(settings, desktop_entries.installed())
+    dock.open()
+    cx, cy = dock.orb_centre
+    slot = dock.slots[0]
+    dock.pointer = (cx + slot.x, cy + slot.y)
+    largest = max(dock.tile_scales())
+    dock.close()
+    return largest
+
+
 def main() -> int:
     Gtk.init()
     theme = model.builtin("rose-gold")
@@ -62,6 +74,11 @@ def main() -> int:
         print(f"a shorter wake distance leaves it asleep there: {not awake(dock, NEAR_PX)}", flush=True)
         dock.apply_settings(pinned(wake_distance=200), apps)
         print(f"a longer one wakes it from farther: {awake(dock, 150)}", flush=True)
+        print(
+            f"magnify on: the tile under the pointer grows: {grown(dock, pinned(magnification=1.8)) > 1.5}", flush=True
+        )
+        off = grown(dock, pinned(magnify=False, magnification=1.8))
+        print(f"magnify off: it does not: {off == 1.0}", flush=True)
         burst(0)
         return False
 

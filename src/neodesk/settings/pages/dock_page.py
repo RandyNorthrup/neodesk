@@ -120,6 +120,27 @@ class DockPage:
                 ],
             ),
             c.Section(
+                "Magnification",
+                [
+                    c.Toggle(
+                        "Magnify on hover",
+                        lambda: self.dock().magnify,
+                        self.desktop.setter("dock", "magnify"),
+                        "The tile under the pointer grows while the dock is open, its neighbours a little less",
+                    ),
+                    c.Slider(
+                        "Size",
+                        1.0,
+                        2.0,
+                        0.1,
+                        lambda: self.dock().magnification,
+                        lambda v: self.desktop.set_config("dock", "magnification", float(v)),
+                        unit="x",
+                        description="How much the tile under the pointer grows",
+                    ),
+                ],
+            ),
+            c.Section(
                 "Waking the orb",
                 [
                     c.Choice(
@@ -170,16 +191,6 @@ class DockPage:
                         lambda: self.dock().arc_spacing,
                         lambda v: self.desktop.set_config("dock", "arc_spacing", float(v)),
                         unit="x",
-                    ),
-                    c.Slider(
-                        "Magnification",
-                        1.0,
-                        2.0,
-                        0.1,
-                        lambda: self.dock().magnification,
-                        lambda v: self.desktop.set_config("dock", "magnification", float(v)),
-                        unit="x",
-                        description="How much the tile under the pointer grows (1x: not at all)",
                     ),
                     c.Slider(
                         "Animation speed",

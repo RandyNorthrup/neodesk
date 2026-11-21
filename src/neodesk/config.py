@@ -90,9 +90,10 @@ class DockConfig:
     arc_spacing: float = _setting(
         1.0, "Gap between the tiles on the arc (1 = the dock's own spacing, 1.5 = half as wide again)", min=0.6, max=1.6
     )
+    magnify: bool = _setting(True, "Magnify the tiles under the pointer while the dock is open, as the macOS dock")  # noqa: FBT003
     magnification: float = _setting(
-        1.0,
-        "How much the tile under the pointer grows while the dock is open (1 = none; none with reduced animations)",
+        1.5,
+        "How much the tile under the pointer grows when magnify is on (none with reduced animations)",
         min=1.0,
         max=2.0,
     )

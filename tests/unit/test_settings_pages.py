@@ -118,14 +118,19 @@ def test_dock_controls(desktop: Desktop) -> None:
     ctl["Orb size"].set(96.0)
     assert desktop.load().dock.orb_size == 96
     ctl["Arc spacing"].set(1.3)
-    ctl["Magnification"].set(1.8)
+    assert ctl["Magnify on hover"].get() is True, "on by default, as the owner asked"
+    assert ctl["Size"].get() == 1.5
+    ctl["Magnify on hover"].set(False)
+    assert desktop.load().dock.magnify is False
+    ctl["Magnify on hover"].set(True)
+    ctl["Size"].set(1.8)
     assert (desktop.load().dock.arc_spacing, desktop.load().dock.magnification) == (1.3, 1.8)
-    for label, rejected in (("Arc spacing", 0.5), ("Arc spacing", 1.7), ("Magnification", 0.9), ("Magnification", 2.1)):
+    for label, rejected in (("Arc spacing", 0.5), ("Arc spacing", 1.7), ("Size", 0.9), ("Size", 2.1)):
         with pytest.raises(c.SettingError, match=rf"expected a value from .* got {rejected}"):
             ctl[label].set(rejected)
     assert (desktop.load().dock.arc_spacing, desktop.load().dock.magnification) == (1.3, 1.8), "nothing changed"
     desktop.set_config("dock", "magnification", 1.2)  # changed elsewhere (the config file, another Settings)
-    assert (ctl["Arc spacing"].get(), ctl["Magnification"].get()) == (1.3, 1.2), "the page shows the saved values"
+    assert (ctl["Arc spacing"].get(), ctl["Size"].get()) == (1.3, 1.2), "the page shows the saved values"
     assert ctl["Monitor"].options() == [("", "Chosen by the compositor")]
 
 

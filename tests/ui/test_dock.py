@@ -144,5 +144,7 @@ def test_the_running_dock_acts_on_its_settings(xdg_env: paths.XdgDirs, tmp_path:
         "with wake on approach off it does not: True",
         "a shorter wake distance leaves it asleep there: True",
         "a longer one wakes it from farther: True",
+        "magnify on: the tile under the pointer grows: True",
+        "magnify off: it does not: True",
         "the animation speed sets how long the burst takes: True",
     ]
