@@ -103,6 +103,10 @@ def headless_sway(workdir: Path) -> Iterator[Session]:
         "WLR_RENDERER": "pixman",
         "WLR_LIBINPUT_NO_DEVICES": "1",
         "GDK_BACKEND": "wayland",
+        # One compiled-shader cache for every session: each test has its own HOME, so Mesa's default cache was
+        # always empty and a surface's first frame compiled GTK's shaders in software (6-7 s, past the tests'
+        # timeouts under load). The cache holds only Mesa's compiled shaders.
+        "MESA_SHADER_CACHE_DIR": str(Path(tempfile.gettempdir()) / "neodesk-test-mesa-shaders"),
     }
     log = (workdir / "sway.log").open("w")
     bus = _session_bus(runtime, env)

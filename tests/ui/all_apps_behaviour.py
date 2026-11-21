@@ -1,7 +1,9 @@
 """Drives the All applications overlay inside a real compositor and prints one result per line."""
 
+import os
 import sys
 from collections.abc import Callable
+from pathlib import Path
 
 from neodesk.ui import layer_shell
 
@@ -15,6 +17,7 @@ from neodesk.settings.backends import packages  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import flip, style  # noqa: E402
 from tests.ui import scratch_home  # noqa: E402
+from tests.ui.waiting import when  # noqa: E402
 
 SETTLE_MS = 300
 
@@ -70,6 +73,26 @@ def flip_to_front(overlay: window.AllApps, then: Callable[[], object]) -> None:
     GLib.timeout_add(POLL_MS, poll)
 
 
+NEW_APP = "[Desktop Entry]\nType=Application\nName=New Editor\nExec=true\nCategories=Utility;\n"
+
+CATALOGUED: list[tuple[str, ...]] = []  # every package read the overlay asked for
+_real_catalogue = packages.catalogue
+
+
+def counted_catalogue(files: tuple[str, ...]) -> dict[str, packages.PackageInfo]:
+    CATALOGUED.append(files)
+    return _real_catalogue(files)
+
+
+def finish(overlay: window.AllApps, launched: list[str], loop: GLib.MainLoop) -> None:
+    front = overlay.front
+    print(f"an app installed while it shows appears: {'New Editor' in labels(front)}", flush=True)
+    browser = next(app for _t, app in front.tiles if app.name == "Test Browser")
+    front.menu_items(browser)[0].activate()
+    print(f"open launches and closes: {launched == [browser.filename] and not overlay.is_open}", flush=True)
+    loop.quit()
+
+
 def main() -> int:
     Gtk.init()
     style.Stylesheet(model.builtin("sand"))
@@ -85,6 +108,7 @@ def main() -> int:
             raise packages.UninstallError(msg)
         removed.append(info.package or "")
 
+    packages.catalogue = counted_catalogue  # type: ignore[assignment]  # counts the package reads
     overlay = window.AllApps(dirs, pins_seen.append, launch=launched.append, uninstall=fake_uninstall)
     loop = GLib.MainLoop()
 
@@ -147,6 +171,11 @@ def main() -> int:
         overlay.surface.close()
         overlay.open()
         print(f"opening again starts with an empty search: {front.search.get_text() == ''}", flush=True)
+        kept = [tile for tile, _app in front.tiles]
+        overlay.surface.close()
+        overlay.open()
+        same = len(kept) == len(front.tiles) and all(a is b for a, (b, _app) in zip(kept, front.tiles, strict=True))
+        print(f"opening again keeps the tiles and reads the packages once: {same and len(CATALOGUED) == 1}", flush=True)
         front.search.set_text("")
         GLib.timeout_add(SEARCH_SETTLE_MS, step_uninstall)
         return False
@@ -168,9 +197,9 @@ def main() -> int:
         overlay.packages[browser.filename] = system
         last = front.menu_items(browser)[3]
         print(f"system apps cannot be uninstalled: {not last.enabled and 'cannot' in last.label}", flush=True)
-        front.menu_items(browser)[0].activate()
-        print(f"open launches and closes: {launched == [browser.filename] and not overlay.is_open}", flush=True)
-        loop.quit()
+        applications = Path(os.environ["XDG_DATA_HOME"]) / "applications"
+        (applications / "new-editor.desktop").write_text(NEW_APP, encoding="utf-8")  # installed while it shows
+        when(lambda: "New Editor" in labels(front), lambda: finish(overlay, launched, loop))
         return False
 
     overlay.open()

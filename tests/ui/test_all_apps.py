@@ -32,9 +32,11 @@ def test_all_apps_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the cursor stays after the last letter: True",
         "the typed search filters: True",
         "opening again starts with an empty search: True",
+        "opening again keeps the tiles and reads the packages once: True",
         "a refused uninstall says why and keeps the app: True",
         "uninstall removes the app: True",
         "system apps cannot be uninstalled: True",
+        "an app installed while it shows appears: True",
         "open launches and closes: True",
     ]
 

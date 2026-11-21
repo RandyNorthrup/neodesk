@@ -5,6 +5,7 @@ Uninstall… (with a confirmation bar; not offered for system apps). The star at
 same view showing only favourites, and back.
 """
 
+import dataclasses
 import functools
 import threading
 from collections.abc import Callable, Sequence
@@ -13,7 +14,7 @@ import gi
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk import app_state, config, desktop_entries, launching, paths  # noqa: E402
 from neodesk.all_apps import model  # noqa: E402
@@ -35,6 +36,15 @@ CSS = """
 """
 
 
+def _tile_key(app: desktop_entries.App) -> tuple[object, ...]:
+    """``app`` by value: a tile (and the click and menu it holds) can be kept for an app that compares equal.
+
+    App's icon is a GIO object, compared by identity, and every read makes new ones; its string form is its value.
+    """
+    fields = dataclasses.replace(app, icon=None)
+    return (fields, app.icon.to_string() if app.icon is not None else None)
+
+
 class AllApps:
     """The overlay; ``open`` refreshes the app list and shows the front (all apps) side."""
 
@@ -53,7 +63,11 @@ class AllApps:
         self.favorites = app_state.Favorites(dirs.state_dir / app_state.FAVORITES_FILE)
         self.usage = Usage(dirs.state_dir / USAGE_FILE)
         self.apps: list[desktop_entries.App] = []
+        self.apps_stale = True  # the installed apps changed since ``apps`` was read (GIO says when)
+        self._app_monitor = Gio.AppInfoMonitor.get()  # kept: GIO stops telling once it is dropped
+        self._app_monitor.connect("changed", self._apps_changed)
         self.packages: dict[str, packages.PackageInfo] = {}
+        self._catalogued: tuple[str, ...] | None = None  # the desktop files ``packages`` was (or is being) read for
         self.query = ""
         self.category = model.ALL
         self.sort = model.Sort.NAME
@@ -80,7 +94,7 @@ class AllApps:
         Building the grid, realizing the window, loading the app icons and laying it all out took ~0.6 s the
         first time; done here, opening takes as long as every later open (~50 ms).
         """
-        self.apps = desktop_entries.installed()
+        self._read_apps()
         self.refresh()
         self.surface.window.realize()
         display = self.surface.window.get_display()
@@ -95,9 +109,27 @@ class AllApps:
         if root is not None:
             root.measure(Gtk.Orientation.HORIZONTAL, -1)
 
+    def _apps_changed(self, *_args: object) -> None:
+        self.apps_stale = True
+        if self.is_open:  # an app installed or removed while the overlay shows appears or goes at once
+            self._read_apps()
+            self.refresh()
+
+    def _read_apps(self) -> None:
+        """Read the installed apps, and their packages in the background (once per set of desktop files)."""
+        self.apps, self.apps_stale = desktop_entries.installed(), False
+        files = tuple(a.filename for a in self.apps)
+        if files == self._catalogued:
+            return
+        self._catalogued = files
+        threading.Thread(
+            target=lambda: GLib.idle_add(self._packages_ready, files, packages.catalogue(files)), daemon=True
+        ).start()
+
     def open(self) -> None:
-        """Show the All applications side with a fresh app list and an empty search."""
-        self.apps = desktop_entries.installed()
+        """Show the All applications side with the current app list and an empty search."""
+        if self.apps_stale:
+            self._read_apps()
         self.query = ""
         for face in (self.front, self.back):
             face.search.set_text("")  # last time's search would otherwise filter the new list
@@ -109,10 +141,6 @@ class AllApps:
         self.refresh()
         self.surface.open()
         self.front.search.grab_focus()
-        files = [a.filename for a in self.apps]
-        threading.Thread(
-            target=lambda: GLib.idle_add(self._packages_ready, packages.catalogue(files)), daemon=True
-        ).start()
 
     def close(self) -> None:
         """Hide the overlay."""
@@ -126,7 +154,9 @@ class AllApps:
         self.open()
         return True
 
-    def _packages_ready(self, found: dict[str, packages.PackageInfo]) -> bool:
+    def _packages_ready(self, files: tuple[str, ...], found: dict[str, packages.PackageInfo]) -> bool:
+        if files != self._catalogued:  # read for an app list that has changed since; the newer read follows
+            return False
         self.packages = found
         if self.sort == model.Sort.LARGEST:
             self.refresh()
@@ -256,9 +286,6 @@ class _Face:
         for category, chip in self.chip_buttons.items():
             if chip.get_active() != (category == self.owner.category):
                 chip.set_active(category == self.owner.category)
-        while (child := self.grid.get_first_child()) is not None:
-            self.grid.remove(child)
-        self.tiles = []
         shown = model.visible(
             self.owner.apps,
             self.owner.query,
@@ -266,11 +293,23 @@ class _Face:
             favorites_only=self.favorites_only,
             favorites=lambda app_id: app_id in self.owner.favorites,
         )
-        for app in model.ordered(shown, self.owner.sort, self.owner.usage, self.owner.packages):
+        apps = model.ordered(shown, self.owner.sort, self.owner.usage, self.owner.packages)
+        if [_tile_key(app) for app in apps] == [_tile_key(app) for _tile, app in self.tiles]:
+            # the same tiles in the same order: keep them (rebuilding ~100 tiles on every open blocked the host)
+            self.tiles = [(tile, app) for (tile, _old), app in zip(self.tiles, apps, strict=True)]
+            self._show_empty(shown)
+            return
+        while (child := self.grid.get_first_child()) is not None:
+            self.grid.remove(child)
+        self.tiles = []
+        for app in apps:
             tile = glass.tile(app.name, app.icon, functools.partial(self.owner.open_app, app))
             self._add_menu(tile, app)
             self.grid.append(tile)
             self.tiles.append((tile, app))
+        self._show_empty(shown)
+
+    def _show_empty(self, shown: Sequence[desktop_entries.App]) -> None:
         if not shown:
             no_favorites = self.favorites_only and not self.owner.favorites.ids
             self.empty.set_label(
