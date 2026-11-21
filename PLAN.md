@@ -11,7 +11,8 @@ and task status live only in the ledger at the end; prose refers to their IDs.
   `uv.lock`. The development venv uses `--system-site-packages` so it sees the system PyGObject/GTK.
 - The current Python prototypes (`~/.local/lib/desktop-menus`, `~/.local/lib/image-viewer`) are behaviour references.
   Their logic is ported into the package with tests, not imported; they are removed only by `neodesk migrate`
-  (TASK-M11-RELEASE) with a rollback. The window switcher, key OSD and image viewer prototypes stay until v0.2.0.
+  (TASK-M11-RELEASE) with a rollback. The power menu, window switcher, key OSD and image viewer are recreated in
+  v0.1.0 too (owner, 2026-11-20; TASK-DESKTOP).
 
 ## Resolved technical decisions
 
@@ -216,6 +217,9 @@ No task is `verified`: evidence receipts have not been recorded in the ledger (t
 
 Missing features (the brief or a criterion asks for them; they are not built):
 
+
+- The power menu, window switcher, key OSD and image viewer are still the prototypes (TASK-DESKTOP, being recreated),
+  and so desktop-menus and desktop-osd still run.
 
 Owner decisions:
 
@@ -628,6 +632,19 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-BAR-5",
         "AC-BAR-6",
         "AC-BAR-7"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-DESKTOP",
+      "statement": "NeoDesk recreates the rest of the owner's desktop-menus prototypes exactly (power menu, window switcher, key OSD, image viewer) and replaces them, so no prototype is left running",
+      "priority": "critical",
+      "acceptance": [
+        "AC-DESK-1",
+        "AC-DESK-2",
+        "AC-DESK-3",
+        "AC-DESK-4",
+        "AC-DESK-5"
       ],
       "superseded_by": null
     }
@@ -1545,6 +1562,66 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "given": "Waybar started by Hyprland with the owner's config",
       "when": "neodesk migrate --bar runs (and later --bar --rollback)",
       "then": "[bar] gets Waybar's click commands (desktop-menus' flyout scripts give way to the built-in flyouts) and the workspace-preview settings, enabled = true; Waybar's start line leaves hyprland.lua; Waybar stops and neodesk-bar.service is enabled; every changed file is kept as .before-neodesk-bar, and the rollback undoes exactly the switch's own changes (later changes stay), disables the bar and starts Waybar again",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DESK-1",
+      "requirement": "REQ-DESKTOP",
+      "given": "The owner's desktop",
+      "when": "The power key is pressed",
+      "then": "neodesk power-menu opens the power menu exactly as the fuzzel menu looked (Lock, Sleep, Restart, Shut down, Log out, Cancel; type to filter); a choice goes to logind (or Hyprland's exit) and a second press closes it",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DESK-2",
+      "requirement": "REQ-DESKTOP",
+      "given": "The owner's desktop",
+      "when": "The Mission Control key is pressed",
+      "then": "neodesk's window switcher shows every open window as the prototype did (same look, thumbnails captured off the main loop); keys and pointer choose one and it is focused; the key again closes it",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DESK-3",
+      "requirement": "REQ-DESKTOP",
+      "given": "The owner's desktop",
+      "when": "A brightness, keyboard-backlight, volume, mute or media key is pressed",
+      "then": "the change is made through the system's own interfaces and the same card as the prototype's shows at the top right with the new value; the keys keep working when NeoDesk's host is not running",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DESK-4",
+      "requirement": "REQ-DESKTOP",
+      "given": "The owner's desktop",
+      "when": "An image is opened (the default app for images)",
+      "then": "NeoDesk's image viewer shows it exactly as the prototype did, with the same navigation through the folder, zoom, fit and Edit in GIMP",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DESK-5",
+      "requirement": "REQ-DESKTOP",
+      "given": "The owner's desktop",
+      "when": "neodesk migrate runs on a machine with the prototypes",
+      "then": "the keys are rebound to NeoDesk's commands, the image default moves to NeoDesk's viewer, desktop-menus and desktop-osd stop and are archived, and the rollback undoes exactly that",
       "checks": [
         "behavior",
         "red"
@@ -2813,6 +2890,30 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "tests/ui/wallpaper_image.py",
           "action": "create"
+        }
+      ],
+      "status": "active",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-DESKTOP",
+      "purpose": "The power menu, window switcher, key OSD and image viewer recreated from desktop-menus and the image-viewer prototype, then the migration that moves the keys and the image default to them and retires the prototypes (owner, 2026-11-20: everything in v0.1.0)",
+      "acceptance": [
+        "AC-DESK-1",
+        "AC-DESK-2",
+        "AC-DESK-3",
+        "AC-DESK-4",
+        "AC-DESK-5"
+      ],
+      "depends_on": [
+        "TASK-M6-SHELL"
+      ],
+      "changes": [
+        {
+          "path": "src/neodesk/migrate.py",
+          "action": "modify"
         }
       ],
       "status": "active",

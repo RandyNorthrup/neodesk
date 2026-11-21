@@ -5,7 +5,7 @@
 | Status | Confirmed |
 | Product owner | Randy Northrup (GitHub: RandyNorthrup) |
 | Technical owner | Randy Northrup; implementation by the coding agent under owner review |
-| Last confirmed | 2026-11-19; scope corrected by the owner 2026-11-20 (own bar replacing Waybar; recreate, never replace) |
+| Last confirmed | 2026-11-19; scope corrected by the owner 2026-11-20 (own bar replacing Waybar; recreate, never replace; everything in v0.1.0, fully implemented and polished) |
 | Decision authority | Randy Northrup resolves scope, security and release conflicts |
 
 ## Executive contract
@@ -29,9 +29,12 @@
     Basic settings shown first and Advanced settings in an expandable section. Settings sits alongside the
     flyouts; it does not replace them (owner, 2026-11-20);
   - **NeoDesk's own bar, replacing Waybar**, recreated exactly: the same layout and look, the same flyouts
-    (Wi-Fi/VPN with password agent, Bluetooth, audio, battery/power, clock/time, power menu) and the same
-    workspace hover thumbnails (`waybar-workspace-preview`). Until it exists, Waybar and the desktop-menus flyouts
-    stay untouched (owner, 2026-11-20);
+    (Wi-Fi/VPN with password agent, Bluetooth, audio, battery/power, clock/time), Waybar's tooltips, the same tray
+    and menus, and the same workspace hover thumbnails (`waybar-workspace-preview`). It replaced Waybar on the owner's
+    machine on 2026-11-20 (`neodesk migrate --bar`, with rollback);
+  - the rest of the desktop-menus prototypes, recreated exactly (owner, 2026-11-20: everything in v0.1.0): the
+    **power menu** on the power key, the **window switcher** (Mission Control key), the **key OSD** for the
+    brightness, volume and media keys, and the **image viewer** (the default app for images);
   - one config file for all of it.
 - **Success measures** (all measured on the owner's T2 MacBook Air, the reference machine):
   - launcher window visible ≤ 150 ms after the key press (p95, built-in timing over 50 opens);
@@ -129,8 +132,8 @@
       Reset button (back to the system default). Advanced — every file type, searchable, each with set/reset, and
       Reset all. Writes `mimeapps.list` the standard way, so every app respects it.
   - **About** — device name, OS and kernel, hardware, storage use, NeoDesk version.
-- Later capabilities: **v0.2.0** — window switcher (grid/list/gallery), key OSD (brightness, keyboard
-  backlight, volume, media), image viewer with Edit in GIMP (these prototypes keep running until then). **Later
+- Later capabilities: the window switcher (grid/list/gallery), key OSD (brightness, keyboard backlight, volume,
+  media) and image viewer with Edit in GIMP, once planned for v0.2.0, are in v0.1.0 (owner, 2026-11-20). **Later
   milestones** — Firefox history, other compositors via standard
   Wayland protocols, other distributions.
 - Inputs, outputs, imports, exports, and integrations: reads installed `.desktop` entries, the home folder tree,
@@ -362,12 +365,12 @@
 | Workflow | Confirmed | Branches + PRs, protected main, CI required | Interview round 4 | Owner | — | none |
 | Schedule | Confirmed | No deadline | Interview round 4 | Owner | — | none |
 | Settings | Confirmed | Settings app in v0.1.0 (centred overlay), alongside the flyouts, not replacing them | Interview round 5; corrected by owner 2026-11-20 | Owner | — | none |
-| Scope | Confirmed | NeoDesk is the entire desktop: it recreates the owner's components exactly (bar replacing Waybar with the same flyouts and workspace thumbnails, menus, launcher, window switcher, key OSD) and never swaps them for other designs | Owner, 2026-11-20 | Owner | — | the bar is new work |
+| Scope | Confirmed | NeoDesk is the entire desktop: it recreates the owner's components exactly (bar replacing Waybar with the same flyouts and workspace thumbnails, menus, launcher, power menu, window switcher, key OSD, image viewer) and never swaps them for other designs; all of it in v0.1.0, fully implemented and polished | Owner, 2026-11-20 | Owner | — | v0.1.0 is larger |
 | Settings pages | Confirmed | All pages in v0.1.0, Basic + Advanced (see Settings contents) | Owner, 2026-11-19 | Owner | — | v0.1.0 is large |
 | Apps submenu | Confirmed | Installed apps (Uninstall, Modify via per-user desktop-entry override, Reset) + Default apps (roles, file types, set/reset) | Owner, 2026-11-19 | Owner | — | none |
 | Themes | Confirmed | Five dark-glass themes, desktop-wide incl. SDDM | Interview round 5; palettes approved on canvas | Owner | — | none |
 | Dock | Confirmed | Arc Burst (see Experience) | Design canvas review 2026-11-18 | Owner | — | none |
-| Wake key | Confirmed | Super tap by default, configurable | Owner said "a wake key" | Owner | — | none |
+| Wake key | Confirmed | Super tap by default, configurable; a tap opens or closes the dock (Super used in a shortcut, such as Super+F, does not) | Owner said "a wake key"; tap behaviour confirmed 2026-11-20 | Owner | — | none |
 | Uninstall | Confirmed | polkit-gated helper, admin prompt each time | Least privilege | Owner | — | none |
 | Telemetry | Confirmed | None, no update checks | Consistent with local, private tool | Owner | — | none |
 | Data locations | Confirmed | XDG config/cache/state/runtime dirs under `neodesk/` | Portability; no home paths | Owner | — | none |
@@ -389,5 +392,7 @@
       remain open verification work.
 - [x] No open decision blocks stack selection or initial implementation.
 
-**Confirmation:** Randy Northrup (owner), 2026-11-19 — scope: all of Settings in v0.1.0; window switcher, key OSD and
-image viewer in v0.2.0; defaults (Super-tap wake key, admin prompt per uninstall, no telemetry, XDG data dirs) confirmed.
+**Confirmation:** Randy Northrup (owner), 2026-11-19 — scope: all of Settings in v0.1.0; defaults (Super-tap wake key,
+admin prompt per uninstall, no telemetry, XDG data dirs) confirmed. Amended 2026-11-20: the bar replaces Waybar; the
+power menu, window switcher, key OSD and image viewer move into v0.1.0 (the last three were planned for v0.2.0); the
+Super tap opens the dock.
