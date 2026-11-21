@@ -10,7 +10,10 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+import dbus
 import pytest
+from dbusmock import MOCK_IFACE as MOCK_INTERFACE
+from dbusmock import DBusTestCase
 
 from neodesk.bar import audio, text
 from tests.unit.test_bar_sources import spin
@@ -84,8 +87,43 @@ def pipewire(monkeypatch: pytest.MonkeyPatch) -> Iterator[PipeWire]:
         shutil.rmtree(runtime, ignore_errors=True)
 
 
+RTKIT = ("org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1", "org.freedesktop.RealtimeKit1")
+RTKIT_PROPERTIES = {
+    "RTTimeUSecMax": dbus.Int64(200_000),
+    "MaxRealtimePriority": dbus.Int32(20),
+    "MinNiceLevel": dbus.Int32(-15),
+}
+
+
+@pytest.fixture
+def realtime_kit(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """RealtimeKit on a private system bus, as a desktop has it (never this computer's own rtkit).
+
+    PipeWire's realtime module asks it for realtime scheduling, and first sets RLIMIT_RTTIME to what it allows.
+    """
+    monkeypatch.delenv("DBUS_SYSTEM_BUS_ADDRESS", raising=False)  # dbusmock sets it and never puts it back
+    DBusTestCase.start_system_bus()
+    address = os.environ["DBUS_SYSTEM_BUS_ADDRESS"]
+    server = DBusTestCase.spawn_server(*RTKIT, system_bus=True, stdout=subprocess.DEVNULL)
+    kit = dbus.Interface(DBusTestCase.get_dbus(system_bus=True).get_object(RTKIT[0], RTKIT[1]), MOCK_INTERFACE)
+    kit.AddProperties(RTKIT[2], RTKIT_PROPERTIES)
+    for method, signature in (
+        ("MakeThreadRealtime", "tu"),
+        ("MakeThreadRealtimeWithPID", "ttu"),
+        ("MakeThreadHighPriority", "ti"),
+        ("MakeThreadHighPriorityWithPID", "tti"),
+    ):
+        kit.AddMethod(RTKIT[2], method, signature, "", "")
+    try:
+        yield address
+    finally:
+        server.terminate()
+        server.wait()
+        DBusTestCase.tearDownClass()
+
+
 @pytest.mark.usefixtures("pipewire")
-def test_the_realtime_limit_children_inherit_is_left_alone() -> None:
+def test_the_realtime_limit_children_inherit_is_left_alone(realtime_kit: str) -> None:
     """Starting the bar's audio leaves RLIMIT_RTTIME as it was.
 
     PipeWire's realtime module sets it to 0: every program started from the bar would inherit that and be killed
@@ -95,7 +133,7 @@ def test_the_realtime_limit_children_inherit_is_left_alone() -> None:
     """
     probe = subprocess.run(  # noqa: S603 - this interpreter with a fixed script
         [sys.executable, "-c", RTTIME_PROBE],
-        env=os.environ | {"PYTHONPATH": f"{ROOT / 'src'}:{ROOT}"},
+        env=os.environ | {"PYTHONPATH": f"{ROOT / 'src'}:{ROOT}", "DBUS_SYSTEM_BUS_ADDRESS": realtime_kit},
         capture_output=True,
         text=True,
         timeout=30,
