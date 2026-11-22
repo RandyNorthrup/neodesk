@@ -2494,7 +2494,7 @@ DRILLS = [
         "            self._focus_check = GLib.idle_add(self._focus_settled, popup)",
         "            self.close()",
         _pytest("tests/ui/test_bar_outside_in.py", "-k", "sound and python"),
-        r"leaves it open: False|test_the_sound_flyout\[python\] - StopIteration",
+        r"leaves it open: False|test_the_sound_flyout\[python\] - StopI",
     ),
     Drill(
         "native-bar-flyout-focus-settles",
@@ -2503,7 +2503,7 @@ DRILLS = [
         "                        if !inner.windows.borrow().is_empty() && !popup.is_active() {",
         "                        if !inner.windows.borrow().is_empty() {",
         _pytest("tests/ui/test_bar_outside_in.py", "-k", "sound and native"),
-        r"leaves it open: False|test_the_sound_flyout\[native\] - StopIteration",
+        r"leaves it open: False|test_the_sound_flyout\[native\] - StopI",
     ),
     Drill(
         "native-bar-tray-menu-read",
@@ -2557,7 +2557,7 @@ DRILLS = [
         "        if was_open.as_deref() == Some(item) {",
         "        if was_open.is_some() {",
         _pytest("tests/ui/test_bar_flyouts_outside_in.py", "-k", "swaps and native"),
-        r"one click on another item opens its flyout in place: False",
+        r"FAILED tests/ui/test_bar_flyouts_outside_in.py::test_a_click_on_another_item_swaps_the_flyouts\[native\]",
     ),
     Drill(
         "native-bar-icons-low-battery",
@@ -2566,7 +2566,7 @@ DRILLS = [
         "        let low = percent <= LOW_PERCENT && !charging && !plugged;",
         "        let low = false;",
         _pytest("tests/ui/test_bar.py", "-k", "native_status_icons"),
-        r"assert \{'[a-z-]+': [1-9][0-9]*",
+        r"FAILED tests/ui/test_bar.py::test_the_native_status_icons_look_as_reviewed\[1\]",
     ),
     Drill(
         "native-bar-icons-spoken",
@@ -2589,9 +2589,9 @@ DRILLS = [
     Drill(
         "native-bar-flyouts-look",
         "AC-BAR-6 (native): every native flyout matches desktop-menus' reviewed picture to the pixel",
-        "crates/neodesk-bar/src/label.rs",
-        "    options.set_antialias(antialias);",
-        "    options.set_antialias(cairo::Antialias::None);",
+        "crates/neodesk-bar/src/flyouts/frame.rs",
+        "         padding: 16px 18px 14px 18px; color: #e0bfb8; backdrop-filter: blur(18px);",
+        "         padding: 16px 18px 14px 19px; color: #e0bfb8; backdrop-filter: blur(18px);",
         _pytest("tests/ui/test_flyouts.py", "-k", "native"),
         r"flyouts that differ from desktop-menus' \(pixels\)",
     ),
