@@ -113,21 +113,23 @@ def test_the_launcher_finds_selects_opens_and_closes(tmp_path: Path) -> None:
         assert wait_for(lambda: not is_open(shell)), "Esc again closes"
         assert shell.request("launcher", query="x") == {"open": True}
         assert shell.request("launcher", query="") == {"open": False}, "the key again closes it"
-        shell.request("launcher", query="Test Browser")
-        assert wait_for(lambda: rows(shell)[:1] == ["Test Browser, Application"])
+        assert shell.request("launcher", query="Test Browser") == {"open": True}
+        assert wait_for(lambda: rows(shell)[:1] == ["Test Browser, Application"]), rows(shell)
         shell.key("Return")
         assert wait_for(lambda: any("test-browser.desktop" in a[-1] for a in shell.launches())), "an app starts"
         shell.request("launcher", query="2*21")
         assert wait_for(lambda: "42, ⏎ copies" in rows(shell)), "the calculator answers"
         shell.key("Return")
         plain = {k: v for k, v in shell.env.items() if k != "LD_PRELOAD"}
-        pasted = subprocess.run(
-            ["/usr/bin/wl-paste", "-n"], env=plain, capture_output=True, text=True, check=False, timeout=10
-        )
-        assert pasted.stdout == "42", "Enter on the answer copies it"
-        time.sleep(0.5)
+
+        def pasted() -> str:
+            return subprocess.run(
+                ["/usr/bin/wl-paste", "-n"], env=plain, capture_output=True, text=True, check=False, timeout=10
+            ).stdout
+
+        assert wait_for(lambda: pasted() == "42"), "Enter on the answer copies it"
+        assert wait_for(lambda: usage(shell).get("app:test-browser.desktop") == 1), usage(shell)
         counts = usage(shell)
-        assert counts.get("app:test-browser.desktop") == 1, counts
         assert counts.get(f"file:{shell.home / 'browser-notes.txt'}") == 2, "opened and revealed"
         assert not any(k.startswith(("search:", "calc")) for k in counts), "searches and copies are not counted"
 

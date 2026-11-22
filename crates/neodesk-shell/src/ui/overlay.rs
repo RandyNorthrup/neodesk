@@ -184,9 +184,23 @@ impl Overlay {
             if let Some(focused) = GtkWindowExt::focus(window) {
                 focused.queue_draw();
             }
-        } else if self.inner.close_on_focus_loss.get() && self.inner.was_active.get() && !popover_open(window) {
-            // Focus went elsewhere (another window, a click on the desktop). Opening one of our own menus also moves
-            // focus, into the menu: that must not close the overlay.
+        } else if self.inner.close_on_focus_loss.get() && self.inner.was_active.get() {
+            // Focus went elsewhere (another window, a click on the desktop): close, once the events that came with
+            // the loss are handled. A compositor that re-focuses the surface (Sway does when layers are arranged)
+            // sends the leave and the enter together, and the overlay closed on the leave (fixed in both).
+            let weak = Rc::downgrade(&self.inner);
+            glib::idle_add_local_once(move || {
+                if let Some(inner) = weak.upgrade() {
+                    Self { inner }.focus_lost();
+                }
+            });
+        }
+    }
+
+    fn focus_lost(&self) {
+        let window = &self.inner.window;
+        // Opening one of our own menus also moves focus, into the menu: that must not close the overlay.
+        if window.is_visible() && !window.is_active() && self.inner.was_active.get() && !popover_open(window) {
             self.close();
         }
     }

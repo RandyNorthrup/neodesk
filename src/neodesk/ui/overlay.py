@@ -13,7 +13,7 @@ import gi
 gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Graphene, Gtk  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gdk, GLib, Graphene, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk.ui import a11y, layer_shell  # noqa: E402
 
@@ -139,10 +139,19 @@ class Overlay:
             focused = self.window.get_focus()
             if focused is not None:
                 focused.queue_draw()
-        elif self.close_on_focus_loss and self._was_active and not _popover_open(self.window):
-            # Focus went elsewhere (another window, a click on the desktop). Opening one of our own menus (a
-            # dropdown's list, a tile's menu) also moves focus, into the menu: that must not close the overlay.
+        elif self.close_on_focus_loss and self._was_active:
+            # Focus went elsewhere (another window, a click on the desktop): close, once the events that came with
+            # the loss are handled. A compositor that re-focuses the surface (Sway does when layers are arranged)
+            # sends the leave and the enter together, and the overlay closed on the leave.
+            GLib.idle_add(self._focus_lost)
+
+    def _focus_lost(self) -> bool:
+        # Opening one of our own menus (a dropdown's list, a tile's menu) also moves focus, into the menu: that must
+        # not close the overlay.
+        window = self.window
+        if window.get_visible() and not window.is_active() and self._was_active and not _popover_open(window):
             self.close()
+        return GLib.SOURCE_REMOVE
 
     def _close_request(self, *_args: object) -> bool:
         self.close()

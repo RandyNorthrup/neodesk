@@ -1375,8 +1375,19 @@ impl Dock {
             if let Some(focused) = GtkWindowExt::focus(window) {
                 focused.queue_draw();
             }
-        } else if self.inner.state.borrow().was_active && !overlay::popover_open(window) {
-            self.close_sheet(); // focus went elsewhere; one of our own menus taking it does not count
+        } else if self.inner.state.borrow().was_active {
+            // Focus went elsewhere: close, once the events that came with the loss are handled (a compositor that
+            // re-focuses the surface sends the leave and the enter together; see ui::overlay).
+            let weak = self.weak();
+            glib::idle_add_local_once(move || Self::with(&weak, Self::focus_lost));
+        }
+    }
+
+    fn focus_lost(&self) {
+        let window = &self.inner.window;
+        let away = self.sheet_open() && !window.is_active() && self.inner.state.borrow().was_active;
+        if away && !overlay::popover_open(window) {
+            self.close_sheet(); // one of our own menus taking the keyboard does not count
         }
     }
 
