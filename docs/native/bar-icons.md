@@ -1,0 +1,27 @@
+# Bar status icons (owner, 2026-11-22)
+
+The bar's Bluetooth, network, volume and battery items change from text ("BT On", "Wi-Fi Condor Cave",
+"Vol 40%", "Plugged in 100%") to icons in the macOS menu-bar style. This is an owner-requested change to the
+recreated bar; it is made on the native bar after it is certified identical to the Python bar, so the
+certification still proves nothing else changed.
+
+## Drawing
+
+- Original vector icons drawn by NeoDesk in the macOS menu-bar style (thin even strokes, rounded caps and joins,
+  the same proportions and optical weight as macOS's status icons). Apple's SF Symbols are licensed for Apple
+  platforms only, so they are not copied or bundled.
+- Drawn at the output's scale (crisp at 1x and 2x), vertically centred on the bar's text, sized to the bar's text.
+- Colours come from the theme: the bar's text colour for the glyphs, its dimmed form for "off", and the theme's
+  warning red for a low battery; switching theme recolours them at once, as the rest of the bar.
+
+## Items
+
+| Item | States |
+|---|---|
+| Battery | Percentage **left of** the icon ("85%" then the battery outline filled to the level). Charging: a lightning bolt inside. 20 % and below: the fill turns red. Full on power: a plug. |
+| Volume | Percentage **left of** the icon ("40%" then a speaker with 0 to 3 waves by level). Muted: the speaker with a slash and the percentage dimmed. |
+| Network | Icon only, the name in the tooltip. Wi-Fi: the macOS fan of arcs filled by signal strength (dim arcs above the strength). Wired: a network icon. VPN connected: a small lock badge. Offline: the empty, dim fan. |
+| Bluetooth | Icon only, device details in the tooltip. On: the Bluetooth rune. A device connected: the rune with a small dot. Off: the rune dimmed. |
+
+Clicks, flyouts, tooltips and placement stay as they are. Each state is a pixel golden at 1x and 2x in every theme,
+and an accessibility name says the state in words ("Battery 85 %, charging").
