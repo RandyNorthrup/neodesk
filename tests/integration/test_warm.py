@@ -270,7 +270,7 @@ def test_key_to_screen_latency_is_measured(warm_host: tuple[Session, Path]) -> N
     """A surface request carrying its command's start is timed to the first frame; `stats` reports it."""
     _session, sock = warm_host
     assert latency_figures(sock) == {}
-    started = ipc.process_started()
+    started = time.clock_gettime(time.CLOCK_BOOTTIME)  # the key press: now (the test process may be minutes old)
     assert timed(sock, ipc.Request("launcher", {"query": "", "started": started})) == {"open": True}
     deadline = time.monotonic() + UI_TIMEOUT_S
     while not latency_figures(sock) and time.monotonic() < deadline:
