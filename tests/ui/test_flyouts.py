@@ -9,7 +9,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
 from neodesk import paths  # noqa: E402
-from tests.ui import flyout_states  # noqa: E402
+from tests.ui import flyout_states, native_bar  # noqa: E402
 from tests.ui.test_bar import _differing  # noqa: E402
 from tests.ui.test_dock import run  # noqa: E402
 
@@ -38,7 +38,8 @@ def _bounds(image: GdkPixbuf.Pixbuf) -> Box:
     return left, lit_rows[0], right - left + 1, lit_rows[-1] - lit_rows[0] + 1
 
 
-def test_the_flyouts_are_desktop_menus_flyouts(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+@pytest.mark.parametrize("implementation", ["python", "native"])
+def test_the_flyouts_are_desktop_menus_flyouts(xdg_env: paths.XdgDirs, tmp_path: Path, implementation: str) -> None:
     """Every state against desktop-menus' own picture of it (tests/ui/flyout_reference.py).
 
     The goldens are the originals (dropdown.show and clock_menu, imported from ~/.local/lib/desktop-menus) shown with
@@ -54,7 +55,12 @@ def test_the_flyouts_are_desktop_menus_flyouts(xdg_env: paths.XdgDirs, tmp_path:
         "NEODESK_TEST_SHOTS": str(shots),
         "PYTHONPATH": f"{ROOT / 'src'}:{ROOT}",
     } | flyout_states.RENDERER
-    assert run("flyout_look.py", tmp_path, env) == []
+    if implementation == "python":
+        assert run("flyout_look.py", tmp_path, env) == []
+    else:  # the native bar's flyouts (crates/neodesk-bar), the same states in the same harness
+        states = tmp_path / "states.json"
+        states.write_text(flyout_states.as_json(), encoding="utf-8")
+        native_bar.run([str(native_bar.look()), "flyouts", str(states), str(shots)], tmp_path, env, native_bar.scale_2x)
     differing: dict[str, int | str] = {}
     off_centre = {}
     for state in flyout_states.STATES:

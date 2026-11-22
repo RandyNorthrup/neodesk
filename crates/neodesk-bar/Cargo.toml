@@ -1,0 +1,36 @@
+[package]
+name = "neodesk-bar"
+description = "NeoDesk's bar: the owner's Waybar recreated, with its tray, workspace thumbnails and flyouts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neodesk-core = { path = "../neodesk-core" }
+wp = { path = "../wp" }
+serde_json.workspace = true
+serde.workspace = true
+gio.workspace = true
+glib = { workspace = true, features = ["v2_68"] }
+gtk4.workspace = true
+gtk4-layer-shell.workspace = true
+gdk-pixbuf.workspace = true
+cairo-rs.workspace = true
+pango.workspace = true
+pangocairo.workspace = true
+zbus.workspace = true
+futures-util.workspace = true
+futures-channel.workspace = true
+glib-unix.workspace = true
+indexmap.workspace = true
+enumflags2 = "0.7"
+
+[dev-dependencies]
+tempfile.workspace = true
+wayland-client.workspace = true
+wayland-protocols-wlr.workspace = true
+
+[lints]
+workspace = true

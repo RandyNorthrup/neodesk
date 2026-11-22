@@ -6,5 +6,6 @@ pub mod apply;
 pub mod literals;
 pub mod model;
 mod pattern;
+pub mod recolour;
 pub mod render;
 pub mod templates;

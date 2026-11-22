@@ -3,8 +3,8 @@
 //! Every NeoDesk key runs it, so it starts in about a millisecond and sends the key's request straight to the
 //! resident desktop process. It handles the surfaces' requests, `ping`, `stats`, `config` and `--version` itself,
 //! with the same arguments, output, messages and exit codes as the Python command; `indexer` runs the native file
-//! index (`neodesk-indexer`, beside this command) in its place, and `warm` the native desktop process
-//! (`neodesk-shell`, beside it too). Anything else (help, a
+//! index (`neodesk-indexer`, beside this command), `warm` the native desktop process (`neodesk-shell`) and `bar` the
+//! native bar (`neodesk-bar`), both beside it too, in its place. Anything else (help, a
 //! subcommand not yet native, an argument it does not recognise) is handed to the Python command unchanged, so its
 //! behaviour stays exactly as it was until that part is native too.
 
@@ -53,6 +53,8 @@ const INDEXER: &str = "neodesk-indexer";
 const INDEXER_ACTIONS: &[&str] = &["serve", "status", "rebuild", "search"];
 /// The native desktop process (`neodesk warm`), installed in the same folder as this command.
 const SHELL: &str = "neodesk-shell";
+/// The native bar's program, installed in the same folder as this command.
+const BAR: &str = "neodesk-bar";
 
 /// What the command line asks for, when it is something this command does itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +71,8 @@ enum Native {
     Indexer(Vec<String>),
     /// `warm`: the native desktop process runs in this process's place.
     Warm,
+    /// `bar`: the native bar runs in this process's place.
+    Bar,
 }
 
 /// The command line as this command understands it, or None to hand it to the Python command.
@@ -94,6 +98,7 @@ fn parse(args: &[String]) -> Option<Native> {
             Native::Surface(Request::new("launcher").with("query", query.join(" ")))
         }
         ["switcher", options @ ..] => Native::Surface(switcher(options)?),
+        ["bar"] => Native::Bar,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
         {
@@ -279,6 +284,7 @@ fn run(args: &[String]) -> u8 {
         }
         Native::Indexer(words) => return beside(INDEXER, words),
         Native::Warm => return beside(SHELL, &[]),
+        Native::Bar => return beside(BAR, &[]),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -289,7 +295,7 @@ fn run(args: &[String]) -> u8 {
         }
     };
     match native {
-        Native::Version | Native::Indexer(_) | Native::Warm => EXIT_OK,
+        Native::Version | Native::Indexer(_) | Native::Warm | Native::Bar => EXIT_OK,
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
         Native::Config(action) => config_command(&dirs, &action),
@@ -328,6 +334,7 @@ mod tests {
         assert_eq!(parse(&words("indexer serve")), Some(Native::Indexer(words("serve"))));
         assert_eq!(parse(&words("warm")), Some(Native::Warm));
         assert_eq!(parse(&words("indexer search tax return")), Some(Native::Indexer(words("search tax return"))));
+        assert_eq!(parse(&words("bar")), Some(Native::Bar));
         assert_eq!(
             parse(&words("switcher --view list --preview 2.5")),
             Some(Native::Surface(Request::new("switcher").with("view", "list").with("preview", 2.5)))
@@ -363,6 +370,8 @@ mod tests {
             "indexer search -- tax",
             "warm --help",
             "warm now",
+            "bar --help",
+            "bar now",
         ] {
             assert_eq!(parse(&words(line)), None, "{line:?}");
         }

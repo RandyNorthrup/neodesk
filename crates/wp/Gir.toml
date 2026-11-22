@@ -1,0 +1,54 @@
+# Safe bindings for the part of WirePlumber 0.5 the bar uses (its sound source, neodesk-bar's audio.rs), generated
+# with gir 0.22.4 from ../wp-sys/gir/Wp-0.5.gir and gtk-rs/gir-files at tag 0.22.6:
+#   gir -c Gir.toml -d ../wp-sys/gir -d <gir-files> -o .
+# Functions that take a type not listed here are left out by gir.
+[options]
+library = "Wp"
+version = "0.5"
+min_cfg_version = "0.5"
+target_path = "."
+work_mode = "normal"
+single_version_file = true
+generate_safety_asserts = false
+external_libraries = ["GLib", "GObject", "Gio"]
+
+generate = [
+    "Wp.ConstraintType",
+    "Wp.ConstraintVerb",
+    "Wp.InitFlags",
+    "Wp.NodeState",
+    "Wp.ProxyFeatures",
+    "Wp.Object",
+    "Wp.Properties",
+    "Wp.ObjectInterest",
+    "Wp.ObjectManager",
+    "Wp.Proxy",
+    "Wp.GlobalProxy",
+    "Wp.PipewireObject",
+    "Wp.Node",
+    "Wp.Plugin",
+]
+
+manual = [
+    "GLib.Error",
+    "GLib.MainContext",
+    "GLib.Variant",
+    "GLib.VariantType",
+    "GObject.Object",
+    "Gio.AsyncResult",
+    "Gio.Cancellable",
+]
+
+[[object]]
+name = "Wp.*"
+status = "generate"
+    [[object.function]]
+    name = "init"
+
+[[object]]
+name = "Wp.Core"
+status = "generate"
+    [[object.function]]
+    # wp_core_clone makes a second connection; as "clone" it would hide Clone::clone
+    name = "clone"
+    rename = "clone_connection"
