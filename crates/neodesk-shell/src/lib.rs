@@ -10,5 +10,6 @@ pub mod launcher;
 pub mod packages;
 pub mod shell;
 pub mod state;
+pub mod trace;
 pub mod ui;
 pub mod wallpaper;

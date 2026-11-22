@@ -26,13 +26,20 @@ import tempfile
 import time
 from pathlib import Path
 
-from tests.ui import shell_driver
+from tests.ui import shell_driver, volumes
 from tests.ui.shell_driver import PYTHON_HOST, ROOT, Shell, running, wait_for
 
 REPORT = ROOT / "reports" / "shell-measurements.json"
+OWNER_REPORT = ROOT / "reports" / "shell-measurements-owner-volumes.json"
 CONFIG = """[search]
 web_suggestions = false
 browser_history = false
+
+[dock]
+pinned = ["test-browser.desktop", "test-calculator.desktop"]
+"""
+OWNER_CONFIG = """[search]
+web_suggestions = false
 
 [dock]
 pinned = ["test-browser.desktop", "test-calculator.desktop"]
@@ -167,12 +174,17 @@ def transition(tmp_path: Path) -> dict[str, object]:
     }
 
 
-def measure(tmp_path: Path, command: list[str] | None, rounds: int) -> dict[str, object]:
-    """Every figure for the native process (``command`` None) or the reference."""
+def measure(tmp_path: Path, command: list[str] | None, rounds: int, *, owner: bool = False) -> dict[str, object]:
+    """Every figure for the native process (``command`` None) or the reference (``owner``: at the owner's volumes)."""
     found: dict[str, object] = {}
     for part in ("idle", "transition"):
         (tmp_path / part).mkdir(parents=True)
-    with running(tmp_path / "idle", CONFIG, gpu=True, command=command) as shell:
+    config, extra = CONFIG, {}
+    if owner:  # the browser history read on each opening, this machine's apps and icons, a full file index
+        home = tmp_path / "idle" / "home"
+        volumes.populate(home)
+        config, extra = OWNER_CONFIG, {"XDG_DATA_DIRS": f"{tmp_path / 'idle' / 'data'}:{volumes.DATA_DIRS}"}
+    with running(tmp_path / "idle", config, gpu=True, command=command, extra_env=extra) as shell:
         found["idle"] = idle(shell)
         found["key_to_screen"] = key_to_screen(shell, rounds)
         found["after_use"] = idle(shell)
@@ -186,6 +198,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--build", choices=["debug", "release"], default="release")
+    parser.add_argument("--volumes", choices=["fixtures", "owner"], default="fixtures")
     args = parser.parse_args()
     if args.build == "release":
         subprocess.run(  # noqa: S603 - builds the repository's own binaries
@@ -215,10 +228,13 @@ def main() -> int:
         "measured": time.strftime("%Y-%m-%d %H:%M"),
     }
     with tempfile.TemporaryDirectory(prefix="neodesk-measure-") as scratch:
-        report["native"] = measure(Path(scratch) / "native", None, args.rounds)
-        report["python"] = measure(Path(scratch) / "python", PYTHON_HOST, args.rounds)
-    REPORT.parent.mkdir(exist_ok=True)
-    REPORT.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        owner = args.volumes == "owner"
+        report["volumes"] = args.volumes
+        report["native"] = measure(Path(scratch) / "native", None, args.rounds, owner=owner)
+        report["python"] = measure(Path(scratch) / "python", PYTHON_HOST, args.rounds, owner=owner)
+    written = OWNER_REPORT if args.volumes == "owner" else REPORT
+    written.parent.mkdir(exist_ok=True)
+    written.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "method"}, indent=2))
     return 0
 

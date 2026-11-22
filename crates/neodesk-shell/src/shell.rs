@@ -211,6 +211,7 @@ impl Shell {
             Ok(request) => request,
             Err(err) => return send(stream, &ipc::reply_error(&err.to_string())),
         };
+        crate::trace::begin(&request.cmd, latency::started_of(&request.args));
         match (request.cmd.as_str(), &self.handover) {
             (cmd, Some(handover)) if Handover::hands_over(cmd) => handover.forward(stream, request),
             ("stats", Some(handover)) => handover.stats(stream, self.surfaces.latency.stats()),

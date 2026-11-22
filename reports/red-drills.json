@@ -1589,13 +1589,14 @@
       ],
       "expected": "test tried to run the real|assert .*makoctl",
       "baseline_exit": 0,
-      "mutated_sha256": "09bb82a18209e5c8148bb10febf393413c4fe990a3083624249ef0cdecba223d",
+      "mutated_sha256": "c867ba7573a47ad6391b29e1450807cb296b383656cc7a449f7c1b2471895c17",
       "mutated_exit": 1,
       "observed": "assert ran == [[\"makoctl",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 5.3
+      "seconds": 4.8,
+      "source_revision": "f5cb06d5e708629725228ceac6de3044db738af7"
     },
     "dock-click-away": {
       "name": "dock-click-away",
@@ -1763,14 +1764,12 @@
         "behaviour"
       ],
       "expected": "a dropdown's menu does not close Settings: False",
-      "baseline_exit": 0,
-      "mutated_sha256": "6580dcd0d6fe946ae8df07ef17534efb6fcb809700cb862bd95c12fcdfb0201d",
-      "mutated_exit": 1,
-      "observed": "a dropdown's menu does not close Settings: False",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 35.3
+      "baseline_exit": 1,
+      "ok": false,
+      "error": "baseline not green",
+      "output": "F                                                                        [100%]\n=================================== FAILURES ===================================\n___________________________ test_settings_behaviour ____________________________\n\nxdg_env = XdgDirs(home=PosixPath('/home/randy/.cache/neodesk-tests-shell/pytest-of-randy/pytest-26/test_settings_behaviour0/home.../pytest-of-randy/pytest-26/test_settings_behaviour0/home/.local/share'), runtime_dir=PosixPath('/tmp/nd-run-rutjclqn'))\ntmp_path = PosixPath('/home/randy/.cache/neodesk-tests-shell/pytest-of-randy/pytest-26/test_settings_behaviour0')\n\n    def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:\n>       assert run(\"settings_behaviour.py\", tmp_path, app_env(tmp_path, xdg_env) | {\"PYTHONPATH\": PYTHONPATH}) == [\n            \"opens on the requested page: True\",\n            \"a switch changes the real setting: True\",\n            \"advanced settings are behind an expander: True\",\n            \"an invalid value is explained and not saved: True\",\n            \"a refresh keeps a field being typed in: True\",\n            \"the sidebar stands apart from the page: True\",\n            \"every page fits one fixed sheet: True\",\n            \"the sidebar switches pages: True\",\n            \"a slider changes the real setting: True\",\n            \"pages re-read values changed elsewhere: True\",\n            \"the password field stays hidden until needed: True\",\n            \"Connect on a secured network asks for its password: True\",\n            \"a refused password is explained: True\",\n            \"the password connects: True\",\n            \"a nearby device can be paired: True\",\n            \"a screen dragged onto the other snaps beside it: True\",\n            \"the input level meter runs only while shown: True\",\n            \"a slider shows its track: True\",\n            \"a dropdown's menu does not close Settings: True\",\n        ]\nE       AssertionError: assert ['opens on th...e: True', ...] == ['opens on th...e: True', ...]\nE         \nE         At index 8 diff: 'a slider changes the real setting: False' != 'a slider changes the real setting: True'\nE         Use -v to get more diff\n\ntests/ui/test_settings.py:48: AssertionError\n=========================== short test summary info ============================\nFAILED tests/ui/test_settings.py::test_settings_behaviour - AssertionError: a...\n1 failed, 18 deselected in 12.08s\n",
+      "seconds": 12.7,
+      "source_revision": "f5cb06d5e708629725228ceac6de3044db738af7"
     },
     "apex-sequence": {
       "name": "apex-sequence",
@@ -3572,6 +3571,54 @@
       "ok": true,
       "seconds": 69.5,
       "source_revision": "3a61f5ff700381f54cace5fcbcb9d1536556edaa"
+    },
+    "dock-magnify-motion": {
+      "name": "dock-magnify-motion",
+      "claim": "AC-DOCKSET-2: the dock test rejects magnification under reduced motion",
+      "path": "src/neodesk/dock/window.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_dock.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "reduced motion turns magnification off: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "ccb972d85640503f777b707464b57ed9256294e682d8cc73be37abd987fbfddd",
+      "mutated_exit": 1,
+      "observed": "reduced motion turns magnification off: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 41.4,
+      "source_revision": "f5cb06d5e708629725228ceac6de3044db738af7"
+    },
+    "shell-launcher-rows-named": {
+      "name": "shell-launcher-rows-named",
+      "claim": "a screen reader hears each launcher result by what it says (the rows are named list items)",
+      "path": "crates/neodesk-shell/src/launcher/window.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_launcher.py",
+        "-k",
+        "named_and_reachable"
+      ],
+      "expected": "Calculator, Application",
+      "baseline_exit": 0,
+      "mutated_sha256": "e312f532b630b5e3c04363c6a791bb5acf99de911aaf4bab311c74bb47b62f6b",
+      "mutated_exit": 1,
+      "observed": "Calculator, Application",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 151.6,
+      "source_revision": "f5cb06d5e708629725228ceac6de3044db738af7"
     }
   }
 }

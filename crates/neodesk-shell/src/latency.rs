@@ -85,6 +85,8 @@ impl Latency {
             handler.replace(Some(id));
             return;
         };
+        crate::trace::mark(&format!("{kind}: shown, waiting for its frame"));
+        crate::trace::frame(&window);
         let this = self.clone();
         let kind = kind.to_owned();
         let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();

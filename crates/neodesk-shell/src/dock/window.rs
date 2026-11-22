@@ -210,7 +210,7 @@ impl Dock {
         ghost.set_visible(false);
         ghost.set_can_target(false);
         let card = sheet.card().clone();
-        card.set_visible(false);
+        card.set_child_visible(false);
         let inner = Rc::new(Inner {
             env,
             window,
@@ -988,6 +988,7 @@ impl Dock {
         let snapshot = gtk::Snapshot::new();
         for part in &parts {
             part.set_visible(true);
+            part.set_child_visible(true);
             let (_, natural) = part.preferred_size();
             let (width, height) = (natural.width().max(1), natural.height().max(1));
             part.allocate(width, height, -1, None);
@@ -996,9 +997,11 @@ impl Dock {
         if let Some(node) = snapshot.to_node() {
             let _ = renderer.render_texture(node, None);
         }
-        for part in &parts {
-            part.set_visible(false);
-        }
+        // The sheet stays visible to GTK but out of the layout and the drawing (child-visible off): its styles are
+        // kept up to date while it is put away, so an opening does not restyle it in the frame that shows it.
+        let [card, ghost] = parts;
+        card.set_child_visible(false);
+        ghost.set_visible(false);
     }
 
     /// Start (or turn round to) opening All applications.
@@ -1011,6 +1014,7 @@ impl Dock {
                 self.open(); // the arc bursts out while the sheet grows from it
             }
             self.inner.sheet.prepare_to_open(reduced);
+            crate::trace::mark("all-apps: app list and search ready");
             {
                 let mut state = self.inner.state.borrow_mut();
                 state.fold = Fold::Sheet;
@@ -1025,8 +1029,10 @@ impl Dock {
         }
         self.inner.state.borrow_mut().sheet_target = 1.0;
         self.set_full_screen(true);
+        crate::trace::mark("all-apps: surface asked to cover the output");
         self.inner.scrim.set_visible(true);
-        self.inner.sheet.card().set_visible(true);
+        self.inner.sheet.card().set_child_visible(true);
+        crate::trace::mark("all-apps: sheet shown");
         if reduced {
             self.inner.state.borrow_mut().sheet_p = 1.0;
             self.sheet_frame();
@@ -1188,7 +1194,7 @@ impl Dock {
         self.stop_flying();
         self.inner.ghost.set_visible(false);
         self.inner.scrim.set_visible(false);
-        self.inner.sheet.card().set_visible(false);
+        self.inner.sheet.card().set_child_visible(false);
         self.inner.sheet.set_morphing(false);
         self.inner.sheet.set_showing(false);
         for tile in self.inner.sheet.grid_tiles() {

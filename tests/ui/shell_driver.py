@@ -317,7 +317,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
         script = FAKE_RUN_AND_EXEC if run_launched else FAKE_SYSTEMD_RUN
         (tools / "systemd-run").write_text(script.format(record=launched), encoding="utf-8")
         (tools / "systemd-run").chmod(0o755)
-        home.mkdir()
+        home.mkdir(exist_ok=True)  # a test may have written into it first
         env = (
             session.env
             | {

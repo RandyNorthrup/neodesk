@@ -22,6 +22,7 @@ use super::calculator;
 use super::ranking::{self, Kind, Row, Sources};
 use super::web::{self, Websites};
 use crate::state::{self, USAGE_FILE, Usage};
+use crate::trace;
 use crate::ui::{a11y, overlay::Overlay, style};
 
 /// The pill's width.
@@ -221,11 +222,25 @@ impl Launcher {
     /// Get the surface ready at start-up, so that the first opening is not its first sight by GTK.
     ///
     /// Measured on the first opening after start: showing the surface took 10 to 14 ms (creating it, its styles,
-    /// the accessibility objects of every widget) against 0.9 ms later. The surface is created here and its
-    /// content styled and measured, without showing it.
+    /// the accessibility objects of every widget) against 0.9 ms later, and reading this machine's apps 30 ms. The
+    /// surface is created here, its content styled and measured without showing it, and the apps read.
     pub fn prepare(&self) {
+        self.read_apps_if_stale();
         WidgetExt::realize(self.inner.surface.window());
         let _ = self.inner.pill.measure(gtk::Orientation::Vertical, WIDTH_PX);
+    }
+
+    fn read_apps_if_stale(&self) {
+        let outdated = self.inner.state.borrow().apps_stale;
+        if outdated {
+            // GIO says when apps are installed or removed; reading them on every open cost ~30 ms
+            let installed = desktop_entries::installed();
+            let mut state = self.inner.state.borrow_mut();
+            state.apps = installed;
+            state.apps_stale = false;
+            drop(state);
+            trace::mark("launcher: apps read");
+        }
     }
 
     /// Open (with `query`) or close; returns whether it is now open.
@@ -235,20 +250,13 @@ impl Launcher {
             self.inner.surface.close();
             return false;
         }
-        let outdated = self.inner.state.borrow().apps_stale;
-        if outdated {
-            // GIO says when apps are installed or removed; reading them on every open cost ~30 ms
-            let installed = desktop_entries::installed();
-            let mut state = self.inner.state.borrow_mut();
-            state.apps = installed;
-            state.apps_stale = false;
-        }
+        self.read_apps_if_stale();
         let read_history = {
             let state = self.inner.state.borrow();
             state.settings.browser_history && state.websites.is_none()
         };
         if read_history {
-            self.read_websites();
+            self.read_websites_once_shown();
         }
         let height = self
             .inner
@@ -256,6 +264,7 @@ impl Launcher {
             .as_ref()
             .and_then(|c| c.focused_monitor().ok())
             .map_or(FALLBACK_SCREEN_HEIGHT, |m| m.logical_size().1);
+        trace::mark("launcher: focused monitor asked");
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // screen heights in pixels
         let top = (height as f64 * TOP_FRACTION) as i32;
         self.inner.surface.place_at_top(top);
@@ -263,10 +272,34 @@ impl Launcher {
         self.inner.scroller.set_max_content_height(MIN_RESULTS_PX.max(room));
         self.inner.entry.set_text(query);
         self.refresh(false);
+        trace::mark("launcher: results");
         self.inner.surface.open();
+        trace::mark("launcher: surface shown");
         self.inner.entry.grab_focus();
         self.inner.entry.set_position(-1);
         true
+    }
+
+    /// Read the browsers' history once the launcher's first frame is on screen.
+    ///
+    /// The reading runs on a worker, but it takes a core for about 100 ms (two profiles of 1 700 and 19 000 pages)
+    /// at the very moment the first frame is drawn: on a two-core laptop the frame waited for it. Websites are
+    /// only searched from the second character typed, so starting after the first frame costs nothing.
+    fn read_websites_once_shown(&self) {
+        let window = self.inner.surface.window().clone();
+        let Some(clock) = window.frame_clock() else {
+            self.read_websites(); // not realized: nothing to wait for
+            return;
+        };
+        let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+        let (once, weak) = (Rc::clone(&handler), self.weak());
+        let id = clock.connect_after_paint(move |clock| {
+            if let Some(id) = once.borrow_mut().take() {
+                clock.disconnect(id);
+            }
+            Self::with(&weak, Self::read_websites);
+        });
+        handler.replace(Some(id));
     }
 
     /// Read the browsers' history and bookmarks off the main loop; their results join the list when ready.
@@ -276,10 +309,16 @@ impl Launcher {
             state.websites_wanted += 1;
             (state.websites_wanted, web::profiles(&self.inner.dirs.config_home, &state.settings.browsers))
         };
-        let reading = gio::spawn_blocking(move || Websites::new(&profiles));
+        trace::mark("launcher: history reading started (on a worker)");
+        let reading = gio::spawn_blocking(move || {
+            let begun = std::time::Instant::now();
+            let websites = Websites::new(&profiles);
+            (websites, begun.elapsed())
+        });
         let weak = self.weak();
         glib::spawn_future_local(async move {
-            let Ok(websites) = reading.await else { return };
+            let Ok((websites, took)) = reading.await else { return };
+            trace::mark(&format!("launcher: history read (worker: {:.1} ms)", took.as_secs_f64() * 1000.0));
             Self::with(&weak, |launcher| launcher.websites_read(wanted, websites));
         });
     }
