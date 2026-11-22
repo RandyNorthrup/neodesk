@@ -40,22 +40,29 @@ pub fn round_digits(value: f64, digits: usize) -> f64 {
 /// exponent form below 1e-4 and from 1e6 (`1e-05`, `1.23457e+06`).
 #[must_use]
 pub fn format_g(value: f64) -> String {
-    const PRECISION: i32 = 6;
+    format_g_precision(value, 6)
+}
+
+/// A float as Python's `format(value, f".{precision}g")` writes it: `precision` significant digits, trailing
+/// zeros dropped, the exponent form below 1e-4 and from 10 to the power `precision`.
+#[must_use]
+pub fn format_g_precision(value: f64, precision: u8) -> String {
     const LOWEST_FIXED_EXPONENT: i32 = -4;
+    let precision = i32::from(precision.max(1));
     if value.is_nan() {
         return "nan".to_owned();
     }
     if value.is_infinite() {
         return if value > 0.0 { "inf" } else { "-inf" }.to_owned();
     }
-    let scientific = format!("{value:.prec$e}", prec = (PRECISION - 1).unsigned_abs() as usize);
+    let scientific = format!("{value:.prec$e}", prec = (precision - 1).unsigned_abs() as usize);
     let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
     let trim = |text: &str| -> String {
         if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_owned() } else { text.to_owned() }
     };
-    if (LOWEST_FIXED_EXPONENT..PRECISION).contains(&exponent) {
-        let decimals = (PRECISION - 1 - exponent).unsigned_abs() as usize;
+    if (LOWEST_FIXED_EXPONENT..precision).contains(&exponent) {
+        let decimals = (precision - 1 - exponent).unsigned_abs() as usize;
         trim(&format!("{value:.decimals$}"))
     } else {
         let sign = if exponent < 0 { '-' } else { '+' };

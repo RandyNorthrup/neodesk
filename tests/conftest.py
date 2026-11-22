@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -77,3 +78,19 @@ def _never_touch_the_real_desktop(tmp_path_factory: pytest.TempPathFactory, monk
             stub.chmod(0o755)
     monkeypatch.setenv("GSETTINGS_BACKEND", "memory")
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD_TIMEOUT_S = 1800
+
+
+@pytest.fixture(scope="session")
+def native_built() -> None:
+    """``cargo build`` of the native desktop process, the command and the test input (up to date: seconds)."""
+    subprocess.run(
+        ["cargo", "build", "--locked", "-p", "neodesk", "-p", "neodesk-shell", "--bins", "--examples"],  # noqa: S607
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        timeout=BUILD_TIMEOUT_S,
+    )

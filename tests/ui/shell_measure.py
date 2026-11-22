@@ -1,0 +1,227 @@
+"""Measure the desktop process against the Python warm host it replaces, on the headless test compositor.
+
+``python -m tests.ui.shell_measure [--rounds N] [--build debug|release]`` runs the same scenario against both, each in
+its own headless Sway on the machine's GPU (``harness.RENDER_NODE``) with the fixture apps and default settings
+(full animations), and writes reports/shell-measurements.json:
+
+* key to screen: the native ``neodesk`` command opens the dock, All applications and the launcher (a key press runs
+  exactly that); the host times each from the command's start (``started``) to the end of the first frame the
+  surface paints, and ``neodesk stats`` reports it (the measurement shipped in ``neodesk stats``).
+* idle: CPU time and wakeups (context switches of every thread) of the process and its children over IDLE_S while
+  the dock rests (its orb breathing at its low rate), and their memory (resident set, proportional set).
+* the transition: with Wayland's request log, the time between the dock surface's commits while All applications
+  grows out of the dock (the native process only: the Python host has no transition).
+"""
+
+import argparse
+import itertools
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from tests.ui import shell_driver
+from tests.ui.shell_driver import PYTHON_HOST, ROOT, Shell, running, wait_for
+
+REPORT = ROOT / "reports" / "shell-measurements.json"
+CONFIG = """[search]
+web_suggestions = false
+browser_history = false
+
+[dock]
+pinned = ["test-browser.desktop", "test-calculator.desktop"]
+"""
+SURFACES = {  # the command a key runs, how to tell it has closed again
+    "dock": (("dock", "toggle"), "All applications"),
+    "all-apps": (("apps",), "Search all applications"),
+    "launcher": (("launcher",), "Search"),
+}
+SETTLE_S = 3.0
+IDLE_S = 10.0
+CLOSING_S = 0.5
+CARGO = shutil.which("cargo") or "cargo"
+COMMIT = re.compile(r"\[(\d+):(\d+):(\d+\.\d+)\][^\n]*?-> wl_surface#(\d+)\.commit\(\)")  # wall clock
+SHEET_MS = 360  # the sheet grows in this long (crates/neodesk-shell/src/dock/motion.rs SHEET_MS, at speed 1)
+TRANSITION_S = 1.0  # waited out after the key: the transition and the frames after it
+TICKS = os.sysconf("SC_CLK_TCK")
+
+
+def descendants(pid: int) -> list[int]:
+    """``pid`` and every process under it."""
+    found = [pid]
+    for task in Path(f"/proc/{pid}/task").iterdir():
+        children = (task / "children").read_text().split()
+        for child in children:
+            found += descendants(int(child))
+    return found
+
+
+def cpu_and_switches(pids: list[int]) -> tuple[float, int]:
+    """Seconds of CPU used and context switches made so far by ``pids`` (all their threads)."""
+    seconds, switches = 0.0, 0
+    for pid in pids:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        seconds += (int(fields[11]) + int(fields[12])) / TICKS  # utime, stime
+        for task in Path(f"/proc/{pid}/task").iterdir():
+            for line in (task / "status").read_text().splitlines():
+                if line.startswith(("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches")):
+                    switches += int(line.split()[1])
+    return seconds, switches
+
+
+def memory_kib(pids: list[int]) -> dict[str, object]:
+    """Resident and proportional set sizes of ``pids`` together and each, in KiB."""
+    each: dict[str, dict[str, int]] = {}
+    for pid in pids:
+        sizes = {"rss_kib": 0, "pss_kib": 0}
+        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+            if line.startswith("Rss:"):
+                sizes["rss_kib"] = int(line.split()[1])
+            elif line.startswith("Pss:"):
+                sizes["pss_kib"] = int(line.split()[1])
+        name = " ".join(Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")[:3]).strip()
+        each[f"{pid} {Path(name.split()[0]).name} {' '.join(name.split()[1:])}".strip()] = sizes
+    return {
+        "rss_kib": sum(v["rss_kib"] for v in each.values()),
+        "pss_kib": sum(v["pss_kib"] for v in each.values()),
+        "each": each,
+    }
+
+
+def idle(shell: Shell) -> dict[str, object]:
+    """CPU, wakeups and memory while the dock rests."""
+    time.sleep(SETTLE_S)  # started up: the first frames and the app list are behind it
+    pids = descendants(shell.process.pid)
+    cpu0, sw0 = cpu_and_switches(pids)
+    time.sleep(IDLE_S)
+    cpu1, sw1 = cpu_and_switches(pids)
+    return {
+        "processes": len(pids),
+        "cpu_percent": round(100 * (cpu1 - cpu0) / IDLE_S, 2),
+        "wakeups_per_s": round((sw1 - sw0) / IDLE_S, 1),
+        **memory_kib(pids),
+    }
+
+
+def count(shell: Shell, kind: str) -> int:
+    """How many times the host has timed ``kind``."""
+    stats = shell.request("stats")
+    assert isinstance(stats, dict)
+    latency = stats["latency"]
+    assert isinstance(latency, dict)
+    figures = latency.get(kind)
+    return int(figures["count"]) if isinstance(figures, dict) else 0  # type: ignore[arg-type]
+
+
+def _press(shell: Shell, kind: str, words: tuple[str, ...], shows: str, done: int) -> None:
+    """The key opens ``kind`` (its ``done + 1``-th timing), then closes it again."""
+    assert shell.neodesk(*words).returncode == 0
+    assert wait_for(lambda: count(shell, kind) > done), f"{kind} was timed"
+    assert wait_for(lambda: bool(shell.showing(shows))), f"{kind} opened"
+    assert shell.neodesk(*words).returncode == 0
+    assert wait_for(lambda: not shell.showing(shows)), f"{kind} closed"
+    time.sleep(CLOSING_S)  # the closing motion has ended before the next key
+
+
+def key_to_screen(shell: Shell, rounds: int) -> dict[str, object]:
+    """Open and close each surface ``rounds`` times with the ``neodesk`` command; the host's figures."""
+    for kind, (words, shows) in SURFACES.items():
+        for done in range(rounds):
+            _press(shell, kind, words, shows, done)
+    stats = shell.request("stats")
+    assert isinstance(stats, dict)
+    latency = stats["latency"]
+    assert isinstance(latency, dict)
+    return {kind: latency[kind] for kind in SURFACES}
+
+
+def transition(tmp_path: Path) -> dict[str, object]:
+    """The intervals between the dock surface's frames while All applications grows out of it."""
+    with running(tmp_path, CONFIG, gpu=True, extra_env={"WAYLAND_DEBUG": "client"}) as shell:
+        time.sleep(SETTLE_S)
+        start = shell.log.stat().st_size
+        assert shell.neodesk("apps").returncode == 0
+        time.sleep(TRANSITION_S)
+        with shell.log.open("rb") as log:
+            log.seek(start)
+            written = log.read().decode(errors="replace")
+    commits: dict[str, list[float]] = {}
+    for hours, minutes, seconds, surface in COMMIT.findall(written):
+        stamp_ms = ((int(hours) * 60 + int(minutes)) * 60 + float(seconds)) * 1000
+        commits.setdefault(surface, []).append(stamp_ms)
+    frames = max(commits.values(), key=len)  # the dock's surface: the one drawing the motion
+    window = [t for t in frames if t - frames[0] <= SHEET_MS]
+    gaps = [b - a for a, b in itertools.pairwise(window)]
+    return {
+        "frames": len(window),
+        "frame_gaps_ms": [round(g, 1) for g in gaps],
+        "median_frame_ms": round(statistics.median(gaps), 1),
+        "worst_frame_ms": round(max(gaps), 1),
+        "frames_over_20ms": sum(1 for g in gaps if g > 20),
+    }
+
+
+def measure(tmp_path: Path, command: list[str] | None, rounds: int) -> dict[str, object]:
+    """Every figure for the native process (``command`` None) or the reference."""
+    found: dict[str, object] = {}
+    for part in ("idle", "transition"):
+        (tmp_path / part).mkdir(parents=True)
+    with running(tmp_path / "idle", CONFIG, gpu=True, command=command) as shell:
+        found["idle"] = idle(shell)
+        found["key_to_screen"] = key_to_screen(shell, rounds)
+        found["after_use"] = idle(shell)
+    if command is None:
+        found["transition"] = transition(tmp_path / "transition")
+    return found
+
+
+def main() -> int:
+    """Measure both and write the report."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--rounds", type=int, default=20)
+    parser.add_argument("--build", choices=["debug", "release"], default="release")
+    args = parser.parse_args()
+    if args.build == "release":
+        subprocess.run(  # noqa: S603 - builds the repository's own binaries
+            [
+                CARGO,
+                "build",
+                "--release",
+                "-q",
+                "-p",
+                "neodesk",
+                "-p",
+                "neodesk-shell",
+                "--bins",
+                "--example",
+                "test_input",
+            ],
+            cwd=ROOT,
+            check=True,
+        )
+        release = ROOT / "target" / "release"
+        shell_driver.BINARY, shell_driver.INPUT = release / "neodesk-shell", release / "examples" / "test_input"
+    report = {
+        "method": __doc__,
+        "build": args.build,
+        "rounds": args.rounds,
+        "gpu": True,
+        "measured": time.strftime("%Y-%m-%d %H:%M"),
+    }
+    with tempfile.TemporaryDirectory(prefix="neodesk-measure-") as scratch:
+        report["native"] = measure(Path(scratch) / "native", None, args.rounds)
+        report["python"] = measure(Path(scratch) / "python", PYTHON_HOST, args.rounds)
+    REPORT.parent.mkdir(exist_ok=True)
+    REPORT.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({k: v for k, v in report.items() if k != "method"}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

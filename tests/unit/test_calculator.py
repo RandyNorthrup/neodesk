@@ -26,6 +26,7 @@ TIME_LIMIT_S = 2.0  # the launcher calculates on every keystroke
         ("pi*2", "6.283185307"),
         ("10//3", "3"),
         ("2**0.5", "1.414213562"),
+        ("9^999 // 9^998", "9"),  # a power of 3170 bits is still worked out
         ("round(2.6)", "3"),
     ],
 )
@@ -41,6 +42,8 @@ def test_arithmetic(text: str, answer: str) -> None:
         "",
         "1/0",
         "9**9**9",
+        "((9^999)^999)^999",  # small exponents, a result of billions of digits: it hung the warm host
+        "(9^999)^999",
         "__import__('os').system('true')",
         "().__class__",
         "open('x')",

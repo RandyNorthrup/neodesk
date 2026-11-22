@@ -4,6 +4,7 @@
 pub mod compositor;
 pub mod config;
 pub mod desktop_entries;
+pub mod helper;
 pub mod ipc;
 pub mod launching;
 pub mod paths;

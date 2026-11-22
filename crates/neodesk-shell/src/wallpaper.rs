@@ -1,0 +1,322 @@
+//! The desktop background: one background-layer surface per monitor, redrawn when settings or monitors change.
+//!
+//! Choosing what a monitor shows (per-monitor images, the slideshow, a plain colour) is pure ([`background`]); the
+//! images are decoded off the main loop, and only when the image a surface shows changes.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::UNIX_EPOCH;
+
+use gtk::prelude::*;
+use gtk4_layer_shell::{KeyboardMode, Layer};
+use neodesk_core::config::{WallpaperConfig, expand_home};
+
+use crate::ui::layer;
+
+/// Image files a wallpaper may be.
+pub const IMAGE_SUFFIXES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+/// The slideshow is checked this often.
+pub const SLIDESHOW_CHECK_S: u32 = 60;
+const SECONDS_PER_MINUTE: f64 = 60.0;
+
+/// What one monitor shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Background {
+    /// None: the plain colour.
+    pub image: Option<PathBuf>,
+    /// The colour around and behind it.
+    pub colour: String,
+    /// How the image fits.
+    pub fit: String,
+}
+
+fn is_image(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_SUFFIXES.contains(&e.to_lowercase().as_str()))
+}
+
+/// An existing image file, or None.
+#[must_use]
+pub fn check_image(value: &str, home: &Path) -> Option<PathBuf> {
+    let path = expand_home(value, home).ok()?;
+    (path.is_file() && is_image(&path)).then_some(path)
+}
+
+/// OUTPUT=path entries (unreadable ones are skipped: a removed file must not blank the screen).
+#[must_use]
+pub fn per_monitor(entries: &[String], home: &Path) -> HashMap<String, PathBuf> {
+    let mut found = HashMap::new();
+    for entry in entries {
+        let (output, value) = entry.split_once('=').unwrap_or((entry, ""));
+        if !output.is_empty()
+            && !value.is_empty()
+            && let Some(path) = check_image(neodesk_core::pyrepr::strip(value), home)
+        {
+            found.insert(neodesk_core::pyrepr::strip(output).to_owned(), path);
+        }
+    }
+    found
+}
+
+/// Images in the slideshow folder, in name order.
+#[must_use]
+pub fn slideshow(folder: &str, home: &Path) -> Vec<PathBuf> {
+    if folder.is_empty() {
+        return Vec::new();
+    }
+    let Ok(root) = expand_home(folder, home) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut images: Vec<PathBuf> =
+        entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_file() && is_image(p)).collect();
+    images.sort();
+    images
+}
+
+/// What `output` shows at `now` (Unix seconds).
+#[must_use]
+pub fn background(settings: &WallpaperConfig, output: &str, home: &Path, now: f64) -> Background {
+    let shown =
+        |image: Option<PathBuf>| Background { image, colour: settings.colour.clone(), fit: settings.fit.clone() };
+    if settings.mode == "colour" {
+        return shown(None);
+    }
+    if let Some(specific) = per_monitor(&settings.per_monitor, home).remove(output) {
+        return shown(Some(specific));
+    }
+    let images = slideshow(&settings.slideshow_folder, home);
+    if !images.is_empty() {
+        #[allow(clippy::cast_precision_loss)] // minutes are at most 1440
+        let period = settings.slideshow_minutes as f64 * SECONDS_PER_MINUTE;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a slideshow step since 1970
+        let step = (now / period).floor() as u64;
+        let index = usize::try_from(step % images.len() as u64).unwrap_or(0);
+        return shown(images.get(index).cloned());
+    }
+    if !settings.image.is_empty() {
+        return shown(check_image(&settings.image, home));
+    }
+    shown(None)
+}
+
+fn content_fit(fit: &str) -> gtk::ContentFit {
+    match fit {
+        "fit" => gtk::ContentFit::Contain,
+        "centre" => gtk::ContentFit::ScaleDown,
+        "stretch" => gtk::ContentFit::Fill,
+        _ => gtk::ContentFit::Cover,
+    }
+}
+
+/// A connector as a CSS class name.
+fn css_name(output: &str) -> String {
+    let name: String = output.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+    if name.is_empty() { "default".to_owned() } else { name }
+}
+
+struct Surface {
+    window: gtk::Window,
+    picture: gtk::Picture,
+    provider: gtk::CssProvider,
+}
+
+type Shown = Option<(PathBuf, f64)>;
+
+struct State {
+    settings: WallpaperConfig,
+    home: PathBuf,
+    surfaces: HashMap<String, Surface>,
+    images: HashMap<String, Shown>,
+    monitors: gio::ListModel,
+    unnamed: Vec<gtk::gdk::Monitor>,
+}
+
+/// Background surfaces for every monitor.
+#[derive(Clone)]
+pub struct Wallpaper {
+    state: Rc<RefCell<State>>,
+}
+
+fn unix_now() -> f64 {
+    crate::state::now()
+}
+
+impl Wallpaper {
+    /// Create the surfaces' keeper (call [`Wallpaper::sync`] to put them on screen).
+    #[must_use]
+    pub fn new(settings: WallpaperConfig, home: PathBuf, display: &gtk::gdk::Display) -> Self {
+        let monitors = display.monitors();
+        let wallpaper = Self {
+            state: Rc::new(RefCell::new(State {
+                settings,
+                home,
+                surfaces: HashMap::new(),
+                images: HashMap::new(),
+                monitors: monitors.clone(),
+                unnamed: Vec::new(),
+            })),
+        };
+        let weak = Rc::downgrade(&wallpaper.state);
+        monitors.connect_items_changed(move |_, _, _, _| {
+            if let Some(state) = weak.upgrade() {
+                Self { state }.sync();
+            }
+        });
+        let weak = Rc::downgrade(&wallpaper.state);
+        glib::timeout_add_seconds_local(SLIDESHOW_CHECK_S, move || {
+            let Some(state) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let slideshow = !state.borrow().settings.slideshow_folder.is_empty();
+            if slideshow {
+                Self { state }.sync();
+            }
+            glib::ControlFlow::Continue
+        });
+        wallpaper
+    }
+
+    /// Redraw with new settings.
+    pub fn update(&self, settings: WallpaperConfig) {
+        self.state.borrow_mut().settings = settings;
+        self.sync();
+    }
+
+    /// Match the surfaces to the monitors and draw the right background on each.
+    pub fn sync(&self) {
+        let monitors = self.state.borrow().monitors.clone();
+        let mut present: Vec<(String, gtk::gdk::Monitor)> = Vec::new();
+        for monitor in (0..monitors.n_items()).filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>()) {
+            match monitor.connector() {
+                Some(name) if !name.is_empty() => present.push((name.to_string(), monitor)),
+                _ => {
+                    // GTK lists a new monitor before it knows its name: its surface is made once it does (made
+                    // without a name, it stayed nameless and a second surface came for the name: fixed in both).
+                    let mut state = self.state.borrow_mut();
+                    if !state.unnamed.contains(&monitor) {
+                        state.unnamed.push(monitor.clone());
+                        let weak = Rc::downgrade(&self.state);
+                        monitor.connect_connector_notify(move |_| {
+                            if let Some(state) = weak.upgrade() {
+                                Self { state }.sync();
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        let gone: Vec<String> = {
+            let state = self.state.borrow();
+            state.surfaces.keys().filter(|name| !present.iter().any(|(n, _)| n == *name)).cloned().collect()
+        };
+        for name in gone {
+            let mut state = self.state.borrow_mut();
+            if let Some(surface) = state.surfaces.remove(&name) {
+                surface.window.destroy();
+            }
+            state.images.remove(&name);
+        }
+        for (name, monitor) in &present {
+            if !self.state.borrow().surfaces.contains_key(name) {
+                let surface = Self::surface(monitor, name);
+                self.state.borrow_mut().surfaces.insert(name.clone(), surface);
+            }
+            let (chosen, window, picture, provider) = {
+                let state = self.state.borrow();
+                let surface = &state.surfaces[name];
+                (
+                    background(&state.settings, name, &state.home, unix_now()),
+                    surface.window.clone(),
+                    surface.picture.clone(),
+                    surface.provider.clone(),
+                )
+            };
+            provider.load_from_string(&format!(
+                "window.wallpaper-{} {{ background: {}; }}",
+                css_name(name),
+                chosen.colour
+            ));
+            picture.set_content_fit(content_fit(&chosen.fit));
+            self.show_image(name, &picture, chosen.image.as_deref());
+            window.present();
+        }
+    }
+
+    /// Show `image` on `picture`, decoded off the main loop; nothing to do when it is already shown.
+    fn show_image(&self, name: &str, picture: &gtk::Picture, image: Option<&Path>) {
+        let wanted: Shown = image.and_then(|path| {
+            let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+            let seconds = modified.duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+            Some((path.to_path_buf(), seconds)) // gone: the colour shows, as for no image
+        });
+        if self.state.borrow().images.get(name) == Some(&wanted) {
+            return;
+        }
+        self.state.borrow_mut().images.insert(name.to_owned(), wanted.clone());
+        let Some((path, _)) = wanted.clone() else {
+            picture.set_paintable(None::<&gtk::gdk::Paintable>);
+            return;
+        };
+        let decoding =
+            gio::spawn_blocking(move || gtk::gdk::Texture::from_filename(&path).map_err(|e| e.message().to_owned()));
+        let (weak, picture, name) = (Rc::downgrade(&self.state), picture.clone(), name.to_owned());
+        glib::spawn_future_local(async move {
+            let Ok(decoded) = decoding.await else { return };
+            let Some(state) = weak.upgrade() else { return };
+            if state.borrow().images.get(&name) != Some(&wanted) {
+                return; // another image was asked for meanwhile
+            }
+            match decoded {
+                Ok(texture) => picture.set_paintable(Some(&texture)),
+                Err(message) => {
+                    let shown = wanted.as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default();
+                    glib::g_warning!("neodesk-shell", "the wallpaper {shown} could not be shown: {message}");
+                    picture.set_paintable(None::<&gtk::gdk::Paintable>);
+                }
+            }
+        });
+    }
+
+    fn surface(monitor: &gtk::gdk::Monitor, name: &str) -> Surface {
+        let window = gtk::Window::builder().title(format!("Wallpaper {name}")).build();
+        window.add_css_class(&format!("wallpaper-{}", css_name(name)));
+        layer::init(&window, "neodesk-wallpaper", Layer::Background, KeyboardMode::None);
+        layer::anchor(&window, &layer::ALL_EDGES, &[]);
+        layer::cover_others(&window);
+        layer::set_monitor(&window, Some(monitor));
+        let picture = gtk::Picture::builder().can_shrink(true).hexpand(true).vexpand(true).build();
+        window.set_child(Some(&picture));
+        let provider = crate::ui::style::add_provider("", gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
+        Surface { window, picture, provider }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(mode: &str) -> WallpaperConfig {
+        WallpaperConfig { mode: mode.to_owned(), ..WallpaperConfig::default() }
+    }
+
+    #[test]
+    fn a_monitor_shows_its_own_image_then_the_slideshow_then_the_image_then_the_colour() {
+        let home = tempfile::tempdir().unwrap();
+        let (a, b, c) = (home.path().join("a.png"), home.path().join("shows/b.JPG"), home.path().join("shows/c.webp"));
+        std::fs::create_dir(home.path().join("shows")).unwrap();
+        for path in [&a, &b, &c] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        std::fs::write(home.path().join("shows/notes.txt"), b"x").unwrap();
+        assert_eq!(background(&settings("colour"), "eDP-1", home.path(), 0.0).image, None);
+        let mut chosen = settings("image");
+        chosen.image = "~/a.png".to_owned();
+        assert_eq!(background(&chosen, "eDP-1", home.path(), 0.0).image, Some(a.clone()));
+        chosen.slideshow_folder = "~/shows".to_owned();
+        assert_eq!(background(&chosen, "eDP-1", home.path(), 0.0).image, Some(b.clone()));
+        assert_eq!(background(&chosen, "eDP-1", home.path(), 30.0 * 60.0).image, Some(c));
+        chosen.per_monitor = vec!["eDP-1 = ~/a.png".to_owned(), "HDMI-A-1=~/gone.png".to_owned()];
+        assert_eq!(background(&chosen, "eDP-1", home.path(), 0.0).image, Some(a));
+        assert_eq!(background(&chosen, "HDMI-A-1", home.path(), 0.0).image, Some(b));
+        assert_eq!(css_name("HDMI-A-1"), "HDMI-A-1");
+        assert_eq!(css_name(""), "default");
+    }
+}

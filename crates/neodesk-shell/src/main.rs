@@ -1,0 +1,80 @@
+//! `neodesk-shell`: NeoDesk's resident desktop process (`neodesk warm` runs it; `neodesk-warm.service` starts it).
+//!
+//! It serves `$XDG_RUNTIME_DIR/neodesk-warm.sock` with the Python warm host's requests and replies. If the compositor
+//! goes away, GTK closes the display and the process exits so systemd starts a fresh one; SIGTERM and SIGINT end it
+//! cleanly (the socket is removed).
+
+use std::cell::RefCell;
+use std::os::fd::AsRawFd;
+use std::process::ExitCode;
+use std::rc::Rc;
+
+use gio::prelude::*;
+use gtk::prelude::*;
+use neodesk_core::ipc::{self, Listening};
+use neodesk_core::paths;
+use neodesk_shell::shell::Shell;
+
+const APP_ID: &str = "org.neodesk.Warm";
+
+fn fail(message: &str) -> ExitCode {
+    glib::g_critical!("neodesk-shell", "{message}");
+    ExitCode::FAILURE
+}
+
+fn main() -> ExitCode {
+    let dirs = match paths::resolve() {
+        Ok(dirs) => dirs,
+        Err(err) => return fail(&err.to_string()),
+    };
+    // Single instance is enforced by the socket, not D-Bus.
+    let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::NON_UNIQUE);
+    let socket = match dirs.socket(ipc::WARM_SOCKET) {
+        Ok(socket) => socket,
+        Err(err) => return fail(&err.to_string()),
+    };
+    let listening = match Listening::at(&socket) {
+        Ok(listening) => Rc::new(listening),
+        Err(err) => return fail(&err.to_string()),
+    };
+    if gtk::init().is_err() {
+        return fail("no Wayland display: the warm host must run inside the graphical session");
+    }
+    let Some(display) = gtk::gdk::Display::default() else {
+        return fail("no Wayland display: the warm host must run inside the graphical session");
+    };
+    for signal in [nix::sys::signal::Signal::SIGTERM, nix::sys::signal::Signal::SIGINT] {
+        let quitting = app.downgrade();
+        glib_unix::unix_signal_add_local(signal as i32, move || {
+            if let Some(app) = quitting.upgrade() {
+                app.quit();
+            }
+            glib::ControlFlow::Break
+        });
+    }
+    let quitting = app.downgrade();
+    display.connect_closed(move |_, _| {
+        if let Some(app) = quitting.upgrade() {
+            app.quit();
+        }
+    });
+    let shell = match Shell::new(&dirs, &display) {
+        Ok(shell) => Rc::new(shell),
+        Err(_) => return fail("no display: NeoDesk surfaces need the graphical session"),
+    };
+    let (serving, server) = (Rc::clone(&shell), Rc::clone(&listening));
+    let serving_source =
+        glib_unix::unix_fd_add_local(listening.listener.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
+            serving.serve_one(&server.listener);
+            glib::ControlFlow::Continue
+        });
+    let held: RefCell<Option<gio::ApplicationHoldGuard>> = RefCell::default();
+    app.connect_activate(move |app| {
+        held.replace(Some(app.hold())); // resident: stay alive with no windows
+    });
+    let status = app.run_with_args::<&str>(&[]);
+    shell.stop();
+    serving_source.remove(); // the socket goes with the last reference to it, which this watch held
+    drop(listening);
+    if status == glib::ExitCode::SUCCESS { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

@@ -1,4 +1,10 @@
-"""Every resident NeoDesk surface, created once in the warm host, and the requests that drive them."""
+"""Every resident NeoDesk surface, created once in the warm host, and the requests that drive them.
+
+Settings, the key OSD, the power menu and the window switcher are built by ``Rest``: the Python warm host
+(``Surfaces``) has them beside the dock, the launcher and All applications, and while the native desktop process
+(neodesk-shell) has taken those over, its Python helper (``Handover``, run by ``neodesk.handover``) serves Rest
+alone.
+"""
 
 import logging
 from collections.abc import Callable
@@ -84,42 +90,23 @@ def _bluetooth(desktop: Desktop) -> bt.Bluetooth | None:
         return None  # no system bus: the Bluetooth page says so
 
 
-class Surfaces:
-    """One session's stylesheet, wallpaper, dock, launcher, switcher, power menu, All applications, Settings, OSD."""
+class Rest:
+    """Settings, the key OSD, the power menu and the window switcher, with what they share (the prompt, Wi-Fi)."""
 
-    def __init__(self, xdg: paths.XdgDirs) -> None:
-        """Create and show the resident surfaces."""
-        cfg = config.load(xdg.config_file)
-        self.latency = latency.Latency()  # key-to-screen times, for `neodesk stats`
-        self.stylesheet = Stylesheet(model.builtin(cfg.appearance.theme), cfg.appearance)
-        theming.use(self.stylesheet.theme)  # the recreated surfaces' rose gold CSS, in the same theme
-        self.compositor = Hyprland()
-        self.wallpaper = Wallpaper(cfg.wallpaper, str(xdg.home))
-        self.wallpaper.show()
-        self.launcher = Launcher(Environment(xdg, cfg.search, self.compositor))
+    def __init__(
+        self,
+        xdg: paths.XdgDirs,
+        compositor: Hyprland,
+        desktop: Desktop,
+        hypr: HyprStore,
+        restyle: appearance.Restyle,
+    ) -> None:
+        """Create the surfaces (hidden until asked for); ``restyle`` applies a theme chosen in Settings."""
+        self.desktop = desktop
+        self.compositor = compositor
         self.power_menu = PowerMenu(power_actions.Session(self.compositor).run)
         self.switcher = Switcher(self.compositor, xdg.state_dir)
-        self.dock = Dock(
-            self.stylesheet.theme,
-            cfg.dock,
-            cfg.appearance.animations != "full",
-            launching.launch_app,
-            self._open_all_apps,
-        )
-        self.all_apps = AllApps(xdg, on_pins_changed=self._pins_changed)
-        GLib.idle_add(self._prepare_all_apps)  # once the session is up, off the critical path
-        self.dock.set_pins(resolve_pins(cfg.dock, desktop_entries.installed()))
-        self.dock.follow_installed_apps()
-        self.dock.show()
-        self.desktop = Desktop(xdg)
-        self.desktop.on_config_changed.append(self._config_changed)
-        self._applied = cfg  # the settings the surfaces show (a save by Settings is applied once, not again)
-        self.config_follow = config_watch.Follow(xdg.config_file, self._file_changed, "the warm host")
-        hypr = HyprStore(xdg, self.compositor.eval_lua, self.compositor.reload)
-        try:
-            dock_page.apply_wake_key(hypr, cfg.dock.wake_key)
-        except CompositorError:
-            log.exception("could not bind the dock key in Hyprland; tapping Super will not open the dock")
+        self._restyle = restyle
         self.prompt = prompt.Prompt()
         lights = osd_actions.system_lights()
         self.osd = Osd(lights, Players(Gio.bus_get_sync(Gio.BusType.SESSION, None)))
@@ -183,6 +170,96 @@ class Surfaces:
     def _login_pages(self) -> bool:
         return self.desktop.load().network.open_login_pages
 
+    def handlers(self, latency_record: latency.Latency) -> dict[str, ipc.Handler]:
+        """The requests these surfaces answer, timed from the key press to the frame that shows them."""
+        return {
+            "power-menu": _timed(
+                latency_record,
+                "power-menu",
+                lambda _args: {"open": self.power_menu.toggle()},
+                lambda: self.power_menu.window,
+            ),
+            "switcher": _timed(
+                latency_record,
+                "switcher",
+                lambda args: {"open": self.switcher.toggle(*_switcher_args(args))},
+                lambda: self.switcher.window,
+            ),
+            "settings": _timed(
+                latency_record,
+                "settings",
+                lambda args: {"open": self.settings.toggle(_text(args, "page") or None)},
+                lambda: self.settings.surface.window,
+            ),
+            "osd": _timed(latency_record, "osd", self.osd.request, lambda: self.osd.window),
+        }
+
+
+def _timed(
+    latency_record: latency.Latency, kind: str, handler: ipc.Handler, window: Callable[[], Gtk.Window]
+) -> ipc.Handler:
+    """``handler``, and the time from the key press to the frame that shows what it opened (ui.latency)."""
+
+    def run(args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
+        result = handler(args)
+        if not (isinstance(result, dict) and result.get("open") is False):  # nothing appeared when it closed
+            latency_record.watch(kind, window(), latency.started_of(args))
+        return result
+
+    return run
+
+
+def _theme_request(restyle: Callable[[model.Theme], None], args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
+    """IPC: switch NeoDesk's own colours to the named theme."""
+    key = args.get("theme")
+    if not isinstance(key, str):
+        msg = "theme: expected a theme name"
+        raise ValueError(msg)  # noqa: TRY004 - a bad request argument; ipc.dispatch reports ValueErrors
+    try:
+        restyle(model.builtin(key))
+    except model.ThemeError as err:
+        raise ValueError(str(err)) from err
+    return {"theme": key}
+
+
+class Surfaces:
+    """One session's stylesheet, wallpaper, dock, launcher, switcher, power menu, All applications, Settings, OSD."""
+
+    def __init__(self, xdg: paths.XdgDirs) -> None:
+        """Create and show the resident surfaces."""
+        cfg = config.load(xdg.config_file)
+        self.latency = latency.Latency()  # key-to-screen times, for `neodesk stats`
+        self.stylesheet = Stylesheet(model.builtin(cfg.appearance.theme), cfg.appearance)
+        theming.use(self.stylesheet.theme)  # the recreated surfaces' rose gold CSS, in the same theme
+        self.compositor = Hyprland()
+        self.wallpaper = Wallpaper(cfg.wallpaper, str(xdg.home))
+        self.wallpaper.show()
+        self.launcher = Launcher(Environment(xdg, cfg.search, self.compositor))
+        self.dock = Dock(
+            self.stylesheet.theme,
+            cfg.dock,
+            cfg.appearance.animations != "full",
+            launching.launch_app,
+            self._open_all_apps,
+        )
+        self.all_apps = AllApps(xdg, on_pins_changed=self._pins_changed)
+        GLib.idle_add(self._prepare_all_apps)  # once the session is up, off the critical path
+        self.dock.set_pins(resolve_pins(cfg.dock, desktop_entries.installed()))
+        self.dock.follow_installed_apps()
+        self.dock.show()
+        self.desktop = Desktop(xdg)
+        self.desktop.on_config_changed.append(self._config_changed)
+        self._applied = cfg  # the settings the surfaces show (a save by Settings is applied once, not again)
+        self.config_follow = config_watch.Follow(xdg.config_file, self._file_changed, "the warm host")
+        hypr = HyprStore(xdg, self.compositor.eval_lua, self.compositor.reload)
+        try:
+            dock_page.apply_wake_key(hypr, cfg.dock.wake_key)
+        except CompositorError:
+            log.exception("could not bind the dock key in Hyprland; tapping Super will not open the dock")
+        self.rest = Rest(xdg, self.compositor, self.desktop, hypr, self._restyle)
+        self.power_menu, self.switcher, self.settings = self.rest.power_menu, self.rest.switcher, self.rest.settings
+        self.prompt, self.osd, self.connectivity = self.rest.prompt, self.rest.osd, self.rest.connectivity
+
     def _open_all_apps(self) -> None:
         self.all_apps.open()
 
@@ -218,15 +295,7 @@ class Surfaces:
 
     def restyle(self, args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
         """IPC: switch NeoDesk's own colours to the named theme."""
-        key = args.get("theme")
-        if not isinstance(key, str):
-            msg = "theme: expected a theme name"
-            raise ValueError(msg)  # noqa: TRY004 - a bad request argument; ipc.dispatch reports ValueErrors
-        try:
-            self._restyle(model.builtin(key))
-        except model.ThemeError as err:
-            raise ValueError(str(err)) from err
-        return {"theme": key}
+        return _theme_request(self._restyle, args)
 
     def dock_request(self, args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
         """IPC: wake the orb or open/close the dock."""
@@ -242,7 +311,10 @@ class Surfaces:
 
     def handlers(self) -> dict[str, ipc.Handler]:
         """The requests the warm host answers for these surfaces."""
-        timed = self._timed
+
+        def timed(kind: str, handler: ipc.Handler, window: Callable[[], Gtk.Window]) -> ipc.Handler:
+            return _timed(self.latency, kind, handler, window)
+
         return {
             "theme": self.restyle,
             "launcher": timed(
@@ -250,34 +322,49 @@ class Surfaces:
                 lambda args: {"open": self.launcher.toggle(_text(args, "query"))},
                 lambda: self.launcher.surface.window,
             ),
-            "power-menu": timed(
-                "power-menu", lambda _args: {"open": self.power_menu.toggle()}, lambda: self.power_menu.window
-            ),
-            "switcher": timed(
-                "switcher",
-                lambda args: {"open": self.switcher.toggle(*_switcher_args(args))},
-                lambda: self.switcher.window,
-            ),
             "dock": timed("dock", self.dock_request, lambda: self.dock.window),
             "all-apps": timed(
                 "all-apps", lambda _args: {"open": self.all_apps.toggle()}, lambda: self.all_apps.surface.window
             ),
-            "settings": timed(
-                "settings",
-                lambda args: {"open": self.settings.toggle(_text(args, "page") or None)},
-                lambda: self.settings.surface.window,
-            ),
-            "osd": timed("osd", self.osd.request, lambda: self.osd.window),
+            **self.rest.handlers(self.latency),
             "stats": lambda _args: {"latency": self.latency.stats()},
         }
 
-    def _timed(self, kind: str, handler: ipc.Handler, window: Callable[[], Gtk.Window]) -> ipc.Handler:
-        """``handler``, and the time from the key press to the frame that shows what it opened (ui.latency)."""
 
-        def run(args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:
-            result = handler(args)
-            if not (isinstance(result, dict) and result.get("open") is False):  # nothing appeared when it closed
-                self.latency.watch(kind, window(), latency.started_of(args))
-            return result
+class Handover:
+    """The Python helper of the native desktop process: Rest, styled and themed like the native surfaces.
 
-        return run
+    The native process applies the dock, launcher and wallpaper settings itself; this process follows the config file
+    only for the look of its own surfaces, and takes the theme requests the native process passes on.
+    """
+
+    def __init__(self, xdg: paths.XdgDirs) -> None:
+        """Create the surfaces Rest builds, in the configured theme."""
+        cfg = config.load(xdg.config_file)
+        self.latency = latency.Latency()
+        self.stylesheet = Stylesheet(model.builtin(cfg.appearance.theme), cfg.appearance)
+        theming.use(self.stylesheet.theme)
+        self.compositor = Hyprland()
+        self.desktop = Desktop(xdg)
+        self._applied = cfg.appearance
+        self.config_follow = config_watch.Follow(xdg.config_file, self._file_changed, "the Python part of NeoDesk")
+        hypr = HyprStore(xdg, self.compositor.eval_lua, self.compositor.reload)
+        self.rest = Rest(xdg, self.compositor, self.desktop, hypr, self._restyle)
+
+    def _restyle(self, theme: model.Theme, look: config.AppearanceConfig | None = None) -> None:
+        """These surfaces in ``theme`` (and the glass ``look``)."""
+        self.stylesheet.use(theme, look)
+        theming.use(self.stylesheet.theme)
+
+    def _file_changed(self, changed: config.Config) -> None:
+        if changed.appearance != self._applied:
+            self._applied = changed.appearance
+            self._restyle(model.builtin(changed.appearance.theme), changed.appearance)
+
+    def handlers(self) -> dict[str, ipc.Handler]:
+        """The requests the native process hands over, a theme to follow, and these surfaces' measurements."""
+        return {
+            **self.rest.handlers(self.latency),
+            "theme": lambda args: _theme_request(self._restyle, args),
+            "stats": lambda _args: {"latency": self.latency.stats()},
+        }

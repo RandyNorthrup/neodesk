@@ -24,6 +24,9 @@ STARTUP_TIMEOUT_S = 10.0
 SOCKET_ROOT = "/tmp"  # noqa: S108 - private 0700 folder created with mkdtemp
 POLL_INTERVAL_S = 0.05
 SWAY_CONFIG = "output HEADLESS-1 resolution 1280x800 scale 1\n"
+# The machine's GPU, for measurements that need real rendering (frame times, key-to-screen latency): the headless
+# output is drawn on the render node, and clients then render on the GPU too. Nothing is shown on any screen.
+RENDER_NODE = Path("/dev/dri/renderD128")
 # A session bus without service directories: nothing installed on the machine (portals, notification daemons) is
 # started by a test; a test that needs a service brings a mock of it.
 BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
@@ -82,8 +85,11 @@ def _session_bus(runtime: Path, env: dict[str, str]) -> Bus:
 
 
 @contextlib.contextmanager
-def headless_sway(workdir: Path) -> Iterator[Session]:
-    """Start Sway headless with a private runtime dir under ``workdir``; stop it on exit."""
+def headless_sway(workdir: Path, *, gpu: bool = False) -> Iterator[Session]:
+    """Start Sway headless with a private runtime dir under ``workdir``; stop it on exit.
+
+    With ``gpu``, the output is rendered on the machine's GPU (``RENDER_NODE``) instead of in software.
+    """
     sway = shutil.which("sway")
     if sway is None:
         msg = "sway is not installed"
@@ -100,7 +106,7 @@ def headless_sway(workdir: Path) -> Iterator[Session]:
     env |= {
         "XDG_RUNTIME_DIR": str(runtime),
         "WLR_BACKENDS": "headless",
-        "WLR_RENDERER": "pixman",
+        "WLR_RENDERER": "gles2" if gpu else "pixman",
         "WLR_LIBINPUT_NO_DEVICES": "1",
         "GDK_BACKEND": "wayland",
         # One compiled-shader cache for every session: each test has its own HOME, so Mesa's default cache was
@@ -108,6 +114,11 @@ def headless_sway(workdir: Path) -> Iterator[Session]:
         # timeouts under load). The cache holds only Mesa's compiled shaders.
         "MESA_SHADER_CACHE_DIR": str(Path(tempfile.gettempdir()) / "neodesk-test-mesa-shaders"),
     }
+    if gpu:
+        if not RENDER_NODE.exists():
+            msg = f"no GPU render node at {RENDER_NODE}"
+            raise CompositorUnavailableError(msg)
+        env["WLR_RENDER_DRM_DEVICE"] = str(RENDER_NODE)
     log = (workdir / "sway.log").open("w")
     bus = _session_bus(runtime, env)
     try:

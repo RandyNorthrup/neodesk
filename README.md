@@ -45,7 +45,7 @@ To use NeoDesk's bar instead of Waybar, run `neodesk migrate --bar` (`--bar --ro
 | `neodesk config show` | Print every effective setting |
 | `neodesk config path` | Print the config file's location |
 | `neodesk --version` | Print NeoDesk's version |
-| `neodesk warm` | Run the resident host (normally started by `neodesk-warm.service`) |
+| `neodesk warm` | Run the resident host, the native desktop process `neodesk-shell` (normally started by `neodesk-warm.service`) |
 | `neodesk bar` | Run the bar in place of Waybar (normally `neodesk-bar.service`); exits at once while `[bar] enabled = false` |
 | `neodesk ping` | Check that the resident host answers |
 | `neodesk launcher [QUERY]` | Open or close the launcher (bind it to Super+Space; the same key closes it) |
