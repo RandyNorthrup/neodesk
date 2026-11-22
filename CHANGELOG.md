@@ -99,6 +99,8 @@ All notable changes to NeoDesk are recorded here. The format follows
   the bar's rollback waits for it.
 
 ### Changed
+- `neodesk warm` runs the native desktop process (`neodesk-shell`): All applications grows out of the dock and gathers
+  back into it.
 - NeoDesk is becoming fully native (Rust). The `neodesk` command every key runs is native: a key reaches NeoDesk in
   about a millisecond (it took 158 ms). The file index is native (`neodesk-indexer`): about 3× faster to build,
   about 5× less memory (8 MB at 200 000 entries), no wake-ups at idle, and the same index file.
@@ -109,6 +111,10 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- The calculator no longer hangs on huge powers; the awake orb draws every frame at 60 Hz; Esc closes All
+  applications while its search has the keyboard; a monitor without a name no longer gets a stray wallpaper window;
+  the launcher no longer closes itself when reopened at once; with reduced motion, turning All applications' card
+  gives the keyboard to the side you see.
 - Theme apply: a template you edited with a mistake, or a config file that is not UTF-8, now fails only that program
   instead of stopping the whole apply; a failed first adoption is undone so the next apply tries again; the login
   screen waits for the administrator password instead of failing after 10 s; a corrupt theme state file is

@@ -144,9 +144,9 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 176 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 51 more |
+| `E402` | 177 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 52 more |
 | `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
-| `PLC0415` | 20 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
+| `PLC0415` | 21 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `handover.py`, `warm.py` |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
 | `FBT003` | 10 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `PLR2004` | 5 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `bar/tray.py`, `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
@@ -266,6 +266,14 @@ Progress:
   settings store, each reproduced from `tests/conformance/{theme,compositor,desktop_entries}_cases.json`; seven
   defects found were fixed in both implementations. Atomic writes now keep a replaced file's mode and write through
   a symlink (dotfile managers keep their links), in both.
+- **Step 4, wave 1: the desktop process** (2026-11-22): `crates/neodesk-shell` runs `neodesk warm`: the dock and
+  All applications on one surface with the agreed transition, the launcher, the wallpaper and the UI kit; Settings,
+  the key OSD, the power menu and the switcher are served by a Python helper behind it until they are native
+  (`docs/native/shell.md`). It matches the Python host's pixels (10 goldens and the prompt) and behaviour driven
+  from outside; 19 drills. Key to screen, median: dock 12.7 ms, All applications 30.8 ms, launcher 18.3 ms.
+  Memory 143 MB resident (Python host 189 MB). Six defects fixed in both. **Open** (not yet at the standard): the
+  first opening after start (up to 131 ms) and its one dropped transition frame; native medians above Python's for
+  All applications and the launcher; launcher rows without accessible names.
 - **Step 2, the file index** (2026-11-21, ported, certification pending its follow-ups): `crates/neodesk-indexer`
   writes the reference's index file byte for byte and each implementation reads the other's; socket replies are
   compared request by request; the service and live-update suites drive both. At 200 000 entries: 8.3 MB peak RSS
