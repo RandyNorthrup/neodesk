@@ -62,6 +62,12 @@ pub fn install(display: &gdk::Display, key: &'static str, css: &'static str, pri
     });
 }
 
+/// The theme the recreated surfaces are shown in (None: Rose Gold, the colours their CSS is written in).
+#[must_use]
+pub fn current() -> Option<Theme> {
+    STATE.with_borrow(|state| state.theme.clone())
+}
+
 /// Show the bar in `theme` from now on, recolouring everything already installed.
 pub fn use_theme(theme: Theme) {
     STATE.with_borrow_mut(|state| {

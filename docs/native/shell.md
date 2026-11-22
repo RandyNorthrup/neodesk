@@ -26,15 +26,15 @@ under the resting dock stays clickable as now.
 
 ## Handing over to the Python part
 
-Wave 1 ports the process, the UI kit, the wallpaper, the dock with All applications and the launcher. Settings, the
-key OSD, the power menu and the window switcher (and the agent prompt they share) are still drawn by Python, in one
-helper process the native one starts and owns, so the socket never has two servers:
+Wave 1 ported the process, the UI kit, the wallpaper, the dock with All applications and the launcher; wave 2 the
+key OSD and the power menu (below). Settings and the window switcher (and the agent prompt they share) are still drawn
+by Python, in one helper process the native one starts and owns, so the socket never has two servers:
 
 * `neodesk-shell` binds `neodesk-warm.sock` and serves every request. It creates a second socket,
   `neodesk-handover.sock` (mode 0600), and starts `/usr/bin/python3 -m neodesk.handover` with that listening
   socket as its standard input; the helper dies with it (`PR_SET_PDEATHSIG`) and is restarted with a backoff
   (1 s doubling to 60 s, reset after a minute's run) if it stops.
-* `settings`, `osd`, `power-menu` and `switcher` are passed on unchanged, in order, by one worker thread; their
+* `settings` and `switcher` are passed on unchanged, in order, by one worker thread; their
   replies come back unchanged. While the helper is down they answer "the Python part of NeoDesk is not running".
 * `theme` restyles the native surfaces, then is passed on so the helper's surfaces follow; `stats` merges the
   helper's key-to-screen figures into the native ones. The helper also follows the config file for its own look.
@@ -69,3 +69,23 @@ when the GPU first draws the surface's text and icons (an earlier run: 29.1 / 63
 `neodesk-shell` 143 MB resident, 49 MB proportional (Python host 189 / 80 MB), plus the Python part's 165 / 62 MB
 until its surfaces are native. The transition draws a frame every 16.3 ms (median); the first opening after start
 drops one frame (about 50 ms) when the sheet's content first draws; later openings and every closing hold 60 fps.
+
+## Wave 2: the key OSD and the power menu
+
+Both are recreated from their Python implementations (themselves recreations of desktop-osd and the owner's fuzzel
+power menu) and no longer reach the Python helper, which builds neither (`surfaces.Handover`).
+
+* The key OSD (`crates/neodesk-shell/src/osd`): the card, its actions and arithmetic, on the shared services
+  (`neodesk-services`: WirePlumber audio, MPRIS players, logind backlights reached on the system bus when a key needs
+  them). Without the desktop process `neodesk osd ACTION` runs `neodesk-shell osd ACTION`, which makes the change
+  natively without a card (the command still links neither WirePlumber nor GTK). `$NEODESK_TEST_LIGHTS` points the
+  lights at a scratch tree for the tests. Certified by `tests/ui/test_shell_osd.py` (the keys outside-in, through the
+  native command, with and without the desktop process; all twelve cards pixel-identical to the reference's goldens at
+  2x), `tests/conformance/osd_cases.json` and red drills.
+* The power menu (`crates/neodesk-shell/src/power_menu`): fuzzel's software rendering through the same C libraries
+  (fontconfig, FreeType, HarfBuzz and pixman, bound in `native.rs`), fcft's font handling, fuzzel's search, bindings
+  and layout, and the script's actions (logind; Log out asks Hyprland). Certified by
+  `tests/ui/test_shell_power_menu.py` (fuzzel's own screenshots, pixel for pixel in the same place at 1x and 2x; every
+  choice reaching a mocked logind or a stand-in Hyprland socket), `tests/conformance/power_menu_cases.json` (356 key
+  sequences, fcft's load flags, ten fonts' metrics, glyphs, kerning and runs, and 110 rendered windows by SHA-256) and
+  red drills.

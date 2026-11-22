@@ -9,6 +9,7 @@ pub mod latency;
 pub mod launcher;
 pub mod osd;
 pub mod packages;
+pub mod power_menu;
 pub mod shell;
 pub mod state;
 pub mod trace;

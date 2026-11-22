@@ -31,6 +31,8 @@ use crate::launcher::window::Launcher;
 use crate::osd::actions as osd_actions;
 use crate::osd::card::Osd;
 use crate::packages;
+use crate::power_menu::actions as power_actions;
+use crate::power_menu::window::PowerMenu;
 use crate::ui::style::{NoDisplay, Stylesheet};
 use crate::wallpaper::Wallpaper;
 
@@ -83,6 +85,7 @@ struct Surfaces {
     launcher: Launcher,
     /// The key OSD (None: no session or system bus to reach the services through).
     osd: Option<Osd>,
+    power_menu: PowerMenu,
     dock: Dock,
     applied: RefCell<Config>,
 }
@@ -127,6 +130,7 @@ impl Shell {
         let stylesheet = Stylesheet::new(theme.clone(), cfg.appearance.clone())?;
         neodesk_services::theming::use_theme(theme.clone()); // the recreated surfaces (the key OSD) in the theme
         let osd = Self::osd(display);
+        let power_menu = PowerMenu::new(display, power_actions::run);
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
         let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Outputs::follow());
@@ -158,6 +162,7 @@ impl Shell {
             wallpaper,
             launcher,
             osd,
+            power_menu,
             dock,
             applied: RefCell::new(cfg.clone()),
         });
@@ -321,6 +326,15 @@ impl Surfaces {
                 ),
             );
         }
+        let surfaces = Rc::clone(self);
+        handlers.insert(
+            "power-menu".to_owned(),
+            self.timed(
+                "power-menu",
+                move |_args| Ok(json!({"open": surfaces.power_menu.toggle()})),
+                |s| s.power_menu.window().clone(),
+            ),
+        );
         let surfaces = Rc::clone(self);
         handlers.insert(
             "launcher".to_owned(),

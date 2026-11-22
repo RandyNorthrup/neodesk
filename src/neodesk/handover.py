@@ -1,7 +1,7 @@
 """The Python helper of the native desktop process (neodesk-shell).
 
 neodesk-shell serves the warm socket itself and hands the requests for the surfaces that are not native yet
-(Settings, the power menu and the window switcher) to this process. It creates the helper's socket
+(Settings and the window switcher) to this process. It creates the helper's socket
 and passes it in, listening, as standard input, so the socket is never raced for: a request handed over while this
 process starts waits in the socket's queue. This process ends with the native one.
 """

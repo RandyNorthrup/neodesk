@@ -1,7 +1,7 @@
 """The warm host serves requests on its private socket inside a real (headless) Wayland session.
 
-The warm host is the native desktop process now (``neodesk warm`` runs neodesk-shell): it answers the dock, launcher
-and All applications itself and hands Settings, the key OSD, the power menu and the switcher to its Python helper.
+The warm host is the native desktop process now (``neodesk warm`` runs neodesk-shell): it answers the dock, launcher,
+All applications, the key OSD and the power menu itself and hands Settings and the switcher to its Python helper.
 Every request and reply here is the one the Python host gave.
 """
 

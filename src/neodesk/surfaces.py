@@ -1,7 +1,7 @@
 """Every resident NeoDesk surface, created once in the warm host, and the requests that drive them.
 
-Settings, the power menu and the window switcher are built by ``Rest``: the Python warm host (``Surfaces``) has
-them beside the dock, the launcher, All applications and the key OSD, and while the native desktop process
+Settings and the window switcher are built by ``Rest``: the Python warm host (``Surfaces``) has them beside the
+dock, the launcher, All applications, the key OSD and the power menu, and while the native desktop process
 (neodesk-shell) has taken those over, its Python helper (``Handover``, run by ``neodesk.handover``) serves Rest
 alone.
 """
@@ -91,9 +91,10 @@ def _bluetooth(desktop: Desktop) -> bt.Bluetooth | None:
 
 
 class Rest:
-    """Settings, the power menu and the window switcher, with what they share (the prompt, Wi-Fi, the lights).
+    """Settings and the window switcher, with what they share (the prompt, Wi-Fi, the lights).
 
-    The key OSD is native (neodesk-shell): only the Python warm host, the reference, builds its own (Surfaces).
+    The key OSD and the power menu are native (neodesk-shell): only the Python warm host, the reference, builds its
+    own (Surfaces).
     """
 
     def __init__(
@@ -107,7 +108,6 @@ class Rest:
         """Create the surfaces (hidden until asked for); ``restyle`` applies a theme chosen in Settings."""
         self.desktop = desktop
         self.compositor = compositor
-        self.power_menu = PowerMenu(power_actions.Session(self.compositor).run)
         self.switcher = Switcher(self.compositor, xdg.state_dir)
         self._restyle = restyle
         self.prompt = prompt.Prompt()
@@ -175,12 +175,6 @@ class Rest:
     def handlers(self, latency_record: latency.Latency) -> dict[str, ipc.Handler]:
         """The requests these surfaces answer, timed from the key press to the frame that shows them."""
         return {
-            "power-menu": _timed(
-                latency_record,
-                "power-menu",
-                lambda _args: {"open": self.power_menu.toggle()},
-                lambda: self.power_menu.window,
-            ),
             "switcher": _timed(
                 latency_record,
                 "switcher",
@@ -258,7 +252,8 @@ class Surfaces:
         except CompositorError:
             log.exception("could not bind the dock key in Hyprland; tapping Super will not open the dock")
         self.rest = Rest(xdg, self.compositor, self.desktop, hypr, self._restyle)
-        self.power_menu, self.switcher, self.settings = self.rest.power_menu, self.rest.switcher, self.rest.settings
+        self.switcher, self.settings = self.rest.switcher, self.rest.settings
+        self.power_menu = PowerMenu(power_actions.Session(self.compositor).run)
         self.prompt, self.connectivity = self.rest.prompt, self.rest.connectivity
         self.osd = Osd(self.rest.lights, Players(Gio.bus_get_sync(Gio.BusType.SESSION, None)))
 
@@ -330,6 +325,9 @@ class Surfaces:
             ),
             **self.rest.handlers(self.latency),
             "osd": timed("osd", self.osd.request, lambda: self.osd.window),
+            "power-menu": timed(
+                "power-menu", lambda _args: {"open": self.power_menu.toggle()}, lambda: self.power_menu.window
+            ),
             "stats": lambda _args: {"latency": self.latency.stats()},
         }
 

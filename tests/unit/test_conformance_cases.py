@@ -18,6 +18,7 @@ MAKERS = {
     "bar_cases.json": "make_bar_cases.py",
     "services_cases.json": "make_services_cases.py",
     "osd_cases.json": "make_osd_cases.py",
+    "power_menu_cases.json": "make_power_menu_cases.py",
 }
 TIMEOUT_S = 120
 

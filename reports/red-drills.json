@@ -3338,30 +3338,6 @@
       "seconds": 9.3,
       "source_revision": "fa814b0ba5f9885d21de4e3b4f710c857f28ad4a"
     },
-    "shell-hands-over-the-osd": {
-      "name": "shell-hands-over-the-osd",
-      "claim": "the desktop process hands the key OSD to its Python part",
-      "path": "crates/neodesk-shell/src/handover.rs",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/integration/test_warm.py",
-        "-k",
-        "key_osd"
-      ],
-      "expected": "unknown command 'osd'",
-      "baseline_exit": 0,
-      "mutated_sha256": "b144852e99ff84e12d2a2770fc99a534843d80a8f0ced81fda2b9aae680d3fe7",
-      "mutated_exit": 1,
-      "observed": "unknown command 'osd'",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 12.9,
-      "source_revision": "fa814b0ba5f9885d21de4e3b4f710c857f28ad4a"
-    },
     "shell-theme-reaches-the-python-part": {
       "name": "shell-theme-reaches-the-python-part",
       "claim": "AC-THEME-2: a theme request recolours the surfaces the Python part draws, not only the native ones",
@@ -3619,6 +3595,126 @@
       "ok": true,
       "seconds": 151.6,
       "source_revision": "f5cb06d5e708629725228ceac6de3044db738af7"
+    },
+    "shell-answers-the-osd": {
+      "name": "shell-answers-the-osd",
+      "claim": "the desktop process answers the key OSD itself (it is no longer handed to the Python part)",
+      "path": "crates/neodesk-shell/src/shell.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_warm.py",
+        "-k",
+        "key_osd"
+      ],
+      "expected": "unknown command 'osd'",
+      "baseline_exit": 0,
+      "mutated_sha256": "616be476135dd1ee9e6f861b6c3906657cdc0736580ef38cbb84ab0daff86949",
+      "mutated_exit": 1,
+      "observed": "unknown command 'osd'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 135.0,
+      "source_revision": "1a711fc516fc0bc8f60fe73a2e51674bd91487de"
+    },
+    "osd-screen-never-dark": {
+      "name": "osd-screen-never-dark",
+      "claim": "the brightness key stops at the screen's floor: the screen never goes fully dark",
+      "path": "crates/neodesk-shell/src/osd/actions.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_osd.py",
+        "-k",
+        "keys_change"
+      ],
+      "expected": "the screen stops at its floor, never dark",
+      "baseline_exit": 0,
+      "mutated_sha256": "affee2924c3fba0eda3e4a11b2b8e6d8938000c527c364aef3634a534d4122ca",
+      "mutated_exit": 1,
+      "observed": "the screen stops at its floor, never dark",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 141.9,
+      "source_revision": "bb4c84f96d97b991a4611e1e31994173d077da83+uncommitted"
+    },
+    "osd-keys-work-without-the-desktop": {
+      "name": "osd-keys-work-without-the-desktop",
+      "claim": "without the desktop process, `neodesk osd` makes the key's change natively",
+      "path": "crates/neodesk-shell/src/main.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_osd.py",
+        "-k",
+        "keys_change"
+      ],
+      "expected": "without the desktop process the command lowers the volume itself",
+      "baseline_exit": 0,
+      "mutated_sha256": "071bae3b1e579a288e02aae3e9cb5e945d864bf9846a7bb4027266db9240672c",
+      "mutated_exit": 1,
+      "observed": "without the desktop process the command lowers the volume itself",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 23.5,
+      "source_revision": "1a711fc516fc0bc8f60fe73a2e51674bd91487de"
+    },
+    "osd-card-as-the-reference": {
+      "name": "osd-card-as-the-reference",
+      "claim": "the native OSD's cards are the reference's, pixel for pixel",
+      "path": "crates/neodesk-shell/src/osd/card.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_osd.py",
+        "-k",
+        "reference"
+      ],
+      "expected": "cards that differ from the reference",
+      "baseline_exit": 0,
+      "mutated_sha256": "efc9b1ea87a9a07998546940b0fdcbb71f0d0fa84fc1c287f517e4deed274e95",
+      "mutated_exit": 1,
+      "observed": "cards that differ from the reference",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 85.6,
+      "source_revision": "1a711fc516fc0bc8f60fe73a2e51674bd91487de"
+    },
+    "osd-cards-conformance": {
+      "name": "osd-cards-conformance",
+      "claim": "the native OSD's cards show what the Python reference's showed, case by case",
+      "path": "crates/neodesk-shell/src/osd/cards.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--test",
+        "osd_conformance"
+      ],
+      "expected": "every_card_shows_what_the_reference_showed",
+      "baseline_exit": 0,
+      "mutated_sha256": "62215ed86ef77b3912ee951fb09fdb46f7c02660b40782230eae96e825e0e158",
+      "mutated_exit": 101,
+      "observed": "every_card_shows_what_the_reference_showed",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.3,
+      "source_revision": "1a711fc516fc0bc8f60fe73a2e51674bd91487de"
     }
   }
 }
