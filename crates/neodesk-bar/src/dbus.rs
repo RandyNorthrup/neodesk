@@ -16,6 +16,40 @@ use zbus::{Connection, MatchRule, Message, MessageStream};
 
 use crate::log;
 
+/// Connect to the bus at `address` (`zbus::Address::system()` or `session()`), as zbus does, but for a local socket
+/// connected here, from this thread.
+///
+/// zbus connects a socket on a `blocking` pool thread, and that pool keeps its thread for good, waking it every
+/// 500 ms to see whether it should end (it never does): the bar would wake twice a second forever. Connecting a local
+/// socket does not block, so it is done here and zbus is handed the stream; other transports go through zbus.
+///
+/// # Errors
+/// The address is not valid, or the bus cannot be reached.
+pub async fn connect(address: zbus::Result<zbus::Address>) -> zbus::Result<Connection> {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    use zbus::address::transport::{Transport, UnixSocket};
+
+    let address = address?;
+    let stream = match address.transport() {
+        Transport::Unix(unix) => match unix.path() {
+            UnixSocket::File(path) => Some(UnixStream::connect(path)),
+            UnixSocket::Abstract(name) => Some(
+                SocketAddr::from_abstract_name(name.as_encoded_bytes()).and_then(|at| UnixStream::connect_addr(&at)),
+            ),
+            _ => None,
+        },
+        _ => None,
+    };
+    match stream {
+        Some(stream) => {
+            let stream = stream.map_err(|err| zbus::Error::InputOutput(std::sync::Arc::new(err)))?;
+            zbus::connection::Builder::async_io_unix_stream(stream).build().await
+        }
+        None => zbus::connection::Builder::address(address)?.build().await,
+    }
+}
+
 /// GDBus's prefix of a remote error's message.
 pub const REMOTE_PREFIX: &str = "GDBus.Error:";
 /// What GIO says when a call times out.

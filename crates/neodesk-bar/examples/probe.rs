@@ -79,7 +79,8 @@ fn props_json(props: &Props) -> Value {
 
 fn connection() -> (Option<zbus::Connection>, Option<zbus::Connection>) {
     let context = glib::MainContext::default();
-    (context.block_on(zbus::Connection::system()).ok(), context.block_on(zbus::Connection::session()).ok())
+    let system = context.block_on(dbus::connect(zbus::Address::system())).ok();
+    (system, context.block_on(dbus::connect(zbus::Address::session())).ok())
 }
 
 fn run_audio(main_loop: &glib::MainLoop) {

@@ -15,7 +15,7 @@ use gtk4::prelude::*;
 use neodesk_bar::bars::{Bars, Feeds};
 use neodesk_bar::nm::Nm;
 use neodesk_bar::sources::{self, Hyprland};
-use neodesk_bar::{log, theming};
+use neodesk_bar::{dbus, log, theming};
 use neodesk_core::config::{self, Config};
 use neodesk_core::config_watch::Follow;
 use neodesk_core::paths::{self, XdgDirs};
@@ -47,8 +47,8 @@ fn use_theme(settings: &Config) {
 /// The bar's sources on this machine (None where a service is missing, e.g. no system bus).
 fn feeds() -> Feeds {
     let context = glib::MainContext::default();
-    let system_bus = context.block_on(zbus::Connection::system()).ok();
-    let session_bus = context.block_on(zbus::Connection::session()).ok();
+    let system_bus = context.block_on(dbus::connect(zbus::Address::system())).ok();
+    let session_bus = context.block_on(dbus::connect(zbus::Address::session())).ok();
     let network = system_bus.clone().map(|bus| context.block_on(Nm::new(bus)));
     let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
     let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
