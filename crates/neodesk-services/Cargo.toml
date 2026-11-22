@@ -8,13 +8,14 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+neodesk-core = { path = "../neodesk-core" }
 wp = { path = "../wp" }
+serde_json.workspace = true
 gio.workspace = true
 glib = { workspace = true, features = ["v2_68"] }
 
 [dev-dependencies]
 tempfile.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

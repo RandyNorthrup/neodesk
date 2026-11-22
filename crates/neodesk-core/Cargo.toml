@@ -15,6 +15,7 @@ glib.workspace = true
 gio-unix.workspace = true
 fancy-regex.workspace = true
 wait-timeout.workspace = true
+nix = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 serde_json.workspace = true

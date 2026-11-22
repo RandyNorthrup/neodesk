@@ -291,11 +291,13 @@ impl AllApps {
     pub fn prepare_to_open(&self, reduced_motion: bool) {
         if self.inner.apps_stale.get() {
             self.read_apps();
+            crate::trace::mark("all-apps: apps read (they had changed)");
         }
         self.inner.query.replace(String::new());
         for face in &self.inner.faces {
             face.search.set_text(""); // last time's search would otherwise filter the new list
         }
+        crate::trace::mark("all-apps: searches emptied");
         let card = &self.inner.card;
         if card.showing_back() {
             card.set_reduced_motion(true);
@@ -303,6 +305,7 @@ impl AllApps {
         }
         card.set_reduced_motion(reduced_motion);
         self.refresh();
+        crate::trace::mark("all-apps: grids refreshed");
     }
 
     /// Give the front's search the keyboard.

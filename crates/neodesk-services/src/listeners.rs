@@ -41,3 +41,30 @@ impl Listeners {
         }
     }
 }
+
+/// Calls `changed` once, from the main loop, however many times `poke` was called before it ran.
+#[derive(Clone)]
+pub struct Coalesce {
+    changed: Changed,
+    pending: Rc<Cell<bool>>,
+}
+
+impl Coalesce {
+    /// Wrap `changed`.
+    #[must_use]
+    pub fn new(changed: Changed) -> Self {
+        Self { changed, pending: Rc::new(Cell::new(false)) }
+    }
+
+    /// Ask for one call to `changed` soon.
+    pub fn poke(&self) {
+        if self.pending.replace(true) {
+            return;
+        }
+        let this = self.clone();
+        glib::idle_add_local_once(move || {
+            this.pending.set(false);
+            (this.changed)();
+        });
+    }
+}

@@ -197,6 +197,14 @@ fn clock_ticks_per_second() -> f64 {
     100.0
 }
 
+/// The boot clock now, in seconds (it keeps counting through suspend, as the kernel's process start times do).
+#[must_use]
+pub fn boot_clock_now() -> Option<f64> {
+    let now = nix::time::clock_gettime(nix::time::ClockId::CLOCK_BOOTTIME).ok()?;
+    #[allow(clippy::cast_precision_loss)] // seconds since boot fit a double to the nanosecond for centuries
+    Some(now.tv_sec() as f64 + now.tv_nsec() as f64 / 1e9)
+}
+
 /// This process's start, on the boot clock (the key press, for the host's key-to-screen measurement).
 #[must_use]
 pub fn this_process_started() -> Option<f64> {

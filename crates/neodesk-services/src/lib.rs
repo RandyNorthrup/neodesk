@@ -6,5 +6,8 @@
 //! not light. A program that needs a service links it here, so each service has one implementation.
 
 pub mod audio;
+pub mod backlight;
+pub mod compositor;
 pub mod listeners;
 mod log;
+pub mod players;

@@ -24,7 +24,7 @@ use crate::flyouts::network::NetworkFlyout;
 use crate::flyouts::sound::SoundFlyout;
 use crate::nm::{Event, Nm};
 use crate::power::{KeepAwake, Power};
-use crate::sources::{self, Coalesce, Hyprland, Workspaces};
+use crate::sources::{self, Coalesce, Hyprland, HyprlandBar, Workspaces};
 use crate::text::NetworkState;
 use crate::thumbnails::{self, Store};
 use crate::timedate::TimeDate;

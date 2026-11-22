@@ -1014,6 +1014,7 @@ impl Dock {
             self.stop_gathering();
             if !self.inner.state.borrow().is_open {
                 self.open(); // the arc bursts out while the sheet grows from it
+                crate::trace::mark("all-apps: dock opened");
             }
             self.inner.sheet.prepare_to_open(reduced);
             crate::trace::mark("all-apps: app list and search ready");
@@ -1028,6 +1029,7 @@ impl Dock {
             }
             self.inner.sheet.set_showing(true);
             self.place_orb();
+            crate::trace::mark("all-apps: orb placed");
         }
         self.inner.state.borrow_mut().sheet_target = 1.0;
         self.set_full_screen(true);
@@ -1043,11 +1045,15 @@ impl Dock {
             self.inner.sheet.set_morphing(true);
             self.inner.ghost.set_visible(true);
             self.start_flying();
+            crate::trace::mark("all-apps: glass and flying icons ready");
             self.sheet_frame();
+            crate::trace::mark("all-apps: first transition frame placed");
             self.run_sheet();
         }
         self.inner.window.present();
+        crate::trace::mark("all-apps: surface presented");
         self.inner.sheet.focus_search();
+        crate::trace::mark("all-apps: search has the keyboard");
     }
 
     /// Start (or turn round to) closing All applications: the grid gathers back into the arc and the orb.

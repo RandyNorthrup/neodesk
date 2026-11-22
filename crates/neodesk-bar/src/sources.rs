@@ -4,15 +4,9 @@
 //! Each source reads the current state and calls back whenever it may have changed. Reading never blocks for long:
 //! Hyprland answers on its socket in about a millisecond and the battery is a few small kernel files.
 
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::time::Duration;
 
-use gio::prelude::*;
 use serde_json::Value;
 
 use crate::log;
@@ -23,36 +17,9 @@ pub const SPECIAL_PREFIX: &str = "special:";
 pub const WORKSPACE_EVENTS: [&str; 4] = ["workspace", "monitor", "focusedmon", "activespecial"];
 const MS_PER_S: i64 = 1000;
 const SECONDS_PER_MINUTE: i64 = 60;
-const READ_CHUNK: usize = 65536;
 
-pub use neodesk_services::listeners::{Changed, Listeners};
-
-/// Calls `changed` once, from the main loop, however many times `poke` was called before it ran.
-#[derive(Clone)]
-pub struct Coalesce {
-    changed: Changed,
-    pending: Rc<Cell<bool>>,
-}
-
-impl Coalesce {
-    /// Wrap `changed`.
-    #[must_use]
-    pub fn new(changed: Changed) -> Self {
-        Self { changed, pending: Rc::new(Cell::new(false)) }
-    }
-
-    /// Ask for one call to `changed` soon.
-    pub fn poke(&self) {
-        if self.pending.replace(true) {
-            return;
-        }
-        let this = self.clone();
-        glib::idle_add_local_once(move || {
-            this.pending.set(false);
-            (this.changed)();
-        });
-    }
-}
+pub use neodesk_services::compositor::{Hyprland, Listener, hyprland_dir};
+pub use neodesk_services::listeners::{Changed, Coalesce, Listeners};
 
 // Hyprland ----------------------------------------------------------------------------------------------------------
 
@@ -83,17 +50,6 @@ impl Workspaces {
         let mut found: Vec<Workspace> = self.all.iter().filter(|w| w.monitor == monitor).cloned().collect();
         found.sort_by_key(|w| w.id);
         found
-    }
-}
-
-/// The running Hyprland's socket folder, or None outside Hyprland.
-#[must_use]
-pub fn hyprland_dir(runtime: Option<&str>, signature: Option<&str>) -> Option<PathBuf> {
-    match (runtime, signature) {
-        (Some(runtime), Some(signature)) if !runtime.is_empty() && !signature.is_empty() => {
-            Some(Path::new(runtime).join("hypr").join(signature))
-        }
-        _ => None,
     }
 }
 
@@ -176,105 +132,28 @@ pub fn parse_workspaces(listed: &str, monitors: &str) -> Result<Workspaces, Hypr
     Ok(Workspaces { all, active })
 }
 
-type Listener = Rc<dyn Fn(&str, &str)>;
-
-struct HyprlandInner {
-    folder: PathBuf,
-    events: RefCell<Option<gio::SocketConnection>>,
-    listeners: RefCell<Vec<Listener>>,
-}
-
-/// Hyprland's request socket (answers in about a millisecond) and its event socket.
-#[derive(Clone)]
-pub struct Hyprland(Rc<HyprlandInner>);
-
-impl Hyprland {
-    /// Talk to the Hyprland whose sockets are in `folder`.
-    #[must_use]
-    pub fn new(folder: PathBuf) -> Self {
-        Self(Rc::new(HyprlandInner { folder, events: RefCell::new(None), listeners: RefCell::new(Vec::new()) }))
-    }
-
-    /// Send one request (as `hyprctl` would) and return the answer.
-    ///
-    /// # Errors
-    /// The socket cannot be reached or read.
-    pub fn request(&self, command: &str) -> std::io::Result<String> {
-        let mut conn = UnixStream::connect(self.0.folder.join(".socket.sock"))?;
-        conn.write_all(command.as_bytes())?;
-        let mut answer = Vec::new();
-        let mut chunk = vec![0; READ_CHUNK];
-        loop {
-            let read = conn.read(&mut chunk)?;
-            if read == 0 {
-                break;
-            }
-            answer.extend_from_slice(&chunk[..read]);
-        }
-        Ok(String::from_utf8_lossy(&answer).into_owned())
-    }
-
+/// The bar's own requests to Hyprland.
+pub trait HyprlandBar {
     /// The numbered workspaces and each monitor's active one.
     ///
     /// # Errors
     /// Hyprland cannot be asked, or its answer cannot be read.
-    pub fn workspaces(&self) -> Result<Workspaces, HyprlandError> {
+    fn workspaces(&self) -> Result<Workspaces, HyprlandError>;
+
+    /// Show `workspace` (what clicking a Waybar workspace button did).
+    fn switch_to(&self, workspace: i64);
+}
+
+impl HyprlandBar for Hyprland {
+    fn workspaces(&self) -> Result<Workspaces, HyprlandError> {
         parse_workspaces(&self.request("j/workspaces")?, &self.request("j/monitors")?)
     }
 
-    /// Show `workspace` (what clicking a Waybar workspace button did).
-    pub fn switch_to(&self, workspace: i64) {
+    fn switch_to(&self, workspace: i64) {
         if let Err(err) = self.request(&format!("dispatch hl.dsp.focus({{ workspace = {workspace} }})")) {
             log::warn(&format!("could not switch to workspace {workspace}: {err}"));
         }
     }
-
-    /// Call `handler(event, data)` for every Hyprland event (one event connection, shared).
-    pub fn listen(&self, handler: Listener) {
-        self.0.listeners.borrow_mut().push(handler);
-        if self.0.events.borrow().is_some() {
-            return;
-        }
-        let client = gio::SocketClient::new();
-        let address = gio::UnixSocketAddress::new(&self.0.folder.join(".socket2.sock"));
-        let connection = match SocketClientExt::connect(&client, &address, gio::Cancellable::NONE) {
-            Ok(connection) => connection,
-            Err(err) => {
-                log::warn(&format!(
-                    "cannot follow Hyprland's events ({}); the bar will not see workspace changes",
-                    err.message()
-                ));
-                return;
-            }
-        };
-        let lines = gio::DataInputStream::new(&connection.input_stream());
-        self.0.events.replace(Some(connection));
-        read_events(Rc::downgrade(&self.0), &lines);
-    }
-
-    /// Call `changed` (coalesced) after any event whose name contains one of `events`.
-    pub fn watch(&self, changed: Changed, events: &'static [&'static str]) {
-        let coalesce = Coalesce::new(changed);
-        self.listen(Rc::new(move |event, _data| {
-            if events.iter().any(|e| event.contains(e)) {
-                coalesce.poke();
-            }
-        }));
-    }
-}
-
-fn read_events(hyprland: std::rc::Weak<HyprlandInner>, lines: &gio::DataInputStream) {
-    let stream = lines.clone();
-    lines.read_line_utf8_async(glib::Priority::DEFAULT, gio::Cancellable::NONE, move |result| {
-        let Ok(Some(line)) = result else { return }; // an error, or Hyprland went away
-        let Some(inner) = hyprland.upgrade() else { return };
-        let (event, data) = line.split_once(">>").unwrap_or((line.as_str(), ""));
-        let listeners: Vec<Listener> = inner.listeners.borrow().clone();
-        for listener in listeners {
-            listener(event, data);
-        }
-        read_events(hyprland, &stream);
-    });
 }
 
 // Clock -------------------------------------------------------------------------------------------------------------
@@ -298,6 +177,8 @@ pub fn watch_minutes(changed: Changed) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
