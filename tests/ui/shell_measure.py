@@ -46,8 +46,9 @@ SETTLE_S = 3.0
 IDLE_S = 10.0
 CLOSING_S = 0.5
 CARGO = shutil.which("cargo") or "cargo"
-COMMIT = re.compile(r"\[\s*(\d+\.\d+)\]\s+-> wl_surface#(\d+)\.commit\(\)")
-TRANSITION_S = 0.6  # the sheet grows in 360 ms; a little more catches its last frames
+COMMIT = re.compile(r"\[(\d+):(\d+):(\d+\.\d+)\][^\n]*?-> wl_surface#(\d+)\.commit\(\)")  # wall clock
+SHEET_MS = 360  # the sheet grows in this long (crates/neodesk-shell/src/dock/motion.rs SHEET_MS, at speed 1)
+TRANSITION_S = 1.0  # waited out after the key: the transition and the frames after it
 TICKS = os.sysconf("SC_CLK_TCK")
 
 
@@ -139,18 +140,20 @@ def transition(tmp_path: Path) -> dict[str, object]:
         time.sleep(SETTLE_S)
         start = shell.log.stat().st_size
         assert shell.neodesk("apps").returncode == 0
-        time.sleep(TRANSITION_S + 0.4)
+        time.sleep(TRANSITION_S)
         with shell.log.open("rb") as log:
             log.seek(start)
             written = log.read().decode(errors="replace")
     commits: dict[str, list[float]] = {}
-    for stamp, surface in COMMIT.findall(written):
-        commits.setdefault(surface, []).append(float(stamp))
+    for hours, minutes, seconds, surface in COMMIT.findall(written):
+        stamp_ms = ((int(hours) * 60 + int(minutes)) * 60 + float(seconds)) * 1000
+        commits.setdefault(surface, []).append(stamp_ms)
     frames = max(commits.values(), key=len)  # the dock's surface: the one drawing the motion
-    window = [t for t in frames if t - frames[0] <= TRANSITION_S * 1000]
+    window = [t for t in frames if t - frames[0] <= SHEET_MS]
     gaps = [b - a for a, b in itertools.pairwise(window)]
     return {
         "frames": len(window),
+        "frame_gaps_ms": [round(g, 1) for g in gaps],
         "median_frame_ms": round(statistics.median(gaps), 1),
         "worst_frame_ms": round(max(gaps), 1),
         "frames_over_20ms": sum(1 for g in gaps if g > 20),
@@ -160,6 +163,8 @@ def transition(tmp_path: Path) -> dict[str, object]:
 def measure(tmp_path: Path, command: list[str] | None, rounds: int) -> dict[str, object]:
     """Every figure for the native process (``command`` None) or the reference."""
     found: dict[str, object] = {}
+    for part in ("idle", "transition"):
+        (tmp_path / part).mkdir(parents=True)
     with running(tmp_path / "idle", CONFIG, gpu=True, command=command) as shell:
         found["idle"] = idle(shell)
         found["key_to_screen"] = key_to_screen(shell, rounds)

@@ -63,7 +63,7 @@ pub fn css() -> String {
 .dock-orb:focus-visible {{ box-shadow: 0 0 0 2px #ffffff; }}
 .dock-catcher {{ background: {}; }}
 .dock-ghost {{ padding: 0; min-width: 0; min-height: 0; }}
-.neodesk-sheet.dock-morphing {{ background: none; border-color: transparent; }}
+.neodesk-sheet.dock-morphing {{ background: none; border-color: transparent; backdrop-filter: none; }}
 ",
         layer::CATCHER_BACKGROUND
     );
