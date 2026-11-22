@@ -781,11 +781,17 @@ DRILLS = [
         "theme-runner",
         "the CLI theme test rejects a theme engine that runs the real desktop tools instead of the test's",
         "src/neodesk/theme/apply.py",
-        '    def run(self, argv: Sequence[str]) -> Result:\n        """Run a command for a surface."""\n'
-        "        return (self.runner or run_command)(argv)",
+        "    def run(self, argv: Sequence[str], timeout_s: int = COMMAND_TIMEOUT_S) -> Result:\n"
+        '        """Run a command for a surface (``timeout_s`` applies to real commands)."""\n'
+        "        if self.runner is not None:\n            return self.runner(argv)\n"
+        "        return run_command(argv, timeout_s)",
         # The original defect: the real runner captured when the module loads, so replacing it later has no effect.
-        "    def run(self, argv: Sequence[str], real: Runner = run_command) -> Result:\n"
-        '        """Run a command for a surface."""\n        return (self.runner or real)(argv)',
+        "    def run(\n        self, argv: Sequence[str], timeout_s: int = COMMAND_TIMEOUT_S, "
+        "real: Callable[..., Result] = "
+        "run_command\n    ) -> Result:\n"
+        '        """Run a command for a surface (``timeout_s`` applies to real commands)."""\n'
+        "        if self.runner is not None:\n            return self.runner(argv)\n"
+        "        return real(argv, timeout_s)",
         _pytest("tests/unit/test_cli.py"),
         r"test tried to run the real|assert .*makoctl",
     ),
@@ -856,8 +862,9 @@ DRILLS = [
         "menu-focus",
         "the Settings test rejects an overlay that closes when its own dropdown menu takes focus",
         "src/neodesk/ui/overlay.py",
-        "        elif self.close_on_focus_loss and self._was_active and not _popover_open(self.window):",
-        "        elif self.close_on_focus_loss and self._was_active:",
+        "        if window.get_visible() and not window.is_active() and self._was_active"
+        " and not _popover_open(window):",
+        "        if window.get_visible() and not window.is_active() and self._was_active:",
         _pytest("tests/ui/test_settings.py", "-k", "behaviour"),
         r"a dropdown's menu does not close Settings: False",
     ),
@@ -912,8 +919,8 @@ DRILLS = [
         "dock-magnify-motion",
         "AC-DOCKSET-2: the dock test rejects magnification under reduced motion",
         "src/neodesk/dock/window.py",
-        "        return 1.0 if self.reduced_motion else self.settings.magnification",
-        "        return self.settings.magnification",
+        "        return 1.0 if self.reduced_motion or not self.settings.magnify else self.settings.magnification",
+        "        return 1.0 if not self.settings.magnify else self.settings.magnification",
         _pytest("tests/ui/test_dock.py", "-k", "behaviour"),
         r"reduced motion turns magnification off: False",
     ),
@@ -2596,6 +2603,15 @@ DRILLS = [
         "            if keyval == gtk::gdk::Key::Escape && keyval == gtk::gdk::Key::Return {\n",
         _pytest("tests/ui/test_shell_prompt.py", "-k", "one_thing"),
         r"Escape cancels",
+    ),
+    Drill(
+        "shell-launcher-rows-named",
+        "a screen reader hears each launcher result by what it says (the rows are named list items)",
+        "crates/neodesk-shell/src/launcher/window.rs",
+        "            .accessible_role(gtk::AccessibleRole::ListItem)\n",
+        "",
+        _pytest("tests/ui/test_shell_launcher.py", "-k", "named_and_reachable"),
+        r"Calculator, Application",
     ),
 ]
 
