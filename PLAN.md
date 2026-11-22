@@ -266,6 +266,15 @@ Progress:
   settings store, each reproduced from `tests/conformance/{theme,compositor,desktop_entries}_cases.json`; seven
   defects found were fixed in both implementations. Atomic writes now keep a replaced file's mode and write through
   a symlink (dotfile managers keep their links), in both.
+- **Step 4, wave 1 live** (2026-11-22): `neodesk-shell` runs the dock, All applications and the launcher on the
+  owner's machine (Hyprland 0.56, scale 2, real volumes: 37 apps, two Chrome profiles of 20 783 pages, a 7 500-file
+  index). Key to screen, live, all openings including the first after start: launcher median 14.9 / worst 23.7 ms,
+  dock 16.6 / 28.8 ms, All applications 31.3 / 34.7 ms (Python host: 44, 18.5, 74 ms medians). Found live with
+  `NEODESK_TRACE` and fixed at the cause: the focused monitor came from spawning `hyprctl` per key (9–32 ms), now
+  followed from Hyprland's event socket (`crates/neodesk-services/src/compositor.rs`); the history was re-read on
+  every opening (127–308 ms of a core during the first frame), now only when a browser's files change and after the
+  first frame; the key's start time had 10 ms resolution, now stamped in `main`. GTK 4.24.1's AT-SPI root crash
+  (fixed upstream in 21d3eb76, after 4.24.1) is guarded; `tests/ui/test_gtk_atspi_crash.py` says when to drop it.
 - **Step 3, the bar** (2026-11-22, certified): `crates/neodesk-bar` replaces `src/neodesk/bar/` (WirePlumber through
   gir-generated bindings, `crates/wp`, `crates/wp-sys`); `bar.png`, the 14 flyout goldens, the tray menus,
   tooltips and previews are identical to the Python bar's; the behaviour scenarios run from outside against both
