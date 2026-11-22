@@ -16,6 +16,7 @@ MAKERS = {
     "index_cases.json": "make_index_cases.py",
     "shell_cases.json": "make_shell_cases.py",
     "bar_cases.json": "make_bar_cases.py",
+    "services_cases.json": "make_services_cases.py",
 }
 TIMEOUT_S = 120
 

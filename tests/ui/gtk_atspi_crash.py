@@ -1,4 +1,7 @@
-"""Minimal reproducer of a GTK 4 crash in its AT-SPI root (gtk/a11y/gtkatspiroot.c, GetChildAtIndex), for upstream.
+"""Minimal reproducer of a GTK 4.24.1 crash in its AT-SPI root (gtk/a11y/gtkatspiroot.c, GetChildAtIndex).
+
+Fixed in GTK after 4.24.1 by commit 21d3eb76 "a11y: Return error for getChildAtIndex on the root" (on main and the
+gtk-4-24 branch); remove the dock's guard once the installed GTK has it.
 
 ``python gtk_atspi_crash.py app``: a GTK app with one window shown and a second created after it, never shown.
 ``python gtk_atspi_crash.py client``: on the accessibility bus, asks that app's root for the child at index 1.
@@ -7,8 +10,8 @@ GTK walks its toplevels counting the shown ones; when the index is past them, th
 created, shown or not, and builds the reply from its AT-SPI path. A hidden window's path is NULL (its context is
 unrealized when it is hidden), and ``g_variant_new("((so))", name, NULL)`` crashes the app (SIGSEGV). A screen
 reader whose child count is a moment old (a window hid since) asks exactly that. tests/ui/test_gtk_atspi_crash.py
-runs it; the desktop process guards against it by creating its windows so the last one is always shown (see
-``neodesk_shell::dock::window::Dock::new``).
+runs it; the desktop process guards against this known GTK bug by creating its windows so the last one is always
+shown (see ``neodesk_shell::dock::window::Dock::new``).
 """
 
 import sys

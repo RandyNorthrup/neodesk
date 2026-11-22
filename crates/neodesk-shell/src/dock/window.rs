@@ -180,11 +180,13 @@ impl Dock {
     /// Build the dock for `settings` (call [`Dock::show`] to put it on screen); `sheet` is All applications.
     #[must_use]
     pub fn new(theme: Theme, settings: DockConfig, reduced_motion: bool, env: Env, sheet: AllApps) -> Self {
-        // WORKAROUND (GTK 4.24, gtk/a11y/gtkatspiroot.c, GetChildAtIndex): asked for a window index past the shown
-        // ones (a screen reader whose count is a moment old, as a window hides), GTK answers with the last window
-        // ever created, shown or not; a hidden window has no accessibility path, and building the answer from it
-        // crashed the process (SIGSEGV in g_variant_new). The click catcher is created first so the last window
-        // is the dock, which is always shown.
+        // GUARD against a known GTK bug with an upstream fix (gtk/a11y/gtkatspiroot.c, GetChildAtIndex): asked
+        // for a window index past the shown ones (a screen reader whose count is a moment old, as a window hides),
+        // GTK 4.24.1 answers with the last window ever created, shown or not; a hidden window has no accessibility
+        // path, and building the answer from it crashed the process (SIGSEGV in g_variant_new). Fixed in GTK after
+        // 4.24.1 by commit 21d3eb76 "a11y: Return error for getChildAtIndex on the root" (on main and gtk-4-24);
+        // remove the guard once the installed GTK has it (tests/ui/test_gtk_atspi_crash.py then fails). The click
+        // catcher is created first so the last window is the dock, which is always shown.
         let catcher = Self::click_catcher();
         let window = gtk::Window::builder().title("Dock").build();
         window.add_css_class("neodesk-surface");
