@@ -179,6 +179,9 @@ impl Shell {
         });
         let warm = launcher.clone();
         glib::idle_add_local_once(move || warm.prepare());
+        if let Some(osd) = osd.clone() {
+            glib::idle_add_local_once(move || osd.prepare());
+        }
         dock.set_pins(&resolve_pins(&cfg.dock, &desktop_entries::installed(), dirs));
         dock.follow_installed_apps();
         dock.show();

@@ -1008,6 +1008,7 @@ dependencies = [
  "neodesk-core",
  "serde_json",
  "tempfile",
+ "wait-timeout",
  "wp",
 ]
 
@@ -1033,6 +1034,7 @@ dependencies = [
  "serde_json",
  "soup3",
  "tempfile",
+ "wait-timeout",
  "wayland-client",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",

@@ -16,7 +16,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer};
 use neodesk_services::audio::{self, Audio, Device, Level};
-use neodesk_services::players::{PlayerError, Players};
+use neodesk_services::players::{MediaState, PlayerError, Players};
 use neodesk_services::theming;
 use serde_json::{Map, Value, json};
 
@@ -34,6 +34,7 @@ pub const WIDTH: i32 = 320;
 const BAR_MARGIN_TOP: i32 = 8;
 const HEADING_SPACING: i32 = 10;
 const OFF: &str = "off"; // the CSS class of a dimmed icon and bar
+const ICON_SIZE: i32 = 28; // the icon's -gtk-icon-size
 const CSS: &str = concat!(
     "
 window.osd { background: transparent; }
@@ -278,6 +279,66 @@ impl Osd {
         self.inner.hide.replace(Some(source));
     }
 
+    /// Make the first card cost what every later one does (at idle after start; nothing is shown).
+    ///
+    /// The first opening spent about 30 ms before its frame and 6 ms more in it on the card's text and icons being
+    /// used for the first time: Pango loading the glyphs of its three faces and their metrics (the ellipsized
+    /// labels need them), and the renderer rasterizing those glyphs and the icons. And the first frame that redrew
+    /// only part of the card (the fifth, under repeated keys) spent 25 ms more compiling the renderer's pipeline for
+    /// its gradients as such a frame draws them. Every kind of card is laid out here, its text and icon drawn
+    /// offscreen through the window's renderer at each monitor's scale, and the card's gradients drawn whole and
+    /// cut as a partial redraw cuts them, so the fonts, glyph caches, icon textures and pipelines are ready; the
+    /// card is then left as nothing shown.
+    pub fn prepare(&self) {
+        let inner = &self.inner;
+        if inner.card.borrow().is_some() {
+            return; // a key came first: it paid for this already
+        }
+        let display = WidgetExt::display(&inner.window);
+        let scales: Vec<i32> = {
+            let monitors = display.monitors();
+            let mut found: Vec<i32> = (0..monitors.n_items())
+                .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
+                .map(|m| m.scale_factor())
+                .collect();
+            found.sort_unstable();
+            found.dedup();
+            found
+        };
+        let theme = gtk::IconTheme::for_display(&display);
+        let snapshot = gtk::Snapshot::new();
+        let colour = gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0);
+        for card in rehearsed_cards() {
+            self.draw(&card);
+            let _ = inner.window.preferred_size(); // lays out every label: Pango's fonts, glyphs and metrics
+            for scale in &scales {
+                snapshot.save();
+                #[allow(clippy::cast_precision_loss)] // a monitor's scale factor
+                let factor = *scale as f32;
+                snapshot.scale(factor, factor);
+                for label in [&inner.title, &inner.value, &inner.detail] {
+                    snapshot.append_layout(&label.layout(), &colour);
+                }
+                let icon = theme.lookup_icon(
+                    &card.icon,
+                    &[],
+                    ICON_SIZE,
+                    *scale,
+                    gtk::TextDirection::None,
+                    gtk::IconLookupFlags::empty(),
+                );
+                icon.snapshot(&snapshot, f64::from(ICON_SIZE), f64::from(ICON_SIZE));
+                snapshot.restore();
+            }
+        }
+        rehearse_gradients(&snapshot);
+        if let (Some(renderer), Some(node)) = (inner.window.renderer(), snapshot.to_node()) {
+            let _ = renderer.render_texture(&node, None);
+            let _ = renderer.render_texture(&node, Some(&damage())); // as a frame redraws only what changed
+        }
+        inner.card.replace(None);
+    }
+
     fn draw(&self, card: &Card) {
         let inner = &self.inner;
         inner.card.replace(Some(card.clone()));
@@ -296,6 +357,74 @@ impl Osd {
             }
         }
     }
+}
+
+/// A partial redraw's damage over the card: the value and the bar, inside the glass.
+fn damage() -> gtk::graphene::Rect {
+    gtk::graphene::Rect::new(40.0, 20.0, 200.0, 50.0)
+}
+
+/// The card's two gradients, the glass (three stops at 170 degrees) and the bar's fill (two across), inside the
+/// card's rounded corners (CSS above); `render_texture` with [`damage`] draws them as a partial redraw does.
+fn rehearse_gradients(snapshot: &gtk::Snapshot) {
+    const CARD_H: f32 = 77.0; // a card with a detail line and a bar
+    const RADIUS: f32 = 20.0;
+    const BAR: (f32, f32, f32, f32) = (60.0, 60.0, 200.0, 6.0);
+    let stop = |offset: f32, rgb: [u8; 3], alpha: f32| {
+        let [r, g, b] = rgb.map(|c| f32::from(c) / 255.0);
+        gtk::gsk::ColorStop::new(offset, gtk::gdk::RGBA::new(r, g, b, alpha))
+    };
+    let glass = [stop(0.0, [74, 44, 51], 0.62), stop(0.45, [20, 12, 14], 0.58), stop(1.0, [13, 8, 9], 0.66)];
+    let fill = [stop(0.0, [183, 110, 121], 1.0), stop(1.0, [224, 191, 184], 1.0)];
+    #[allow(clippy::cast_precision_loss)] // the card's width in logical pixels
+    let card = gtk::graphene::Rect::new(0.0, 0.0, WIDTH as f32, CARD_H);
+    snapshot.push_rounded_clip(&gtk::gsk::RoundedRect::from_rect(card, RADIUS));
+    // 170 degrees: down the card, leaning right by tan(10 degrees) of its height, through its centre
+    let lean = CARD_H * 10.0_f32.to_radians().tan() / 2.0;
+    let middle = card.width() / 2.0;
+    snapshot.append_linear_gradient(
+        &card,
+        &gtk::graphene::Point::new(middle - lean, 0.0),
+        &gtk::graphene::Point::new(middle + lean, CARD_H),
+        &glass,
+    );
+    let (x, y, width, height) = BAR;
+    let bar = gtk::graphene::Rect::new(x, y, width, height);
+    snapshot.append_linear_gradient(
+        &bar,
+        &gtk::graphene::Point::new(x, y),
+        &gtk::graphene::Point::new(x + width, y),
+        &fill,
+    );
+    snapshot.pop();
+}
+
+/// One card of each kind and icon, with every character a card shows.
+fn rehearsed_cards() -> Vec<Card> {
+    let playing = MediaState {
+        status: neodesk_services::players::PLAYING.to_owned(),
+        title: "Title".to_owned(),
+        artist: "Artist".to_owned(),
+        player: "Player".to_owned(),
+    };
+    let paused = MediaState { status: "Paused".to_owned(), ..playing.clone() };
+    vec![
+        cards::brightness_card(100),
+        cards::brightness_card(23_456_789),
+        cards::keyboard_card(0),
+        cards::keyboard_card(50),
+        cards::volume_card(20, false, "Speakers"),
+        cards::volume_card(50, false, "Headphones"),
+        cards::volume_card(90, false, "Output"),
+        cards::volume_card(50, true, "Output"),
+        cards::no_output_card(),
+        cards::media_card(None, None),
+        cards::media_card(Some(&playing), None),
+        cards::media_card(Some(&paused), None),
+        cards::media_card(Some(&playing), Some(cards::NEXT)),
+        cards::media_card(Some(&playing), Some(cards::PREVIOUS)),
+        cards::media_card(Some(&MediaState { status: "Stopped".to_owned(), ..playing }), None),
+    ]
 }
 
 fn volume_card(device: &Device, level: Level) -> Card {
