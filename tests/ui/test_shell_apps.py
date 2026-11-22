@@ -230,7 +230,8 @@ def test_the_transition_turns_round_and_gathers_back_into_the_orb(tmp_path: Path
 
 
 def test_with_reduced_motion_the_sheet_appears_and_goes_at_once(tmp_path: Path) -> None:
-    with running(tmp_path, config(PINS, QUIET, REDUCED), gpu=True) as shell:
+    # slow animations: were the transition to run, its first frames would be far from the sheet
+    with running(tmp_path, config(PINS, QUIET, REDUCED, SLOW), gpu=True) as shell:
         shell.request("all-apps")
         seen: list[tuple[int, int, int, int]] = []
 
