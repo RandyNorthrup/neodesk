@@ -17,10 +17,39 @@ PROFILES = {"Default": 1_714, "Profile 1": 19_069}
 INDEX_FILES = 7_500
 INDEX_FOLDERS = 860
 DATA_DIRS = "/usr/local/share:/usr/share"  # this machine's apps and icons, after the test's own data folder
-WORDS = (
-    "news mail docs maps photos music video shop bank travel weather sport code wiki forum blog cloud drive calendar "
-    "notes recipes games learn search store cars homes jobs health books movies"
-).split()
+WORDS = [
+    "news",
+    "mail",
+    "docs",
+    "maps",
+    "photos",
+    "music",
+    "video",
+    "shop",
+    "bank",
+    "travel",
+    "weather",
+    "sport",
+    "code",
+    "wiki",
+    "forum",
+    "blog",
+    "cloud",
+    "drive",
+    "calendar",
+    "notes",
+    "recipes",
+    "games",
+    "learn",
+    "search",
+    "store",
+    "cars",
+    "homes",
+    "jobs",
+    "health",
+    "books",
+    "movies",
+]
 CHROME_EPOCH_OFFSET_S = 11_644_473_600  # Chrome counts microseconds from 1601
 
 
