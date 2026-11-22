@@ -1,4 +1,3 @@
-
 """Orb geometry: lobes pulse within bounds, layers turn in opposite directions (the twist)."""
 
 import itertools
