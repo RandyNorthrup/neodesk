@@ -33,29 +33,8 @@ def is_open(shell: Shell) -> bool:
 
 
 def rows(shell: Shell) -> list[str]:
-    """The result rows showing, as "title, kind" (read from a row's labels: the row box itself carries no name).
-
-    A row is a box of [icon], a box of (title, detail) and the kind; GTK does not expose a plain box's name.
-    """
-    tree = [n for n in shell.tree() if n["showing"]]
-    found = []
-    for i, node in enumerate(tree):
-        depth = int(str(node["depth"]))
-        if node["role"] != "panel":
-            continue
-        inside = []
-        for later in tree[i + 1 :]:
-            if int(str(later["depth"])) <= depth:
-                break
-            inside.append(later)
-        texts = [n for n in inside if n["role"] == "panel" and int(str(n["depth"])) == depth + 1]
-        kinds = [n for n in inside if n["role"] == "label" and int(str(n["depth"])) == depth + 1]
-        if len(texts) != 1 or len(kinds) != 1:
-            continue
-        titles = [n for n in inside if n["role"] == "label" and int(str(n["depth"])) == depth + 2]
-        if titles:
-            found.append(f"{name_of(titles[0])}, {name_of(kinds[0])}")
-    return found
+    """The result rows showing, by their accessible names ("title, kind": what a screen reader says)."""
+    return [name_of(n) for n in shell.tree() if n["showing"] and n["role"] == "list item"]
 
 
 def index(shell: Shell, names: list[str]) -> None:
@@ -118,7 +97,7 @@ def test_the_launcher_finds_selects_opens_and_closes(tmp_path: Path) -> None:
         shell.key("Return")
         assert wait_for(lambda: any("test-browser.desktop" in a[-1] for a in shell.launches())), "an app starts"
         shell.request("launcher", query="2*21")
-        assert wait_for(lambda: "42, ⏎ copies" in rows(shell)), "the calculator answers"
+        assert wait_for(lambda: "42, Calculator" in rows(shell)), "the calculator answers"
         shell.key("Return")
         plain = {k: v for k, v in shell.env.items() if k != "LD_PRELOAD"}
 
@@ -170,3 +149,6 @@ def test_the_launcher_is_named_and_reachable_by_keyboard(tmp_path: Path) -> None
         assert shown, "something interactive shows"
         assert all(n["name"] and n["focusable"] for n in shown), shown
         assert "Calculator, Application" in rows(shell), "every row shows its title and kind"
+        items = [n for n in shell.tree() if n["showing"] and n["role"] == "list item"]
+        assert items, "the results are a list a screen reader can walk"
+        assert all(n["name"] for n in items), f"every row is named by what it says: {items}"

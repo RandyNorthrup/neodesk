@@ -123,8 +123,13 @@ impl Shell {
         let dock = Dock::new(theme, cfg.dock.clone(), reduced, env, sheet.clone());
         dock.set_sheet_radius(cfg.appearance.corner_radius);
         dock_cell.replace(Some(dock.clone()));
-        let prepare = (sheet.clone(), display.clone(), dock.window().clone());
-        glib::idle_add_local_once(move || prepare.0.prepare(&prepare.1, prepare.2.scale_factor()));
+        let prepare = (sheet.clone(), display.clone(), dock.clone());
+        glib::idle_add_local_once(move || {
+            prepare.0.prepare(&prepare.1, prepare.2.window().scale_factor());
+            prepare.2.rehearse_sheet();
+        });
+        let warm = launcher.clone();
+        glib::idle_add_local_once(move || warm.prepare());
         dock.set_pins(&resolve_pins(&cfg.dock, &desktop_entries::installed(), dirs));
         dock.follow_installed_apps();
         dock.show();

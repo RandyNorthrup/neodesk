@@ -63,7 +63,6 @@ pub fn css() -> String {
 .dock-orb:focus-visible {{ box-shadow: 0 0 0 2px #ffffff; }}
 .dock-catcher {{ background: {}; }}
 .dock-ghost {{ padding: 0; min-width: 0; min-height: 0; }}
-.neodesk-sheet.dock-morphing {{ background: none; border-color: transparent; backdrop-filter: none; }}
 ",
         layer::CATCHER_BACKGROUND
     );
@@ -181,6 +180,12 @@ impl Dock {
     /// Build the dock for `settings` (call [`Dock::show`] to put it on screen); `sheet` is All applications.
     #[must_use]
     pub fn new(theme: Theme, settings: DockConfig, reduced_motion: bool, env: Env, sheet: AllApps) -> Self {
+        // WORKAROUND (GTK 4.24, gtk/a11y/gtkatspiroot.c, GetChildAtIndex): asked for a window index past the shown
+        // ones (a screen reader whose count is a moment old, as a window hides), GTK answers with the last window
+        // ever created, shown or not; a hidden window has no accessibility path, and building the answer from it
+        // crashed the process (SIGSEGV in g_variant_new). The click catcher is created first so the last window
+        // is the dock, which is always shown.
+        let catcher = Self::click_catcher();
         let window = gtk::Window::builder().title("Dock").build();
         window.add_css_class("neodesk-surface");
         layer::init(&window, "neodesk-dock", Layer::Top, KeyboardMode::None);
@@ -206,7 +211,6 @@ impl Dock {
         ghost.set_can_target(false);
         let card = sheet.card().clone();
         card.set_visible(false);
-        let catcher = Self::click_catcher();
         let inner = Rc::new(Inner {
             env,
             window,
@@ -962,6 +966,39 @@ impl Dock {
             window.set_default_size(width, height);
         }
         self.update_input_region();
+    }
+
+    /// Draw All applications once, off screen, so that its first opening is not the first time GTK and the GPU
+    /// see it.
+    ///
+    /// Measured on the first opening after start without this: mapping the sheet took 7 ms (styles and the
+    /// accessibility objects of every widget), its first layout 17 ms and its first frame 35 to 45 ms (the glyphs,
+    /// the icons and the glass's shaders reaching the GPU), against 0.5, 2 and 5 ms on every later opening; the
+    /// key-to-screen time was 85 to 130 ms and the transition dropped a frame. Here the sheet is mapped, laid out at
+    /// its size and rendered to a texture with the dock's renderer (GTK shares the GPU's caches per display), then
+    /// hidden again, all before the next frame: nothing shows, and the work is done while nobody waits. The first
+    /// opening then takes 13 ms, as later ones do.
+    pub fn rehearse_sheet(&self) {
+        let Some(renderer) = self.inner.window.renderer() else { return };
+        if self.inner.state.borrow().fold != Fold::None {
+            return; // already opened for real
+        }
+        let card = self.inner.sheet.card().clone().upcast::<gtk::Widget>();
+        let parts = [card, self.inner.ghost.clone().upcast()];
+        let snapshot = gtk::Snapshot::new();
+        for part in &parts {
+            part.set_visible(true);
+            let (_, natural) = part.preferred_size();
+            let (width, height) = (natural.width().max(1), natural.height().max(1));
+            part.allocate(width, height, -1, None);
+            self.inner.stage.snapshot_child(part, &snapshot);
+        }
+        if let Some(node) = snapshot.to_node() {
+            let _ = renderer.render_texture(node, None);
+        }
+        for part in &parts {
+            part.set_visible(false);
+        }
     }
 
     /// Start (or turn round to) opening All applications.

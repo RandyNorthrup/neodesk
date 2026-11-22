@@ -110,7 +110,12 @@ impl Launcher {
         a11y::name(&entry, "Search", None);
         search.append(&entry);
         pill.append(&search);
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // A list of named items for screen readers (each row says what it shows); the reference's rows were plain
+        // boxes, whose names GTK does not pass on.
+        let list = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .accessible_role(gtk::AccessibleRole::List)
+            .build();
         let scroller = gtk::ScrolledWindow::builder()
             .child(&list)
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -211,6 +216,16 @@ impl Launcher {
     /// Use new search settings.
     pub fn set_settings(&self, settings: SearchConfig) {
         self.inner.state.borrow_mut().settings = settings;
+    }
+
+    /// Get the surface ready at start-up, so that the first opening is not its first sight by GTK.
+    ///
+    /// Measured on the first opening after start: showing the surface took 10 to 14 ms (creating it, its styles,
+    /// the accessibility objects of every widget) against 0.9 ms later. The surface is created here and its
+    /// content styled and measured, without showing it.
+    pub fn prepare(&self) {
+        WidgetExt::realize(self.inner.surface.window());
+        let _ = self.inner.pill.measure(gtk::Orientation::Vertical, WIDTH_PX);
     }
 
     /// Open (with `query`) or close; returns whether it is now open.
@@ -349,7 +364,11 @@ impl Launcher {
     }
 
     fn add_row(&self, row: Row) {
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let line = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(12)
+            .accessible_role(gtk::AccessibleRole::ListItem)
+            .build();
         line.add_css_class("launcher-row");
         let calc = row.kind == Kind::Calc;
         if calc {
@@ -463,10 +482,12 @@ impl Launcher {
         }
         if let Some(current) = state.selected {
             state.rows[current].0.remove_css_class("selected");
+            state.rows[current].0.update_state(&[gtk::accessible::State::Selected(Some(false))]);
         }
         let chosen = index.min(state.rows.len() - 1);
         state.selected = Some(chosen);
         state.rows[chosen].0.add_css_class("selected");
+        state.rows[chosen].0.update_state(&[gtk::accessible::State::Selected(Some(true))]);
     }
 
     /// Open (or reveal) the selected row.

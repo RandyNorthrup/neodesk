@@ -116,6 +116,17 @@ class Shell:
         """Send a request to the warm socket; returns its result."""
         return ipc.call(self.socket, ipc.Request(cmd, args), timeout=REQUEST_TIMEOUT_S)
 
+    def answers(self) -> bool:
+        """Whether the process has started: its socket answers.
+
+        The socket is bound before the surfaces are made and served once they are: a test that changed the outputs
+        as soon as the socket appeared raced the start-up.
+        """
+        try:
+            return self.request("ping") is not None
+        except OSError:
+            return False
+
     def output(self) -> str:
         """What the process has printed so far."""
         return self.log.read_text(encoding="utf-8", errors="replace")
@@ -345,7 +356,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
             )
         shell = Shell(session, home, data, env, process, log, launched, devices, helpers)
         try:
-            started = (lambda: ready_line in shell.output()) if ready_line else shell.socket.exists
+            started = (lambda: ready_line in shell.output()) if ready_line else shell.answers
             if not wait_for(started, READY_TIMEOUT_S) or process.poll() is not None:
                 msg = f"neodesk-shell did not start: {log.read_text(encoding='utf-8')[-3000:]}"
                 raise RuntimeError(msg)
