@@ -87,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let wanted = words.get(i).and_then(|w| w.parse::<u32>().ok()).unwrap_or(1);
             BUTTONS.iter().find(|(b, _)| *b == wanted).map_or(BUTTONS[0].1, |(_, code)| *code)
         };
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped into range first
         match words.first().copied() {
             Some("move") => {
                 pointer.motion_absolute(time, number(1) as u32, number(2) as u32, number(3) as u32, number(4) as u32);

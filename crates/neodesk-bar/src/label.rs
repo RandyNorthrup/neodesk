@@ -142,7 +142,7 @@ impl LabelState {
         let left = (widget.width() - width).div_euclid(2);
         let top = (widget.height() - height).div_euclid(2);
         snapshot.save();
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
         snapshot.translate(&graphene::Point::new(left as f32, top as f32));
         if let Some(shadow) = self.shadow.get() {
             snapshot.translate(&graphene::Point::new(shadow.dx, shadow.dy));

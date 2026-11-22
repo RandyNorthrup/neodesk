@@ -148,7 +148,7 @@ pub fn py_str(value: &Value) -> String {
 
 /// Python's `int()` of a JSON number.
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 pub fn py_int(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_f64().map(|f| f.trunc() as i64)).or_else(|| value.as_str()?.trim().parse().ok())
 }

@@ -588,3 +588,160 @@ def test_bars_follow_monitors_and_sources(implementation: str, tmp_path: Path) -
         assert drive.alive()
     failed = [line for line in results if not line.endswith(": True")]
     assert not failed, "; ".join(failed)
+
+
+# The tray menu, from outside (tray_menu_behaviour.py) ----------------------------------------------------------------
+
+MENU_ITEM_TOPS = [4, 31, 57, 83, 109]  # GTK 3's, read from Waybar's menu for this layout: Open | Quit, More, Mute, Away
+MENU_ROLES = {"menu item", "check menu item", "radio menu item"}
+SUBMENU_WAIT_S = 0.6  # past GTK 3's 225 ms submenu delay
+MENU_WIDTH = 121  # the menu's lit width below the bar, as GTK 3 drew it for this layout
+MENU_NAMES = ["Open", "Quit", "More", "Mute", "Away"]  # the hidden item left out
+
+
+def menu_box(drive: Drive) -> tuple[int, int, int]:
+    """The open menu's left and right edges and top (it hangs from the pointer, over the bar)."""
+    below = drive.shot().lit_box(BAR_HEIGHT, HEIGHT)
+    assert below is not None
+    return below[0], below[0] + below[2], below[1] + below[3] - MENU_HEIGHT
+
+
+def row_y(top: int, index: int) -> int:
+    return top + MENU_BORDER + MENU_ITEM_TOPS[index] + MENU_ITEM // 2
+
+
+def highlighted(drive: Drive, left: int, top: int) -> list[int]:
+    """Which of the menu's rows carry the selection's highlight."""
+    shot = drive.shot()
+    return [i for i in range(len(MENU_ITEM_TOPS)) if near(shot.pixel(left + 6, row_y(top, i)), MENU_SELECTED)]
+
+
+def menu_names(drive: Drive) -> list[str]:
+    return [str(n["name"]) for n in drive.tree() if n.get("role") in MENU_ROLES and n.get("showing")]
+
+
+def clicked(app: TrayApp) -> list[str]:
+    """The menu entries the app was told were chosen."""
+    return [c for c in app.calls if "'clicked'" in c]
+
+
+def open_menu(drive: Drive) -> tuple[float, float]:
+    """Right-click the tray icon once it is drawn; where the icon is."""
+    assert wait(lambda: icon_box(drive)[2] > 0)
+    icon_x, icon_y = icon_centre(drive)
+    drive.click(icon_x, icon_y, button=3)
+    assert wait(lambda: menu_names(drive))
+    return icon_x, icon_y
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_tray_menu(implementation: str, tmp_path: Path) -> None:
+    """tray_menu_behaviour.py from outside, with the pointer: its geometry, roles, hovering and choosing.
+
+    Its keyboard is covered by tray_menu_behaviour.py and its native counterpart (test_bar.py): in Sway the popup of a
+    bar that takes no keyboard never gets the keyboard, so keys cannot reach it from outside here.
+    """
+    results: list[str] = []
+    with running_bar(implementation, tmp_path) as drive:
+        app = TrayApp(session_connection(drive))
+        app.export()
+        app.register()
+        open_menu(drive)
+        left, right, top = menu_box(drive)
+        say(results, "the menu is GTK 3's size for this layout", right - left == MENU_WIDTH)
+        say(results, "its items are the layout's, the hidden one left out", menu_names(drive) == MENU_NAMES)
+        roles = {str(n["name"]): n for n in drive.tree() if n.get("role") in MENU_ROLES}
+        mute, away = roles["Mute"], roles["Away"]
+        say(results, "a check item is a checkbox menu item for screen readers", mute["role"] == "check menu item")
+        say(results, "and says it is checked", bool(mute["checked"]))
+        say(results, "a radio item is a radio menu item", away["role"] == "radio menu item" and not away["checked"])
+        say(results, "nothing is selected when the menu opens", highlighted(drive, left, top) == [])
+        drive.pointer(left + 30, row_y(top, 0))
+        say(results, "the pointer over an item selects it", wait(lambda: highlighted(drive, left, top) == [0]))
+        drive.pointer(left + 30, row_y(top, 1))
+        nothing = lambda: highlighted(drive, left, top) == []  # noqa: E731
+        say(results, "a disabled item under the pointer selects nothing", wait(nothing))
+        drive.click(left + 30, row_y(top, 1))
+        pause(SUBMENU_WAIT_S)
+        say(results, "a disabled item cannot be chosen", clicked(app) == [] and menu_names(drive) != [])
+        drive.pointer(left + 30, row_y(top, 2))
+        pause(SUBMENU_WAIT_S)
+        say(results, "resting on an item with a submenu opens it after GTK 3's delay", "Settings" in menu_names(drive))
+        say(results, "and the app is told it opened", wait(lambda: "Event(5, 'opened', 0, 0)" in app.calls))
+        say(results, "its item stays selected in the menu", highlighted(drive, left, top) == [2])
+        drive.pointer(left + 30, top + MENU_BORDER + MENU_PADDING + MENU_ITEM)  # the separator
+        gone = lambda: "Settings" not in menu_names(drive) and highlighted(drive, left, top) == []  # noqa: E731
+        say(results, "moving onto a separator closes the submenu and selects nothing", wait(gone))
+        say(results, "and the app is told it closed", wait(lambda: "Event(5, 'closed', 0, 0)" in app.calls))
+        drive.click(left + 30, row_y(top, 0))
+        say(
+            results,
+            "choosing an item tells the app",
+            wait(lambda: any(c.startswith("Event(1, 'clicked'") for c in clicked(app))),
+        )
+        say(results, "and choosing closes the menu", wait(lambda: not menu_names(drive)))
+        open_menu(drive)
+        drive.click(300, 500)
+        say(
+            results,
+            "a click elsewhere closes it without choosing",
+            wait(lambda: not menu_names(drive)) and len(clicked(app)) == 1,
+        )
+        assert drive.alive()
+    failed = [line for line in results if not line.endswith(": True")]
+    assert not failed, "; ".join(failed)
+
+
+# Pictures: the menu and the tooltips, the same for both bars ---------------------------------------------------------
+
+
+def crop(drive: Drive, box: tuple[int, int, int, int]) -> bytes:
+    shot = drive.shot()
+    x, y, width, height = box
+    return b"".join(
+        shot.pixels[((row * shot.width) + x) * 3 : ((row * shot.width) + x + width) * 3] for row in range(y, y + height)
+    )
+
+
+def pictures(implementation: str, tmp_path: Path) -> dict[str, bytes]:
+    """The tray menu (plain, with its submenu), a text tooltip and a workspace preview, as each bar draws them."""
+    seen: dict[str, bytes] = {}
+    tmp_path.mkdir(parents=True)
+    right_side = (WIDTH - 400, 0, 400, 320)  # clear of the clock, which ticks
+    with running_bar(implementation, tmp_path) as drive:
+        app = TrayApp(session_connection(drive))
+        app.export()
+        app.register()
+        open_menu(drive)
+        pause(QUIET_S)
+        seen["menu"] = crop(drive, right_side)
+        left, _right, top = menu_box(drive)
+        drive.pointer(left + 30, row_y(top, 2))
+        assert wait(lambda: "Settings" in menu_names(drive))
+        pause(QUIET_S)
+        seen["menu with its submenu, its item selected"] = crop(drive, right_side)
+        drive.click(300, 500)
+        assert wait(lambda: not menu_names(drive))
+        offline = drive.item("Offline")
+        assert offline is not None
+        drive.pointer(*centre(offline))
+        assert wait(lambda: tooltip_box(drive) is not None)
+        pause(QUIET_S)
+        seen["text tooltip"] = crop(drive, (WIDTH - 500, 0, 500, 120))
+        drive.pointer(WIDTH // 2, 400)
+        assert wait(lambda: tooltip_box(drive) is None)
+        pause(QUIET_S)
+        one = drive.item("1")
+        assert one is not None
+        drive.pointer(*centre(one))
+        assert wait(lambda: tooltip_box(drive) is not None)
+        pause(QUIET_S)
+        seen["workspace preview"] = crop(drive, (0, 0, 480, 300))
+    return seen
+
+
+def test_the_menus_and_tooltips_look_the_same(tmp_path: Path) -> None:
+    """The native bar draws the tray menu, its submenu, a tooltip and a preview pixel for pixel as the Python bar."""
+    python = pictures("python", tmp_path / "python")
+    native = pictures("native", tmp_path / "native")
+    assert [name for name in python if python[name] != native[name]] == []

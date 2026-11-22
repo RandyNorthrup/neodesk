@@ -57,7 +57,7 @@ fn int(path: &Path) -> Option<i64> {
 
 /// `seconds` as "2 h 5 min" or "45 min".
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 pub fn duration(seconds: f64) -> String {
     let minutes = (seconds / SECONDS_PER_MINUTE).floor() as i64;
     if minutes >= MINUTES_PER_HOUR {
@@ -73,7 +73,7 @@ fn owned(value: &Value<'_>) -> OwnedValue {
 
 /// The same keys as UPower, from sysfs (used only when UPower is not available).
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
+#[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
 pub fn sysfs_props(battery: &Path, supplies: &Path) -> Props {
     let plugged = fs::read_dir(supplies).is_ok_and(|entries| {
         entries
@@ -121,7 +121,7 @@ fn number(props: &Props, name: &str) -> f64 {
 
 /// `(label, value)` rows describing the battery, from UPower's properties (or [`sysfs_props`]).
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 pub fn battery_info(props: &Props) -> Vec<(String, String)> {
     let state = props.get("State").and_then(|v| match &**v {
         Value::Bool(_) => None,
@@ -210,7 +210,7 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         };
         let starter = Rc::clone(awake);
         let action: Action = Rc::new(move || {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             let until = seconds.map(|s| power::now_epoch() + s as f64);
             let lid = starter.lid_preference();
             starter.start(until, lid, seconds);

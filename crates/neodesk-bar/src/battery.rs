@@ -158,12 +158,12 @@ fn div(a: i128, b: i128) -> i128 {
 }
 
 /// C's `round` and `lround` as the reference writes them: `int(value + 0.5)`.
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 fn round_half(value: f64) -> i128 {
     (value + 0.5).trunc() as i128
 }
 
-#[allow(clippy::cast_precision_loss)]
+#[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
 fn float(value: i128) -> f64 {
     value as f64
 }
@@ -352,7 +352,7 @@ fn hours(status: &str, cells: &[Cell], totals: &Totals) -> f64 {
 }
 
 /// The capacity shown: the batteries' average (C float), else energy over full energy, rounded, at most 100.
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // C float arithmetic, as Waybar's
 fn percent(totals: &Totals, batteries: usize) -> i64 {
     let mut shown = 0.0;
     if let Some(capacity) = totals.capacity {

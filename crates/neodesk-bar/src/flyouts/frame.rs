@@ -832,7 +832,7 @@ impl Menu {
         let controls_held: Vec<Rc<RefCell<Control>>> = self.0.controls.borrow().clone();
         let sliders = self.0.sliders.borrow().clone();
         for (((_, slider, value_label), control), value) in sliders.iter().zip(&controls_held).zip(controls) {
-            #[allow(clippy::cast_possible_truncation)]
+            #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
             let shown = slider.value().round_ties_even() as i64;
             if slider.has_focus() || shown == *value {
                 continue; // never move a slider out from under the pointer or the keyboard
@@ -842,7 +842,7 @@ impl Menu {
                 held.value = *value;
                 held.suffix.clone()
             };
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             slider.set_value(*value as f64);
             value_label.set_label(&format!("{value}{suffix}"));
         }
@@ -1150,7 +1150,7 @@ impl Menu {
                 .build();
             value_label.add_css_class("control-value");
             let slider = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             slider.set_value(control.value as f64);
             slider.set_draw_value(false);
             slider.set_hexpand(true);
@@ -1160,6 +1160,7 @@ impl Menu {
             let (moved, shown) = (Rc::clone(&held), value_label.clone());
             slider.connect_value_changed(move |slider| {
                 #[allow(clippy::cast_possible_truncation)]
+                // rounded on purpose, as the Python did
                 let value = slider.value().round_ties_even() as i64;
                 let (on_change, suffix) = {
                     let mut control = moved.borrow_mut();

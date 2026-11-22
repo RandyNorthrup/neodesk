@@ -541,6 +541,7 @@ impl Agent {
 }
 
 // The method signatures are BlueZ's Agent1 interface: arguments that are not used are still part of it.
+// The shape zbus's interface macro requires.
 #[allow(clippy::unused_self, clippy::needless_pass_by_value, clippy::used_underscore_binding)]
 #[zbus::interface(name = "org.bluez.Agent1")]
 impl Agent {

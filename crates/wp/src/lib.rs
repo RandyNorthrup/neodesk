@@ -7,6 +7,7 @@
 //!
 //! This crate is the FFI boundary: it holds the bar's only unsafe code, all of it generated or a direct call of a
 //! documented C function.
+// gir generates `src/auto` (not ours to restyle) and the FFI it calls is unsafe by nature.
 #![allow(clippy::all, clippy::pedantic, missing_docs, unused_imports, unsafe_op_in_unsafe_fn)]
 
 pub use ffi;

@@ -406,7 +406,7 @@ pub fn draw_display(cr: &cairo::Context, width: f64, hour: &str, minute: &str, s
 
 /// Room for the widest time (two-digit hour) plus the glow and slant.
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 pub fn display_size() -> (i32, i32) {
     ((glyph_layout("12").1 + SLANT * DIGIT_H + DISPLAY_PAD) as i32, (DIGIT_H + DISPLAY_PAD) as i32)
 }
@@ -808,7 +808,7 @@ impl ClockFlyout {
     }
 
     /// Set the clock to the selected day at the time entered.
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
     fn set_time(&self) {
         let w = &self.0.widgets;
         let hour = (w.hour_spin.value() as i32).rem_euclid(NOON) + if w.pm_toggle.is_active() { NOON } else { 0 };
@@ -818,7 +818,7 @@ impl ClockFlyout {
         let moment = glib::DateTime::new(&zone, day.year, day.month, day.day, hour, w.minute_spin.value() as i32, 0.0);
         self.show_error("");
         if let Ok(moment) = moment {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             self.0.source.set_time(moment.to_unix() as f64, self.done());
         }
     }
@@ -1109,7 +1109,7 @@ fn build_time_row(
     let hour_spin = gtk4::SpinButton::with_range(1.0, 12.0, 1.0);
     let minute_spin = gtk4::SpinButton::with_range(0.0, 59.0, 1.0);
     minute_spin.connect_output(|spin| {
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
         spin.set_text(&format!("{:02}", spin.value() as i64));
         glib::Propagation::Stop
     });

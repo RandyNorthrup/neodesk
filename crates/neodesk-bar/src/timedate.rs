@@ -183,7 +183,7 @@ impl TimeSource for TimeDate {
         self.change("SetTimezone", (zone.to_owned(), true), "time zone", done);
     }
 
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
     fn set_time(&self, epoch_seconds: f64, done: Done) {
         self.change("SetTime", ((epoch_seconds * USEC).trunc() as i64, false, true), "time", done);
     }

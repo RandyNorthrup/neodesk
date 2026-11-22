@@ -208,6 +208,7 @@ fn run_power(main_loop: &glib::MainLoop, state_file: PathBuf, lid_file: PathBuf)
             match words.first().map(String::as_str) {
                 Some("profile") => source.set_profile(words.get(1).map_or("", String::as_str)),
                 #[allow(clippy::cast_possible_truncation)]
+                // rounded or truncated on purpose, as the Python did; in range
                 Some("start") => {
                     awake.start(optional(1), words.get(2).is_some_and(|w| w == "1"), optional(3).map(|c| c as i64));
                 }

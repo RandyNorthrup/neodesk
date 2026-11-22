@@ -304,7 +304,7 @@ pub fn number(props: &Props, name: &str) -> Option<f64> {
 
 /// A number value: an integer or a double.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
+#[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
 pub fn value_number(value: &Value<'_>) -> Option<f64> {
     match value {
         Value::F64(n) => Some(*n),

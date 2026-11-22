@@ -37,13 +37,13 @@ use crate::theming;
 /// The tray menus' CSS class.
 pub const CSS_CLASS: &str = "neodesk-tray-menu";
 /// Above and below the items; a submenu is raised by it so its first item is level with its item.
-const MENU_PADDING_PX: i32 = 4;
+pub const MENU_PADDING_PX: i32 = 4;
 /// GTK 3 Adwaita: `menu menuitem { min-width: 40px }`.
 const MIN_CONTENT_PX: i32 = 40;
 /// `GTK_ICON_SIZE_MENU`.
 const ICON_PX: i32 = 16;
 /// GTK 3's gtk-menu-popup-delay.
-const SUBMENU_DELAY: Duration = Duration::from_millis(225);
+pub const SUBMENU_DELAY: Duration = Duration::from_millis(225);
 /// GtkMenu's horizontal-offset: a submenu overlaps its menu by 2 px.
 const SUBMENU_OFFSET_PX: i32 = -2;
 /// GTK 3 Adwaita: `menu menuitem arrow:dir(ltr)`.
@@ -194,7 +194,7 @@ macro_rules! mark_class {
                     let Some(shape) = self.shape.borrow().clone() else { return };
                     let widget = self.obj();
                     snapshot.save();
-                    #[allow(clippy::cast_precision_loss)]
+                    #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
                     snapshot.translate(&graphene::Point::new(
                         (widget.width() as f32 - MARK_PX) / 2.0,
                         (widget.height() as f32 - MARK_PX) / 2.0,
@@ -280,12 +280,12 @@ mod arrow {
                 gdk::RGBA::new(0.8, 0.0, 0.0, 1.0),
             ];
             snapshot.save();
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             snapshot.translate(&graphene::Point::new(
                 ((widget.width() - ICON_PX) / 2) as f32,
                 ((widget.height() - ICON_PX) / 2) as f32,
             ));
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             paintable.snapshot_symbolic(
                 snapshot.upcast_ref::<gdk::Snapshot>(),
                 f64::from(ICON_PX),
@@ -319,7 +319,7 @@ fn height_of(widget: &impl IsA<gtk4::Widget>) -> i32 {
 }
 
 /// Allocate `widget` its natural height, centred in `height`, at `x`.
-#[allow(clippy::cast_precision_loss)]
+#[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
 fn place(widget: &impl IsA<gtk4::Widget>, x: i32, width: i32, height: i32) {
     let own = height_of(widget);
     let transform =
@@ -488,6 +488,24 @@ impl MenuItem {
         self.imp().entry.borrow().clone().unwrap_or_else(|| Entry::item(0, ""))
     }
 
+    /// The item's label.
+    #[must_use]
+    pub fn label(&self) -> Option<gtk4::Widget> {
+        self.imp().label.borrow().clone().map(Cast::upcast)
+    }
+
+    /// The item's icon, if it has one.
+    #[must_use]
+    pub fn icon(&self) -> Option<gtk4::Widget> {
+        self.imp().icon.borrow().clone().map(Cast::upcast)
+    }
+
+    /// The arrow of an item that opens a submenu.
+    #[must_use]
+    pub fn arrow(&self) -> Option<gtk4::Widget> {
+        self.imp().arrow.borrow().clone().map(Cast::upcast)
+    }
+
     /// The space in front of the icon and label (the mark and its gap).
     #[must_use]
     pub fn toggle_width(&self) -> i32 {
@@ -516,7 +534,18 @@ impl MenuItem {
         self.imp().submenu.borrow().clone()
     }
 
-    /// Close and drop this item's submenu, if open.
+    /// Close this item's submenu, if open: its closed handler tells the app and drops it once GTK is done.
+    ///
+    /// Dropping it at once, from the pointer's event, freed the popup while GTK was still closing it: the bar
+    /// crashed moments later (a submenu left by moving onto another line).
+    pub fn hide_submenu(&self) {
+        let submenu = self.imp().submenu.borrow().clone();
+        if let Some(submenu) = submenu {
+            submenu.popover().popdown();
+        }
+    }
+
+    /// Close and drop this item's submenu at once, if open (the item is going away).
     pub fn close_submenu(&self) {
         let submenu = self.imp().submenu.borrow_mut().take();
         if let Some(submenu) = submenu {
@@ -579,7 +608,7 @@ mod menu_box {
             let mut y = 0;
             for line in self.lines.borrow().iter() {
                 let own = height_of(line);
-                #[allow(clippy::cast_precision_loss)]
+                #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
                 let transform = gsk::Transform::new().translate(&graphene::Point::new(0.0, y as f32));
                 line.allocate(width, own, -1, Some(transform));
                 y += own;
@@ -777,7 +806,7 @@ impl TrayMenu {
     }
 
     /// Show the menu with its top-left corner below and right of (x, y) in its parent, or flipped as GTK 3 did.
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
     pub fn popup_at(&self, x: f64, y: f64) {
         let popover = &self.0.popover;
         let (px, py) = (x.floor() as i32, y.floor() as i32);
@@ -785,7 +814,7 @@ impl TrayMenu {
         if let Some(parent) = popover.parent()
             && let Some(root) = parent.root().and_downcast::<gtk4::Window>()
         {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             let at = parent.compute_point(&root, &graphene::Point::new(px as f32, py as f32));
             let width = self.0.menu.measure(gtk4::Orientation::Horizontal, -1).1;
             flip = at.is_some_and(|at| f64::from(at.x()) + 1.0 + f64::from(width) > f64::from(root.width()));
@@ -834,7 +863,7 @@ impl TrayMenu {
         self.cancel_delay();
         for other in self.0.menu.items() {
             if Some(other.upcast_ref::<gtk4::Widget>()) != line.as_ref() && other.submenu().is_some() {
-                other.close_submenu();
+                other.hide_submenu();
             }
         }
         let Some(item) = line.and_then(|l| l.downcast::<MenuItem>().ok()).filter(|i| i.entry().enabled) else {

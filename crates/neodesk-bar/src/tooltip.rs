@@ -107,7 +107,7 @@ pub struct Placement {
 
 /// Python's `round` (halves to even) of a coordinate.
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 pub fn py_round(value: f64) -> i32 {
     value.round_ties_even() as i32
 }
@@ -231,7 +231,7 @@ impl Tooltip {
 
     /// The pointer entered or moved on `widget` (at `x` in it): (re)start the wait for its tooltip.
     pub fn hover(&self, widget: &gtk4::Widget, x: f64, query: Query) {
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
         let point = widget.compute_point(&self.0.bar, &graphene::Point::new(x as f32, 0.0));
         self.0.pointer_x.set(point.map_or(x, |p| f64::from(p.x())));
         if self.0.owner.borrow().as_ref() == Some(widget) {

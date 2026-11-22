@@ -101,10 +101,16 @@ def test_bars_follow_monitors_and_sources(xdg_env: paths.XdgDirs, tmp_path: Path
     ]
 
 
-def test_the_tray_menu_is_waybars_gtk3_menu(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+@pytest.mark.parametrize("implementation", ["python", "native"])
+def test_the_tray_menu_is_waybars_gtk3_menu(xdg_env: paths.XdgDirs, tmp_path: Path, implementation: str) -> None:
+    """tray_menu_behaviour.py, and its native counterpart (crates/neodesk-bar/examples/tray_menu_scenario.rs)."""
     root = Path(__file__).resolve().parents[2]
     env = {"HOME": str(xdg_env.home), "PYTHONPATH": f"{root / 'src'}:{root}"}  # the script imports tests.unit
-    assert run("tray_menu_behaviour.py", tmp_path, env) == [
+    if implementation == "native":
+        said = native_bar.run([str(native_bar.example("tray_menu_scenario"))], tmp_path, {"HOME": str(xdg_env.home)})
+    else:
+        said = run("tray_menu_behaviour.py", tmp_path, env)
+    assert said == [
         "the menu is GTK 3's size for this layout: True",
         "its items sit where GTK 3 put them: True",
         "the separator is a 1 px line across the menu: True",

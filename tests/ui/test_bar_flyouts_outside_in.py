@@ -578,14 +578,28 @@ def labels(drive: Drive) -> list[str]:
 
 def press(drive: Drive, name: str) -> None:
     """Click the open flyout's button called ``name`` with the pointer."""
-    button = next(
-        n for n in flyout_nodes(drive, "push button") + flyout_nodes(drive, "toggle button") if n["name"] == name
-    )
+    button = next(n for n in flyout_nodes(drive, "button") + flyout_nodes(drive, "toggle button") if n["name"] == name)
     click_in_flyout(drive, button)
 
 
-def zone_rows(drive: Drive) -> list[str]:
-    return [str(n["name"]) for n in flyout_nodes(drive, "list item")]
+CITIES = {"America/Los_Angeles": "Los Angeles", "Asia/Kolkata": "Kolkata", "Europe/Paris": "Paris", "UTC": "UTC"}
+FACE_PX = 110  # the drawn face at the top of the clock flyout
+
+
+def zone_cities(drive: Drive) -> list[str]:
+    """The cities of the zone rows shown (each row names its city, region and offset)."""
+    return [label for label in labels(drive) if label in CITIES.values()]
+
+
+def face(drive: Drive) -> bytes:
+    """The clock flyout's face as drawn (its digits are a picture, not text)."""
+    box = flyout_box(drive)
+    assert box is not None
+    shot = drive.shot()
+    return b"".join(
+        shot.pixels[(y * shot.width + box[0]) * 3 : (y * shot.width + box[0] + box[2]) * 3]
+        for y in range(box[1], box[1] + FACE_PX)
+    )
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
@@ -599,10 +613,10 @@ def test_the_clock_flyout(implementation: str, tmp_path: Path, mocked_timedate: 
         drive.click(*centre(clock))
         assert wait(lambda: "Synced with a time server" in labels(drive)), labels(drive)
         now = dt.datetime.now(LOS_ANGELES)
-        minute, meridiem = f"{now.minute:02}", now.strftime("%p")
         shown = labels(drive)
-        face = (minute in shown or f"{(now + dt.timedelta(minutes=1)).minute:02}" in shown) and meridiem in shown
-        say(results, "the face shows the time", face)
+        before = face(drive)
+        pause(1.2)
+        say(results, "the face shows the time, ticking", face(drive) != before and now.strftime("%p") in shown)
         date = now.strftime("%A, %B ") + f"{now.day}, {now.year}"
         zone = f"Los Angeles · {now.strftime('%Z')}, UTC{MINUS}{-now.utcoffset().total_seconds() // 3600:.0f}"  # type: ignore[union-attr]
         say(results, "and the date and zone", date in shown and zone in shown)
@@ -610,13 +624,13 @@ def test_the_clock_flyout(implementation: str, tmp_path: Path, mocked_timedate: 
             results,
             "automatic time is on and synced",
             "Synced with a time server" in shown
-            and "Set" not in [str(n["name"]) for n in flyout_nodes(drive, "push button")],
+            and "Set" not in [str(n["name"]) for n in flyout_nodes(drive, "button")],
         )
         month = now.strftime("%B %Y")
         say(
             results,
             "the calendar shows this month",
-            month in shown and "Today" not in [str(n["name"]) for n in flyout_nodes(drive, "push button")],
+            month in shown and "Today" not in [str(n["name"]) for n in flyout_nodes(drive, "button")],
         )
         drive.keys("Page_Down")
         following = (now.replace(day=1) + dt.timedelta(days=32)).strftime("%B %Y")
@@ -635,10 +649,12 @@ def test_the_clock_flyout(implementation: str, tmp_path: Path, mocked_timedate: 
         sent = dt.datetime.fromtimestamp(int(str(timedate_calls("SetTime")[-1][0])) / 1_000_000, LOS_ANGELES)
         say(results, "the manual time starts at now", abs((sent - dt.datetime.now(LOS_ANGELES)).total_seconds()) < 120)
         press(drive, "Change…")
-        listed = lambda: sorted(r for r in zone_rows(drive) if "/" in r or r == "UTC") == sorted(ZONES)  # noqa: E731
+        listed = lambda: sorted(zone_cities(drive)) == sorted(CITIES.values())  # noqa: E731
         say(results, "the time zones are listed", wait(listed))
+        # The list opens on the current zone (as the original's did): a click puts the keyboard in the search.
+        click_in_flyout(drive, flyout_nodes(drive, "entry")[0])  # the search, the page's only field
         drive.type_text("kolk")
-        narrowed = lambda: [r for r in zone_rows(drive) if "/" in r or r == "UTC"] == ["Asia/Kolkata"]  # noqa: E731
+        narrowed = lambda: zone_cities(drive) == ["Kolkata"]  # noqa: E731
         say(results, "typing narrows the list", wait(narrowed))
         drive.keys("Return")
         changed = lambda: timedate_calls("SetTimezone")[-1:] and timedate_calls("SetTimezone")[-1][0] == "Asia/Kolkata"  # noqa: E731
@@ -652,12 +668,12 @@ def test_the_clock_flyout(implementation: str, tmp_path: Path, mocked_timedate: 
         assert wait(listed)
         drive.keys("Escape")
         back = lambda: (  # noqa: E731
-            flyout_box(drive) is not None and "Change…" in [str(n["name"]) for n in flyout_nodes(drive, "push button")]
+            flyout_box(drive) is not None and "Change…" in [str(n["name"]) for n in flyout_nodes(drive, "button")]
         )
         say(results, "esc on the zone list goes back", wait(back))
         press(drive, "Change…")
         assert wait(listed)
-        paris = next(n for n in flyout_nodes(drive, "list item") if n["name"] == "Europe/Paris")
+        paris = next(n for n in flyout_nodes(drive, "label") if n["name"] == "Paris")
         click_in_flyout(drive, paris)
         say(
             results,

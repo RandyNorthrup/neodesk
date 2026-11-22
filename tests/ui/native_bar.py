@@ -48,6 +48,11 @@ def look() -> Path:
     return build() / "examples" / "look"
 
 
+def example(name: str) -> Path:
+    """One of the native bar's test-only programs (``crates/neodesk-bar/examples``)."""
+    return build() / "examples" / name
+
+
 def run(
     argv: list[str],
     tmp_path: Path,

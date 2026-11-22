@@ -290,11 +290,20 @@ class MenuItem(Gtk.Widget):
         super().do_dispose()
 
     def close_submenu(self) -> None:
-        """Close and drop this item's submenu, if open."""
+        """Close and drop this item's submenu at once, if open (the item is going away)."""
         submenu, self.submenu = self.submenu, None
         if submenu is not None:
             submenu.popdown()
             submenu.unparent()
+
+    def hide_submenu(self) -> None:
+        """Close this item's submenu, if open: its closed handler tells the app and drops it once GTK is done.
+
+        Dropping it at once, from the pointer's event, freed the popup while GTK was still closing it: the bar
+        crashed moments later (a submenu left by moving onto another line).
+        """
+        if self.submenu is not None:
+            self.submenu.popdown()
 
 
 MenuItem.set_css_name("menuitem")
@@ -455,7 +464,7 @@ class TrayMenu(Gtk.Popover):
         self._cancel_delay()
         for other in self.menu.items():
             if other is not line and other.submenu is not None:
-                other.close_submenu()
+                other.hide_submenu()
         if not isinstance(line, MenuItem) or not line.entry.enabled:
             self._select(None)
             return

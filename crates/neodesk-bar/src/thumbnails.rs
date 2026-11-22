@@ -104,7 +104,7 @@ pub fn options_of(settings: &BarConfig, home: &Path) -> Options {
     // the plugin's default, transparent, when the colour does not parse
     let rgba =
         gdk::RGBA::parse(settings.preview_background.as_str()).unwrap_or_else(|_| gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped into range first
     let channel = |c: f32| (f64::from(c).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
     let background = [channel(rgba.red()), channel(rgba.green()), channel(rgba.blue()), channel(rgba.alpha())];
     let wallpaper = if settings.preview_wallpaper.is_empty() {
@@ -160,7 +160,7 @@ pub struct Layout {
 
 /// The thumbnail's size in pixels: `width_px` wide, the monitor's proportions.
 #[must_use]
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // pixel sizes, rounded on purpose
 pub fn thumbnail_size(monitor: Monitor, width_px: i64) -> (i32, i32) {
     let aspect = if monitor.width > 0.0 { monitor.height / monitor.width } else { DEFAULT_ASPECT };
     let height = (width_px as f64 * aspect).round_ties_even() as i64;
@@ -231,7 +231,7 @@ pub fn workspace_layout(name: &str, listed: &Value, monitors: &Value, clients: &
 }
 
 /// `src` scaled by `factor` with its top-left at `origin`, drawn onto `dest` and clipped to it.
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 fn draw_scaled(src: &Pixbuf, dest: &Pixbuf, origin: (f64, f64), factor: (f64, f64)) {
     let ((ox, oy), (sx, sy)) = (origin, factor);
     let (dw, dh) = (dest.width(), dest.height());
@@ -686,7 +686,7 @@ mod thumbnail {
         fn snapshot(&self, snapshot: &gtk4::Snapshot) {
             let Some(picture) = self.picture.borrow().clone() else { return };
             let widget = self.obj();
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             let bounds = graphene::Rect::new(0.0, 0.0, widget.width() as f32, widget.height() as f32);
             snapshot.append_scaled_texture(&picture.texture, gsk::ScalingFilter::Trilinear, &bounds);
         }
@@ -700,7 +700,7 @@ glib::wrapper! {
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
 }
 
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 fn logical_size(picture: &Picture) -> (i32, i32) {
     let scale = f64::from(picture.scale.max(1));
     (

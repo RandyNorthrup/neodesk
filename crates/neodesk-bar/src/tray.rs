@@ -304,7 +304,7 @@ type Registered = Arc<Mutex<IndexMap<String, String>>>;
 /// The watcher's D-Bus interface.
 mod watcher_interface {
     // zbus::interface adds undocumented property-change helpers to the interface type.
-    #![allow(missing_docs)]
+    #![allow(missing_docs)] // code the zbus interface macro generates
 
     use futures_channel::mpsc;
 
@@ -317,7 +317,7 @@ mod watcher_interface {
     }
 
     // The method signatures are the StatusNotifierWatcher interface: arguments not used are still part of it.
-    #[allow(clippy::unused_self, clippy::used_underscore_binding)]
+    #[allow(clippy::unused_self, clippy::used_underscore_binding)] // the shape zbus's interface macro requires
     #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
     impl WatcherInterface {
         async fn register_status_notifier_item(
@@ -731,7 +731,7 @@ impl Tray {
     /// React to a click on `item`'s icon as Waybar did.
     pub fn clicked(&self, item: &Item, widget: &gtk4::Widget, button: u32, x: f64, y: f64) {
         let Some(bus) = self.0.bus.clone() else { return };
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
         let at = (x.round_ties_even() as i32, y.round_ties_even() as i32);
         let call = |method: &'static str| {
             let (bus, name, path) = (bus.clone(), item.bus_name.clone(), item.path.clone());

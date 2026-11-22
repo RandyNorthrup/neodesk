@@ -168,7 +168,7 @@ pub struct KeepAwake {
 
 /// Seconds since the epoch, now.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
+#[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
 pub fn now_epoch() -> f64 {
     glib::real_time() as f64 / 1_000_000.0
 }
@@ -176,7 +176,7 @@ pub fn now_epoch() -> f64 {
 /// A moment as the flyout writes it: "9:14 PM", in local time.
 #[must_use]
 pub fn clock_of(epoch: f64) -> String {
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
     let moment = glib::DateTime::from_unix_local(epoch.trunc() as i64);
     moment.ok().and_then(|m| m.format("%-I:%M %p").ok()).map(|s| s.to_string()).unwrap_or_default()
 }
@@ -347,7 +347,7 @@ impl KeepAwake {
     }
 
     /// Hold the inhibitor until the epoch `until` (None: until turned off); `choice` is the option chosen.
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
     pub fn start(self: &Rc<Self>, until: Option<f64>, lid: bool, choice: Option<i64>) {
         let Some(bus) = self.bus.clone() else { return };
         let what = format!("idle:sleep{}", if lid { ":handle-lid-switch" } else { "" });

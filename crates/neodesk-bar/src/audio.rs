@@ -104,7 +104,7 @@ pub fn level_of(volume: Option<&glib::Variant>) -> Option<Level> {
 }
 
 /// Python's `round` of a percentage (halves to even).
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 fn round_percent(value: f64) -> i64 {
     value.round_ties_even() as i64
 }
@@ -455,7 +455,7 @@ impl Audio {
 
     /// Set a device's volume in percent (cubic scale, as shown).
     pub fn set_volume(&self, device: u32, percent: i64) {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
         self.change(device, Some(percent.max(0) as f64 / PERCENT), None, None);
     }
 
