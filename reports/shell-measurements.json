@@ -1,0 +1,139 @@
+{
+  "method": "Measure the desktop process against the Python warm host it replaces, on the headless test compositor.\n\n``python -m tests.ui.shell_measure [--rounds N] [--build debug|release]`` runs the same scenario against both, each in\nits own headless Sway on the machine's GPU (``harness.RENDER_NODE``) with the fixture apps and default settings\n(full animations), and writes reports/shell-measurements.json:\n\n* key to screen: the native ``neodesk`` command opens the dock, All applications and the launcher (a key press runs\n  exactly that); the host times each from the command's start (``started``) to the end of the first frame the\n  surface paints, and ``neodesk stats`` reports it (the measurement shipped in ``neodesk stats``).\n* idle: CPU time and wakeups (context switches of every thread) of the process and its children over IDLE_S while\n  the dock rests (its orb breathing at its low rate), and their memory (resident set, proportional set).\n* the transition: with Wayland's request log, the time between the dock surface's commits while All applications\n  grows out of the dock (the native process only: the Python host has no transition).\n",
+  "build": "release",
+  "rounds": 20,
+  "gpu": true,
+  "measured": "2026-11-22 09:55",
+  "native": {
+    "idle": {
+      "processes": 2,
+      "cpu_percent": 2.4,
+      "wakeups_per_s": 50.4,
+      "rss_kib": 308136,
+      "pss_kib": 110547,
+      "each": {
+        "1676945 neodesk-shell": {
+          "rss_kib": 143004,
+          "pss_kib": 48659
+        },
+        "1676962 python3 -m neodesk.handover": {
+          "rss_kib": 165132,
+          "pss_kib": 61888
+        }
+      }
+    },
+    "key_to_screen": {
+      "dock": {
+        "count": 20,
+        "median_ms": 12.7,
+        "p95_ms": 18.1,
+        "worst_ms": 18.1
+      },
+      "all-apps": {
+        "count": 20,
+        "median_ms": 30.8,
+        "p95_ms": 65.7,
+        "worst_ms": 65.7
+      },
+      "launcher": {
+        "count": 20,
+        "median_ms": 18.3,
+        "p95_ms": 73.4,
+        "worst_ms": 73.4
+      }
+    },
+    "after_use": {
+      "processes": 2,
+      "cpu_percent": 2.6,
+      "wakeups_per_s": 107.2,
+      "rss_kib": 328804,
+      "pss_kib": 129010,
+      "each": {
+        "1676945 neodesk-shell": {
+          "rss_kib": 159052,
+          "pss_kib": 61564
+        },
+        "1676962 python3 -m neodesk.handover": {
+          "rss_kib": 169752,
+          "pss_kib": 67446
+        }
+      }
+    },
+    "transition": {
+      "frames": 21,
+      "frame_gaps_ms": [
+        17.5,
+        6.8,
+        16.9,
+        13.3,
+        15.7,
+        17.6,
+        22.9,
+        10.0,
+        21.2,
+        10.1,
+        22.7,
+        48.5,
+        11.5,
+        13.2,
+        14.5,
+        24.9,
+        18.3,
+        10.7,
+        18.3,
+        12.6
+      ],
+      "median_frame_ms": 16.3,
+      "worst_frame_ms": 48.5,
+      "frames_over_20ms": 5
+    }
+  },
+  "python": {
+    "idle": {
+      "processes": 1,
+      "cpu_percent": 3.2,
+      "wakeups_per_s": 51.3,
+      "rss_kib": 188836,
+      "pss_kib": 79817,
+      "each": {
+        "1677966 python -m neodesk": {
+          "rss_kib": 188836,
+          "pss_kib": 79817
+        }
+      }
+    },
+    "key_to_screen": {
+      "dock": {
+        "count": 20,
+        "median_ms": 11.3,
+        "p95_ms": 17.2,
+        "worst_ms": 17.2
+      },
+      "all-apps": {
+        "count": 20,
+        "median_ms": 22.5,
+        "p95_ms": 71.3,
+        "worst_ms": 71.3
+      },
+      "launcher": {
+        "count": 20,
+        "median_ms": 11.7,
+        "p95_ms": 46.6,
+        "worst_ms": 46.6
+      }
+    },
+    "after_use": {
+      "processes": 1,
+      "cpu_percent": 2.9,
+      "wakeups_per_s": 45.1,
+      "rss_kib": 206856,
+      "pss_kib": 94112,
+      "each": {
+        "1677966 python -m neodesk": {
+          "rss_kib": 206856,
+          "pss_kib": 94112
+        }
+      }
+    }
+  }
+}

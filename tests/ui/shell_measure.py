@@ -75,16 +75,23 @@ def cpu_and_switches(pids: list[int]) -> tuple[float, int]:
     return seconds, switches
 
 
-def memory_kib(pids: list[int]) -> dict[str, int]:
-    """Resident and proportional set sizes of ``pids`` together, in KiB."""
-    rss = pss = 0
+def memory_kib(pids: list[int]) -> dict[str, object]:
+    """Resident and proportional set sizes of ``pids`` together and each, in KiB."""
+    each: dict[str, dict[str, int]] = {}
     for pid in pids:
+        sizes = {"rss_kib": 0, "pss_kib": 0}
         for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
             if line.startswith("Rss:"):
-                rss += int(line.split()[1])
+                sizes["rss_kib"] = int(line.split()[1])
             elif line.startswith("Pss:"):
-                pss += int(line.split()[1])
-    return {"rss_kib": rss, "pss_kib": pss}
+                sizes["pss_kib"] = int(line.split()[1])
+        name = " ".join(Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")[:3]).strip()
+        each[f"{pid} {Path(name.split()[0]).name} {' '.join(name.split()[1:])}".strip()] = sizes
+    return {
+        "rss_kib": sum(v["rss_kib"] for v in each.values()),
+        "pss_kib": sum(v["pss_kib"] for v in each.values()),
+        "each": each,
+    }
 
 
 def idle(shell: Shell) -> dict[str, object]:
