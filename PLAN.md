@@ -266,6 +266,14 @@ Progress:
   settings store, each reproduced from `tests/conformance/{theme,compositor,desktop_entries}_cases.json`; seven
   defects found were fixed in both implementations. Atomic writes now keep a replaced file's mode and write through
   a symlink (dotfile managers keep their links), in both.
+- **Step 3, the bar** (2026-11-22, certified): `crates/neodesk-bar` replaces `src/neodesk/bar/` (WirePlumber through
+  gir-generated bindings, `crates/wp`, `crates/wp-sys`); `bar.png`, the 14 flyout goldens, the tray menus,
+  tooltips and previews are identical to the Python bar's; the behaviour scenarios run from outside against both
+  bars; about 1 300 conformance cases (`tests/conformance/bar_cases.json`); 14 drills. At idle (120 s): CPU 0.03 s
+  (Python 0.07 s), 105 wakeups (161), 84 MB proportional memory (125 MB). Fixed in both: a click inside a flyout
+  closed it; leaving a tray submenu crashed the bar. Then, on the native bar only, the owner's two changes of
+  2026-11-22: one click on another item switches flyouts, and the status items are macOS-style icons
+  (AC-BAR-ICONS, `docs/native/bar-icons.md`, goldens per theme at 1x and 2x).
 - **Step 4, wave 1: the desktop process** (2026-11-22): `crates/neodesk-shell` runs `neodesk warm`: the dock and
   All applications on one surface with the agreed transition, the launcher, the wallpaper and the UI kit; Settings,
   the key OSD, the power menu and the switcher are served by a Python helper behind it until they are native

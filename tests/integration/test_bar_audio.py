@@ -7,8 +7,9 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import dbus
 import pytest
@@ -16,6 +17,7 @@ from dbusmock import MOCK_IFACE as MOCK_INTERFACE
 from dbusmock import DBusTestCase
 
 from neodesk.bar import audio, text
+from tests.integration import bar_native
 from tests.unit.test_bar_sources import spin
 
 pytestmark = pytest.mark.integration
@@ -122,6 +124,33 @@ def realtime_kit(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         DBusTestCase.tearDownClass()
 
 
+type Make = Callable[[], Any]  # a sound source of the implementation under test
+
+
+@pytest.fixture(params=["python", "native"])
+def make(request: pytest.FixtureRequest) -> Iterator[Make]:
+    """Makes the sound source of one implementation: the Python bar's or the native bar's (through its probe)."""
+    made: list[bar_native.NativeAudio] = []
+
+    def source() -> Any:  # noqa: ANN401 - either implementation, the same attributes
+        if request.param == "python":
+            return audio.Audio(lambda: None)
+        native = bar_native.NativeAudio()
+        made.append(native)
+        return native
+
+    yield source
+    for native in made:
+        native.close()
+
+
+@pytest.mark.usefixtures("pipewire")
+def test_the_native_realtime_limit_children_inherit_is_left_alone(realtime_kit: str) -> None:
+    """The native bar's sound source leaves RLIMIT_RTTIME as it was, as the Python one does (below)."""
+    before, after = bar_native.rttime({"DBUS_SYSTEM_BUS_ADDRESS": realtime_kit})
+    assert after == before
+
+
 @pytest.mark.usefixtures("pipewire")
 def test_the_realtime_limit_children_inherit_is_left_alone(realtime_kit: str) -> None:
     """Starting the bar's audio leaves RLIMIT_RTTIME as it was.
@@ -143,9 +172,8 @@ def test_the_realtime_limit_children_inherit_is_left_alone(realtime_kit: str) ->
     assert after == before
 
 
-def test_volume_is_read_set_and_followed(pipewire: PipeWire) -> None:
-    changes: list[text.VolumeState | None] = []
-    output = audio.Audio(lambda: changes.append(output.state))
+def test_volume_is_read_set_and_followed(pipewire: PipeWire, make: Make) -> None:
+    output = make()
     assert spin(lambda: output.state is not None, START_S)
     assert output.state == text.VolumeState(100, muted=False)
     output.set_volume(output.sink, 40)
@@ -156,8 +184,8 @@ def test_volume_is_read_set_and_followed(pipewire: PipeWire) -> None:
 
 
 @pytest.mark.usefixtures("pipewire")
-def test_devices_and_defaults_are_listed_and_chosen() -> None:
-    output = audio.Audio(lambda: None)
+def test_devices_and_defaults_are_listed_and_chosen(make: Make) -> None:
+    output = make()
     # Devices appear first; the mixer then reports each one's volume as it learns it.
     assert spin(lambda: len(output.devices) == 3 and all(d.volume for d in output.devices.values()), START_S)
     by_name = {device.name: device for device in output.devices.values()}
@@ -217,8 +245,8 @@ def metadata(key: str) -> str:
     return next((line for line in listed.splitlines() if f"key:'{key}'" in line), "")
 
 
-def test_pipewire_restarting_is_followed(pipewire: PipeWire) -> None:
-    output = audio.Audio(lambda: None)
+def test_pipewire_restarting_is_followed(pipewire: PipeWire, make: Make) -> None:
+    output = make()
     assert spin(lambda: output.state is not None, START_S)
     pipewire.stop()
     assert spin(lambda: output.state is None)  # the bar says so instead of a stale volume
@@ -226,10 +254,10 @@ def test_pipewire_restarting_is_followed(pipewire: PipeWire) -> None:
     assert spin(lambda: output.state == text.VolumeState(100, muted=False), RECONNECT_S)
 
 
-def test_without_pipewire_nothing_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_pipewire_nothing_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make: Make) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setenv("PIPEWIRE_RUNTIME_DIR", str(tmp_path))
-    output = audio.Audio(lambda: None)
+    output = make()
     spin(lambda: False, 0.3)
     assert output.state is None
 
@@ -254,6 +282,20 @@ def test_a_bar_started_before_pipewire_is_not_called_back_while_it_starts(
     assert owner.heard[0] is None
 
 
+def test_the_native_bar_started_before_pipewire_is_told_it_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The native sound source, started before PipeWire, tells its owner from the main loop that it is missing."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("PIPEWIRE_RUNTIME_DIR", str(tmp_path))
+    output = bar_native.NativeAudio()
+    try:
+        assert spin(output.probe.poll)
+        assert output.state is None
+    finally:
+        output.close()
+
+
 @pytest.mark.parametrize(
     ("reply", "state"),
     [
@@ -271,8 +313,8 @@ def test_state_of(reply: dict[str, object], state: text.VolumeState | None) -> N
 
 
 @pytest.mark.usefixtures("pipewire")
-def test_the_bar_shows_the_output_that_plays_as_waybar_did() -> None:
-    output = audio.Audio(lambda: None)
+def test_the_bar_shows_the_output_that_plays_as_waybar_did(make: Make) -> None:
+    output = make()
     assert spin(lambda: len(output.devices) == 3 and output.state is not None, START_S)
     by_name = {device.name: device.id for device in output.devices.values()}
     assert output.sink == by_name["test-sink"]  # nothing plays: the default

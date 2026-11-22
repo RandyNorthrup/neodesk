@@ -99,6 +99,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   the bar's rollback waits for it.
 
 ### Changed
+- The bar is native (`neodesk-bar`), identical to the Python bar, with less CPU and memory and no polling. One click on
+  another bar item switches to its flyout. Bluetooth, the network, the volume and the battery are macOS-style icons in
+  the theme's colours, with the battery and volume percentages beside them.
 - `neodesk warm` runs the native desktop process (`neodesk-shell`): All applications grows out of the dock and gathers
   back into it.
 - NeoDesk is becoming fully native (Rust). The `neodesk` command every key runs is native: a key reaches NeoDesk in
@@ -111,6 +114,8 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- A click inside a bar flyout no longer closes it; moving off a tray submenu no longer crashes the bar; `neodesk bar`
+  reports an invalid config instead of a traceback.
 - The calculator no longer hangs on huge powers; the awake orb draws every frame at 60 Hz; Esc closes All
   applications while its search has the keyboard; a monitor without a name no longer gets a stray wallpaper window;
   the launcher no longer closes itself when reopened at once; with reduced motion, turning All applications' card

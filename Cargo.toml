@@ -10,7 +10,8 @@ license = "MIT"
 repository = "https://github.com/RandyNorthrup/neodesk"
 
 [workspace.dependencies]
-serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
+serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }  # floats read exactly, as Python reads them
+serde = { version = "1", features = ["derive"] }
 toml = { version = "1.2", features = ["preserve_order"] }
 tempfile = "3"
 # The file index: system SQLite (the same library the Python launcher reads the index with), inotify, poll(2) and
@@ -18,7 +19,7 @@ tempfile = "3"
 rusqlite = { version = "0.43", default-features = false }
 inotify = { version = "0.11", default-features = false }
 nix = { version = "0.32", default-features = false, features = ["poll", "signal"] }
-indexmap = "2"
+indexmap = { version = "2", features = ["serde"] }
 gio = "0.22"
 glib = "0.22"
 glib-unix = "0.22"
@@ -37,6 +38,16 @@ num-traits = "0.2"
 # The UI tests' input (crates/neodesk-shell/examples/test_input.rs): one virtual keyboard and pointer that stay.
 wayland-client = "0.31"
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
+# The bar (crates/neodesk-bar): Pango and cairo for its text and drawings, gdk-pixbuf for the thumbnails, zbus for
+# every D-Bus service it follows, and futures for its zbus signal streams (GTK and layer shell as above).
+gtk4 = { version = "0.11", features = ["v4_24"] }
+gdk-pixbuf = "0.22"
+cairo-rs = "0.22"
+pango = "0.22"
+pangocairo = "0.22"
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-channel = "0.3"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [workspace.lints.rust]

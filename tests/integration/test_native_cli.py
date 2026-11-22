@@ -175,3 +175,13 @@ def test_the_indexer_commands_match_with_a_service(native: Path, xdg_env: paths.
             1,
             "neodesk: rebuild: folder 'Music' must be absolute or start with ~\n",
         )
+
+
+def test_the_bar_says_the_same_before_it_starts(native: Path, xdg_env: paths.XdgDirs) -> None:
+    """`neodesk bar` runs the native bar (neodesk-bar), which refuses to start just as the Python bar does."""
+    env = environment(xdg_env) | {"WAYLAND_DISPLAY": "nowhere"}  # neither may reach a display: both stop before
+    xdg_env.config_file.parent.mkdir(parents=True, exist_ok=True)
+    xdg_env.config_file.write_text("[bar]\nenabled = false\n", encoding="utf-8")
+    assert "the bar is off" in same(native, ["bar"], env).stdout
+    xdg_env.config_file.write_text("[bar]\nenabled = 'yes'\n", encoding="utf-8")
+    assert same(native, ["bar"], env).returncode != 0

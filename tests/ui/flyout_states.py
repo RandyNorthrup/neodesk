@@ -9,6 +9,7 @@ done on its widgets, and the whole output is grabbed once two pictures in a row 
 """
 
 import datetime as dt
+import json
 import os
 import subprocess
 import sys
@@ -441,6 +442,53 @@ def anchor_env(state: State) -> str:
     """desktop-menus' DROPDOWN_ANCHOR for the state's item: "x,width,bar_width", as NeoDesk's bar set it."""
     x, width = state.item
     return f"{x},{width},{BAR_WIDTH}"
+
+
+def as_json(states: tuple[State, ...] = STATES) -> str:
+    """The states as the native bar's look fixture reads them (crates/neodesk-bar/examples/look.rs)."""
+
+    def menu(state: MenuState) -> dict[str, object]:
+        return {
+            "kind": "menu",
+            "name": state.name,
+            "flyout": state.flyout,
+            "title": state.title,
+            "placeholder": state.placeholder,
+            "parts": [
+                {
+                    "title": part.title,
+                    "headers": part.headers,
+                    "rows": [
+                        {"cells": row.cells, "chooses": row.chooses, "active": row.active, "meters": row.meters}
+                        for row in part.rows
+                    ],
+                }
+                for part in state.parts
+            ],
+            "item": list(state.item),
+            "controls": [list(control) for control in state.controls],
+            "controls_title": state.controls_title,
+            "info": [list(fact) for fact in state.info],
+            "info_title": state.info_title,
+            "searchable": state.searchable,
+            "focus_row": state.focus_row,
+        }
+
+    def clock(state: ClockState) -> dict[str, object]:
+        return {
+            "kind": "clock",
+            "name": state.name,
+            "now": state.now.isoformat(),
+            "zone": state.zone,
+            "ntp": state.ntp,
+            "synced": state.synced,
+            "can_ntp": state.can_ntp,
+            "item": list(state.item),
+            "click": state.click,
+            "zones": list(ZONES),
+        }
+
+    return json.dumps([menu(s) if isinstance(s, MenuState) else clock(s) for s in states])
 
 
 def timedatectl_show(state: ClockState) -> str:
