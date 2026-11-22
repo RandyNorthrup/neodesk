@@ -368,8 +368,14 @@ def saved() -> dict[str, str]:
 
 
 def active() -> list[str]:
-    connections = nm_property(NM_PATH, NM_BUS, "ActiveConnections")
-    return [str(nm_property(path, NM_BUS + ".Connection.Active", "Id")) for path in connections]
+    """The names of the active connections (one that ends while being read is left out)."""
+    names = []
+    for path in nm_property(NM_PATH, NM_BUS, "ActiveConnections"):
+        try:
+            names.append(str(nm_property(path, NM_BUS + ".Connection.Active", "Id")))
+        except dbus.exceptions.DBusException:
+            continue
+    return names
 
 
 def add_profile(name: str, kind: str, extra: dict[str, Any]) -> None:
