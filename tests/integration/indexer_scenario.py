@@ -36,11 +36,11 @@ NATIVE_PROGRAM = "neodesk-indexer"  # the native command runs it in its own plac
 
 @functools.cache
 def native_dir() -> Path:
-    """The folder holding the freshly built native binaries (``neodesk`` and ``neodesk-indexer``)."""
+    """The folder holding the freshly built native binaries (``neodesk``, ``neodesk-indexer`` and ``neodesk-bar``)."""
     if CARGO is None:
         pytest.skip("the Rust toolchain builds the native binaries")
     subprocess.run(  # noqa: S603 - cargo building this repository
-        [CARGO, "build", "--quiet", "-p", "neodesk", "-p", "neodesk-indexer"],
+        [CARGO, "build", "--quiet", "-p", "neodesk", "-p", "neodesk-indexer", "-p", "neodesk-bar"],
         cwd=ROOT,
         env=BUILD_ENV,
         check=True,

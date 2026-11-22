@@ -213,7 +213,11 @@ def _warm_command(dirs: paths.XdgDirs) -> int:
 
 
 def _bar_command(dirs: paths.XdgDirs) -> int:
-    settings = config.load(dirs.config_file)
+    try:
+        settings = config.load(dirs.config_file)
+    except config.ConfigError as err:  # said as every other command says it, not a traceback
+        print(f"neodesk: {err}", file=sys.stderr)
+        return EXIT_FAILED
     if not settings.bar.enabled:  # Waybar is still the bar: never show a second one
         print("neodesk: the bar is off ([bar] enabled = false in the config)")
         return EXIT_OK
