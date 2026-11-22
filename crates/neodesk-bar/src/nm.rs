@@ -97,6 +97,8 @@ pub enum Event {
     Device(String, Vec<String>),
     /// A Wi-Fi adapter's access points came or went (`access-point-added`/`-removed`).
     AccessPoints(String),
+    /// An access point's properties (`notify::<name>` on it: its signal).
+    AccessPoint(String, Vec<String>),
     /// A device's state changed (`state-changed`: new, old, reason).
     DeviceState(String, u32, u32, u32),
 }
@@ -834,6 +836,8 @@ impl Nm {
                     Nm::fetch_settings(this, new.clone(), true);
                 }
             }
+        } else if interface == ACCESS_POINT {
+            this.emit(&Event::AccessPoint(path.to_owned(), names));
         } else if interface == WIRELESS || interface == DEVICE {
             if interface == WIRELESS && names.iter().any(|n| n == "AccessPoints") && this.points_of(path) != old_points
             {
@@ -967,17 +971,18 @@ impl Nm {
     pub fn network_state(&self) -> NetworkState {
         let primary = dbus::string(&self.manager(), "PrimaryConnection");
         let device = self.active(&primary).and_then(|a| a.devices.first().and_then(|d| self.device(d)));
+        let vpn = paths_of(self.manager().get("ActiveConnections")).iter().any(|path| {
+            let props = self.props(path, ACTIVE).unwrap_or_default();
+            dbus::boolean(&props, "Vpn") || dbus::string(&props, "Type") == "wireguard"
+        });
         match device {
             Some(device) if device.device_type == DEVICE_TYPE_WIFI => {
-                let name = device
-                    .active_access_point
-                    .and_then(|p| self.access_point(&p))
-                    .map(|p| p.name())
-                    .unwrap_or_default();
-                NetworkState { link: Link::Wifi, essid: name }
+                let point = device.active_access_point.and_then(|p| self.access_point(&p));
+                let (essid, signal) = point.map(|p| (p.name(), p.strength)).unwrap_or_default();
+                NetworkState { link: Link::Wifi, essid, signal, vpn }
             }
             Some(device) if device.device_type == DEVICE_TYPE_ETHERNET => {
-                NetworkState { link: Link::Ethernet, essid: String::new() }
+                NetworkState { link: Link::Ethernet, essid: String::new(), signal: 0, vpn }
             }
             _ => NetworkState::offline(),
         }

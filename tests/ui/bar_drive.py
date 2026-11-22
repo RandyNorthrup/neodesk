@@ -11,6 +11,7 @@ implementation's objects.
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -31,6 +32,33 @@ from tests.unit.test_bar_sources import FakeHyprland  # noqa: E402
 ROOT = Path(__file__).parents[2]
 HERE = Path(__file__).parent
 IMPLEMENTATIONS = ("python", "native")
+# The native bar draws Bluetooth, the network, the volume and the battery as icons (docs/native/bar-icons.md), each
+# item named for screen readers by its state in words: what the Python bar's (Waybar's) text says, as the native
+# bar's name begins. Anything else (the workspaces, the clock, Offline, Wi-Fi <name>) is named alike.
+SPOKEN = (
+    (re.compile(r"^Vol (\d+)%$"), r"Volume \1 %"),
+    (re.compile(r"^Vol\b"), "Volume"),
+    (re.compile(r"^Muted$"), "Volume"),
+    (re.compile(r"^BT Off$"), "Bluetooth off"),
+    (re.compile(r"^BT On$"), "Bluetooth on"),
+    (re.compile(r"^BT\b"), "Bluetooth"),
+    (re.compile(r"^Plugged in (\d+)%$"), r"Battery \1 %, plugged in"),
+    (re.compile(r"^Charging (\d+)%$"), r"Battery \1 %, charging"),
+    (re.compile(r"^On battery (\d+)%$"), r"Battery \1 %, on battery"),
+    (re.compile(r"^(Plugged|Charging|On)$"), "Battery"),
+)
+
+
+def spoken(implementation: str, text: str) -> str:
+    """How ``implementation`` names the item the Python bar labels ``text`` (the start of its name)."""
+    if implementation != "native":
+        return text
+    for pattern, name in SPOKEN:
+        if pattern.search(text):
+            return pattern.sub(name, text)
+    return text
+
+
 SWAYMSG = "/usr/bin/swaymsg"
 GRIM = "/usr/bin/grim"
 WTYPE = "/usr/bin/wtype"
@@ -199,7 +227,8 @@ class Drive:
 
     def item(self, name: str) -> Node | None:
         """The bar item (a push button on the bar) that says ``name``, or that starts with it."""
-        found = [n for n in self.find("button") if n["window"] == 0 and n["name"].startswith(name)]
+        said = spoken(self.implementation, name)
+        found = [n for n in self.find("button") if n["window"] == 0 and n["name"].startswith(said)]
         return found[0] if found else None
 
     def alive(self) -> bool:

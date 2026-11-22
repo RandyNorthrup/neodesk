@@ -268,9 +268,16 @@ impl Bars {
                 }
             }));
             network.listen(Rc::new(move |event| {
-                if let Event::Manager(props) = event
-                    && props.iter().any(|p| matches!(p.as_str(), "PrimaryConnection" | "State" | "ActiveConnections"))
-                {
+                let shown = match event {
+                    Event::Manager(props) => {
+                        props.iter().any(|p| matches!(p.as_str(), "PrimaryConnection" | "State" | "ActiveConnections"))
+                    }
+                    // the status icon's fan follows the signal of the network in use (docs/native/bar-icons.md)
+                    Event::Device(_, props) => props.iter().any(|p| p == "ActiveAccessPoint"),
+                    Event::AccessPoint(_, props) => props.iter().any(|p| p == "Strength"),
+                    _ => false,
+                };
+                if shown {
                     coalesce.poke();
                 }
             }));

@@ -22,7 +22,7 @@ import pytest
 from dbusmock import DBusTestCase
 
 from neodesk.bar import sources, text
-from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, pause, running_bar, say, wait
+from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, pause, running_bar, say, spoken, wait
 from tests.ui.test_bar import mocked_bluez, mocked_nm, mocked_timedate  # noqa: F401 - the fixtures, shared
 from tests.ui.test_bar_outside_in import (
     blue_pixels,
@@ -436,7 +436,8 @@ def ends_with(drive: Drive, names: list[str]) -> bool:
 def network_item(drive: Drive) -> str:
     """The network item's text (the item after Bluetooth's)."""
     items = [str(n["name"]) for n in drive.find("button") if n["window"] == 0]
-    return next(items[i + 1] for i, name in enumerate(items) if name.startswith("BT "))
+    bluetooth = spoken(drive.implementation, "BT ")
+    return next(items[i + 1] for i, name in enumerate(items) if name.startswith(bluetooth))
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)

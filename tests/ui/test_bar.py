@@ -191,17 +191,55 @@ def test_the_bar_looks_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path) -> No
     assert _differing(seen, reviewed) == 0
 
 
+NATIVE_GOLDEN = GOLDEN.with_name("bar-icons.png")
+ICON_GOLDENS = GOLDEN.parent / "icons"
+
+
 def test_the_native_bar_looks_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
-    """The native bar (crates/neodesk-bar) at 2x against the same reviewed picture, in the same harness."""
+    """The native bar (crates/neodesk-bar) at 2x, with its status icons (docs/native/bar-icons.md), as reviewed.
+
+    It matched the Python bar's golden (bar.png, Waybar's) pixel for pixel until the owner's icons replaced the
+    text of four items; everything else on it is unchanged. Regenerate with NEODESK_UPDATE_GOLDEN=1, and review it.
+    """
     shot = tmp_path / "bar.png"
     native_bar.run(
         [str(native_bar.look()), "bar", str(shot)], tmp_path, {"HOME": str(xdg_env.home)}, native_bar.scale_2x
     )
-    seen, reviewed = GdkPixbuf.Pixbuf.new_from_file(str(shot)), GdkPixbuf.Pixbuf.new_from_file(str(GOLDEN))
+    if UPDATE:
+        NATIVE_GOLDEN.write_bytes(shot.read_bytes())
+    seen, reviewed = GdkPixbuf.Pixbuf.new_from_file(str(shot)), GdkPixbuf.Pixbuf.new_from_file(str(NATIVE_GOLDEN))
     assert seen is not None
     assert reviewed is not None
     assert (seen.get_width(), seen.get_height()) == (reviewed.get_width(), reviewed.get_height())
     assert _differing(seen, reviewed) == 0
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_the_native_status_icons_look_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path, scale: int) -> None:
+    """AC-BAR-ICONS: every status icon state in every theme, at 1x and 2x, as reviewed.
+
+    A sheet per theme, a row per state (crates/neodesk-bar/examples/look.rs ``icon_states``). Regenerate with
+    NEODESK_UPDATE_GOLDEN=1, and review every sheet.
+    """
+    folder = tmp_path / "icons"
+    folder.mkdir()
+    before = native_bar.scale_2x if scale == 2 else None  # the owner's scale
+    native_bar.run([str(native_bar.look()), "icons", str(folder)], tmp_path, {"HOME": str(xdg_env.home)}, before)
+    goldens = ICON_GOLDENS / f"{scale}x"
+    if UPDATE:
+        goldens.mkdir(parents=True, exist_ok=True)
+        for sheet in folder.iterdir():
+            (goldens / sheet.name).write_bytes(sheet.read_bytes())
+    assert sorted(p.name for p in folder.iterdir()) == sorted(p.name for p in goldens.iterdir())
+    differing = {}
+    for reviewed_path in sorted(goldens.iterdir()):
+        seen = GdkPixbuf.Pixbuf.new_from_file(str(folder / reviewed_path.name))
+        reviewed = GdkPixbuf.Pixbuf.new_from_file(str(reviewed_path))
+        assert seen is not None
+        assert reviewed is not None
+        assert (seen.get_width(), seen.get_height()) == (reviewed.get_width(), reviewed.get_height())
+        differing[reviewed_path.stem] = _differing(seen, reviewed)
+    assert {theme: count for theme, count in differing.items() if count} == {}
 
 
 def _differing(a: GdkPixbuf.Pixbuf, b: GdkPixbuf.Pixbuf) -> int:

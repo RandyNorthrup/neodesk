@@ -70,13 +70,17 @@ pub struct NetworkState {
     pub link: Link,
     /// The Wi-Fi network's name ("" otherwise).
     pub essid: String,
+    /// The Wi-Fi signal, 0-100 (0 otherwise): the status icon's fan (docs/native/bar-icons.md).
+    pub signal: i64,
+    /// Whether a VPN is up: the status icon's lock.
+    pub vpn: bool,
 }
 
 impl NetworkState {
     /// Offline.
     #[must_use]
     pub fn offline() -> Self {
-        Self { link: Link::Offline, essid: String::new() }
+        Self { link: Link::Offline, essid: String::new(), signal: 0, vpn: false }
     }
 }
 

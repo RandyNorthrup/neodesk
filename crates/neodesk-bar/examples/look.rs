@@ -7,6 +7,7 @@
 //! ```text
 //! look bar <shot.png>                    the bar at the test output's scale, as bar_look.py shows it
 //! look flyouts <states.json> <folder>    each state of tests/ui/flyout_states.py, as flyout_look.py shows it
+//! look icons <folder>                    every status icon state in every theme, <theme>.png a row per state
 //! ```
 
 use std::cell::RefCell;
@@ -48,7 +49,7 @@ fn state_example(connector: &str) -> State {
         },
         now: glib::DateTime::from_utc(2026, 11, 20, 9, 14, 0.0).ok(),
         bluetooth: Some(BluetoothState { powered: true, ..BluetoothState::default() }),
-        network: NetworkState { link: Link::Wifi, essid: "Wireless".to_owned() },
+        network: NetworkState { link: Link::Wifi, essid: "Wireless".to_owned(), signal: 80, vpn: false },
         volume: Some(VolumeState { percent: 40, muted: false }),
         battery: Some(BatteryState { capacity: 100, power: Power::Full, hours: 0.0 }),
         output: "Built-in Audio Analog Stereo".to_owned(),
@@ -96,6 +97,120 @@ fn show_bar(shot: PathBuf) -> u8 {
     });
     main_loop.run();
     drop(bar);
+    0
+}
+
+// The status icons ---------------------------------------------------------------------------------------------------
+
+/// The right part of the bar: its status items, clear of the clock.
+const ICONS_REGION: &str = "800,0 480x30";
+const ICON_SETTLE: Duration = Duration::from_millis(400);
+
+/// Every status icon state (docs/native/bar-icons.md), a row each: the battery, the volume, the network, Bluetooth.
+fn icon_states(connector: &str) -> Vec<State> {
+    let battery = |capacity, power| Some(BatteryState { capacity, power, hours: 0.0 });
+    let volume = |percent, muted| Some(VolumeState { percent, muted });
+    let wifi = |signal, vpn| NetworkState { link: Link::Wifi, essid: "Wireless".to_owned(), signal, vpn };
+    let wired = |vpn| NetworkState { link: Link::Ethernet, essid: String::new(), signal: 0, vpn };
+    let on = |device: &str, battery| Some(BluetoothState { powered: true, device: device.to_owned(), battery });
+    let off = Some(BluetoothState::default());
+    let rows = [
+        (battery(100, Power::Full), volume(40, false), wifi(80, false), on("", None)),
+        (battery(85, Power::Discharging), volume(0, false), wifi(50, false), on("K380", None)),
+        (battery(50, Power::Charging), volume(25, false), wifi(20, false), off.clone()),
+        (battery(20, Power::Discharging), volume(100, false), wifi(90, true), None),
+        (battery(5, Power::Discharging), volume(60, true), wired(false), on("", None)),
+        (battery(15, Power::Charging), None, wired(true), on("Headphones", Some(80))),
+        (battery(72, Power::NotCharging), volume(70, false), NetworkState::offline(), on("", None)),
+    ];
+    rows.into_iter()
+        .map(|(battery, volume, network, bluetooth)| State {
+            battery,
+            volume,
+            network,
+            bluetooth,
+            ..state_example(connector)
+        })
+        .collect()
+}
+
+/// Stack the photographs (PNG) one under another.
+fn sheet(rows: &[Vec<u8>], path: &Path) {
+    let pictures: Vec<gdk_pixbuf::Pixbuf> = rows
+        .iter()
+        .map(|png| {
+            let loader = gdk_pixbuf::PixbufLoader::new();
+            let read = loader.write(png).and_then(|()| loader.close());
+            read.ok().and_then(|()| loader.pixbuf()).unwrap_or_else(|| fail("a photograph could not be read"))
+        })
+        .collect();
+    let width = pictures.first().map_or(0, gdk_pixbuf::Pixbuf::width);
+    let height: i32 = pictures.iter().map(gdk_pixbuf::Pixbuf::height).sum();
+    let Some(sheet) = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, true, 8, width, height) else {
+        fail("no memory for the sheet")
+    };
+    let mut top = 0;
+    for picture in &pictures {
+        picture.copy_area(0, 0, picture.width(), picture.height(), &sheet, 0, top);
+        top += picture.height();
+    }
+    if sheet.savev(path, "png", &[]).is_err() {
+        fail("the sheet could not be saved");
+    }
+}
+
+/// Every status icon state in every built-in theme: `<folder>/<theme>.png`, a row per state.
+fn show_icons(folder: PathBuf) -> u8 {
+    let display = gdk::Display::default().unwrap_or_else(|| fail("no display"));
+    window::install_css(&display);
+    let monitor = first_monitor(&display);
+    let connector = monitor.connector().map(|c| c.to_string()).unwrap_or_default();
+    let wiring = Wiring {
+        commands: Commands::default(),
+        switch_to: Rc::new(|_| {}),
+        run: Rc::new(|_, _| {}),
+        previews: None,
+        flyout: None,
+        close_flyout: None,
+        browse: Rc::new(Browse::default()),
+    };
+    let bar = Bar::new(&monitor, &connector, &wiring);
+    let states = icon_states(&connector);
+    bar.update(&states[0]);
+    bar.show();
+    let themes = neodesk_core::theme::model::all_builtin().unwrap_or_else(|_| fail("the built-in themes"));
+    let main_loop = glib::MainLoop::new(None, false);
+    let quit = main_loop.clone();
+    let steps: Vec<(usize, usize)> = (0..themes.len()).flat_map(|t| (0..states.len()).map(move |s| (t, s))).collect();
+    let taken: Rc<RefCell<Vec<Vec<u8>>>> = Rc::new(RefCell::new(Vec::new()));
+    let next = Rc::new(RefCell::new(0_usize));
+    let shown_bar = bar.clone();
+    glib::timeout_add_local_once(BAR_SETTLE, move || {
+        glib::timeout_add_local(ICON_SETTLE, move || {
+            let index = *next.borrow();
+            if index > 0 {
+                let output = Command::new(GRIM).args(["-g", ICONS_REGION, "-"]).output();
+                let shot = output.ok().filter(|o| o.status.success()).map(|o| o.stdout);
+                taken.borrow_mut().push(shot.unwrap_or_else(|| fail("grim could not photograph the icons")));
+                let (theme, state) = steps[index - 1];
+                if state + 1 == states.len() {
+                    sheet(&taken.borrow(), &folder.join(format!("{}.png", themes[theme].key)));
+                    taken.borrow_mut().clear();
+                }
+            }
+            let Some(&(theme, state)) = steps.get(index) else {
+                quit.quit();
+                return glib::ControlFlow::Break;
+            };
+            if state == 0 {
+                neodesk_bar::theming::use_theme(themes[theme].clone());
+            }
+            shown_bar.update(&states[state]);
+            *next.borrow_mut() = index + 1;
+            glib::ControlFlow::Continue
+        });
+    });
+    main_loop.run();
     0
 }
 
@@ -351,7 +466,8 @@ fn main() -> ExitCode {
     let status = match args.as_slice() {
         [what, shot] if what == "bar" => show_bar(PathBuf::from(shot)),
         [what, states, folder] if what == "flyouts" => show_flyouts(Path::new(states), PathBuf::from(folder)),
-        _ => fail("usage: look bar <shot.png> | look flyouts <states.json> <folder>"),
+        [what, folder] if what == "icons" => show_icons(PathBuf::from(folder)),
+        _ => fail("usage: look bar <shot.png> | look flyouts <states.json> <folder> | look icons <folder>"),
     };
     ExitCode::from(status)
 }

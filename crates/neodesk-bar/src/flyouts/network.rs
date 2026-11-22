@@ -606,7 +606,7 @@ impl NetworkFlyout {
                 Event::Device(device, props) => {
                     Some(device) == adapter.as_ref() && props.iter().any(|p| p == "ActiveAccessPoint")
                 }
-                Event::DeviceState(..) => false,
+                Event::DeviceState(..) | Event::AccessPoint(..) => false, // as the Python flyout: no row follows a signal
             };
             if follows {
                 let flyout = NetworkFlyout(inner);

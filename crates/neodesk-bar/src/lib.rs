@@ -10,6 +10,7 @@ pub mod battery;
 pub mod bluez;
 pub mod dbus;
 pub mod flyouts;
+pub mod icons;
 pub mod label;
 pub mod layer;
 pub mod log;

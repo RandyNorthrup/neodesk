@@ -209,12 +209,13 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
         expected_battery = text.battery(sources.battery())
         shown = {n["name"] for n in drive.find("button") if n["window"] == 0}
         clocks = {text.clock(now), text.clock(now - dt.timedelta(minutes=1))}
+        named = [drive.item(said) for said in ("BT Off", "Offline", "Vol 100%")]
         say(
             results,
-            "the items say what Waybar said",
+            "the items say what Waybar said (the native bar's icons, in words)",
             bool(clocks & shown)
-            and {"BT Off", "Offline", "Vol 100%"} <= shown
-            and (not expected_battery or expected_battery in shown),
+            and None not in named
+            and (not expected_battery or drive.item(expected_battery) is not None),
         )
         one, two = drive.item("1"), drive.item("2")
         assert one is not None
@@ -347,11 +348,20 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
                 text.clock(dt.datetime.now().astimezone() - dt.timedelta(minutes=1)),
             }
         )
-        for node in (clock, drive.item("BT")):
-            assert node is not None
-            drive.pointer(node["x"] + 5, 15)
-            pause(HOVER_LATE_S)
-        say(results, "the clock and Bluetooth have no tooltip, as in Waybar", tooltip_box(drive) is None)
+        drive.pointer(clock["x"] + 5, 15)
+        pause(HOVER_LATE_S)
+        say(results, "the clock has no tooltip, as in Waybar", tooltip_box(drive) is None)
+        bluetooth = drive.item("BT")
+        assert bluetooth is not None
+        drive.pointer(bluetooth["x"] + 5, 15)
+        pause(HOVER_LATE_S)
+        # Waybar's Bluetooth item had none; the native bar's icon tells its state there (docs/native/bar-icons.md)
+        tells = implementation == "native"
+        say(
+            results,
+            "Bluetooth's tooltip is Waybar's, or the native icon's state",
+            (tooltip_box(drive) is not None) == tells,
+        )
         assert drive.alive()
     failed = [line for line in results if not line.endswith(": True")]
     assert not failed, "; ".join(failed)
@@ -707,7 +717,8 @@ def pictures(implementation: str, tmp_path: Path) -> dict[str, bytes]:
     """The tray menu (plain, with its submenu), a text tooltip and a workspace preview, as each bar draws them."""
     seen: dict[str, bytes] = {}
     tmp_path.mkdir(parents=True)
-    right_side = (WIDTH - 400, 0, 400, 320)  # clear of the clock, which ticks
+    # below the bar: its items are the native bar's icons, the Python bar's text (both right-aligned, the tray last)
+    right_side = (WIDTH - 400, BAR_HEIGHT, 400, 290)
     with running_bar(implementation, tmp_path) as drive:
         app = TrayApp(session_connection(drive))
         app.export()
@@ -722,12 +733,10 @@ def pictures(implementation: str, tmp_path: Path) -> dict[str, bytes]:
         seen["menu with its submenu, its item selected"] = crop(drive, right_side)
         drive.click(300, 500)
         assert wait(lambda: not menu_names(drive))
-        offline = drive.item("Offline")
-        assert offline is not None
-        drive.pointer(*centre(offline))
+        drive.pointer(*icon_centre(drive))
         assert wait(lambda: tooltip_box(drive) is not None)
         pause(QUIET_S)
-        seen["text tooltip"] = crop(drive, (WIDTH - 500, 0, 500, 120))
+        seen["text tooltip"] = crop(drive, (WIDTH - 500, BAR_HEIGHT, 500, 90))
         drive.pointer(WIDTH // 2, 400)
         assert wait(lambda: tooltip_box(drive) is None)
         pause(QUIET_S)
@@ -736,7 +745,7 @@ def pictures(implementation: str, tmp_path: Path) -> dict[str, bytes]:
         drive.pointer(*centre(one))
         assert wait(lambda: tooltip_box(drive) is not None)
         pause(QUIET_S)
-        seen["workspace preview"] = crop(drive, (0, 0, 480, 300))
+        seen["workspace preview"] = crop(drive, (0, BAR_HEIGHT, 480, 270))
     return seen
 
 

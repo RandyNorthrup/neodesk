@@ -22,6 +22,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer};
 use neodesk_core::config::BarConfig;
 
 use crate::flyouts::frame::Anchor;
+use crate::icons::{self, StatusIcon};
 use crate::label::BarLabel;
 use crate::sources::Workspaces;
 use crate::text::{self, BatteryState, BluetoothState, NetworkState, VolumeState};
@@ -52,6 +53,8 @@ window.neodesk-bar .workspaces button {
 }
 window.neodesk-bar .workspaces button.active { color: #ffffff; background: rgba(43, 26, 30, 0.35); }
 window.neodesk-bar .item { padding: 0 10px; }
+window.neodesk-bar .status { padding: 0 8px; }
+window.neodesk-bar .status label.off { color: rgba(43, 26, 30, 0.45); }
 ";
 
 /// What clicking each item runs (empty: the built-in flyout, where the item has one), from `[bar]`.
@@ -143,8 +146,8 @@ pub struct State {
 #[must_use]
 pub fn tooltips(state: &State) -> HashMap<&'static str, String> {
     HashMap::from([
-        ("clock", String::new()),     // "tooltip": false
-        ("bluetooth", String::new()), // no tooltip-format: Waybar's default is empty
+        ("clock", String::new()), // "tooltip": false
+        ("bluetooth", icons::bluetooth_tooltip(state.bluetooth.as_ref())),
         ("network", text::network_tooltip(&state.network)),
         ("volume", text::volume_tooltip(&state.output)),
         ("battery", text::battery_tooltip(state.battery.as_ref())),
@@ -158,7 +161,8 @@ struct BarInner {
     workspace_box: gtk4::Box,
     tooltip: Tooltip,
     tips: RefCell<HashMap<&'static str, String>>,
-    items: RefCell<HashMap<&'static str, BarLabel>>,
+    items: RefCell<HashMap<&'static str, gtk4::Widget>>,
+    status: RefCell<HashMap<&'static str, (BarLabel, StatusIcon)>>,
     tray: gtk4::Box,
     workspace_buttons: RefCell<Vec<(i64, gtk4::Button)>>,
     preview: Option<Rc<Preview>>,
@@ -196,6 +200,7 @@ impl Bar {
             tooltip,
             tips: RefCell::new(HashMap::new()),
             items: RefCell::new(HashMap::new()),
+            status: RefCell::new(HashMap::new()),
             tray: tray_box.clone(),
             workspace_buttons: RefCell::new(Vec::new()),
             commands: RefCell::new(wiring.commands.clone()),
@@ -206,7 +211,7 @@ impl Bar {
         }));
         let right = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         for name in RIGHT_ITEMS {
-            right.append(&bar.item(name));
+            right.append(&bar.status_item(name));
         }
         right.append(&tray_box);
         let layout = gtk4::CenterBox::builder().height_request(HEIGHT_PX).build();
@@ -227,7 +232,7 @@ impl Bar {
         click.connect_pressed(move |_, _, x, y| {
             let Some(inner) = weak.upgrade() else { return };
             let picked = inner.window.pick(x, y, gtk4::PickFlags::DEFAULT);
-            let items: Vec<gtk4::Widget> = inner.items.borrow().values().map(|item| item.clone().upcast()).collect();
+            let items: Vec<gtk4::Widget> = inner.items.borrow().values().cloned().collect();
             let on_item = picked.is_some_and(|p| items.iter().any(|item| p == *item || p.is_ancestor(item)));
             if !on_item && let Some(close) = &inner.close_flyout {
                 close();
@@ -236,14 +241,36 @@ impl Bar {
         self.0.window.add_controller(click);
     }
 
-    fn item(&self, name: &'static str) -> BarLabel {
+    /// A status item (docs/native/bar-icons.md): its percentage, if it shows one, left of its icon.
+    fn status_item(&self, name: &'static str) -> gtk4::Widget {
+        let item = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(icons::GAP_PX)
+            .css_classes(["item", "status", name])
+            .accessible_role(gtk4::AccessibleRole::Button) // a click opens its flyout
+            .build();
+        let percent = BarLabel::new("", &["percent"], gtk4::AccessibleRole::Presentation);
+        let icon = StatusIcon::new();
+        icon.set_valign(gtk4::Align::Center);
+        item.append(&percent);
+        item.append(&icon);
+        self.0.status.borrow_mut().insert(name, (percent, icon));
+        self.wire(name, item.upcast())
+    }
+
+    fn item(&self, name: &'static str) -> gtk4::Widget {
         let item = BarLabel::new("", &["item", name], gtk4::AccessibleRole::Button); // a click opens its flyout
+        self.wire(name, item.upcast())
+    }
+
+    /// The item's clicks, hover and tooltip.
+    fn wire(&self, name: &'static str, item: gtk4::Widget) -> gtk4::Widget {
         let click = gtk4::GestureClick::new();
         click.set_button(0);
         let (weak, clicked) = (Rc::downgrade(&self.0), item.downgrade());
         click.connect_pressed(move |gesture, _, _, _| {
             if let (Some(inner), Some(item)) = (weak.upgrade(), clicked.upgrade()) {
-                Bar(inner).clicked(name, item.upcast_ref(), gesture.current_button());
+                Bar(inner).clicked(name, &item, gesture.current_button());
             }
         });
         item.add_controller(click);
@@ -254,7 +281,7 @@ impl Bar {
                 if let (Some(inner), Some(item)) = (weak.upgrade(), hovered.upgrade()) {
                     let bar = Bar(inner);
                     let query = bar.tip_query(name);
-                    bar.0.tooltip.hover(item.upcast_ref(), x, query);
+                    bar.0.tooltip.hover(&item, x, query);
                 }
             }
         };
@@ -264,7 +291,7 @@ impl Bar {
         let (weak, left) = (Rc::downgrade(&self.0), item.downgrade());
         motion.connect_leave(move |_| {
             if let (Some(inner), Some(item)) = (weak.upgrade(), left.upgrade()) {
-                inner.tooltip.leave(item.upcast_ref());
+                inner.tooltip.leave(&item);
             }
         });
         item.add_controller(motion);
@@ -350,7 +377,7 @@ impl Bar {
 
     /// An item by name.
     #[must_use]
-    pub fn item_named(&self, name: &str) -> Option<BarLabel> {
+    pub fn item_named(&self, name: &str) -> Option<gtk4::Widget> {
         self.0.items.borrow().get(name).cloned()
     }
 
@@ -383,26 +410,42 @@ impl Bar {
     pub fn update(&self, state: &State) {
         self.update_workspaces(&state.workspaces);
         self.set("clock", &state.now.as_ref().map(text::clock).unwrap_or_default());
-        self.set("bluetooth", &text::bluetooth(state.bluetooth.as_ref()));
-        self.set("network", &text::network(&state.network));
-        self.set("volume", &text::volume(state.volume.as_ref()));
-        self.set("battery", &text::battery(state.battery.as_ref()));
+        self.show_status("bluetooth", &icons::bluetooth(state.bluetooth.as_ref()));
+        self.show_status("network", &icons::network(&state.network));
+        self.show_status("volume", &icons::volume(state.volume.as_ref()));
+        self.show_status("battery", &icons::battery(state.battery.as_ref()));
         let new = tooltips(state);
         let old = self.0.tips.replace(new.clone());
         for (name, shown) in &new {
             if old.get(name) != Some(shown)
                 && let Some(item) = self.item_named(name)
             {
-                self.0.tooltip.refresh(item.upcast_ref(), &self.tip_query(name));
+                self.0.tooltip.refresh(&item, &self.tip_query(name));
             }
         }
     }
 
     fn set(&self, name: &str, shown: &str) {
-        if let Some(item) = self.item_named(name) {
+        if let Some(item) = self.item_named(name).and_then(|item| item.downcast::<BarLabel>().ok()) {
             item.set_label(shown); // names itself for screen readers; nothing is redone when the text is the same
             item.set_visible(!shown.is_empty());
         }
+    }
+
+    fn show_status(&self, name: &str, shown: &icons::Shown) {
+        let Some(item) = self.item_named(name) else { return };
+        if let Some((percent, icon)) = self.0.status.borrow().get(name) {
+            percent.set_label(&shown.percent);
+            percent.set_visible(!shown.percent.is_empty());
+            if shown.dim_percent {
+                percent.add_css_class("off");
+            } else {
+                percent.remove_css_class("off");
+            }
+            icon.set_glyph(shown.glyph);
+        }
+        item.update_property(&[gtk4::accessible::Property::Label(&shown.spoken)]);
+        item.set_visible(shown.glyph != icons::Glyph::None);
     }
 
     fn update_workspaces(&self, workspaces: &Workspaces) {

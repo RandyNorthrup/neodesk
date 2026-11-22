@@ -107,7 +107,7 @@ fn the_items_say_what_waybar_said() {
             "ethernet" => Link::Ethernet,
             _ => Link::Offline,
         };
-        let state = NetworkState { link, essid: string(&case["essid"]) };
+        let state = NetworkState { essid: string(&case["essid"]), ..NetworkState { link, ..NetworkState::offline() } };
         assert_eq!(text::network(&state), string(&case["text"]), "{case}");
         assert_eq!(text::network_tooltip(&state), string(&case["tooltip"]), "{case}");
     }
