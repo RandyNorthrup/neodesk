@@ -3,135 +3,137 @@
   "build": "release",
   "rounds": 20,
   "gpu": true,
-  "measured": "2026-11-22 09:55",
+  "measured": "2026-11-22 12:44",
   "native": {
     "idle": {
       "processes": 2,
-      "cpu_percent": 2.4,
-      "wakeups_per_s": 50.4,
-      "rss_kib": 308136,
-      "pss_kib": 110547,
+      "cpu_percent": 1.8,
+      "wakeups_per_s": 44.3,
+      "rss_kib": 289244,
+      "pss_kib": 107262,
       "each": {
-        "1676945 neodesk-shell": {
-          "rss_kib": 143004,
-          "pss_kib": 48659
+        "1876264 neodesk-shell": {
+          "rss_kib": 139364,
+          "pss_kib": 50335
         },
-        "1676962 python3 -m neodesk.handover": {
-          "rss_kib": 165132,
-          "pss_kib": 61888
+        "1876281 python3 -m neodesk.handover": {
+          "rss_kib": 149880,
+          "pss_kib": 56927
         }
       }
     },
     "key_to_screen": {
       "dock": {
         "count": 20,
-        "median_ms": 12.7,
-        "p95_ms": 18.1,
-        "worst_ms": 18.1
+        "median_ms": 7.8,
+        "p95_ms": 16.1,
+        "worst_ms": 16.1
       },
       "all-apps": {
         "count": 20,
-        "median_ms": 30.8,
-        "p95_ms": 65.7,
-        "worst_ms": 65.7
+        "median_ms": 22.8,
+        "p95_ms": 33.2,
+        "worst_ms": 33.2
       },
       "launcher": {
         "count": 20,
-        "median_ms": 18.3,
-        "p95_ms": 73.4,
-        "worst_ms": 73.4
+        "median_ms": 12.4,
+        "p95_ms": 25.5,
+        "worst_ms": 25.5
       }
     },
     "after_use": {
       "processes": 2,
       "cpu_percent": 2.6,
-      "wakeups_per_s": 107.2,
-      "rss_kib": 328804,
-      "pss_kib": 129010,
+      "wakeups_per_s": 42.9,
+      "rss_kib": 297184,
+      "pss_kib": 115065,
       "each": {
-        "1676945 neodesk-shell": {
-          "rss_kib": 159052,
-          "pss_kib": 61564
+        "1876264 neodesk-shell": {
+          "rss_kib": 143448,
+          "pss_kib": 54413
         },
-        "1676962 python3 -m neodesk.handover": {
-          "rss_kib": 169752,
-          "pss_kib": 67446
+        "1876281 python3 -m neodesk.handover": {
+          "rss_kib": 153736,
+          "pss_kib": 60652
         }
       }
     },
     "transition": {
-      "frames": 21,
+      "frames": 23,
       "frame_gaps_ms": [
-        17.5,
-        6.8,
-        16.9,
-        13.3,
-        15.7,
-        17.6,
-        22.9,
-        10.0,
-        21.2,
-        10.1,
-        22.7,
-        48.5,
-        11.5,
-        13.2,
-        14.5,
-        24.9,
-        18.3,
-        10.7,
-        18.3,
-        12.6
+        7.9,
+        11.8,
+        22.1,
+        12.7,
+        15.6,
+        17.4,
+        17.8,
+        13.5,
+        15.9,
+        16.0,
+        16.6,
+        18.1,
+        17.4,
+        16.2,
+        15.3,
+        17.4,
+        15.2,
+        16.7,
+        14.7,
+        16.7,
+        16.7,
+        14.4
       ],
-      "median_frame_ms": 16.3,
-      "worst_frame_ms": 48.5,
-      "frames_over_20ms": 5
+      "median_frame_ms": 16.1,
+      "worst_frame_ms": 22.1,
+      "frames_over_20ms": 1
     }
   },
   "python": {
     "idle": {
       "processes": 1,
-      "cpu_percent": 3.2,
-      "wakeups_per_s": 51.3,
-      "rss_kib": 188836,
-      "pss_kib": 79817,
+      "cpu_percent": 3.7,
+      "wakeups_per_s": 43.8,
+      "rss_kib": 174232,
+      "pss_kib": 77267,
       "each": {
-        "1677966 python -m neodesk": {
-          "rss_kib": 188836,
-          "pss_kib": 79817
+        "1876835 python -m neodesk": {
+          "rss_kib": 174232,
+          "pss_kib": 77267
         }
       }
     },
     "key_to_screen": {
       "dock": {
         "count": 20,
-        "median_ms": 11.3,
-        "p95_ms": 17.2,
-        "worst_ms": 17.2
+        "median_ms": 12.9,
+        "p95_ms": 19.3,
+        "worst_ms": 19.3
       },
       "all-apps": {
         "count": 20,
-        "median_ms": 22.5,
-        "p95_ms": 71.3,
-        "worst_ms": 71.3
+        "median_ms": 19.4,
+        "p95_ms": 93.6,
+        "worst_ms": 93.6
       },
       "launcher": {
         "count": 20,
-        "median_ms": 11.7,
-        "p95_ms": 46.6,
-        "worst_ms": 46.6
+        "median_ms": 13.4,
+        "p95_ms": 53.0,
+        "worst_ms": 53.0
       }
     },
     "after_use": {
       "processes": 1,
-      "cpu_percent": 2.9,
-      "wakeups_per_s": 45.1,
-      "rss_kib": 206856,
-      "pss_kib": 94112,
+      "cpu_percent": 4.2,
+      "wakeups_per_s": 46.0,
+      "rss_kib": 192068,
+      "pss_kib": 91256,
       "each": {
-        "1677966 python -m neodesk": {
-          "rss_kib": 206856,
-          "pss_kib": 94112
+        "1876835 python -m neodesk": {
+          "rss_kib": 192068,
+          "pss_kib": 91256
         }
       }
     }
