@@ -14,6 +14,7 @@ MAKERS = {
     "compositor_cases.json": "make_compositor_cases.py",
     "desktop_entries_cases.json": "make_desktop_entries_cases.py",
     "index_cases.json": "make_index_cases.py",
+    "bar_cases.json": "make_bar_cases.py",
 }
 TIMEOUT_S = 120
 
