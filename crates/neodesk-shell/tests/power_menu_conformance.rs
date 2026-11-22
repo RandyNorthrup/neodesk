@@ -81,6 +81,24 @@ fn every_key_leaves_the_menu_as_the_reference_did() {
     }
 }
 
+#[test]
+fn the_search_finds_and_orders_lines_as_the_reference_does() {
+    for case in cases()["search"].as_array().unwrap() {
+        let entries: Vec<model::Entry> = case["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(index, title)| model::Entry { index, title: title.as_str().unwrap().to_owned() })
+            .collect();
+        let found: Vec<Value> = model::search(&entries, case["search"].as_str().unwrap())
+            .iter()
+            .map(|m| json!([m.entry.title, m.spans.iter().map(|(s, l)| json!([s, l])).collect::<Vec<_>>()]))
+            .collect();
+        assert_eq!(json!(found), case["matches"], "{} in {}", case["search"], case["lines"]);
+    }
+}
+
 struct Table<'a>(&'a Value);
 
 impl Settings for Table<'_> {

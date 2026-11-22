@@ -14,6 +14,7 @@ serde_json.workspace = true
 gio.workspace = true
 glib = { workspace = true, features = ["v2_68"] }
 gtk.workspace = true
+wait-timeout.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -8,7 +8,8 @@
 //! lose the keyboard (the launcher, All applications); a real keyboard never does that.
 //!
 //! It reads lines from standard input and answers each with `ok` once the compositor has taken it:
-//! `key NAME` (`Escape`, `Return`, `Down`, `Up`, `Left`, `Right`, `Tab`, `BackSpace`, `F10`, `Menu`), `ctrl NAME`, `shift NAME`,
+//! `key NAME` (`Escape`, `Return`, arrows, `Tab`, `BackSpace`, `Home`, `End`, `Page_Up`, `Page_Down`, `Delete`, `F10`,
+//! `Menu`, `LaunchA`, `1`-`3`), `ctrl NAME`, `shift NAME`,
 //! `type TEXT`, `move X Y` (screen pixels), `press left|right`, `release left|right`. The keymap is the US layout,
 //! compiled by `xkbcli`; the screen is taken to be `WIDTH`x`HEIGHT` (the harness's output).
 
@@ -87,6 +88,9 @@ ignore_events!(
 fn named(name: &str) -> Option<u32> {
     Some(match name {
         "Escape" => 1,
+        "1" => 2,
+        "2" => 3,
+        "3" => 4,
         "BackSpace" => 14,
         "Tab" => 15,
         "Return" => 28,
@@ -101,6 +105,7 @@ fn named(name: &str) -> Option<u32> {
         "Down" => 108,
         "Page_Down" => 109,
         "Delete" => 111,
+        "LaunchA" => 120, // KEY_SCALE: XF86LaunchA, the Mission Control key
         "Menu" => 127,
         _ => return None,
     })

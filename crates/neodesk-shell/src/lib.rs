@@ -12,6 +12,7 @@ pub mod packages;
 pub mod power_menu;
 pub mod shell;
 pub mod state;
+pub mod switcher;
 pub mod trace;
 pub mod ui;
 pub mod wallpaper;

@@ -3715,6 +3715,103 @@
       "ok": true,
       "seconds": 5.3,
       "source_revision": "1a711fc516fc0bc8f60fe73a2e51674bd91487de"
+    },
+    "shell-answers-the-power-menu": {
+      "name": "shell-answers-the-power-menu",
+      "claim": "the desktop process answers the power key itself (it is no longer handed to the Python part)",
+      "path": "crates/neodesk-shell/src/shell.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_warm.py",
+        "-k",
+        "power_menu"
+      ],
+      "expected": "unknown command 'power-menu'",
+      "baseline_exit": 0,
+      "mutated_sha256": "9d1c9ec15c29be0da89fcb700d141fe39b0e45a3e440c09c01c99d8f6e2c357d",
+      "mutated_exit": 1,
+      "observed": "unknown command 'power-menu'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 226.9,
+      "source_revision": "d56db823114a1e781da3875cc6765464ead14780"
+    },
+    "power-menu-as-fuzzel": {
+      "name": "power-menu-as-fuzzel",
+      "claim": "the native power menu draws fuzzel's pixels in fuzzel's place",
+      "path": "crates/neodesk-shell/src/power_menu/render.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_power_menu.py",
+        "-k",
+        "pixel_for_pixel"
+      ],
+      "expected": "pictures in .*shots",
+      "baseline_exit": 0,
+      "mutated_sha256": "780a1a960ed18c7699c665eb43705a53f68a8b3c0ad5a15e6f901c970b3a8856",
+      "mutated_exit": 1,
+      "observed": "pictures in {shots",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 205.1,
+      "source_revision": "d56db823114a1e781da3875cc6765464ead14780"
+    },
+    "power-menu-conformance": {
+      "name": "power-menu-conformance",
+      "claim": "the native power menu's search orders the matches as the reference's does, key by key",
+      "path": "crates/neodesk-shell/src/power_menu/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--test",
+        "power_menu_conformance"
+      ],
+      "expected": "every_key_leaves_the_menu_as_the_reference_did",
+      "baseline_exit": 0,
+      "mutated_sha256": "8412bef369fb73249a9205e63ac22714ed8eed1bb61b0947c336c83e64bec63b",
+      "mutated_exit": 0,
+      "observed": "every_key_leaves_the_menu_as_the_reference_did",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": false,
+      "output": "\nrunning 6 tests\ntest the_font_size_follows_dpi_aware_auto ... ok\ntest the_load_flags_follow_fcft_for_every_setting ... ok\ntest the_colours_move_with_the_theme_and_premultiply_as_fuzzel_does ... ok\ntest fonts_are_found_measured_and_drawn_as_fcft_does ... ok\ntest every_key_leaves_the_menu_as_the_reference_did ... ok\ntest the_window_is_drawn_pixel_for_pixel_as_the_reference_draws_it ... ok\n\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s\n\n   Compiling neodesk-shell v0.1.0-dev.0 (/home/randy/.cache/neodesk-tests-shell/neodesk-drills-buv0xmop/crates/neodesk-shell)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.07s\n     Running tests/power_menu_conformance.rs (target/debug/deps/power_menu_conformance-4e78b4f0d473c5a9)\n",
+      "seconds": 25.2,
+      "source_revision": "d56db823114a1e781da3875cc6765464ead14780"
+    },
+    "power-menu-locks-this-session": {
+      "name": "power-menu-locks-this-session",
+      "claim": "Lock locks logind's `auto` session (the user's display session), as `loginctl lock-session` did",
+      "path": "crates/neodesk-shell/src/power_menu/actions.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_power_menu.py",
+        "-k",
+        "choices"
+      ],
+      "expected": "Enter on Lock locks the session",
+      "baseline_exit": 0,
+      "mutated_sha256": "10fb58cbbb91ea21599a5ca25118028116f4279953b7bad6736abcc29db97bfe",
+      "mutated_exit": 1,
+      "observed": "Enter on Lock locks the session",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 77.6,
+      "source_revision": "d56db823114a1e781da3875cc6765464ead14780"
     }
   }
 }

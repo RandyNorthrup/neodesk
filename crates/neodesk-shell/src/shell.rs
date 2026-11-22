@@ -33,6 +33,8 @@ use crate::osd::card::Osd;
 use crate::packages;
 use crate::power_menu::actions as power_actions;
 use crate::power_menu::window::PowerMenu;
+use crate::switcher::model::{VIEWS, View};
+use crate::switcher::window::{self as switcher_window, Switcher};
 use crate::ui::style::{NoDisplay, Stylesheet};
 use crate::wallpaper::Wallpaper;
 
@@ -86,6 +88,7 @@ struct Surfaces {
     /// The key OSD (None: no session or system bus to reach the services through).
     osd: Option<Osd>,
     power_menu: PowerMenu,
+    switcher: Switcher,
     dock: Dock,
     applied: RefCell<Config>,
 }
@@ -98,6 +101,28 @@ pub struct Shell {
     _follow: Option<Follow>,
     /// The dock, as All applications reaches it (its callbacks hold it weakly: it lives as long as the shell).
     _dock: Rc<RefCell<Option<Dock>>>,
+}
+
+/// The view (None: the one used last) and preview seconds (None: a normal opening) a `switcher` request asks for.
+fn switcher_args(args: &Map<String, Value>) -> Result<(Option<View>, Option<f64>), String> {
+    let view = match args.get("view") {
+        Some(Value::String(view)) if !view.is_empty() => Some(View::named(view).ok_or_else(|| {
+            let names: Vec<&str> = VIEWS.iter().map(|v| v.name()).collect();
+            format!("switcher: unknown view {} ({})", neodesk_core::pyrepr::string(view), names.join(", "))
+        })?),
+        _ => None,
+    };
+    let preview = match args.get("preview") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(n)) if n.as_f64().is_some_and(|s| s > 0.0) => n.as_f64(),
+        Some(other) => {
+            return Err(format!(
+                "switcher: preview must be a number of seconds above 0, not {}",
+                neodesk_core::pyrepr::json(other)
+            ));
+        }
+    };
+    Ok((view, preview))
 }
 
 impl Shell {
@@ -131,6 +156,7 @@ impl Shell {
         neodesk_services::theming::use_theme(theme.clone()); // the recreated surfaces (the key OSD) in the theme
         let osd = Self::osd(display);
         let power_menu = PowerMenu::new(display, power_actions::run);
+        let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir());
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
         let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Outputs::follow());
@@ -163,6 +189,7 @@ impl Shell {
             launcher,
             osd,
             power_menu,
+            switcher,
             dock,
             applied: RefCell::new(cfg.clone()),
         });
@@ -326,6 +353,18 @@ impl Surfaces {
                 ),
             );
         }
+        let surfaces = Rc::clone(self);
+        handlers.insert(
+            "switcher".to_owned(),
+            self.timed(
+                "switcher",
+                move |args| {
+                    let (view, preview) = switcher_args(args)?;
+                    Ok(json!({"open": surfaces.switcher.toggle(view, preview)}))
+                },
+                |s| s.switcher.window().clone(),
+            ),
+        );
         let surfaces = Rc::clone(self);
         handlers.insert(
             "power-menu".to_owned(),

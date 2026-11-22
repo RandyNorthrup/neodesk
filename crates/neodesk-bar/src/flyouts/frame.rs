@@ -44,66 +44,7 @@ pub const CSS: &str = concat!(
 window.dropdown { background: transparent; }
 window.click-catcher { background: rgba(0, 0, 0, 0.004); }
 ",
-    "
-window.dropdown .panel { ",
-    neodesk_services::panel_glass!(),
-    " }
-window.dropdown .title { font-weight: bold; font-size: 12pt; color: #f0d4cf; margin: 0 4px 8px 4px; }
-window.dropdown entry { background: rgba(26, 16, 19, 0.75); color: #e0bfb8; border: 1px solid rgba(183, 110, 121, 0.45);
-        border-radius: 8px; min-height: 30px; caret-color: #b76e79; box-shadow: none; outline: none; }
-window.dropdown entry:focus-within { border-color: #b76e79; }
-window.dropdown entry image { color: #b76e79; }
-window.dropdown scrolledwindow, window.dropdown list { background: transparent; }
-window.dropdown .section { color: #b76e79; font-weight: bold; font-size: 9pt; letter-spacing: 1px;
-           margin: 14px 4px 4px 4px; padding-bottom: 4px; border-bottom: 1px solid rgba(183, 110, 121, 0.35); }
-window.dropdown .columns { color: rgba(224, 191, 184, 0.5); font-size: 8.5pt; padding: 4px 10px 2px 10px; }
-window.dropdown row { padding: 6px 10px; border-radius: 10px; color: #e0bfb8; outline: none; background: transparent; }
-window.dropdown row:hover { background: rgba(224, 191, 184, 0.08); }
-window.dropdown row:selected, window.dropdown row:focus { background: rgba(183, 110, 121, 0.28); color: #ffffff;
-                          box-shadow: inset 0 0 0 1px rgba(224, 191, 184, 0.22); }
-window.dropdown row:disabled { color: rgba(224, 191, 184, 0.5); }
-window.dropdown .mark { color: #b76e79; font-weight: bold; }
-window.dropdown .current { font-weight: bold; color: #f0d4cf; }
-window.dropdown .dim { color: rgba(224, 191, 184, 0.6); }
-window.dropdown row:selected .dim, window.dropdown row:focus .dim { color: rgba(255, 255, 255, 0.75); }
-window.dropdown .bar { background: rgba(224, 191, 184, 0.18); border-radius: 1px; }
-window.dropdown .bar.on { background: #b76e79; }
-window.dropdown .control { padding: 2px 10px; }
-window.dropdown .control-label { color: #e0bfb8; }
-window.dropdown .control-value { color: rgba(224, 191, 184, 0.6); }
-window.dropdown .info { padding: 2px 10px; }
-window.dropdown .info-label { color: rgba(224, 191, 184, 0.6); }
-window.dropdown .info-value { color: #e0bfb8; }
-/* GTK's own theme outlines a slider's trough and focused fields in its blue accent: none of it in the flyouts. */
-window.dropdown scale { outline: none; }
-window.dropdown scale trough { background: rgba(224, 191, 184, 0.18); min-height: 4px; border-radius: 2px;
-               border: none; outline: none; box-shadow: none; }
-window.dropdown scale highlight { background: #b76e79; border-radius: 2px; }
-window.dropdown scale slider { background: #f0d4cf; min-width: 14px; min-height: 14px; border-radius: 7px; margin: -6px;
-               box-shadow: none; }
-window.dropdown scale:focus-within slider { background: #ffffff; }
-/* Form controls (clock settings, password prompt) */
-window.dropdown .setting { padding: 5px 2px; }
-window.dropdown .setting-label { color: #e0bfb8; }
-window.dropdown .setting-detail { font-size: 9pt; color: rgba(224, 191, 184, 0.6); }
-window.dropdown .error { font-size: 9pt; color: #e8737c; }
-window.dropdown switch { background: rgba(224, 191, 184, 0.18); border: none; border-radius: 13px; box-shadow: none; }
-window.dropdown switch:checked { background: #b76e79; }
-window.dropdown switch slider { background: #f0d4cf; border: none; border-radius: 11px; min-width: 20px;
-                min-height: 20px; box-shadow: none; }
-window.dropdown spinbutton { background: rgba(26, 16, 19, 0.75); color: #e0bfb8;
-             border: 1px solid rgba(183, 110, 121, 0.45); border-radius: 8px; box-shadow: none; }
-window.dropdown spinbutton button { background: none; border: none; color: #b76e79; box-shadow: none; }
-window.dropdown spinbutton:focus-within { border-color: #b76e79; outline: none; box-shadow: none; }
-window.dropdown selection { background: rgba(183, 110, 121, 0.55); color: #ffffff; }
-window.dropdown *:focus-visible { outline-color: rgba(224, 191, 184, 0.55); }
-window.dropdown button.pill { background: rgba(26, 16, 19, 0.75); color: #e0bfb8;
-              border: 1px solid rgba(183, 110, 121, 0.45); border-radius: 8px; box-shadow: none; min-height: 28px;
-              padding: 0 10px; }
-window.dropdown button.pill:checked, window.dropdown button.pill.primary { background: #b76e79; color: #1a0f12;
-                                                                          font-weight: bold; }
-window.dropdown button.pill:hover { border-color: #e0bfb8; }
-"
+    neodesk_services::shared_css!()
 );
 
 /// What a chosen row does.

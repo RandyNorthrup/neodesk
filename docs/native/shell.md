@@ -27,14 +27,14 @@ under the resting dock stays clickable as now.
 ## Handing over to the Python part
 
 Wave 1 ported the process, the UI kit, the wallpaper, the dock with All applications and the launcher; wave 2 the
-key OSD and the power menu (below). Settings and the window switcher (and the agent prompt they share) are still drawn
-by Python, in one helper process the native one starts and owns, so the socket never has two servers:
+key OSD, the power menu and the window switcher (below). Settings (and the agent prompt it shares) is still drawn by
+Python, in one helper process the native one starts and owns, so the socket never has two servers:
 
 * `neodesk-shell` binds `neodesk-warm.sock` and serves every request. It creates a second socket,
   `neodesk-handover.sock` (mode 0600), and starts `/usr/bin/python3 -m neodesk.handover` with that listening
   socket as its standard input; the helper dies with it (`PR_SET_PDEATHSIG`) and is restarted with a backoff
   (1 s doubling to 60 s, reset after a minute's run) if it stops.
-* `settings` and `switcher` are passed on unchanged, in order, by one worker thread; their
+* `settings` is passed on unchanged, in order, by one worker thread; its
   replies come back unchanged. While the helper is down they answer "the Python part of NeoDesk is not running".
 * `theme` restyles the native surfaces, then is passed on so the helper's surfaces follow; `stats` merges the
   helper's key-to-screen figures into the native ones. The helper also follows the config file for its own look.
@@ -70,7 +70,7 @@ when the GPU first draws the surface's text and icons (an earlier run: 29.1 / 63
 until its surfaces are native. The transition draws a frame every 16.3 ms (median); the first opening after start
 drops one frame (about 50 ms) when the sheet's content first draws; later openings and every closing hold 60 fps.
 
-## Wave 2: the key OSD and the power menu
+## Wave 2: the key OSD, the power menu and the window switcher
 
 Both are recreated from their Python implementations (themselves recreations of desktop-osd and the owner's fuzzel
 power menu) and no longer reach the Python helper, which builds neither (`surfaces.Handover`).
@@ -89,3 +89,9 @@ power menu) and no longer reach the Python helper, which builds neither (`surfac
   choice reaching a mocked logind or a stand-in Hyprland socket), `tests/conformance/power_menu_cases.json` (356 key
   sequences, fcft's load flags, ten fonts' metrics, glyphs, kerning and runs, and 110 rendered windows by SHA-256) and
   red drills.
+* The window switcher (`crates/neodesk-shell/src/switcher`): its three views, sizes, keys, clicks, filter, remembered
+  view and timed previews, with the windows, the output and the focus from Hyprland's request socket (as `hyprctl`
+  sends them) and the thumbnails captured by `grim -T` off the main loop (`neodesk-services::capture`). Its cards, rows
+  and filmstrip items are buttons with the window's name for assistive technology (the reference's had no name).
+  Certified by `tests/ui/test_shell_switcher.py` (the reference's checks outside the process, against a stand-in
+  Hyprland socket and a fake grim), `tests/conformance/switcher_cases.json` and red drills.

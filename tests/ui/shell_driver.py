@@ -297,13 +297,15 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     command: list[str] | None = None,
     apps: dict[str, str] | None = None,
     ready_line: str | None = None,
+    programs: dict[str, str] | None = None,
 ) -> Iterator[Shell]:
     """Start the native desktop process (or ``command``, the reference) in a headless Sway; stop it all on exit.
 
     ``config`` is the config file's text. The fixture apps are the only installed apps. Commands the process starts
     in a systemd scope are recorded (``Shell.launches``) and, with ``run_launched``, also run. ``apps`` adds desktop
     entries (file name: text) to the fixture apps. A ``command`` that serves no socket (a test program) is ready once
-    it prints ``ready_line``; ``Shell.tell`` writes a line to its input.
+    it prints ``ready_line``; ``Shell.tell`` writes a line to its input. ``programs`` puts scripts (name: text) first
+    on the process's PATH, in place of the system's programs of those names (a fake grim).
     """
     with headless_sway(tmp_path, gpu=gpu) as session:
         home, data, tools = tmp_path / "home", tmp_path / "data", tmp_path / "bin"
@@ -317,6 +319,9 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
         script = FAKE_RUN_AND_EXEC if run_launched else FAKE_SYSTEMD_RUN
         (tools / "systemd-run").write_text(script.format(record=launched), encoding="utf-8")
         (tools / "systemd-run").chmod(0o755)
+        for name, script in (programs or {}).items():
+            (tools / name).write_text(script, encoding="utf-8")
+            (tools / name).chmod(0o755)
         home.mkdir(exist_ok=True)  # a test may have written into it first
         env = (
             session.env

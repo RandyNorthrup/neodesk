@@ -7,6 +7,7 @@
 
 pub mod audio;
 pub mod backlight;
+pub mod capture;
 pub mod compositor;
 pub mod listeners;
 mod log;

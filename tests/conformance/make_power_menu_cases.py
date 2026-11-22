@@ -286,9 +286,52 @@ def _pixman(rgba: render.Rgba) -> tuple[int, int, int, int]:
     return found.red, found.green, found.blue, found.alpha
 
 
+SEARCH_LINES = (
+    ("xa", "a b", "ba", "b a", "abc", "c ab", "cab", "a-b", "bab", "Ab Cd"),
+    ("open file", "file open", "profile", "reopen", "pen", "Open File Manager", "the open road"),
+    ("Grüße", "straße", "İstanbul", "ǅemal", "ΣΊΣΥΦΟΣ", "ﬁle", "x\u001cy", "tab\tbed"),
+)
+SEARCHES = (
+    "a",
+    "b",
+    "ab",
+    "ba",
+    "a b",
+    "b  a",
+    "c",
+    "cab",
+    "x",
+    "op",
+    "pen",
+    "o f",
+    "file",
+    "e",
+    "fi",
+    "ss",
+    "\u03c3",
+    "y",
+)
+
+
+def search_cases() -> list[Case]:
+    cases: list[Case] = []
+    for lines in SEARCH_LINES:
+        entries = [model.Entry(i, title) for i, title in enumerate(lines)]
+        cases.extend(
+            {
+                "lines": list(lines),
+                "search": text,
+                "matches": [[m.entry.title, [list(s) for s in m.spans]] for m in model.search(entries, text)],
+            }
+            for text in SEARCHES
+        )
+    return cases
+
+
 def make() -> Case:
     return {
         "model": model_cases(),
+        "search": search_cases(),
         "flags": flag_cases(),
         "fonts": font_cases(),
         "outputs": output_cases(),

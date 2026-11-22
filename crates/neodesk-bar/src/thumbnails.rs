@@ -43,7 +43,6 @@ const GRIM_TIMEOUT: Duration = Duration::from_secs(3);
 const GRIM_POLL: Duration = Duration::from_millis(5);
 const DEFAULT_ASPECT: f64 = 10.0 / 16.0;
 const BITS_PER_SAMPLE: i32 = 8;
-const PPM_HEADER_FIELDS: usize = 4;
 /// Hyprland's focusHistoryID is -1 or small; unknown windows go to the bottom.
 const NO_FOCUS_HISTORY: i64 = 1000;
 const FULLSCREEN: i64 = 2;
@@ -280,47 +279,7 @@ fn compose(layout: &Layout, shots: &[Option<Pixbuf>], under: &Pixbuf) -> Option<
     Some(canvas)
 }
 
-/// A grim capture (binary PPM: a short header, then raw RGB) as a pixbuf sharing the pixels, or None.
-///
-/// No decoder runs: the pixels after the header are the picture.
-#[must_use]
-pub fn decode_ppm(raw: &glib::Bytes) -> Option<Pixbuf> {
-    let bytes: &[u8] = raw;
-    let mut fields: Vec<&[u8]> = Vec::new();
-    let mut offset = 0;
-    while fields.len() < PPM_HEADER_FIELDS {
-        while offset < bytes.len() && bytes[offset].is_ascii_whitespace() {
-            offset += 1;
-        }
-        if bytes.get(offset) == Some(&b'#') {
-            // a comment runs to the end of its line
-            offset = bytes[offset..].iter().position(|b| *b == b'\n').map_or(bytes.len(), |p| offset + p + 1);
-            continue;
-        }
-        let end = bytes[offset..].iter().position(u8::is_ascii_whitespace).map_or(bytes.len(), |p| offset + p);
-        if end == offset {
-            return None;
-        }
-        fields.push(&bytes[offset..end]);
-        offset = end;
-    }
-    offset += 1; // the single whitespace byte that ends the header
-    let digits = |field: &[u8]| -> Option<i32> {
-        (!field.is_empty() && field.iter().all(u8::is_ascii_digit))
-            .then(|| std::str::from_utf8(field).ok()?.parse().ok())
-            .flatten()
-    };
-    if fields[0] != b"P6" || fields[3] != b"255" {
-        return None;
-    }
-    let (width, height) = (digits(fields[1])?, digits(fields[2])?);
-    let size = usize::try_from(width).ok()? * usize::try_from(height).ok()? * 3;
-    if width <= 0 || height <= 0 || offset + size > bytes.len() {
-        return None;
-    }
-    let pixels = glib::Bytes::from_bytes(raw, offset..offset + size);
-    Some(Pixbuf::from_bytes(&pixels, Colorspace::Rgb, false, BITS_PER_SAMPLE, width, height, width * 3))
-}
+pub use neodesk_services::capture::decode_ppm;
 
 /// Start grim capturing one window to a pipe, or None.
 fn start_capture(stable_id: &str) -> Option<Child> {

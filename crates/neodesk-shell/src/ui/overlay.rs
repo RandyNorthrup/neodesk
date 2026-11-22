@@ -2,7 +2,8 @@
 //!
 //! The surface is a full-screen overlay layer with exclusive keyboard focus: it sees every click, so a click outside
 //! the sheet closes it, as do Esc and the window losing focus. Pointer input follows keyboard focus on Hyprland, so
-//! an exclusive full-screen layer is what makes "click outside to close" reliable.
+//! an exclusive full-screen layer is what makes "click outside to close" reliable. A surface whose child fills the
+//! screen (the window switcher) says itself which clicks are on the background ([`Overlay::set_outside`]).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -18,10 +19,14 @@ pub struct Overlay {
     inner: Rc<Inner>,
 }
 
+/// Whether a click at (x, y) in the window is on the background.
+type Outside = Box<dyn Fn(f64, f64) -> bool>;
+
 struct Inner {
     window: gtk::Window,
     content: gtk::Box,
     on_closed: RefCell<Option<Box<dyn Fn()>>>,
+    outside: RefCell<Option<Outside>>,
     close_on_focus_loss: Cell<bool>,
     was_active: Cell<bool>,
 }
@@ -53,6 +58,7 @@ impl Overlay {
             window,
             content,
             on_closed: RefCell::new(None),
+            outside: RefCell::new(None),
             close_on_focus_loss: Cell::new(true),
             was_active: Cell::new(false),
         });
@@ -114,6 +120,22 @@ impl Overlay {
         self.inner.close_on_focus_loss.set(close);
     }
 
+    /// Replace "outside the child" as the test of which clicks (x, y in the window) close the overlay.
+    pub fn set_outside(&self, outside: impl Fn(f64, f64) -> bool + 'static) {
+        *self.inner.outside.borrow_mut() = Some(Box::new(outside));
+    }
+
+    /// Let the child fill the whole screen instead of centring it at its own size.
+    pub fn fill(&self) {
+        self.inner.content.set_halign(gtk::Align::Fill);
+        self.inner.content.set_valign(gtk::Align::Fill);
+    }
+
+    /// Take the keyboard exclusively (the default) or not at all (a preview that only shows).
+    pub fn set_keyboard(&self, keyboard: KeyboardMode) {
+        layer::set_keyboard(&self.inner.window, keyboard);
+    }
+
     /// Put the child `margin_px` below the top edge instead of centring it (the launcher's search pill).
     pub fn place_at_top(&self, margin_px: i32) {
         self.inner.content.set_valign(gtk::Align::Start);
@@ -161,6 +183,14 @@ impl Overlay {
     }
 
     fn clicked(&self, gesture: &gtk::GestureClick, x: f64, y: f64) {
+        let outside = self.inner.outside.borrow().as_ref().map(|outside| outside(x, y));
+        if let Some(outside) = outside {
+            if outside {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                self.close();
+            }
+            return;
+        }
         let Some(child) = self.inner.content.first_child() else {
             self.close();
             return;

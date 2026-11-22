@@ -8,9 +8,7 @@ records what it is asked.
 """
 
 import os
-import socket
 import subprocess
-import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -23,6 +21,7 @@ from dbusmock import DBusTestCase
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
+from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland  # noqa: E402
 from tests.ui.power_menu_states import GOLDEN, STATES  # noqa: E402
 from tests.ui.shell_driver import Shell, extents, running, wait_for  # noqa: E402
 from tests.ui.test_shell_dock import QUIET, config  # noqa: E402
@@ -32,7 +31,6 @@ pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 BLACK = '[wallpaper]\ncolour = "#000000"\n'  # fuzzel was photographed over the compositor's black
 TITLE = "Power"
 LOGIND, MANAGER_PATH, MOCK = "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.DBus.Mock"
-SIGNATURE = "neodesk-test"  # the stand-in Hyprland instance
 SCREEN = (1280, 800)
 SIZE_1X = (282, 174)  # fuzzel's window at 1x
 ROW_TOP, ROW_HEIGHT = 32, 22  # the entry rows at 1x: 2 + 8 + 22 px down, 22 px tall
@@ -151,33 +149,6 @@ def logind_calls(address: str) -> list[tuple[str, list[object]]]:
             for _stamp, name, args in manager.GetCalls()]  # fmt: skip
 
 
-class FakeHyprland:
-    """Hyprland's request socket, answering "ok" (and empty lists for JSON requests) and recording each request."""
-
-    def __init__(self, runtime: Path) -> None:
-        folder = runtime / "hypr" / SIGNATURE
-        folder.mkdir(parents=True)
-        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.server.bind(str(folder / ".socket.sock"))
-        self.server.listen()
-        self.requests: list[str] = []
-        threading.Thread(target=self.serve, daemon=True).start()
-
-    def serve(self) -> None:
-        while True:
-            try:
-                conn, _ = self.server.accept()
-            except OSError:
-                return
-            with conn:
-                request = conn.recv(4096).decode()
-                self.requests.append(request)
-                conn.sendall(b"[]" if request.startswith("j/") else b"ok")
-
-    def close(self) -> None:
-        self.server.close()
-
-
 def test_the_choices_reach_logind_and_the_compositor(tmp_path: Path) -> None:
     with logind() as address:
         env = {"DBUS_SYSTEM_BUS_ADDRESS": address, "HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE}
@@ -234,6 +205,6 @@ def test_the_choices_reach_logind_and_the_compositor(tmp_path: Path) -> None:
                 shell.click(left + 150, top + 60, "right")
                 assert wait_for(lambda: menu_size(shell) is None), "a right click cancels"
                 assert len(logind_calls(address)) == 5, "nothing else reached logind"
-                assert [r for r in hyprland.requests if not r.startswith("j/")] == ["dispatch hl.dsp.exit()"]
+                assert hyprland.commands() == ["dispatch hl.dsp.exit()"]
             finally:
                 hyprland.close()
