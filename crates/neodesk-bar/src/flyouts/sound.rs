@@ -20,14 +20,6 @@ use crate::audio::{self, Audio, Device};
 pub const NAME: &str = "audio-menu";
 const TITLE: &str = "Sound";
 const PLACEHOLDER: &str = "Search outputs & inputs";
-/// The `MacBook`'s own audio (Apple T2).
-const T2_AUDIO: &str = "pci-0000_01_00.3";
-/// T2 nodes whose PipeWire names are generic.
-const FRIENDLY: [(&str, &str, &str); 3] = [
-    ("HiFi__Speaker__sink", "Speakers", "MacBook speakers"),
-    ("HiFi__Headphones__sink", "Headphone jack", "MacBook headphone jack"),
-    ("HiFi__Mic__source", "Microphone", "MacBook microphone"),
-];
 /// The table's columns.
 pub const COLUMNS: [Column; 5] =
     [Column::dim("type"), Column::name("name"), Column::dim("detail"), Column::meter("volume"), Column::dim("status")];
@@ -40,32 +32,7 @@ fn in_headers() -> Cells {
     cells(&[("type", "Type"), ("name", "Input"), ("detail", "Detail"), ("volume", "Level"), ("status", "")])
 }
 
-fn or(first: &str, fallback: &str) -> String {
-    if first.is_empty() { fallback.to_owned() } else { first.to_owned() }
-}
-
-/// (type, name, detail) for a device, in plain words.
-#[must_use]
-pub fn describe(device: &Device) -> (String, String, String) {
-    let name = &device.name;
-    let sink = device.media_class == audio::SINK;
-    for (marker, kind, friendly) in FRIENDLY {
-        if name.contains(T2_AUDIO) && name.contains(marker) {
-            return (kind.to_owned(), friendly.to_owned(), String::new());
-        }
-    }
-    if name.starts_with("bluez_") {
-        let detail = if sink { device.codec.to_uppercase() } else { "Lowers sound quality".to_owned() };
-        return ("Bluetooth".to_owned(), or(&device.description, "Bluetooth"), detail);
-    }
-    if device.bus == "usb" || name.contains(".usb-") {
-        return ("USB".to_owned(), or(&device.nick, &or(&device.description, "USB audio")), String::new());
-    }
-    if name.to_lowercase().contains("hdmi") {
-        return ("HDMI".to_owned(), or(&device.description, "HDMI"), String::new());
-    }
-    ((if sink { "Output" } else { "Input" }).to_owned(), or(&device.description, name), String::new())
-}
+pub use crate::audio::describe;
 
 fn level(device: &Device) -> (i64, bool) {
     device.volume.map_or((0, false), |v| (v.percent, v.muted))

@@ -1,7 +1,7 @@
 """Every resident NeoDesk surface, created once in the warm host, and the requests that drive them.
 
-Settings, the key OSD, the power menu and the window switcher are built by ``Rest``: the Python warm host
-(``Surfaces``) has them beside the dock, the launcher and All applications, and while the native desktop process
+Settings, the power menu and the window switcher are built by ``Rest``: the Python warm host (``Surfaces``) has
+them beside the dock, the launcher, All applications and the key OSD, and while the native desktop process
 (neodesk-shell) has taken those over, its Python helper (``Handover``, run by ``neodesk.handover``) serves Rest
 alone.
 """
@@ -91,7 +91,10 @@ def _bluetooth(desktop: Desktop) -> bt.Bluetooth | None:
 
 
 class Rest:
-    """Settings, the key OSD, the power menu and the window switcher, with what they share (the prompt, Wi-Fi)."""
+    """Settings, the power menu and the window switcher, with what they share (the prompt, Wi-Fi, the lights).
+
+    The key OSD is native (neodesk-shell): only the Python warm host, the reference, builds its own (Surfaces).
+    """
 
     def __init__(
         self,
@@ -108,8 +111,7 @@ class Rest:
         self.switcher = Switcher(self.compositor, xdg.state_dir)
         self._restyle = restyle
         self.prompt = prompt.Prompt()
-        lights = osd_actions.system_lights()
-        self.osd = Osd(lights, Players(Gio.bus_get_sync(Gio.BusType.SESSION, None)))
+        self.lights = lights = osd_actions.system_lights()
         network, bluetooth = _network(self.desktop), _bluetooth(self.desktop)
         self.connectivity = Connectivity(network, bluetooth, self.prompt, self.desktop.changed, self._login_pages)
         sound = sound_page.SoundPage(snd.Sound(xdg.config_home), Interface(Gio.Settings.new(sound_page.SOUND_SCHEMA)))
@@ -191,7 +193,6 @@ class Rest:
                 lambda args: {"open": self.settings.toggle(_text(args, "page") or None)},
                 lambda: self.settings.surface.window,
             ),
-            "osd": _timed(latency_record, "osd", self.osd.request, lambda: self.osd.window),
         }
 
 
@@ -258,7 +259,8 @@ class Surfaces:
             log.exception("could not bind the dock key in Hyprland; tapping Super will not open the dock")
         self.rest = Rest(xdg, self.compositor, self.desktop, hypr, self._restyle)
         self.power_menu, self.switcher, self.settings = self.rest.power_menu, self.rest.switcher, self.rest.settings
-        self.prompt, self.osd, self.connectivity = self.rest.prompt, self.rest.osd, self.rest.connectivity
+        self.prompt, self.connectivity = self.rest.prompt, self.rest.connectivity
+        self.osd = Osd(self.rest.lights, Players(Gio.bus_get_sync(Gio.BusType.SESSION, None)))
 
     def _open_all_apps(self) -> None:
         self.all_apps.open()
@@ -327,6 +329,7 @@ class Surfaces:
                 "all-apps", lambda _args: {"open": self.all_apps.toggle()}, lambda: self.all_apps.surface.window
             ),
             **self.rest.handlers(self.latency),
+            "osd": timed("osd", self.osd.request, lambda: self.osd.window),
             "stats": lambda _args: {"latency": self.latency.stats()},
         }
 

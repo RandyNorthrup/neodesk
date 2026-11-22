@@ -190,11 +190,12 @@ fn not_running(err: &io::Error) -> bool {
 
 /// A key OSD action: the host makes the change and shows the card; without a host the Python command makes the
 /// change itself (through the same code the host uses). A host that took the request is never asked twice.
-fn osd(dirs: &XdgDirs, action: &str, args: &[String]) -> u8 {
+fn osd(dirs: &XdgDirs, action: &str) -> u8 {
     let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
     match ipc::call(&socket, &with_start(Request::new("osd").with("action", action)), ipc::DEFAULT_TIMEOUT) {
         Ok(_) => EXIT_OK,
-        Err(IpcError::Io(err)) if not_running(&err) => hand_over(args),
+        // no desktop process: the native one makes the change itself, without a card
+        Err(IpcError::Io(err)) if not_running(&err) => beside(SHELL, &["osd".to_owned(), action.to_owned()]),
         Err(IpcError::Io(err)) if timed_out(&err) => {
             complain("the warm host did not answer in time");
             EXIT_FAILED
@@ -307,7 +308,7 @@ fn run(args: &[String]) -> u8 {
         Native::Stats => stats(&dirs),
         Native::Config(action) => config_command(&dirs, &action),
         Native::Surface(request) => surface(&dirs, request),
-        Native::Osd(action) => osd(&dirs, &action, args),
+        Native::Osd(action) => osd(&dirs, &action),
     }
 }
 

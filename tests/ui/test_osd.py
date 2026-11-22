@@ -109,7 +109,7 @@ def test_the_cards_look_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path, mock
     lights = Path(mocked_lights["NEODESK_TEST_LIGHTS"])
     with headless_sway(tmp_path) as session:
         osd_look.scale_2x(session)
-        with osd_look.pipewire(session) as sound:
+        with osd_look.pipewire(session.runtime_dir) as sound:
             env = session.env | sound | mocked_lights | osd_look.RENDERER | {"HOME": str(xdg_env.home)}
             log = (tmp_path / "host.log").open("w")
             host = subprocess.Popen(  # noqa: S603 - our interpreter and our own script

@@ -71,9 +71,12 @@ def scale_2x(session: Session) -> None:
 
 
 @contextmanager
-def pipewire(session: Session) -> Iterator[dict[str, str]]:
-    """The test's PipeWire in the session's runtime folder; yields the environment that reaches it."""
-    env = {"XDG_RUNTIME_DIR": str(session.runtime_dir), "PIPEWIRE_RUNTIME_DIR": str(session.runtime_dir)}
+def pipewire(folder: Path) -> Iterator[dict[str, str]]:
+    """The test's PipeWire with its socket in ``folder`` (a runtime folder); yields the environment that reaches it.
+
+    The folder may be the session's runtime folder, or one of its own for a process that keeps the session's.
+    """
+    env = {"XDG_RUNTIME_DIR": str(folder), "PIPEWIRE_RUNTIME_DIR": str(folder)}
     daemon = subprocess.Popen(  # noqa: S603 - the system's pipewire with the test's config
         [PIPEWIRE, "-c", str(PIPEWIRE_CONFIG)],
         env=os.environ | env,
@@ -81,7 +84,7 @@ def pipewire(session: Session) -> Iterator[dict[str, str]]:
         stderr=subprocess.DEVNULL,
     )
     deadline = time.monotonic() + START_S
-    while not (session.runtime_dir / "pipewire-0").exists():
+    while not (folder / "pipewire-0").exists():
         if time.monotonic() > deadline:
             daemon.kill()
             msg = "the test's PipeWire did not start"

@@ -11,3 +11,4 @@ pub mod compositor;
 pub mod listeners;
 mod log;
 pub mod players;
+pub mod theming;

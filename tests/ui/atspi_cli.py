@@ -1,7 +1,7 @@
 """Read and act on a running program's accessibility tree, from outside it (one command per run).
 
 Usage (inside the session's environment, with its accessibility bus running):
-    atspi_cli.py PID dump               every node as a JSON line (role, name, states, window-relative extents, text)
+    atspi_cli.py PID dump               every node as a JSON line (role, name, states, extents, value, text)
     atspi_cli.py PID act NAME [ROLE]    run the first action ("click") of the showing node called NAME
 
 The behaviour scenarios of the native desktop process drive it through this, its requests and simulated input,
@@ -50,6 +50,8 @@ def node(accessible: Atspi.Accessible, depth: int) -> dict[str, object]:
     if accessible.get_component_iface() is not None:
         box = Atspi.Component.get_extents(accessible, Atspi.CoordType.WINDOW)
         found["extents"] = [box.x, box.y, box.width, box.height]
+    if accessible.get_value_iface() is not None:
+        found["value"] = Atspi.Value.get_current_value(accessible)
     if accessible.get_text_iface() is not None:
         found["text"] = Atspi.Text.get_text(accessible, 0, Atspi.Text.get_character_count(accessible))
         found["caret"] = Atspi.Text.get_caret_offset(accessible)

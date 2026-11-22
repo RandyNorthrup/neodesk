@@ -46,11 +46,7 @@ window.click-catcher { background: rgba(0, 0, 0, 0.004); }
 ",
     "
 window.dropdown .panel { ",
-    "background: linear-gradient(170deg, rgba(74, 44, 51, 0.62) 0%, rgba(20, 12, 14, 0.58) 45%,
-                                     rgba(13, 8, 9, 0.66) 100%);
-         border: 1px solid rgba(224, 191, 184, 0.32); border-top: none; border-radius: 0 0 20px 20px;
-         padding: 16px 18px 14px 18px; color: #e0bfb8; backdrop-filter: blur(18px);
-         box-shadow: inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35);",
+    neodesk_services::panel_glass!(),
     " }
 window.dropdown .title { font-weight: bold; font-size: 12pt; color: #f0d4cf; margin: 0 4px 8px 4px; }
 window.dropdown entry { background: rgba(26, 16, 19, 0.75); color: #e0bfb8; border: 1px solid rgba(183, 110, 121, 0.45);

@@ -22,6 +22,27 @@ pub const LEDS: &str = "/sys/class/leds";
 /// The part of a keyboard backlight's LED name every driver uses.
 pub const KEYBOARD_LIGHT: &str = "kbd_backlight";
 
+/// The system bus, reached when a light is set (as the reference's `Backlight` without a bus): a process started
+/// without one still runs, and only a key that needs logind says it cannot reach it. GIO keeps the connection once
+/// made, so a call reuses it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemBus;
+
+impl Bus for SystemBus {
+    fn call(
+        &self,
+        name: &str,
+        path: &str,
+        interface: &str,
+        method: &str,
+        args: Option<&Variant>,
+        reply: Option<&glib::VariantTy>,
+    ) -> Result<Variant, glib::Error> {
+        let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)?;
+        Bus::call(&bus, name, path, interface, method, args, reply)
+    }
+}
+
 /// A light that cannot be read or set; the message says why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BacklightError(pub String);

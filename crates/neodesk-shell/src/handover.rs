@@ -30,7 +30,7 @@ use serde_json::{Map, Value};
 /// The helper's socket name.
 pub const SOCKET_NAME: &str = "handover";
 /// The requests the helper answers.
-pub const HANDED_OVER: [&str; 4] = ["settings", "osd", "power-menu", "switcher"];
+pub const HANDED_OVER: [&str; 3] = ["settings", "power-menu", "switcher"];
 /// The interpreter the Python implementation runs with.
 pub const PYTHON: &str = "/usr/bin/python3";
 /// The helper's module.

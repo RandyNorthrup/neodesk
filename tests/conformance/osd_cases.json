@@ -1,0 +1,4401 @@
+{
+ "brightness": [
+  {
+   "percent": 0,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "0%",
+    "detail": "",
+    "fraction": 0.0,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 1,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "1%",
+    "detail": "",
+    "fraction": 0.01,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 2,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "2%",
+    "detail": "",
+    "fraction": 0.02,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 5,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "5%",
+    "detail": "",
+    "fraction": 0.05,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 33,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "33%",
+    "detail": "",
+    "fraction": 0.33,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 34,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "34%",
+    "detail": "",
+    "fraction": 0.34,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 35,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "35%",
+    "detail": "",
+    "fraction": 0.35,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 50,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "50%",
+    "detail": "",
+    "fraction": 0.5,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 66,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "66%",
+    "detail": "",
+    "fraction": 0.66,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 67,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "67%",
+    "detail": "",
+    "fraction": 0.67,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 68,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "68%",
+    "detail": "",
+    "fraction": 0.68,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 99,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "99%",
+    "detail": "",
+    "fraction": 0.99,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 100,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "100%",
+    "detail": "",
+    "fraction": 1.0,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 150,
+   "card": {
+    "kind": "brightness",
+    "icon": "display-brightness-symbolic",
+    "title": "Brightness",
+    "value": "150%",
+    "detail": "",
+    "fraction": 1.5,
+    "dimmed": false
+   }
+  }
+ ],
+ "keyboard": [
+  {
+   "percent": 0,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "Off",
+    "detail": "",
+    "fraction": 0.0,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 1,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "1%",
+    "detail": "",
+    "fraction": 0.01,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 2,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "2%",
+    "detail": "",
+    "fraction": 0.02,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 5,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "5%",
+    "detail": "",
+    "fraction": 0.05,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 33,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "33%",
+    "detail": "",
+    "fraction": 0.33,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 34,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "34%",
+    "detail": "",
+    "fraction": 0.34,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 35,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "35%",
+    "detail": "",
+    "fraction": 0.35,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 50,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "50%",
+    "detail": "",
+    "fraction": 0.5,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 66,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "66%",
+    "detail": "",
+    "fraction": 0.66,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 67,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "67%",
+    "detail": "",
+    "fraction": 0.67,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 68,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "68%",
+    "detail": "",
+    "fraction": 0.68,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 99,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "99%",
+    "detail": "",
+    "fraction": 0.99,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 100,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "100%",
+    "detail": "",
+    "fraction": 1.0,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 150,
+   "card": {
+    "kind": "kbd",
+    "icon": "keyboard-brightness-symbolic",
+    "title": "Keyboard backlight",
+    "value": "150%",
+    "detail": "",
+    "fraction": 1.5,
+    "dimmed": false
+   }
+  }
+ ],
+ "volume": [
+  {
+   "percent": 0,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "0%",
+    "detail": "Speakers",
+    "fraction": 0.0,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 0,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "0%",
+    "detail": "",
+    "fraction": 0.0,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 0,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.0,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 0,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.0,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 1,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-low-symbolic",
+    "title": "Volume",
+    "value": "1%",
+    "detail": "Speakers",
+    "fraction": 0.01,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 1,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-low-symbolic",
+    "title": "Volume",
+    "value": "1%",
+    "detail": "",
+    "fraction": 0.01,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 1,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.01,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 1,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.01,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 2,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-low-symbolic",
+    "title": "Volume",
+    "value": "2%",
+    "detail": "Speakers",
+    "fraction": 0.02,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 2,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-low-symbolic",
+    "title": "Volume",
+    "value": "2%",
+    "detail": "",
+    "fraction": 0.02,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 2,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.02,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 2,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.02,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 5,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-low-symbolic",
+    "title": "Volume",
+    "value": "5%",
+    "detail": "Speakers",
+    "fraction": 0.05,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 5,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-low-symbolic",
+    "title": "Volume",
+    "value": "5%",
+    "detail": "",
+    "fraction": 0.05,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 5,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.05,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 5,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.05,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 33,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-low-symbolic",
+    "title": "Volume",
+    "value": "33%",
+    "detail": "Speakers",
+    "fraction": 0.33,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 33,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-low-symbolic",
+    "title": "Volume",
+    "value": "33%",
+    "detail": "",
+    "fraction": 0.33,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 33,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.33,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 33,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.33,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 34,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-medium-symbolic",
+    "title": "Volume",
+    "value": "34%",
+    "detail": "Speakers",
+    "fraction": 0.34,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 34,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-medium-symbolic",
+    "title": "Volume",
+    "value": "34%",
+    "detail": "",
+    "fraction": 0.34,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 34,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.34,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 34,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.34,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 35,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-medium-symbolic",
+    "title": "Volume",
+    "value": "35%",
+    "detail": "Speakers",
+    "fraction": 0.35,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 35,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-medium-symbolic",
+    "title": "Volume",
+    "value": "35%",
+    "detail": "",
+    "fraction": 0.35,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 35,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.35,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 35,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.35,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 50,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-medium-symbolic",
+    "title": "Volume",
+    "value": "50%",
+    "detail": "Speakers",
+    "fraction": 0.5,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 50,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-medium-symbolic",
+    "title": "Volume",
+    "value": "50%",
+    "detail": "",
+    "fraction": 0.5,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 50,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.5,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 50,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.5,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 66,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-medium-symbolic",
+    "title": "Volume",
+    "value": "66%",
+    "detail": "Speakers",
+    "fraction": 0.66,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 66,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-medium-symbolic",
+    "title": "Volume",
+    "value": "66%",
+    "detail": "",
+    "fraction": 0.66,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 66,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.66,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 66,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.66,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 67,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "67%",
+    "detail": "Speakers",
+    "fraction": 0.67,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 67,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "67%",
+    "detail": "",
+    "fraction": 0.67,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 67,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.67,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 67,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.67,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 68,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "68%",
+    "detail": "Speakers",
+    "fraction": 0.68,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 68,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "68%",
+    "detail": "",
+    "fraction": 0.68,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 68,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.68,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 68,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.68,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 99,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "99%",
+    "detail": "Speakers",
+    "fraction": 0.99,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 99,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "99%",
+    "detail": "",
+    "fraction": 0.99,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 99,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 0.99,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 99,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 0.99,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 100,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "100%",
+    "detail": "Speakers",
+    "fraction": 1.0,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 100,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "100%",
+    "detail": "",
+    "fraction": 1.0,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 100,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 1.0,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 100,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 1.0,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 150,
+   "muted": false,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "150%",
+    "detail": "Speakers",
+    "fraction": 1.5,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 150,
+   "muted": false,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-high-symbolic",
+    "title": "Volume",
+    "value": "150%",
+    "detail": "",
+    "fraction": 1.5,
+    "dimmed": false
+   }
+  },
+  {
+   "percent": 150,
+   "muted": true,
+   "device": "Speakers",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "Speakers",
+    "fraction": 1.5,
+    "dimmed": true
+   }
+  },
+  {
+   "percent": 150,
+   "muted": true,
+   "device": "",
+   "card": {
+    "kind": "volume",
+    "icon": "audio-volume-muted-symbolic",
+    "title": "Volume",
+    "value": "Muted",
+    "detail": "",
+    "fraction": 1.5,
+    "dimmed": true
+   }
+  }
+ ],
+ "no_output": {
+  "kind": "volume",
+  "icon": "audio-volume-muted-symbolic",
+  "title": "Volume",
+  "value": "0%",
+  "detail": "No output",
+  "fraction": 0.0,
+  "dimmed": false
+ },
+ "media": [
+  {
+   "state": null,
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "No media player",
+    "value": "",
+    "detail": "Nothing to control",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": null,
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "No media player",
+    "value": "",
+    "detail": "Nothing to control",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": null,
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "No media player",
+    "value": "",
+    "detail": "Nothing to control",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": null,
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "No media player",
+    "value": "",
+    "detail": "Nothing to control",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-start-symbolic",
+    "title": "A song",
+    "value": "Playing",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "Playing",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "Playing",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-start-symbolic",
+    "title": "A song",
+    "value": "Playing",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-start-symbolic",
+    "title": "A player",
+    "value": "Playing",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A player",
+    "value": "Playing",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A player",
+    "value": "Playing",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-start-symbolic",
+    "title": "A player",
+    "value": "Playing",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-start-symbolic",
+    "title": "A song",
+    "value": "Playing",
+    "detail": "",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "Playing",
+    "detail": "",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "Playing",
+    "detail": "",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-start-symbolic",
+    "title": "A song",
+    "value": "Playing",
+    "detail": "",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-start-symbolic",
+    "title": "",
+    "value": "Playing",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "",
+    "value": "Playing",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "",
+    "value": "Playing",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-start-symbolic",
+    "title": "",
+    "value": "Playing",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": false
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-pause-symbolic",
+    "title": "A song",
+    "value": "Paused",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "Paused",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "Paused",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-pause-symbolic",
+    "title": "A song",
+    "value": "Paused",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-pause-symbolic",
+    "title": "A player",
+    "value": "Paused",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A player",
+    "value": "Paused",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A player",
+    "value": "Paused",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-pause-symbolic",
+    "title": "A player",
+    "value": "Paused",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-pause-symbolic",
+    "title": "A song",
+    "value": "Paused",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "Paused",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "Paused",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-pause-symbolic",
+    "title": "A song",
+    "value": "Paused",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-pause-symbolic",
+    "title": "",
+    "value": "Paused",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "",
+    "value": "Paused",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "",
+    "value": "Paused",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-pause-symbolic",
+    "title": "",
+    "value": "Paused",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-stop-symbolic",
+    "title": "A song",
+    "value": "Stopped",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "Stopped",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "Stopped",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-stop-symbolic",
+    "title": "A song",
+    "value": "Stopped",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-stop-symbolic",
+    "title": "A player",
+    "value": "Stopped",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A player",
+    "value": "Stopped",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A player",
+    "value": "Stopped",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-stop-symbolic",
+    "title": "A player",
+    "value": "Stopped",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-stop-symbolic",
+    "title": "A song",
+    "value": "Stopped",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "Stopped",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "Stopped",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-stop-symbolic",
+    "title": "A song",
+    "value": "Stopped",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-stop-symbolic",
+    "title": "",
+    "value": "Stopped",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "",
+    "value": "Stopped",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "",
+    "value": "Stopped",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "media-playback-stop-symbolic",
+    "title": "",
+    "value": "Stopped",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A song",
+    "value": "",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A song",
+    "value": "",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A player",
+    "value": "",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A player",
+    "value": "",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A player",
+    "value": "",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A player",
+    "value": "",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A song",
+    "value": "",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A song",
+    "value": "",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "",
+    "value": "",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "",
+    "value": "",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "",
+    "value": "",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "",
+    "value": "",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A song",
+    "value": "Buffering",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "Buffering",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "Buffering",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A song",
+    "value": "Buffering",
+    "detail": "An artist · A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A player",
+    "value": "Buffering",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A player",
+    "value": "Buffering",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A player",
+    "value": "Buffering",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "",
+    "artist": "",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A player",
+    "value": "Buffering",
+    "detail": "A player",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A song",
+    "value": "Buffering",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "A song",
+    "value": "Buffering",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "A song",
+    "value": "Buffering",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "A song",
+    "value": "Buffering",
+    "detail": "",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": null,
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "",
+    "value": "Buffering",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "next",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-forward-symbolic",
+    "title": "",
+    "value": "Buffering",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "previous",
+   "card": {
+    "kind": "media",
+    "icon": "media-skip-backward-symbolic",
+    "title": "",
+    "value": "Buffering",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "",
+    "artist": "An artist",
+    "player": ""
+   },
+   "key": "play-pause",
+   "card": {
+    "kind": "media",
+    "icon": "audio-x-generic-symbolic",
+    "title": "",
+    "value": "Buffering",
+    "detail": "An artist",
+    "fraction": null,
+    "dimmed": true
+   }
+  }
+ ],
+ "expected": [
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": null,
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Playing",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Paused",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Stopped",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": null,
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Playing",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Paused",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Stopped",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": null,
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Playing",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Paused",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Stopped",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": null,
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Playing",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Paused",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Stopped",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": null,
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Playing",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Paused",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Stopped",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": null,
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Playing",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Paused",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Stopped",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": null,
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Playing",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Paused",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Stopped",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": null,
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Playing",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Paused",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Stopped",
+   "shown": {
+    "status": "Paused",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": null,
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Playing",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Paused",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Stopped",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": null,
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Playing",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Paused",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Stopped",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": null,
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Playing",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Paused",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Stopped",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": null,
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Playing",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Paused",
+   "shown": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Stopped",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Stopped",
+   "shown": {
+    "status": "Playing",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": null,
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Playing",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Paused",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Stopped",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": null,
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Playing",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Paused",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Stopped",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": null,
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Playing",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Paused",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Stopped",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": null,
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Playing",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Paused",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Stopped",
+   "shown": {
+    "status": "",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": null,
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Playing",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Paused",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": null,
+   "before": "Stopped",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": null,
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Playing",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Paused",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "next",
+   "before": "Stopped",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": null,
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Playing",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Paused",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "previous",
+   "before": "Stopped",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": null,
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Playing",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Paused",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  },
+  {
+   "state": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   },
+   "key": "play-pause",
+   "before": "Stopped",
+   "shown": {
+    "status": "Buffering",
+    "title": "A song",
+    "artist": "An artist",
+    "player": "A player"
+   }
+  }
+ ],
+ "volume_after": [
+  {
+   "volume": 0.0,
+   "muted": false,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.05,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.0,
+   "muted": false,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.0,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.0,
+   "muted": false,
+   "action": "mute",
+   "after": {
+    "volume": 0.0,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.0,
+   "muted": true,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.05,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.0,
+   "muted": true,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.0,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.0,
+   "muted": true,
+   "action": "mute",
+   "after": {
+    "volume": 0.0,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.02,
+   "muted": false,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.07,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.02,
+   "muted": false,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.0,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.02,
+   "muted": false,
+   "action": "mute",
+   "after": {
+    "volume": 0.02,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.02,
+   "muted": true,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.07,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.02,
+   "muted": true,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.0,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.02,
+   "muted": true,
+   "action": "mute",
+   "after": {
+    "volume": 0.02,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.05,
+   "muted": false,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.1,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.05,
+   "muted": false,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.0,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.05,
+   "muted": false,
+   "action": "mute",
+   "after": {
+    "volume": 0.05,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.05,
+   "muted": true,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.1,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.05,
+   "muted": true,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.0,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.05,
+   "muted": true,
+   "action": "mute",
+   "after": {
+    "volume": 0.05,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.4,
+   "muted": false,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.45,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.4,
+   "muted": false,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.35000000000000003,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.4,
+   "muted": false,
+   "action": "mute",
+   "after": {
+    "volume": 0.4,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.4,
+   "muted": true,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.45,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.4,
+   "muted": true,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.35000000000000003,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.4,
+   "muted": true,
+   "action": "mute",
+   "after": {
+    "volume": 0.4,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.449999,
+   "muted": false,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.49999899999999997,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.449999,
+   "muted": false,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.399999,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.449999,
+   "muted": false,
+   "action": "mute",
+   "after": {
+    "volume": 0.449999,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.449999,
+   "muted": true,
+   "action": "volume-up",
+   "after": {
+    "volume": 0.49999899999999997,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.449999,
+   "muted": true,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.399999,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.449999,
+   "muted": true,
+   "action": "mute",
+   "after": {
+    "volume": 0.449999,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.95,
+   "muted": false,
+   "action": "volume-up",
+   "after": {
+    "volume": 1.0,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.95,
+   "muted": false,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.8999999999999999,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.95,
+   "muted": false,
+   "action": "mute",
+   "after": {
+    "volume": 0.95,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.95,
+   "muted": true,
+   "action": "volume-up",
+   "after": {
+    "volume": 1.0,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.95,
+   "muted": true,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.8999999999999999,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.95,
+   "muted": true,
+   "action": "mute",
+   "after": {
+    "volume": 0.95,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.98,
+   "muted": false,
+   "action": "volume-up",
+   "after": {
+    "volume": 1.0,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.98,
+   "muted": false,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.9299999999999999,
+    "muted": false
+   }
+  },
+  {
+   "volume": 0.98,
+   "muted": false,
+   "action": "mute",
+   "after": {
+    "volume": 0.98,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.98,
+   "muted": true,
+   "action": "volume-up",
+   "after": {
+    "volume": 1.0,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.98,
+   "muted": true,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.9299999999999999,
+    "muted": true
+   }
+  },
+  {
+   "volume": 0.98,
+   "muted": true,
+   "action": "mute",
+   "after": {
+    "volume": 0.98,
+    "muted": false
+   }
+  },
+  {
+   "volume": 1.0,
+   "muted": false,
+   "action": "volume-up",
+   "after": {
+    "volume": 1.0,
+    "muted": false
+   }
+  },
+  {
+   "volume": 1.0,
+   "muted": false,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.95,
+    "muted": false
+   }
+  },
+  {
+   "volume": 1.0,
+   "muted": false,
+   "action": "mute",
+   "after": {
+    "volume": 1.0,
+    "muted": true
+   }
+  },
+  {
+   "volume": 1.0,
+   "muted": true,
+   "action": "volume-up",
+   "after": {
+    "volume": 1.0,
+    "muted": true
+   }
+  },
+  {
+   "volume": 1.0,
+   "muted": true,
+   "action": "volume-down",
+   "after": {
+    "volume": 0.95,
+    "muted": true
+   }
+  },
+  {
+   "volume": 1.0,
+   "muted": true,
+   "action": "mute",
+   "after": {
+    "volume": 1.0,
+    "muted": false
+   }
+  },
+  {
+   "volume": 1.2,
+   "muted": false,
+   "action": "volume-up",
+   "after": {
+    "volume": 1.0,
+    "muted": false
+   }
+  },
+  {
+   "volume": 1.2,
+   "muted": false,
+   "action": "volume-down",
+   "after": {
+    "volume": 1.15,
+    "muted": false
+   }
+  },
+  {
+   "volume": 1.2,
+   "muted": false,
+   "action": "mute",
+   "after": {
+    "volume": 1.2,
+    "muted": true
+   }
+  },
+  {
+   "volume": 1.2,
+   "muted": true,
+   "action": "volume-up",
+   "after": {
+    "volume": 1.0,
+    "muted": true
+   }
+  },
+  {
+   "volume": 1.2,
+   "muted": true,
+   "action": "volume-down",
+   "after": {
+    "volume": 1.15,
+    "muted": true
+   }
+  },
+  {
+   "volume": 1.2,
+   "muted": true,
+   "action": "mute",
+   "after": {
+    "volume": 1.2,
+    "muted": false
+   }
+  }
+ ]
+}

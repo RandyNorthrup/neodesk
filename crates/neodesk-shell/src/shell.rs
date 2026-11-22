@@ -28,6 +28,8 @@ use crate::dock::window::{self as dock_window, Dock};
 use crate::handover::Handover;
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
+use crate::osd::actions as osd_actions;
+use crate::osd::card::Osd;
 use crate::packages;
 use crate::ui::style::{NoDisplay, Stylesheet};
 use crate::wallpaper::Wallpaper;
@@ -79,6 +81,8 @@ struct Surfaces {
     stylesheet: RefCell<Stylesheet>,
     wallpaper: Wallpaper,
     launcher: Launcher,
+    /// The key OSD (None: no session or system bus to reach the services through).
+    osd: Option<Osd>,
     dock: Dock,
     applied: RefCell<Config>,
 }
@@ -94,6 +98,18 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// The key OSD, its players on the session bus (None, with a warning, when there is none; the lights reach the
+    /// system bus when a key needs it).
+    fn osd(display: &gtk::gdk::Display) -> Option<Osd> {
+        match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+            Ok(session) => Some(Osd::new(display, osd_actions::system_lights(), session)),
+            Err(err) => {
+                glib::g_warning!("neodesk-shell", "the key OSD is not available: {}", err.message());
+                None
+            }
+        }
+    }
+
     /// Create and show the resident surfaces, and start the Python helper.
     ///
     /// # Errors
@@ -109,6 +125,8 @@ impl Shell {
         let theme =
             model::builtin(&cfg.appearance.theme).or_else(|_| model::builtin("rose-gold")).map_err(|_| NoDisplay)?;
         let stylesheet = Stylesheet::new(theme.clone(), cfg.appearance.clone())?;
+        neodesk_services::theming::use_theme(theme.clone()); // the recreated surfaces (the key OSD) in the theme
+        let osd = Self::osd(display);
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
         let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Outputs::follow());
@@ -139,6 +157,7 @@ impl Shell {
             stylesheet: RefCell::new(stylesheet),
             wallpaper,
             launcher,
+            osd,
             dock,
             applied: RefCell::new(cfg.clone()),
         });
@@ -253,6 +272,7 @@ impl Surfaces {
             self.dock.set_sheet_radius(look.corner_radius);
         }
         self.stylesheet.borrow_mut().set(theme.clone(), look);
+        neodesk_services::theming::use_theme(theme.clone());
         self.dock.orb().set_theme(theme);
     }
 
@@ -290,6 +310,17 @@ impl Surfaces {
                 Ok(json!({"theme": key}))
             }),
         );
+        if self.osd.is_some() {
+            let surfaces = Rc::clone(self);
+            handlers.insert(
+                "osd".to_owned(),
+                self.timed(
+                    "osd",
+                    move |args| surfaces.osd.as_ref().map_or_else(|| Err("no key OSD".to_owned()), |o| o.request(args)),
+                    |s| s.osd.as_ref().map_or_else(gtk::Window::new, |o| o.window().clone()),
+                ),
+            );
+        }
         let surfaces = Rc::clone(self);
         handlers.insert(
             "launcher".to_owned(),

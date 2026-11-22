@@ -22,7 +22,26 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// `neodesk-shell osd ACTION`: a key's change without the desktop process (it is not running), as `neodesk osd`
+/// makes it then; no card is shown.
+fn osd_without_host(action: &str) -> ExitCode {
+    match neodesk_shell::osd::without_host(action) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            let mut stderr = std::io::stderr().lock();
+            let _ = std::io::Write::write_fmt(&mut stderr, format_args!("neodesk: osd {action}: {err}\n"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [command, action] = args.as_slice()
+        && command == "osd"
+    {
+        return osd_without_host(action);
+    }
     let dirs = match paths::resolve() {
         Ok(dirs) => dirs,
         Err(err) => return fail(&err.to_string()),

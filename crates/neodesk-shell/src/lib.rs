@@ -7,6 +7,7 @@ pub mod dock;
 pub mod handover;
 pub mod latency;
 pub mod launcher;
+pub mod osd;
 pub mod packages;
 pub mod shell;
 pub mod state;
