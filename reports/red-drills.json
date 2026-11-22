@@ -3446,14 +3446,14 @@
       ],
       "expected": "the first frame is the sheet",
       "baseline_exit": 0,
-      "mutated_sha256": "985f2ab3c8b1de8b18ff69017a94ce606c2e12ddcc9d2ace3bdb7cfd06b8db52",
+      "mutated_sha256": "0cc850013b3d718e12f675abfb92458a23252f8474b75e72f212578eecd89d1c",
       "mutated_exit": 1,
       "observed": "the first frame is the sheet",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 197.4,
-      "source_revision": "dae7e2369debbeb768a55f932ff1fab9872cf4a6+uncommitted"
+      "seconds": 196.3,
+      "source_revision": "871bb0740b5a45846f5aaa153dd388446c19ce27"
     },
     "sheet-escape-beats-the-search": {
       "name": "sheet-escape-beats-the-search",
@@ -3539,15 +3539,12 @@
         "tests/ui/test_shell_goldens.py"
       ],
       "expected": "'launcher-results': Difference",
-      "baseline_exit": 0,
-      "mutated_sha256": "14e9c808be0a0bc091888f45e1fe3b929d7a00037e80c9df9ab367970224d8e5",
-      "mutated_exit": 1,
-      "observed": "'launcher-results': Difference",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 196.0,
-      "source_revision": "fa814b0ba5f9885d21de4e3b4f710c857f28ad4a"
+      "baseline_exit": 1,
+      "ok": false,
+      "error": "baseline not green",
+      "output": "F                                                                        [100%]\n=================================== FAILURES ===================================\n____________ test_every_scene_matches_the_reference_pixel_for_pixel ____________\n\ntmp_path = PosixPath('/home/randy/.cache/neodesk-tests-shell/pytest-of-randy/pytest-22/test_every_scene_matches_the_r0')\n\n    def test_every_scene_matches_the_reference_pixel_for_pixel(tmp_path: Path) -> None:\n        pictures = capture(tmp_path, None)\n        report = {}\n        for scene in SCENES:\n            golden = load(GOLDEN / f\"{scene.name}.png\")\n            native = pictures[scene.name]\n            save(native, tmp_path / \"native\" / f\"{scene.name}.png\")  # kept beside the test's log for a look\n            report[scene.name] = compare(golden, native, TOLERANCE, ORB_UNDER_SCRIM, ORB_TOLERANCE)\n        different = {name: diff for name, diff in report.items() if diff.pixels}\n>       assert different == {}, f\"pictures in {tmp_path / 'native'}: {different}\"\nE       AssertionError: pictures in /home/randy/.cache/neodesk-tests-shell/pytest-of-randy/pytest-22/test_every_scene_matches_the_r0/native: {'dock-open': Difference(pixels=12650, worst=241, box=(528, 620, 225, 172))}\nE       assert {'dock-open':...0, 225, 172))} == {}\nE         \nE         Left contains 1 more item:\nE         {'dock-open': Difference(pixels=12650, worst=241, box=(528, 620, 225, 172))}\nE         Use -v to get more diff\n\ntests/ui/test_shell_goldens.py:32: AssertionError\n----------------------------- Captured stdout call -----------------------------\nSpiRegistry daemon is running with well-known name - org.a11y.atspi.Registry\n=========================== short test summary info ============================\nFAILED tests/ui/test_shell_goldens.py::test_every_scene_matches_the_reference_pixel_for_pixel\n1 failed in 125.80s (0:02:05)\n",
+      "seconds": 127.8,
+      "source_revision": "871bb0740b5a45846f5aaa153dd388446c19ce27"
     },
     "shell-prompt-escape-cancels": {
       "name": "shell-prompt-escape-cancels",

@@ -60,3 +60,12 @@ measured on the owner's machine.
 * Measurements: `python -m tests.ui.shell_measure` (method in its docstring) writes
   `reports/shell-measurements.json`: key to screen per surface, idle CPU, wakeups and memory, against the Python
   warm host, on the headless compositor rendering on the GPU.
+
+Measured on 2026-11-22 (release build, the headless compositor on this machine's GPU, 20 openings each; Python warm
+host in brackets): key to screen, median / worst, dock 12.7 / 18.1 ms (11.3 / 17.2), All applications 30.8 / 65.7
+ms (22.5 / 71.3), launcher 18.3 / 73.4 ms (11.7 / 46.6); the worst case of each is its first opening after start,
+when the GPU first draws the surface's text and icons (an earlier run: 29.1 / 63.8, 12.8 / 37.6; Python 20.3 /
+156.2, 14.3 / 71.5). At rest: 2.4 % CPU and 50 wakeups/s with the orb breathing (Python 3.2 %, 51/s). Memory:
+`neodesk-shell` 143 MB resident, 49 MB proportional (Python host 189 / 80 MB), plus the Python part's 165 / 62 MB
+until its surfaces are native. The transition draws a frame every 16.3 ms (median); the first opening after start
+drops one frame (about 50 ms) when the sheet's content first draws; later openings and every closing hold 60 fps.

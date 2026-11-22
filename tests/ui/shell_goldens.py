@@ -49,7 +49,10 @@ class Scene:
 
 
 def settled(shell: Shell) -> Screen:
-    """The screen once two pictures in a row are the same."""
+    """The screen once two pictures in a row are the same.
+
+    Only a scene that has started changing settles: each scene first waits for what it shows to be there.
+    """
     previous = shell.screen()
     for _ in range(20):
         time.sleep(SETTLE_S)
@@ -95,10 +98,12 @@ def _right_click(shell: Shell, name: str) -> None:
 
 def _dock_open(shell: Shell) -> None:
     shell.request("dock", action="toggle")
+    wait_for(lambda: bool(shell.showing("All applications", "button")))
 
 
 def _launcher_empty(shell: Shell) -> None:
     shell.request("dock", action="toggle")
+    wait_for(lambda: not shell.showing("All applications", "button"))
     _launcher(shell, "", "Search")
 
 
@@ -113,6 +118,7 @@ def _all_apps(shell: Shell) -> None:
 
 def _all_apps_search(shell: Shell) -> None:
     shell.type("brow")
+    wait_for(lambda: not shell.showing("Calculator", "button"))  # filtered out
 
 
 def _all_apps_menu(shell: Shell) -> None:
@@ -234,6 +240,7 @@ def main() -> int:
         for name, screen in capture(Path(scratch), PYTHON_HOST).items():
             assert (screen.width, screen.height) == SCREEN
             save(screen, GOLDEN / f"{name}.png")
+        (Path(scratch) / "prompt").mkdir()
         save(capture_prompt(Path(scratch) / "prompt", PYTHON_PROMPT, "mapped"), PROMPT)
     return 0
 
