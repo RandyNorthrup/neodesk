@@ -84,6 +84,12 @@ def orb_brightness(shell: Shell) -> float:
     return shell.screen().brightness((round(x) - 12, round(y) - 12, 24, 24))
 
 
+def set_open(shell: Shell, *, open_: bool) -> None:
+    """Open or close the dock with its key (the reply says which it did: the dock may have closed by itself)."""
+    if shell.request("dock", action="toggle") != {"open": open_}:
+        assert shell.request("dock", action="toggle") == {"open": open_}
+
+
 def commits_per_second(shell: Shell) -> float:
     """How often the process commits a frame over the next COMMITS_WINDOW_S (WAYLAND_DEBUG logs every request)."""
     start = shell.log.stat().st_size
@@ -122,15 +128,17 @@ def test_the_dock_rests_wakes_opens_and_closes(tmp_path: Path) -> None:
         assert wait_for(lambda: orb_brightness(shell) > resting + 10), "the wake key makes the orb fully visible"
         shell.configure(config('[dock]\npinned = ["test-calculator.desktop"]\n', QUIET))
 
+        rebuilt = ["All applications", "Calculator"]
+
         def tiles_when_opened() -> list[str]:
-            shell.request("dock", action="toggle")
             shell.pointer(orb_x, orb_y)  # over the dock: away from it, the open dock closes by itself
-            time.sleep(SETTLE_S)  # past the burst
+            set_open(shell, open_=True)
+            wait_for(lambda: sorted(shown_tiles(shell)) == rebuilt, timeout=SETTLE_S)  # past the burst
             found = shown_tiles(shell)
-            shell.request("dock", action="toggle")
+            set_open(shell, open_=False)
             return found
 
-        assert wait_for(lambda: sorted(tiles_when_opened()) == ["All applications", "Calculator"]), "new pins rebuild"
+        assert wait_for(lambda: sorted(tiles_when_opened()) == rebuilt), "new pins rebuild"
 
 
 def test_a_tile_starts_its_app_and_the_dock_folds(tmp_path: Path) -> None:

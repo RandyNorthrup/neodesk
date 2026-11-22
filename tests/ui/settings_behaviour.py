@@ -10,6 +10,7 @@ layer_shell.ensure_preloaded()
 
 from gi.repository import GLib, Gtk  # noqa: E402
 
+from neodesk import config  # noqa: E402
 from neodesk.settings.window import Settings  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
@@ -19,6 +20,13 @@ SETTLE_MS = 300
 
 
 MIN_COLUMN_GAP_PX = 12  # the selected row's highlight must not touch the page
+
+
+def handled() -> None:
+    """Run what is waiting on the main loop (a focus loss is acted on once the events that came with it are)."""
+    context = GLib.MainContext.default()
+    while context.iteration(False):
+        pass
 
 
 def widgets[W: Gtk.Widget](root: Gtk.Widget, kind: type[W]) -> list[W]:
@@ -140,15 +148,22 @@ def main() -> int:
         print(f"the sidebar switches pages: {settings.current == 'about'}", flush=True)
         dock = settings.page("dock")
         dock.expander.set_expanded(True)
-        sliders = widgets(dock.root, Gtk.Scale)
-        sliders[1].set_value(100)
+        # The orb size slider, found by its range (the Magnify Size slider came before it, and the test kept
+        # moving the wake distance after that, by index).
+        orb = config.DockConfig.__dataclass_fields__["orb_size"].metadata
+        orb_slider = next(
+            s
+            for s in widgets(dock.root, Gtk.Scale)
+            if (s.get_adjustment().get_lower(), s.get_adjustment().get_upper()) == (orb["min"], orb["max"])
+        )
+        orb_slider.set_value(100)
         print(f"a slider changes the real setting: {desktop.load().dock.orb_size == 100}", flush=True)
         desktop.set_config("dock", "orb_size", 64)
         settings.show_page("dock")
-        print(f"pages re-read values changed elsewhere: {sliders[1].get_value() == 64}", flush=True)
+        print(f"pages re-read values changed elsewhere: {orb_slider.get_value() == 64}", flush=True)
         rows(settings)
         settings.show_page("dock")
-        GLib.timeout_add(SETTLE_MS, lambda: step_drawn(sliders[1]))
+        GLib.timeout_add(SETTLE_MS, lambda: step_drawn(orb_slider))
         return False
 
     def step_menu() -> bool:
@@ -170,10 +185,12 @@ def main() -> int:
         window.notify("is-active")  # Settings has had the keyboard
         active[0] = False
         window.notify("is-active")  # and now the menu has it
+        handled()  # a focus loss counts once the events that came with it are handled
         kept = settings.is_open
         if popovers:
             popovers[0].popdown()
         window.notify("is-active")  # focus really leaves, no menu open: Settings closes
+        handled()
         closes_otherwise = not settings.is_open
         print(f"a dropdown's menu does not close Settings: {shown and kept and closes_otherwise}", flush=True)
         loop.quit()

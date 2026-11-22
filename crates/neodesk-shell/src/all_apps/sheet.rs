@@ -37,6 +37,7 @@ pub const CSS: &str = "
 .allapps-confirm { border-radius: 14px; padding: 10px 14px; background: rgba(232, 115, 124, 0.14);
                    border: 1px solid rgba(232, 115, 124, 0.55); }
 .allapps-danger { background: #e8737c; color: #1a0f12; border-radius: 999px; padding: 4px 14px; }
+.neodesk-sheet.allapps-content { background: none; border-color: transparent; backdrop-filter: none; }
 ";
 
 /// Removes an app's package (on a worker thread: it waits for the administrator password).
@@ -77,7 +78,10 @@ fn tile_key(app: &App) -> TileKey {
 /// One side of the card: the same controls, showing all apps or only favourites.
 struct Face {
     favorites_only: bool,
-    root: gtk::Box,
+    /// The face: its glass plate with the content over it, in one cell.
+    side: gtk::Grid,
+    /// The face's glass (the sheet's background, rim and blur), drawn under the content.
+    plate: gtk::Box,
     search: gtk::SearchEntry,
     sort_menu: gtk::DropDown,
     chips: Vec<(&'static str, gtk::ToggleButton)>,
@@ -122,7 +126,7 @@ impl AllApps {
     pub fn new(env: Env) -> Self {
         let state_dir = env.dirs.state_dir();
         let faces = [Face::new(false), Face::new(true)];
-        let card = flip::FlipCard::new(&faces[FRONT].root, &faces[BACK].root);
+        let card = flip::FlipCard::new(&faces[FRONT].side, &faces[BACK].side);
         card.set_size_request(SHEET_WIDTH_PX, SHEET_HEIGHT_PX);
         let monitor = gio::AppInfoMonitor::get(); // kept: GIO stops telling once it is dropped
         let inner = Rc::new(Inner {
@@ -212,13 +216,12 @@ impl AllApps {
     }
 
     /// Mark both faces as being drawn by the transition's growing glass (their own glass is not drawn), or not.
+    ///
+    /// Only the plates' opacity changes: a style class on the faces made GTK restyle every widget in them, which
+    /// cost the first frame of each opening and closing about 10 ms (more with more apps).
     pub fn set_morphing(&self, morphing: bool) {
         for face in &self.inner.faces {
-            if morphing {
-                face.root.add_css_class("dock-morphing");
-            } else {
-                face.root.remove_css_class("dock-morphing");
-            }
+            face.plate.set_opacity(if morphing { 0.0 } else { 1.0 });
         }
     }
 
@@ -699,9 +702,21 @@ impl Face {
         a11y::name(&star, if favorites_only { "Show all applications" } else { "Show favorites" }, None);
         footer.append(&star);
         body.append(&footer);
+        // The glass is a plate under the content (both in one grid cell, the plate first, so drawn first): the
+        // transition hides it while its growing glass stands in. The content keeps the glass classes, for the
+        // stylesheet's rules on what is inside the glass, but draws no glass of its own; its rim stays, transparent,
+        // so it is laid out exactly as before.
+        root.add_css_class("allapps-content");
+        let plate = gtk::Box::builder().accessible_role(gtk::AccessibleRole::Presentation).build();
+        plate.add_css_class("neodesk-glass");
+        plate.add_css_class("neodesk-sheet");
+        let side = gtk::Grid::new();
+        side.attach(&plate, 0, 0, 1, 1);
+        side.attach(&root, 0, 0, 1, 1);
         Self {
             favorites_only,
-            root,
+            side,
+            plate,
             search,
             sort_menu,
             chips,
