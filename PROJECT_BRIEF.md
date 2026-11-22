@@ -35,6 +35,13 @@
   - the rest of the desktop-menus prototypes, recreated exactly (owner, 2026-11-20: everything in v0.1.0): the
     **power menu** on the power key, the **window switcher** (Mission Control key), the **key OSD** for the
     brightness, volume and media keys, and the **image viewer** (the default app for images);
+  - **the rest of a complete desktop environment** (owner, 2026-11-22: "add all of them"), native like everything
+    else: a **notification daemon and notification centre** (replacing mako), the **lock screen** (replacing
+    hyprlock), **idle management** (replacing hypridle), the **polkit authentication agent** (replacing
+    hyprpolkitagent), the **login screen** (replacing SDDM), a **workspace overview**, **clipboard history**, a
+    **screenshot and screen-recording tool**, an **emoji picker**, a **colour picker** and an **on-screen keyboard**.
+    The first five recreate what the owner has today, exactly; the other six have no existing look, so each one's
+    design is agreed with the owner before it is built;
   - one config file for all of it.
 - **Success measures** (all measured on the owner's T2 MacBook Air, the reference machine):
   - launcher window visible ≤ 150 ms after the key press (p95, built-in timing over 50 opens);

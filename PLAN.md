@@ -250,7 +250,10 @@ Workspace (`Cargo.toml` at the repository root, crates under `crates/`):
 Order (each step ships only when certified; the Python component keeps running until then): 1 core and the
 command; 2 the file index; 3 the bar; 4 the dock, launcher and All applications, with the seamless dock-to-apps
 transition agreed on 2026-11-21; 5 the key OSD, power menu and switcher; 6 Settings; 7 the viewer and the helper;
-8 the Python package is removed and packaging becomes native only.
+8 the rest of the desktop environment (REQ-ENVIRONMENT, owner 2026-11-22): the notification daemon and centre, lock
+screen, idle management, polkit agent and login screen (recreated from what runs today) and the workspace overview,
+clipboard history, screenshot and recording tool, emoji picker, colour picker and on-screen keyboard (new: each
+design agreed with the owner before it is built); 9 the Python package is removed and packaging becomes native only.
 
 Progress:
 
@@ -709,6 +712,25 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-DESK-3",
         "AC-DESK-4",
         "AC-DESK-5"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-ENVIRONMENT",
+      "statement": "NeoDesk is a complete desktop environment: it replaces mako, hyprlock, hypridle, hyprpolkitagent and SDDM with native components recreated exactly, and adds a workspace overview, clipboard history, screenshot and recording, emoji and colour pickers and an on-screen keyboard (owner, 2026-11-22)",
+      "priority": "critical",
+      "acceptance": [
+        "AC-ENV-NOTIFY",
+        "AC-ENV-LOCK",
+        "AC-ENV-IDLE",
+        "AC-ENV-POLKIT",
+        "AC-ENV-GREETER",
+        "AC-ENV-OVERVIEW",
+        "AC-ENV-CLIPBOARD",
+        "AC-ENV-SCREENSHOT",
+        "AC-ENV-EMOJI",
+        "AC-ENV-COLOUR",
+        "AC-ENV-OSK"
       ],
       "superseded_by": null
     }
@@ -1686,6 +1708,138 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "given": "The owner's desktop",
       "when": "`neodesk migrate --desktop` runs on a machine with the prototypes, after `neodesk migrate --bar`",
       "then": "the power, top-row and Mission Control keys run NeoDesk's commands (their options kept), mimeapps.list names NeoDesk's viewer where it named the prototype's, desktop-osd and desktop-menus are stopped, no longer started by hyprland.lua and archived with the prototypes' scripts and viewer entry, the switcher keeps its last view; it refuses (changing nothing) before the bar switch, twice or over a backup; `--desktop --rollback` undoes exactly that (later edits kept) and restarts the prototypes, and the bar's rollback waits for it",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-NOTIFY",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "Applications send notifications (org.freedesktop.Notifications) on the owner's desktop",
+      "when": "NeoDesk's own daemon is the notification server",
+      "then": "each notification shows as mako showed it with the owner's mako settings and theme (pixel-identical to mako's, placement included), with actions, urgency, replacement, expiry and icons per the spec; do not disturb and per-app mute from Settings apply; a notification centre lists the history and clears it; `neodesk migrate` moves the session from mako to it, with rollback",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-LOCK",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "The session is locked (Lock in the power menu, idle, before sleep, loginctl lock-session)",
+      "when": "The native lock screen takes the session lock (ext-session-lock-v1)",
+      "then": "every output shows the lock screen exactly as the owner's hyprlock showed it (pixel-identical, clock and input field included); the password unlocks through PAM and the fingerprint through fprintd; a wrong password says so and lockout applies; nothing behind it is visible or reachable, and if the lock screen dies the session stays locked (the compositor keeps the lock) and a new one takes over; hyprlock is retired with rollback",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-IDLE",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "The configured idle timers (Settings: dim, lock, screen off, sleep)",
+      "when": "The owner stops using the computer, or a video plays",
+      "then": "NeoDesk's idle manager (ext-idle-notify-v1) dims, locks, turns the screens off and sleeps exactly as hypridle did with the same settings, respects idle inhibitors (an app's idle-inhibit, logind inhibitors, keep awake) and locks before sleep; resuming wakes the screens; hypridle is retired with rollback",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-POLKIT",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "An action needs administrator rights (pkexec, NetworkManager, systemd, NeoDesk's helper)",
+      "when": "polkit asks the session's agent",
+      "then": "NeoDesk's agent shows the request in NeoDesk's prompt (the action, who asks, the identity to authenticate as), authenticates through polkit (password, or fingerprint where configured), reports a wrong password and cancels cleanly; hyprpolkitagent is retired with rollback",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-GREETER",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "The machine starts or the owner logs out",
+      "when": "The login screen appears",
+      "then": "NeoDesk's native greeter (through greetd) shows the login screen exactly as the owner's NeoDesk-themed SDDM showed it (pixel-identical), logs in through PAM, starts the chosen session, offers power actions, and SDDM is retired with rollback (the owner keeps a working login at every step)",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-OVERVIEW",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "Windows on several workspaces",
+      "when": "The overview key is pressed",
+      "then": "every workspace appears with live thumbnails of its windows; a click switches to a workspace or window, a window can be dragged to another workspace, Esc or the key again closes it; design agreed with the owner before it is built",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-CLIPBOARD",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "Text and images copied over time",
+      "when": "The clipboard history key is pressed",
+      "then": "a searchable list of recent copies appears (data-control protocol); choosing one makes it the clipboard; entries can be pinned and the history cleared; items marked secret by password managers are never stored; the history persists only if the owner turns that on; design agreed with the owner first",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-SCREENSHOT",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "The screenshot or recording keys",
+      "when": "A screenshot of the screen, a window or a selected region is taken, or a recording is started and stopped",
+      "then": "the image or video is saved and copied as configured, a notification offers to open it, region selection is precise at every scale, recording can include audio, and nothing is captured without the owner's key; design agreed with the owner first",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-EMOJI",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "Typing in any application",
+      "when": "The emoji picker key is pressed",
+      "then": "a searchable emoji picker appears and the chosen emoji is typed into the focused application (or copied where typing is not possible); recent ones come first; design agreed with the owner first",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-COLOUR",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "Anything on screen",
+      "when": "The colour picker key is pressed",
+      "then": "a magnifier follows the pointer; a click copies the colour under it in the configured format (hex, rgb, hsl) and shows it; Esc cancels; design agreed with the owner first",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ENV-OSK",
+      "requirement": "REQ-ENVIRONMENT",
+      "given": "A text field is focused without a keyboard (or the owner asks for it)",
+      "when": "The on-screen keyboard is shown",
+      "then": "a keyboard in NeoDesk's look types into the focused application (input-method or virtual-keyboard protocol) in the configured layouts, hides on request and does not cover the field being typed in; design agreed with the owner first",
       "checks": [
         "behavior",
         "red"
@@ -3041,6 +3195,31 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         }
       ],
       "status": "implemented",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-ENVIRONMENT",
+      "purpose": "The rest of the desktop environment, native (owner, 2026-11-22: add all of them): five components recreated from what runs today and six new ones whose designs are agreed with the owner first",
+      "acceptance": [
+        "AC-ENV-NOTIFY",
+        "AC-ENV-LOCK",
+        "AC-ENV-IDLE",
+        "AC-ENV-POLKIT",
+        "AC-ENV-GREETER",
+        "AC-ENV-OVERVIEW",
+        "AC-ENV-CLIPBOARD",
+        "AC-ENV-SCREENSHOT",
+        "AC-ENV-EMOJI",
+        "AC-ENV-COLOUR",
+        "AC-ENV-OSK"
+      ],
+      "depends_on": [
+        "TASK-DESKTOP"
+      ],
+      "changes": [],
+      "status": "planned",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
