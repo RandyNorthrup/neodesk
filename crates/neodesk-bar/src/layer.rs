@@ -27,11 +27,6 @@ pub fn anchor(window: &gtk4::Window, edges: &[Edge], margins: &[(Edge, i32)]) {
     }
 }
 
-/// Ignore other surfaces' reserved zones (the bar) and cover the whole output.
-pub fn cover_others(window: &gtk4::Window) {
-    window.set_exclusive_zone(-1);
-}
-
 /// Keep windows out of this surface's strip (a bar): the compositor tiles them beside it.
 pub fn reserve_space(window: &gtk4::Window) {
     window.auto_exclusive_zone_enable();

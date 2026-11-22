@@ -79,6 +79,7 @@ fn show_bar(shot: PathBuf) -> u8 {
         run: Rc::new(|_, _| {}),
         previews: None,
         flyout: None,
+        close_flyout: None,
         browse: Rc::new(Browse::default()),
     };
     let bar = Bar::new(&monitor, &connector, &wiring);

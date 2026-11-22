@@ -114,6 +114,8 @@ pub struct Wiring {
     pub previews: Option<Rc<Store>>,
     /// The built-in flyouts.
     pub flyout: Option<OpenFlyout>,
+    /// Close the open flyout (a click on the bar but not on an item with a flyout).
+    pub close_flyout: Option<Rc<dyn Fn()>>,
     /// GTK 3's tooltip browsing, shared by the bars.
     pub browse: Rc<Browse>,
 }
@@ -164,6 +166,7 @@ struct BarInner {
     run: Run,
     switch_to: Rc<dyn Fn(i64)>,
     flyout: Option<OpenFlyout>,
+    close_flyout: Option<Rc<dyn Fn()>>,
 }
 
 /// One monitor's bar.
@@ -199,6 +202,7 @@ impl Bar {
             run: Rc::clone(&wiring.run),
             switch_to: Rc::clone(&wiring.switch_to),
             flyout: wiring.flyout.clone(),
+            close_flyout: wiring.close_flyout.clone(),
         }));
         let right = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         for name in RIGHT_ITEMS {
@@ -210,7 +214,26 @@ impl Bar {
         layout.set_center_widget(Some(&bar.item("clock")));
         layout.set_end_widget(Some(&right));
         window.set_child(Some(&layout));
+        bar.close_on_other_clicks();
         bar
+    }
+
+    /// A click on the bar that is not on an item with a flyout (a workspace, the tray, the bar itself) closes the open
+    /// flyout, as a click anywhere else does; the items' own clicks open, swap or close theirs.
+    fn close_on_other_clicks(&self) {
+        let click = gtk4::GestureClick::new();
+        click.set_button(0);
+        let weak = Rc::downgrade(&self.0);
+        click.connect_pressed(move |_, _, x, y| {
+            let Some(inner) = weak.upgrade() else { return };
+            let picked = inner.window.pick(x, y, gtk4::PickFlags::DEFAULT);
+            let items: Vec<gtk4::Widget> = inner.items.borrow().values().map(|item| item.clone().upcast()).collect();
+            let on_item = picked.is_some_and(|p| items.iter().any(|item| p == *item || p.is_ancestor(item)));
+            if !on_item && let Some(close) = &inner.close_flyout {
+                close();
+            }
+        });
+        self.0.window.add_controller(click);
     }
 
     fn item(&self, name: &'static str) -> BarLabel {
@@ -271,11 +294,20 @@ impl Bar {
         };
         if !command.is_empty() {
             // a configured command takes the place of the built-in flyout, as Waybar's on-click did
+            self.close_flyout();
             (self.0.run)(&command, &self.anchor(item));
         } else if button == LEFT_BUTTON
             && let Some(flyout) = &self.0.flyout
         {
-            flyout(name, self.place(item));
+            flyout(name, self.place(item)); // its own flyout opens or closes; another item's gives way to it
+        } else {
+            self.close_flyout();
+        }
+    }
+
+    fn close_flyout(&self) {
+        if let Some(close) = &self.0.close_flyout {
+            close();
         }
     }
 

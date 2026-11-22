@@ -293,6 +293,14 @@ impl Bars {
             run: Rc::new(window::run_command),
             previews: self.0.previews.clone(),
             flyout: Some(open),
+            close_flyout: Some(Rc::new({
+                let weak = Rc::downgrade(&self.0);
+                move || {
+                    if let Some(inner) = weak.upgrade() {
+                        Bars(inner).close_flyout();
+                    }
+                }
+            })),
             browse: Rc::new(Browse::default()),
         }
     }

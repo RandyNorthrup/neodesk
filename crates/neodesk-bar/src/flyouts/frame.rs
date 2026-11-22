@@ -582,7 +582,11 @@ impl Flyout {
         }
     }
 
-    /// A transparent full-screen layer under the popup: a click anywhere else (the bar included) closes it.
+    /// A transparent layer under the popup over the rest of the output: a click anywhere else closes it.
+    ///
+    /// It leaves out the bar (it keeps to the space the bar does not reserve, as windows do), so a click on another
+    /// bar item reaches the bar and opens that item's flyout in this one's place with one click, as the macOS menu
+    /// bar does (the owner's decision of 2026-11-22); the bar closes the flyout on a click on anything else of it.
     fn catcher(&self) {
         let catcher = gtk4::Window::new();
         catcher.add_css_class("click-catcher");
@@ -591,7 +595,6 @@ impl Flyout {
             layer::set_monitor(&catcher, &anchor.monitor);
         }
         layer::anchor(&catcher, &layer::ALL_EDGES, &[]);
-        layer::cover_others(&catcher);
         let click = gtk4::GestureClick::new();
         let weak = Rc::downgrade(&self.0);
         click.connect_pressed(move |_, _, _, _| {

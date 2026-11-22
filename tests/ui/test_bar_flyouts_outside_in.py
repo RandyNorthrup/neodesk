@@ -543,18 +543,64 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         assert button is not None
         drive.click(*centre(button))
         say(results, "a second click on the item closes it", wait(lambda: flyout_box(drive) is None))
-        drive.click(*centre(button))
-        assert wait(lambda: named(drive, "Turn Wi-Fi on"))
+        assert drive.alive()
+    failed = [line for line in results if not line.endswith(": True")]
+    assert not failed, "; ".join(failed)
+
+
+# One flyout at a time ------------------------------------------------------------------------------------------------
+
+
+def showing(drive: Drive, title: str) -> bool:
+    """Whether the open flyout is the one titled ``title``."""
+    return flyout_box(drive) is not None and title in [str(n["name"]) for n in flyout_nodes(drive, "label")]
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_a_click_on_another_item_swaps_the_flyouts(implementation: str, tmp_path: Path) -> None:
+    """One click on another bar item swaps the open flyout for that item's; the same item or elsewhere closes it.
+
+    The owner's decision of 2026-11-22, as the macOS menu bar (the native bar). The Python bar's click-catcher
+    covered the bar: there the click on another item only closed the open flyout.
+    """
+    results: list[str] = []
+    with running_bar(implementation, tmp_path) as drive:
+        assert wait(lambda: drive.item("BT") is not None)
         clock = [n for n in drive.find("button") if n["window"] == 0][2]  # after the two workspaces
+        bluetooth = drive.item("BT")
+        assert bluetooth is not None
         drive.click(*centre(clock))
-        # The click-catcher covers the bar too (a click anywhere else closes the flyout): the click closes this one,
-        # and the next opens the clock's.
-        say(results, "a click on another item closes the open flyout", wait(lambda: flyout_box(drive) is None))
-        drive.click(*centre(clock))
-        clocks = lambda: flyout_box(drive) is not None and not named(drive, "Turn Wi-Fi on")  # noqa: E731
-        say(results, "and the next click opens that item's", wait(clocks))
-        drive.click(*centre(clock))
-        say(results, "and a second click closes that one", wait(lambda: flyout_box(drive) is None))
+        assert wait(lambda: showing(drive, "TIME & DATE"))
+        drive.click(*centre(bluetooth))
+        if implementation == "native":
+            say(
+                results,
+                "one click on another item opens its flyout in place",
+                wait(lambda: showing(drive, "Bluetooth")),
+            )
+            say(results, "and the first one is gone", not showing(drive, "TIME & DATE"))
+        else:
+            say(
+                results,
+                "the Python bar's click on another item closes the open flyout",
+                wait(lambda: flyout_box(drive) is None),
+            )
+            drive.click(*centre(bluetooth))
+            assert wait(lambda: showing(drive, "Bluetooth"))
+        drive.click(*centre(bluetooth))
+        say(results, "a click on the same item closes it", wait(lambda: flyout_box(drive) is None))
+        one = drive.item("1")
+        assert one is not None
+        elsewhere = (
+            ("the bar between its items", (400.0, 15.0)),
+            ("a workspace", centre(one)),
+            ("the desktop", (300.0, 500.0)),
+        )
+        for where, point in elsewhere:
+            drive.click(*centre(clock))
+            assert wait(lambda: showing(drive, "TIME & DATE"))
+            drive.click(*point)
+            say(results, f"a click on {where} closes it", wait(lambda: flyout_box(drive) is None))
         assert drive.alive()
     failed = [line for line in results if not line.endswith(": True")]
     assert not failed, "; ".join(failed)
