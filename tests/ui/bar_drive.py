@@ -245,12 +245,13 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
     answers: dict[str, str] | None = None,
     env: dict[str, str] | None = None,
     before: Callable[[Session], subprocess.Popen[bytes] | None] | None = None,
+    fakes: tuple[str, ...] = (),
 ) -> Iterator[Drive]:
     """The bar of ``implementation`` on a fresh headless Sway, with ``[bar]`` ``config`` and Hyprland's ``answers``.
 
     ``env`` gives the buses (system and session, from dbusmock); without them the services are missing. ``before``
     prepares the session before the bar starts (a private PipeWire in its runtime folder) and returns the process to end
-    with it, if any.
+    with it, if any. ``fakes`` are programs found on PATH that do nothing (what the bar starts is recorded either way).
     """
     home = tmp_path / "home"
     (home / ".config" / "neodesk").mkdir(parents=True)
@@ -260,6 +261,9 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
     # The test's own systemd-run: it records the program the bar starts and runs it (no user manager here).
     (tools / "systemd-run").write_text(FAKE_SYSTEMD_RUN.format(log=started), encoding="utf-8")
     (tools / "systemd-run").chmod(0o755)
+    for fake in fakes:
+        (tools / fake).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (tools / fake).chmod(0o755)
     (home / ".config" / "neodesk" / "config.toml").write_text(f"[bar]\nenabled = true\n{config}", encoding="utf-8")
     with headless_sway(tmp_path) as session:
         folder = session.runtime_dir / "hypr" / SIGNATURE
