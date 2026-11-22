@@ -698,7 +698,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-BAR-4",
         "AC-BAR-5",
         "AC-BAR-6",
-        "AC-BAR-7"
+        "AC-BAR-7",
+        "AC-BAR-ICONS"
       ],
       "superseded_by": null
     },
@@ -1840,6 +1841,18 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "given": "A text field is focused without a keyboard (or the owner asks for it)",
       "when": "The on-screen keyboard is shown",
       "then": "a keyboard in NeoDesk's look types into the focused application (input-method or virtual-keyboard protocol) in the configured layouts, hides on request and does not cover the field being typed in; design agreed with the owner first",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-BAR-ICONS",
+      "requirement": "REQ-BAR",
+      "given": "The native bar, certified identical to the Python bar",
+      "when": "It shows Bluetooth, the network, the volume and the battery",
+      "then": "they are drawn as macOS-style icons per docs/native/bar-icons.md (owner, 2026-11-22): battery and volume with their percentage left of the icon, Wi-Fi as a signal-strength fan with the name in the tooltip, Bluetooth as the rune with state by look, charging bolt, red fill at 20 % and below, muted slash; original vector drawings in the theme's colours, crisp at 1x and 2x, a pixel golden per state in every theme, and an accessible name stating each state",
       "checks": [
         "behavior",
         "red"
