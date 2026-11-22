@@ -2530,7 +2530,7 @@ DRILLS = [
         "const SCREEN_LOWEST: i64 = 2;",
         "const SCREEN_LOWEST: i64 = 0;",
         _pytest("tests/ui/test_shell_osd.py", "-k", "keys_change"),
-        r"the screen stops at its floor, never dark|acpi_video0', 0\)",
+        r"the screen stops at its floor, never dark",
     ),
     Drill(
         "osd-keys-work-without-the-desktop",

@@ -179,7 +179,7 @@ def test_the_keys_change_and_show(tmp_path: Path) -> None:
         press(shell, "brightness-down")
         press(shell, "brightness-down")
         calls = osd_services.brightness_calls()
-        assert calls[-1] == ("backlight", "acpi_video0", 2)
+        assert calls[-1] == ("backlight", "acpi_video0", 2), "the screen stops at its floor, never dark"
         assert calls.count(("backlight", "acpi_video0", 2)) == 1, "the screen stops at its floor, never dark"
         assert card(shell)["labels"] == ["Brightness", "2%"]
 

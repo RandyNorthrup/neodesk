@@ -4,9 +4,10 @@
 its own headless Sway on the machine's GPU (``harness.RENDER_NODE``) with the fixture apps and default settings
 (full animations), and writes reports/shell-measurements.json:
 
-* key to screen: the native ``neodesk`` command opens the dock, All applications and the launcher (a key press runs
-  exactly that); the host times each from the command's start (``started``) to the end of the first frame the
-  surface paints, and ``neodesk stats`` reports it (the measurement shipped in ``neodesk stats``).
+* key to screen: the native ``neodesk`` command opens the dock, All applications and the launcher and shows the key
+  OSD's card (a key press runs exactly that); the host times each from the command's start (``started``) to the end
+  of the first frame the surface paints, and ``neodesk stats`` reports it (the measurement shipped in
+  ``neodesk stats``). The card goes by itself (1.6 s after the key), the others with their key again.
 * idle: CPU time and wakeups (context switches of every thread) of the process and its children over IDLE_S while
   the dock rests (its orb breathing at its low rate), and their memory (resident set, proportional set).
 * the transition: with Wayland's request log, the time between the dock surface's commits while All applications
@@ -48,7 +49,9 @@ SURFACES = {  # the command a key runs, how to tell it has closed again
     "dock": (("dock", "toggle"), "All applications"),
     "all-apps": (("apps",), "Search all applications"),
     "launcher": (("launcher",), "Search"),
+    "osd": (("osd", "show-volume"), "Volume"),  # the volume card (no PipeWire here: "No output")
 }
+GOES_BY_ITSELF = {"osd"}  # the card: shown again by its key, gone 1.6 s after it
 SETTLE_S = 3.0
 IDLE_S = 10.0
 CLOSING_S = 0.5
@@ -131,7 +134,8 @@ def _press(shell: Shell, kind: str, words: tuple[str, ...], shows: str, done: in
     assert shell.neodesk(*words).returncode == 0
     assert wait_for(lambda: count(shell, kind) > done), f"{kind} was timed"
     assert wait_for(lambda: bool(shell.showing(shows))), f"{kind} opened"
-    assert shell.neodesk(*words).returncode == 0
+    if kind not in GOES_BY_ITSELF:
+        assert shell.neodesk(*words).returncode == 0
     assert wait_for(lambda: not shell.showing(shows)), f"{kind} closed"
     time.sleep(CLOSING_S)  # the closing motion has ended before the next key
 
