@@ -171,12 +171,15 @@
         "tests/integration/test_warm.py"
       ],
       "expected": "DID NOT RAISE",
-      "baseline_exit": 1,
-      "ok": false,
-      "error": "baseline not green",
-      "output": ".............F                                                           [100%]\n=================================== FAILURES ===================================\n____________________ test_key_to_screen_latency_is_measured ____________________\n\nwarm_host = (Session(env={'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'COLORTERM': 'truecolor', 'HYPRLAND_CMD': 'Hyprla...AY': 'wayland-1'}, runtime_dir=PosixPath('/tmp/nd-run-wz1ctye5')), PosixPath('/tmp/nd-run-wz1ctye5/neodesk-warm.sock'))\n\n    def test_key_to_screen_latency_is_measured(warm_host: tuple[Session, Path]) -> None:\n        \"\"\"A surface request carrying its command's start is timed to the first frame; `stats` reports it.\"\"\"\n        _session, sock = warm_host\n        assert latency_figures(sock) == {}\n        started = ipc.process_started()\n        assert timed(sock, ipc.Request(\"launcher\", {\"query\": \"\", \"started\": started})) == {\"open\": True}\n        deadline = time.monotonic() + UI_TIMEOUT_S\n        while not latency_figures(sock) and time.monotonic() < deadline:\n            time.sleep(POLL_S)\n        figures = latency_figures(sock)\n        assert figures[\"launcher\"][\"count\"] == 1\n>       assert 0 < figures[\"launcher\"][\"median_ms\"] < 60_000\nE       assert 178507.7 < 60000\n\ntests/integration/test_warm.py:280: AssertionError\n=========================== short test summary info ============================\nFAILED tests/integration/test_warm.py::test_key_to_screen_latency_is_measured\n1 failed, 13 passed in 178.68s (0:02:58)\n",
-      "seconds": 179.5,
-      "source_revision": "fa814b0ba5f9885d21de4e3b4f710c857f28ad4a"
+      "baseline_exit": 0,
+      "mutated_sha256": "cf4a0a08fa8b57639dc10cc2abf6ecaaae20381cc97b5efd8a6e583346a1ba15",
+      "mutated_exit": 1,
+      "observed": "DID NOT RAISE",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 340.5,
+      "source_revision": "3a61f5ff700381f54cace5fcbcb9d1536556edaa"
     },
     "test-ui-anchor": {
       "name": "test-ui-anchor",
@@ -3231,15 +3234,14 @@
       ],
       "expected": "a theme chosen in Settings reaches every surface: False",
       "baseline_exit": 0,
-      "mutated_sha256": "ffd4a8b5beba3ea8478f02bf1ccd4b9f86d5f47a254d869968805a76edea873a",
+      "mutated_sha256": "31c51ca5f0100c97439737a0c886e561ecd4937b63926558514972219ae96e04",
       "mutated_exit": 1,
-      "observed": null,
+      "observed": "a theme chosen in Settings reaches every surface: False",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": "          File \"/home/randy/.cache/neodesk-tests-shell/neodesk-drills-fne_8djp/src/neodesk/surfaces.py\", line 256, in __init__\nE             dock_page.apply_wake_key(hypr, cfg.dock.wake_key)\nE             ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^\nE           File \"/home/randy/.cache/neodesk-tests-shell/neodesk-drills-fne_8djp/src/neodesk/settings/pages/dock_page.py\", line 30, in apply_wake_key\nE             hypr.set_binds(wanted)\nE             ~~~~~~~~~~~~~~^^^^^^^^\nE           File \"/home/randy/.cache/neodesk-tests-shell/neodesk-drills-fne_8djp/src/neodesk/compositor/hyprland_settings.py\", line 282, in set_binds\nE             self._save()\nE             ~~~~~~~~~~^^\nE           File \"/home/randy/.cache/neodesk-tests-shell/neodesk-drills-fne_8djp/src/neodesk/compositor/hyprland_settings.py\", line 235, in _save\nE             self._ensure_included()\nE             ~~~~~~~~~~~~~~~~~~~~~^^\nE           File \"/home/randy/.cache/neodesk-tests-shell/neodesk-drills-fne_8djp/src/neodesk/compositor/hyprland_settings.py\", line 242, in _ensure_included\nE             raise CompositorError(msg)\nE         neodesk.compositor.base.CompositorError: /home/randy/.cache/neodesk-tests-shell/pytest-of-randy/pytest-3/test_a_theme_reaches_every_sur0/home/.config/hypr/hyprland.lua does not exist; NeoDesk changes Hyprland settings only in an existing Lua config\nE         test tried to run the real pactl subscribe\nE         Traceback (most recent call last):\nE           File \"/home/randy/.cache/neodesk-tests-shell/neodesk-drills-fne_8djp/tests/ui/surfaces_theme.py\", line 66, in <module>\nE             sys.exit(main())\nE                      ~~~~^^\nE           File \"/home/randy/.cache/neodesk-tests-shell/neodesk-drills-fne_8djp/tests/ui/surfaces_theme.py\", line 32, in main\nE             surfaces = Surfaces(paths.resolve())\nE           File \"/home/randy/.cache/neodesk-tests-shell/neodesk-drills-fne_8djp/src/neodesk/surfaces.py\", line 259, in __init__\nE             self.rest = Rest(xdg, self.compositor, self.desktop, hypr, self._restyle)\nE                         ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE           File \"/home/randy/.cache/neodesk-tests-shell/neodesk-drills-fne_8djp/src/neodesk/surfaces.py\", line 122, in __init__\nE             appearance.Appearance(self.desktop, Interface(), hypr, self.stylesheet.use, apply_theme).spec(),\nE                                                                    ^^^^^^^^^^^^^^^\nE         AttributeError: 'Rest' object has no attribute 'stylesheet'\nE         \nE       assert [] == ['the Animati...e file: True']\nE         \nE         Right contains 3 more items, first extra item: 'the Animations setting reaches the running dock: True'\nE         Use -v to get more diff\n\ntests/ui/test_uikit.py:102: AssertionError\n=========================== short test summary info ============================\nFAILED tests/ui/test_uikit.py::test_a_theme_reaches_every_surface_from_settings_or_the_file\n1 failed, 2 deselected in 2.25s\n",
-      "seconds": 10.0,
-      "source_revision": "fa814b0ba5f9885d21de4e3b4f710c857f28ad4a"
+      "ok": true,
+      "seconds": 19.0,
+      "source_revision": "3a61f5ff700381f54cace5fcbcb9d1536556edaa"
     },
     "host-follows-the-config-file": {
       "name": "host-follows-the-config-file",
@@ -3445,14 +3447,13 @@
       "expected": "the first frame is the sheet",
       "baseline_exit": 0,
       "mutated_sha256": "985f2ab3c8b1de8b18ff69017a94ce606c2e12ddcc9d2ace3bdb7cfd06b8db52",
-      "mutated_exit": 0,
-      "observed": null,
+      "mutated_exit": 1,
+      "observed": "the first frame is the sheet",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": ".                                                                        [100%]\n1 passed, 4 deselected in 15.45s\n",
-      "seconds": 36.9,
-      "source_revision": "fa814b0ba5f9885d21de4e3b4f710c857f28ad4a"
+      "ok": true,
+      "seconds": 197.4,
+      "source_revision": "dae7e2369debbeb768a55f932ff1fab9872cf4a6+uncommitted"
     },
     "sheet-escape-beats-the-search": {
       "name": "sheet-escape-beats-the-search",
@@ -3523,8 +3524,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 35.0,
-      "source_revision": "fa814b0ba5f9885d21de4e3b4f710c857f28ad4a"
+      "seconds": 52.6,
+      "source_revision": "3a61f5ff700381f54cace5fcbcb9d1536556edaa"
     },
     "shell-looks-like-the-reference": {
       "name": "shell-looks-like-the-reference",
@@ -3547,6 +3548,30 @@
       "ok": true,
       "seconds": 196.0,
       "source_revision": "fa814b0ba5f9885d21de4e3b4f710c857f28ad4a"
+    },
+    "shell-prompt-escape-cancels": {
+      "name": "shell-prompt-escape-cancels",
+      "claim": "AC-NETWORK-1: Escape cancels the native agent prompt's question",
+      "path": "crates/neodesk-shell/src/ui/prompt.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_prompt.py",
+        "-k",
+        "one_thing"
+      ],
+      "expected": "Escape cancels",
+      "baseline_exit": 0,
+      "mutated_sha256": "14549ac2609c8c9415adcd3cb9fe288a56957cfda48efce3672bdfbdd474b2e4",
+      "mutated_exit": 1,
+      "observed": "Escape cancels",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 69.5,
+      "source_revision": "3a61f5ff700381f54cace5fcbcb9d1536556edaa"
     }
   }
 }

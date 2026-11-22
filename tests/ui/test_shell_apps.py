@@ -20,6 +20,7 @@ pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
 SEARCH = "Search all applications"
 APPS = ["Calculator", "Test Browser"]
+FRAMES_AFTER = 3  # pictures taken after the first: were the sheet moving, they would differ
 SLOW = "[dock]\nanimation_speed = 0.25\n"  # the transition takes 1.44 s: frames can be looked at on the way
 NEW_APP = "[Desktop Entry]\nType=Application\nName=New Editor\nExec=/usr/bin/true\nCategories=Utility;\n"
 LIGHT_TEXT = 150  # the brightest pixel of a tile's name, on 0-255; the themes' body text is light
@@ -242,9 +243,9 @@ def test_with_reduced_motion_the_sheet_appears_and_goes_at_once(tmp_path: Path) 
             return box is not None
 
         assert wait_for(first_frame, timeout=2)
-        first = seen[0]
-        assert all(abs(a - b) <= 8 for a, b in zip(first, SEEN_CARD, strict=True)), (
-            f"the first frame is the sheet: {seen}"
+        seen += [box for box in (glass_box(shell.screen()) for _ in range(FRAMES_AFTER)) if box is not None]
+        assert all(abs(a - b) <= 8 for box in seen for a, b in zip(box, SEEN_CARD, strict=True)), (
+            f"the first frame is the sheet, and so are the next: {seen}"
         )
         shell.request("all-apps")
         assert wait_for(lambda: glass_box(shell.screen()) is None, timeout=0.5), "and it goes at once"
