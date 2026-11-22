@@ -409,6 +409,7 @@ struct FlyoutInner {
     windows: RefCell<Vec<gtk4::Window>>,
     timers: RefCell<Vec<glib::SourceId>>,
     was_active: Cell<bool>,
+    focus_check: RefCell<Option<glib::SourceId>>,
 }
 
 /// The window side of a flyout: the popup under its item, the click-catcher, and closing.
@@ -437,6 +438,7 @@ impl Flyout {
             windows: RefCell::new(Vec::new()),
             timers: RefCell::new(Vec::new()),
             was_active: Cell::new(false),
+            focus_check: RefCell::new(None),
         }))
     }
 
@@ -471,6 +473,9 @@ impl Flyout {
         let closing: Vec<gtk4::Window> = self.0.windows.borrow_mut().drain(..).collect(); // first: no second close
         for timer in self.0.timers.borrow_mut().drain(..) {
             timer.remove();
+        }
+        if let Some(check) = self.0.focus_check.take() {
+            check.remove();
         }
         for window in closing {
             window.destroy();
@@ -542,8 +547,23 @@ impl Flyout {
                 let Some(inner) = weak.upgrade() else { return };
                 if popup.is_active() {
                     inner.was_active.set(true);
-                } else if inner.was_active.get() && !inner.windows.borrow().is_empty() {
-                    Flyout(inner).close(None); // focus moved elsewhere (another window, a shortcut)
+                } else if inner.was_active.get()
+                    && !inner.windows.borrow().is_empty()
+                    && inner.focus_check.borrow().is_none()
+                {
+                    // Decided once the events already received are handled: a compositor may take the keyboard away
+                    // and give it straight back (Sway does on a click inside the popup); only focus that has really
+                    // moved elsewhere (another window, a shortcut) closes the flyout.
+                    let weak = Rc::downgrade(&inner);
+                    let popup = popup.clone();
+                    let check = glib::idle_add_local_once(move || {
+                        let Some(inner) = weak.upgrade() else { return };
+                        inner.focus_check.replace(None);
+                        if !inner.windows.borrow().is_empty() && !popup.is_active() {
+                            Flyout(inner).close(None);
+                        }
+                    });
+                    inner.focus_check.replace(Some(check));
                 }
             });
         }

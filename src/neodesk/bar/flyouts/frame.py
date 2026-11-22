@@ -270,6 +270,7 @@ class Flyout:
         self.windows: list[Gtk.Window] = []
         self._timers: list[int] = []
         self._was_active = False
+        self._focus_check: int | None = None
 
     @property
     def is_open(self) -> bool:
@@ -285,6 +286,9 @@ class Flyout:
         for timer in self._timers:
             GLib.source_remove(timer)
         self._timers.clear()
+        if self._focus_check is not None:
+            GLib.source_remove(self._focus_check)
+            self._focus_check = None
         for window in closing:
             window.destroy()
         self.on_close(action)
@@ -376,8 +380,17 @@ class Flyout:
     def _focus_changed(self, popup: Gtk.Window, _pspec: object) -> None:
         if popup.is_active():
             self._was_active = True
-        elif self._was_active and self.windows:  # focus moved elsewhere (another window, a shortcut): close
+        elif self._was_active and self.windows and self._focus_check is None:
+            # Decided once the events already received are handled: a compositor may take the keyboard away and give
+            # it straight back (Sway does on a click inside the popup); only focus that has really moved elsewhere
+            # (another window, a shortcut) closes the flyout.
+            self._focus_check = GLib.idle_add(self._focus_settled, popup)
+
+    def _focus_settled(self, popup: Gtk.Window) -> bool:
+        self._focus_check = None
+        if self.windows and not popup.is_active():
             self.close()
+        return False
 
     def _close_request(self, _window: Gtk.Window) -> bool:
         self.close()

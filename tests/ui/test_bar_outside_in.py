@@ -370,7 +370,7 @@ MENU_ITEM = 26
 MENU_BACKGROUND, MENU_SEPARATOR, MENU_SELECTED = (26, 16, 19), (65, 39, 44), (97, 58, 65)
 COLOUR_NOISE = 6
 HEIGHT = 800
-MAX_TABS = 12
+SETTLE_S = 0.5
 
 
 def blue_pixels(drive: Drive) -> int:
@@ -393,13 +393,10 @@ def flyout_box(drive: Drive) -> tuple[int, int, int, int] | None:
     return box if box is not None and box[1] == FLYOUT_TOP else None
 
 
-def focus_slider(drive: Drive, name: str) -> bool:
-    """Tab round the flyout until the slider called ``name`` has the keyboard."""
-    for _ in range(MAX_TABS):
-        if [n["name"] for n in flyout_nodes(drive, "slider") if n["focused"]] == [name]:
-            return True
-        drive.keys("Tab")
-    return False
+def stays_open(drive: Drive) -> bool:
+    """Whether the open flyout is still open once what just happened has settled."""
+    pause(SETTLE_S)
+    return flyout_box(drive) is not None
 
 
 def flyout_nodes(drive: Drive, role: str) -> list[dict[str, Any]]:
@@ -483,10 +480,13 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
         say(results, "typing filters the rows", wait(filtered))
         drive.keys("BackSpace", "BackSpace", "BackSpace")
         assert wait(lambda: any(LONG_OUTPUT[:12] in r for r in rows(drive)))  # the second sink
-        # Inside a flyout the test drives the keyboard, not the pointer: in Sway a click or hover on a layer surface
-        # that has the keyboard on demand takes the keyboard away and gives it straight back, and both bars read the
-        # leave as the focus moving elsewhere and close (Hyprland sends neither). See the native bar's report.
-        drive.keys("Down", "Down", "Return")  # from the search to the current output, on to the next, chosen
+        drive.pointer(*in_flyout(drive, flyout_nodes(drive, "entry")[0]))  # the pointer comes into the flyout
+        say(results, "the pointer coming in leaves it open", stays_open(drive))
+        heading = next(n for n in flyout_nodes(drive, "label") if n["name"] == "Sound")
+        drive.click(*in_flyout(drive, heading))
+        say(results, "a click on its heading leaves it open", stays_open(drive))
+        second = next(n for n in flyout_nodes(drive, "list item") if LONG_OUTPUT[:12] in str(n["name"]))
+        click_in_flyout(drive, second)
         say(results, "choosing a row closes the flyout", wait(lambda: flyout_box(drive) is None))
         chosen = lambda: '"test-sink-2"' in metadata(drive, "default.configured.audio.sink")  # noqa: E731
         say(results, "and makes that output the default", wait(chosen))
@@ -494,10 +494,17 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
         assert wait(lambda: drive.item("Vol 100%") is not None)
         open_item(drive, "Vol")
         assert wait(lambda: flyout_nodes(drive, "slider"))
-        assert focus_slider(drive, "Output")
-        drive.keys("Page_Down")
-        say(results, "moving the output slider sets its volume", wait(lambda: drive.item("Vol 90%") is not None))
-        say(results, "at once, with the flyout still open", flyout_box(drive) is not None)
+        slider = next(n for n in flyout_nodes(drive, "slider") if n["name"] == "Output")
+        path = [in_flyout(drive, slider, across) for across in (0.9, 0.7, 0.5, 0.3)]
+        drive.pointer(*path[0])
+        drive.press(1)
+        for x, y in path[1:]:
+            drive.pointer(x, y)
+        lowered = lambda: drive.item("Vol 100%") is None and drive.item("Vol ") is not None  # noqa: E731
+        say(results, "dragging the output slider sets its volume", wait(lowered))
+        say(results, "at once, while it is held, with the flyout open", flyout_box(drive) is not None)
+        drive.release(1)
+        say(results, "letting go leaves the flyout open", stays_open(drive))
         make_default(drive, "test-sink")  # changed elsewhere (another program, the volume keys)
         say(results, "an open flyout follows changes made elsewhere", wait(lambda: marked(drive, "Test sink")))
         drive.keys("Escape")

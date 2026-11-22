@@ -123,6 +123,8 @@ pub struct Nm {
     next_listener: std::cell::Cell<u64>,
     /// Activations waiting for their active connection to appear.
     waiting: RefCell<Vec<(String, oneshot::Sender<()>)>>,
+    /// Activations of a new profile waiting for its settings (libnm hands back a profile once it has read them).
+    waiting_settings: RefCell<Vec<(String, oneshot::Sender<()>)>>,
     subscriptions: RefCell<Vec<Subscription>>,
 }
 
@@ -609,6 +611,7 @@ impl Nm {
             listeners: RefCell::new(Vec::new()),
             next_listener: std::cell::Cell::new(0),
             waiting: RefCell::new(Vec::new()),
+            waiting_settings: RefCell::new(Vec::new()),
             subscriptions: RefCell::new(Vec::new()),
         });
         let ready_rx = Self::follow(&nm);
@@ -802,6 +805,7 @@ impl Nm {
                 dbus::call_for::<_, (Settings,)>(&bus, (NM, &path, CONNECTION, "GetSettings"), &(), CALL_TIMEOUT).await;
             let (Some(nm), Ok((settings,))) = (weak.upgrade(), reply) else { return };
             let known = nm.settings.borrow_mut().insert(path.clone(), settings).is_some();
+            nm.settings_read(&path);
             if announce && !known {
                 nm.emit(&Event::ConnectionAdded(path));
             }
@@ -981,6 +985,27 @@ impl Nm {
 
     // Acting ---------------------------------------------------------------------------------------------------------
 
+    /// Wake the activations waiting for the settings of the profile at `path`.
+    fn settings_read(&self, path: &str) {
+        let mut waiting = self.waiting_settings.borrow_mut();
+        let (done, rest): (Vec<_>, Vec<_>) = waiting.drain(..).partition(|(p, _)| p == path);
+        *waiting = rest;
+        drop(waiting);
+        for (_, tx) in done {
+            let _ = tx.send(());
+        }
+    }
+
+    /// Until the settings of the profile at `path` are read (at most a call's timeout).
+    async fn profile_read(&self, path: &str) {
+        if self.settings.borrow().contains_key(path) {
+            return;
+        }
+        let (tx, rx) = oneshot::channel();
+        self.waiting_settings.borrow_mut().push((path.to_owned(), tx));
+        let _ = glib::future_with_timeout(CALL_TIMEOUT, rx).await;
+    }
+
     async fn appeared(&self, path: &str) {
         if self.held(path, ACTIVE).is_some() {
             return;
@@ -1022,9 +1047,11 @@ impl Nm {
     ) -> Result<Option<Active>, CallError> {
         let object = |p: &str| OwnedObjectPath::try_from(p).unwrap_or_else(|_| OwnedObjectPath::default());
         let body = (settings, object(device), object(point));
-        let (_profile, active): (OwnedObjectPath, OwnedObjectPath) =
+        let (profile, active): (OwnedObjectPath, OwnedObjectPath) =
             dbus::call_for(&self.bus, (NM, NM_PATH, NM, "AddAndActivateConnection"), &body, CALL_TIMEOUT).await?;
+        // As libnm: done once the active connection is there and the new profile it uses has been read.
         self.appeared(active.as_str()).await;
+        self.profile_read(profile.as_str()).await;
         Ok(self.active(active.as_str()))
     }
 

@@ -5,17 +5,17 @@ re-expressed without reaching into either implementation: the bar runs as its ow
 buses, its items are clicked, its flyouts are driven from the keyboard and read from the accessibility tree, and the
 results are read back from the mocks (what was asked of BlueZ, NetworkManager, timedated, systemd, the notifications).
 
-Inside a flyout the tests use the keyboard, as a person can: in Sway a click on a layer surface that has the keyboard on
-demand takes the keyboard away and gives it straight back, which both bars read as the focus moving elsewhere (see
-test_bar_outside_in.py).
+Rows are chosen as a person chooses them: by typing to search and Enter, or with the pointer.
 """
 
+import datetime as dt
 import os
 import subprocess
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import dbus
 import pytest
@@ -24,7 +24,16 @@ from dbusmock import DBusTestCase
 from neodesk.bar import sources, text
 from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, pause, running_bar, say, wait
 from tests.ui.test_bar import mocked_bluez, mocked_nm, mocked_timedate  # noqa: F401 - the fixtures, shared
-from tests.ui.test_bar_outside_in import centre, flyout_box, flyout_nodes, marked, open_item, rows
+from tests.ui.test_bar_outside_in import (
+    blue_pixels,
+    centre,
+    click_in_flyout,
+    flyout_box,
+    flyout_nodes,
+    marked,
+    open_item,
+    rows,
+)
 
 pytestmark = pytest.mark.ui
 
@@ -60,6 +69,12 @@ def choose(drive: Drive, words: str) -> None:
     drive.keys("Return")
 
 
+def click_row(drive: Drive, words: str) -> None:
+    """Click the open flyout's first row that names ``words``, with the pointer."""
+    row = next(n for n in flyout_nodes(drive, "list item") if words in str(n["name"]))
+    click_in_flyout(drive, row)
+
+
 def reopen(drive: Drive, item: str) -> None:
     """Open ``item``'s flyout from the bar (once the last one has closed)."""
     assert wait(lambda: flyout_box(drive) is None)
@@ -69,6 +84,11 @@ def reopen(drive: Drive, item: str) -> None:
 
 def named(drive: Drive, words: str) -> bool:
     return any(words in name for name in rows(drive))
+
+
+def flyout_text(drive: Drive) -> str:
+    """Every label of the open flyout, in order, as one text."""
+    return " ".join(str(n["name"]) for n in flyout_nodes(drive, "label"))
 
 
 def row_of(drive: Drive, name: str) -> str:
@@ -125,7 +145,7 @@ def test_the_bluetooth_flyout(implementation: str, tmp_path: Path, mocked_bluez:
         say(results, "it scans while open", wait(lambda: adapter()["Discovering"]))
         bluez_mock().AddDevice("hci0", "AA:BB:CC:DD:EE:03", "Keyboard K380")  # found by the scan
         say(results, "a device found while it is open appears", wait(lambda: named(drive, "Keyboard K380")))
-        choose(drive, "Randy")
+        click_row(drive, "Randy")
         say(
             results,
             "choosing a paired device connects it, and says so",
@@ -146,12 +166,12 @@ def test_the_bluetooth_flyout(implementation: str, tmp_path: Path, mocked_bluez:
         say(results, "each step is told", wait(told))
         reopen(drive, "BT")
         choose(drive, "Forget")
-        forget_list = lambda: (
+        forget_list = lambda: (  # noqa: E731
             flyout_box(drive) is not None
             and len(rows(drive)) == 2
             and named(drive, "Desk Speaker")
             and named(drive, "Randy's Headphones")
-        )  # noqa: E731
+        )
         say(results, "forget a device opens the list of paired devices", wait(forget_list))
         choose(drive, "Randy")
         say(results, "choosing one forgets it", wait(lambda: bluez_device(HEADPHONES) is None))
@@ -176,8 +196,10 @@ def test_the_bluetooth_flyout(implementation: str, tmp_path: Path, mocked_bluez:
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
 def test_the_flyouts_open_inside_the_bars_process(
-    implementation: str, tmp_path: Path, mocked_nm: dict[str, str]
-) -> None:  # noqa: F811
+    implementation: str,
+    tmp_path: Path,
+    mocked_nm: dict[str, str],  # noqa: F811 - the shared fixture
+) -> None:
     """flyouts_in_process.py from outside: every item opens its flyout, and no program is started."""
     results: list[str] = []
     with running_bar(implementation, tmp_path, env=mocked_nm) as drive:
@@ -189,7 +211,7 @@ def test_the_flyouts_open_inside_the_bars_process(
             opened.append(wait(lambda: flyout_box(drive) is not None))
             drive.keys("Escape")
             assert wait(lambda: flyout_box(drive) is None)
-        say(results, "every item opens its built-in flyout", len(items) >= 4 and all(opened))  # noqa: PLR2004 - clock, BT, network, volume
+        say(results, "every item opens its built-in flyout", len(items) >= 4 and all(opened))
         say(results, "and no program was started", drive.started() == [] and children(drive.process.pid) == [])
         assert drive.alive()
     failed = [line for line in results if not line.endswith(": True")]
@@ -246,8 +268,7 @@ def test_the_open_power_flyout_follows_its_sources(
         assert wait(lambda: drive.item(battery.split()[0]) is not None)
         reopen(drive, battery.split()[0])
         assert wait(lambda: marked(drive, "Balanced"))
-        labels = lambda: " ".join(str(n["name"]) for n in flyout_nodes(drive, "label"))  # noqa: E731
-        assert wait(lambda: "80%" in labels()), labels()
+        assert wait(lambda: "80%" in flyout_text(drive)), flyout_text(drive)
         profiles = dbus.Interface(
             bus("DBUS_SYSTEM_BUS_ADDRESS").get_object(
                 "org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"
@@ -268,7 +289,7 @@ def test_the_open_power_flyout_follows_its_sources(
             UPOWER_BATTERY,
             dbus.Dictionary({"Percentage": dbus.Double(42.0), "TimeToEmpty": dbus.Int64(1800)}, signature="sv"),
         )
-        say(results, "and so does the battery", wait(lambda: "42%" in labels()))
+        say(results, "and so does the battery", wait(lambda: "42%" in flyout_text(drive)))
         manager = dbus.Interface(
             bus("DBUS_SESSION_BUS_ADDRESS").get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1"),
             "org.freedesktop.systemd1.Manager",
@@ -338,7 +359,10 @@ def saved() -> dict[str, str]:
     paths = dbus.Interface(nm_object(NM_PATH + "/Settings"), NM_BUS + ".Settings").ListConnections()
     found = {}
     for path in paths:
-        settings = dbus.Interface(nm_object(path), NM_BUS + ".Settings.Connection").GetSettings()
+        try:
+            settings = dbus.Interface(nm_object(path), NM_BUS + ".Settings.Connection").GetSettings()
+        except dbus.exceptions.DBusException:  # deleted since it was listed
+            continue
         found[str(settings["connection"]["id"])] = str(path)
     return found
 
@@ -394,13 +418,13 @@ def refuse_everything(wifi: str) -> None:
 def in_order(drive: Drive, names: list[str]) -> bool:
     """Whether the open flyout's rows are ``names``, one each, in order (each row starts with its name)."""
     shown = rows(drive)
-    return len(shown) == len(names) and all(row.startswith(name) for name, row in zip(names, shown, strict=True))
+    return len(shown) == len(names) and all(name in row for name, row in zip(names, shown, strict=True))
 
 
 def ends_with(drive: Drive, names: list[str]) -> bool:
     shown = rows(drive)
     tail = shown[-len(names) :]
-    return len(shown) >= len(names) and all(row.startswith(n) for n, row in zip(names, tail, strict=True))
+    return len(shown) >= len(names) and all(n in row for n, row in zip(names, tail, strict=True))
 
 
 def network_item(drive: Drive) -> str:
@@ -410,7 +434,7 @@ def network_item(drive: Drive) -> str:
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
-def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict[str, str]) -> None:  # noqa: F811, PLR0915 - one scenario, as network_behaviour.py
+def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict[str, str]) -> None:  # noqa: F811 - one scenario, as network_behaviour.py
     """network_behaviour.py from outside."""
     wifi = network_setup()
     results: list[str] = []
@@ -425,9 +449,9 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         say(results, "a network shows its security, band and signal", detail)
         say(results, "a VPN shows its protocol", "OpenVPN" in row_of(drive, "Home VPN"))
         nm_mock().AddAccessPoint(wifi, "office", "Office", "00:11:22:33:44:58", 2, 5500, 54000, 70, PSK)
-        found = lambda: any(r.startswith("Office ") and "LAN" not in r for r in rows(drive))  # noqa: E731
+        found = lambda: named(drive, "Wi-Fi Office ")  # noqa: E731
         say(results, "a network found while it is open appears", wait(found))
-        choose(drive, "Home VPN")
+        click_row(drive, "Home VPN")
         vpn_on = lambda: "Home VPN" in active() and "Connecting to Home VPN" in notifications()  # noqa: E731
         say(results, "choosing a VPN connects it", wait(vpn_on))
         reopen(drive, item)
@@ -443,11 +467,16 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         far = dbus.ObjectPath(NM_PATH + "/AccessPoint/home_far")
         nm_mock().SetProperty(wifi, WIRELESS, "ActiveAccessPoint", far)
         reopen(drive, item)
-        in_use = lambda: marked(drive, "HomeNet") and rows(drive)[0].startswith("HomeNet")  # noqa: E731
+        in_use = lambda: marked(drive, "HomeNet") and "HomeNet" in rows(drive)[0]  # noqa: E731
         say(results, "the network in use comes first and is marked", wait(in_use))
         choose(drive, "Cafe")
-        added = lambda: "Cafe Free" in saved() and "Connecting to Cafe Free" in notifications()  # noqa: E731
+
+        def added() -> bool:
+            return "Cafe Free" in saved() and "Connecting to Cafe Free" in notifications()
+
         say(results, "choosing a new network adds a profile for it and connects", wait(added))
+        if not added():
+            results.append(f"(saved {sorted(saved())}, told {notifications()})")
         reopen(drive, item)
         choose(drive, "Saved connections")
         only_wifi = lambda: named(drive, "HomeNet") and not named(drive, "Home VPN") and not named(drive, "Office LAN")  # noqa: E731
@@ -459,7 +488,7 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         say(results, "forget lists every saved connection", wait(every))
         choose(drive, "Office LAN")
         say(results, "and asks first", wait(lambda: rows(drive) == ["No", "Yes"]))
-        choose(drive, "Yes")
+        click_row(drive, "Yes")
         deleted = lambda: "Office LAN" not in saved() and "Deleted Office LAN" in notifications()  # noqa: E731
         say(results, "yes deletes it and says so", wait(deleted))
         reopen(drive, item)
@@ -482,7 +511,7 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         page = ["gio open http://neverssl.com/"]
         say(results, "and opens it", wait(lambda: drive.started()[-1:] == page))
         refuse_everything(wifi)
-        for row in ("Home VPN", "HomeNet", "Office "):  # connect, disconnect, join a new network
+        for row in ("Home VPN", "HomeNet", "Wi-Fi Office"):  # connect, disconnect, join a new network
             reopen(drive, item)
             choose(drive, row)
         reopen(drive, item)
@@ -512,10 +541,132 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         assert wait(lambda: named(drive, "Turn Wi-Fi on"))
         clock = [n for n in drive.find("button") if n["window"] == 0][2]  # after the two workspaces
         drive.click(*centre(clock))
-        swapped = lambda: flyout_box(drive) is not None and not named(drive, "Turn Wi-Fi on")  # noqa: E731
-        say(results, "a click on another item swaps the flyouts", wait(swapped))
+        # The click-catcher covers the bar too (a click anywhere else closes the flyout): the click closes this one,
+        # and the next opens the clock's.
+        say(results, "a click on another item closes the open flyout", wait(lambda: flyout_box(drive) is None))
+        drive.click(*centre(clock))
+        clocks = lambda: flyout_box(drive) is not None and not named(drive, "Turn Wi-Fi on")  # noqa: E731
+        say(results, "and the next click opens that item's", wait(clocks))
         drive.click(*centre(clock))
         say(results, "and a second click closes that one", wait(lambda: flyout_box(drive) is None))
+        assert drive.alive()
+    failed = [line for line in results if not line.endswith(": True")]
+    assert not failed, "; ".join(failed)
+
+
+# Clock ---------------------------------------------------------------------------------------------------------------
+
+TIMEDATE = "org.freedesktop.timedate1"
+ZONES = ["America/Los_Angeles", "Asia/Kolkata", "Europe/Paris", "UTC"]
+REFUSE_ZONE = "raise dbus.exceptions.DBusException('Invalid time zone', name='org.freedesktop.DBus.Error.InvalidArgs')"
+LOS_ANGELES = ZoneInfo("America/Los_Angeles")
+MINUS = chr(0x2212)  # the flyout writes UTC offsets with a real minus sign
+
+
+def timedated() -> Any:  # noqa: ANN401 - dbus-python is untyped
+    """The mocked timedated's control interface."""
+    return dbus.Interface(bus("DBUS_SYSTEM_BUS_ADDRESS").get_object(TIMEDATE, "/org/freedesktop/timedate1"), MOCK)
+
+
+def timedate_calls(method: str) -> list[list[object]]:
+    return [list(call[2]) for call in timedated().GetCalls() if call[1] == method]
+
+
+def labels(drive: Drive) -> list[str]:
+    return [str(n["name"]) for n in flyout_nodes(drive, "label")]
+
+
+def press(drive: Drive, name: str) -> None:
+    """Click the open flyout's button called ``name`` with the pointer."""
+    button = next(
+        n for n in flyout_nodes(drive, "push button") + flyout_nodes(drive, "toggle button") if n["name"] == name
+    )
+    click_in_flyout(drive, button)
+
+
+def zone_rows(drive: Drive) -> list[str]:
+    return [str(n["name"]) for n in flyout_nodes(drive, "list item")]
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_clock_flyout(implementation: str, tmp_path: Path, mocked_timedate: dict[str, str]) -> None:  # noqa: F811 - one scenario, as clock_behaviour.py
+    """clock_behaviour.py from outside, at the real time in Los Angeles."""
+    timedated().AddMethod(TIMEDATE, "ListTimezones", "", "as", f"ret = {ZONES!r}")  # the mock has no ListTimezones
+    results: list[str] = []
+    env = mocked_timedate | {"TZ": "America/Los_Angeles"}
+    with running_bar(implementation, tmp_path, env=env) as drive:
+        clock = [n for n in drive.find("button") if n["window"] == 0][2]  # after the two workspaces
+        drive.click(*centre(clock))
+        assert wait(lambda: "Synced with a time server" in labels(drive)), labels(drive)
+        now = dt.datetime.now(LOS_ANGELES)
+        minute, meridiem = f"{now.minute:02}", now.strftime("%p")
+        shown = labels(drive)
+        face = (minute in shown or f"{(now + dt.timedelta(minutes=1)).minute:02}" in shown) and meridiem in shown
+        say(results, "the face shows the time", face)
+        date = now.strftime("%A, %B ") + f"{now.day}, {now.year}"
+        zone = f"Los Angeles · {now.strftime('%Z')}, UTC{MINUS}{-now.utcoffset().total_seconds() // 3600:.0f}"  # type: ignore[union-attr]
+        say(results, "and the date and zone", date in shown and zone in shown)
+        say(
+            results,
+            "automatic time is on and synced",
+            "Synced with a time server" in shown
+            and "Set" not in [str(n["name"]) for n in flyout_nodes(drive, "push button")],
+        )
+        month = now.strftime("%B %Y")
+        say(
+            results,
+            "the calendar shows this month",
+            month in shown and "Today" not in [str(n["name"]) for n in flyout_nodes(drive, "push button")],
+        )
+        drive.keys("Page_Down")
+        following = (now.replace(day=1) + dt.timedelta(days=32)).strftime("%B %Y")
+        say(results, "page down shows the next month", wait(lambda: following in labels(drive)))
+        drive.keys("Home")
+        say(results, "home goes back to today", wait(lambda: month in labels(drive)))
+        switch = next(n for n in flyout_nodes(drive, "switch"))
+        click_in_flyout(drive, switch)
+        manual = lambda: timedate_calls("SetNTP") and "Off: the time is set by hand below" in labels(drive)  # noqa: E731
+        say(results, "turning automatic time off with a click is done and shown", wait(manual))
+        say(results, "and the flyout stays open", flyout_box(drive) is not None)
+        say(results, "nothing in it is GTK's blue", blue_pixels(drive) == 0)
+        press(drive, "Set")
+        set_ = lambda: timedate_calls("SetTime")  # noqa: E731
+        say(results, "set puts the time on the clock", wait(set_))
+        sent = dt.datetime.fromtimestamp(int(str(timedate_calls("SetTime")[-1][0])) / 1_000_000, LOS_ANGELES)
+        say(results, "the manual time starts at now", abs((sent - dt.datetime.now(LOS_ANGELES)).total_seconds()) < 120)
+        press(drive, "Change…")
+        listed = lambda: sorted(r for r in zone_rows(drive) if "/" in r or r == "UTC") == sorted(ZONES)  # noqa: E731
+        say(results, "the time zones are listed", wait(listed))
+        drive.type_text("kolk")
+        narrowed = lambda: [r for r in zone_rows(drive) if "/" in r or r == "UTC"] == ["Asia/Kolkata"]  # noqa: E731
+        say(results, "typing narrows the list", wait(narrowed))
+        drive.keys("Return")
+        changed = lambda: timedate_calls("SetTimezone")[-1:] and timedate_calls("SetTimezone")[-1][0] == "Asia/Kolkata"  # noqa: E731
+        say(
+            results,
+            "choosing one changes the time zone",
+            wait(changed) and wait(lambda: "Kolkata · IST, UTC+5:30" in labels(drive)),
+        )
+        timedated().AddMethod(TIMEDATE, "SetTimezone", "sb", "", REFUSE_ZONE)
+        press(drive, "Change…")
+        assert wait(listed)
+        drive.keys("Escape")
+        back = lambda: (  # noqa: E731
+            flyout_box(drive) is not None and "Change…" in [str(n["name"]) for n in flyout_nodes(drive, "push button")]
+        )
+        say(results, "esc on the zone list goes back", wait(back))
+        press(drive, "Change…")
+        assert wait(listed)
+        paris = next(n for n in flyout_nodes(drive, "list item") if n["name"] == "Europe/Paris")
+        click_in_flyout(drive, paris)
+        say(
+            results,
+            "a refusal is shown as timedatectl worded it",
+            wait(lambda: "Set time zone: invalid time zone" in labels(drive)),
+        )
+        drive.click(*centre(clock))
+        say(results, "a second click on the clock closes it", wait(lambda: flyout_box(drive) is None))
+        say(results, "the clock item opens the built-in flyout", drive.started() == [])
         assert drive.alive()
     failed = [line for line in results if not line.endswith(": True")]
     assert not failed, "; ".join(failed)
