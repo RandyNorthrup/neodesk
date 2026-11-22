@@ -180,11 +180,13 @@ impl Dock {
     /// Build the dock for `settings` (call [`Dock::show`] to put it on screen); `sheet` is All applications.
     #[must_use]
     pub fn new(theme: Theme, settings: DockConfig, reduced_motion: bool, env: Env, sheet: AllApps) -> Self {
-        // WORKAROUND (GTK 4.24, gtk/a11y/gtkatspiroot.c, GetChildAtIndex): asked for a window index past the shown
-        // ones (a screen reader whose count is a moment old, as a window hides), GTK answers with the last window
-        // ever created, shown or not; a hidden window has no accessibility path, and building the answer from it
-        // crashed the process (SIGSEGV in g_variant_new). The click catcher is created first so the last window
-        // is the dock, which is always shown.
+        // GUARD against a known GTK bug with an upstream fix (gtk/a11y/gtkatspiroot.c, GetChildAtIndex): asked
+        // for a window index past the shown ones (a screen reader whose count is a moment old, as a window hides),
+        // GTK 4.24.1 answers with the last window ever created, shown or not; a hidden window has no accessibility
+        // path, and building the answer from it crashed the process (SIGSEGV in g_variant_new). Fixed in GTK after
+        // 4.24.1 by commit 21d3eb76 "a11y: Return error for getChildAtIndex on the root" (on main and gtk-4-24);
+        // remove the guard once the installed GTK has it (tests/ui/test_gtk_atspi_crash.py then fails). The click
+        // catcher is created first so the last window is the dock, which is always shown.
         let catcher = Self::click_catcher();
         let window = gtk::Window::builder().title("Dock").build();
         window.add_css_class("neodesk-surface");
@@ -1012,6 +1014,7 @@ impl Dock {
             self.stop_gathering();
             if !self.inner.state.borrow().is_open {
                 self.open(); // the arc bursts out while the sheet grows from it
+                crate::trace::mark("all-apps: dock opened");
             }
             self.inner.sheet.prepare_to_open(reduced);
             crate::trace::mark("all-apps: app list and search ready");
@@ -1026,6 +1029,7 @@ impl Dock {
             }
             self.inner.sheet.set_showing(true);
             self.place_orb();
+            crate::trace::mark("all-apps: orb placed");
         }
         self.inner.state.borrow_mut().sheet_target = 1.0;
         self.set_full_screen(true);
@@ -1041,11 +1045,15 @@ impl Dock {
             self.inner.sheet.set_morphing(true);
             self.inner.ghost.set_visible(true);
             self.start_flying();
+            crate::trace::mark("all-apps: glass and flying icons ready");
             self.sheet_frame();
+            crate::trace::mark("all-apps: first transition frame placed");
             self.run_sheet();
         }
         self.inner.window.present();
+        crate::trace::mark("all-apps: surface presented");
         self.inner.sheet.focus_search();
+        crate::trace::mark("all-apps: search has the keyboard");
     }
 
     /// Start (or turn round to) closing All applications: the grid gathers back into the arc and the orb.

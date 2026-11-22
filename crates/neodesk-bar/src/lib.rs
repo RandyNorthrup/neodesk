@@ -4,7 +4,7 @@
 //! Bluetooth, network, volume, battery and the tray on the right), the same rose gold look and the same text, and
 //! each item opens the same flyout it opened from Waybar.
 
-pub mod audio;
+pub use neodesk_services::audio;
 pub mod bars;
 pub mod battery;
 pub mod bluez;

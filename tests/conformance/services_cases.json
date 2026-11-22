@@ -1,0 +1,2628 @@
+{
+ "players": [
+  {
+   "case": {
+    "names": [],
+    "owners": {},
+    "players": {},
+    "recent": null
+   },
+   "found": {
+    "names": [],
+    "current": null,
+    "states": {},
+    "controls": {
+     "play-pause": {
+      "result": [
+       null,
+       null
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ]
+      ]
+     },
+     "next": {
+      "result": [
+       null,
+       null
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ]
+      ]
+     },
+     "previous": {
+      "result": [
+       null,
+       null
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ]
+      ]
+     }
+    },
+    "unknown_key": "unknown media key 'stop'"
+   }
+  },
+  {
+   "case": {
+    "names": [],
+    "owners": {},
+    "players": {},
+    "recent": null,
+    "list_fails": true
+   },
+   "found": {
+    "error": "the session bus did not list its players: org.freedesktop.DBus.Error.NoReply: the bus did not answer"
+   }
+  },
+  {
+   "case": {
+    "names": [
+     "org.mpris.MediaPlayer2.spotify",
+     "org.mpris.MediaPlayer2.chromium.instance42",
+     "org.freedesktop.Notifications",
+     "org.mpris.MediaPlayer2.playerctld"
+    ],
+    "owners": {
+     "org.mpris.MediaPlayer2.spotify": ":1.10",
+     "org.mpris.MediaPlayer2.chromium.instance42": ":1.20",
+     "org.mpris.MediaPlayer2.playerctld": ":1.30"
+    },
+    "players": {
+     "org.mpris.MediaPlayer2.spotify": {
+      "PlaybackStatus": {
+       "type": "s",
+       "text": "'Paused'"
+      },
+      "Metadata": {
+       "type": "a{sv}",
+       "text": "{'xesam:title': <'Song'>, 'xesam:artist': <['Band']>, 'mpris:length': <int64 180000000>}"
+      },
+      "Identity": {
+       "type": "s",
+       "text": "'Spotify'"
+      }
+     },
+     "org.mpris.MediaPlayer2.chromium.instance42": {
+      "PlaybackStatus": {
+       "type": "s",
+       "text": "'Playing'"
+      },
+      "Metadata": {
+       "type": "a{sv}",
+       "text": "{'xesam:title': <'Video'>, 'mpris:length': <int64 180000000>}"
+      },
+      "Identity": {
+       "type": "s",
+       "text": "'Chromium'"
+      }
+     },
+     "org.mpris.MediaPlayer2.playerctld": {
+      "PlaybackStatus": {
+       "type": "s",
+       "text": "'Playing'"
+      },
+      "Metadata": {
+       "type": "a{sv}",
+       "text": "{'xesam:title': <'Song'>, 'xesam:artist': <['Band']>, 'mpris:length': <int64 180000000>}"
+      }
+     }
+    },
+    "recent": null
+   },
+   "found": {
+    "names": [
+     "org.mpris.MediaPlayer2.chromium.instance42",
+     "org.mpris.MediaPlayer2.spotify"
+    ],
+    "current": "org.mpris.MediaPlayer2.chromium.instance42",
+    "states": {
+     "org.mpris.MediaPlayer2.spotify": [
+      "Paused",
+      "Song",
+      "Band",
+      "Spotify"
+     ],
+     "org.mpris.MediaPlayer2.chromium.instance42": [
+      "Playing",
+      "Video",
+      "",
+      "Chromium"
+     ],
+     "org.mpris.MediaPlayer2.playerctld": [
+      "Playing",
+      "Song",
+      "Band",
+      "playerctld"
+     ]
+    },
+    "controls": {
+     "play-pause": {
+      "result": [
+       "org.mpris.MediaPlayer2.chromium.instance42",
+       "Playing"
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "PlayPause"
+       ]
+      ]
+     },
+     "next": {
+      "result": [
+       "org.mpris.MediaPlayer2.chromium.instance42",
+       "Playing"
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "Next"
+       ]
+      ]
+     },
+     "previous": {
+      "result": [
+       "org.mpris.MediaPlayer2.chromium.instance42",
+       "Playing"
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "Previous"
+       ]
+      ]
+     }
+    },
+    "unknown_key": "unknown media key 'stop'"
+   }
+  },
+  {
+   "case": {
+    "names": [
+     "org.mpris.MediaPlayer2.vlc",
+     "org.mpris.MediaPlayer2.spotify",
+     "org.mpris.MediaPlayer2.chromium.instance42"
+    ],
+    "owners": {
+     "org.mpris.MediaPlayer2.spotify": ":1.10",
+     "org.mpris.MediaPlayer2.chromium.instance42": ":1.20",
+     "org.mpris.MediaPlayer2.vlc": ":1.5"
+    },
+    "players": {
+     "org.mpris.MediaPlayer2.spotify": {
+      "PlaybackStatus": {
+       "type": "s",
+       "text": "'Paused'"
+      },
+      "Metadata": {
+       "type": "a{sv}",
+       "text": "{'xesam:title': <'Song'>, 'xesam:artist': <['Band']>, 'mpris:length': <int64 180000000>}"
+      },
+      "Identity": {
+       "type": "s",
+       "text": "'Spotify'"
+      }
+     },
+     "org.mpris.MediaPlayer2.chromium.instance42": {
+      "PlaybackStatus": {
+       "type": "s",
+       "text": "'Paused'"
+      },
+      "Metadata": {
+       "type": "a{sv}",
+       "text": "{'xesam:title': <'Video'>, 'xesam:artist': <'Channel'>, 'mpris:length': <int64 180000000>}"
+      },
+      "Identity": {
+       "type": "s",
+       "text": "''"
+      }
+     },
+     "org.mpris.MediaPlayer2.vlc": {
+      "PlaybackStatus": {
+       "type": "s",
+       "text": "'Stopped'"
+      },
+      "Identity": {
+       "type": "s",
+       "text": "'VLC media player'"
+      }
+     }
+    },
+    "recent": ":1.20"
+   },
+   "found": {
+    "names": [
+     "org.mpris.MediaPlayer2.chromium.instance42",
+     "org.mpris.MediaPlayer2.spotify",
+     "org.mpris.MediaPlayer2.vlc"
+    ],
+    "current": "org.mpris.MediaPlayer2.chromium.instance42",
+    "states": {
+     "org.mpris.MediaPlayer2.spotify": [
+      "Paused",
+      "Song",
+      "Band",
+      "Spotify"
+     ],
+     "org.mpris.MediaPlayer2.chromium.instance42": [
+      "Paused",
+      "Video",
+      "Channel",
+      "chromium"
+     ],
+     "org.mpris.MediaPlayer2.vlc": [
+      "Stopped",
+      "",
+      "",
+      "VLC media player"
+     ]
+    },
+    "controls": {
+     "play-pause": {
+      "result": [
+       "org.mpris.MediaPlayer2.chromium.instance42",
+       "Paused"
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.vlc",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.chromium.instance42"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.spotify"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.vlc"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "PlayPause"
+       ]
+      ]
+     },
+     "next": {
+      "result": [
+       "org.mpris.MediaPlayer2.chromium.instance42",
+       "Paused"
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.vlc",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.chromium.instance42"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.spotify"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.vlc"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "Next"
+       ]
+      ]
+     },
+     "previous": {
+      "result": [
+       "org.mpris.MediaPlayer2.chromium.instance42",
+       "Paused"
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.vlc",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.chromium.instance42"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.spotify"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.vlc"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "Previous"
+       ]
+      ]
+     }
+    },
+    "unknown_key": "unknown media key 'stop'"
+   }
+  },
+  {
+   "case": {
+    "names": [
+     "org.mpris.MediaPlayer2.spotify",
+     "org.mpris.MediaPlayer2.vlc"
+    ],
+    "owners": {
+     "org.mpris.MediaPlayer2.spotify": ":1.10"
+    },
+    "players": {
+     "org.mpris.MediaPlayer2.spotify": {
+      "Metadata": {
+       "type": "a{sv}",
+       "text": "{'mpris:length': <int64 180000000>}"
+      }
+     },
+     "org.mpris.MediaPlayer2.vlc": {
+      "PlaybackStatus": {
+       "type": "s",
+       "text": "'Stopped'"
+      }
+     }
+    },
+    "recent": ":1.99",
+    "refuse": [
+     "org.mpris.MediaPlayer2.spotify"
+    ]
+   },
+   "found": {
+    "names": [
+     "org.mpris.MediaPlayer2.spotify",
+     "org.mpris.MediaPlayer2.vlc"
+    ],
+    "current": "org.mpris.MediaPlayer2.spotify",
+    "states": {
+     "org.mpris.MediaPlayer2.spotify": [
+      "Stopped",
+      "",
+      "",
+      "spotify"
+     ],
+     "org.mpris.MediaPlayer2.vlc": [
+      "Stopped",
+      "",
+      "",
+      "vlc"
+     ]
+    },
+    "controls": {
+     "play-pause": {
+      "result": [
+       "org.mpris.MediaPlayer2.spotify",
+       null
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.vlc",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.spotify"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.vlc"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "PlayPause"
+       ]
+      ]
+     },
+     "next": {
+      "result": [
+       "org.mpris.MediaPlayer2.spotify",
+       null
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.vlc",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.spotify"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.vlc"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "Next"
+       ]
+      ]
+     },
+     "previous": {
+      "result": [
+       "org.mpris.MediaPlayer2.spotify",
+       null
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.vlc",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.spotify"
+       ],
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "org.mpris.MediaPlayer2.vlc"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.spotify",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "Previous"
+       ]
+      ]
+     }
+    },
+    "unknown_key": "unknown media key 'stop'"
+   }
+  },
+  {
+   "case": {
+    "names": [
+     "org.mpris.MediaPlayer2.chromium.instance42"
+    ],
+    "owners": {
+     "org.mpris.MediaPlayer2.chromium.instance42": ":1.20"
+    },
+    "players": {
+     "org.mpris.MediaPlayer2.chromium.instance42": {
+      "PlaybackStatus": {
+       "type": "s",
+       "text": "''"
+      },
+      "Metadata": {
+       "type": "a{sv}",
+       "text": "{'xesam:title': <''>, 'xesam:artist': <['A']>, 'mpris:length': <int64 180000000>}"
+      }
+     }
+    },
+    "recent": null
+   },
+   "found": {
+    "names": [
+     "org.mpris.MediaPlayer2.chromium.instance42"
+    ],
+    "current": "org.mpris.MediaPlayer2.chromium.instance42",
+    "states": {
+     "org.mpris.MediaPlayer2.chromium.instance42": [
+      "Stopped",
+      "",
+      "A",
+      "chromium"
+     ]
+    },
+    "controls": {
+     "play-pause": {
+      "result": [
+       "org.mpris.MediaPlayer2.chromium.instance42",
+       ""
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "PlayPause"
+       ]
+      ]
+     },
+     "next": {
+      "result": [
+       "org.mpris.MediaPlayer2.chromium.instance42",
+       ""
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "Next"
+       ]
+      ]
+     },
+     "previous": {
+      "result": [
+       "org.mpris.MediaPlayer2.chromium.instance42",
+       ""
+      ],
+      "calls": [
+       [
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "ListNames"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus"
+       ],
+       [
+        "org.mpris.MediaPlayer2.chromium.instance42",
+        "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player",
+        "Previous"
+       ]
+      ]
+     }
+    },
+    "unknown_key": "unknown media key 'stop'"
+   }
+  }
+ ],
+ "changed": [
+  {
+   "sender": ":1.5",
+   "interface": "org.mpris.MediaPlayer2.Player",
+   "props": [
+    "PlaybackStatus"
+   ],
+   "recent": ":1.5",
+   "told": [
+    ":1.5"
+   ]
+  },
+  {
+   "sender": ":1.6",
+   "interface": "org.mpris.MediaPlayer2.Player",
+   "props": [
+    "Metadata",
+    "Volume"
+   ],
+   "recent": ":1.6",
+   "told": [
+    ":1.6"
+   ]
+  },
+  {
+   "sender": ":1.7",
+   "interface": "org.mpris.MediaPlayer2.Player",
+   "props": [
+    "Volume"
+   ],
+   "recent": null,
+   "told": []
+  },
+  {
+   "sender": ":1.8",
+   "interface": "org.mpris.MediaPlayer2",
+   "props": [
+    "PlaybackStatus"
+   ],
+   "recent": null,
+   "told": []
+  },
+  {
+   "sender": null,
+   "interface": "org.mpris.MediaPlayer2.Player",
+   "props": [
+    "PlaybackStatus"
+   ],
+   "recent": null,
+   "told": []
+  }
+ ],
+ "backlights": [
+  {
+   "case": {
+    "subsystem": "backlight",
+    "match": "",
+    "minimum": 0,
+    "devices": {
+     "intel_backlight": [
+      480,
+      960
+     ],
+     "acpi_video0": [
+      10,
+      100
+     ]
+    },
+    "actions": [
+     [
+      "step",
+      1,
+      5,
+      2
+     ],
+     [
+      "step",
+      -3,
+      5,
+      2
+     ],
+     [
+      "step",
+      -100,
+      5,
+      2
+     ],
+     [
+      "step",
+      100,
+      5,
+      2
+     ],
+     [
+      "set",
+      50
+     ]
+    ]
+   },
+   "found": {
+    "device": "acpi_video0",
+    "percent": 10,
+    "actions": [
+     {
+      "result": 15,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "backlight",
+        "acpi_video0",
+        15
+       ]
+      ]
+     },
+     {
+      "result": 2,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "backlight",
+        "acpi_video0",
+        2
+       ]
+      ]
+     },
+     {
+      "result": 2,
+      "calls": []
+     },
+     {
+      "result": 100,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "backlight",
+        "acpi_video0",
+        100
+       ]
+      ]
+     },
+     {
+      "result": null,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "backlight",
+        "acpi_video0",
+        50
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "case": {
+    "subsystem": "leds",
+    "match": "kbd_backlight",
+    "minimum": 0,
+    "devices": {
+     "input3::capslock": [
+      0,
+      1
+     ],
+     "apple::kbd_backlight": [
+      0,
+      255
+     ]
+    },
+    "actions": [
+     [
+      "step",
+      1,
+      10,
+      0
+     ],
+     [
+      "step",
+      1,
+      10,
+      0
+     ],
+     [
+      "step",
+      -5,
+      10,
+      0
+     ],
+     [
+      "set",
+      0
+     ],
+     [
+      "set",
+      101
+     ]
+    ]
+   },
+   "found": {
+    "device": "apple::kbd_backlight",
+    "percent": 0,
+    "actions": [
+     {
+      "result": 10,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "leds",
+        "apple::kbd_backlight",
+        25
+       ]
+      ]
+     },
+     {
+      "result": 20,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "leds",
+        "apple::kbd_backlight",
+        50
+       ]
+      ]
+     },
+     {
+      "result": 0,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "leds",
+        "apple::kbd_backlight",
+        0
+       ]
+      ]
+     },
+     {
+      "result": null,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "leds",
+        "apple::kbd_backlight",
+        0
+       ]
+      ]
+     },
+     {
+      "error": "the level is 0 to 100 %",
+      "calls": []
+     }
+    ]
+   }
+  },
+  {
+   "case": {
+    "subsystem": "backlight",
+    "match": "",
+    "minimum": 1,
+    "devices": {
+     "gmux_backlight": [
+      3,
+      7
+     ]
+    },
+    "actions": [
+     [
+      "step",
+      -1,
+      5,
+      2
+     ],
+     [
+      "step",
+      1,
+      5,
+      2
+     ],
+     [
+      "set",
+      0
+     ],
+     [
+      "set",
+      0.5
+     ],
+     [
+      "set",
+      100
+     ]
+    ]
+   },
+   "found": {
+    "device": "gmux_backlight",
+    "percent": 43,
+    "actions": [
+     {
+      "result": 29,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "backlight",
+        "gmux_backlight",
+        2
+       ]
+      ]
+     },
+     {
+      "result": 43,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "backlight",
+        "gmux_backlight",
+        3
+       ]
+      ]
+     },
+     {
+      "error": "the level is 1 to 100 %",
+      "calls": []
+     },
+     {
+      "error": "the level is 1 to 100 %",
+      "calls": []
+     },
+     {
+      "result": null,
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "backlight",
+        "gmux_backlight",
+        7
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "case": {
+    "subsystem": "backlight",
+    "match": "",
+    "minimum": 0,
+    "devices": {},
+    "actions": [
+     [
+      "step",
+      1,
+      5,
+      2
+     ],
+     [
+      "set",
+      50
+     ]
+    ]
+   },
+   "found": {
+    "device": null,
+    "percent": null,
+    "actions": [
+     {
+      "error": "this light cannot be adjusted",
+      "calls": []
+     },
+     {
+      "error": "this light cannot be adjusted",
+      "calls": []
+     }
+    ]
+   }
+  },
+  {
+   "case": {
+    "subsystem": "backlight",
+    "match": "",
+    "minimum": 0,
+    "devices": {
+     "broken": [
+      null,
+      100
+     ],
+     "zero": [
+      5,
+      0
+     ]
+    },
+    "actions": [
+     [
+      "step",
+      1,
+      5,
+      2
+     ]
+    ]
+   },
+   "found": {
+    "device": "broken",
+    "percent": null,
+    "actions": [
+     {
+      "error": "broken could not be read: [Errno 2] No such file or directory: '<root>/broken/brightness'",
+      "calls": []
+     }
+    ]
+   }
+  },
+  {
+   "case": {
+    "subsystem": "backlight",
+    "match": "",
+    "minimum": 0,
+    "devices": {
+     "intel_backlight": [
+      480,
+      960
+     ]
+    },
+    "refuse": true,
+    "actions": [
+     [
+      "step",
+      1,
+      5,
+      2
+     ],
+     [
+      "set",
+      30
+     ]
+    ]
+   },
+   "found": {
+    "device": "intel_backlight",
+    "percent": 50,
+    "actions": [
+     {
+      "error": "the level was not changed: org.freedesktop.DBus.Error.AccessDenied: not at the seat",
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "backlight",
+        "intel_backlight",
+        528
+       ]
+      ]
+     },
+     {
+      "error": "the level was not changed: org.freedesktop.DBus.Error.AccessDenied: not at the seat",
+      "calls": [
+       [
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+        "SetBrightness",
+        "backlight",
+        "intel_backlight",
+        288
+       ]
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "stepped": [
+  [
+   0,
+   255,
+   -3,
+   5,
+   2,
+   2
+  ],
+  [
+   0,
+   255,
+   -3,
+   10,
+   0,
+   0
+  ],
+  [
+   0,
+   255,
+   -3,
+   1,
+   0,
+   0
+  ],
+  [
+   0,
+   255,
+   -3,
+   34,
+   1,
+   1
+  ],
+  [
+   0,
+   255,
+   -1,
+   5,
+   2,
+   2
+  ],
+  [
+   0,
+   255,
+   -1,
+   10,
+   0,
+   0
+  ],
+  [
+   0,
+   255,
+   -1,
+   1,
+   0,
+   0
+  ],
+  [
+   0,
+   255,
+   -1,
+   34,
+   1,
+   1
+  ],
+  [
+   0,
+   255,
+   0,
+   5,
+   2,
+   2
+  ],
+  [
+   0,
+   255,
+   0,
+   10,
+   0,
+   0
+  ],
+  [
+   0,
+   255,
+   0,
+   1,
+   0,
+   0
+  ],
+  [
+   0,
+   255,
+   0,
+   34,
+   1,
+   1
+  ],
+  [
+   0,
+   255,
+   1,
+   5,
+   2,
+   12
+  ],
+  [
+   0,
+   255,
+   1,
+   10,
+   0,
+   25
+  ],
+  [
+   0,
+   255,
+   1,
+   1,
+   0,
+   2
+  ],
+  [
+   0,
+   255,
+   1,
+   34,
+   1,
+   86
+  ],
+  [
+   0,
+   255,
+   2,
+   5,
+   2,
+   24
+  ],
+  [
+   0,
+   255,
+   2,
+   10,
+   0,
+   50
+  ],
+  [
+   0,
+   255,
+   2,
+   1,
+   0,
+   4
+  ],
+  [
+   0,
+   255,
+   2,
+   34,
+   1,
+   172
+  ],
+  [
+   0,
+   255,
+   50,
+   5,
+   2,
+   255
+  ],
+  [
+   0,
+   255,
+   50,
+   10,
+   0,
+   255
+  ],
+  [
+   0,
+   255,
+   50,
+   1,
+   0,
+   100
+  ],
+  [
+   0,
+   255,
+   50,
+   34,
+   1,
+   255
+  ],
+  [
+   480,
+   960,
+   -3,
+   5,
+   2,
+   336
+  ],
+  [
+   480,
+   960,
+   -3,
+   10,
+   0,
+   192
+  ],
+  [
+   480,
+   960,
+   -3,
+   1,
+   0,
+   453
+  ],
+  [
+   480,
+   960,
+   -3,
+   34,
+   1,
+   1
+  ],
+  [
+   480,
+   960,
+   -1,
+   5,
+   2,
+   432
+  ],
+  [
+   480,
+   960,
+   -1,
+   10,
+   0,
+   384
+  ],
+  [
+   480,
+   960,
+   -1,
+   1,
+   0,
+   471
+  ],
+  [
+   480,
+   960,
+   -1,
+   34,
+   1,
+   154
+  ],
+  [
+   480,
+   960,
+   0,
+   5,
+   2,
+   480
+  ],
+  [
+   480,
+   960,
+   0,
+   10,
+   0,
+   480
+  ],
+  [
+   480,
+   960,
+   0,
+   1,
+   0,
+   480
+  ],
+  [
+   480,
+   960,
+   0,
+   34,
+   1,
+   480
+  ],
+  [
+   480,
+   960,
+   1,
+   5,
+   2,
+   528
+  ],
+  [
+   480,
+   960,
+   1,
+   10,
+   0,
+   576
+  ],
+  [
+   480,
+   960,
+   1,
+   1,
+   0,
+   489
+  ],
+  [
+   480,
+   960,
+   1,
+   34,
+   1,
+   806
+  ],
+  [
+   480,
+   960,
+   2,
+   5,
+   2,
+   576
+  ],
+  [
+   480,
+   960,
+   2,
+   10,
+   0,
+   672
+  ],
+  [
+   480,
+   960,
+   2,
+   1,
+   0,
+   498
+  ],
+  [
+   480,
+   960,
+   2,
+   34,
+   1,
+   960
+  ],
+  [
+   480,
+   960,
+   50,
+   5,
+   2,
+   960
+  ],
+  [
+   480,
+   960,
+   50,
+   10,
+   0,
+   960
+  ],
+  [
+   480,
+   960,
+   50,
+   1,
+   0,
+   930
+  ],
+  [
+   480,
+   960,
+   50,
+   34,
+   1,
+   960
+  ],
+  [
+   3,
+   7,
+   -3,
+   5,
+   2,
+   2
+  ],
+  [
+   3,
+   7,
+   -3,
+   10,
+   0,
+   0
+  ],
+  [
+   3,
+   7,
+   -3,
+   1,
+   0,
+   0
+  ],
+  [
+   3,
+   7,
+   -3,
+   34,
+   1,
+   1
+  ],
+  [
+   3,
+   7,
+   -1,
+   5,
+   2,
+   2
+  ],
+  [
+   3,
+   7,
+   -1,
+   10,
+   0,
+   2
+  ],
+  [
+   3,
+   7,
+   -1,
+   1,
+   0,
+   2
+  ],
+  [
+   3,
+   7,
+   -1,
+   34,
+   1,
+   1
+  ],
+  [
+   3,
+   7,
+   0,
+   5,
+   2,
+   3
+  ],
+  [
+   3,
+   7,
+   0,
+   10,
+   0,
+   3
+  ],
+  [
+   3,
+   7,
+   0,
+   1,
+   0,
+   3
+  ],
+  [
+   3,
+   7,
+   0,
+   34,
+   1,
+   3
+  ],
+  [
+   3,
+   7,
+   1,
+   5,
+   2,
+   4
+  ],
+  [
+   3,
+   7,
+   1,
+   10,
+   0,
+   4
+  ],
+  [
+   3,
+   7,
+   1,
+   1,
+   0,
+   4
+  ],
+  [
+   3,
+   7,
+   1,
+   34,
+   1,
+   5
+  ],
+  [
+   3,
+   7,
+   2,
+   5,
+   2,
+   5
+  ],
+  [
+   3,
+   7,
+   2,
+   10,
+   0,
+   5
+  ],
+  [
+   3,
+   7,
+   2,
+   1,
+   0,
+   5
+  ],
+  [
+   3,
+   7,
+   2,
+   34,
+   1,
+   7
+  ],
+  [
+   3,
+   7,
+   50,
+   5,
+   2,
+   7
+  ],
+  [
+   3,
+   7,
+   50,
+   10,
+   0,
+   7
+  ],
+  [
+   3,
+   7,
+   50,
+   1,
+   0,
+   7
+  ],
+  [
+   3,
+   7,
+   50,
+   34,
+   1,
+   7
+  ],
+  [
+   99,
+   100,
+   -3,
+   5,
+   2,
+   84
+  ],
+  [
+   99,
+   100,
+   -3,
+   10,
+   0,
+   69
+  ],
+  [
+   99,
+   100,
+   -3,
+   1,
+   0,
+   96
+  ],
+  [
+   99,
+   100,
+   -3,
+   34,
+   1,
+   1
+  ],
+  [
+   99,
+   100,
+   -1,
+   5,
+   2,
+   94
+  ],
+  [
+   99,
+   100,
+   -1,
+   10,
+   0,
+   89
+  ],
+  [
+   99,
+   100,
+   -1,
+   1,
+   0,
+   98
+  ],
+  [
+   99,
+   100,
+   -1,
+   34,
+   1,
+   65
+  ],
+  [
+   99,
+   100,
+   0,
+   5,
+   2,
+   99
+  ],
+  [
+   99,
+   100,
+   0,
+   10,
+   0,
+   99
+  ],
+  [
+   99,
+   100,
+   0,
+   1,
+   0,
+   99
+  ],
+  [
+   99,
+   100,
+   0,
+   34,
+   1,
+   99
+  ],
+  [
+   99,
+   100,
+   1,
+   5,
+   2,
+   100
+  ],
+  [
+   99,
+   100,
+   1,
+   10,
+   0,
+   100
+  ],
+  [
+   99,
+   100,
+   1,
+   1,
+   0,
+   100
+  ],
+  [
+   99,
+   100,
+   1,
+   34,
+   1,
+   100
+  ],
+  [
+   99,
+   100,
+   2,
+   5,
+   2,
+   100
+  ],
+  [
+   99,
+   100,
+   2,
+   10,
+   0,
+   100
+  ],
+  [
+   99,
+   100,
+   2,
+   1,
+   0,
+   100
+  ],
+  [
+   99,
+   100,
+   2,
+   34,
+   1,
+   100
+  ],
+  [
+   99,
+   100,
+   50,
+   5,
+   2,
+   100
+  ],
+  [
+   99,
+   100,
+   50,
+   10,
+   0,
+   100
+  ],
+  [
+   99,
+   100,
+   50,
+   1,
+   0,
+   100
+  ],
+  [
+   99,
+   100,
+   50,
+   34,
+   1,
+   100
+  ],
+  [
+   1,
+   1,
+   -3,
+   5,
+   2,
+   2
+  ],
+  [
+   1,
+   1,
+   -3,
+   10,
+   0,
+   0
+  ],
+  [
+   1,
+   1,
+   -3,
+   1,
+   0,
+   0
+  ],
+  [
+   1,
+   1,
+   -3,
+   34,
+   1,
+   1
+  ],
+  [
+   1,
+   1,
+   -1,
+   5,
+   2,
+   2
+  ],
+  [
+   1,
+   1,
+   -1,
+   10,
+   0,
+   0
+  ],
+  [
+   1,
+   1,
+   -1,
+   1,
+   0,
+   0
+  ],
+  [
+   1,
+   1,
+   -1,
+   34,
+   1,
+   1
+  ],
+  [
+   1,
+   1,
+   0,
+   5,
+   2,
+   2
+  ],
+  [
+   1,
+   1,
+   0,
+   10,
+   0,
+   1
+  ],
+  [
+   1,
+   1,
+   0,
+   1,
+   0,
+   1
+  ],
+  [
+   1,
+   1,
+   0,
+   34,
+   1,
+   1
+  ],
+  [
+   1,
+   1,
+   1,
+   5,
+   2,
+   2
+  ],
+  [
+   1,
+   1,
+   1,
+   10,
+   0,
+   1
+  ],
+  [
+   1,
+   1,
+   1,
+   1,
+   0,
+   1
+  ],
+  [
+   1,
+   1,
+   1,
+   34,
+   1,
+   1
+  ],
+  [
+   1,
+   1,
+   2,
+   5,
+   2,
+   2
+  ],
+  [
+   1,
+   1,
+   2,
+   10,
+   0,
+   1
+  ],
+  [
+   1,
+   1,
+   2,
+   1,
+   0,
+   1
+  ],
+  [
+   1,
+   1,
+   2,
+   34,
+   1,
+   1
+  ],
+  [
+   1,
+   1,
+   50,
+   5,
+   2,
+   2
+  ],
+  [
+   1,
+   1,
+   50,
+   10,
+   0,
+   1
+  ],
+  [
+   1,
+   1,
+   50,
+   1,
+   0,
+   1
+  ],
+  [
+   1,
+   1,
+   50,
+   34,
+   1,
+   1
+  ],
+  [
+   0,
+   10,
+   -3,
+   5,
+   2,
+   2
+  ],
+  [
+   0,
+   10,
+   -3,
+   10,
+   0,
+   0
+  ],
+  [
+   0,
+   10,
+   -3,
+   1,
+   0,
+   0
+  ],
+  [
+   0,
+   10,
+   -3,
+   34,
+   1,
+   1
+  ],
+  [
+   0,
+   10,
+   -1,
+   5,
+   2,
+   2
+  ],
+  [
+   0,
+   10,
+   -1,
+   10,
+   0,
+   0
+  ],
+  [
+   0,
+   10,
+   -1,
+   1,
+   0,
+   0
+  ],
+  [
+   0,
+   10,
+   -1,
+   34,
+   1,
+   1
+  ],
+  [
+   0,
+   10,
+   0,
+   5,
+   2,
+   2
+  ],
+  [
+   0,
+   10,
+   0,
+   10,
+   0,
+   0
+  ],
+  [
+   0,
+   10,
+   0,
+   1,
+   0,
+   0
+  ],
+  [
+   0,
+   10,
+   0,
+   34,
+   1,
+   1
+  ],
+  [
+   0,
+   10,
+   1,
+   5,
+   2,
+   2
+  ],
+  [
+   0,
+   10,
+   1,
+   10,
+   0,
+   1
+  ],
+  [
+   0,
+   10,
+   1,
+   1,
+   0,
+   1
+  ],
+  [
+   0,
+   10,
+   1,
+   34,
+   1,
+   3
+  ],
+  [
+   0,
+   10,
+   2,
+   5,
+   2,
+   2
+  ],
+  [
+   0,
+   10,
+   2,
+   10,
+   0,
+   2
+  ],
+  [
+   0,
+   10,
+   2,
+   1,
+   0,
+   2
+  ],
+  [
+   0,
+   10,
+   2,
+   34,
+   1,
+   6
+  ],
+  [
+   0,
+   10,
+   50,
+   5,
+   2,
+   10
+  ],
+  [
+   0,
+   10,
+   50,
+   10,
+   0,
+   10
+  ],
+  [
+   0,
+   10,
+   50,
+   1,
+   0,
+   10
+  ],
+  [
+   0,
+   10,
+   50,
+   34,
+   1,
+   10
+  ]
+ ]
+}

@@ -353,6 +353,26 @@ impl Site {
     }
 }
 
+/// What the websites are read from, as the file system has it: each profile's history and bookmarks files (their
+/// modification time and size, or absent). The same stamp means the same files, so reading them again would give
+/// the same websites.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stamp(Vec<(PathBuf, Option<(std::time::SystemTime, u64)>)>);
+
+/// The files of `profile_dirs` that websites are read from (the history with its write-ahead log, the bookmarks).
+#[must_use]
+pub fn stamp(profile_dirs: &[PathBuf]) -> Stamp {
+    let mut files = Vec::new();
+    for profile in profile_dirs {
+        for name in ["History", "History-wal", "Bookmarks", "AccountBookmarks"] {
+            let path = profile.join(name);
+            let seen = fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+            files.push((path, seen));
+        }
+    }
+    Stamp(files)
+}
+
 /// Every profile folder of the chosen installed browsers, each browser's last used first.
 #[must_use]
 pub fn profiles(config_home: &Path, browsers: &[String]) -> Vec<PathBuf> {
@@ -515,8 +535,16 @@ fn load_history(path: &Path) -> Vec<Visit> {
     rows.into_iter()
         .map(|(url, title, visits, typed, last)| {
             let title = title.unwrap_or_default();
-            let haystack = lower(&format!("{title} {url}")).replace(RECORD_END, " ");
-            Visit { title: title.replace(RECORD_END, " "), weight: weight(visits, typed), last, haystack, url }
+            // lower("title url"), built without the joined copy: lowering each part apart gives the same text (the
+            // space between them is no letter, so a final sigma reads the same either way).
+            let mut haystack = lower(&title);
+            haystack.push(' ');
+            haystack.push_str(&lower(&url));
+            if haystack.contains(RECORD_END) {
+                haystack = haystack.replace(RECORD_END, " ");
+            }
+            let title = if title.contains(RECORD_END) { title.replace(RECORD_END, " ") } else { title };
+            Visit { title, weight: weight(visits, typed), last, haystack, url }
         })
         .collect()
 }

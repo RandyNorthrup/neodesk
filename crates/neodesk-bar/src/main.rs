@@ -54,7 +54,7 @@ fn feeds() -> Feeds {
     let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
     let folder = sources::hyprland_dir(runtime.as_deref(), signature.as_deref());
     Feeds {
-        hyprland: folder.filter(|f| f.is_dir()).map(Hyprland::new),
+        hyprland: folder.filter(|f| f.is_dir()).map(|f| Hyprland::new(f, "the bar will not see workspace changes")),
         network: network.map(|n: Rc<Nm>| n),
         system_bus,
         session_bus,

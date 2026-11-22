@@ -106,14 +106,7 @@ pub fn volume_tooltip(output: &str) -> String {
     output.chars().map(|c| if matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect()
 }
 
-/// The default output's volume.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VolumeState {
-    /// Percent, on the cubic scale.
-    pub percent: i64,
-    /// Whether it is muted.
-    pub muted: bool,
-}
+pub use neodesk_services::audio::VolumeState;
 
 /// The volume item: Vol <n>% or Muted (None: no output device, shown muted).
 #[must_use]

@@ -139,9 +139,16 @@ fn complain(text: &str) {
     let _ = writeln!(err, "neodesk: {text}");
 }
 
+/// When this command began running, on the boot clock: read first thing in `main`, to the microsecond.
+///
+/// The kernel's record of a process's start counts in 10 ms clock ticks, so a key measured from it showed up to
+/// 10 ms more than was spent (2 to 13 ms from the key to the request, live). What runs before `main` (the kernel
+/// starting the program, the dynamic loader) is not counted: about half a millisecond.
+static STARTED: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+
 /// The request with this process's start (the key press): the host measures how long its surface took to show.
 fn with_start(request: Request) -> Request {
-    match ipc::this_process_started() {
+    match STARTED.get().copied().flatten().or_else(ipc::this_process_started) {
         Some(started) => request.with("started", started),
         None => request,
     }
@@ -305,6 +312,7 @@ fn run(args: &[String]) -> u8 {
 }
 
 fn main() -> ExitCode {
+    STARTED.get_or_init(ipc::boot_clock_now);
     let args: Vec<String> = std::env::args().skip(1).collect();
     ExitCode::from(run(&args))
 }

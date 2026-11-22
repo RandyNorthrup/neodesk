@@ -23,9 +23,8 @@ use std::time::Duration;
 use glib::prelude::*;
 use wp::prelude::{PipewireObjectExt, ProxyExt};
 
+use crate::listeners::Listeners;
 use crate::log;
-use crate::sources::Listeners;
-use crate::text::VolumeState;
 
 const MODULES: [&str; 2] = ["libwireplumber-module-default-nodes-api", "libwireplumber-module-mixer-api"];
 const DEFAULTS: &str = "default-nodes-api";
@@ -42,6 +41,15 @@ const RETRY: Duration = Duration::from_secs(2);
 const PERCENT: f64 = 100.0;
 /// PipeWire keeps channel volumes as 32-bit floats: a volume it reports back is this close to the one that was set.
 const VOLUME_TOLERANCE: f64 = 1e-4;
+
+/// The default output's volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumeState {
+    /// Percent, on the cubic scale.
+    pub percent: i64,
+    /// Whether it is muted.
+    pub muted: bool,
+}
 
 /// A device's volume on the cubic scale (1.0 = 100 %) and whether it is muted.
 #[derive(Debug, Clone, Copy, PartialEq)]

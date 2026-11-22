@@ -6,12 +6,12 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use gio::prelude::*;
 use gtk::prelude::*;
-use neodesk_core::compositor::Backend;
 use neodesk_core::config::SearchConfig;
 use neodesk_core::desktop_entries::{self, App};
 use neodesk_core::launching;
@@ -24,6 +24,7 @@ use super::web::{self, Websites};
 use crate::state::{self, USAGE_FILE, Usage};
 use crate::trace;
 use crate::ui::{a11y, overlay::Overlay, style};
+use neodesk_services::compositor::Outputs;
 
 /// The pill's width.
 pub const WIDTH_PX: i32 = 680;
@@ -67,13 +68,16 @@ struct State {
     apps: Vec<App>,
     apps_stale: bool,
     websites: Option<Rc<Websites>>,
+    /// The files `websites` were read from: read again only when they change.
+    websites_stamp: Option<web::Stamp>,
     websites_wanted: u64,
     favicons: HashMap<String, Option<gio::Icon>>,
 }
 
 struct Inner {
     dirs: XdgDirs,
-    compositor: Option<Box<dyn Backend>>,
+    /// The compositor's outputs, kept current from its events (the focused one places the pill).
+    outputs: Option<Outputs>,
     opener: RefCell<Option<Opener>>,
     surface: Overlay,
     pill: gtk::Box,
@@ -97,7 +101,7 @@ pub struct Launcher {
 impl Launcher {
     /// Build the surface (hidden); `compositor` says how tall the focused screen is.
     #[must_use]
-    pub fn new(dirs: XdgDirs, settings: SearchConfig, compositor: Option<Box<dyn Backend>>) -> Self {
+    pub fn new(dirs: XdgDirs, settings: SearchConfig, outputs: Option<Outputs>) -> Self {
         let provider = style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         let surface = Overlay::new("neodesk-launcher", "Launcher", false);
         let pill = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(WIDTH_PX).build();
@@ -138,7 +142,7 @@ impl Launcher {
         let usage = Usage::new(dirs.state_dir().join(USAGE_FILE));
         let inner = Rc::new(Inner {
             dirs,
-            compositor,
+            outputs,
             opener: RefCell::new(None),
             surface,
             pill,
@@ -157,6 +161,7 @@ impl Launcher {
                 apps: Vec::new(),
                 apps_stale: true,
                 websites: None,
+                websites_stamp: None,
                 websites_wanted: 0,
                 favicons: HashMap::new(),
             }),
@@ -216,7 +221,13 @@ impl Launcher {
 
     /// Use new search settings.
     pub fn set_settings(&self, settings: SearchConfig) {
-        self.inner.state.borrow_mut().settings = settings;
+        let mut state = self.inner.state.borrow_mut();
+        if state.settings.browsers != settings.browsers || !settings.browser_history {
+            state.websites = None; // other browsers, or none: what was read does not apply
+            state.websites_stamp = None;
+            state.websites_wanted += 1;
+        }
+        state.settings = settings;
     }
 
     /// Get the surface ready at start-up, so that the first opening is not its first sight by GTK.
@@ -251,18 +262,25 @@ impl Launcher {
             return false;
         }
         self.read_apps_if_stale();
-        let read_history = {
+        let history = {
             let state = self.inner.state.borrow();
-            state.settings.browser_history && state.websites.is_none()
+            state
+                .settings
+                .browser_history
+                .then(|| web::profiles(&self.inner.dirs.config_home, &state.settings.browsers))
         };
-        if read_history {
-            self.read_websites_once_shown();
+        if let Some(profiles) = history {
+            let stamp = web::stamp(&profiles);
+            if self.inner.state.borrow().websites_stamp.as_ref() != Some(&stamp) {
+                self.inner.state.borrow_mut().websites = None;
+                self.read_websites_once_shown(profiles, stamp);
+            }
         }
         let height = self
             .inner
-            .compositor
+            .outputs
             .as_ref()
-            .and_then(|c| c.focused_monitor().ok())
+            .and_then(Outputs::focused)
             .map_or(FALLBACK_SCREEN_HEIGHT, |m| m.logical_size().1);
         trace::mark("launcher: focused monitor asked");
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // screen heights in pixels
@@ -282,32 +300,36 @@ impl Launcher {
 
     /// Read the browsers' history once the launcher's first frame is on screen.
     ///
-    /// The reading runs on a worker, but it takes a core for about 100 ms (two profiles of 1 700 and 19 000 pages)
-    /// at the very moment the first frame is drawn: on a two-core laptop the frame waited for it. Websites are
-    /// only searched from the second character typed, so starting after the first frame costs nothing.
-    fn read_websites_once_shown(&self) {
+    /// The history is read again only when its files changed (`stamp`): reading two profiles (1 700 and 19 000
+    /// pages) took a core for 130 to 300 ms on the owner's laptop on every opening, competing with the frame. When
+    /// it must be read, the reading starts after the first frame (websites are only searched from the second
+    /// character typed, so that costs nothing).
+    fn read_websites_once_shown(&self, profiles: Vec<PathBuf>, stamp: web::Stamp) {
         let window = self.inner.surface.window().clone();
         let Some(clock) = window.frame_clock() else {
-            self.read_websites(); // not realized: nothing to wait for
+            self.read_websites(profiles, stamp); // not realized: nothing to wait for
             return;
         };
         let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
         let (once, weak) = (Rc::clone(&handler), self.weak());
+        let reading = RefCell::new(Some((profiles, stamp)));
         let id = clock.connect_after_paint(move |clock| {
             if let Some(id) = once.borrow_mut().take() {
                 clock.disconnect(id);
             }
-            Self::with(&weak, Self::read_websites);
+            if let Some((profiles, stamp)) = reading.borrow_mut().take() {
+                Self::with(&weak, |launcher| launcher.read_websites(profiles, stamp));
+            }
         });
         handler.replace(Some(id));
     }
 
     /// Read the browsers' history and bookmarks off the main loop; their results join the list when ready.
-    fn read_websites(&self) {
-        let (wanted, profiles) = {
+    fn read_websites(&self, profiles: Vec<PathBuf>, stamp: web::Stamp) {
+        let wanted = {
             let mut state = self.inner.state.borrow_mut();
             state.websites_wanted += 1;
-            (state.websites_wanted, web::profiles(&self.inner.dirs.config_home, &state.settings.browsers))
+            state.websites_wanted
         };
         trace::mark("launcher: history reading started (on a worker)");
         let reading = gio::spawn_blocking(move || {
@@ -319,14 +341,20 @@ impl Launcher {
         glib::spawn_future_local(async move {
             let Ok((websites, took)) = reading.await else { return };
             trace::mark(&format!("launcher: history read (worker: {:.1} ms)", took.as_secs_f64() * 1000.0));
-            Self::with(&weak, |launcher| launcher.websites_read(wanted, websites));
+            Self::with(&weak, |launcher| launcher.websites_read(wanted, websites, stamp));
         });
     }
 
-    fn websites_read(&self, wanted: u64, websites: Websites) {
-        let current = self.inner.state.borrow().websites_wanted == wanted;
-        if current && self.is_open() {
-            self.inner.state.borrow_mut().websites = Some(Rc::new(websites));
+    fn websites_read(&self, wanted: u64, websites: Websites, stamp: web::Stamp) {
+        if self.inner.state.borrow().websites_wanted != wanted {
+            return; // a newer read is on its way
+        }
+        {
+            let mut state = self.inner.state.borrow_mut();
+            state.websites = Some(Rc::new(websites));
+            state.websites_stamp = Some(stamp);
+        }
+        if self.is_open() {
             self.refresh(true); // what was typed meanwhile gets its websites too
         }
     }
@@ -604,8 +632,6 @@ impl Launcher {
 
     fn closed(&self) {
         let mut state = self.inner.state.borrow_mut();
-        state.websites = None; // history is re-read on the next open; nothing of it stays in memory
-        state.websites_wanted += 1; // a read still running is for an open that is over
         state.favicons.clear();
         if let Some(source) = state.suggest_source.take() {
             source.remove();

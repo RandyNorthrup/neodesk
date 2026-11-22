@@ -1,6 +1,8 @@
 """The GTK accessibility crash the desktop process guards against is still there (tests/ui/gtk_atspi_crash.py).
 
-When this test fails, GTK has fixed it: the guard in the dock (its click catcher created before it) can go.
+A known GTK bug with an upstream fix: commit 21d3eb76 "a11y: Return error for getChildAtIndex on the root", fixed in
+GTK after 4.24.1. When this test fails, the installed GTK has the fix and the dock's guard (its click catcher created
+before it) can go.
 """
 
 import subprocess
@@ -33,7 +35,10 @@ def test_gtk_crashes_when_asked_for_a_window_past_the_shown_ones(tmp_path: Path)
                 [sys.executable, str(SCRIPT), "client"], env=env, capture_output=True, timeout=WAIT_S, check=False
             )
             status = app.wait(timeout=WAIT_S)
-            assert status == SIGSEGV, f"GTK no longer crashes (exit status {status}): the dock's guard can go"
+            assert status == SIGSEGV, (
+                f"GTK no longer crashes (exit status {status}): fixed in GTK after 4.24.1 (commit 21d3eb76); "
+                "remove the dock's guard now that the installed GTK has it"
+            )
         finally:
             if app.poll() is None:
                 app.kill()

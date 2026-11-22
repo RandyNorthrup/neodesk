@@ -18,6 +18,7 @@ use neodesk_core::ipc::{self, Handler};
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::model;
 use neodesk_core::{launching, pyvalue};
+use neodesk_services::compositor::Outputs;
 use serde_json::{Map, Value, json};
 
 use crate::all_apps::sheet::{self, AllApps};
@@ -110,7 +111,7 @@ impl Shell {
         let stylesheet = Stylesheet::new(theme.clone(), cfg.appearance.clone())?;
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
-        let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Some(Box::new(Hyprland::default())));
+        let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Outputs::follow());
         let reduced = cfg.appearance.animations != "full";
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
         let sheet = Self::all_apps(dirs, &dock_cell);
