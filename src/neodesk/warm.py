@@ -72,8 +72,7 @@ def serve(dirs: paths.XdgDirs | None = None, install: Install = install_surfaces
 def run(server: socket.socket, xdg: paths.XdgDirs, install: Install) -> int:
     """Answer the requests on the listening ``server`` with the surfaces ``install`` creates, until stopped.
 
-    ``serve`` runs it on the warm socket; the native desktop process's Python helper (``neodesk.handover``) runs it on
-    the socket the native process hands it.
+    ``serve`` runs it on the warm socket.
     """
     host = WarmHost()
     GLib.io_add_watch(

@@ -1,7 +1,7 @@
 //! The Settings overlay: a sidebar of pages and the selected page, as a centred glass sheet
 //! (`neodesk.settings.window`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -48,6 +48,10 @@ struct Inner {
     prompt: prompt::Prompt,
     questions: RefCell<HashMap<QuestionId, Rc<prompt::Question>>>,
     hooks: Hooks,
+    /// Pages are being prepared.
+    preparing: Cell<bool>,
+    /// A page has been shown (the first one appears without the stack's fade).
+    shown_once: Cell<bool>,
     _css: gtk::CssProvider,
 }
 
@@ -114,6 +118,8 @@ impl Settings {
                 prompt,
                 questions: RefCell::new(HashMap::new()),
                 hooks,
+                preparing: Cell::new(false),
+                shown_once: Cell::new(false),
                 _css: css,
             }),
         };
@@ -172,9 +178,29 @@ impl Settings {
         Some(page)
     }
 
-    /// Build `page_id` while nothing waits (its widgets and first reading), so its first showing costs nothing.
-    pub fn prepare(&self, page_id: &str) {
-        let _ = self.page(page_id);
+    /// Build every page while nothing waits, one at a time in idle moments (each page's widgets and first
+    /// reading), so no opening and no page switch builds one: the Python window built a page on its first showing,
+    /// within that key's time.
+    pub fn prepare(&self) {
+        self.inner.preparing.set(true);
+        self.prepare_next();
+    }
+
+    fn prepare_next(&self) {
+        if !self.inner.preparing.get() {
+            return;
+        }
+        let weak = Rc::downgrade(&self.inner);
+        glib::idle_add_local_full(glib::Priority::LOW, move || {
+            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let settings = Self { inner };
+            let next = PAGES.iter().find(|p| !settings.inner.pages.borrow().contains_key(p.id));
+            match next {
+                Some(info) => drop(settings.page(info.id)), // built: its layout's arrival prepares the next
+                None => settings.inner.preparing.set(false),
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     /// Show `page_id` (values re-read) and select it in the sidebar.
@@ -187,7 +213,15 @@ impl Settings {
         {
             page.set_shown(false);
         }
-        self.inner.stack.set_visible_child_name(page_id);
+        if self.inner.shown_once.replace(true) {
+            self.inner.stack.set_visible_child_name(page_id);
+        } else {
+            // The first page shown appears at once, as the Python window's first page did (its stack had no other
+            // page to fade from; here the prepared pages are already in it).
+            self.inner.stack.set_transition_type(gtk::StackTransitionType::None);
+            self.inner.stack.set_visible_child_name(page_id);
+            self.inner.stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        }
         shown.set_shown(self.is_open());
         let Some((index, _)) = Self::info(page_id) else { return };
         let row = i32::try_from(index).ok().and_then(|i| self.inner.list.row_at_index(i));
@@ -256,9 +290,11 @@ impl Settings {
     pub fn effect(&self, effect: Effect) {
         match effect {
             Effect::Page(view) => {
-                if let Some(page) = self.inner.pages.borrow().get(&view.id) {
+                let page = self.inner.pages.borrow().get(&view.id).cloned();
+                if let Some(page) = page {
                     page.fill(&view);
                 }
+                self.prepare_next();
             }
             Effect::Readings { page, message, readings } => {
                 if let Some(page) = self.inner.pages.borrow().get(&page) {

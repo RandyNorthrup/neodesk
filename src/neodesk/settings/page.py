@@ -198,8 +198,10 @@ class Page:
 
         def refresh() -> None:
             updating[0] = True
-            switch.set_active(control.get())
-            updating[0] = False
+            try:  # a value that cannot be read must not leave the switch ignoring the user
+                switch.set_active(control.get())
+            finally:
+                updating[0] = False
 
         def changed(*_args: object) -> None:
             if not updating[0]:
@@ -216,13 +218,15 @@ class Page:
 
         def refresh() -> None:
             updating[0] = True
-            options = list(control.options())
-            values[:] = [value for value, _ in options]
-            menu.set_model(Gtk.StringList.new([label for _, label in options]))
-            current = control.get()
-            if current in values:
-                menu.set_selected(values.index(current))
-            updating[0] = False
+            try:  # a value that cannot be read must not leave the menu ignoring the user
+                options = list(control.options())
+                values[:] = [value for value, _ in options]
+                menu.set_model(Gtk.StringList.new([label for _, label in options]))
+                current = control.get()
+                if current in values:
+                    menu.set_selected(values.index(current))
+            finally:
+                updating[0] = False
 
         def changed(*_args: object) -> None:
             index = menu.get_selected()
@@ -242,8 +246,10 @@ class Page:
 
         def refresh() -> None:
             updating[0] = True
-            scale.set_value(control.get())
-            updating[0] = False
+            try:  # a value that cannot be read must not leave the slider ignoring the user
+                scale.set_value(control.get())
+            finally:
+                updating[0] = False
 
         def changed(*_args: object) -> None:
             if not updating[0]:

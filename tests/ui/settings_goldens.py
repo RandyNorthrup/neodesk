@@ -1,0 +1,184 @@
+"""Settings' looks, captured page by page on the test compositor, in the same scenery for both implementations.
+
+Every page is opened by request (as `neodesk settings PAGE` does) and photographed, then scrolled down a few
+notches at a time and photographed again until its end; then its Advanced settings are opened and the page is
+photographed from the top to the end in the same way (``<page>-advanced-<n>``). The Python warm
+host's pictures are the goldens (tests/golden/settings/*.png, written by ``python -m tests.ui.settings_goldens``)
+and the native desktop process must match them (tests/ui/test_settings_goldens.py).
+
+A few values come from this computer and not from the scenery (its model, processor and kernel, the space on its
+disks, the screen's brightness, the clock): their places are masked (:data:`MASKS`), blanked in the goldens and
+left out of the comparison, so no personal data is kept and the pictures do not change with the time of day.
+"""
+
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from tests import sandbox
+from tests.ui.settings_scenery import prepare_home, programs, scenery
+from tests.ui.shell_driver import PYTHON_HOST, SCREEN, Screen, Shell, extents, running, wait_for
+from tests.ui.shell_goldens import CONFIG, PARK, load, save
+
+GOLDEN = Path(__file__).parents[1] / "golden" / "settings"
+PAGES = (
+    ("appearance", "Appearance"),
+    ("dock", "Dock"),
+    ("network", "Network"),
+    ("bluetooth", "Bluetooth"),
+    ("sound", "Sound"),
+    ("display", "Display"),
+    ("power", "Power"),
+    ("lock", "Lock & login"),
+    ("notifications", "Notifications"),
+    ("keyboard", "Keyboard & touchpad"),
+    ("datetime", "Date & time"),
+    ("installed-apps", "Installed apps"),
+    ("default-apps", "Default apps"),
+    ("wallpaper", "Wallpaper"),
+    ("privacy", "Search & privacy"),
+    ("about", "About"),
+)
+ENDS = 40  # wheel notches that reach the top of the longest page
+STEP = 5  # wheel notches between two pictures of one page (each moves it by less than its height)
+MOST_STEPS = 12  # the longest page is photographed in fewer steps
+INDICATOR_S = 1.2  # GTK hides a scrolled window's scrollbar indicator about a second after the last scroll
+MOST_WAITS = 10
+OVER_PAGE = (737, 400)  # a place over the page, where the wheel scrolls it
+COLLAPSED_PX = 30  # an expander's height while closed (its title only)
+VALUES = (700, 1025)  # where the rows' values are written (left and right edge)
+# The places of values that come from this computer rather than the scenery: (x, y, width, height) by scene.
+MASKS: dict[str, list[tuple[int, int, int, int]]] = {
+    "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 120), (VALUES[0], 400, VALUES[1] - VALUES[0], 240)],
+}
+
+
+@dataclass(frozen=True)
+class Scene:
+    """A named step whose result is photographed."""
+
+    name: str
+    act: Callable[[Shell], None]
+
+
+def _scroll(shell: Shell, steps: int) -> None:
+    shell.pointer(*OVER_PAGE)
+    shell.scroll(steps)
+    shell.pointer(*PARK)
+
+
+def _open(page: str, title: str) -> Callable[[Shell], None]:
+    def act(shell: Shell) -> None:
+        shell.request("settings", page=page)
+        wait_for(lambda: bool(shell.showing(title, "label")))
+        _scroll(shell, -ENDS)  # the page keeps the place the previous one was scrolled to: back to its top
+
+    return act
+
+
+def _advanced(title: str) -> Callable[[Shell], None]:
+    def act(shell: Shell) -> None:
+        name = f"Advanced {title} settings"
+
+        def expanded() -> bool:
+            found = shell.showing(name)
+            return bool(found) and extents(found[0])[3] > COLLAPSED_PX
+
+        assert wait_for(lambda: bool(shell.showing(name))), f"{name} is there"
+        assert shell.act(name), f"{name} opens"
+        assert wait_for(expanded), f"{name} opened"
+
+    return act
+
+
+def scenes() -> list[Scene]:
+    """Every page as it opens, then with its Advanced settings open (each followed by :data:`STEP` notch scrolls)."""
+    found = []
+    for page, title in PAGES:
+        found.append(Scene(page, _open(page, title)))
+        if page != "about":  # About has no Advanced settings
+            found.append(Scene(f"{page}-advanced", _advanced(title)))
+    return found
+
+
+def still(shell: Shell) -> Screen:
+    """The screen once it has stayed the same for :data:`INDICATOR_S`.
+
+    After a scroll GTK shows the scrollbar for a moment, then hides it: the picture is taken without it.
+    """
+    previous = shell.screen()
+    for _ in range(MOST_WAITS):
+        time.sleep(INDICATOR_S)
+        current = shell.screen()
+        if current.pixels == previous.pixels:
+            return current
+        previous = current
+    return previous
+
+
+def masked(screen: Screen, scene: str) -> Screen:
+    """``screen`` with the places of :data:`MASKS` blanked (black)."""
+    boxes = MASKS.get(scene, [])
+    if not boxes:
+        return screen
+    pixels = bytearray(screen.pixels)
+    for x0, y0, w, h in boxes:
+        for y in range(y0, y0 + h):
+            start = (y * screen.width + x0) * 3
+            pixels[start : start + w * 3] = bytes(w * 3)
+    return Screen(screen.width, screen.height, bytes(pixels))
+
+
+def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
+    """Every scene's picture (masked), from ``command`` (the reference) or the native desktop process."""
+    pictures: dict[str, Screen] = {}
+    home = tmp_path / "home"
+    prepare_home(home)
+    with (
+        scenery(tmp_path) as world,
+        running(
+            tmp_path,
+            CONFIG,
+            command=command,
+            extra_env=world.env(),
+            programs=programs(),
+            prepare=world.prepare,
+        ) as shell,
+    ):
+        shell.pointer(*PARK)
+        wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
+        for scene in scenes():
+            scene.act(shell)
+            shot = still(shell)
+            pictures[scene.name] = masked(shot, scene.name)
+            for step in range(1, MOST_STEPS + 1):
+                _scroll(shell, STEP)
+                following = still(shell)
+                if following.pixels == shot.pixels:
+                    break
+                shot = following
+                name = f"{scene.name}-{step}"
+                pictures[name] = masked(shot, name)
+    return pictures
+
+
+def golden(name: str) -> Screen:
+    """The reference's picture of scene ``name``."""
+    return load(GOLDEN / f"{name}.png")
+
+
+def main() -> int:
+    """Write the goldens from the Python reference."""
+    sandbox.enter()
+    with tempfile.TemporaryDirectory() as scratch:
+        for name, screen in capture(Path(scratch), PYTHON_HOST).items():
+            assert (screen.width, screen.height) == SCREEN
+            save(screen, GOLDEN / f"{name}.png")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
