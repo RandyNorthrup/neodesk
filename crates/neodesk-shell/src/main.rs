@@ -37,6 +37,7 @@ fn osd_without_host(action: &str) -> ExitCode {
 
 fn main() -> ExitCode {
     neodesk_shell::trace::process_started();
+    neodesk_shell::memory::return_large_buffers(); // first, while this is the only thread
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [command, action] = args.as_slice()
         && command == "osd"

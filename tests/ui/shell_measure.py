@@ -18,7 +18,9 @@ its own headless Sway on the machine's GPU (``harness.RENDER_NODE``) with the fi
 * start-up: for each surface, a fresh process and its key pressed STARTUP_OFFSETS_S after the process was started
   (a key right after login or a restart); the host's key-to-screen time for it.
 
-The native process's resident memory after use must stay within MEMORY_BUDGET_KIB, or the run fails. Each part
+The native process's own memory after use (anonymous: what it allocated; the shared libraries' pages, about
+95 MB of Mesa, LLVM and GTK mapped from files, are not its to reduce) must stay within MEMORY_BUDGET_KIB, or the
+run fails. Each part
 starts only on an idle machine (tests/idle.py; the run waits for it, then gives up); the 1-minute load average
 as each part starts and ends is in the report.
 """
@@ -40,6 +42,7 @@ from pathlib import Path
 
 from tests import cargo_target
 from tests import idle as machine
+from tests.images import save_png
 from tests.ui import osd_look, shell_driver, volumes
 from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland
 from tests.ui.shell_driver import PYTHON_HOST, ROOT, Shell, running, wait_for
@@ -81,9 +84,9 @@ LIVE_MONITOR = {
 }  # fmt: skip
 CAPTURE_PX = (2560, 1600)
 GRIM_CAT = "#!/bin/sh\nexec cat {picture}\n"
-# The native process's memory after the measured use (resident, KiB): wave 1 measured 143 MB; the owner's machine
-# showed 383 MB once the switcher had been used (2026-11-22), which this budget catches.
-MEMORY_BUDGET_KIB = 200 * 1024
+# The native process's anonymous memory after the measured use (KiB). The owner's machine had 130 MB after ten
+# switcher openings (2026-11-22, freed pictures held by the allocator); 74 MB with them returned.
+MEMORY_BUDGET_KIB = 100 * 1024
 SETTLE_S = 3.0
 IDLE_S = 10.0
 CLOSING_S = 0.5
@@ -132,7 +135,7 @@ def memory_kib(pids: list[int]) -> dict[str, object]:
     """Resident and proportional set sizes of ``pids`` together and each, in KiB (those still running)."""
     each: dict[str, dict[str, int]] = {}
     for pid in pids:
-        sizes = {"rss_kib": 0, "pss_kib": 0}
+        sizes = {"rss_kib": 0, "pss_kib": 0, "anon_kib": 0}
         try:
             rollup = Path(f"/proc/{pid}/smaps_rollup").read_text()
             name = " ".join(Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")[:3]).strip()
@@ -143,10 +146,13 @@ def memory_kib(pids: list[int]) -> dict[str, object]:
                 sizes["rss_kib"] = int(line.split()[1])
             elif line.startswith("Pss:"):
                 sizes["pss_kib"] = int(line.split()[1])
+            elif line.startswith("Anonymous:"):
+                sizes["anon_kib"] = int(line.split()[1])
         each[f"{pid} {Path(name.split()[0]).name} {' '.join(name.split()[1:])}".strip()] = sizes
     return {
         "rss_kib": sum(v["rss_kib"] for v in each.values()),
         "pss_kib": sum(v["pss_kib"] for v in each.values()),
+        "anon_kib": sum(v["anon_kib"] for v in each.values()),
         "each": each,
     }
 
@@ -268,14 +274,21 @@ def _live_hyprland(request: str) -> bytes:
 
 
 def switcher_live(tmp_path: Path, command: list[str] | None, rounds: int, extra: dict[str, str]) -> dict[str, object]:
-    """The switcher as on the owner's desktop (scale 2, three windows, full-size captures): key to screen, memory."""
+    """The switcher as on the owner's desktop: key to screen, memory.
+
+    Scale 2, three windows, full-size captures, an image wallpaper.
+    """
     picture = tmp_path / "capture.ppm"
     width, height = CAPTURE_PX
     tmp_path.mkdir(parents=True, exist_ok=True)
-    picture.write_bytes(b"P6\n%d %d\n255\n" % (width, height) + bytes(range(256)) * (width * height * 3 // 256))
+    pixels = bytes(range(256)) * (width * height * 3 // 256)
+    picture.write_bytes(b"P6\n%d %d\n255\n" % (width, height) + pixels)
+    wallpaper = tmp_path / "wallpaper.png"
+    save_png(width, height, pixels, wallpaper)
+    config = f'{CONFIG}\n[wallpaper]\nmode = "image"\nimage = "{wallpaper}"\n'
     env = extra | {"HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE}
     grim = GRIM_CAT.format(picture=picture)
-    with running(tmp_path, CONFIG, gpu=True, command=command, extra_env=env, programs={"grim": grim}) as shell:
+    with running(tmp_path, config, gpu=True, command=command, extra_env=env, programs={"grim": grim}) as shell:
         osd_look.scale_2x(shell.session)
         hyprland = FakeHyprland(shell.session.runtime_dir, _live_hyprland)
         try:
@@ -348,7 +361,7 @@ def measure(tmp_path: Path, command: list[str] | None, rounds: int, *, owner: bo
 
 
 def over_budget(native: dict[str, object]) -> list[str]:
-    """Where the native process's resident memory after use is over MEMORY_BUDGET_KIB."""
+    """Where the native process's anonymous memory after use is over MEMORY_BUDGET_KIB."""
     found = []
     for part in ("after_use", "switcher_live"):
         figures = native[part]
@@ -357,9 +370,9 @@ def over_budget(native: dict[str, object]) -> list[str]:
         assert isinstance(used, dict)
         each = used["each"]
         assert isinstance(each, dict)
-        rss = next(int(v["rss_kib"]) for k, v in each.items() if "neodesk-shell" in k)  # the process itself
-        if rss > MEMORY_BUDGET_KIB:
-            found.append(f"{part}: neodesk-shell {rss} KiB resident > {MEMORY_BUDGET_KIB} KiB")
+        anon = next(int(v["anon_kib"]) for k, v in each.items() if "neodesk-shell" in k)  # the process itself
+        if anon > MEMORY_BUDGET_KIB:
+            found.append(f"{part}: neodesk-shell {anon} KiB anonymous > {MEMORY_BUDGET_KIB} KiB")
     return found
 
 
