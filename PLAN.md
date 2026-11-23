@@ -275,6 +275,21 @@ Progress:
   every opening (127–308 ms of a core during the first frame), now only when a browser's files change and after the
   first frame; the key's start time had 10 ms resolution, now stamped in `main`. GTK 4.24.1's AT-SPI root crash
   (fixed upstream in 21d3eb76, after 4.24.1) is guarded; `tests/ui/test_gtk_atspi_crash.py` says when to drop it.
+- **Step 4, wave 2** (2026-11-22): the key OSD (with its no-desktop fallback), the power menu (fuzzel's rendering
+  through the same C libraries) and the window switcher are native and certified against the Python (goldens,
+  outside-in behaviour, conformance, red drills); the Python helper serves only Settings. Live fixes: one shared list
+  of installed apps (the switcher took 13–35 ms re-reading them; now ~1 ms live); start-up preparation in small steps
+  below the socket and input; captures read once through an in-memory file on one thread (383 MB → 227 MB live after
+  ten switcher openings); the dock's click catcher maps under the dock (both docks closed themselves under a resting
+  pointer; verified live). Harness p95 key to screen (load recorded per part, `reports/shell-measurements.json`):
+  dock 16.6, All applications 23.4, launcher 16.3, key OSD 28.5, power menu 17.5 ms. **Open:** keys in the first
+  second after start (up to 366 ms); the switcher's first opening (worst 60 ms); memory over its 200 MB budget live
+  (227 MB); live latency to re-measure on an idle machine. GTK 4.24.1's frame-timings warning goes with GTK 03ca5821
+  (4.25.1); the Python helper's accessibility crash with GTK 21d3eb76.
+- **Test isolation** (2026-11-22): tests, drills and scratch scripts run in `tests/sandbox.py`'s private session
+  (own HOME, XDG folders, runtime folder, buses; no display or clipboard; children die with the run) after a scratch
+  script broke the owner's accessibility bus and killed tests leaked 214 daemons; a guard fails the run on any leak or
+  touch of the real session (4 drills). Timing tests judge only on an idle machine (`tests/idle.py`).
 - **Step 3, the bar** (2026-11-22, certified): `crates/neodesk-bar` replaces `src/neodesk/bar/` (WirePlumber through
   gir-generated bindings, `crates/wp`, `crates/wp-sys`); `bar.png`, the 14 flyout goldens, the tray menus,
   tooltips and previews are identical to the Python bar's; the behaviour scenarios run from outside against both
