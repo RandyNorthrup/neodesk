@@ -983,6 +983,14 @@ fn run_for(program: &Path, args: &[&str], timeout: Duration) -> std::io::Result<
 /// # Errors
 /// Not an absolute path, not a VPN file, nmcli missing, refusing or not answering.
 pub fn import_vpn(path_text: &str, home: &Path) -> Res<String> {
+    import_vpn_with(path_text, home, "nmcli", IMPORT_TIMEOUT)
+}
+
+/// [`import_vpn`] with `nmcli` (a name looked up on `PATH`, or a path) and `timeout` (tests pass their own).
+///
+/// # Errors
+/// As [`import_vpn`].
+pub fn import_vpn_with(path_text: &str, home: &Path, nmcli: &str, timeout: Duration) -> Res<String> {
     let strip = neodesk_core::pyrepr::strip;
     let path =
         neodesk_core::config::expand_home(strip(path_text), home).map_err(|err| SettingError(err.to_string()))?;
@@ -991,11 +999,11 @@ pub fn import_vpn(path_text: &str, home: &Path) -> Res<String> {
     let Some(kind) = kind.filter(|_| path.is_file()) else {
         return Err(SettingError::new("choose an existing .ovpn (OpenVPN) or .conf (WireGuard) file"));
     };
-    let Some(nmcli) = tools::which("nmcli") else { return Err(SettingError::new("nmcli is not installed")) };
+    let Some(nmcli) = tools::which(nmcli) else { return Err(SettingError::new("nmcli is not installed")) };
     let file = path.to_string_lossy().into_owned();
     let args = ["connection", "import", "type", kind, "file", file.as_str()];
     let failed = |reason: &str| SettingError(format!("the VPN was not imported: {reason}"));
-    match run_for(&nmcli, &args, IMPORT_TIMEOUT) {
+    match run_for(&nmcli, &args, timeout) {
         Err(err) => Err(failed(&err.to_string())),
         Ok(None) => Err(failed("nmcli did not answer")),
         Ok(Some((false, out, err))) => Err(failed(if strip(&err).is_empty() { strip(&out) } else { strip(&err) })),
@@ -1154,4 +1162,93 @@ fn profiles_of(nm: &Nm, kinds: Option<&[&str]>) -> Vec<Profile> {
         .collect();
     found.sort_by_key(|p| p.name.to_lowercase());
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn nmcli(folder: &Path, script: &str) -> String {
+        let path = folder.join("nmcli");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    }
+
+    #[test]
+    fn a_vpn_file_is_imported_with_nmcli_and_refusals_say_why() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("office.ovpn"), "client\n").unwrap();
+        std::fs::write(home.path().join("Work.CONF"), "[Interface]\n").unwrap();
+        std::fs::write(home.path().join("notes.txt"), "not a VPN").unwrap();
+        let args = home.path().join("args");
+        let record = nmcli(home.path(), &format!("printf '%s\\n' \"$@\" > '{}'", args.display()));
+        let import = |typed: &str, tool: &str| import_vpn_with(typed, home.path(), tool, IMPORT_TIMEOUT);
+        assert_eq!(import(" ~/office.ovpn ", &record), Ok("Imported office".to_owned()));
+        let expected =
+            format!("connection\nimport\ntype\nopenvpn\nfile\n{}\n", home.path().join("office.ovpn").display());
+        assert_eq!(std::fs::read_to_string(&args).unwrap(), expected);
+        assert_eq!(import("~/Work.CONF", &record), Ok("Imported Work".to_owned()));
+        let choose = Err(SettingError::new("choose an existing .ovpn (OpenVPN) or .conf (WireGuard) file"));
+        assert_eq!(import("~/notes.txt", &record), choose);
+        assert_eq!(import("~/missing.ovpn", &record), choose);
+        assert!(import("office.ovpn", &record).unwrap_err().0.contains("must be absolute"));
+        let missing = home.path().join("none").display().to_string();
+        assert_eq!(import("~/office.ovpn", &missing), Err(SettingError::new("nmcli is not installed")));
+        let refusing = nmcli(home.path(), "echo out; echo ' bad file ' >&2; exit 1");
+        assert_eq!(import("~/office.ovpn", &refusing), Err(SettingError::new("the VPN was not imported: bad file")));
+        let quiet = nmcli(home.path(), "echo ' only out '; exit 1");
+        assert_eq!(import("~/office.ovpn", &quiet), Err(SettingError::new("the VPN was not imported: only out")));
+    }
+
+    #[test]
+    fn a_hung_nmcli_is_reported() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("office.ovpn"), "client\n").unwrap();
+        let hung = nmcli(home.path(), "exec /usr/bin/sleep 30");
+        let refused = import_vpn_with("~/office.ovpn", home.path(), &hung, Duration::from_millis(200));
+        assert_eq!(refused, Err(SettingError::new("the VPN was not imported: nmcli did not answer")));
+    }
+
+    #[test]
+    fn a_failed_change_says_what_failed_in_the_services_words() {
+        let error = CallError {
+            name: Some("org.freedesktop.NetworkManager.Failed".into()),
+            message: "GDBus.Error:org.freedesktop.NetworkManager.Failed: no: really".into(),
+        };
+        assert_eq!(Change::Connect.failed(&error), "Connect failed: no: really");
+        assert_eq!(Change::Save.failed(&error), "Save failed: no: really");
+        assert_eq!(
+            [Change::Connect, Change::Disconnect, Change::Forget, Change::Save].map(Change::done),
+            ["Connected", "Disconnected", "Forgotten", "Saved"]
+        );
+    }
+
+    #[test]
+    fn a_new_password_for_a_saved_network_replaces_it() {
+        let text = "{'connection': {'id': <'Home'>}, '802-11-wireless': {'ssid': <[byte 0x48, 0x6f, 0x6d, 0x65]>}}";
+        let variant = glib::Variant::parse(Some(glib::VariantTy::new("a{sa{sv}}").unwrap()), text).unwrap();
+        let mut settings = nm::Settings::new();
+        for setting in variant.iter() {
+            let mut props = dbus::Props::new();
+            for entry in setting.child_value(1).iter() {
+                let inner = entry.child_value(1).as_variant().unwrap();
+                let value = if let Some(id) = inner.str() {
+                    text_value(id)
+                } else {
+                    owned(Value::from(inner.fixed_array::<u8>().unwrap().to_vec())).unwrap()
+                };
+                props.insert(entry.child_value(0).str().unwrap().to_owned(), value);
+            }
+            settings.insert(setting.child_value(0).str().unwrap().to_owned(), props);
+        }
+        let home = nm::Profile { path: "/saved/1".into(), settings };
+        let adapter = ("/wifi".to_owned(), Vec::new());
+        let (_, join) = plan_join("Home", "password1", false, Some(&adapter), std::slice::from_ref(&home)).unwrap();
+        let Join::Replace { profile, point, .. } = join else { panic!("not replaced: {join:?}") };
+        assert_eq!((profile.as_str(), point), ("/saved/1", None));
+        let (_, join) = plan_join("Home", "", false, Some(&adapter), std::slice::from_ref(&home)).unwrap();
+        assert!(matches!(join, Join::Activate { .. }));
+    }
 }

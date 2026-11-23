@@ -536,10 +536,26 @@ pub trait InputMeter {
 }
 
 /// The input level, read from `pw-record` while the Sound page is open: the peak of the last 50 ms.
-#[derive(Default)]
 pub struct Meter {
+    program: String,
+    stop_within: Duration,
     level: Level,
     process: RefCell<Option<Child>>,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self::new("pw-record", METER_STOP)
+    }
+}
+
+impl Meter {
+    /// A meter recording with `program` (a name looked up on `PATH`, or a path), which has `stop_within` to stop
+    /// when asked (tests pass their own).
+    #[must_use]
+    pub fn new(program: &str, stop_within: Duration) -> Self {
+        Self { program: program.to_owned(), stop_within, level: Level::default(), process: RefCell::new(None) }
+    }
 }
 
 /// The peak of 16-bit native-endian samples, 0 to 1 (None without a whole sample).
@@ -577,7 +593,7 @@ impl InputMeter for Meter {
 
     fn start(&self, target: &str) {
         self.stop();
-        let Some(tool) = tools::which("pw-record") else { return };
+        let Some(tool) = tools::which(&self.program) else { return };
         let mut command = Command::new(tool);
         command.args(["--rate", &METER_RATE.to_string(), "--channels", "1", "--format", "s16"]);
         if !target.is_empty() {
@@ -599,7 +615,7 @@ impl InputMeter for Meter {
                 nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(0)),
                 nix::sys::signal::Signal::SIGTERM,
             );
-            if !matches!(child.wait_timeout(METER_STOP), Ok(Some(_))) {
+            if !matches!(child.wait_timeout(self.stop_within), Ok(Some(_))) {
                 let _ = child.kill(); // it did not stop: the Python meter raised here
                 let _ = child.wait();
             }
@@ -617,7 +633,13 @@ impl Watch {
     /// Start following PipeWire; does nothing when pactl is missing.
     #[must_use]
     pub fn new(changed: Rc<dyn Fn()>) -> Self {
-        let process = tools::follow_lines(&["pactl", "subscribe"], move |line| {
+        Self::following("pactl", changed)
+    }
+
+    /// Follow `pactl` (a name looked up on `PATH`, or a path: tests pass their own).
+    #[must_use]
+    pub fn following(pactl: &str, changed: Rc<dyn Fn()>) -> Self {
+        let process = tools::follow_lines(&[pactl, "subscribe"], move |line| {
             if WATCHED.iter().any(|kind| line.contains(kind)) {
                 changed();
             }
@@ -627,7 +649,7 @@ impl Watch {
 
     /// Whether it follows PipeWire (pactl was found).
     #[must_use]
-    pub fn following(&self) -> bool {
+    pub fn is_following(&self) -> bool {
         self.process.is_some()
     }
 
@@ -642,5 +664,147 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::connected::fakes::{Recorder, pipewire_dump};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    fn tool(folder: &Path, name: &str, script: &str) -> String {
+        let path = folder.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    }
+
+    /// Until `done` or [`WAIT`] (true when done).
+    fn until(done: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + WAIT;
+        while !done() {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    #[test]
+    fn devices_streams_and_cards_are_read() {
+        let snapshot = parse(&pipewire_dump()).unwrap();
+        let wired = snapshot.devices.iter().find(|d| d.description == "Wired headphones").unwrap();
+        assert_eq!((wired.volume(), wired.balance(), wired.muted), (0.5, -0.4, true));
+        let apps: Vec<(&str, f64, bool)> =
+            snapshot.streams.iter().map(|s| (s.app.as_str(), s.volume, s.muted)).collect();
+        assert_eq!(apps, [("Firefox", 1.0, false), ("Firefox", 0.6, true), ("mpv", 0.8, false)]);
+    }
+
+    #[test]
+    fn unreadable_and_malformed_state_is_reported() {
+        let node = r#"[{"type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink"}}}]"#;
+        let named =
+            r#"[{"id": "sixty", "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink"}}}]"#;
+        let keyless = r#"[{"type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"},
+            "metadata": [{"value": {"name": "alsa_output.speaker"}}]}]"#;
+        for dump in ["{not json", r#"{"a": 1}"#, node, named, keyless] {
+            assert_eq!(parse(dump), Err(SettingError::new(UNREADABLE)), "{dump}");
+        }
+    }
+
+    #[test]
+    fn priority_is_written_as_wireplumber_rules_and_read_back() {
+        let home = tempfile::tempdir().unwrap();
+        let recorder = Recorder::new("[]");
+        let sound = Sound::new(home.path(), recorder.runner());
+        assert_eq!(sound.priority(), Vec::<String>::new());
+        let names = vec!["bluez_output.headphones".to_owned(), "odd \"name\"".to_owned()];
+        assert_eq!(sound.set_priority(&names), Ok("Device priority saved".to_owned()));
+        let text = std::fs::read_to_string(sound.priority_path()).unwrap();
+        assert!(text.contains("node.name = \"odd \\\"name\\\"\""), "quoted, so a name cannot break out of the rule");
+        assert!(text.contains("priority.session = 1990"));
+        assert_eq!(sound.priority(), names);
+        assert_eq!(recorder.calls(), [vec!["systemctl", "--user", "restart", "wireplumber.service"]]);
+        for broken in ["# neodesk-order: {broken\n", "# neodesk-order: 5\n", "# neodesk-order: \"ab\"\n"] {
+            std::fs::write(sound.priority_path(), broken).unwrap();
+            assert!(sound.priority().is_empty(), "{broken}");
+        }
+        std::fs::write(sound.priority_path(), b"# neodesk-order: [\"\xff\"]\n").unwrap();
+        assert!(sound.priority().is_empty(), "not UTF-8");
+    }
+
+    #[test]
+    fn an_unwritable_priority_file_is_reported() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("config");
+        std::fs::write(&config, "a file where the folder goes").unwrap();
+        let recorder = Recorder::new("[]");
+        let refused = Sound::new(&config, recorder.runner()).set_priority(&["alsa_output.speaker".to_owned()]);
+        let path = config.join("wireplumber/wireplumber.conf.d").join(PRIORITY_FILE);
+        assert_eq!(refused, Err(SettingError(format!("{} cannot be written: Not a directory", path.display()))));
+        assert_eq!(recorder.calls(), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn the_meter_reads_the_peak_level() {
+        let folder = tempfile::tempdir().unwrap();
+        // 800 silent samples, then one odd byte and the rest of a half-scale sample (0x4000) in a later write
+        let script = "printf '%01601d' 0 | tr 0 '\\000'; /usr/bin/sleep 0.2; printf '\\100'; exec /usr/bin/sleep 30";
+        let meter = Meter::new(&tool(folder.path(), "pw-record", script), METER_STOP);
+        meter.start("alsa_input.mic");
+        let level = meter.level();
+        assert!(until(|| level.get() > 0.0));
+        assert!((level.get() - 0.5).abs() < 1e-9);
+        meter.stop();
+        assert!(level.get().abs() < f64::EPSILON);
+        let missing = Meter::new(&folder.path().join("none").display().to_string(), METER_STOP);
+        missing.start("");
+        assert!(missing.level().get().abs() < f64::EPSILON, "no recorder: the meter stays at zero");
+    }
+
+    #[test]
+    fn a_recorder_that_ignores_stop_is_killed() {
+        let folder = tempfile::tempdir().unwrap();
+        let script = "trap '' TERM; printf '\\000\\100'; exec /usr/bin/sleep 30";
+        let meter = Meter::new(&tool(folder.path(), "pw-record", script), Duration::from_millis(200));
+        meter.start("");
+        let level = meter.level();
+        assert!(until(|| level.get() > 0.0), "the trap is set once the sample arrives");
+        let started = Instant::now();
+        meter.stop();
+        assert!(started.elapsed() < WAIT, "stopped (killed) instead of waiting for ever");
+        assert!(meter.process.borrow().is_none());
+        assert!(level.get().abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_watch_reports_relevant_changes_only() {
+        let folder = tempfile::tempdir().unwrap();
+        let script = "echo \"Event 'change' on client #5\"; echo \"Event 'new' on sink-input #9\"; \
+                      echo \"Event 'change' on sink #1\"";
+        let pactl = tool(folder.path(), "pactl", script);
+        let context = glib::MainContext::new();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        context
+            .with_thread_default(|| {
+                let counted = Rc::clone(&changes);
+                let watch = Watch::following(&pactl, Rc::new(move || counted.set(counted.get() + 1)));
+                assert!(watch.is_following());
+                let deadline = Instant::now() + WAIT;
+                while changes.get() < 2 && Instant::now() < deadline {
+                    if !context.iteration(false) {
+                        std::thread::sleep(Duration::from_millis(10)); // nothing to dispatch yet
+                    }
+                }
+            })
+            .unwrap();
+        assert_eq!(changes.get(), 2, "the sink-input and the sink, not the client");
+        let missing = Watch::following(&folder.path().join("none").display().to_string(), Rc::new(|| {}));
+        assert!(!missing.is_following());
     }
 }

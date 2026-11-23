@@ -438,11 +438,12 @@ impl Broker {
             remember_label: Some("Save password".to_owned()),
         };
         self.pending.borrow_mut().push(Rc::clone(request));
-        let (broker, answered) = (self.this.clone(), Rc::clone(request));
+        // the prompt holds the broker until it is answered, as the Python prompt's callback held it
+        let (broker, answered) = (self.this.upgrade(), Rc::clone(request));
         let id = (self.ask)(
             view,
             Box::new(move |answer| {
-                if let Some(broker) = broker.upgrade() {
+                if let Some(broker) = broker {
                     broker.answered(&answered, &keys, answer);
                 }
             }),
@@ -692,4 +693,276 @@ pub fn broker(desktop: &Rc<Desktop>, nm: &Rc<Nm>, report: Rc<dyn Fn(&str)>) -> R
         Rc::new(move |request, keys, saved| save_flags(&nm, request, keys, &flags_report, saved)),
         report,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UUID: &str = "0b6a7a6e-1111-4c2b-9f00-000000000001";
+
+    fn wifi(key_mgmt: &str) -> Connection {
+        Connection { id: "HomeNet".into(), uuid: UUID.into(), key_mgmt: Some(key_mgmt.into()), ..Connection::default() }
+    }
+
+    fn vpn(data: &[(&str, &str)], secrets: &[(&str, &str)]) -> Connection {
+        let pairs = |items: &[(&str, &str)]| items.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+        Connection {
+            id: "Office".into(),
+            uuid: UUID.into(),
+            vpn_data: Some(pairs(data)),
+            vpn_secrets: pairs(secrets),
+            ..Connection::default()
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeKeyring {
+        saved: RefCell<HashMap<(String, String, String), String>>,
+        refuse: bool,
+    }
+
+    impl SecretStore for FakeKeyring {
+        fn get(&self, uuid: &str, setting: &str, key: &str) -> Option<String> {
+            self.saved.borrow().get(&(uuid.into(), setting.into(), key.into())).cloned()
+        }
+
+        fn put(&self, uuid: &str, setting: &str, key: &str, value: &str, _label: &str) -> Result<(), String> {
+            if self.refuse {
+                return Err("The keyring is locked".into());
+            }
+            self.saved.borrow_mut().insert((uuid.into(), setting.into(), key.into()), value.into());
+            Ok(())
+        }
+
+        fn clear(&self, uuid: &str, setting: Option<&str>, key: Option<&str>) {
+            self.saved
+                .borrow_mut()
+                .retain(|(u, s, k), _| !(u == uuid && setting.is_none_or(|w| w == s) && key.is_none_or(|w| w == k)));
+        }
+    }
+
+    type Reply = Result<String, (AgentError, String)>;
+
+    type Prompted = Rc<RefCell<Vec<(QuestionView, Option<OnAnswer>)>>>;
+
+    #[derive(Default)]
+    struct Harness {
+        keyring: Rc<FakeKeyring>,
+        asked: Prompted,
+        withdrawn: Rc<RefCell<Vec<QuestionId>>>,
+        flags_saved: Rc<RefCell<Vec<bool>>>,
+        reported: Rc<RefCell<Vec<String>>>,
+        replies: Rc<RefCell<Vec<Reply>>>,
+    }
+
+    impl Harness {
+        fn broker(&self) -> Rc<Broker> {
+            let (asked, withdrawn, flags, reported) = (
+                Rc::clone(&self.asked),
+                Rc::clone(&self.withdrawn),
+                Rc::clone(&self.flags_saved),
+                Rc::clone(&self.reported),
+            );
+            Broker::new(
+                Rc::new(move |question, on_answer| {
+                    asked.borrow_mut().push((question, Some(on_answer)));
+                    u64::try_from(asked.borrow().len()).unwrap()
+                }),
+                Rc::new(move |id| withdrawn.borrow_mut().push(id)),
+                Rc::clone(&self.keyring) as Rc<dyn SecretStore>,
+                Rc::new(move |_, _, saved| flags.borrow_mut().push(saved)),
+                Rc::new(move |message| reported.borrow_mut().push(message.to_owned())),
+            )
+        }
+
+        fn request(&self, connection: Connection, setting: &str, flags: u32, hints: &[&str]) -> Rc<Request> {
+            let replies = Rc::clone(&self.replies);
+            let hints = hints.iter().map(|h| (*h).to_owned()).collect();
+            Request::new(
+                connection,
+                "/org/freedesktop/NetworkManager/Settings/1",
+                setting,
+                hints,
+                flags,
+                Box::new(move |answer| {
+                    replies.borrow_mut().push(answer.map(|secrets| secrets.print(true).to_string()));
+                }),
+            )
+        }
+
+        fn answer(&self, index: usize, answer: Option<Answer>) {
+            let on_answer = self.asked.borrow_mut()[index].1.take().unwrap();
+            on_answer(answer);
+        }
+    }
+
+    #[allow(clippy::unnecessary_wraps)] // the answer as the prompt hands it over
+    fn answer(values: &[(&str, &str)], remember: bool) -> Option<Answer> {
+        Some(Answer { values: values.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(), remember })
+    }
+
+    #[allow(clippy::unnecessary_wraps)] // a reply, as the agent sends it
+    fn error(code: AgentError, message: &str) -> Reply {
+        Err((code, message.to_owned()))
+    }
+
+    #[allow(clippy::unnecessary_wraps)] // a reply, as the agent sends it
+    fn psk(value: &str) -> Reply {
+        Ok(format!("{{'802-11-wireless-security': {{'psk': <'{value}'>}}}}"))
+    }
+
+    #[test]
+    fn a_saved_password_is_used_without_asking() {
+        let h = Harness::default();
+        h.keyring.put(UUID, WIFI_SECURITY, "psk", "hunter22", "").unwrap();
+        h.broker().handle(&h.request(wifi("wpa-psk"), WIFI_SECURITY, 0, &[]));
+        assert_eq!(*h.replies.borrow(), [psk("hunter22")]);
+        assert!(h.asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn without_permission_to_ask_an_unsaved_password_is_refused() {
+        let h = Harness::default();
+        h.broker().handle(&h.request(wifi("wpa-psk"), WIFI_SECURITY, 0, &[]));
+        assert_eq!(*h.replies.borrow(), [error(AgentError::NoSecrets, "not saved")]);
+        assert!(h.asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn asks_and_saves_when_the_user_chooses_to() {
+        let h = Harness::default();
+        let broker = h.broker();
+        broker.handle(&h.request(wifi("sae"), WIFI_SECURITY, ALLOW_INTERACTION, &[]));
+        assert!(h.replies.borrow().is_empty(), "waits for the user; does not block or answer early");
+        let question = h.asked.borrow()[0].0.clone();
+        assert_eq!(question.title, "HomeNet");
+        assert_eq!(question.message, "Wi-Fi: enter the password to connect");
+        assert_eq!(
+            question.fields,
+            [FieldView { key: "psk".into(), label: "Password".into(), secret: true, value: String::new() }]
+        );
+        assert_eq!(
+            (question.confirm_label.as_str(), question.remember_label.as_deref()),
+            ("Connect", Some("Save password"))
+        );
+        assert_eq!(broker.pending(), 1);
+        h.answer(0, answer(&[("psk", "correct horse")], true));
+        assert_eq!(*h.replies.borrow(), [psk("correct horse")]);
+        assert_eq!(h.keyring.get(UUID, WIFI_SECURITY, "psk").as_deref(), Some("correct horse"));
+        assert_eq!(*h.flags_saved.borrow(), [true]);
+        assert_eq!(broker.pending(), 0);
+    }
+
+    #[test]
+    fn ask_every_time_clears_an_old_saved_password() {
+        let h = Harness::default();
+        h.keyring.put(UUID, WIFI_SECURITY, "psk", "old", "").unwrap();
+        h.broker().handle(&h.request(wifi("wpa-psk"), WIFI_SECURITY, ALLOW_INTERACTION | REQUEST_NEW, &[]));
+        assert!(h.asked.borrow()[0].0.message.starts_with("The password was not accepted. "));
+        h.answer(0, answer(&[("psk", "new password")], false));
+        assert!(h.keyring.saved.borrow().is_empty());
+        assert_eq!(*h.flags_saved.borrow(), [false]);
+    }
+
+    #[test]
+    fn dismissing_cancels_and_answers_once() {
+        let h = Harness::default();
+        let request = h.request(wifi("wpa-psk"), WIFI_SECURITY, ALLOW_INTERACTION, &[]);
+        h.broker().handle(&request);
+        h.answer(0, None);
+        request.reply(Ok(secrets_variant(WIFI_SECURITY, &[])));
+        assert_eq!(*h.replies.borrow(), [error(AgentError::UserCanceled, "dismissed")]);
+    }
+
+    #[test]
+    fn networkmanager_cancelling_withdraws_the_prompt() {
+        let h = Harness::default();
+        let broker = h.broker();
+        broker.handle(&h.request(wifi("wpa-psk"), WIFI_SECURITY, ALLOW_INTERACTION, &[]));
+        broker.cancel("/org/freedesktop/NetworkManager/Settings/1", "some-other-setting");
+        assert!(h.withdrawn.borrow().is_empty());
+        broker.cancel("/org/freedesktop/NetworkManager/Settings/1", WIFI_SECURITY);
+        assert_eq!(*h.withdrawn.borrow(), [1]);
+        assert_eq!(*h.replies.borrow(), [error(AgentError::AgentCanceled, "cancelled by NetworkManager")]);
+        assert_eq!(broker.pending(), 0);
+    }
+
+    #[test]
+    fn secrets_this_agent_cannot_ask_for_are_declined() {
+        for key_mgmt in ["wpa-eap", "none"] {
+            let h = Harness::default();
+            h.broker().handle(&h.request(wifi(key_mgmt), WIFI_SECURITY, ALLOW_INTERACTION, &[]));
+            assert_eq!(*h.replies.borrow(), [error(AgentError::NoSecrets, "nothing this agent can ask")]);
+            assert!(h.asked.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn vpn_hints_messages_and_flags() {
+        let hints = |h: &[&str]| h.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let asked = needed(&vpn(&[], &[]), VPN, &hints(&["password", "x-vpn-message:Enter your office password"]));
+        assert_eq!(asked, (vec!["password".to_owned()], "Enter your office password".to_owned()));
+        assert_eq!(needed(&vpn(&[("connection-type", "password-tls")], &[]), VPN, &[]).0, ["password"]);
+        assert_eq!(needed(&vpn(&[("connection-type", "tls")], &[]), VPN, &[]).0, Vec::<String>::new());
+        let not_required = vpn(&[("password-flags", "4")], &[]);
+        assert_eq!(needed(&not_required, VPN, &hints(&["password", "cert-pass"])).0, ["cert-pass"]);
+        let malformed = vpn(&[("password-flags", "often")], &[]);
+        assert_eq!(needed(&malformed, VPN, &hints(&["password"])).0, ["password"], "not a number: no flags");
+        assert_eq!(needed(&vpn(&[("password-flags", " 4 ")], &[]), VPN, &hints(&["password"])).0, Vec::<String>::new());
+        let answer = secrets_variant(VPN, &[("password".into(), "p".into())]);
+        assert_eq!(answer.print(true).as_str(), "{'vpn': {'secrets': <{'password': 'p'}>}}");
+    }
+
+    #[test]
+    fn agent_owned_vpn_secrets_another_tool_saves_are_kept_and_deleted_ones_forgotten() {
+        let h = Harness::default();
+        let broker = h.broker();
+        let connection =
+            vpn(&[("password-flags", "1"), ("otp-flags", "2")], &[("password", "s3cret"), ("otp", "123456")]);
+        broker.save_secrets(&connection);
+        let saved: Vec<String> = h.keyring.saved.borrow().values().cloned().collect();
+        assert_eq!(saved, ["s3cret"], "never a not-saved one");
+        broker.delete_secrets(&connection);
+        assert!(h.keyring.saved.borrow().is_empty());
+        broker.save_secrets(&wifi("wpa-psk"));
+        assert!(h.keyring.saved.borrow().is_empty(), "Wi-Fi secrets are not kept here");
+    }
+
+    #[test]
+    fn a_keyring_that_refuses_is_reported_and_networkmanager_still_answered() {
+        let h =
+            Harness { keyring: Rc::new(FakeKeyring { refuse: true, ..FakeKeyring::default() }), ..Harness::default() };
+        h.broker().handle(&h.request(wifi("wpa-psk"), WIFI_SECURITY, ALLOW_INTERACTION, &[]));
+        h.answer(0, answer(&[("psk", "correct horse")], true));
+        assert_eq!(*h.reported.borrow(), ["The password for HomeNet could not be saved: The keyring is locked"]);
+        assert_eq!(*h.replies.borrow(), [psk("correct horse")]);
+    }
+
+    #[test]
+    fn the_connection_records_how_its_secrets_are_kept() {
+        let mut settings = nm::Settings::new();
+        settings.insert(WIFI_SECURITY.into(), neodesk_services::dbus::Props::new());
+        let wifi_saved = flagged(&settings, WIFI_SECURITY, &["psk".into()], true);
+        assert_eq!(wifi_saved[WIFI_SECURITY].get("psk-flags"), Some(&OwnedValue::from(AGENT_OWNED)));
+        let vpn_asked = flagged(&nm::Settings::new(), VPN, &["password".into(), "otp".into()], false);
+        let data = <HashMap<String, String>>::try_from(vpn_asked[VPN]["data"].try_clone().unwrap()).unwrap();
+        let expected: HashMap<String, String> =
+            [("password-flags".into(), "2".into()), ("otp-flags".into(), "2".into())].into_iter().collect();
+        assert_eq!(data, expected);
+    }
+
+    #[test]
+    fn a_connection_reads_from_networkmanagers_dictionary() {
+        let text = format!(
+            "{{'connection': {{'id': <'Office'>, 'uuid': <'{UUID}'>}}, 'vpn': {{'data': <{{'connection-type': \
+             'password'}}>, 'secrets': <{{'password': 'p'}}>}}, '802-11-wireless-security': {{'key-mgmt': <'sae'>}}}}"
+        );
+        let parsed = glib::Variant::parse(Some(glib::VariantTy::new("a{sa{sv}}").unwrap()), &text).unwrap();
+        let connection = Connection::from_variant(&parsed);
+        assert_eq!((connection.id.as_str(), connection.uuid.as_str()), ("Office", UUID));
+        assert_eq!(connection.vpn_data, Some(vec![("connection-type".to_owned(), "password".to_owned())]));
+        assert_eq!(connection.vpn_secrets, [("password".to_owned(), "p".to_owned())]);
+        assert_eq!(connection.key_mgmt.as_deref(), Some("sae"));
+    }
 }

@@ -52,7 +52,7 @@ fn outcome<T>(result: Res<T>, shown: impl FnOnce(T) -> Value) -> Value {
     }
 }
 
-fn failed(message: String) -> Value {
+fn failed(message: &str) -> Value {
     json!({"error": message})
 }
 
@@ -440,8 +440,8 @@ fn each_edit_is_checked_and_saved_as_the_reference_did() {
     for case in list(&cases()["edits"]) {
         let change = edit(text(&case["edit"]), list(&case["args"]));
         let found = match (change.check(), case["profile"].as_str()) {
-            (Err(err), _) => failed(err.0),
-            (Ok(_), None) => failed("that connection no longer exists".to_owned()),
+            (Err(err), _) => failed(&err.0),
+            (Ok(_), None) => failed("that connection no longer exists"),
             (Ok(checked), Some(profile)) => {
                 outcome(net::edited(&settings(profile), &checked), |saved| details_json(&net::details_of(&saved)))
             }
@@ -472,15 +472,15 @@ fn bluetooth_devices_names_and_codes_read_as_the_reference_read_them() {
     }
     for case in list(&bluetooth["names"]) {
         let found = match bt::check_name(text(&case["name"])) {
-            Ok(_) => failed("no Bluetooth adapter (is bluetooth.service running?)".to_owned()),
-            Err(err) => failed(err.0),
+            Ok(_) => failed("no Bluetooth adapter (is bluetooth.service running?)"),
+            Err(err) => failed(&err.0),
         };
         assert_eq!(found, case["result"], "{case}");
     }
     for case in list(&bluetooth["passkeys"]) {
         let found = match bt::passkey(text(&case["text"])) {
             Ok(code) => json!({"ok": code}),
-            Err(err) => failed(err),
+            Err(err) => failed(&err),
         };
         assert_eq!(found, case["result"], "{case}");
     }
