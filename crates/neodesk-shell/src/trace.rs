@@ -79,3 +79,21 @@ pub fn frame(window: &impl IsA<gtk::Widget>) {
         handlers.borrow_mut().push(id);
     }
 }
+
+thread_local! {
+    static STARTED: Cell<Option<f64>> = const { Cell::new(None) };
+}
+
+/// Note that the process has started (the first thing `main` does), for [`startup`].
+pub fn process_started() {
+    STARTED.with(|started| started.set(Some(latency::now())));
+}
+
+/// Log a start-up `step` with the time since the process started (with tracing on).
+pub fn startup(step: &str) {
+    if !enabled() {
+        return;
+    }
+    let Some(started) = STARTED.with(Cell::get) else { return };
+    glib::g_message!("neodesk-shell", "start +{:.1} ms {step}", (latency::now() - started) * 1000.0);
+}

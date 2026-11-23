@@ -469,12 +469,32 @@ class Dock:
         if self.is_open:
             return
         self.is_open = True
-        self.catcher.set_visible(True)
-        layer_shell.set_layer(self.window, layer_shell.Layer.OVERLAY)  # stays above the catcher
+        layer_shell.set_layer(self.window, layer_shell.Layer.OVERLAY)  # above the catcher
         layer_shell.set_keyboard(self.window, layer_shell.Keyboard.ON_DEMAND)
         self._update_input_region()
         self._animate()
+        self._show_catcher_under()
         self.tiles[self.apex][0].grab_focus()
+
+    def _show_catcher_under(self) -> None:
+        """Show the click catcher once the dock's frame on the overlay layer is committed: it maps under the dock.
+
+        Shown at once (the dock's layer change is committed only with its next frame), it mapped above the dock for
+        a moment: a pointer resting on the dock left it for the catcher, and the open dock closed itself with the
+        pointer still on it (the compositor sends no enter until the pointer moves).
+        """
+        clock = self.window.get_frame_clock()
+        if clock is None:
+            self.catcher.set_visible(True)
+            return
+        handler = 0
+
+        def painted(painted_clock: Gdk.FrameClock) -> None:
+            painted_clock.disconnect(handler)
+            if self.is_open:
+                self.catcher.set_visible(True)
+
+        handler = clock.connect("after-paint", painted)
 
     def close(self) -> None:
         """Hide the tiles at once (closing is instant: only opening is animated)."""

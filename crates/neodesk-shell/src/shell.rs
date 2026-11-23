@@ -13,7 +13,7 @@ use gtk::prelude::*;
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::compositor::hyprland_settings::{Bind, Store};
 use neodesk_core::config::{self, Config, Value as ConfigValue};
-use neodesk_core::desktop_entries::{self, App};
+use neodesk_core::desktop_entries::App;
 use neodesk_core::ipc::{self, Handler};
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::model;
@@ -22,6 +22,7 @@ use neodesk_services::compositor::Outputs;
 use serde_json::{Map, Value, json};
 
 use crate::all_apps::sheet::{self, AllApps};
+use crate::apps::Apps;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
@@ -36,6 +37,7 @@ use crate::power_menu::window::PowerMenu;
 use crate::switcher::model::{VIEWS, View};
 use crate::switcher::window::{self as switcher_window, Switcher};
 use crate::ui::style::{NoDisplay, Stylesheet};
+use crate::ui::warmup;
 use crate::wallpaper::Wallpaper;
 
 /// What `ping` reports as the version (the Python package's, which both implementations share).
@@ -90,6 +92,7 @@ struct Surfaces {
     power_menu: PowerMenu,
     switcher: Switcher,
     dock: Dock,
+    apps: Apps,
     applied: RefCell<Config>,
 }
 
@@ -150,43 +153,45 @@ impl Shell {
             Config::default()
         });
         let latency = Latency::default();
+        let apps = Apps::new(); // read once here, again on a worker when they change; every surface shares them
         let theme =
             model::builtin(&cfg.appearance.theme).or_else(|_| model::builtin("rose-gold")).map_err(|_| NoDisplay)?;
         let stylesheet = Stylesheet::new(theme.clone(), cfg.appearance.clone())?;
+        crate::trace::startup("stylesheet");
         neodesk_services::theming::use_theme(theme.clone()); // the recreated surfaces (the key OSD) in the theme
         let osd = Self::osd(display);
+        crate::trace::startup("key OSD made");
         let power_menu = PowerMenu::new(display, power_actions::run);
-        let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir());
+        crate::trace::startup("power menu made");
+        let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir(), apps.clone());
+        crate::trace::startup("switcher made");
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
-        let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Outputs::follow());
+        crate::trace::startup("wallpaper made");
+        let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Outputs::follow(), apps.clone());
+        crate::trace::startup("launcher made");
         let reduced = cfg.appearance.animations != "full";
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
-        let sheet = Self::all_apps(dirs, &dock_cell);
+        let sheet = Self::all_apps(dirs, &dock_cell, &apps);
+        crate::trace::startup("All applications made");
         let config_home = dirs.clone();
         let env = dock_window::Env {
             launch: Rc::new(launch_app),
-            installed: Rc::new(desktop_entries::installed),
+            installed: Rc::new({
+                let apps = apps.clone();
+                move || apps.current().installed.clone()
+            }),
             resolve: Rc::new(move |settings, apps| resolve_pins(settings, apps, &config_home)),
         };
         let dock = Dock::new(theme, cfg.dock.clone(), reduced, env, sheet.clone());
         dock.set_sheet_radius(cfg.appearance.corner_radius);
         dock_cell.replace(Some(dock.clone()));
-        let prepare = (sheet.clone(), display.clone(), dock.clone());
-        glib::idle_add_local_once(move || {
-            prepare.0.prepare(&prepare.1, prepare.2.window().scale_factor());
-            prepare.2.rehearse_sheet();
-        });
-        let rehearsed = switcher.clone();
-        glib::idle_add_local_once(move || rehearsed.prepare());
-        let warm = launcher.clone();
-        glib::idle_add_local_once(move || warm.prepare());
-        if let Some(osd) = osd.clone() {
-            glib::idle_add_local_once(move || osd.prepare());
-        }
-        dock.set_pins(&resolve_pins(&cfg.dock, &desktop_entries::installed(), dirs));
-        dock.follow_installed_apps();
+        crate::trace::startup("dock made");
+        Self::warm_up(osd.as_ref(), &launcher, &sheet, &dock, &switcher, display);
+        dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
+        dock.follow_installed_apps(&apps);
         dock.show();
+        crate::trace::startup("dock shown");
         let surfaces = Rc::new(Surfaces {
             latency,
             stylesheet: RefCell::new(stylesheet),
@@ -196,6 +201,7 @@ impl Shell {
             power_menu,
             switcher,
             dock,
+            apps,
             applied: RefCell::new(cfg.clone()),
         });
         let weak = Rc::downgrade(&surfaces);
@@ -217,6 +223,7 @@ impl Shell {
                 "could not bind the dock key in Hyprland; tapping Super will not open the dock: {err}"
             );
         }
+        crate::trace::startup("dock key bound");
         let handover = Handover::start(dirs)
             .map_err(|err| {
                 glib::g_critical!(
@@ -225,14 +232,47 @@ impl Shell {
                 );
             })
             .ok();
+        crate::trace::startup("Python helper started");
         let handlers = surfaces.handlers();
         Ok(Self { surfaces, handlers, handover, _follow: follow, _dock: dock_cell })
     }
 
-    fn all_apps(dirs: &XdgDirs, dock: &Rc<RefCell<Option<Dock>>>) -> AllApps {
+    /// The surfaces get ready in steps, below the socket, input and drawing ([`warmup`]): the key OSD first
+    /// (its keys are the ones pressed right after login), then the launcher, the dock's All applications and the
+    /// switcher.
+    fn warm_up(
+        osd: Option<&Osd>,
+        launcher: &Launcher,
+        sheet: &AllApps,
+        dock: &Dock,
+        switcher: &Switcher,
+        display: &gtk::gdk::Display,
+    ) {
+        if let Some(osd) = osd.cloned() {
+            warmup::then(move || osd.prepare());
+        }
+        let warm = launcher.clone();
+        warmup::then(move || {
+            crate::trace::startup("warm-up: the launcher");
+            warm.prepare();
+        });
+        warmup::then(|| crate::trace::startup("warm-up: All applications"));
+        let scaled = dock.clone();
+        warmup::add(sheet.prepare_steps(display, move || scaled.window().scale_factor()));
+        warmup::then(|| crate::trace::startup("warm-up: the dock draws All applications"));
+        warmup::add(dock.rehearse_sheet());
+        let prepared = switcher.clone();
+        warmup::then(move || {
+            crate::trace::startup("warm-up: the switcher");
+            prepared.prepare();
+        });
+    }
+
+    fn all_apps(dirs: &XdgDirs, dock: &Rc<RefCell<Option<Dock>>>, apps: &Apps) -> AllApps {
         let (closing, pinning) = (Rc::downgrade(dock), Rc::downgrade(dock));
-        let pin_dirs = dirs.clone();
+        let (pin_dirs, pin_apps) = (dirs.clone(), apps.clone());
         AllApps::new(sheet::Env {
+            apps: apps.clone(),
             dirs: dirs.clone(),
             launch: Rc::new(launch_app),
             uninstall: Arc::new(|info| packages::uninstall(info, &neodesk_core::helper::run_status)),
@@ -242,7 +282,7 @@ impl Shell {
                     .and_then(|c| c.with_value("dock", "pinned", &ConfigValue::List(pinned)))
                     .map(|c| c.dock);
                 match settings {
-                    Ok(settings) => dock.set_pins(&resolve_pins(&settings, &desktop_entries::installed(), &pin_dirs)),
+                    Ok(settings) => dock.set_pins(&resolve_pins(&settings, &pin_apps.current().installed, &pin_dirs)),
                     Err(err) => glib::g_warning!("neodesk-shell", "the dock keeps its pins: {err}"),
                 }
             }),
@@ -319,7 +359,7 @@ impl Surfaces {
             return;
         }
         let previous = self.applied.replace(changed.clone());
-        self.dock.apply_settings(changed.dock.clone(), &desktop_entries::installed());
+        self.dock.apply_settings(changed.dock.clone(), &self.apps.current().installed);
         self.dock.set_reduced_motion(changed.appearance.animations != "full");
         self.launcher.set_settings(changed.search.clone());
         self.wallpaper.update(changed.wallpaper.clone());

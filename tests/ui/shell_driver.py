@@ -101,6 +101,7 @@ class Shell:
     launched: Path
     input: subprocess.Popen[str]
     helpers: list[subprocess.Popen[bytes]] = field(default_factory=list)
+    started: float = 0.0  # when the process was started (time.monotonic)
 
     @property
     def socket(self) -> Path:
@@ -298,6 +299,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     apps: dict[str, str] | None = None,
     ready_line: str | None = None,
     programs: dict[str, str] | None = None,
+    wait: bool = True,
 ) -> Iterator[Shell]:
     """Start the native desktop process (or ``command``, the reference) in a headless Sway; stop it all on exit.
 
@@ -305,7 +307,8 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     in a systemd scope are recorded (``Shell.launches``) and, with ``run_launched``, also run. ``apps`` adds desktop
     entries (file name: text) to the fixture apps. A ``command`` that serves no socket (a test program) is ready once
     it prints ``ready_line``; ``Shell.tell`` writes a line to its input. ``programs`` puts scripts (name: text) first
-    on the process's PATH, in place of the system's programs of those names (a fake grim).
+    on the process's PATH, in place of the system's programs of those names (a fake grim). Without ``wait`` it is
+    yielded as soon as it is started, not once it answers.
     """
     with headless_sway(tmp_path, gpu=gpu) as session:
         home, data, tools = tmp_path / "home", tmp_path / "data", tmp_path / "bin"
@@ -350,6 +353,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
             msg = "the test keyboard and pointer did not start"
             raise RuntimeError(msg)
         log = tmp_path / "shell.log"
+        began = time.monotonic()
         with log.open("w") as out:
             process = subprocess.Popen(  # noqa: S603 - the repository's own binary, or the reference
                 command or [str(BINARY)],
@@ -359,9 +363,11 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
                 stderr=subprocess.STDOUT,
                 text=True,
             )
-        shell = Shell(session, home, data, env, process, log, launched, devices, helpers)
+        shell = Shell(session, home, data, env, process, log, launched, devices, helpers, began)
         try:
             started = (lambda: ready_line in shell.output()) if ready_line else shell.answers
+            if not wait:  # the caller times its own requests from the start (Shell.started)
+                started = lambda: True  # noqa: E731 - one more readiness test, as the two above
             if not wait_for(started, READY_TIMEOUT_S) or process.poll() is not None:
                 msg = f"neodesk-shell did not start: {log.read_text(encoding='utf-8')[-3000:]}"
                 raise RuntimeError(msg)

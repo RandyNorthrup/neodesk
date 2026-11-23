@@ -141,6 +141,24 @@ def test_the_dock_rests_wakes_opens_and_closes(tmp_path: Path) -> None:
         assert wait_for(lambda: sorted(tiles_when_opened()) == rebuilt), "new pins rebuild"
 
 
+LEAVE_CLOSE_S = 1.2  # crates/neodesk-shell/src/dock/window.rs LEAVE_CLOSE: the open dock closes this long after
+OPENINGS = 4  # the click catcher once mapped above the dock now and then, depending on which surface committed first
+
+
+def test_the_dock_opened_under_a_resting_pointer_stays_open(tmp_path: Path) -> None:
+    """A key opens the dock where the pointer rests: the click catcher under it must not take the pointer away."""
+    with running(tmp_path, config(PINS, QUIET)) as shell:
+        orb_x, orb_y, _w, _h = on_screen(shell, ORB) or (0, 0, 0, 0)
+        shell.pointer(orb_x, orb_y)
+        for _ in range(OPENINGS):
+            assert shell.request("dock", action="toggle") == {"open": True}
+            assert wait_for(lambda: shown_tiles(shell) == TILES)
+            time.sleep(LEAVE_CLOSE_S + SETTLE_S)
+            assert shown_tiles(shell) == TILES, "still open: the pointer never left it"
+            assert shell.request("dock", action="toggle") == {"open": False}
+            assert wait_for(lambda: shown_tiles(shell) == [])
+
+
 def test_a_tile_starts_its_app_and_the_dock_folds(tmp_path: Path) -> None:
     probe = tmp_path / "launched"
     entry = f'[Desktop Entry]\nType=Application\nName=Launch Probe\nExec=sh -c "echo ran > {probe}"\n'

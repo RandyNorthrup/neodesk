@@ -1006,6 +1006,7 @@ dependencies = [
  "glib",
  "gtk4",
  "neodesk-core",
+ "nix",
  "serde_json",
  "tempfile",
  "wait-timeout",

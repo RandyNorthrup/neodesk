@@ -48,7 +48,10 @@ def run(script: str, tmp_path: Path, extra: dict[str, str]) -> list[str]:
 
 
 def test_dock_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
-    assert run("dock_behaviour.py", tmp_path, app_env(tmp_path, xdg_env)) == [
+    root = Path(__file__).resolve().parents[2]  # the scenario imports tests.ui.waiting
+    assert run(
+        "dock_behaviour.py", tmp_path, app_env(tmp_path, xdg_env) | {"PYTHONPATH": f"{root / 'src'}:{root}"}
+    ) == [
         "tiles hidden at rest: True",
         "the orb does not jump when the pointer comes near: True",
         "orb brightens as the pointer approaches: True",
@@ -63,6 +66,7 @@ def test_dock_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the dock is gone the moment All applications opens: True",
         "wake makes the orb fully visible: True",
         "re-pinning rebuilds the tiles: True",
+        "the click catcher waits for the dock's frame: True",
         "opening shows the click catcher: True",
         "a click away from the dock closes it: True",
         "the resting orb uses a timer, not the frame clock: True",

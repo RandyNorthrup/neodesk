@@ -9,7 +9,7 @@
 //! A media card follows its player: after play/pause or next/previous it updates when the player reports its new
 //! state or track. A volume card follows the output while it is up, so it always ends on what PipeWire has.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 
 use super::actions::{self, Lights};
 use super::cards::{self, Card};
-use crate::ui::layer;
+use crate::ui::{layer, warmup};
 
 const NAMESPACE: &str = "neodesk-osd";
 /// How long a card stays up after the last key press.
@@ -300,30 +300,53 @@ impl Osd {
 
     fn rehearse_next(&self) {
         let weak = Rc::downgrade(&self.inner);
-        glib::idle_add_local_once(move || {
+        // one look at a time, in steps of the start-up work, the key OSD's before the rest (crate::ui::warmup)
+        warmup::next([Box::new(move || {
             Self::with(&weak, |osd| {
-                if osd.inner.card.borrow().is_some() {
+                if osd.inner.window.is_visible() {
                     return; // a card is up: the rest go on once it has gone
                 }
                 let Some(card) = osd.inner.rehearsal.borrow_mut().pop() else { return };
-                osd.rehearse(&card);
-                if !osd.inner.rehearsal.borrow().is_empty() {
-                    osd.rehearse_next();
+                if let Some(steps) = osd.rehearsal(card) {
+                    warmup::next(steps);
                 }
             });
-        });
+        }) as warmup::Step]);
     }
 
-    /// Lay `card` out and draw it offscreen as the window draws it; the card is then left as nothing shown.
-    fn rehearse(&self, card: &Card) {
+    /// Lay `card` out (no card is up meanwhile: only the widgets show it) and draw it offscreen as the window draws
+    /// it, one drawing per step; then the next look. A card shown meanwhile stops the drawings, and the look is
+    /// drawn again once that card has gone.
+    fn rehearsal(&self, card: Card) -> Option<Vec<warmup::Step>> {
         let inner = &self.inner;
-        let Some(panel) = inner.window.child() else { return };
-        let Some(renderer) = inner.window.renderer() else { return };
-        self.draw(card);
+        let panel = inner.window.child()?;
+        let renderer = inner.window.renderer()?;
+        self.draw(&card);
+        inner.card.replace(None); // laid out as the card, which is not up
         let (_, natural) = panel.preferred_size(); // every label laid out: Pango's fonts, glyphs and metrics
         panel.allocate(natural.width(), natural.height(), -1, None);
-        crate::ui::rehearse::draw(&renderer, &panel);
-        inner.card.replace(None); // drawn: the card is again nothing shown
+        let interrupted = Rc::new(Cell::new(false));
+        let (watched, stopped) = (Rc::downgrade(inner), Rc::clone(&interrupted));
+        let wanted: Rc<dyn Fn() -> bool> = Rc::new(move || {
+            let hidden = watched.upgrade().is_some_and(|inner| !inner.window.is_visible());
+            if !hidden {
+                stopped.set(true);
+            }
+            hidden
+        });
+        let mut steps = crate::ui::rehearse::steps(&renderer, &panel, &wanted);
+        let weak = Rc::downgrade(inner);
+        steps.push(Box::new(move || {
+            Self::with(&weak, |osd| {
+                if interrupted.get() {
+                    osd.inner.rehearsal.borrow_mut().push(card); // drawn again after the card that came up
+                }
+                if !osd.inner.window.is_visible() && !osd.inner.rehearsal.borrow().is_empty() {
+                    osd.rehearse_next(); // (while a card is up, its going resumes them)
+                }
+            });
+        }));
+        Some(steps)
     }
 
     fn draw(&self, card: &Card) {

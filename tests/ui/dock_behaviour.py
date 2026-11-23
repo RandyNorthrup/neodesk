@@ -20,6 +20,7 @@ from neodesk.bar import thumbnails  # noqa: E402
 from neodesk.dock import wake, window  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
+from tests.ui.waiting import when  # noqa: E402
 
 SETTLE_MS = 300
 APPS_WAIT_S = 5.0  # GIO notices new desktop files through a file monitor
@@ -357,6 +358,41 @@ def enter_and_close(
     GLib.timeout_add(BUTTON_ACTIVATE_MS, entered)
 
 
+def catcher_under(dock: window.Dock, then: Callable[[], object]) -> None:
+    """Check the click catcher of the dock just opened, then run ``then``.
+
+    It is shown once the dock's frame on the overlay layer is out (under the dock, never above it), and a click on it
+    closes the dock.
+    """
+    print(f"the click catcher waits for the dock's frame: {not dock.catcher.get_visible()}", flush=True)
+
+    def caught() -> None:
+        print(f"opening shows the click catcher: {dock.catcher.get_visible()}", flush=True)
+        click = next(c for c in dock.catcher.observe_controllers() if isinstance(c, Gtk.GestureClick))
+        click.emit("pressed", 1, 10.0, 10.0)
+        print(
+            f"a click away from the dock closes it: {not dock.is_open and not dock.catcher.get_visible()}", flush=True
+        )
+        then()
+
+    when(dock.catcher.get_visible, caught)
+
+
+def orb_rates(dock: window.Dock, apps: list[desktop_entries.App], loop: GLib.MainLoop) -> None:
+    """The orb's drawing rates (resting, awake, reduced motion); then the magnification and following scenarios."""
+    orb = dock.orb
+    orb.set_awake(False)  # still awake from the wake() above
+    print(
+        f"the resting orb uses a timer, not the frame clock: {orb._timer is not None and orb._tick_id is None}",
+        flush=True,
+    )
+    orb.set_awake(True)
+    print(f"the awake orb follows the frame clock: {orb._tick_id is not None and orb._timer is None}", flush=True)
+    dock.set_reduced_motion(True)  # what turning Animations off in Settings does
+    print(f"reduced motion stops the orb: {orb._tick_id is None and orb._timer is None}", flush=True)
+    magnify(dock, apps, lambda: follow_monitor(dock, apps, lambda: follow_installs(dock, loop)))
+
+
 def main() -> int:
     Gtk.init()
     theme = model.builtin("rose-gold")
@@ -440,23 +476,7 @@ def main() -> int:
         dock.set_pins(apps[:1])
         print(f"re-pinning rebuilds the tiles: {len(dock.tiles) == 2}", flush=True)
         dock.open()
-        print(f"opening shows the click catcher: {dock.catcher.get_visible()}", flush=True)
-        click = next(c for c in dock.catcher.observe_controllers() if isinstance(c, Gtk.GestureClick))
-        click.emit("pressed", 1, 10.0, 10.0)
-        print(
-            f"a click away from the dock closes it: {not dock.is_open and not dock.catcher.get_visible()}", flush=True
-        )
-        orb = dock.orb
-        orb.set_awake(False)  # still awake from the wake() above
-        print(
-            f"the resting orb uses a timer, not the frame clock: {orb._timer is not None and orb._tick_id is None}",
-            flush=True,
-        )
-        orb.set_awake(True)
-        print(f"the awake orb follows the frame clock: {orb._tick_id is not None and orb._timer is None}", flush=True)
-        dock.set_reduced_motion(True)  # what turning Animations off in Settings does
-        print(f"reduced motion stops the orb: {orb._tick_id is None and orb._timer is None}", flush=True)
-        magnify(dock, apps, lambda: follow_monitor(dock, apps, lambda: follow_installs(dock, loop)))
+        catcher_under(dock, lambda: orb_rates(dock, apps, loop))
 
     GLib.timeout_add(SETTLE_MS, step_rest)
     loop.run()

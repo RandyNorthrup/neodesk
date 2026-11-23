@@ -13,9 +13,17 @@ its own headless Sway on the machine's GPU (``harness.RENDER_NODE``) with the fi
   the dock rests (its orb breathing at its low rate), and their memory (resident set, proportional set).
 * the transition: with Wayland's request log, the time between the dock surface's commits while All applications
   grows out of the dock (the native process only: the Python host has no transition).
+* the switcher as on the owner's desktop: the output at scale 2 (2560 x 1600 pixels), a stand-in Hyprland with three
+  windows and a grim that gives each a full-size picture; key to screen over the rounds, then memory.
+* start-up: for each surface, a fresh process and its key pressed STARTUP_OFFSETS_S after the process was started
+  (a key right after login or a restart); the host's key-to-screen time for it.
+
+The native process's resident memory after use must stay within MEMORY_BUDGET_KIB, or the run fails.
 """
 
 import argparse
+import contextlib
+import functools
 import itertools
 import json
 import os
@@ -28,7 +36,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from tests.ui import shell_driver, volumes
+from tests.ui import osd_look, shell_driver, volumes
+from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland
 from tests.ui.shell_driver import PYTHON_HOST, ROOT, Shell, running, wait_for
 
 REPORT = ROOT / "reports" / "shell-measurements.json"
@@ -55,6 +64,21 @@ SURFACES = {  # the command a key runs, how to tell it has closed again
     "switcher": (("switcher",), "Window switcher"),  # outside Hyprland: it says the windows cannot be listed
 }
 GOES_BY_ITSELF = {"osd"}  # the card: shown again by its key, gone 1.6 s after it
+STARTUP_OFFSETS_S = (0.2, 0.5, 1.0, 2.0)  # a key this long after the process was started
+# The owner's desktop for the switcher: Hyprland at scale 2 (1280 x 800 logical, 2560 x 1600 pixels) with three
+# windows, each captured by grim at the full output size.
+LIVE_WINDOWS = (("0x10", "id-browser", "test-browser", "Example page", "1"),
+                ("0x20", "id-calc", "test-calculator", "Calculator", "2"),
+                ("0x30", "id-term", "foot", "~/coding/neodesk: just rust", "3"))  # fmt: skip
+LIVE_MONITOR = {
+    "name": "HEADLESS-1", "description": "", "width": 2560, "height": 1600, "refreshRate": 60.0, "x": 0, "y": 0,
+    "scale": 2.0, "transform": 0, "focused": True, "disabled": False, "availableModes": [],
+}  # fmt: skip
+CAPTURE_PX = (2560, 1600)
+GRIM_CAT = "#!/bin/sh\nexec cat {picture}\n"
+# The native process's memory after the measured use (resident, KiB): wave 1 measured 143 MB; the owner's machine
+# showed 383 MB once the switcher had been used (2026-11-22), which this budget catches.
+MEMORY_BUDGET_KIB = 200 * 1024
 SETTLE_S = 3.0
 IDLE_S = 10.0
 CLOSING_S = 0.5
@@ -66,39 +90,53 @@ TICKS = os.sysconf("SC_CLK_TCK")
 
 
 def descendants(pid: int) -> list[int]:
-    """``pid`` and every process under it."""
+    """``pid`` and every process under it (a process that ends while they are listed is left out)."""
     found = [pid]
-    for task in Path(f"/proc/{pid}/task").iterdir():
-        children = (task / "children").read_text().split()
-        for child in children:
-            found += descendants(int(child))
+    with contextlib.suppress(FileNotFoundError):
+        for task in Path(f"/proc/{pid}/task").iterdir():
+            with contextlib.suppress(FileNotFoundError):
+                for child in (task / "children").read_text().split():
+                    found += descendants(int(child))
     return found
 
 
-def cpu_and_switches(pids: list[int]) -> tuple[float, int]:
-    """Seconds of CPU used and context switches made so far by ``pids`` (all their threads)."""
+def cpu_and_switches(root: int) -> tuple[float, int]:
+    """Seconds of CPU used and context switches made so far by ``root`` and every process under it (all threads).
+
+    Each process counts its own time and its collected children's (cutime, cstime): a helper that ends between two
+    readings (the package lookup All applications starts) is counted in its parent's then. The context switches of a
+    process that has ended are not kept anywhere: they are left out.
+    """
     seconds, switches = 0.0, 0
-    for pid in pids:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        seconds += (int(fields[11]) + int(fields[12])) / TICKS  # utime, stime
-        for task in Path(f"/proc/{pid}/task").iterdir():
-            for line in (task / "status").read_text().splitlines():
+    for pid in descendants(root):
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            statuses = [(task / "status").read_text() for task in Path(f"/proc/{pid}/task").iterdir()]
+        except FileNotFoundError:
+            continue  # ended meanwhile: its time is in its parent's once collected
+        seconds += sum(int(field) for field in fields[11:15]) / TICKS  # utime, stime, cutime, cstime
+        for status in statuses:
+            for line in status.splitlines():
                 if line.startswith(("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches")):
                     switches += int(line.split()[1])
     return seconds, switches
 
 
 def memory_kib(pids: list[int]) -> dict[str, object]:
-    """Resident and proportional set sizes of ``pids`` together and each, in KiB."""
+    """Resident and proportional set sizes of ``pids`` together and each, in KiB (those still running)."""
     each: dict[str, dict[str, int]] = {}
     for pid in pids:
         sizes = {"rss_kib": 0, "pss_kib": 0}
-        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+        try:
+            rollup = Path(f"/proc/{pid}/smaps_rollup").read_text()
+            name = " ".join(Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")[:3]).strip()
+        except FileNotFoundError:
+            continue
+        for line in rollup.splitlines():
             if line.startswith("Rss:"):
                 sizes["rss_kib"] = int(line.split()[1])
             elif line.startswith("Pss:"):
                 sizes["pss_kib"] = int(line.split()[1])
-        name = " ".join(Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")[:3]).strip()
         each[f"{pid} {Path(name.split()[0]).name} {' '.join(name.split()[1:])}".strip()] = sizes
     return {
         "rss_kib": sum(v["rss_kib"] for v in each.values()),
@@ -110,10 +148,10 @@ def memory_kib(pids: list[int]) -> dict[str, object]:
 def idle(shell: Shell) -> dict[str, object]:
     """CPU, wakeups and memory while the dock rests."""
     time.sleep(SETTLE_S)  # started up: the first frames and the app list are behind it
-    pids = descendants(shell.process.pid)
-    cpu0, sw0 = cpu_and_switches(pids)
+    cpu0, sw0 = cpu_and_switches(shell.process.pid)
     time.sleep(IDLE_S)
-    cpu1, sw1 = cpu_and_switches(pids)
+    cpu1, sw1 = cpu_and_switches(shell.process.pid)
+    pids = descendants(shell.process.pid)
     return {
         "processes": len(pids),
         "cpu_percent": round(100 * (cpu1 - cpu0) / IDLE_S, 2),
@@ -153,6 +191,90 @@ def key_to_screen(shell: Shell, rounds: int) -> dict[str, object]:
     latency = stats["latency"]
     assert isinstance(latency, dict)
     return {kind: latency[kind] for kind in SURFACES}
+
+
+def latest(shell: Shell, kind: str) -> float | None:
+    """The host's worst key-to-screen time for ``kind`` (with one key: that key's), None before it is timed."""
+    stats = shell.request("stats")
+    assert isinstance(stats, dict)
+    figures = stats["latency"].get(kind) if isinstance(stats["latency"], dict) else None
+    worst = figures.get("worst_ms") if isinstance(figures, dict) else None
+    return float(worst) if isinstance(worst, (int, float)) else None
+
+
+def answered(shell: Shell, kind: str) -> bool:
+    """Whether the host answers and has timed ``kind``."""
+    return shell.answers() and latest(shell, kind) is not None
+
+
+def startup(tmp_path: Path, command: list[str] | None, config: str, extra: dict[str, str]) -> dict[str, object]:
+    """Each surface's key at STARTUP_OFFSETS_S after the process is started (a key right after login or a restart).
+
+    A key before the host's socket is there does nothing: the command's message is recorded instead.
+
+    A fresh process for each: the key is pressed (the ``neodesk`` command run) that long after the process was
+    started, as on the owner's machine after ``systemctl --user restart neodesk-warm``; the figure is the host's own
+    key-to-screen time for it.
+    """
+    found: dict[str, object] = {}
+    for kind, (words, _shows) in SURFACES.items():
+        figures: dict[str, float | str | None] = {}
+        found[kind] = figures
+        for offset in STARTUP_OFFSETS_S:
+            folder = tmp_path / f"{kind}-{offset}"
+            folder.mkdir(parents=True)
+            with running(folder, config, gpu=True, command=command, extra_env=extra, wait=False) as shell:
+                time.sleep(max(0.0, shell.started + offset - time.monotonic()))
+                pressed = shell.neodesk(*words)
+                if pressed.returncode != 0:  # its socket was not there yet: the key did nothing
+                    figures[str(offset)] = pressed.stderr.strip()
+                    continue
+                assert wait_for(functools.partial(answered, shell, kind)), f"{kind} was timed"
+                figures[str(offset)] = latest(shell, kind)
+    return found
+
+
+def _live_clients() -> bytes:
+    return json.dumps(
+        [
+            {
+                "address": address, "stableId": stable_id, "class": cls, "initialClass": cls, "title": title,
+                "workspace": {"id": index + 1, "name": workspace}, "mapped": True, "focusHistoryID": index,
+            }
+            for index, (address, stable_id, cls, title, workspace) in enumerate(LIVE_WINDOWS)
+        ]
+    ).encode()  # fmt: skip
+
+
+def _live_hyprland(request: str) -> bytes:
+    if request == "j/clients":
+        return _live_clients()
+    if request == "j/monitors all":
+        return json.dumps([LIVE_MONITOR]).encode()
+    return b"[]" if request.startswith("j/") else b"ok"
+
+
+def switcher_live(tmp_path: Path, command: list[str] | None, rounds: int, extra: dict[str, str]) -> dict[str, object]:
+    """The switcher as on the owner's desktop (scale 2, three windows, full-size captures): key to screen, memory."""
+    picture = tmp_path / "capture.ppm"
+    width, height = CAPTURE_PX
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    picture.write_bytes(b"P6\n%d %d\n255\n" % (width, height) + bytes(range(256)) * (width * height * 3 // 256))
+    env = extra | {"HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE}
+    grim = GRIM_CAT.format(picture=picture)
+    with running(tmp_path, CONFIG, gpu=True, command=command, extra_env=env, programs={"grim": grim}) as shell:
+        osd_look.scale_2x(shell.session)
+        hyprland = FakeHyprland(shell.session.runtime_dir, _live_hyprland)
+        try:
+            time.sleep(SETTLE_S)
+            for done in range(rounds):
+                _press(shell, "switcher", ("switcher",), "Window switcher", done)
+            stats = shell.request("stats")
+            assert isinstance(stats, dict)
+            assert isinstance(stats["latency"], dict)
+            return {"key_to_screen": stats["latency"]["switcher"], "after_use": idle(shell)}
+        finally:
+            hyprland.close()
 
 
 def transition(tmp_path: Path) -> dict[str, object]:
@@ -195,8 +317,26 @@ def measure(tmp_path: Path, command: list[str] | None, rounds: int, *, owner: bo
         found["idle"] = idle(shell)
         found["key_to_screen"] = key_to_screen(shell, rounds)
         found["after_use"] = idle(shell)
+    found["switcher_live"] = switcher_live(tmp_path / "switcher-live", command, rounds, extra)
+    found["startup"] = startup(tmp_path / "startup", command, config, extra)
     if command is None:
         found["transition"] = transition(tmp_path / "transition")
+    return found
+
+
+def over_budget(native: dict[str, object]) -> list[str]:
+    """Where the native process's resident memory after use is over MEMORY_BUDGET_KIB."""
+    found = []
+    for part in ("after_use", "switcher_live"):
+        figures = native[part]
+        assert isinstance(figures, dict)
+        used = figures["after_use"] if part == "switcher_live" else figures
+        assert isinstance(used, dict)
+        each = used["each"]
+        assert isinstance(each, dict)
+        rss = next(int(v["rss_kib"]) for k, v in each.items() if "neodesk-shell" in k)  # the process itself
+        if rss > MEMORY_BUDGET_KIB:
+            found.append(f"{part}: neodesk-shell {rss} KiB resident > {MEMORY_BUDGET_KIB} KiB")
     return found
 
 
@@ -237,12 +377,18 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="neodesk-measure-") as scratch:
         owner = args.volumes == "owner"
         report["volumes"] = args.volumes
+        written = OWNER_REPORT if args.volumes == "owner" else REPORT
+        written.parent.mkdir(exist_ok=True)
         report["native"] = measure(Path(scratch) / "native", None, args.rounds, owner=owner)
+        written.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")  # kept if the reference fails
         report["python"] = measure(Path(scratch) / "python", PYTHON_HOST, args.rounds, owner=owner)
-    written = OWNER_REPORT if args.volumes == "owner" else REPORT
-    written.parent.mkdir(exist_ok=True)
-    written.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        written.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "method"}, indent=2))
+    native = report["native"]
+    assert isinstance(native, dict)
+    if problems := over_budget(native):
+        print("over the memory budget:\n" + "\n".join(problems), file=sys.stderr)
+        return 1
     return 0
 
 

@@ -13,7 +13,6 @@ use std::time::Duration;
 use gio::prelude::*;
 use gtk::prelude::*;
 use neodesk_core::config::SearchConfig;
-use neodesk_core::desktop_entries::{self, App};
 use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 use soup::prelude::*;
@@ -21,6 +20,7 @@ use soup::prelude::*;
 use super::calculator;
 use super::ranking::{self, Kind, Row, Sources};
 use super::web::{self, Websites};
+use crate::apps::{Apps, Snapshot};
 use crate::state::{self, USAGE_FILE, Usage};
 use crate::trace;
 use crate::ui::{a11y, overlay::Overlay, style};
@@ -65,8 +65,8 @@ struct State {
     selected: Option<usize>,
     suggested: HashMap<String, Vec<String>>,
     suggest_source: Option<glib::SourceId>,
-    apps: Vec<App>,
-    apps_stale: bool,
+    /// The installed apps, as last taken from the shared list.
+    apps: Rc<Snapshot>,
     websites: Option<Rc<Websites>>,
     /// The files `websites` were read from: read again only when they change.
     websites_stamp: Option<web::Stamp>,
@@ -88,7 +88,7 @@ struct Inner {
     usage: RefCell<Usage>,
     session: soup::Session,
     state: RefCell<State>,
-    _app_monitor: gio::AppInfoMonitor,
+    apps: Apps,
     _provider: gtk::CssProvider,
 }
 
@@ -101,7 +101,7 @@ pub struct Launcher {
 impl Launcher {
     /// Build the surface (hidden); `compositor` says how tall the focused screen is.
     #[must_use]
-    pub fn new(dirs: XdgDirs, settings: SearchConfig, outputs: Option<Outputs>) -> Self {
+    pub fn new(dirs: XdgDirs, settings: SearchConfig, outputs: Option<Outputs>, apps: Apps) -> Self {
         let provider = style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         let surface = Overlay::new("neodesk-launcher", "Launcher", false);
         let pill = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(WIDTH_PX).build();
@@ -138,7 +138,6 @@ impl Launcher {
             .user_agent(web::USER_AGENT)
             .timeout(u32::try_from(web::SUGGEST_TIMEOUT.as_secs()).unwrap_or(2))
             .build();
-        let monitor = gio::AppInfoMonitor::get(); // kept: GIO stops telling once it is dropped
         let usage = Usage::new(dirs.state_dir().join(USAGE_FILE));
         let inner = Rc::new(Inner {
             dirs,
@@ -158,19 +157,16 @@ impl Launcher {
                 selected: None,
                 suggested: HashMap::new(),
                 suggest_source: None,
-                apps: Vec::new(),
-                apps_stale: true,
+                apps: Rc::default(),
                 websites: None,
                 websites_stamp: None,
                 websites_wanted: 0,
                 favicons: HashMap::new(),
             }),
-            _app_monitor: monitor.clone(),
+            apps,
             _provider: provider,
         });
         let launcher = Self { inner };
-        let weak = launcher.weak();
-        monitor.connect_changed(move |_| Self::with(&weak, |l| l.inner.state.borrow_mut().apps_stale = true));
         launcher.connect();
         launcher
     }
@@ -236,21 +232,19 @@ impl Launcher {
     /// the accessibility objects of every widget) against 0.9 ms later, and reading this machine's apps 30 ms. The
     /// surface is created here, its content styled and measured without showing it, and the apps read.
     pub fn prepare(&self) {
-        self.read_apps_if_stale();
+        self.take_apps();
         WidgetExt::realize(self.inner.surface.window());
         let _ = self.inner.pill.measure(gtk::Orientation::Vertical, WIDTH_PX);
     }
 
-    fn read_apps_if_stale(&self) {
-        let outdated = self.inner.state.borrow().apps_stale;
-        if outdated {
-            // GIO says when apps are installed or removed; reading them on every open cost ~30 ms
-            let installed = desktop_entries::installed();
-            let mut state = self.inner.state.borrow_mut();
-            state.apps = installed;
-            state.apps_stale = false;
+    /// Take the latest installed apps (read off the main loop when they change; reading them here cost ~30 ms).
+    fn take_apps(&self) {
+        let current = self.inner.apps.current();
+        let mut state = self.inner.state.borrow_mut();
+        if !Rc::ptr_eq(&state.apps, &current) {
+            state.apps = current;
             drop(state);
-            trace::mark("launcher: apps read");
+            trace::mark("launcher: apps taken (they had changed)");
         }
     }
 
@@ -261,7 +255,7 @@ impl Launcher {
             self.inner.surface.close();
             return false;
         }
-        self.read_apps_if_stale();
+        self.take_apps();
         let history = {
             let state = self.inner.state.borrow();
             state
@@ -386,7 +380,7 @@ impl Launcher {
             let usage = self.inner.usage.borrow();
             let index = self.inner.dirs.cache_dir().join(neodesk_indexer::store::DB_NAME);
             let sources = Sources {
-                apps: &state.apps,
+                apps: &state.apps.installed,
                 index: &index,
                 home: &self.inner.dirs.home,
                 websites: state.websites.as_deref(),

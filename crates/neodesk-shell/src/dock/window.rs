@@ -28,10 +28,14 @@ use super::motion::{self, FOLDED, Rect, TileFrame};
 use super::stage::{Place, Stage};
 use super::wake::{self, Look};
 use crate::all_apps::sheet::AllApps;
+use crate::apps::Apps;
+use crate::ui::warmup::Step;
 use crate::ui::{a11y, glass, layer, orb, overlay, style};
 
 /// Room around the arc in the surface.
 pub const SURFACE_MARGIN_PX: f64 = 24.0;
+/// All applications is drawn ahead in this many parts (one per step of the start-up work).
+const QUARTERS: usize = 4;
 /// The orb grows up from just above the screen edge.
 pub const BOTTOM_MARGIN_PX: f64 = 4.0;
 /// While the dock is closed it takes pointer input only in a strip along the bottom of the screen this tall (a
@@ -160,7 +164,6 @@ struct Inner {
     sheet: AllApps,
     state: RefCell<State>,
     _provider: gtk::CssProvider,
-    app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
 }
 
 /// The dock surface. [`Dock::set_pins`] rebuilds the tiles; [`Dock::toggle`] opens/closes; [`Dock::wake`] wakes the
@@ -257,7 +260,6 @@ impl Dock {
                 sheet_radius: 24,
             }),
             _provider: provider,
-            app_monitor: RefCell::new(None),
         });
         let dock = Self { inner };
         let stage = &dock.inner.stage;
@@ -491,12 +493,9 @@ impl Dock {
     }
 
     /// Re-resolve the pins whenever an app is installed or removed.
-    pub fn follow_installed_apps(&self) {
-        let _ = (self.inner.env.installed)(); // GIO reports changes only to a process that has listed the apps
-        let monitor = gio::AppInfoMonitor::get();
+    pub fn follow_installed_apps(&self, apps: &Apps) {
         let weak = self.weak();
-        monitor.connect_changed(move |_| Self::with(&weak, Self::apps_changed));
-        self.inner.app_monitor.replace(Some(monitor));
+        apps.connect_changed(move |_| Self::with(&weak, Self::apps_changed));
     }
 
     /// Rebuild the tiles if the pins now resolve to other apps (when open: never under the pointer).
@@ -809,11 +808,11 @@ impl Dock {
             return;
         }
         self.inner.state.borrow_mut().is_open = true;
-        self.inner.catcher.set_visible(true);
-        layer::set_layer(&self.inner.window, Layer::Overlay); // stays above the catcher
+        layer::set_layer(&self.inner.window, Layer::Overlay); // above the catcher
         layer::set_keyboard(&self.inner.window, KeyboardMode::OnDemand);
         self.update_input_region();
         self.animate(0.0);
+        self.show_catcher_under();
         let apex = {
             let state = self.inner.state.borrow();
             state.tiles.get(state.apex).map(|t| t.button.clone())
@@ -821,6 +820,33 @@ impl Dock {
         if let Some(apex) = apex {
             apex.grab_focus();
         }
+    }
+
+    /// Show the click catcher once the dock's frame on the overlay layer is committed, so that it maps under the
+    /// dock. Shown at once (as the dock's layer changed in the same turn, but committed with the dock's next frame),
+    /// it mapped above the dock for a moment: a pointer resting on the dock left it for the catcher, and the open
+    /// dock closed itself after [`LEAVE_CLOSE`] with the pointer still on it (the compositor sends no enter until
+    /// the pointer moves).
+    fn show_catcher_under(&self) {
+        let Some(clock) = self.inner.window.frame_clock() else {
+            self.inner.catcher.set_visible(true);
+            return;
+        };
+        let weak = self.weak();
+        let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+        let once = Rc::clone(&handler);
+        let id = clock.connect_after_paint(move |clock| {
+            if let Some(id) = once.borrow_mut().take() {
+                clock.disconnect(id);
+            }
+            Self::with(&weak, |dock| {
+                let state = dock.inner.state.borrow();
+                if state.is_open && !state.full_screen {
+                    dock.inner.catcher.set_visible(true);
+                }
+            });
+        });
+        handler.replace(Some(id));
     }
 
     /// Hide the tiles at once (closing the arc is instant; only opening is animated).
@@ -980,30 +1006,66 @@ impl Dock {
     /// its size and rendered to a texture with the dock's renderer (GTK shares the GPU's caches per display), then
     /// hidden again, all before the next frame: nothing shows, and the work is done while nobody waits. The first
     /// opening then takes 13 ms, as later ones do.
-    pub fn rehearse_sheet(&self) {
-        let Some(renderer) = self.inner.window.renderer() else { return };
-        if self.inner.state.borrow().fold != Fold::None {
-            return; // already opened for real
-        }
+    #[must_use]
+    pub fn rehearse_sheet(&self) -> Vec<Step> {
         let card = self.inner.sheet.card().clone().upcast::<gtk::Widget>();
-        let parts = [card, self.inner.ghost.clone().upcast()];
-        let snapshot = gtk::Snapshot::new();
-        for part in &parts {
-            part.set_visible(true);
-            part.set_child_visible(true);
-            let (_, natural) = part.preferred_size();
-            let (width, height) = (natural.width().max(1), natural.height().max(1));
-            part.allocate(width, height, -1, None);
-            self.inner.stage.snapshot_child(part, &snapshot);
+        let parts = [card, self.inner.ghost.clone().upcast::<gtk::Widget>()];
+        let node: Rc<RefCell<Option<gtk::gsk::RenderNode>>> = Rc::default();
+        let put_away = |dock: &Self| {
+            let state = dock.inner.state.borrow();
+            !state.is_open && state.fold == Fold::None // not opened for real meanwhile
+        };
+        let mut steps: Vec<Step> = Vec::new();
+        let (weak, drawn, laid_out) = (self.weak(), Rc::clone(&node), parts);
+        steps.push(Box::new(move || {
+            Self::with(&weak, |dock| {
+                if !put_away(dock) {
+                    return;
+                }
+                let snapshot = gtk::Snapshot::new();
+                for part in &laid_out {
+                    part.set_visible(true);
+                    part.set_child_visible(true);
+                    let (_, natural) = part.preferred_size();
+                    let (width, height) = (natural.width().max(1), natural.height().max(1));
+                    part.allocate(width, height, -1, None);
+                    dock.inner.stage.snapshot_child(part, &snapshot);
+                }
+                drawn.replace(snapshot.to_node());
+                // Put away again at once (the drawing is kept): a dock opened before the drawings are done must not
+                // show it. It stays visible to GTK but out of the layout and the drawing (child-visible off): its
+                // styles are kept up to date while it is put away, so an opening does not restyle it in the frame
+                // that shows it.
+                let [card, ghost] = &laid_out;
+                card.set_child_visible(false);
+                ghost.set_visible(false);
+            });
+        }));
+        // drawn a quarter at a time: all of it at once took 41 ms (crate::ui::warmup)
+        for quarter in 0..QUARTERS {
+            let (weak, drawn) = (self.weak(), Rc::clone(&node));
+            steps.push(Box::new(move || {
+                Self::with(&weak, |dock| {
+                    let (Some(renderer), Some(node)) = (dock.inner.window.renderer(), drawn.borrow().clone()) else {
+                        return;
+                    };
+                    if put_away(dock) {
+                        let bounds = node.bounds();
+                        let (width, height) = (bounds.width() / 2.0, bounds.height() / 2.0);
+                        #[allow(clippy::cast_precision_loss)] // a quarter's column and row, 0 or 1
+                        let (column, row) = ((quarter % 2) as f32, (quarter / 2) as f32);
+                        let view = gtk::graphene::Rect::new(
+                            bounds.x() + column * width,
+                            bounds.y() + row * height,
+                            width,
+                            height,
+                        );
+                        let _ = renderer.render_texture(&node, Some(&view));
+                    }
+                });
+            }));
         }
-        if let Some(node) = snapshot.to_node() {
-            let _ = renderer.render_texture(node, None);
-        }
-        // The sheet stays visible to GTK but out of the layout and the drawing (child-visible off): its styles are
-        // kept up to date while it is put away, so an opening does not restyle it in the frame that shows it.
-        let [card, ghost] = parts;
-        card.set_child_visible(false);
-        ghost.set_visible(false);
+        steps
     }
 
     /// Start (or turn round to) opening All applications.

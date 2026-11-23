@@ -14,13 +14,15 @@ use std::time::Duration;
 use gio::prelude::*;
 use gtk::prelude::*;
 use neodesk_core::config::{self, Value};
-use neodesk_core::desktop_entries::{self, App};
+use neodesk_core::desktop_entries::App;
 use neodesk_core::paths::XdgDirs;
 
 use super::model::{self, ALL, Sort};
+use crate::apps::Apps;
 use crate::dock::pins::Roles;
 use crate::packages::{self, PackageInfo, UninstallError};
 use crate::state::{self, FAVORITES_FILE, Favorites, USAGE_FILE, Usage};
+use crate::ui::warmup::Step;
 use crate::ui::{a11y, flip, glass, style};
 
 /// The card's size.
@@ -53,6 +55,8 @@ pub struct Env {
     pub uninstall: Uninstall,
     /// Told the new pin list after Pin/Unpin.
     pub on_pins_changed: Rc<dyn Fn(Vec<String>)>,
+    /// The installed apps, shared with the other surfaces.
+    pub apps: Apps,
     /// Closes the sheet (an app was opened).
     pub close: Rc<dyn Fn()>,
 }
@@ -107,7 +111,6 @@ struct Inner {
     faces: [Face; 2],
     card: flip::FlipCard,
     showing: Cell<bool>,
-    _app_monitor: gio::AppInfoMonitor,
     _provider: gtk::CssProvider,
 }
 
@@ -128,7 +131,6 @@ impl AllApps {
         let faces = [Face::new(false), Face::new(true)];
         let card = flip::FlipCard::new(&faces[FRONT].side, &faces[BACK].side);
         card.set_size_request(SHEET_WIDTH_PX, SHEET_HEIGHT_PX);
-        let monitor = gio::AppInfoMonitor::get(); // kept: GIO stops telling once it is dropped
         let inner = Rc::new(Inner {
             env,
             favorites: RefCell::new(Favorites::new(state_dir.join(FAVORITES_FILE))),
@@ -143,11 +145,10 @@ impl AllApps {
             faces,
             card,
             showing: Cell::new(false),
-            _app_monitor: monitor.clone(),
             _provider: style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1),
         });
         let weak = Rc::downgrade(&inner);
-        monitor.connect_changed(move |_| {
+        inner.env.apps.connect_changed(move |_| {
             if let Some(inner) = weak.upgrade() {
                 Self { inner }.apps_changed();
             }
@@ -225,23 +226,46 @@ impl AllApps {
         }
     }
 
-    /// Do the first open's slow work in advance: read the apps, build the grid and look the icons up.
-    pub fn prepare(&self, display: &gtk::gdk::Display, scale: i32) {
-        self.read_apps();
-        self.refresh();
-        let icons = gtk::IconTheme::for_display(display);
-        for app in self.inner.apps.borrow().iter() {
-            if let Some(icon) = &app.icon {
-                let _ = icons.lookup_by_gicon(
-                    icon,
-                    glass::TILE_ICON_PX,
-                    scale,
-                    gtk::TextDirection::None,
-                    gtk::IconLookupFlags::PRELOAD,
-                );
-            }
-        }
-        let _ = self.inner.card.measure(gtk::Orientation::Horizontal, -1);
+    /// Do the first open's slow work in advance: take the apps and build the grid, look the icons up (loaded on
+    /// GTK's loader thread) at the scale `scale` gives, and measure the card; as steps of the start-up work.
+    pub fn prepare_steps(&self, display: &gtk::gdk::Display, scale: impl Fn() -> i32 + 'static) -> Vec<Step> {
+        let (front, back, looked_up, measured) = (self.weak(), self.weak(), self.weak(), self.weak());
+        let display = display.clone();
+        vec![
+            Box::new(move || {
+                if let Some(inner) = front.upgrade() {
+                    let sheet = Self { inner };
+                    sheet.read_apps();
+                    sheet.sync(FRONT); // a face per step: both at once took 50 ms
+                }
+            }),
+            Box::new(move || {
+                if let Some(inner) = back.upgrade() {
+                    Self { inner }.sync(BACK);
+                }
+            }),
+            Box::new(move || {
+                let Some(inner) = looked_up.upgrade() else { return };
+                let icons = gtk::IconTheme::for_display(&display);
+                let scale = scale();
+                for app in inner.apps.borrow().iter() {
+                    if let Some(icon) = &app.icon {
+                        let _ = icons.lookup_by_gicon(
+                            icon,
+                            glass::TILE_ICON_PX,
+                            scale,
+                            gtk::TextDirection::None,
+                            gtk::IconLookupFlags::PRELOAD,
+                        );
+                    }
+                }
+            }),
+            Box::new(move || {
+                if let Some(inner) = measured.upgrade() {
+                    let _ = inner.card.measure(gtk::Orientation::Horizontal, -1);
+                }
+            }),
+        ]
     }
 
     fn apps_changed(&self) {
@@ -254,7 +278,7 @@ impl AllApps {
     }
 
     fn read_apps(&self) {
-        let apps = desktop_entries::installed();
+        let apps = self.inner.env.apps.current().installed.clone();
         let files: Vec<String> = apps.iter().map(|a| a.filename.clone()).collect();
         self.inner.apps.replace(apps);
         self.inner.apps_stale.set(false);

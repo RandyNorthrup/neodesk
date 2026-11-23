@@ -24,14 +24,14 @@ use gtk::prelude::*;
 use gtk4_layer_shell::KeyboardMode;
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::compositor::{Backend, CompositorError, Monitor, Window};
-use neodesk_core::desktop_entries;
 use neodesk_services::capture;
 use neodesk_services::compositor::{self as services_compositor, hyprland_dir};
 use neodesk_services::theming;
 
 use super::model::{self, Area, Chrome, Entry, View};
 use super::thumb::ThumbPicture;
-use crate::ui::{a11y, overlay::Overlay};
+use crate::apps::Apps;
+use crate::ui::{a11y, overlay::Overlay, warmup};
 
 const NAMESPACE: &str = "window-switcher"; // the layer's name, as desktop-menus called it
 const ACCESSIBLE_NAME: &str = "Window switcher";
@@ -185,6 +185,12 @@ struct Inner {
     overlay: Overlay,
     window: gtk::Window,
     compositor: Box<dyn Backend>,
+    /// The one thread the captures run on, one after another. Each on a thread of its own (GIO's pool), every
+    /// thread kept the memory of the full-size pictures it had decoded and scaled with its own allocator: 80 MB
+    /// after the first opening at the owner's 2560 x 1600 (2026-11-22).
+    capturer: Option<glib::ThreadPool>,
+    /// The installed apps (shared, read off the main loop): a window's app name and icon.
+    apps: Apps,
     state_dir: PathBuf,
     state: RefCell<State>,
     view_buttons: RefCell<Vec<(View, gtk::ToggleButton)>>,
@@ -238,8 +244,9 @@ fn css() -> &'static str {
 impl Switcher {
     /// Build the surface (hidden); windows come from `compositor`, the remembered view lives in `state_dir`.
     #[must_use]
-    pub fn new(display: &gtk::gdk::Display, compositor: Box<dyn Backend>, state_dir: PathBuf) -> Self {
+    pub fn new(display: &gtk::gdk::Display, compositor: Box<dyn Backend>, state_dir: PathBuf, apps: Apps) -> Self {
         theming::install(display, "switcher", css(), theming::ABOVE_APPLICATION); // the prototype's rose gold
+        let capturer = glib::ThreadPool::exclusive(1).or_else(|_| glib::ThreadPool::shared(Some(1))).ok();
         let overlay = Overlay::new(NAMESPACE, ACCESSIBLE_NAME, false);
         overlay.set_close_on_focus_loss(false); // as the original: only Esc, a click, the key or a choice close it
         overlay.fill();
@@ -268,6 +275,8 @@ impl Switcher {
                 overlay,
                 window,
                 compositor,
+                apps,
+                capturer,
                 state_dir,
                 state: RefCell::new(State { columns: 1, ..State::default() }),
                 view_buttons: RefCell::new(buttons),
@@ -413,9 +422,9 @@ impl Switcher {
             }
         };
         crate::trace::mark("switcher: windows listed");
-        let apps = desktop_entries::by_window_class();
-        crate::trace::mark("switcher: apps read");
-        let entries: Vec<Entry> = windows.iter().map(|w| model::entry_of(w, &apps)).collect();
+        let apps = self.inner.apps.current();
+        crate::trace::mark("switcher: apps taken");
+        let entries: Vec<Entry> = windows.iter().map(|w| model::entry_of(w, &apps.by_window_class)).collect();
         let view = view.unwrap_or_else(|| self.saved_view());
         {
             let mut state = inner.state.borrow_mut();
@@ -585,7 +594,7 @@ impl Switcher {
             );
             let known = self.inner.label_heights.borrow().get(&key).copied();
             let height = known.unwrap_or_else(|| {
-                let height = self.natural(&Self::label(entry, style), gtk::Orientation::Vertical);
+                let height = self.natural(&self.label(entry, style), gtk::Orientation::Vertical);
                 self.inner.label_heights.borrow_mut().insert(key, height);
                 height
             });
@@ -625,8 +634,8 @@ impl Switcher {
             return;
         }
         let Ok(windows) = self.inner.compositor.windows() else { return };
-        let apps = desktop_entries::by_window_class();
-        let entries: Vec<Entry> = windows.iter().map(|w| model::entry_of(w, &apps)).collect();
+        let apps = self.inner.apps.current();
+        let entries: Vec<Entry> = windows.iter().map(|w| model::entry_of(w, &apps.by_window_class)).collect();
         let view = self.saved_view();
         {
             let mut state = self.inner.state.borrow_mut();
@@ -678,28 +687,60 @@ impl Switcher {
         let geometry = self.measure(None);
         inner.state.borrow_mut().geometry = Some(geometry);
         WidgetExt::realize(&inner.window); // its renderer, made now rather than in the first opening
-        let Some(renderer) = inner.window.renderer() else { return };
-        let Some(body) = inner.window.child() else { return };
-        #[allow(clippy::cast_possible_truncation)] // the fallback screen in logical pixels
-        let (width, height) = (model::FALLBACK_SCREEN.0 as i32, model::FALLBACK_SCREEN.1 as i32);
+        let (Some(renderer), Some(body)) = (inner.window.renderer(), inner.window.child()) else {
+            self.follow_windows();
+            return;
+        };
+        // In steps (crate::ui::warmup): an opening may come between any two, and then the rest do nothing.
+        let weak = Rc::downgrade(inner);
+        let wanted: Rc<dyn Fn() -> bool> =
+            Rc::new(move || weak.upgrade().is_some_and(|inner| !inner.overlay.is_open()));
+        let mut steps: Vec<warmup::Step> = Vec::new();
         for view in model::VIEWS {
-            inner.state.borrow_mut().view = Some(view);
-            self.rebuild();
-            body.allocate(width, height, -1, None);
-            crate::ui::rehearse::draw(&renderer, &body);
+            let (weak, building, laid_out) = (Rc::downgrade(inner), Rc::clone(&wanted), body.clone());
+            steps.push(Box::new(move || {
+                Self::with(&weak, |switcher| {
+                    crate::trace::startup(&format!("warm-up: the switcher's {} view", view.name()));
+                    if building() {
+                        switcher.inner.state.borrow_mut().view = Some(view);
+                        switcher.rebuild();
+                        #[allow(clippy::cast_possible_truncation)] // the fallback screen in logical pixels
+                        laid_out.allocate(model::FALLBACK_SCREEN.0 as i32, model::FALLBACK_SCREEN.1 as i32, -1, None);
+                    }
+                });
+            }));
+            steps.extend(crate::ui::rehearse::steps(&renderer, &body, &wanted));
         }
-        self.clear_content();
-        *inner.state.borrow_mut() = State { columns: 1, ..State::default() };
-        self.follow_windows();
+        let weak = Rc::downgrade(inner);
+        steps.push(Box::new(move || {
+            Self::with(&weak, |switcher| {
+                if wanted() {
+                    switcher.clear_content();
+                    *switcher.inner.state.borrow_mut() = State { columns: 1, ..State::default() };
+                }
+                switcher.follow_windows(); // from now on the view is built ahead
+            });
+        }));
+        warmup::next(steps);
     }
 
     // Pieces shared by the views -------------------------------------------------------------------------------
 
-    fn icon(entry: &Entry, size: i32) -> gtk::Image {
+    /// An app's icon at `size`, its picture loaded now (on GTK's loader thread): the views are built ahead, while
+    /// the switcher is hidden, so the opening's frame finds it ready. Loading the windows' icons in that frame made
+    /// the first opening's drawing take 69 ms on the owner's machine (later openings: 8 to 15 ms).
+    fn icon(&self, entry: &Entry, size: i32) -> gtk::Image {
         let image = gtk::Image::builder().pixel_size(size).build();
-        match &entry.icon {
-            Some(icon) => image.set_from_gicon(icon),
-            None => image.set_icon_name(Some(FALLBACK_ICON)),
+        let theme = gtk::IconTheme::for_display(&WidgetExt::display(&self.inner.window));
+        #[allow(clippy::cast_possible_truncation)] // a monitor's scale, rounded up to the icon scale GTK draws at
+        let scale = self.inner.state.try_borrow().ok().and_then(|s| s.geometry).map_or(1, |g| g.scale.ceil() as i32);
+        let (direction, preload) = (gtk::TextDirection::None, gtk::IconLookupFlags::PRELOAD);
+        if let Some(icon) = &entry.icon {
+            image.set_from_gicon(icon);
+            let _ = theme.lookup_by_gicon(icon, size, scale, direction, preload);
+        } else {
+            image.set_icon_name(Some(FALLBACK_ICON));
+            let _ = theme.lookup_icon(FALLBACK_ICON, &[], size, scale, direction, preload);
         }
         image
     }
@@ -709,7 +750,7 @@ impl Switcher {
         let stack =
             gtk::Stack::builder().width_request(width).height_request(height).overflow(gtk::Overflow::Hidden).build();
         stack.add_css_class("thumb");
-        let placeholder = Self::icon(entry, (height / 2).clamp(ICON_MIN, ICON_MAX));
+        let placeholder = self.icon(entry, (height / 2).clamp(ICON_MIN, ICON_MAX));
         placeholder.add_css_class("thumb-placeholder");
         stack.add_named(&placeholder, Some("icon"));
         let picture = ThumbPicture::new(width, height);
@@ -723,7 +764,7 @@ impl Switcher {
         stack
     }
 
-    fn label(entry: &Entry, style: LabelStyle) -> gtk::Box {
+    fn label(&self, entry: &Entry, style: LabelStyle) -> gtk::Box {
         let text_label = |text: &str, class: &str| {
             let label = gtk::Label::builder()
                 .label(text)
@@ -755,7 +796,7 @@ impl Switcher {
         if let Some(class) = style.css_class {
             row.add_css_class(class);
         }
-        row.append(&Self::icon(entry, style.icon_size));
+        row.append(&self.icon(entry, style.icon_size));
         row.append(&text);
         row.append(&badge);
         row
@@ -913,7 +954,7 @@ impl Switcher {
                     .build();
                 card.add_css_class("card");
                 card.append(&self.thumb(entry, thumb_w as i32, thumb_h as i32));
-                card.append(&Self::label(entry, CARD_LABEL));
+                card.append(&self.label(entry, CARD_LABEL));
                 let window = entry.window.clone();
                 self.clickable(&card, move |switcher| switcher.close(Some(window.clone())));
                 self.register(entry, &card);
@@ -946,7 +987,7 @@ impl Switcher {
                 gtk::Box::builder().spacing(LIST_ROW_SPACING).accessible_role(gtk::AccessibleRole::Button).build();
             row.add_css_class("list-row");
             row.append(&self.thumb(&entry, thumb_w as i32, thumb_h));
-            let label = Self::label(&entry, LIST_LABEL);
+            let label = self.label(&entry, LIST_LABEL);
             label.set_hexpand(true);
             row.append(&label);
             let window = entry.window.clone();
@@ -1038,7 +1079,7 @@ impl Switcher {
             pictures.retain(|(stack, _)| stack.parent().is_some());
         }
         preview.append(&self.thumb(&selected, size.0, size.1));
-        preview.append(&Self::label(&selected, PREVIEW_LABEL));
+        preview.append(&self.label(&selected, PREVIEW_LABEL));
     }
 
     // Selection ------------------------------------------------------------------------------------------------
@@ -1208,7 +1249,11 @@ impl Switcher {
         };
         for entry in entries.into_iter().filter(|e| !e.window.stable_id.is_empty()) {
             let stable_id = entry.window.stable_id.clone();
-            let captured = gio::spawn_blocking(move || capture_scaled(&stable_id, width_px));
+            let Some(Ok(captured)) =
+                self.inner.capturer.as_ref().map(|pool| pool.push_future(move || capture_scaled(&stable_id, width_px)))
+            else {
+                return; // no thread for the captures: the icons stay
+            };
             let weak = Rc::downgrade(&self.inner);
             let address = entry.window.address.clone();
             glib::spawn_future_local(async move {

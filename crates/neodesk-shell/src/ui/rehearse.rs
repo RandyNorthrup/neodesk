@@ -6,30 +6,65 @@
 //! nothing waits. GTK draws a widget only while its window is on screen; these are GTK's own CSS box and text
 //! drawing entry points (deprecated for widgets, which draw themselves), which give the same render nodes.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gtk::prelude::*;
+
+use super::warmup::Step;
+
+const CLIPS: [Clip; 3] = [Clip::None, Clip::Straight, Clip::Round];
+const DAMAGES: usize = 6;
 
 /// Draw `root` (laid out and allocated, in a hidden window) and what is inside it through `renderer`: plain, cut
 /// straight and cut round (the renderer has a pipeline for each way an operation is clipped), through damage
 /// windows that leave each part whole or cut it (as a frame that redraws only what changed), at every monitor's
 /// scale.
 pub fn draw(renderer: &gtk::gsk::Renderer, root: &impl IsA<gtk::Widget>) {
-    let root = root.as_ref();
-    for clip in [Clip::None, Clip::Straight, Clip::Round] {
-        let snapshot = gtk::Snapshot::new();
-        for scale in monitor_scales(&root.display()) {
-            snapshot.save();
-            #[allow(clippy::cast_precision_loss)] // a monitor's scale factor
-            let factor = scale as f32;
-            snapshot.scale(factor, factor);
-            draw_window_background(root, &snapshot);
-            draw_widgets(root, root, &snapshot, scale, clip);
-            snapshot.restore();
-        }
-        let Some(node) = snapshot.to_node() else { continue };
-        for view in &damages(&node.bounds()) {
-            let _ = renderer.render_texture(&node, view.as_ref());
+    let always: Rc<dyn Fn() -> bool> = Rc::new(|| true);
+    for step in steps(renderer, root, &always) {
+        step();
+    }
+}
+
+/// [`draw`] as steps of one drawing each, for [`super::warmup`]; each step does nothing once `wanted` says no
+/// (the surface was opened for real meanwhile). `root` must stay as it is until the last step has run.
+pub fn steps(renderer: &gtk::gsk::Renderer, root: &impl IsA<gtk::Widget>, wanted: &Rc<dyn Fn() -> bool>) -> Vec<Step> {
+    let mut steps: Vec<Step> = Vec::new();
+    for clip in CLIPS {
+        let node: Rc<RefCell<Option<gtk::gsk::RenderNode>>> = Rc::default();
+        for index in 0..DAMAGES {
+            let (renderer, root, node, wanted) =
+                (renderer.clone(), root.as_ref().clone(), Rc::clone(&node), Rc::clone(wanted));
+            steps.push(Box::new(move || {
+                if !wanted() {
+                    return;
+                }
+                if index == 0 {
+                    node.replace(drawing(&root, clip));
+                }
+                let Some(drawn) = node.borrow().clone() else { return };
+                let view = damages(&drawn.bounds())[index];
+                let _ = renderer.render_texture(&drawn, view.as_ref());
+            }));
         }
     }
+    steps
+}
+
+/// `root` and what is inside it, cut by `clip`, at every monitor's scale.
+fn drawing(root: &gtk::Widget, clip: Clip) -> Option<gtk::gsk::RenderNode> {
+    let snapshot = gtk::Snapshot::new();
+    for scale in monitor_scales(&root.display()) {
+        snapshot.save();
+        #[allow(clippy::cast_precision_loss)] // a monitor's scale factor
+        let factor = scale as f32;
+        snapshot.scale(factor, factor);
+        draw_window_background(root, &snapshot);
+        draw_widgets(root, root, &snapshot, scale, clip);
+        snapshot.restore();
+    }
+    snapshot.to_node()
 }
 
 /// The background of the window `root` is in, under `root` (the window's own CSS: a full-screen surface's tint).
@@ -41,14 +76,18 @@ fn draw_window_background(root: &gtk::Widget, snapshot: &gtk::Snapshot) {
     snapshot.render_background(&window.style_context(), x, y, f64::from(bounds.width()), f64::from(bounds.height()));
 }
 
-/// The parts of a drawing a frame may redraw: all of it, its middle clear of the corners, a corner, and a
-/// band across it.
-fn damages(bounds: &gtk::graphene::Rect) -> [Option<gtk::graphene::Rect>; 4] {
+/// The parts of a drawing a frame may redraw: each quarter (together all of it: every part drawn, those inside a
+/// quarter whole, those across its edges cut; one drawing of all of it took 50 to 70 ms on the owner's machine at
+/// scale 2, too long to hold a key up for), its middle clear of the corners, and a band across it.
+fn damages(bounds: &gtk::graphene::Rect) -> [Option<gtk::graphene::Rect>; DAMAGES] {
     let (x, y, width, height) = (bounds.x(), bounds.y(), bounds.width(), bounds.height());
+    let (half_w, half_h) = (width * 0.5, height * 0.5);
     [
-        None,
+        Some(gtk::graphene::Rect::new(x, y, half_w, half_h)),
+        Some(gtk::graphene::Rect::new(x + half_w, y, half_w, half_h)),
+        Some(gtk::graphene::Rect::new(x, y + half_h, half_w, half_h)),
+        Some(gtk::graphene::Rect::new(x + half_w, y + half_h, half_w, half_h)),
         Some(gtk::graphene::Rect::new(x + width * 0.3, y + height * 0.3, width * 0.4, height * 0.4)),
-        Some(gtk::graphene::Rect::new(x, y, width * 0.5, height * 0.5)),
         Some(gtk::graphene::Rect::new(x, y + height * 0.35, width, height * 0.3)),
     ]
 }
@@ -138,5 +177,23 @@ fn draw_widgets(widget: &gtk::Widget, origin: &gtk::Widget, snapshot: &gtk::Snap
     while let Some(inside) = child {
         draw_widgets(&inside, origin, snapshot, scale, clip);
         child = inside.next_sibling();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::damages;
+
+    #[test]
+    fn the_quarters_cover_the_drawing_exactly_and_no_view_is_a_whole_drawing() {
+        let bounds = gtk::graphene::Rect::new(10.0, 20.0, 2560.0, 1600.0);
+        let views: Vec<gtk::graphene::Rect> = damages(&bounds).iter().flatten().copied().collect();
+        assert_eq!(views.len(), damages(&bounds).len(), "every view is a part, never the whole drawing");
+        let quarters = &views[..4];
+        let area: f32 = quarters.iter().map(|q| q.width() * q.height()).sum();
+        assert!((area - 2560.0 * 1600.0).abs() < 1.0, "the quarters add up to the drawing");
+        let union = quarters.iter().skip(1).fold(quarters[0], |all, q| all.union(q));
+        assert_eq!((union.x(), union.y(), union.width(), union.height()), (10.0, 20.0, 2560.0, 1600.0));
+        assert!(views.iter().all(|v| v.width() * v.height() <= 0.3 * 2560.0 * 1600.0 + 1.0), "none over 30 %");
     }
 }

@@ -36,6 +36,7 @@ fn osd_without_host(action: &str) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    neodesk_shell::trace::process_started();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [command, action] = args.as_slice()
         && command == "osd"
@@ -56,6 +57,7 @@ fn main() -> ExitCode {
         Ok(listening) => Rc::new(listening),
         Err(err) => return fail(&err.to_string()),
     };
+    neodesk_shell::trace::startup("socket bound");
     if gtk::init().is_err() {
         return fail("no Wayland display: the warm host must run inside the graphical session");
     }
@@ -77,6 +79,7 @@ fn main() -> ExitCode {
             app.quit();
         }
     });
+    neodesk_shell::trace::startup("GTK started");
     let shell = match Shell::new(&dirs, &display) {
         Ok(shell) => Rc::new(shell),
         Err(_) => return fail("no display: NeoDesk surfaces need the graphical session"),
@@ -87,6 +90,7 @@ fn main() -> ExitCode {
             serving.serve_one(&server.listener);
             glib::ControlFlow::Continue
         });
+    neodesk_shell::trace::startup("serving");
     let held: RefCell<Option<gio::ApplicationHoldGuard>> = RefCell::default();
     app.connect_activate(move |app| {
         held.replace(Some(app.hold())); // resident: stay alive with no windows

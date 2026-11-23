@@ -15,6 +15,7 @@ gio.workspace = true
 glib = { workspace = true, features = ["v2_68"] }
 gtk.workspace = true
 wait-timeout.workspace = true
+nix = { workspace = true, features = ["fs"] }  # memfd_create: captures are written to memory, not a pipe
 
 [dev-dependencies]
 tempfile.workspace = true

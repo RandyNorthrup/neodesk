@@ -2,6 +2,7 @@
 //! and the UI kit they are built from; the surfaces not native yet are handed to the Python implementation.
 
 pub mod all_apps;
+pub mod apps;
 pub mod config_watch;
 pub mod dock;
 pub mod handover;

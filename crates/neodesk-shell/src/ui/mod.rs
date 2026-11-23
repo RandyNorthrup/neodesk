@@ -11,3 +11,4 @@ pub mod overlay;
 pub mod prompt;
 pub mod rehearse;
 pub mod style;
+pub mod warmup;
