@@ -5,9 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::settings::connected::backends::ipaddr::{IPV4, IPV6};
-use crate::settings::connected::backends::network::{
-    self as net, Details, IpConfig, ManualIp, NetworkService, PORTAL_PAGE,
-};
+use crate::settings::connected::backends::network::{Details, IpConfig, ManualIp, NetworkService, PORTAL_PAGE};
 use crate::settings::controls::build::{NOTHING_HERE, action, choice, info, rows, text, toggle};
 use crate::settings::controls::{Options, PageSpec, Res, Row, RowAction, Section, SettingError, get, options, set};
 
@@ -68,7 +66,7 @@ pub fn parse_fixed(text: &str) -> ManualIp {
 pub fn format_fixed(manual: Option<&ManualIp>) -> String {
     let Some(manual) = manual else { return String::new() };
     let mut parts: Vec<&str> = vec![manual.address.as_str(), manual.gateway.as_str()];
-    parts.extend(net::python_words(&manual.dns));
+    parts.extend(neodesk_core::pyrepr::split_whitespace(&manual.dns));
     parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ")
 }
 

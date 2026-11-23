@@ -333,35 +333,11 @@ fn check_volume(volume: f64) -> Res<f64> {
     Ok(volume)
 }
 
-/// Python's `str.splitlines()` (every line boundary Python knows).
-fn python_lines(text: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        if matches!(
-            c,
-            '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-        ) {
-            lines.push(&text[start..at]);
-            let mut end = at + c.len_utf8();
-            if c == '\r' && chars.peek().is_some_and(|(_, next)| *next == '\n') {
-                chars.next();
-                end += 1;
-            }
-            start = end;
-        }
-    }
-    if start < text.len() {
-        lines.push(&text[start..]);
-    }
-    lines
-}
-
 /// The preference order an order line holds (`priority()` reading a file's text).
 #[must_use]
 pub fn order_from(text: &str) -> Vec<String> {
-    let Some(line) = python_lines(text).into_iter().find(|line| line.starts_with(ORDER_MARKER)) else {
+    let Some(line) = neodesk_core::pyrepr::splitlines(text).into_iter().find(|line| line.starts_with(ORDER_MARKER))
+    else {
         return Vec::new();
     };
     match serde_json::from_str::<Value>(&line[ORDER_MARKER.len()..]) {

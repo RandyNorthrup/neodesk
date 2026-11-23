@@ -274,12 +274,6 @@ pub fn check_psk(password: &str) -> Res<()> {
     Ok(())
 }
 
-/// Python's `str.split()`: runs of white space separate, none at either end.
-#[must_use]
-pub fn python_words(text: &str) -> Vec<&str> {
-    text.split(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)).filter(|w| !w.is_empty()).collect()
-}
-
 /// Fixed addressing as validated: the interface, the gateway and the DNS servers (as Python writes them).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fixed {
@@ -309,7 +303,7 @@ pub fn parse_manual(manual: Option<&ManualIp>, family: u8) -> Res<Fixed> {
     };
     let joined = manual.dns.replace(',', " ");
     let mut servers = Vec::new();
-    for word in python_words(&joined) {
+    for word in neodesk_core::pyrepr::split_whitespace(&joined) {
         servers.push(ipaddr::ip_address(word).map_err(invalid)?);
     }
     let mut wrong: Vec<String> = Vec::new();

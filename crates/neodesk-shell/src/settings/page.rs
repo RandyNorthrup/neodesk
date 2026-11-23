@@ -584,7 +584,8 @@ fn shortened_option() -> gtk::SignalListItemFactory {
     });
     factory.connect_bind(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let (label, option) = (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>());
+        let (label, option) =
+            (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>());
         if let (Some(label), Some(option)) = (label, option) {
             label.set_label(&option.string());
         }
