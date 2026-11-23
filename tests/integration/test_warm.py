@@ -17,6 +17,7 @@ import pytest
 
 from neodesk import ipc, paths
 from neodesk.osd.card import window as osd_window
+from tests import cargo_target
 from tests.ui.harness import Session, headless_sway
 
 if TYPE_CHECKING:
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("native_built")]
 
 ROOT = Path(__file__).resolve().parents[2]
-NATIVE_COMMAND = ROOT / "target" / "debug" / "neodesk"  # `neodesk warm` runs neodesk-shell, installed beside it
+NATIVE_COMMAND = cargo_target.debug() / "neodesk"  # `neodesk warm` runs neodesk-shell, installed beside it
 
 READY_TIMEOUT_S = 10.0
 NO_SYSTEM_BUS = "unix:path=/nonexistent/neodesk-test-system-bus"

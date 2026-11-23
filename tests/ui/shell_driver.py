@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from neodesk import ipc
+from tests import cargo_target
 from tests.ui.harness import Session, headless_sway
 
 if TYPE_CHECKING:
@@ -28,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PYTHON_HOST = [sys.executable, "-m", "neodesk", "warm"]  # the reference, for side-by-side comparisons
 HERE = Path(__file__).parent
 APPS = HERE.parent / "fixtures" / "applications"
-BINARY = Path(os.environ.get("NEODESK_SHELL", ROOT / "target" / "debug" / "neodesk-shell"))
+BINARY = Path(os.environ.get("NEODESK_SHELL", cargo_target.debug() / "neodesk-shell"))
 NO_SYSTEM_BUS = "unix:path=/nonexistent/neodesk-test-system-bus"
 BUS_LAUNCHER = "/usr/lib/at-spi-bus-launcher"
 REGISTRY = "/usr/lib/at-spi2-registryd"

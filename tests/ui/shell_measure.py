@@ -38,6 +38,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from tests import cargo_target
 from tests import idle as machine
 from tests.ui import osd_look, shell_driver, volumes
 from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland
@@ -388,7 +389,7 @@ def main() -> int:
             cwd=ROOT,
             check=True,
         )
-        release = ROOT / "target" / "release"
+        release = cargo_target.release()
         shell_driver.BINARY, shell_driver.INPUT = release / "neodesk-shell", release / "examples" / "test_input"
     report = {
         "method": __doc__,

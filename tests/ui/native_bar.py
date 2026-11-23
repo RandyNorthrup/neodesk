@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from tests import cargo_target
 from tests.ui.harness import Session, headless_sway
 
 ROOT = Path(__file__).parents[2]
@@ -20,7 +21,7 @@ CARGO = shutil.which("cargo")
 BUILD_ENV = dict(os.environ)  # read at import, before tests point HOME at a temporary folder (rustup reads it)
 BUILD_TIMEOUT_S = 900
 RUN_TIMEOUT_S = 180
-TARGET = ROOT / "target" / "debug"
+TARGET = cargo_target.debug()
 
 
 @functools.cache

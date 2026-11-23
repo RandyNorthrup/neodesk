@@ -17,6 +17,7 @@ import pytest
 
 from neodesk import ipc, paths
 from neodesk.indexer import store
+from tests import cargo_target
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -46,7 +47,7 @@ def native_dir() -> Path:
         check=True,
         timeout=BUILD_TIMEOUT_S,
     )
-    return ROOT / "target" / "debug"
+    return cargo_target.debug()
 
 
 def neodesk_command(implementation: str) -> list[str]:

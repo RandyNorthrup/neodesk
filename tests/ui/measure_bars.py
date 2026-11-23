@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
+from tests import cargo_target  # noqa: E402
 from tests.ui import bar_drive  # noqa: E402
 from tests.ui.bar_drive import IMPLEMENTATIONS, pause, running_bar  # noqa: E402
 from tests.ui.test_bar_outside_in import start_pipewire  # noqa: E402
@@ -82,7 +83,7 @@ def measure(implementation: str, span: float) -> dict[str, object]:
 def release_build() -> Path:
     """The native bar as the package builds it (optimised), not the tests' debug build."""
     subprocess.run([CARGO, "build", "--quiet", "--release", "-p", "neodesk-bar"], cwd=ROOT, check=True)  # noqa: S603
-    return ROOT / "target" / "release" / "neodesk-bar"
+    return cargo_target.release() / "neodesk-bar"
 
 
 def main() -> int:
