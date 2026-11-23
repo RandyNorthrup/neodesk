@@ -1,9 +1,9 @@
-//! The few OpenGL ES 3 calls the orb needs, through libglvnd's `libGLESv2`.
+//! The few OpenGL ES 3 calls the orb and the pictures kept on the GPU need, through libglvnd's `libGLESv2`.
 //!
-//! This is the only module with `unsafe` code: foreign calls into the GL library, the typed boundary the Python
-//! implementation had in `ui/gl.py`. `Gtk.GLArea` makes its context current before emitting `realize`, `render`
-//! and `unrealize`; these functions are only called inside those handlers. libglvnd dispatches each call to the
-//! driver behind the current context.
+//! Foreign calls into the GL library, the typed boundary the Python implementation had in `ui/gl.py`. `Gtk.GLArea`
+//! makes its context current before emitting `realize`, `render` and `unrealize`, and the orb's functions are only
+//! called inside those handlers; [`upload`] and [`delete_texture`] are called with the pictures' own context
+//! current (`ui/pictures.rs`). libglvnd dispatches each call to the driver behind the current context.
 #![allow(unsafe_code)] // foreign calls into libGLESv2; every call site states why it is sound
 
 use std::ffi::{CString, c_char, c_float, c_int, c_uint};
@@ -43,6 +43,126 @@ unsafe extern "C" {
     fn glDisable(capability: c_uint);
     fn glGetIntegerv(name: c_uint, values: *mut c_int);
     fn glDrawArrays(mode: c_uint, first: c_int, count: c_int);
+    fn glGenTextures(count: c_int, textures: *mut c_uint);
+    fn glBindTexture(target: c_uint, texture: c_uint);
+    fn glTexParameteri(target: c_uint, name: c_uint, value: c_int);
+    fn glPixelStorei(name: c_uint, value: c_int);
+    fn glTexImage2D(
+        target: c_uint,
+        level: c_int,
+        internal: c_int,
+        width: c_int,
+        height: c_int,
+        border: c_int,
+        format: c_uint,
+        kind: c_uint,
+        pixels: *const std::ffi::c_void,
+    );
+    fn glGenerateMipmap(target: c_uint);
+    fn glDeleteTextures(count: c_int, textures: *const c_uint);
+    fn glFenceSync(condition: c_uint, flags: c_uint) -> *const std::ffi::c_void;
+    fn glDeleteSync(sync: *const std::ffi::c_void);
+    fn glFlush();
+    fn glGetError() -> c_uint;
+}
+
+const TEXTURE_2D: c_uint = 0x0DE1;
+const TEXTURE_MIN_FILTER: c_uint = 0x2801;
+const TEXTURE_MAG_FILTER: c_uint = 0x2800;
+const TEXTURE_WRAP_S: c_uint = 0x2802;
+const TEXTURE_WRAP_T: c_uint = 0x2803;
+const LINEAR: c_int = 0x2601;
+const LINEAR_MIPMAP_LINEAR: c_int = 0x2703;
+const CLAMP_TO_EDGE: c_int = 0x812F;
+const UNPACK_ALIGNMENT: c_uint = 0x0CF5;
+const UNPACK_ROW_LENGTH: c_uint = 0x0CF2;
+const UNSIGNED_BYTE: c_uint = 0x1401;
+const SYNC_GPU_COMMANDS_COMPLETE: c_uint = 0x9117;
+const NO_ERROR: c_uint = 0;
+
+/// How a picture's rows lie in memory, in GL's terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rows {
+    /// `UNPACK_ALIGNMENT`: 1, or 4 when each row is padded to four bytes.
+    pub alignment: c_int,
+    /// `UNPACK_ROW_LENGTH` in pixels (0: the width).
+    pub length: c_int,
+}
+
+/// The pixel layout GL reads for a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    /// Sized internal format (`RGB8`, `RGBA8`).
+    pub internal: c_int,
+    /// Format of the pixels handed over (`RGB`, `RGBA`), one byte a channel.
+    pub format: c_uint,
+    /// Width and height in pixels.
+    pub size: (c_int, c_int),
+    /// The rows' layout.
+    pub rows: Rows,
+}
+
+/// Upload `pixels` laid out as `layout` into a new texture (with its mipmaps when asked), and fence it: the texture
+/// and the fence, or None when GL reported an error (nothing is left behind then).
+///
+/// The caller has made a context current and checked that `pixels` holds every row `layout` describes.
+#[must_use]
+pub fn upload(pixels: &[u8], layout: Layout, mipmaps: bool) -> Option<(c_uint, usize)> {
+    let mut texture: c_uint = 0;
+    let min_filter = if mipmaps { LINEAR_MIPMAP_LINEAR } else { LINEAR };
+    // SAFETY: a context is current (the caller's contract); `pixels` holds the rows GL reads for `layout` (the
+    // caller checked its length), and outlives glTexImage2D, which copies them before it returns.
+    unsafe {
+        while glGetError() != NO_ERROR {} // earlier errors are not this upload's
+        glGenTextures(1, &raw mut texture);
+        glBindTexture(TEXTURE_2D, texture);
+        glTexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, min_filter);
+        glTexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, LINEAR);
+        glTexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE);
+        glTexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE);
+        glPixelStorei(UNPACK_ALIGNMENT, layout.rows.alignment);
+        glPixelStorei(UNPACK_ROW_LENGTH, layout.rows.length);
+        let (width, height) = layout.size;
+        glTexImage2D(
+            TEXTURE_2D,
+            0,
+            layout.internal,
+            width,
+            height,
+            0,
+            layout.format,
+            UNSIGNED_BYTE,
+            pixels.as_ptr().cast(),
+        );
+        glPixelStorei(UNPACK_ALIGNMENT, 4);
+        glPixelStorei(UNPACK_ROW_LENGTH, 0);
+        if mipmaps {
+            glGenerateMipmap(TEXTURE_2D);
+        }
+        glBindTexture(TEXTURE_2D, 0);
+        let fence = glFenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
+        glFlush(); // the fence reaches the GPU, so it signals
+        if glGetError() != NO_ERROR || fence.is_null() {
+            if !fence.is_null() {
+                glDeleteSync(fence);
+            }
+            glDeleteTextures(1, &raw const texture);
+            return None;
+        }
+        Some((texture, fence as usize))
+    }
+}
+
+/// Free a texture and its fence from [`upload`].
+///
+/// The caller has made current the context they were made in (or one sharing with it).
+pub fn delete_texture(texture: c_uint, fence: usize) {
+    // SAFETY: a context sharing the objects is current (the caller's contract); deleting names GL no longer knows
+    // is ignored, and the fence was made by glFenceSync.
+    unsafe {
+        glDeleteSync(fence as *const std::ffi::c_void);
+        glDeleteTextures(1, &raw const texture);
+    }
 }
 
 /// A shader did not compile or link (the message has the driver's log).

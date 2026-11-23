@@ -31,6 +31,7 @@ use neodesk_services::theming;
 use super::model::{self, Area, Chrome, Entry, View};
 use super::thumb::ThumbPicture;
 use crate::apps::Apps;
+use crate::ui::pictures::{self, Pixels};
 use crate::ui::{a11y, overlay::Overlay, warmup};
 
 const NAMESPACE: &str = "window-switcher"; // the layer's name, as desktop-menus called it
@@ -675,18 +676,26 @@ impl Switcher {
             special: false,
             search: String::new(),
         };
-        let pixels = glib::Bytes::from_owned(vec![128_u8; 4 * 4 * 3]);
-        let texture = gtk::gdk::MemoryTexture::new(4, 4, gtk::gdk::MemoryFormat::R8g8b8, &pixels, 4 * 3);
+        WidgetExt::realize(&inner.window); // its renderer, made now rather than in the first opening
+        // A picture kept as the real ones are (on the GPU when the window draws with GL), so the views drawn ahead
+        // prepare the same path the first opening takes.
+        let pixels = Pixels {
+            bytes: glib::Bytes::from_owned(vec![128_u8; 4 * 4 * 3]),
+            width: 4,
+            height: 4,
+            stride: 4 * 3,
+            format: gtk::gdk::MemoryFormat::R8g8b8,
+        };
+        let texture = pictures::texture(&inner.window, &pixels, true);
         {
             let mut state = inner.state.borrow_mut();
             state.entries = vec![entry.clone(), Entry { special: true, ..entry }];
             state.shown = vec![0, 1];
             state.selected = Some(0);
-            state.textures.insert("0x0".to_owned(), texture.upcast());
+            state.textures.insert("0x0".to_owned(), texture);
         }
         let geometry = self.measure(None);
         inner.state.borrow_mut().geometry = Some(geometry);
-        WidgetExt::realize(&inner.window); // its renderer, made now rather than in the first opening
         let (Some(renderer), Some(body)) = (inner.window.renderer(), inner.window.child()) else {
             self.follow_windows();
             return;
@@ -1263,20 +1272,14 @@ impl Switcher {
         }
     }
 
-    fn deliver(&self, generation: u64, address: &str, picture: &Picture) {
+    fn deliver(&self, generation: u64, address: &str, picture: &Pixels) {
         let pictures = {
             let mut state = self.inner.state.borrow_mut();
             if state.generation != generation {
                 return; // closed (or opened again) since
             }
-            let texture: gtk::gdk::Texture = gtk::gdk::MemoryTexture::new(
-                picture.width,
-                picture.height,
-                gtk::gdk::MemoryFormat::R8g8b8,
-                &picture.pixels,
-                picture.stride,
-            )
-            .upcast();
+            // kept once, on the GPU (the capture's pixels go when `picture` does); mipmaps for the smaller views
+            let texture = pictures::texture(&self.inner.window, picture, true);
             state.textures.insert(address.to_owned(), texture.clone());
             state
                 .pictures
@@ -1294,16 +1297,9 @@ impl Switcher {
     }
 }
 
-/// A capture's pixels (plain RGB), made off the main loop.
-struct Picture {
-    pixels: glib::Bytes,
-    width: i32,
-    height: i32,
-    stride: usize,
-}
-
-/// Capture, decode and scale one window no wider than `width_px` (scaled here, so the GPU upload stays small).
-fn capture_scaled(stable_id: &str, width_px: i32) -> Option<Picture> {
+/// Capture, decode and scale one window no wider than `width_px` (scaled here, so the GPU upload stays small): its
+/// pixels (plain RGB), made off the main loop.
+fn capture_scaled(stable_id: &str, width_px: i32) -> Option<Pixels> {
     let pixbuf = capture::decode_ppm(&capture::capture_window(stable_id)?)?;
     let pixbuf = if pixbuf.width() <= width_px {
         pixbuf
@@ -1313,11 +1309,12 @@ fn capture_scaled(stable_id: &str, width_px: i32) -> Option<Picture> {
             (f64::from(pixbuf.height()) * f64::from(width_px) / f64::from(pixbuf.width())).round_ties_even() as i32;
         pixbuf.scale_simple(width_px, height.max(1), gtk::gdk_pixbuf::InterpType::Bilinear).unwrap_or(pixbuf)
     };
-    Some(Picture {
-        pixels: pixbuf.read_pixel_bytes(),
+    Some(Pixels {
+        bytes: pixbuf.read_pixel_bytes(),
         width: pixbuf.width(),
         height: pixbuf.height(),
         stride: usize::try_from(pixbuf.rowstride()).unwrap_or(0),
+        format: gtk::gdk::MemoryFormat::R8g8b8,
     })
 }
 

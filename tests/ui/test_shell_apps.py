@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.images import save_png
 from tests.ui.shell_driver import SCREEN, Screen, Shell, extents, name_of, running, wait_for
 from tests.ui.test_shell_dock import ORB, PINS, QUIET, REDUCED, config, on_screen, shown_tiles
 
@@ -266,3 +267,23 @@ def test_all_applications_is_named_and_reachable_by_keyboard(tmp_path: Path) -> 
         assert any(name_of(n) == "Show favorites" for n in shown)
         unreachable = [n for n in shown if not n["name"] or (not n["focusable"] and n["role"] != "combo box")]
         assert unreachable == [], unreachable
+
+
+BIG_ICON_PX = 1024  # Sniffnet's icon on the owner's machine: a picture in /usr/share/pixmaps, in no icon theme
+BIG_ICON_RGB = (20, 190, 90)
+ICON_PIXELS = 1000  # a tile's icon covers thousands of pixels
+
+
+def test_an_icon_larger_than_any_tile_is_decoded_at_the_largest_size_drawn(tmp_path: Path) -> None:
+    icon = tmp_path / "data" / "pixmaps" / "huge-icon.png"  # found by its name, in no theme, as Sniffnet's
+    icon.parent.mkdir(parents=True)
+    save_png(BIG_ICON_PX, BIG_ICON_PX, bytes(BIG_ICON_RGB) * (BIG_ICON_PX * BIG_ICON_PX), icon)
+    app = "[Desktop Entry]\nType=Application\nName=Huge Icon\nExec=/usr/bin/true\nIcon=huge-icon\n"
+    with running(tmp_path, config(QUIET), apps={"huge-icon.desktop": app}, extra_env={"NEODESK_TRACE": "1"}) as shell:
+        assert wait_for(lambda: "oversized app icons decoded smaller" in shell.output()), "decoded smaller"
+        assert shell.request("all-apps") == {"open": True}
+        assert wait_for(lambda: "Huge Icon" in grid(shell)), "the app is listed"
+        pixels = shell.screen().pixels
+        shown = sum(1 for i in range(0, len(pixels), 3) if tuple(pixels[i : i + 3]) == BIG_ICON_RGB)
+        assert shown > ICON_PIXELS, f"its icon shows ({shown} pixels)"
+        assert shell.output().count("oversized app icons decoded smaller") == 1, "once"

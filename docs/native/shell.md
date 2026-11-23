@@ -126,10 +126,23 @@ power menu) and no longer reach the Python helper, which builds neither (`surfac
   (`LOOK_S`), it keeps the three windows' last pictures (1280 x 762 RGB, 2.9 MB each, by design: they show at once
   on the next opening) and gives 100 to 101 MB after use. Live is 110 MB (load 2.2); heaptrack shows the same
   allocated memory in both (76.6 MB live, 76.2 harness, 110 / 111 MB peaks), and neither the owner's RoseGold icon
-  theme, an accessibility client listening, nor one allocator arena for all threads changes it. What is left is
+  theme, an accessibility client listening, nor one allocator arena for all threads changes it. What was left was
   memory in use: the wallpaper's decoded picture (12 MB) and the kept window pictures (8.8 MB), each also held by
-  the GPU renderer as its own copy; GTK's index of the icon theme (14 MB); Mesa's compiled shaders and state
-  (about 20 MB).
+  the GPU renderer as its own copy; one app icon decoded at 1024 x 1024 (4.2 MB); GTK's index of the icon theme
+  (14 MB); Mesa's compiled shaders and state (about 20 MB).
+* **One copy of each picture** (`src/ui/pictures.rs`): the wallpaper and the switcher's window pictures are uploaded
+  into textures of a GL context shared with the display's and handed to GTK with `GdkGLTextureBuilder`, so its GL
+  renderer samples them as they are, and their pixels in memory go. The renderer waits on each texture's fence;
+  GTK's release function deletes the texture and its fence (on the main loop, in the context they were made in)
+  when it is replaced or its window goes. A window drawn by another renderer (`GSK_RENDERER=cairo`, Vulkan), a
+  display without GL 3, or a format GL is not handed here (deeper than eight bits a channel) keeps a memory
+  texture. The switcher's pictures carry mipmaps (its strip and grid draw them at less than half their size, where
+  GTK samples mipmaps); the wallpaper has them only when it is more than twice its monitor. Pixel for pixel the
+  same as before (tests/golden/shell/pictures-*.png, taken from the memory textures). **App icons larger than any
+  tile** (Sniffnet's 1024 x 1024 PNG in `/usr/share/pixmaps`, in no icon theme) are decoded at 256 px on a worker
+  (`src/apps.rs`) and the app list is published again with them; GTK's own loader decodes them (gdk-pixbuf's file
+  loaders run glycin's loader processes). Harness, the owner's setup with the switcher held open: 62.8 MB anonymous
+  after start, 73.9 MB after use (100.7 before; pictures on the GPU alone: 67.0 and 77.4).
 * **The dock's click catcher** is shown once the dock's frame on the overlay layer is out, so it maps under the dock:
   shown at once, it could map above it for a moment, the pointer resting on the dock left it, and the open dock
   closed itself after 1.2 s (in the Python dock too; fixed in both).

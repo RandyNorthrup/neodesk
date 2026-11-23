@@ -14,6 +14,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer};
 use neodesk_core::config::{WallpaperConfig, expand_home};
 
 use crate::ui::layer;
+use crate::ui::pictures::{self, Pixels};
 
 /// Image files a wallpaper may be.
 pub const IMAGE_SUFFIXES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
@@ -255,8 +256,7 @@ impl Wallpaper {
             picture.set_paintable(None::<&gtk::gdk::Paintable>);
             return;
         };
-        let decoding =
-            gio::spawn_blocking(move || gtk::gdk::Texture::from_filename(&path).map_err(|e| e.message().to_owned()));
+        let decoding = gio::spawn_blocking(move || decode(&path));
         let (weak, picture, name) = (Rc::downgrade(&self.state), picture.clone(), name.to_owned());
         glib::spawn_future_local(async move {
             let Ok(decoded) = decoding.await else { return };
@@ -265,7 +265,11 @@ impl Wallpaper {
                 return; // another image was asked for meanwhile
             }
             match decoded {
-                Ok(texture) => picture.set_paintable(Some(&texture)),
+                Ok(Decoded::Pixels(pixels)) => {
+                    let mipmaps = larger_than_twice_the_screen(&picture, &pixels);
+                    picture.set_paintable(Some(&pictures::texture(&picture, &pixels, mipmaps)));
+                }
+                Ok(Decoded::Texture(texture)) => picture.set_paintable(Some(&texture)),
                 Err(message) => {
                     let shown = wanted.as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default();
                     glib::g_warning!("neodesk-shell", "the wallpaper {shown} could not be shown: {message}");
@@ -287,6 +291,50 @@ impl Wallpaper {
         let provider = crate::ui::style::add_provider("", gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
         Surface { window, picture, provider }
     }
+}
+
+/// An image as decoded off the main loop: its pixels in a format the GPU is handed, or (any other format) the
+/// texture as decoded.
+enum Decoded {
+    Pixels(Pixels),
+    Texture(gtk::gdk::Texture),
+}
+
+/// Decode `path`. Eight-bit RGB stays as it is and eight-bit RGBA becomes premultiplied, as GTK's renderer converts
+/// it for its own copy; deeper formats stay the decoded texture, so their precision is kept.
+fn decode(path: &Path) -> Result<Decoded, String> {
+    use gtk::gdk::MemoryFormat as F;
+    let texture = gtk::gdk::Texture::from_filename(path).map_err(|e| e.message().to_owned())?;
+    let format = match texture.format() {
+        F::R8g8b8 => F::R8g8b8,
+        F::R8g8b8a8
+        | F::R8g8b8a8Premultiplied
+        | F::B8g8r8a8
+        | F::B8g8r8a8Premultiplied
+        | F::A8r8g8b8
+        | F::A8r8g8b8Premultiplied
+        | F::A8b8g8r8 => F::R8g8b8a8Premultiplied,
+        _ => return Ok(Decoded::Texture(texture)),
+    };
+    let mut downloader = gtk::gdk::TextureDownloader::new(&texture);
+    downloader.set_format(format);
+    let (bytes, stride) = downloader.download_bytes();
+    Ok(Decoded::Pixels(Pixels { bytes, width: texture.width(), height: texture.height(), stride, format }))
+}
+
+/// Whether `pixels` may be drawn at less than half their size on `widget`'s monitor (GTK's renderer then samples
+/// mipmaps, which a texture handed to it must already have).
+fn larger_than_twice_the_screen(widget: &gtk::Picture, pixels: &Pixels) -> bool {
+    let Some(monitor) = widget
+        .native()
+        .and_then(|native| native.surface())
+        .and_then(|surface| widget.display().monitor_at_surface(&surface))
+    else {
+        return true; // unknown: have them
+    };
+    let geometry = monitor.geometry();
+    let scale = monitor.scale_factor();
+    pixels.width > 2 * geometry.width() * scale || pixels.height > 2 * geometry.height() * scale
 }
 
 #[cfg(test)]
