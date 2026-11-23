@@ -2960,6 +2960,24 @@ DRILLS = [
         _pytest("tests/ui/test_settings_goldens.py", "-k", "one_size"),
         r"assert \{",
     ),
+    Drill(
+        "settings-keyboard-follows-the-page",
+        "the keyboard leaves a page that goes away instead of typing into it unseen (native)",
+        "crates/neodesk-shell/src/settings/window.rs",
+        "            row.grab_focus();\n",
+        "            drop(row);\n",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "keyboard_follows and native"),
+        r"AssertionError",
+    ),
+    Drill(
+        "settings-writes-the-reference-files",
+        "a change saved by Settings is the reference's, byte for byte (the idle settings' marker)",
+        "crates/neodesk-shell/src/settings/system/backends/idle.rs",
+        '"# Written by NeoDesk Settings (Power and Lock & login). Change it there."',
+        '"# Written by NeoDesk Settings (Power and Lock and login). Change it there."',
+        _pytest("tests/ui/test_shell_settings.py", "-k", "same_files"),
+        r"the same files, byte for byte",
+    ),
 ]
 
 
