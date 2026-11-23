@@ -52,6 +52,9 @@ COLLAPSED_PX = 30  # an expander's height while closed (its title only)
 VALUES = (700, 1025)  # where the rows' values are written (left and right edge)
 SHEET_LEFT = 170  # the sheet's left edge: (1280 - 940) / 2
 # The places of values that come from this computer rather than the scenery: (x, y, width, height) by scene.
+# Controls whose values come from this computer (its backlights, its clock), wherever a page shows them.
+FROM_THIS_COMPUTER = {("Brightness", "slider"), ("Keyboard backlight", "slider"), ("Date and time", "text")}
+PADDING_PX = 50
 MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 120), (VALUES[0], 400, VALUES[1] - VALUES[0], 240)],
 }
@@ -121,16 +124,31 @@ def still(shell: Shell) -> Screen:
     return previous
 
 
-def masked(screen: Screen, scene: str) -> Screen:
-    """``screen`` with the places of :data:`MASKS` blanked (black)."""
-    boxes = MASKS.get(scene, [])
+def machine_values(shell: Shell) -> list[tuple[int, int, int, int]]:
+    """Where the controls showing this computer's own values are (:data:`FROM_THIS_COMPUTER`), with room around them.
+
+    GTK's accessible positions leave out the containers' padding (up to :data:`PADDING_PX` here), so each box is
+    grown by that much down and to the right; both implementations report the same positions for the same widgets.
+    """
+    boxes = []
+    for node in shell.tree():
+        if node["showing"] and (node["name"], node["role"]) in FROM_THIS_COMPUTER:
+            x, y, w, h = extents(node)
+            boxes.append((max(x, 0), max(y, 0), w + PADDING_PX, h + PADDING_PX))
+    return boxes
+
+
+def masked(screen: Screen, scene: str, found: list[tuple[int, int, int, int]] | None = None) -> Screen:
+    """``screen`` with the places of :data:`MASKS` and ``found`` blanked (black)."""
+    boxes = [*MASKS.get(scene, []), *(found or [])]
     if not boxes:
         return screen
     pixels = bytearray(screen.pixels)
     for x0, y0, w, h in boxes:
-        for y in range(y0, y0 + h):
+        right = min(x0 + w, screen.width)
+        for y in range(y0, min(y0 + h, screen.height)):
             start = (y * screen.width + x0) * 3
-            pixels[start : start + w * 3] = bytes(w * 3)
+            pixels[start : start + (right - x0) * 3] = bytes((right - x0) * 3)
     return Screen(screen.width, screen.height, bytes(pixels))
 
 
@@ -155,7 +173,7 @@ def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
         for scene in scenes():
             scene.act(shell)
             shot = still(shell)
-            pictures[scene.name] = masked(shot, scene.name)
+            pictures[scene.name] = masked(shot, scene.name, machine_values(shell))
             for step in range(1, MOST_STEPS + 1):
                 _scroll(shell, STEP)
                 following = still(shell)
@@ -163,7 +181,7 @@ def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
                     break
                 shot = following
                 name = f"{scene.name}-{step}"
-                pictures[name] = masked(shot, name)
+                pictures[name] = masked(shot, name, machine_values(shell))
     return pictures
 
 
