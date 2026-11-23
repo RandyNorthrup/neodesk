@@ -189,12 +189,22 @@ def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
             for step in range(1, MOST_STEPS + 1):
                 _scroll(shell, STEP)
                 following = still(shell)
-                if following.pixels == shot.pixels:
+                if at_the_end(shot, following, scene.name, machine_values(shell)):
                     break
                 shot = following
                 name = f"{scene.name}-{step}"
                 pictures[name] = masked(shot, name, machine_values(shell))
     return pictures
+
+
+def at_the_end(before: Screen, after: Screen, scene: str, found: list[tuple[int, int, int, int]]) -> bool:
+    """Whether a scroll left the page as it was: the page ends here.
+
+    Only what the pictures keep is compared. The overlay scrollbar's strip is left out of them because GTK may
+    still be fading its indicator when the screen holds still for a moment (more so on a busy machine); compared
+    in full, such a fade counted as the page having moved, and a page gained one more picture than the reference.
+    """
+    return masked(before, scene, found).pixels == masked(after, scene, found).pixels
 
 
 def golden(name: str) -> Screen:

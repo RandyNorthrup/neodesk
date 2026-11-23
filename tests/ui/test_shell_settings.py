@@ -7,6 +7,8 @@ files for what reached the system. The same actions must leave byte-identical fi
 """
 
 import contextlib
+import datetime as dt
+import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -17,6 +19,7 @@ import pytest
 
 from neodesk import ipc
 from tests.ui.settings_scenery import (
+    AGENT_MANAGER_PATH,
     BLUEZ,
     HOSTNAMED,
     HOSTNAMED_PATH,
@@ -55,6 +58,9 @@ MOCKED = (  # (bus name, object path) of the services whose calls are compared
 )
 SPEAKER = "/org/bluez/hci0/dev_11_22_33_44_55_03"  # the nearby device
 READING = ("Get", "List")  # D-Bus methods that only read (libnm asks for its permissions at start, for one)
+AGENTS_AT_START_S = 1.0  # the agents answer from the start: registered this soon after the process started
+TRACED = re.compile(r"(\d\d):(\d\d):(\d\d)\.(\d{3}): start \+([\d.]+) ms (.*)")  # a start-up step, traced
+AGENTS_S = 2.0  # both agents start together: the password agent's registration has long been sent by then
 SETTLE_S = 0.5  # what a change sets off (a refresh, a tool) has finished
 MOST_TABS = 60  # more than the focusable widgets on any page
 
@@ -223,6 +229,77 @@ def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None
     assert native["files"] == reference["files"], "the same files, byte for byte"
     assert native["tools"] == reference["tools"], "the same tools, with the same arguments, in the same order"
     assert native["services"] == reference["services"], "the same calls reached the services"
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_agents_register_as_the_references_and_a_page_opened_at_once_shows_no_message(
+    implementation: str, tmp_path: Path
+) -> None:
+    """The pairing agent registers with BlueZ; the password agent only with a NetworkManager run by root.
+
+    The scenery's NetworkManager is run by the user. libnm's agent does not register with it; the native agent did,
+    was refused (the scenery had no agent manager), and the refusal landed on the page asked for straight after
+    start (the request itself had started Settings): pages grew by a message the reference never showed.
+    """
+    with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
+        shell = run.shell
+        open_page(shell, "installed-apps", "Search apps")  # at once: the request itself may start Settings
+
+        def bluetooth() -> list[str]:
+            return [str(call[1]) for call in run.world.mock(BLUEZ, "/org/bluez").GetCalls()]
+
+        assert wait_for(lambda: "RegisterAgent" in bluetooth()), "the pairing agent registered with BlueZ"
+        time.sleep(AGENTS_S)
+        network = [str(call[1]) for call in run.world.mock(NM_BUS, AGENT_MANAGER_PATH).GetCalls()]
+        assert network == [], "no password agent registered with a NetworkManager that is not root's"
+        labels = [n["name"] for n in shell.tree() if n["showing"] and n["role"] == "label"]
+        heading = labels.index("Installed apps", labels.index("About") + 1)  # the page's, after the sidebar's rows
+        assert labels[heading + 1] == "APPS", f"the page starts with its first section: {labels[heading + 1]!r}"
+
+
+def started_steps(output: str) -> tuple[float, dict[str, float]]:
+    """When the process started (seconds since the epoch) and the start-up steps it traced (seconds after it)."""
+    steps: dict[str, float] = {}
+    began: float | None = None
+    for match in TRACED.finditer(output):
+        hours, minutes, seconds, millis, after_ms, step = match.groups()
+        today = dt.datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        clock = today.timestamp() + int(hours) * 3600 + int(minutes) * 60 + int(seconds) + int(millis) / 1000
+        began = began if began is not None else clock - float(after_ms) / 1000
+        steps.setdefault(step, float(after_ms) / 1000)
+    assert began is not None, "the process traced its start"
+    return began, steps
+
+
+def test_the_agents_answer_from_the_start_before_the_overlay_is_made(tmp_path: Path) -> None:
+    """Settings' thread and its agents start with the process, as the Python host's did.
+
+    Only the overlay waits for the start-up queue (after the merge e2b6f58 the agents waited for the queue to reach
+    Settings, seconds later). The pairing agent is the one the scenery can show: its NetworkManager is not root's,
+    so no password agent registers with it (the native one registers with a NetworkManager of the test's own
+    account in crates/neodesk-shell/tests/settings_connected_dbus.rs).
+    """
+    home = tmp_path / "home"
+    prepare_home(home)
+    env = {"NEODESK_TRACE": "1"}
+    with (
+        scenery(tmp_path) as world,
+        running(
+            tmp_path, CONFIG, extra_env=world.env() | env, programs=programs(), prepare=world.prepare, wait=False
+        ) as shell,
+    ):
+
+        def registered() -> list[float]:
+            return [float(c[0]) for c in world.mock(BLUEZ, "/org/bluez").GetCalls() if str(c[1]) == "RegisterAgent"]
+
+        assert wait_for(registered), "the pairing agent registered"
+        assert wait_for(lambda: "warm-up: Settings" in shell.output()), "the start-up queue reached Settings"
+        began, steps = started_steps(shell.output())
+        at = registered()[0] - began
+        assert at <= AGENTS_AT_START_S, f"the pairing agent registered {at:.2f} s after start"
+        assert at < steps["warm-up: Settings"], (
+            f"registered at {at:.2f} s, the overlay made at {steps['warm-up: Settings']:.2f} s"
+        )
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)

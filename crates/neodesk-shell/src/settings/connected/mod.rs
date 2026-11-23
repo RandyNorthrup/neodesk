@@ -93,7 +93,13 @@ impl Services {
         let mut network_listener = None;
         if let Some(network) = network {
             let broker = password_agent::broker(desktop, network.nm(), network.on_done());
-            password_agent = password_agent::Agent::start(network.system(), broker, network.on_done()).ok();
+            password_agent = password_agent::Agent::start(
+                network.system(),
+                broker,
+                network.on_done(),
+                password_agent::NETWORK_MANAGER_UID,
+            )
+            .ok();
             let refresh = Rc::clone(&connectivity);
             let key = network.nm().listen(Rc::new(move |event| {
                 if connectivity::relevant(event) {

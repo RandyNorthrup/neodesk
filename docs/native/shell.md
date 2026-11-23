@@ -45,8 +45,11 @@ Settings (`crates/neodesk-shell/src/settings`) is in two halves on either side o
 
 The Python warm host ran every backend on its main loop: a D-Bus service that was slow to answer, a `pw-dump` or an
 administrator prompt (up to two minutes for timedated) froze the dock, the launcher and the socket with it. Here a
-backend that waits holds up only Settings. Its thread starts with the desktop process (the agents answer
-NetworkManager and BlueZ from the start, as the Python host's did). The page an opening shows is prepared in an idle
+backend that waits holds up only Settings. Its thread starts first thing in the desktop process, off the main loop
+(`settings::Thread`: the agents answer NetworkManager and BlueZ from the start, as the Python host's did); the
+overlay is made in the start-up queue after the surfaces a key needs, or at once by a request for it or by an
+agent's question. What the thread reports before then has no page to be shown on and goes, as in the Python window
+before its first page was built. The page an opening shows is prepared in an idle
 moment afterwards and the window realized (its surface and renderer made), so the first opening does not pay for
 them; the other pages are built one at a time in idle moments once Settings has first been
 opened, so the desktop's start pays nothing for them and a page switch does not wait for its page. A page asked for

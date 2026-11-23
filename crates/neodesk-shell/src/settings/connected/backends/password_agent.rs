@@ -32,6 +32,9 @@ pub const AGENT_MANAGER: &str = "org.freedesktop.NetworkManager.AgentManager";
 pub const AGENT_MANAGER_PATH: &str = "/org/freedesktop/NetworkManager/AgentManager";
 /// `NM_SECRET_AGENT_CAPABILITY_VPN_HINTS`.
 pub const VPN_HINTS: u32 = 0x1;
+/// The account NetworkManager runs as: libnm's agent registers only with a NetworkManager whose bus name is owned
+/// by root ("Not validated as NetworkManager service" otherwise), and so answers no one else.
+pub const NETWORK_MANAGER_UID: u32 = 0;
 /// The keyring schema nm-applet uses.
 pub const KEYRING_SCHEMA: &str = "org.freedesktop.NetworkManager.Connection";
 /// The Wi-Fi security setting.
@@ -568,11 +571,18 @@ pub struct Agent {
 
 impl Agent {
     /// Export the agent on `bus` (the system bus) and register it with NetworkManager, without waiting; a first
-    /// registration that fails is reported through `report`.
+    /// registration that fails is reported through `report`. As libnm's agent, it registers only with a
+    /// NetworkManager whose bus name is owned by the account `network_manager_uid` ([`NETWORK_MANAGER_UID`]: root);
+    /// another owner is not NetworkManager: nothing is registered or reported, and none of its calls is answered.
     ///
     /// # Errors
     /// The object cannot be exported.
-    pub fn start(bus: &gio::DBusConnection, broker: Rc<Broker>, report: Rc<dyn Fn(&str)>) -> Result<Self, glib::Error> {
+    pub fn start(
+        bus: &gio::DBusConnection,
+        broker: Rc<Broker>,
+        report: Rc<dyn Fn(&str)>,
+        network_manager_uid: u32,
+    ) -> Result<Self, glib::Error> {
         let node = gio::DBusNodeInfo::for_xml(AGENT_XML)?;
         let Some(interface) = node.lookup_interface(AGENT_INTERFACE) else {
             return Err(glib::Error::new(gio::IOErrorEnum::InvalidData, "the agent's interface is missing"));
@@ -597,15 +607,27 @@ impl Agent {
         let (first, state) = (Rc::new(Cell::new(true)), Rc::clone(&registered));
         let gone = Rc::clone(&owner);
         let lost = Rc::clone(&registered);
+        let appeared: Rc<RefCell<Option<String>>> = Rc::default();
+        let vanished = Rc::clone(&appeared);
         let watch = gio::bus_watch_name_on_connection(
             bus,
             nm::NM,
             gio::BusNameWatcherFlags::NONE,
             move |bus, _name, name_owner| {
-                owner.replace(Some(name_owner.to_owned()));
-                register(&bus, &state, &first, &report);
+                appeared.replace(Some(name_owner.to_owned()));
+                let (appeared, owner, state, first, report) =
+                    (Rc::clone(&appeared), Rc::clone(&owner), Rc::clone(&state), Rc::clone(&first), Rc::clone(&report));
+                let (asked, name_owner, on) = (name_owner.to_owned(), name_owner.to_owned(), bus.clone());
+                owned_by(&on, &asked, move |uid| {
+                    if uid != Some(network_manager_uid) || appeared.borrow().as_deref() != Some(name_owner.as_str()) {
+                        return; // not NetworkManager (or gone since): libnm registers with no other owner
+                    }
+                    owner.replace(Some(name_owner));
+                    register(&bus, &state, &first, &report);
+                });
             },
             move |_bus, _name| {
+                vanished.replace(None);
                 gone.replace(None);
                 lost.set(false);
             },
@@ -624,6 +646,22 @@ impl Agent {
     pub fn broker(&self) -> &Rc<Broker> {
         &self.broker
     }
+}
+
+/// Tell `then` the account owning the bus name `name` (None: it cannot be told).
+fn owned_by(bus: &gio::DBusConnection, name: &str, then: impl FnOnce(Option<u32>) + 'static) {
+    bus.call(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetConnectionUnixUser",
+        Some(&(name,).to_variant()),
+        glib::VariantTy::new("(u)").ok(),
+        gio::DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+        move |result| then(result.ok().and_then(|reply| reply.get::<(u32,)>()).map(|(uid,)| uid)),
+    );
 }
 
 /// Register with NetworkManager's agent manager (asynchronously: NetworkManager may be slow to answer).

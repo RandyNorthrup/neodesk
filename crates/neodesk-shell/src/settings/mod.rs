@@ -39,6 +39,7 @@ pub mod window;
 
 use context::Desktop;
 use controls::PageSpec;
+use view::Effect;
 
 /// A page in the sidebar: what GTK's thread knows of it before Settings' thread has built it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,35 +106,72 @@ impl Shared {
 /// Every page and what the pages share (agents, watchers), built on Settings' thread in sidebar order.
 #[must_use]
 pub fn build(desktop: &Rc<Desktop>) -> Vec<PageSpec> {
-    let shared = Shared::new(desktop);
+    specs_of(&Shared::new(desktop))
+}
+
+/// Every page over `shared`, in sidebar order.
+fn specs_of(shared: &Shared) -> Vec<PageSpec> {
     let mut specs = Vec::new();
-    specs.extend(personal::specs(&shared));
-    specs.extend(connected::specs(&shared));
-    specs.extend(system::specs(&shared));
+    specs.extend(personal::specs(shared));
+    specs.extend(connected::specs(shared));
+    specs.extend(system::specs(shared));
     specs.sort_by_key(|spec| PAGES.iter().position(|p| p.id == spec.id));
     specs
 }
 
-/// Start Settings: its thread (pages, backends, agents) and its overlay (hidden until asked for), whose first page is
-/// then prepared in an idle moment.
-///
-/// # Errors
-/// Settings' thread could not be started.
-pub fn start(
-    dirs: &XdgDirs,
-    prompt: crate::ui::prompt::Prompt,
-    hooks: window::Hooks,
-) -> std::io::Result<window::Settings> {
-    let (effects, mut received) = futures_channel::mpsc::unbounded();
-    let service = service::Service::start(dirs.clone(), effects, Box::new(|desktop: &Rc<Desktop>| build(desktop)))?;
-    let send: page::Send = Rc::new(move |command| service.send(command));
-    let settings = window::Settings::new(send, prompt, hooks);
-    let shown = settings.clone();
-    glib::MainContext::default().spawn_local(async move {
-        while let Some(effect) = received.next().await {
-            shown.effect(effect);
-        }
-    });
-    settings.prepare();
-    Ok(settings)
+/// Settings' thread: the pages' backends, the session's services and the agents that answer NetworkManager and
+/// BlueZ. It starts with the desktop process ([`Thread::start`]), as the Python host's did, on its own thread: the
+/// main loop pays only for starting a thread. The overlay comes later ([`Thread::window`]).
+pub struct Thread {
+    service: Rc<service::Service>,
+    effects: RefCell<Option<futures_channel::mpsc::UnboundedReceiver<Effect>>>,
+}
+
+/// The overlay, when it has been made (`make`: make it now, as a question needs it).
+pub type Overlay = Box<dyn Fn(bool) -> Option<window::Settings>>;
+
+impl Thread {
+    /// Start Settings' thread: its pages are built there, with their backends, watchers and agents. First it binds
+    /// the dock key as `wake_key` asks, in the Hyprland settings its pages change: one store holds them, as in the
+    /// Python host (a second one, read before the key was bound, wrote the settings back without it when the
+    /// touchpad or a monitor was changed: tapping Super no longer opened the dock).
+    ///
+    /// # Errors
+    /// The thread could not be started.
+    pub fn start(dirs: &XdgDirs, wake_key: &str) -> std::io::Result<Self> {
+        let (effects, received) = futures_channel::mpsc::unbounded();
+        let wake_key = wake_key.to_owned();
+        let pages = Box::new(move |desktop: &Rc<Desktop>| {
+            let shared = Shared::new(desktop);
+            crate::shell::bind_wake_key(&mut shared.hypr.borrow_mut(), &wake_key);
+            specs_of(&shared)
+        });
+        let service = service::Service::start(dirs.clone(), effects, pages)?;
+        Ok(Self { service: Rc::new(service), effects: RefCell::new(Some(received)) })
+    }
+
+    /// Deliver what the thread does to the overlay `overlay` gives (once; later calls do nothing). Before the
+    /// overlay is made there is no page: what would be shown on one goes, as in the Python window before its first
+    /// page was built; a question (an agent asking for a password or a code) makes the overlay at once.
+    pub fn deliver(&self, overlay: Overlay) {
+        let Some(mut received) = self.effects.take() else { return };
+        glib::MainContext::default().spawn_local(async move {
+            while let Some(effect) = received.next().await {
+                let question = matches!(effect, Effect::Ask(..) | Effect::Withdraw(..));
+                if let Some(settings) = overlay(question) {
+                    settings.effect(effect);
+                }
+            }
+        });
+    }
+
+    /// Make the overlay (hidden until asked for) on this thread; its first page is then prepared in an idle moment.
+    #[must_use]
+    pub fn window(&self, prompt: crate::ui::prompt::Prompt, hooks: window::Hooks) -> window::Settings {
+        let service = Rc::clone(&self.service);
+        let send: page::Send = Rc::new(move |command| service.send(command));
+        let settings = window::Settings::new(send, prompt, hooks);
+        settings.prepare();
+        settings
+    }
 }

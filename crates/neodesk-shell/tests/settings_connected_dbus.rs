@@ -23,6 +23,8 @@ use neodesk_shell::settings::context::{Desktop, OnAnswer, Outbox};
 use neodesk_shell::settings::view::{Answer, Effect, QuestionView};
 
 const WAIT: Duration = Duration::from_secs(10);
+/// How long a test waits to see that something does not happen.
+const SETTLE: Duration = Duration::from_secs(1);
 const NM: &str = "org.freedesktop.NetworkManager";
 const UUID: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -336,6 +338,11 @@ fn networkmanager(address: &str, calls: &Calls, refuse_registration: bool) -> Se
 type Notes = Rc<RefCell<Vec<String>>>;
 type Note = Rc<dyn Fn(&str)>;
 
+/// The account running the test, which owns the private bus's stand-in NetworkManager (in place of root).
+fn us() -> u32 {
+    nix::unistd::getuid().as_raw()
+}
+
 fn notes() -> (Notes, Note) {
     let notes = Rc::new(RefCell::new(Vec::new()));
     let kept = Rc::clone(&notes);
@@ -458,7 +465,7 @@ fn the_password_agent_registers_answers_networkmanager_and_registers_again_after
         let agent_name = system.unique_name().unwrap().to_string();
         let (keyring, prompts, withdrawn) = (Rc::new(Keyring::default()), Prompts::default(), Rc::default());
         let (reported, report) = notes();
-        let agent = pa::Agent::start(&system, broker(&keyring, &prompts, &withdrawn), report).unwrap();
+        let agent = pa::Agent::start(&system, broker(&keyring, &prompts, &withdrawn), report, us()).unwrap();
         assert!(spin(context, || agent.registered()));
         let registrations = || {
             recorded(&calls)
@@ -525,6 +532,34 @@ fn the_password_agent_registers_answers_networkmanager_and_registers_again_after
 }
 
 #[test]
+fn the_password_agent_registers_only_with_a_networkmanager_run_by_its_account() {
+    // libnm's agent registers only with a NetworkManager owned by root ("Not validated as NetworkManager service"):
+    // with any other owner it registers nothing, reports nothing and answers none of its calls. The native agent
+    // registered with any owner, and in the scenery (a NetworkManager run by the user, without its agent manager)
+    // reported a refusal on whichever Settings page there was, which the reference never did.
+    let bus = private_bus();
+    let calls: Calls = Arc::default();
+    let nm = networkmanager(&bus.address, &calls, false);
+    on_own_context(|context| {
+        let system = connect(&bus.address);
+        let agent_name = system.unique_name().unwrap().to_string();
+        let (keyring, prompts, withdrawn) = (Rc::new(Keyring::default()), Prompts::default(), Rc::default());
+        let (reported, report) = notes();
+        let agent = pa::Agent::start(&system, broker(&keyring, &prompts, &withdrawn), report, us() + 1).unwrap();
+        // Nothing is to happen: long enough for the owner's account to be asked and a registration to be sent
+        // (the agent with the right account registers within a few milliseconds here).
+        let settled = Instant::now() + SETTLE;
+        spin(context, || Instant::now() > settled);
+        let asked = get_secrets(&nm, &agent_name, pa::ALLOW_INTERACTION);
+        assert_eq!(answered(context, &asked), "org.freedesktop.NetworkManager.SecretAgent.PermissionDenied");
+        assert!(!agent.registered());
+        assert!(recorded(&calls).iter().all(|(_, method, _)| method != "RegisterWithCapabilities"));
+        assert!(reported.borrow().is_empty(), "nothing reported");
+        assert!(prompts.borrow().is_empty(), "nothing asked");
+    });
+}
+
+#[test]
 fn a_refused_first_registration_is_reported() {
     let bus = private_bus();
     let calls: Calls = Arc::default();
@@ -533,7 +568,7 @@ fn a_refused_first_registration_is_reported() {
         let system = connect(&bus.address);
         let (keyring, prompts, withdrawn) = (Rc::new(Keyring::default()), Prompts::default(), Rc::default());
         let (reported, report) = notes();
-        let agent = pa::Agent::start(&system, broker(&keyring, &prompts, &withdrawn), report).unwrap();
+        let agent = pa::Agent::start(&system, broker(&keyring, &prompts, &withdrawn), report, us()).unwrap();
         assert!(spin(context, || !reported.borrow().is_empty()));
         assert_eq!(*reported.borrow(), ["Wi-Fi and VPN passwords cannot be asked for: not you"]);
         assert!(!agent.registered());

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.ui.settings_goldens import GOLDEN, SHEET_LEFT, capture, golden
+from tests.ui.settings_goldens import GOLDEN, SCROLLBAR, SHEET_LEFT, at_the_end, capture, golden
 from tests.ui.shell_driver import Screen
 from tests.ui.shell_goldens import compare, save
 
@@ -47,3 +47,17 @@ def test_every_page_keeps_the_sheet_at_its_one_size(pictures: dict[str, Screen])
     """A long option (a date format) widened the reference's sheet, and every page with it (fixed in both)."""
     widths = {name: sheet_left(picture) for name, picture in pictures.items()}
     assert {name: left for name, left in widths.items() if left != SHEET_LEFT} == {}
+
+
+def test_a_page_ends_where_a_scroll_changed_only_what_the_pictures_leave_out() -> None:
+    """The fading scrollbar indicator is no page movement (it gave pages one more picture than the reference)."""
+    width, height = 1280, 800
+
+    def lit(x: int, y: int) -> Screen:
+        pixels = bytearray(width * height * 3)
+        pixels[(y * width + x) * 3] = 255
+        return Screen(width, height, bytes(pixels))
+
+    dark = Screen(width, height, bytes(width * height * 3))
+    assert at_the_end(dark, lit(SCROLLBAR[0] + 1, SCROLLBAR[1] + 1), "dock", [])
+    assert not at_the_end(dark, lit(600, 300), "dock", [])
