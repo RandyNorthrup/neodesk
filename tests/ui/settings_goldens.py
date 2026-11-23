@@ -57,7 +57,7 @@ FROM_THIS_COMPUTER = {("Brightness", "slider"), ("Keyboard backlight", "slider")
 PADDING_PX = 50
 # The page's overlay scrollbar: GTK shows it for a while after a scroll and sometimes leaves it shown; where the page
 # is scrolled to is in the rest of the picture.
-SCROLLBAR = (1012, 100, 16, 620)
+SCROLLBAR = (1019, 100, 7, 620)
 MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 120), (VALUES[0], 400, VALUES[1] - VALUES[0], 240)],
 }

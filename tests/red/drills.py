@@ -2933,6 +2933,33 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::arrangement"),
         r"a_screen_dropped_on_another_lands_beside_it",
     ),
+    Drill(
+        "settings-meter-ends-with-the-process",
+        "the input meter's recorder ends with the desktop process instead of listening on (native)",
+        "crates/neodesk-shell/src/settings/connected/backends/sound.rs",
+        '        command.args(["--pdeathsig", "TERM", "--"]).arg(tool);',
+        '        command.args(["--"]).arg(tool);',
+        _pytest("tests/ui/test_shell_settings.py", "-k", "stops_with and native"),
+        r"the recorder went with it",
+    ),
+    Drill(
+        "settings-meter-ends-with-the-process-python",
+        "the input meter's recorder ends with the warm host instead of listening on (Python)",
+        "src/neodesk/settings/backends/sound.py",
+        '        args = [setpriv, "--pdeathsig", "TERM", "--", tool,',
+        '        args = [setpriv, "--", tool,',
+        _pytest("tests/ui/test_shell_settings.py", "-k", "stops_with and python"),
+        r"the recorder went with it",
+    ),
+    Drill(
+        "settings-one-sheet-size",
+        "a long option shortens instead of widening the sheet and every page with it",
+        "crates/neodesk-shell/src/settings/page.rs",
+        "                menu.set_factory(Some(&shortened_option()));\n",
+        "",
+        _pytest("tests/ui/test_settings_goldens.py", "-k", "one_size"),
+        r"assert \{",
+    ),
 ]
 
 
