@@ -16,6 +16,7 @@ pub type Step = Box<dyn FnOnce()>;
 thread_local! {
     static QUEUE: RefCell<VecDeque<Step>> = RefCell::default();
     static RUNNING: Cell<bool> = const { Cell::new(false) };
+    static AFTER: RefCell<Vec<Step>> = RefCell::default();
 }
 
 /// Queue `steps` after the steps already queued.
@@ -38,6 +39,14 @@ pub fn next(steps: impl IntoIterator<Item = Step>) {
         }
     });
     schedule();
+}
+
+/// Run `step` once every step queued (and every step those queue) has run.
+pub fn after_all(step: impl FnOnce() + 'static) {
+    AFTER.with(|after| after.borrow_mut().push(Box::new(step)));
+    if !pending() {
+        add(AFTER.with(|after| std::mem::take(&mut *after.borrow_mut())));
+    }
 }
 
 /// Whether steps are waiting.
@@ -64,8 +73,13 @@ fn schedule() {
         if pending() {
             glib::ControlFlow::Continue
         } else {
-            RUNNING.with(|running| running.set(false));
-            glib::ControlFlow::Break
+            let after = AFTER.with(|after| std::mem::take(&mut *after.borrow_mut()));
+            if after.is_empty() {
+                RUNNING.with(|running| running.set(false));
+                return glib::ControlFlow::Break;
+            }
+            QUEUE.with(|queue| queue.borrow_mut().extend(after)); // the work for after the rest, now the rest is done
+            glib::ControlFlow::Continue
         }
     });
     source.attach(Some(&glib::MainContext::ref_thread_default()));
@@ -76,7 +90,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use super::{Step, add, next, pending, then};
+    use super::{Step, add, after_all, next, pending, then};
 
     type Seen = Rc<RefCell<Vec<&'static str>>>;
 
@@ -114,6 +128,33 @@ mod tests {
             add([record(seen, "d")]);
         });
         assert_eq!(turns, [vec!["a"], vec!["b"], vec!["c"], vec!["c1"], vec!["c2"], vec!["d"]]);
+    }
+
+    #[test]
+    fn work_for_after_all_waits_for_every_step_even_those_queued_later() {
+        let turns = turns(|seen| {
+            let later = Rc::clone(seen);
+            add([
+                record(seen, "a"),
+                Box::new(move || {
+                    later.borrow_mut().push("b");
+                    add([record(&later, "c")]); // queued by a step, after the work for after all was
+                }),
+            ]);
+            after_all({
+                let seen = Rc::clone(seen);
+                move || seen.borrow_mut().push("after")
+            });
+        });
+        assert_eq!(turns, [vec!["a"], vec!["b"], vec!["c"], vec!["after"]]);
+        assert_eq!(turns_after_all_alone(), [vec!["alone"]], "with nothing queued it runs at once (next turn)");
+    }
+
+    fn turns_after_all_alone() -> Vec<Vec<&'static str>> {
+        turns(|seen| {
+            let seen = Rc::clone(seen);
+            after_all(move || seen.borrow_mut().push("alone"));
+        })
     }
 
     #[test]

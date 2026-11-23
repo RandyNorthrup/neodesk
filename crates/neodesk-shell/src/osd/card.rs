@@ -277,7 +277,7 @@ impl Osd {
                 osd.inner.media.replace(None);
                 osd.inner.window.set_visible(false);
                 if !osd.inner.rehearsal.borrow().is_empty() {
-                    osd.rehearse_next(); // the looks a key interrupted
+                    osd.rehearse_next(false); // the looks a key interrupted
                 }
             });
         });
@@ -295,13 +295,15 @@ impl Osd {
     /// cut by a partial redraw's damage, so those costs are paid here.
     pub fn prepare(&self) {
         self.inner.rehearsal.replace(looks());
-        self.rehearse_next();
+        self.rehearse_next(true);
     }
 
-    fn rehearse_next(&self) {
+    fn rehearse_next(&self, first: bool) {
         let weak = Rc::downgrade(&self.inner);
-        // one look at a time, in steps of the start-up work, the key OSD's before the rest (crate::ui::warmup)
-        warmup::next([Box::new(move || {
+        // One look at a time, in steps of the start-up work (crate::ui::warmup). The first look before the rest of
+        // the work (it makes most of what every card needs), the others after the other surfaces: all of the card's
+        // looks first (some 860 steps) kept the switcher unprepared for 1.7 s after start.
+        let step = Box::new(move || {
             Self::with(&weak, |osd| {
                 if osd.inner.window.is_visible() {
                     return; // a card is up: the rest go on once it has gone
@@ -311,7 +313,12 @@ impl Osd {
                     warmup::next(steps);
                 }
             });
-        }) as warmup::Step]);
+        }) as warmup::Step;
+        if first {
+            warmup::next([step]);
+        } else {
+            warmup::add([step]);
+        }
     }
 
     /// Lay `card` out (no card is up meanwhile: only the widgets show it) and draw it offscreen as the window draws
@@ -342,7 +349,7 @@ impl Osd {
                     osd.inner.rehearsal.borrow_mut().push(card); // drawn again after the card that came up
                 }
                 if !osd.inner.window.is_visible() && !osd.inner.rehearsal.borrow().is_empty() {
-                    osd.rehearse_next(); // (while a card is up, its going resumes them)
+                    osd.rehearse_next(false); // (while a card is up, its going resumes them)
                 }
             });
         }));

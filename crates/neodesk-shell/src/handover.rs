@@ -13,6 +13,9 @@
 //! - A theme request restyles this process's surfaces, then the helper's; `stats` joins both processes' figures.
 //! - The helper dies with this process (`PR_SET_PDEATHSIG`, and systemd stops the whole service), and is started
 //!   again if it ends on its own, waiting longer each time it fails quickly.
+//! - It is started once this process's own start-up work is done ([`Handover::launch`]), or at once for a request
+//!   it must answer: started with this process, its Python start (about a second of a core) took the processor from
+//!   this process's start-up on the owner's two cores, while keys came in.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
@@ -50,8 +53,8 @@ enum Job {
     Forward(UnixStream, Request),
     /// The theme was applied here (`reply`); apply it in the helper too, then answer.
     Theme(UnixStream, Request, Vec<u8>),
-    /// Join the helper's figures to these and answer.
-    Stats(UnixStream, Map<String, Value>),
+    /// Join the helper's figures to these (if it was started) and answer.
+    Stats(UnixStream, Map<String, Value>, bool),
 }
 
 fn send(mut client: UnixStream, reply: &[u8]) {
@@ -80,8 +83,8 @@ fn work(socket: &std::path::Path, jobs: &mpsc::Receiver<Job>) {
                 }
                 send(client, &reply);
             }
-            Job::Stats(client, own) => {
-                let theirs = ipc::call(socket, &Request::new("stats"), STATS_TIMEOUT).ok();
+            Job::Stats(client, own, started) => {
+                let theirs = started.then(|| ipc::call(socket, &Request::new("stats"), STATS_TIMEOUT).ok()).flatten();
                 let latency = crate::latency::merged(own, theirs.as_ref().and_then(|t| t.get("latency")));
                 let mut result = Map::new();
                 result.insert("latency".to_owned(), Value::Object(latency));
@@ -94,6 +97,7 @@ fn work(socket: &std::path::Path, jobs: &mpsc::Receiver<Job>) {
 struct Supervisor {
     listening: Listening,
     process: RefCell<Option<gio::Subprocess>>,
+    launched: Cell<bool>,
     stopping: Cell<bool>,
     delay: Cell<Duration>,
 }
@@ -105,7 +109,8 @@ pub struct Handover {
 }
 
 impl Handover {
-    /// Create the helper's socket, start the helper and the worker.
+    /// Create the helper's socket and start the worker; the helper starts with [`Handover::launch`] (or its
+    /// first request).
     ///
     /// # Errors
     /// The socket cannot be created (another desktop process serves it), or the worker cannot start.
@@ -117,11 +122,31 @@ impl Handover {
         let supervisor = Rc::new(Supervisor {
             listening,
             process: RefCell::new(None),
+            launched: Cell::new(false),
             stopping: Cell::new(false),
             delay: Cell::new(RESTART_FIRST),
         });
-        launch(&supervisor);
         Ok(Self { jobs, supervisor })
+    }
+
+    /// Start the helper, unless it was started already. A request handed over before it is ready waits in its
+    /// socket's queue.
+    pub fn launch(&self) {
+        if !self.supervisor.launched.replace(true) {
+            launch(&self.supervisor);
+        }
+    }
+
+    /// Start the helper once this process's start-up work is done ([`crate::ui::warmup::after_all`]).
+    pub fn launch_after_start_up(&self) {
+        let weak = Rc::downgrade(&self.supervisor);
+        crate::ui::warmup::after_all(move || {
+            if let Some(supervisor) = weak.upgrade()
+                && !supervisor.launched.replace(true)
+            {
+                launch(&supervisor);
+            }
+        });
     }
 
     /// Whether `cmd` is one of the requests the helper answers.
@@ -132,24 +157,26 @@ impl Handover {
 
     /// Hand `request` to the helper; its answer goes to `client`.
     pub fn forward(&self, client: UnixStream, request: Request) {
+        self.launch();
         self.queue(Job::Forward(client, request));
     }
 
     /// The theme `request` was applied here with `reply`: apply it in the helper, then answer `client`.
     pub fn theme(&self, client: UnixStream, request: Request, reply: Vec<u8>) {
+        self.launch();
         self.queue(Job::Theme(client, request, reply));
     }
 
     /// Answer `stats` with these figures and the helper's.
     pub fn stats(&self, client: UnixStream, own: Map<String, Value>) {
-        self.queue(Job::Stats(client, own));
+        self.queue(Job::Stats(client, own, self.supervisor.launched.get()));
     }
 
     fn queue(&self, job: Job) {
         if let Err(mpsc::SendError(job)) = self.jobs.send(job) {
             let (client, cmd) = match job {
                 Job::Forward(client, request) | Job::Theme(client, request, _) => (client, request.cmd),
-                Job::Stats(client, _) => (client, "stats".to_owned()),
+                Job::Stats(client, _, _) => (client, "stats".to_owned()),
             };
             send(client, &not_running(&cmd));
         }

@@ -231,8 +231,9 @@ impl Shell {
                     "Settings, the key OSD, the power menu and the switcher are unavailable: {err}"
                 );
             })
-            .ok();
-        crate::trace::startup("Python helper started");
+            .ok()
+            .inspect(Handover::launch_after_start_up);
+        crate::trace::startup("Python helper's socket ready (it starts after the start-up work)");
         let handlers = surfaces.handlers();
         Ok(Self { surfaces, handlers, handover, _follow: follow, _dock: dock_cell })
     }
