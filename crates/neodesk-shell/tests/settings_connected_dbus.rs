@@ -23,6 +23,8 @@ use neodesk_shell::settings::context::{Desktop, OnAnswer, Outbox};
 use neodesk_shell::settings::view::{Answer, Effect, QuestionView};
 
 const WAIT: Duration = Duration::from_secs(10);
+/// How long a test waits to see that something does not happen.
+const SETTLE: Duration = Duration::from_secs(1);
 const NM: &str = "org.freedesktop.NetworkManager";
 const UUID: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -544,6 +546,10 @@ fn the_password_agent_registers_only_with_a_networkmanager_run_by_its_account() 
         let (keyring, prompts, withdrawn) = (Rc::new(Keyring::default()), Prompts::default(), Rc::default());
         let (reported, report) = notes();
         let agent = pa::Agent::start(&system, broker(&keyring, &prompts, &withdrawn), report, us() + 1).unwrap();
+        // Nothing is to happen: long enough for the owner's account to be asked and a registration to be sent
+        // (the agent with the right account registers within a few milliseconds here).
+        let settled = Instant::now() + SETTLE;
+        spin(context, || Instant::now() > settled);
         let asked = get_secrets(&nm, &agent_name, pa::ALLOW_INTERACTION);
         assert_eq!(answered(context, &asked), "org.freedesktop.NetworkManager.SecretAgent.PermissionDenied");
         assert!(!agent.registered());
