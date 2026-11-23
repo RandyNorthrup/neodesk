@@ -13,7 +13,10 @@ the same look pixel for pixel, the same behaviour, the same files, messages and 
 - **The Python implementation keeps running** until the native component is certified. Never break it; the shared
   files (config, state, sockets, caches) must stay compatible both ways.
 - **Never touch the owner's real home, screen or services.** Tests use temporary homes, the headless Sway harness
-  (`tests/ui/harness.py`), private D-Bus buses and dbusmock.
+  (`tests/ui/harness.py`), private D-Bus buses and dbusmock. This applies to your own scratch scripts too: anything
+  you run that starts a GUI toolkit, a D-Bus bus, a compositor or a program under test calls `tests/sandbox.py`'s
+  `sandbox.enter()` first (see AGENTS.md, "Tests and red drills"). On 2026-11-20 an agent's scratch script started
+  a session bus with the real runtime folder and broke the owner's accessibility bus for two days.
 
 ## Workspace
 
