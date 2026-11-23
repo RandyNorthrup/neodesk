@@ -3777,17 +3777,16 @@
         "--test",
         "power_menu_conformance"
       ],
-      "expected": "every_key_leaves_the_menu_as_the_reference_did",
+      "expected": "the_search_finds_and_orders_lines_as_the_reference_does",
       "baseline_exit": 0,
       "mutated_sha256": "8412bef369fb73249a9205e63ac22714ed8eed1bb61b0947c336c83e64bec63b",
-      "mutated_exit": 0,
-      "observed": "every_key_leaves_the_menu_as_the_reference_did",
+      "mutated_exit": 101,
+      "observed": "the_search_finds_and_orders_lines_as_the_reference_does",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": "\nrunning 6 tests\ntest the_font_size_follows_dpi_aware_auto ... ok\ntest the_load_flags_follow_fcft_for_every_setting ... ok\ntest the_colours_move_with_the_theme_and_premultiply_as_fuzzel_does ... ok\ntest fonts_are_found_measured_and_drawn_as_fcft_does ... ok\ntest every_key_leaves_the_menu_as_the_reference_did ... ok\ntest the_window_is_drawn_pixel_for_pixel_as_the_reference_draws_it ... ok\n\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s\n\n   Compiling neodesk-shell v0.1.0-dev.0 (/home/randy/.cache/neodesk-tests-shell/neodesk-drills-buv0xmop/crates/neodesk-shell)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.07s\n     Running tests/power_menu_conformance.rs (target/debug/deps/power_menu_conformance-4e78b4f0d473c5a9)\n",
-      "seconds": 25.2,
-      "source_revision": "d56db823114a1e781da3875cc6765464ead14780"
+      "ok": true,
+      "seconds": 205.1,
+      "source_revision": "48a587f64aab6bc5afecb9d7c6e4c06708da1fa1"
     },
     "power-menu-locks-this-session": {
       "name": "power-menu-locks-this-session",
@@ -3812,6 +3811,76 @@
       "ok": true,
       "seconds": 77.6,
       "source_revision": "d56db823114a1e781da3875cc6765464ead14780"
+    },
+    "shell-answers-the-switcher": {
+      "name": "shell-answers-the-switcher",
+      "claim": "the desktop process answers the window switcher itself (it is no longer handed to the Python part)",
+      "path": "crates/neodesk-shell/src/shell.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_warm.py",
+        "-k",
+        "switcher"
+      ],
+      "expected": "unknown command 'switcher'",
+      "baseline_exit": 0,
+      "mutated_sha256": "f97841d042a7f90b9a1ec6529e20dd0c8d8f6cdaae4882fcf797a30608ee5fd7",
+      "mutated_exit": 1,
+      "observed": "unknown command 'switcher'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 29.9,
+      "source_revision": "48a587f64aab6bc5afecb9d7c6e4c06708da1fa1"
+    },
+    "switcher-starts-on-the-previous-window": {
+      "name": "switcher-starts-on-the-previous-window",
+      "claim": "the switcher starts on the window you were on before, so the key then Enter switches back",
+      "path": "crates/neodesk-shell/src/switcher/model.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_switcher.py"
+      ],
+      "expected": "and switches to the window you were on before",
+      "baseline_exit": 0,
+      "mutated_sha256": "0769119e55f8ed8b12b3af9e87783e9d5dc310593b54c2a1af88a8a5af4691c0",
+      "mutated_exit": 1,
+      "observed": "and switches to the window you were on before",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 177.2,
+      "source_revision": "48a587f64aab6bc5afecb9d7c6e4c06708da1fa1"
+    },
+    "switcher-conformance": {
+      "name": "switcher-conformance",
+      "claim": "the grid's arrows move to the card drawn above or below, as the reference's do",
+      "path": "crates/neodesk-shell/src/switcher/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--test",
+        "switcher_conformance"
+      ],
+      "expected": "the_arrows_move_as_the_reference_moved",
+      "baseline_exit": 0,
+      "mutated_sha256": "ffd25778f54a5be7f291d22a49298555b87a1a95476dc22a399aac49dbdedf73",
+      "mutated_exit": 101,
+      "observed": "the_arrows_move_as_the_reference_moved",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 20.3,
+      "source_revision": "48a587f64aab6bc5afecb9d7c6e4c06708da1fa1"
     }
   }
 }

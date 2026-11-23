@@ -34,7 +34,6 @@ pub const WIDTH: i32 = 320;
 const BAR_MARGIN_TOP: i32 = 8;
 const HEADING_SPACING: i32 = 10;
 const OFF: &str = "off"; // the CSS class of a dimmed icon and bar
-const ICON_SIZE: i32 = 28; // the icon's -gtk-icon-size
 const CSS: &str = concat!(
     "
 window.osd { background: transparent; }
@@ -85,6 +84,8 @@ struct Inner {
     /// (player, its owner, key) of a media card.
     media: RefCell<Option<Followed>>,
     hide: RefCell<Option<glib::SourceId>>,
+    /// The looks [`Osd::prepare`] has still to draw.
+    rehearsal: RefCell<Vec<Card>>,
     window: gtk::Window,
     icon: gtk::Image,
     title: gtk::Label,
@@ -146,6 +147,7 @@ impl Osd {
                 card: RefCell::new(None),
                 media: RefCell::new(None),
                 hide: RefCell::new(None),
+                rehearsal: RefCell::new(Vec::new()),
                 window,
                 icon,
                 title,
@@ -274,69 +276,71 @@ impl Osd {
                 osd.inner.card.replace(None);
                 osd.inner.media.replace(None);
                 osd.inner.window.set_visible(false);
+                if !osd.inner.rehearsal.borrow().is_empty() {
+                    osd.rehearse_next(); // the looks a key interrupted
+                }
             });
         });
         self.inner.hide.replace(Some(source));
     }
 
-    /// Make the first card cost what every later one does (at idle after start; nothing is shown).
+    /// Make the first card of every look cost what a repeated one does: at idle after start, one look per main
+    /// loop iteration, never while a card is up (the rest resume when it goes).
     ///
-    /// The first opening spent about 30 ms before its frame and 6 ms more in it on the card's text and icons being
-    /// used for the first time: Pango loading the glyphs of its three faces and their metrics (the ellipsized
-    /// labels need them), and the renderer rasterizing those glyphs and the icons. And the first frame that redrew
-    /// only part of the card (the fifth, under repeated keys) spent 25 ms more compiling the renderer's pipeline for
-    /// its gradients as such a frame draws them. Every kind of card is laid out here, its text and icon drawn
-    /// offscreen through the window's renderer at each monitor's scale, and the card's gradients drawn whole and
-    /// cut as a partial redraw cuts them, so the fonts, glyph caches, icon textures and pipelines are ready; the
-    /// card is then left as nothing shown.
+    /// A card's first showing in a process paid for its first uses: Pango loading the glyphs and metrics of the
+    /// card's faces (~30 ms before the first frame), the renderer rasterizing glyphs and icons, and the GL
+    /// pipelines of each look the renderer had not drawn yet (~25 ms each: the muted card's dimmed icon and grey bar,
+    /// a frame that redraws only part of the card). Every look a card can have ([`looks`]) is laid out and drawn
+    /// offscreen through the window's renderer as the card's own widgets draw it, at each monitor's scale, whole and
+    /// cut by a partial redraw's damage, so those costs are paid here.
     pub fn prepare(&self) {
+        self.inner.rehearsal.replace(looks());
+        self.rehearse_next();
+    }
+
+    fn rehearse_next(&self) {
+        let weak = Rc::downgrade(&self.inner);
+        glib::idle_add_local_once(move || {
+            Self::with(&weak, |osd| {
+                if osd.inner.card.borrow().is_some() {
+                    return; // a card is up: the rest go on once it has gone
+                }
+                let Some(card) = osd.inner.rehearsal.borrow_mut().pop() else { return };
+                osd.rehearse(&card);
+                if !osd.inner.rehearsal.borrow().is_empty() {
+                    osd.rehearse_next();
+                }
+            });
+        });
+    }
+
+    /// Lay `card` out and draw it offscreen as the window draws it; the card is then left as nothing shown.
+    fn rehearse(&self, card: &Card) {
         let inner = &self.inner;
-        if inner.card.borrow().is_some() {
-            return; // a key came first: it paid for this already
-        }
-        let display = WidgetExt::display(&inner.window);
-        let scales: Vec<i32> = {
-            let monitors = display.monitors();
-            let mut found: Vec<i32> = (0..monitors.n_items())
-                .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
-                .map(|m| m.scale_factor())
-                .collect();
-            found.sort_unstable();
-            found.dedup();
-            found
-        };
-        let theme = gtk::IconTheme::for_display(&display);
-        let snapshot = gtk::Snapshot::new();
-        let colour = gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0);
-        for card in rehearsed_cards() {
-            self.draw(&card);
-            let _ = inner.window.preferred_size(); // lays out every label: Pango's fonts, glyphs and metrics
-            for scale in &scales {
+        let Some(panel) = inner.window.child() else { return };
+        let Some(renderer) = inner.window.renderer() else { return };
+        self.draw(card);
+        let (_, natural) = panel.preferred_size(); // every label laid out: Pango's fonts, glyphs and metrics
+        panel.allocate(natural.width(), natural.height(), -1, None);
+        // The renderer has a pipeline for each way an operation is clipped (not at all, by a rectangle, by rounded
+        // corners), and a frame that redraws only what changed clips the card's parts every way: each part is
+        // drawn plain, cut straight and cut round, through windows that leave it whole or cut it.
+        for clip in [Clip::None, Clip::Straight, Clip::Round] {
+            let snapshot = gtk::Snapshot::new();
+            for scale in monitor_scales(&WidgetExt::display(&inner.window)) {
                 snapshot.save();
                 #[allow(clippy::cast_precision_loss)] // a monitor's scale factor
-                let factor = *scale as f32;
+                let factor = scale as f32;
                 snapshot.scale(factor, factor);
-                for label in [&inner.title, &inner.value, &inner.detail] {
-                    snapshot.append_layout(&label.layout(), &colour);
-                }
-                let icon = theme.lookup_icon(
-                    &card.icon,
-                    &[],
-                    ICON_SIZE,
-                    *scale,
-                    gtk::TextDirection::None,
-                    gtk::IconLookupFlags::empty(),
-                );
-                icon.snapshot(&snapshot, f64::from(ICON_SIZE), f64::from(ICON_SIZE));
+                draw_widgets(&panel, &panel, &snapshot, scale, clip);
                 snapshot.restore();
             }
+            let Some(node) = snapshot.to_node() else { continue };
+            for view in &damages(&node.bounds()) {
+                let _ = renderer.render_texture(&node, view.as_ref());
+            }
         }
-        rehearse_gradients(&snapshot);
-        if let (Some(renderer), Some(node)) = (inner.window.renderer(), snapshot.to_node()) {
-            let _ = renderer.render_texture(&node, None);
-            let _ = renderer.render_texture(&node, Some(&damage())); // as a frame redraws only what changed
-        }
-        inner.card.replace(None);
+        inner.card.replace(None); // drawn: the card is again nothing shown
     }
 
     fn draw(&self, card: &Card) {
@@ -359,72 +363,162 @@ impl Osd {
     }
 }
 
-/// A partial redraw's damage over the card: the value and the bar, inside the glass.
-fn damage() -> gtk::graphene::Rect {
-    gtk::graphene::Rect::new(40.0, 20.0, 200.0, 50.0)
-}
-
-/// The card's two gradients, the glass (three stops at 170 degrees) and the bar's fill (two across), inside the
-/// card's rounded corners (CSS above); `render_texture` with [`damage`] draws them as a partial redraw does.
-fn rehearse_gradients(snapshot: &gtk::Snapshot) {
-    const CARD_H: f32 = 77.0; // a card with a detail line and a bar
-    const RADIUS: f32 = 20.0;
-    const BAR: (f32, f32, f32, f32) = (60.0, 60.0, 200.0, 6.0);
-    let stop = |offset: f32, rgb: [u8; 3], alpha: f32| {
-        let [r, g, b] = rgb.map(|c| f32::from(c) / 255.0);
-        gtk::gsk::ColorStop::new(offset, gtk::gdk::RGBA::new(r, g, b, alpha))
-    };
-    let glass = [stop(0.0, [74, 44, 51], 0.62), stop(0.45, [20, 12, 14], 0.58), stop(1.0, [13, 8, 9], 0.66)];
-    let fill = [stop(0.0, [183, 110, 121], 1.0), stop(1.0, [224, 191, 184], 1.0)];
-    #[allow(clippy::cast_precision_loss)] // the card's width in logical pixels
-    let card = gtk::graphene::Rect::new(0.0, 0.0, WIDTH as f32, CARD_H);
-    snapshot.push_rounded_clip(&gtk::gsk::RoundedRect::from_rect(card, RADIUS));
-    // 170 degrees: down the card, leaning right by tan(10 degrees) of its height, through its centre
-    let lean = CARD_H * 10.0_f32.to_radians().tan() / 2.0;
-    let middle = card.width() / 2.0;
-    snapshot.append_linear_gradient(
-        &card,
-        &gtk::graphene::Point::new(middle - lean, 0.0),
-        &gtk::graphene::Point::new(middle + lean, CARD_H),
-        &glass,
-    );
-    let (x, y, width, height) = BAR;
-    let bar = gtk::graphene::Rect::new(x, y, width, height);
-    snapshot.append_linear_gradient(
-        &bar,
-        &gtk::graphene::Point::new(x, y),
-        &gtk::graphene::Point::new(x + width, y),
-        &fill,
-    );
-    snapshot.pop();
-}
-
-/// One card of each kind and icon, with every character a card shows.
-fn rehearsed_cards() -> Vec<Card> {
-    let playing = MediaState {
-        status: neodesk_services::players::PLAYING.to_owned(),
-        title: "Title".to_owned(),
-        artist: "Artist".to_owned(),
-        player: "Player".to_owned(),
-    };
-    let paused = MediaState { status: "Paused".to_owned(), ..playing.clone() };
-    vec![
-        cards::brightness_card(100),
-        cards::brightness_card(23_456_789),
-        cards::keyboard_card(0),
-        cards::keyboard_card(50),
-        cards::volume_card(20, false, "Speakers"),
-        cards::volume_card(50, false, "Headphones"),
-        cards::volume_card(90, false, "Output"),
-        cards::volume_card(50, true, "Output"),
-        cards::no_output_card(),
-        cards::media_card(None, None),
-        cards::media_card(Some(&playing), None),
-        cards::media_card(Some(&paused), None),
-        cards::media_card(Some(&playing), Some(cards::NEXT)),
-        cards::media_card(Some(&playing), Some(cards::PREVIOUS)),
-        cards::media_card(Some(&MediaState { status: "Stopped".to_owned(), ..playing }), None),
+/// The parts of a drawing of the card a frame may redraw: all of it, its middle clear of the corners, a corner, and a
+/// band across it.
+fn damages(bounds: &gtk::graphene::Rect) -> [Option<gtk::graphene::Rect>; 4] {
+    let (x, y, width, height) = (bounds.x(), bounds.y(), bounds.width(), bounds.height());
+    [
+        None,
+        Some(gtk::graphene::Rect::new(x + width * 0.3, y + height * 0.3, width * 0.4, height * 0.4)),
+        Some(gtk::graphene::Rect::new(x, y, width * 0.5, height * 0.5)),
+        Some(gtk::graphene::Rect::new(x, y + height * 0.35, width, height * 0.3)),
     ]
+}
+
+/// Every monitor's integer scale, once each.
+fn monitor_scales(display: &gtk::gdk::Display) -> Vec<i32> {
+    let monitors = display.monitors();
+    let mut found: Vec<i32> = (0..monitors.n_items())
+        .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
+        .map(|m| m.scale_factor())
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    if found.is_empty() {
+        found.push(1);
+    }
+    found
+}
+
+/// How [`draw_widgets`] cuts each part it draws.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Clip {
+    None,
+    Straight,
+    Round,
+}
+
+/// Draw `widget` and what is inside it into `snapshot`, offset as they sit in `origin`, as their own drawing does:
+/// each CSS box's background, shadows and border, the labels' text and the images' symbolic icons in their CSS
+/// colours.
+///
+/// GTK draws a widget only while its window is on screen, and the card's is not until a key; these are GTK's own
+/// CSS box and text drawing (deprecated for widgets, which draw themselves) giving the same render nodes offscreen.
+#[allow(deprecated)] // gtk_snapshot_render_* and the style context: see above
+fn draw_widgets(widget: &gtk::Widget, origin: &gtk::Widget, snapshot: &gtk::Snapshot, scale: i32, clip: Clip) {
+    // its own flags: the window is hidden, so none of its widgets counts as visible on screen
+    if !widget.get_visible() || !widget.is_child_visible() {
+        return;
+    }
+    let Some(bounds) = widget.compute_bounds(origin) else { return };
+    let (x, y) = (f64::from(bounds.x()), f64::from(bounds.y()));
+    let (width, height) = (f64::from(bounds.width()), f64::from(bounds.height()));
+    let context = widget.style_context();
+    #[allow(clippy::cast_possible_truncation)] // a radius in logical pixels
+    let radius = (width.min(height) / 2.0) as f32;
+    match clip {
+        Clip::None => snapshot.push_clip(&bounds), // contains the part: the renderer drops it
+        Clip::Straight => snapshot.push_clip(&bounds.inset_r(1.0, 1.0)),
+        Clip::Round => snapshot.push_rounded_clip(&gtk::gsk::RoundedRect::from_rect(bounds, radius)),
+    }
+    snapshot.render_background(&context, x, y, width, height);
+    snapshot.render_frame(&context, x, y, width, height);
+    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+        snapshot.render_layout(&context, x, y, &label.layout());
+    }
+    if let Some(image) = widget.downcast_ref::<gtk::Image>()
+        && let Some(name) = image.icon_name()
+    {
+        #[allow(clippy::cast_possible_truncation)] // an icon's size in logical pixels
+        let size = width.min(height) as i32;
+        let icon = gtk::IconTheme::for_display(&widget.display()).lookup_icon(
+            &name,
+            &[],
+            size,
+            scale,
+            widget.direction(),
+            gtk::IconLookupFlags::empty(),
+        );
+        let colour = context.color();
+        snapshot.save();
+        #[allow(clippy::cast_possible_truncation)] // positions in logical pixels
+        snapshot.translate(&gtk::graphene::Point::new(x as f32, y as f32));
+        icon.snapshot_symbolic(snapshot, width, height, &[colour, colour, colour, colour]);
+        snapshot.restore();
+    }
+    snapshot.pop();
+    let mut child = widget.first_child();
+    while let Some(inside) = child {
+        draw_widgets(&inside, origin, snapshot, scale, clip);
+        child = inside.next_sibling();
+    }
+}
+
+/// How a card looks, apart from its words: what [`looks`] tells cards apart by.
+#[derive(PartialEq)]
+struct Look {
+    icon: String,
+    dimmed: bool,
+    bar: Option<u8>, // None: no bar; 0 empty, 1 part filled, 2 full
+    detail: bool,
+    value: bool,
+}
+
+fn look_of(card: &Card) -> Look {
+    Look {
+        icon: card.icon.clone(),
+        dimmed: card.dimmed,
+        bar: card.fraction.map(|f| {
+            if f <= 0.0 {
+                0
+            } else if f >= 1.0 {
+                2
+            } else {
+                1
+            }
+        }),
+        detail: !card.detail.is_empty(),
+        value: !card.value.is_empty(),
+    }
+}
+
+/// Every look a card can have, from the card functions over their inputs (each once), then one card that holds
+/// every character a level shows.
+fn looks() -> Vec<Card> {
+    const PERCENTS: [i64; 6] = [0, 1, 20, 50, 90, 100];
+    let mut all: Vec<Card> = Vec::new();
+    for percent in PERCENTS {
+        all.push(cards::brightness_card(percent));
+        all.push(cards::keyboard_card(percent));
+        for muted in [false, true] {
+            for device in ["", "Output"] {
+                all.push(cards::volume_card(percent, muted, device));
+            }
+        }
+    }
+    all.push(cards::no_output_card());
+    all.push(cards::media_card(None, None));
+    for status in [neodesk_services::players::PLAYING, "Paused", neodesk_services::players::STOPPED, ""] {
+        for (title, artist, player) in [("Title", "Artist", "Player"), ("", "", "Player"), ("Title", "", "")] {
+            let state = MediaState {
+                status: status.to_owned(),
+                title: title.to_owned(),
+                artist: artist.to_owned(),
+                player: player.to_owned(),
+            };
+            for key in [None, Some(cards::NEXT), Some(cards::PREVIOUS), Some(cards::PLAY_PAUSE)] {
+                all.push(cards::media_card(Some(&state), key));
+            }
+        }
+    }
+    let mut distinct: Vec<Card> = Vec::new();
+    for card in all {
+        if !distinct.iter().any(|seen| look_of(seen) == look_of(&card)) {
+            distinct.push(card);
+        }
+    }
+    distinct.push(cards::volume_card(1_234_567_890, false, "Off Muted")); // every digit
+    distinct
 }
 
 fn volume_card(device: &Device, level: Level) -> Card {
