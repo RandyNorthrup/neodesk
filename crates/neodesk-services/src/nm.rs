@@ -169,9 +169,10 @@ pub fn hwaddr_aton(text: &str) -> Option<Vec<u8>> {
 }
 
 /// An SSID as text (`nm_utils_ssid_to_utf8`): as it is when it is UTF-8, else converted from the system's charset,
-/// ISO-8859-1 or windows-1251, in that order.
+/// ISO-8859-1 or windows-1251, in that order; libnm reads it as a C string, so it ends at a NUL byte.
 #[must_use]
 pub fn ssid_to_utf8(ssid: &[u8]) -> String {
+    let ssid = ssid.iter().position(|b| *b == 0).map_or(ssid, |end| &ssid[..end]);
     if let Ok(text) = std::str::from_utf8(ssid) {
         return text.to_owned();
     }
@@ -1061,6 +1062,18 @@ impl Nm {
         dbus::call(&self.bus, (NM, profile, CONNECTION, "Delete"), &(), CALL_TIMEOUT).await.map(|_| ())
     }
 
+    /// Replace a profile's settings (`Update2` with `flags`, as `nm_remote_connection_update2`); the cache follows
+    /// when NetworkManager announces the profile updated.
+    ///
+    /// # Errors
+    /// NetworkManager refused.
+    pub async fn update2(&self, profile: &str, settings: Settings, flags: u32) -> Result<(), CallError> {
+        let args: HashMap<String, OwnedValue> = HashMap::new();
+        dbus::call(&self.bus, (NM, profile, CONNECTION, "Update2"), &(settings, flags, args), CALL_TIMEOUT)
+            .await
+            .map(|_| ())
+    }
+
     /// Ask a Wi-Fi adapter to scan.
     ///
     /// # Errors
@@ -1132,6 +1145,9 @@ mod tests {
     fn ssids_and_addresses_read_as_libnm_reads_them() {
         assert_eq!(ssid_to_utf8(b"Caf\xe9"), "Café");
         assert_eq!(ssid_to_utf8("Wi-Fi ✓".as_bytes()), "Wi-Fi ✓");
+        assert_eq!(ssid_to_utf8(b"Home\0"), "Home"); // a C string, as libnm returns it
+        assert_eq!(ssid_to_utf8(b"Ho\0me"), "Ho");
+        assert_eq!(ssid_to_utf8(b"Caf\xe9\0z"), "Café");
         assert_eq!(hwaddr_ntoa(&[0x11, 0xab, 0, 1, 2, 3]), "11:AB:00:01:02:03");
         assert_eq!(hwaddr_aton("aa:bb:cc:dd:ee:ff"), Some(vec![0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]));
         assert_eq!(freq_to_channel(2437), 6);
