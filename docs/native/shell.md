@@ -95,3 +95,43 @@ power menu) and no longer reach the Python helper, which builds neither (`surfac
   and filmstrip items are buttons with the window's name for assistive technology (the reference's had no name).
   Certified by `tests/ui/test_shell_switcher.py` (the reference's checks outside the process, against a stand-in
   Hyprland socket and a fake grim), `tests/conformance/switcher_cases.json` and red drills.
+
+## Wave 2 on the owner's machine: what was found and fixed (2026-11-22)
+
+* **One list of installed apps** (`src/apps.rs`): read once as the process starts, again on a worker thread when GIO
+  says they changed; the launcher, All applications, the dock's pins and the switcher take it. The switcher read the
+  desktop files on every opening (13 to 35 ms live).
+* **Start-up work in steps** (`src/ui/warmup.rs`): the surfaces' preparation (the key OSD's looks first, then the
+  launcher, All applications and the switcher) is a queue of steps of one drawing or one layout each, one step per
+  turn of the main loop at a priority below the socket, input and drawing. As whole pieces they held the main loop
+  for up to 3.2 s and keys right after a restart waited 253 ms to 1.9 s. The drawings made ahead are parts of a
+  surface (quarters, the middle, a band), never all of it at once (`src/ui/rehearse.rs`).
+* **The switcher's first opening**: the windows' icons are loaded (on GTK's loader thread) while the view is built
+  ahead, not in the opening's frame (69 ms live).
+* **Memory**: window captures are written by grim into a file in memory and read once at their size, one capture at
+  a time on one thread (`neodesk-services::capture`, the switcher's capture pool). Read from a pipe on a new thread
+  each time, the full-size pictures left their memory with each thread's allocator (370 MB after ten openings at
+  2560 x 1600 in the harness, 383 MB live). The drawings made ahead are parts, not whole full-screen downloads.
+* **The dock's click catcher** is shown once the dock's frame on the overlay layer is out, so it maps under the dock:
+  shown at once, it could map above it for a moment, the pointer resting on the dock left it, and the open dock
+  closed itself after 1.2 s (in the Python dock too; fixed in both).
+* **GTK's warning** `gdk_frame_timings_throttling_hint: runtime check failed (self->result != GDK_FRAME_PREPARING)`
+  is GTK 4.24.1's: a frame clock cycle that only delivers events still makes frame timings, which stay "preparing",
+  and the next start of the clock (a surface shown) checks them. GTK fixed it in 03ca5821 ("gdk/frameclock: avoid
+  throttling event-only cycles", merge request 10685, in 4.25.1), not backported to 4.24; nothing of ours touches
+  the frame clock. It goes with a GTK that has the fix.
+* `python -m tests.ui.shell_measure` now also measures the switcher as on the owner's desktop and keys pressed right
+  after start, waits for an idle machine before each part (and records the load), and fails when the native
+  process's memory after use is over its budget.
+* **The wave-2 measurement's "connection refused"** was the Python warm host crashing (SIGSEGV in `g_variant_new`
+  from GTK's accessibility root: GTK 4.24.1's GetChildAtIndex bug, fixed upstream in 21d3eb76), which the native
+  process guards against and the Python host does not; the measurement read the accessibility tree around every key.
+  It now judges an opening by the host's own timing (the frame that shows it was drawn).
+
+Measured 2026-11-22 (release, the headless compositor on this machine's GPU, 20 openings each; the load at the start
+of each part 1.4 to 1.5, rising to 2.8 as other sessions worked): key to screen p95 dock 16.6 ms, All applications
+23.4, launcher 16.3, key OSD 28.5, power menu 17.5; the switcher as on the owner's desktop (scale 2, three windows,
+full-size captures) median 14.4 / worst 60.4 ms. Keys after start: at 0.2 s 167 to 366 ms (the process is still
+being made), at 0.5 s 4 to 58 ms but the switcher 154, at 1 s up to 104 ms (the switcher), at 2 s all at most
+45 ms. Memory: 149 MB resident after use, 171 MB after the switcher at 2560 x 1600 (370 MB before). Transition:
+16.3 ms median frame, worst 19.2.

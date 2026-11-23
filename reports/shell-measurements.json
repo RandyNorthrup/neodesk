@@ -1,140 +1,332 @@
 {
-  "method": "Measure the desktop process against the Python warm host it replaces, on the headless test compositor.\n\n``python -m tests.ui.shell_measure [--rounds N] [--build debug|release]`` runs the same scenario against both, each in\nits own headless Sway on the machine's GPU (``harness.RENDER_NODE``) with the fixture apps and default settings\n(full animations), and writes reports/shell-measurements.json:\n\n* key to screen: the native ``neodesk`` command opens the dock, All applications and the launcher (a key press runs\n  exactly that); the host times each from the command's start (``started``) to the end of the first frame the\n  surface paints, and ``neodesk stats`` reports it (the measurement shipped in ``neodesk stats``).\n* idle: CPU time and wakeups (context switches of every thread) of the process and its children over IDLE_S while\n  the dock rests (its orb breathing at its low rate), and their memory (resident set, proportional set).\n* the transition: with Wayland's request log, the time between the dock surface's commits while All applications\n  grows out of the dock (the native process only: the Python host has no transition).\n",
+  "method": "Measure the desktop process against the Python warm host it replaces, on the headless test compositor.\n\n``python -m tests.ui.shell_measure [--rounds N] [--build debug|release]`` runs the same scenario against both, each in\nits own headless Sway on the machine's GPU (``harness.RENDER_NODE``) with the fixture apps and default settings\n(full animations), and writes reports/shell-measurements.json:\n\n* key to screen: the native ``neodesk`` command opens the dock, All applications, the launcher, the power menu and\n  the window switcher and shows the key OSD's card (a key press runs exactly that); the host times each from the\n  command's start (``started``) to the end of the first frame the surface paints, and ``neodesk stats`` reports it\n  (the measurement shipped in ``neodesk stats``). The card goes by itself (1.6 s after the key), the others with\n  their key again.\n* idle: CPU time and wakeups (context switches of every thread) of the process and its children over IDLE_S while\n  the dock rests (its orb breathing at its low rate), and their memory (resident set, proportional set).\n* the transition: with Wayland's request log, the time between the dock surface's commits while All applications\n  grows out of the dock (the native process only: the Python host has no transition).\n* the switcher as on the owner's desktop: the output at scale 2 (2560 x 1600 pixels), a stand-in Hyprland with three\n  windows and a grim that gives each a full-size picture; key to screen over the rounds, then memory.\n* start-up: for each surface, a fresh process and its key pressed STARTUP_OFFSETS_S after the process was started\n  (a key right after login or a restart); the host's key-to-screen time for it.\n\nThe native process's resident memory after use must stay within MEMORY_BUDGET_KIB, or the run fails. Each part\nstarts only on an idle machine (tests/idle.py; the run waits for it, then gives up); the 1-minute load average\nas each part starts and ends is in the report.\n",
   "build": "release",
   "rounds": 20,
   "gpu": true,
-  "measured": "2026-11-22 12:44",
+  "measured": "2026-11-22 19:53",
+  "volumes": "fixtures",
   "native": {
+    "load": {
+      "main": [
+        1.46,
+        1.71
+      ],
+      "switcher_live": [
+        1.47,
+        2.15
+      ],
+      "startup": [
+        1.4,
+        2.8
+      ],
+      "transition": [
+        1.49,
+        1.53
+      ]
+    },
     "idle": {
       "processes": 2,
-      "cpu_percent": 1.8,
-      "wakeups_per_s": 44.3,
-      "rss_kib": 289244,
-      "pss_kib": 107262,
+      "cpu_percent": 4.2,
+      "wakeups_per_s": 43.1,
+      "rss_kib": 224588,
+      "pss_kib": 122341,
       "each": {
-        "1876264 neodesk-shell": {
-          "rss_kib": 139364,
-          "pss_kib": 50335
+        "50 neodesk-shell": {
+          "rss_kib": 143588,
+          "pss_kib": 76109
         },
-        "1876281 python3 -m neodesk.handover": {
-          "rss_kib": 149880,
-          "pss_kib": 56927
+        "71 python3 -m neodesk.handover": {
+          "rss_kib": 81000,
+          "pss_kib": 46232
         }
       }
     },
     "key_to_screen": {
       "dock": {
         "count": 20,
-        "median_ms": 7.8,
-        "p95_ms": 16.1,
-        "worst_ms": 16.1
+        "median_ms": 11.5,
+        "p95_ms": 16.6,
+        "worst_ms": 16.6
       },
       "all-apps": {
         "count": 20,
-        "median_ms": 22.8,
-        "p95_ms": 33.2,
-        "worst_ms": 33.2
+        "median_ms": 11.2,
+        "p95_ms": 23.4,
+        "worst_ms": 23.4
       },
       "launcher": {
         "count": 20,
-        "median_ms": 12.4,
-        "p95_ms": 25.5,
-        "worst_ms": 25.5
+        "median_ms": 4.2,
+        "p95_ms": 16.3,
+        "worst_ms": 16.3
+      },
+      "osd": {
+        "count": 20,
+        "median_ms": 5.1,
+        "p95_ms": 28.5,
+        "worst_ms": 28.5
+      },
+      "power-menu": {
+        "count": 20,
+        "median_ms": 5.0,
+        "p95_ms": 17.5,
+        "worst_ms": 17.5
+      },
+      "switcher": {
+        "count": 20,
+        "median_ms": 10.0,
+        "p95_ms": 51.0,
+        "worst_ms": 51.0
       }
     },
     "after_use": {
       "processes": 2,
-      "cpu_percent": 2.6,
-      "wakeups_per_s": 42.9,
-      "rss_kib": 297184,
-      "pss_kib": 115065,
+      "cpu_percent": 3.8,
+      "wakeups_per_s": 45.8,
+      "rss_kib": 229736,
+      "pss_kib": 115880,
       "each": {
-        "1876264 neodesk-shell": {
-          "rss_kib": 143448,
-          "pss_kib": 54413
+        "50 neodesk-shell": {
+          "rss_kib": 148592,
+          "pss_kib": 74070
         },
-        "1876281 python3 -m neodesk.handover": {
-          "rss_kib": 153736,
-          "pss_kib": 60652
+        "71 python3 -m neodesk.handover": {
+          "rss_kib": 81144,
+          "pss_kib": 41810
         }
+      }
+    },
+    "switcher_live": {
+      "key_to_screen": {
+        "count": 20,
+        "median_ms": 14.4,
+        "p95_ms": 60.4,
+        "worst_ms": 60.4
+      },
+      "after_use": {
+        "processes": 2,
+        "cpu_percent": 1.9,
+        "wakeups_per_s": 47.9,
+        "rss_kib": 252272,
+        "pss_kib": 136737,
+        "each": {
+          "360 neodesk-shell": {
+            "rss_kib": 170820,
+            "pss_kib": 95869
+          },
+          "381 python3 -m neodesk.handover": {
+            "rss_kib": 81452,
+            "pss_kib": 40868
+          }
+        }
+      }
+    },
+    "startup": {
+      "dock": {
+        "0.2": 167.0,
+        "0.5": 4.1,
+        "1.0": 15.6,
+        "2.0": 13.8
+      },
+      "all-apps": {
+        "0.2": 176.7,
+        "0.5": 16.0,
+        "1.0": 16.8,
+        "2.0": 12.1
+      },
+      "launcher": {
+        "0.2": 187.5,
+        "0.5": 58.1,
+        "1.0": 30.9,
+        "2.0": 45.0
+      },
+      "osd": {
+        "0.2": 201.8,
+        "0.5": 35.5,
+        "1.0": 13.0,
+        "2.0": 3.7
+      },
+      "power-menu": {
+        "0.2": 220.2,
+        "0.5": 25.0,
+        "1.0": 76.0,
+        "2.0": 12.5
+      },
+      "switcher": {
+        "0.2": 366.2,
+        "0.5": 153.9,
+        "1.0": 103.6,
+        "2.0": 11.4
       }
     },
     "transition": {
-      "frames": 23,
+      "frames": 24,
       "frame_gaps_ms": [
-        7.9,
-        11.8,
-        22.1,
-        12.7,
+        1.8,
+        19.2,
+        1.9,
+        16.3,
+        18.3,
+        14.5,
+        17.9,
+        16.4,
+        14.6,
         15.6,
-        17.4,
-        17.8,
-        13.5,
-        15.9,
-        16.0,
-        16.6,
-        18.1,
-        17.4,
-        16.2,
-        15.3,
-        17.4,
-        15.2,
-        16.7,
-        14.7,
-        16.7,
-        16.7,
-        14.4
+        17.2,
+        17.2,
+        15.5,
+        17.1,
+        16.9,
+        15.7,
+        17.0,
+        15.8,
+        14.9,
+        17.0,
+        16.8,
+        15.5,
+        16.0
       ],
-      "median_frame_ms": 16.1,
-      "worst_frame_ms": 22.1,
-      "frames_over_20ms": 1
+      "median_frame_ms": 16.3,
+      "worst_frame_ms": 19.2,
+      "frames_over_20ms": 0
     }
   },
   "python": {
+    "load": {
+      "main": [
+        1.49,
+        2.62
+      ],
+      "switcher_live": [
+        1.49,
+        1.46
+      ],
+      "startup": [
+        1.46,
+        3.07
+      ]
+    },
     "idle": {
       "processes": 1,
-      "cpu_percent": 3.7,
-      "wakeups_per_s": 43.8,
-      "rss_kib": 174232,
-      "pss_kib": 77267,
+      "cpu_percent": 5.0,
+      "wakeups_per_s": 47.6,
+      "rss_kib": 160080,
+      "pss_kib": 80284,
       "each": {
-        "1876835 python -m neodesk": {
-          "rss_kib": 174232,
-          "pss_kib": 77267
+        "2756 python -m neodesk": {
+          "rss_kib": 160080,
+          "pss_kib": 80284
         }
       }
     },
     "key_to_screen": {
       "dock": {
         "count": 20,
-        "median_ms": 12.9,
-        "p95_ms": 19.3,
-        "worst_ms": 19.3
+        "median_ms": 11.5,
+        "p95_ms": 19.2,
+        "worst_ms": 19.2
       },
       "all-apps": {
         "count": 20,
-        "median_ms": 19.4,
-        "p95_ms": 93.6,
-        "worst_ms": 93.6
+        "median_ms": 12.0,
+        "p95_ms": 65.2,
+        "worst_ms": 65.2
       },
       "launcher": {
         "count": 20,
-        "median_ms": 13.4,
-        "p95_ms": 53.0,
-        "worst_ms": 53.0
+        "median_ms": 7.7,
+        "p95_ms": 47.8,
+        "worst_ms": 47.8
+      },
+      "osd": {
+        "count": 20,
+        "median_ms": 6.2,
+        "p95_ms": 42.4,
+        "worst_ms": 42.4
+      },
+      "power-menu": {
+        "count": 20,
+        "median_ms": 7.4,
+        "p95_ms": 48.8,
+        "worst_ms": 48.8
+      },
+      "switcher": {
+        "count": 20,
+        "median_ms": 20.2,
+        "p95_ms": 117.4,
+        "worst_ms": 117.4
       }
     },
     "after_use": {
       "processes": 1,
-      "cpu_percent": 4.2,
-      "wakeups_per_s": 46.0,
-      "rss_kib": 192068,
-      "pss_kib": 91256,
+      "cpu_percent": 3.7,
+      "wakeups_per_s": 49.2,
+      "rss_kib": 182460,
+      "pss_kib": 98634,
       "each": {
-        "1876835 python -m neodesk": {
-          "rss_kib": 192068,
-          "pss_kib": 91256
+        "2756 python -m neodesk": {
+          "rss_kib": 182460,
+          "pss_kib": 98634
         }
+      }
+    },
+    "switcher_live": {
+      "key_to_screen": {
+        "count": 20,
+        "median_ms": 80.8,
+        "p95_ms": 309.8,
+        "worst_ms": 309.8
+      },
+      "after_use": {
+        "processes": 1,
+        "cpu_percent": 4.3,
+        "wakeups_per_s": 48.8,
+        "rss_kib": 224372,
+        "pss_kib": 141466,
+        "each": {
+          "3062 python -m neodesk": {
+            "rss_kib": 224372,
+            "pss_kib": 141466
+          }
+        }
+      }
+    },
+    "startup": {
+      "dock": {
+        "0.2": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "0.5": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "1.0": 624.9,
+        "2.0": 7.9
+      },
+      "all-apps": {
+        "0.2": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "0.5": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "1.0": 823.1,
+        "2.0": 109.5
+      },
+      "launcher": {
+        "0.2": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "0.5": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "1.0": 800.4,
+        "2.0": 97.1
+      },
+      "osd": {
+        "0.2": "nothing shown: the key was handled without the host",
+        "0.5": "nothing shown: the key was handled without the host",
+        "1.0": "nothing shown: the key was handled without the host",
+        "2.0": 89.2
+      },
+      "power-menu": {
+        "0.2": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "0.5": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "1.0": 523.0,
+        "2.0": 43.3
+      },
+      "switcher": {
+        "0.2": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "0.5": "neodesk: the warm host is not running (systemctl --user start neodesk-warm)",
+        "1.0": 696.7,
+        "2.0": 113.1
       }
     }
   }
