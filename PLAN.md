@@ -275,6 +275,16 @@ Progress:
   every opening (127–308 ms of a core during the first frame), now only when a browser's files change and after the
   first frame; the key's start time had 10 ms resolution, now stamped in `main`. GTK 4.24.1's AT-SPI root crash
   (fixed upstream in 21d3eb76, after 4.24.1) is guarded; `tests/ui/test_gtk_atspi_crash.py` says when to drop it.
+- **Step 4, wave 3: Settings** (2026-11-23): native Settings in `neodesk-shell` (all 16 pages, backends, the
+  NetworkManager password agent and BlueZ pairing agent on Settings' own thread, started with the process); the
+  Python helper and hand-over are gone. Verified live: the password agent registers with the real NetworkManager
+  within seconds of start; every page renders; `pw-record` ends when Sound is left; Display changed an external
+  Acer V226HQL to scale 1 with the keep-or-revert prompt, the rule was saved and the Super-tap binding survived
+  (the second-store defect, fixed in 736d3fe). Settings key to screen, 16 openings at load ~3: median 29.4 ms, p95
+  69.2 ms (to re-measure at idle). Memory after the GPU-picture work, live: 65.5 MB anonymous after start, 86.8 MB
+  after use (budget 100). **Open defect (both implementations):** Display's Brightness row controls the built-in
+  backlight but sits under "Which screen the settings below change", so with an external screen selected it reads
+  as that screen's brightness; show it only for the screen it changes (or name it), with a test.
 - **Step 4, wave 2** (2026-11-22): the key OSD (with its no-desktop fallback), the power menu (fuzzel's rendering
   through the same C libraries) and the window switcher are native and certified against the Python (goldens,
   outside-in behaviour, conformance, red drills); the Python helper serves only Settings. Live fixes: one shared list
