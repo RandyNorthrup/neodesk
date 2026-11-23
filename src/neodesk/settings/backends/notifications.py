@@ -132,6 +132,8 @@ class Notifications:
             items = json.loads(self.run(["makoctl", "history", "-j"]) or "[]")
         except SettingError, ValueError:
             return []
+        if not isinstance(items, list):  # makoctl printed something else (a number, null): no history
+            return []
         return [
             Note(str(i.get("app_name") or "Unknown app"), str(i.get("summary") or ""))
             for i in items

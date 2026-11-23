@@ -7,7 +7,7 @@ from gi.repository import Gio, GLib
 
 from neodesk import config, dbus_error, paths
 from neodesk.settings import controls as c
-from neodesk.settings.backends import about
+from neodesk.settings.backends import about, power
 from neodesk.settings.backends import default_apps as da
 from neodesk.settings.backends import wallpaper as wp
 from neodesk.settings.backends.interface import SCHEMA, Interface
@@ -176,3 +176,14 @@ def test_defaults_are_written_into_the_users_mimeapps_list(tmp_path: Path) -> No
     (tmp_path / da.MIMEAPPS).unlink()
     backend.reset_role(da.ROLES[0])
     assert not (tmp_path / da.MIMEAPPS).exists(), "nothing to reset: no file is made"
+
+
+def test_a_config_file_that_is_not_text_is_skipped(tmp_path: Path) -> None:
+    """Defect fixed: one logind drop-in that is not UTF-8 failed the whole Power page instead of being skipped."""
+    (tmp_path / "conf.d").mkdir()
+    (tmp_path / "logind.conf").write_text("[Login]\nHandleLidSwitch=lock\n", encoding="utf-8")
+    (tmp_path / "conf.d" / "50-broken.conf").write_bytes(b"HandleLidSwitch=\xff\xfe\n")
+    (tmp_path / "conf.d" / "60-later.conf").write_text("HandlePowerKey=ignore\n", encoding="utf-8")
+    files = (tmp_path / "logind.conf", tmp_path / "conf.d")
+    assert power.effective(files, "HandleLidSwitch") == "lock"
+    assert power.effective(files, "HandlePowerKey") == "ignore"

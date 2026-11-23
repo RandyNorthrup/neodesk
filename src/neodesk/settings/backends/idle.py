@@ -79,6 +79,21 @@ def parse(text: str) -> IdleSettings:
     )
 
 
+def from_marker(text: str) -> IdleSettings | None:
+    """The settings a marker line holds; None for anything NeoDesk cannot have written.
+
+    That is an object of known keys (missing ones keep their defaults) with whole minutes from 0 to MAX_MINUTES and
+    a true/false lock: a hand-edited "5" or 5.5 would otherwise reach the page and fail when it is written.
+    """
+    try:
+        settings = IdleSettings(**json.loads(text))
+    except ValueError, TypeError:
+        return None
+    minutes = (settings.lock_minutes, settings.screen_off_minutes, settings.sleep_minutes)
+    whole = all(type(m) is int and 0 <= m <= MAX_MINUTES for m in minutes)
+    return settings if whole and type(settings.lock_on_suspend) is bool else None
+
+
 class Idle:
     """Reads and writes the idle settings."""
 
@@ -96,10 +111,7 @@ class Idle:
         line = next((ln for ln in text.splitlines() if ln.startswith(MARKER)), "")
         if not line:
             return parse(text)
-        try:
-            return IdleSettings(**json.loads(line.removeprefix(MARKER)))
-        except ValueError, TypeError:
-            return parse(text)
+        return from_marker(line.removeprefix(MARKER)) or parse(text)
 
     def write(self, settings: IdleSettings) -> None:
         """Save ``settings`` and restart hypridle so they apply now."""
