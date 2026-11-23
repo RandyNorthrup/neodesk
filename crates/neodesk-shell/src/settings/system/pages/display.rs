@@ -586,13 +586,21 @@ mod tests {
         field("scale", dsp::float(value))
     }
 
-    /// Run `context` until `done` (the revert timer fires on it), or fail after a while.
+    /// Run `context` until `done` (the revert timer fires on it), or fail after a while: a deadline source on the
+    /// same context wakes the loop, so a timer that never comes fails the test instead of hanging it.
     fn spin_until(context: &glib::MainContext, done: impl Fn() -> bool) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let expired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let marking = std::sync::Arc::clone(&expired);
+        let deadline = glib::timeout_source_new(Duration::from_secs(5), None, glib::Priority::DEFAULT, move || {
+            marking.store(true, std::sync::atomic::Ordering::SeqCst);
+            glib::ControlFlow::Break
+        });
+        deadline.attach(Some(context));
         while !done() {
-            assert!(std::time::Instant::now() < deadline, "it did not happen in time");
+            assert!(!expired.load(std::sync::atomic::Ordering::SeqCst), "it did not happen in time");
             context.iteration(true);
         }
+        deadline.destroy();
     }
 
     #[test]
