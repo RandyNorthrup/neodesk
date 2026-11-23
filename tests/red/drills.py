@@ -3058,7 +3058,7 @@ DRILLS = [
         'else { format!("\\n  backdrop-filter: blur({blur_px}px);") };',
         "else { String::new() };",
         _pytest("tests/ui/test_glass.py", "-k", "every_panel and desktop"),
-        r"'launcher': \['detail readable through the glass",
+        r"'all-applications': \['detail readable through the glass",
     ),
     Drill(
         "glass-flyout-frost",
