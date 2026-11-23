@@ -16,13 +16,15 @@ at its CPU limit never reaches its fixtures' teardown); test processes carried t
   inherits it, with :data:`MARKER` naming the run.
 * Every process this one starts through ``subprocess`` is refused if its environment reaches the real session or it
   is a bus daemon that could start installed programs (:func:`check_spawn`), and, started from the main thread, dies
-  with this process however that ends (``PR_SET_PDEATHSIG``): a timeout, Ctrl-C, ``SIGKILL``, a CPU limit.
-* This process adopts every orphaned descendant (``PR_SET_CHILD_SUBREAPER``), so :func:`leftovers` sees anything a
-  test left running and kills it; :func:`real_session_state` read before and after proves the owner's accessibility
-  bus, NeoDesk's sockets and NeoDesk's folders were not touched.
+  with this process however that ends (``PR_SET_PDEATHSIG``, set by ``setpriv`` as the child starts, so Python still
+  starts it with vfork): a timeout, Ctrl-C, ``SIGKILL``, a CPU limit.
+* :func:`leftovers` finds what a test left running, its descendants and every process carrying this run's
+  :data:`MARKER` (an orphan has left the tree), and kills it; :func:`real_session_state` read before and after proves
+  the owner's accessibility bus, NeoDesk's sockets and NeoDesk's folders were not touched.
 * ``python3 tests/sandbox.py COMMAND...`` (which ``packaging/test-scope.sh`` runs in its own PID namespace, so the
-  kernel kills whatever is left when it ends) runs a whole test command in one session and fails when anything
-  outlived it or the owner's session changed.
+  kernel kills whatever is left when it ends) runs a whole test command in one session, adopts and collects its
+  orphans (``PR_SET_CHILD_SUBREAPER``; the test process cannot: GLib collects its own children itself) and fails
+  when anything outlived it or the owner's session changed.
 """
 
 import contextlib
@@ -106,7 +108,8 @@ BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Config
 </busconfig>
 """
 BUS_PROGRAMS = frozenset({"dbus-daemon", "dbus-run-session"})
-PR_SET_PDEATHSIG = 1
+SETPRIV = "/usr/bin/setpriv"  # util-linux
+DIE_WITH_PARENT = (SETPRIV, "--pdeathsig", "KILL", "--")
 PR_SET_CHILD_SUBREAPER = 36
 LEAK_GRACE_S = 5.0  # what a stopped process may take to go (mocked services leave when their bus is stopped)
 POLL_S = 0.02
@@ -114,6 +117,7 @@ STAT_STATE, STAT_PPID, STAT_START = 0, 1, 19  # fields after the command name in
 ZOMBIE = "Z"
 DAEMON_TIMEOUT_S = 10.0
 INTERRUPTED = 130
+FORWARDED = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 _libc = ctypes.CDLL(None, use_errno=True)
 _own: set[int] = set()  # the session's own processes (its bus): not leaks
@@ -167,7 +171,7 @@ def processes() -> dict[int, Proc]:
 
 
 def descendants(root: int | None = None) -> dict[int, Proc]:
-    """The living (not zombie) descendants of ``root`` (this process); orphans are adopted here, so none escape."""
+    """The living (not zombie) descendants of ``root`` (this process)."""
     root = os.getpid() if root is None else root
     found: dict[int, Proc] = {}
     queue = [root]
@@ -249,12 +253,30 @@ def kill(procs: Iterable[Proc]) -> None:
             os.waitpid(proc.pid, 0)
 
 
+def tracked() -> dict[int, Proc]:
+    """This process's living descendants, and every other living process carrying this run's marker.
+
+    An orphan has left the tree (its parent ended), but not the run.
+    """
+    found = descendants()
+    marker, me = os.environ.get(MARKER), os.getpid()
+    if marker:
+        for proc in processes().values():
+            candidate = proc.pid not in found and proc.pid != me and proc.state != ZOMBIE
+            if candidate and _environ_of(proc.pid).get(MARKER) == marker:
+                found[proc.pid] = proc
+    return found
+
+
 def leftovers(before: Iterable[tuple[int, int]], grace: float = LEAK_GRACE_S) -> list[str]:
-    """Descendants started since ``before`` still running after ``grace`` seconds: described, then killed."""
+    """Processes started since ``before`` still running after ``grace`` seconds: described, then killed.
+
+    Both are as :func:`tracked` finds them.
+    """
     known = set(before)
     deadline = time.monotonic() + grace
     while True:
-        new = [proc for proc in descendants().values() if proc.key not in known and proc.pid not in _own]
+        new = [proc for proc in tracked().values() if proc.key not in known and proc.pid not in _own]
         if not new or time.monotonic() >= deadline:
             break
         time.sleep(POLL_S)
@@ -338,33 +360,40 @@ def check_spawn(args: object, env: Mapping[str, str]) -> None:
         raise SandboxError(msg)
 
 
-def _die_with_parent(parent: int) -> None:
-    """In the child, before exec: die when the thread that started it ends (at once if it already has)."""
-    _libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
-    if os.getppid() != parent:
-        os.kill(os.getpid(), signal.SIGKILL)
+def _dying_with_parent(args: object, options: dict[str, Any]) -> object:
+    """``args`` started through setpriv, which sets the parent-death signal and becomes the program.
+
+    Left as they are when setpriv cannot stand in: an argv[0] that is not the program (``executable``), or a program
+    that is not there (Popen must still raise for it, as the code under test expects).
+    """
+    if options.get("executable") is not None:
+        return args
+    argv = _argv(args)
+    if options.get("shell"):
+        options["shell"] = False
+        argv = ["/bin/sh", "-c", *argv]
+    env = options.get("env")
+    path = (os.environ if env is None else env).get("PATH", os.defpath)
+    if not argv or shutil.which(argv[0], path=path) is None or not Path(SETPRIV).exists():
+        return args
+    return [*DIE_WITH_PARENT, *argv]
 
 
 class GuardedPopen(subprocess.Popen):  # type: ignore[type-arg]
     """``subprocess.Popen`` in a test session: checked by :func:`check_spawn`, and dying with its starter.
 
-    The parent-death signal follows the thread that forks; only the main thread's children get it, so a process a
-    worker thread starts is not killed when that thread ends (the leak check still covers it).
+    The parent-death signal is set by setpriv as the child starts (not by a ``preexec_fn``, which makes Python fork
+    the whole test process instead of vfork: in a long run that slowed every process start). It follows the thread
+    that started the process; only the main thread's children get it, so a process a worker thread starts is not
+    killed when that thread ends (the leak check still covers it).
     """
 
     @override
     def __init__(self, args: Any, *rest: Any, **options: Any) -> None:
         env = options.get("env")
         check_spawn(args, os.environ if env is None else env)
-        if threading.current_thread() is threading.main_thread():
-            parent, chained = os.getpid(), options.get("preexec_fn")
-
-            def before_exec() -> None:
-                _die_with_parent(parent)
-                if chained is not None:
-                    chained()
-
-            options["preexec_fn"] = before_exec
+        if threading.current_thread() is threading.main_thread() and not rest:
+            args = _dying_with_parent(args, options)
         super().__init__(args, *rest, **options)
 
 
@@ -421,7 +450,6 @@ def enter() -> Path:
     Idempotent; a process started inside a session (a test's script, a nested pytest) stays in that session.
     """
     subprocess.Popen = GuardedPopen  # type: ignore[misc]
-    _libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
     if (inherited := session_root()) is not None:
         _state["root"] = str(inherited)
         return inherited
@@ -479,6 +507,28 @@ def leave() -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
+def _run_collecting(argv: Sequence[str]) -> int:
+    """Run the command; collect every child that ends meanwhile (the orphans this process adopts); its status."""
+    command = subprocess.Popen(list(argv))  # noqa: S603 - the developer's test command
+
+    def forward(signum: int, _frame: object) -> None:
+        # In its PID namespace this process is the init, which the kernel spares every signal it does not handle:
+        # a `timeout` or a `kill` of the run must reach the command, which then tears down as it would.
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(command.pid, signum)
+
+    for signum in FORWARDED:
+        signal.signal(signum, forward)
+    while True:
+        try:
+            pid, status = os.waitpid(-1, 0)
+        except ChildProcessError:
+            return INTERRUPTED
+        if pid == command.pid:
+            command.returncode = os.waitstatus_to_exitcode(status)
+            return command.returncode
+
+
 def main(argv: Sequence[str]) -> int:
     """Run ``argv`` in one test session; fail when something outlived it or the owner's session changed."""
     if not argv:
@@ -491,11 +541,9 @@ def main(argv: Sequence[str]) -> int:
         kill(stale)
     before = real_session_state()
     enter()
-    started = {proc.key for proc in descendants().values()}
-    try:
-        status = subprocess.run(list(argv), check=False).returncode  # noqa: S603 - the developer's test command
-    except KeyboardInterrupt:
-        status = INTERRUPTED
+    _libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)  # the run's orphans come here, and are collected below
+    started = {proc.key for proc in tracked().values()}
+    status = _run_collecting(argv)
     leaked = leftovers(started)
     leave()
     changes = session_changes(before, real_session_state())

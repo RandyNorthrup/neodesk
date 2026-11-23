@@ -47,8 +47,9 @@ def test_apps_and_targets_use_gio() -> None:
 
 def test_spawn_wraps_in_a_user_scope_and_leaves_no_zombie(fake_systemd_run: Path, tmp_path: Path) -> None:
     out = tmp_path / "ran"
+    earlier = set(zombies())  # what this long-running test process collected late for earlier tests is theirs
     launching.spawn(["sh", "-c", f"echo ran > {out}"])
-    assert spin(lambda: out.is_file() and not zombies())
+    assert spin(lambda: out.is_file() and not set(zombies()) - earlier)
     recorded = fake_systemd_run.read_text(encoding="utf-8").split("\0")
     assert recorded[: len(launching.SYSTEMD_RUN) - 1] == list(launching.SYSTEMD_RUN[1:])
     assert recorded[len(launching.SYSTEMD_RUN) - 1 :][:2] == ["sh", "-c"]  # typed text stays one argument

@@ -116,10 +116,30 @@ def test_a_daemon_dies_with_the_process_that_started_it() -> None:
     assert _gone(int(proc.stdout)), "the daemon outlived the killed worker"
 
 
+def test_children_start_as_python_starts_them() -> None:
+    """Through setpriv, but as asked: a shell command, a program found on the given PATH, a missing program's error."""
+    shell = subprocess.run("echo $((6 * 7))", shell=True, capture_output=True, text=True, check=True)  # noqa: S602, S607 - a fixed shell command
+    assert shell.stdout == "42\n"
+    child = subprocess.Popen(["/usr/bin/sleep", "60"])
+    try:
+        sleep = Path("/usr/bin/sleep").resolve()
+        deadline = time.monotonic() + GONE_S
+        while Path(f"/proc/{child.pid}/exe").resolve() != sleep and time.monotonic() < deadline:
+            time.sleep(sandbox.POLL_S)  # setpriv first, then (the same process) the program
+        assert Path(f"/proc/{child.pid}/exe").resolve() == sleep, "setpriv became the program"
+        status = Path(f"/proc/{child.pid}/status").read_text(encoding="utf-8")
+        assert "\nPPid:\t" + str(os.getpid()) + "\n" in status, "the program itself is the child"
+    finally:
+        child.kill()
+        child.wait()
+    with pytest.raises(FileNotFoundError):
+        subprocess.run(["/nonexistent/program"], check=False)
+
+
 def test_leftovers_are_found_killed_and_described() -> None:
-    before = {proc.key for proc in sandbox.descendants().values()}
+    before = {proc.key for proc in sandbox.tracked().values()}
     child = subprocess.Popen(["/usr/bin/sleep", "61"])
-    # the second sleep is orphaned when its shell exits, and adopted here
+    # the second sleep is orphaned when its shell exits: found by the run's marker
     subprocess.run(["/usr/bin/sh", "-c", "/usr/bin/sleep 62 & exit 0"], check=True)
     leaked = sandbox.leftovers(before, grace=0.2)
     assert sorted(line.split(" ", 1)[1] for line in leaked) == ["/usr/bin/sleep 61", "/usr/bin/sleep 62"]

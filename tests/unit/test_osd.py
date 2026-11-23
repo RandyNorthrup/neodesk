@@ -4,6 +4,7 @@ Expected values are worked out from desktop-osd's rules (its step sizes and floo
 back from the code under test.
 """
 
+import os
 import socket
 import threading
 import time
@@ -404,7 +405,11 @@ def test_the_command_hands_the_key_to_the_running_host(xdg_env: paths.XdgDirs, m
     assert seen[0].args["action"] == "volume-up"
     started = seen[0].args["started"]  # the key press, for the host's key-to-screen measurement
     assert isinstance(started, float)
-    assert 0 <= time.clock_gettime(time.CLOCK_BOOTTIME) - started < 60, "this process's start, on the boot clock"
+    # this process's start on the boot clock: field 22 of /proc/self/stat, in clock ticks (the suite may have run
+    # for half an hour before this test: "a moment ago" is not this process's start)
+    ticks = int(Path("/proc/self/stat").read_text(encoding="ascii").rsplit(")", 1)[1].split()[19])
+    assert started == ticks / os.sysconf("SC_CLK_TCK"), "this process's start, on the boot clock"
+    assert started <= time.clock_gettime(time.CLOCK_BOOTTIME)
     assert made == [], "the host made the change: the command must not make it again"
 
 
