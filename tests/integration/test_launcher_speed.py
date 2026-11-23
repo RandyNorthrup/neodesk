@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.idle import require_idle
+
 pytestmark = pytest.mark.integration
 
 P95_BUDGET_MS = 50
@@ -14,6 +16,7 @@ BENCH = Path(__file__).parents[2] / "benchmarks" / "bench_launcher.py"
 
 
 def test_result_update_budget(tmp_path: Path) -> None:
+    require_idle("the launcher's result update time")
     # Timings must not include coverage.py's tracer, which the test run adds to every child process through
     # these two variables (read by its .pth hook): `env` removes them right before the benchmark starts.
     untraced = ["/usr/bin/env", "-u", "COVERAGE_PROCESS_CONFIG", "-u", "COVERAGE_PROCESS_START"]

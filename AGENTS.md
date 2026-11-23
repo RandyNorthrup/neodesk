@@ -75,6 +75,12 @@ scratch script:
   Run tests through `just`, or prefix a direct command with `packaging/test-scope.sh`.
 - Image files are read in the test process with `tests/images.py` (GdkPixbuf starts a sandboxed loader process per
   image and leaves it running).
+- A timing (a frame rate, a latency budget, a tooltip before GTK's hover wait, a motion caught half way) is judged
+  only on an idle machine: the test calls `tests.idle.require_idle` first and fails with "machine busy (load X)",
+  never with a false behaviour failure; `tests/ui/shell_measure.py` waits for an idle machine before each part and
+  records the load. A functional wait is a ceiling against a hang (`shell_driver.WAIT_S`), not a measurement. The
+  owner's machine has two cores and other sessions work on it: build with `CARGO_BUILD_JOBS=1` and run one suite at
+  a time.
 
 ## Gates
 

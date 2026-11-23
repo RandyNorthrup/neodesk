@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.idle import require_idle
 from tests.ui.shell_driver import SCREEN, Shell, extents, name_of, running, wait_for
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
@@ -185,6 +186,7 @@ def test_a_tile_starts_its_app_and_the_dock_folds(tmp_path: Path) -> None:
 def test_the_resting_orb_draws_at_its_low_rate_awake_at_the_displays_and_not_at_all_when_still(
     tmp_path: Path,
 ) -> None:
+    require_idle("the orb's frame rates")
     with running(tmp_path, config(PINS, QUIET), gpu=True, extra_env={"WAYLAND_DEBUG": "client"}) as shell:
         time.sleep(SETTLE_S)
         resting = commits_per_second(shell)
@@ -287,6 +289,7 @@ def test_the_animation_speed_sets_how_long_the_burst_takes(tmp_path: Path) -> No
         time.sleep(SETTLE_S)
         return len(sizes) == len(TILES) and all(abs(w - 56) < 1 for _x, _y, w in sizes.values())
 
+    require_idle("how far the burst has got after 0.2 s")
     with running(tmp_path, config(PINS, QUIET, "[dock]\nanimation_speed = 4.0\nmagnify = false\n"), gpu=True) as shell:
         assert opened_after(shell, 0.2), "at speed 4 the burst is over in a fraction of a second"
         shell.configure(config(PINS, QUIET, "[dock]\nanimation_speed = 0.25\nmagnify = false\n"))
@@ -313,6 +316,7 @@ def test_the_animations_setting_reaches_the_running_dock(tmp_path: Path) -> None
             assert wait_for(lambda: shown_tiles(shell) == []), "the dock closes"
             return at_once
 
+        require_idle("catching the burst on its way")  # (a tree read under load can come after it)
         assert not opens_at_once(), "with animations the tiles burst out"
         shell.configure(config(PINS, QUIET, SLOW, REDUCED))
         assert wait_for(opens_at_once), "the Animations setting reaches the running dock: False"

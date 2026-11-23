@@ -18,7 +18,9 @@ its own headless Sway on the machine's GPU (``harness.RENDER_NODE``) with the fi
 * start-up: for each surface, a fresh process and its key pressed STARTUP_OFFSETS_S after the process was started
   (a key right after login or a restart); the host's key-to-screen time for it.
 
-The native process's resident memory after use must stay within MEMORY_BUDGET_KIB, or the run fails.
+The native process's resident memory after use must stay within MEMORY_BUDGET_KIB, or the run fails. Each part
+starts only on an idle machine (tests/idle.py; the run waits for it, then gives up); the 1-minute load average
+as each part starts and ends is in the report.
 """
 
 import argparse
@@ -36,6 +38,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from tests import idle as machine
 from tests.ui import osd_look, shell_driver, volumes
 from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland
 from tests.ui.shell_driver import PYTHON_HOST, ROOT, Shell, running, wait_for
@@ -55,7 +58,7 @@ web_suggestions = false
 [dock]
 pinned = ["test-browser.desktop", "test-calculator.desktop"]
 """
-SURFACES = {  # the command a key runs, how to tell it has closed again
+SURFACES = {  # the command a key runs, and the name the surface shows (for tools that read the tree)
     "dock": (("dock", "toggle"), "All applications"),
     "all-apps": (("apps",), "Search all applications"),
     "launcher": (("launcher",), "Search"),
@@ -65,6 +68,7 @@ SURFACES = {  # the command a key runs, how to tell it has closed again
 }
 GOES_BY_ITSELF = {"osd"}  # the card: shown again by its key, gone 1.6 s after it
 STARTUP_OFFSETS_S = (0.2, 0.5, 1.0, 2.0)  # a key this long after the process was started
+NOT_SHOWN = "nothing shown: the key was handled without the host"
 # The owner's desktop for the switcher: Hyprland at scale 2 (1280 x 800 logical, 2560 x 1600 pixels) with three
 # windows, each captured by grim at the full output size.
 LIVE_WINDOWS = (("0x10", "id-browser", "test-browser", "Example page", "1"),
@@ -82,6 +86,7 @@ MEMORY_BUDGET_KIB = 200 * 1024
 SETTLE_S = 3.0
 IDLE_S = 10.0
 CLOSING_S = 0.5
+CARD_S = 1.6  # the key OSD's card goes by itself this long after its key
 CARGO = shutil.which("cargo") or "cargo"
 COMMIT = re.compile(r"\[(\d+):(\d+):(\d+\.\d+)\][^\n]*?-> wl_surface#(\d+)\.commit\(\)")  # wall clock
 SHEET_MS = 360  # the sheet grows in this long (crates/neodesk-shell/src/dock/motion.rs SHEET_MS, at speed 1)
@@ -170,22 +175,27 @@ def count(shell: Shell, kind: str) -> int:
     return int(figures["count"]) if isinstance(figures, dict) else 0  # type: ignore[arg-type]
 
 
-def _press(shell: Shell, kind: str, words: tuple[str, ...], shows: str, done: int) -> None:
-    """The key opens ``kind`` (its ``done + 1``-th timing), then closes it again."""
+def _press(shell: Shell, kind: str, words: tuple[str, ...], done: int) -> None:
+    """The key opens ``kind`` (its ``done + 1``-th timing: the frame that shows it was drawn), then closes it again.
+
+    Nothing reads the accessibility tree meanwhile: asked for a window by index as a surface hides, GTK 4.24.1
+    crashes (tests/ui/test_gtk_atspi_crash.py), and the Python warm host, which has no guard against it, stopped
+    answering in the middle of runs ("connection refused").
+    """
     assert shell.neodesk(*words).returncode == 0
     assert wait_for(lambda: count(shell, kind) > done), f"{kind} was timed"
-    assert wait_for(lambda: bool(shell.showing(shows))), f"{kind} opened"
-    if kind not in GOES_BY_ITSELF:
-        assert shell.neodesk(*words).returncode == 0
-    assert wait_for(lambda: not shell.showing(shows)), f"{kind} closed"
+    if kind in GOES_BY_ITSELF:
+        time.sleep(CARD_S)
+    else:
+        assert shell.neodesk(*words).returncode == 0  # the key again closes it
     time.sleep(CLOSING_S)  # the closing motion has ended before the next key
 
 
 def key_to_screen(shell: Shell, rounds: int) -> dict[str, object]:
     """Open and close each surface ``rounds`` times with the ``neodesk`` command; the host's figures."""
-    for kind, (words, shows) in SURFACES.items():
+    for kind, (words, _shows) in SURFACES.items():
         for done in range(rounds):
-            _press(shell, kind, words, shows, done)
+            _press(shell, kind, words, done)
     stats = shell.request("stats")
     assert isinstance(stats, dict)
     latency = stats["latency"]
@@ -229,7 +239,9 @@ def startup(tmp_path: Path, command: list[str] | None, config: str, extra: dict[
                 if pressed.returncode != 0:  # its socket was not there yet: the key did nothing
                     figures[str(offset)] = pressed.stderr.strip()
                     continue
-                assert wait_for(functools.partial(answered, shell, kind)), f"{kind} was timed"
+                if not wait_for(functools.partial(answered, shell, kind)):
+                    figures[str(offset)] = NOT_SHOWN  # `neodesk osd` without a host makes the change itself
+                    continue
                 figures[str(offset)] = latest(shell, kind)
     return found
 
@@ -268,7 +280,7 @@ def switcher_live(tmp_path: Path, command: list[str] | None, rounds: int, extra:
         try:
             time.sleep(SETTLE_S)
             for done in range(rounds):
-                _press(shell, "switcher", ("switcher",), "Window switcher", done)
+                _press(shell, "switcher", ("switcher",), done)
             stats = shell.request("stats")
             assert isinstance(stats, dict)
             assert isinstance(stats["latency"], dict)
@@ -313,14 +325,24 @@ def measure(tmp_path: Path, command: list[str] | None, rounds: int, *, owner: bo
         home = tmp_path / "idle" / "home"
         volumes.populate(home)
         config, extra = OWNER_CONFIG, {"XDG_DATA_DIRS": f"{tmp_path / 'idle' / 'data'}:{volumes.DATA_DIRS}"}
+    loads: dict[str, list[float]] = {}  # the 1-minute load average as each part starts (idle) and ends
+    found["load"] = loads
+    loads["main"] = [machine.wait_idle()]
     with running(tmp_path / "idle", config, gpu=True, command=command, extra_env=extra) as shell:
         found["idle"] = idle(shell)
         found["key_to_screen"] = key_to_screen(shell, rounds)
         found["after_use"] = idle(shell)
+    loads["main"].append(machine.load())
+    loads["switcher_live"] = [machine.wait_idle()]
     found["switcher_live"] = switcher_live(tmp_path / "switcher-live", command, rounds, extra)
+    loads["switcher_live"].append(machine.load())
+    loads["startup"] = [machine.wait_idle()]
     found["startup"] = startup(tmp_path / "startup", command, config, extra)
+    loads["startup"].append(machine.load())
     if command is None:
+        loads["transition"] = [machine.wait_idle()]
         found["transition"] = transition(tmp_path / "transition")
+        loads["transition"].append(machine.load())
     return found
 
 
@@ -346,6 +368,7 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--build", choices=["debug", "release"], default="release")
     parser.add_argument("--volumes", choices=["fixtures", "owner"], default="fixtures")
+    parser.add_argument("--hosts", choices=["both", "native", "python"], default="both", help="the other is kept")
     args = parser.parse_args()
     if args.build == "release":
         subprocess.run(  # noqa: S603 - builds the repository's own binaries
@@ -379,10 +402,13 @@ def main() -> int:
         report["volumes"] = args.volumes
         written = OWNER_REPORT if args.volumes == "owner" else REPORT
         written.parent.mkdir(exist_ok=True)
-        report["native"] = measure(Path(scratch) / "native", None, args.rounds, owner=owner)
-        written.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")  # kept if the reference fails
-        report["python"] = measure(Path(scratch) / "python", PYTHON_HOST, args.rounds, owner=owner)
-        written.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if args.hosts != "both":  # the other host's figures, as last measured
+            earlier = json.loads(written.read_text(encoding="utf-8"))
+            report |= {host: earlier[host] for host in ("native", "python") if host != args.hosts and host in earlier}
+        for host, command in (("native", None), ("python", PYTHON_HOST)):
+            if args.hosts in {"both", host}:
+                report[host] = measure(Path(scratch) / host, command, args.rounds, owner=owner)
+                written.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")  # kept if the next fails
     print(json.dumps({k: v for k, v in report.items() if k != "method"}, indent=2))
     native = report["native"]
     assert isinstance(native, dict)

@@ -13,6 +13,7 @@ import pytest
 
 from neodesk import config, paths
 from neodesk.indexer import store
+from tests.idle import require_idle
 from tests.integration.indexer_scenario import IMPLEMENTATIONS, Service, names
 
 if TYPE_CHECKING:
@@ -40,6 +41,7 @@ def test_initial_scan_is_searchable(live: Service) -> None:
 
 
 def test_create_rename_move_delete(live: Service) -> None:
+    require_idle("a change searchable within its one second")
     home, db = live.dirs.home, live.db
     (home / "docs" / "budget.ods").write_text("x")
     live.wait_for(lambda: names(db, "budget") == {"budget.ods"}, UPDATE_BUDGET_S)

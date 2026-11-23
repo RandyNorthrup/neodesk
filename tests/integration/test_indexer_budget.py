@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.idle import require_idle
 from tests.integration.indexer_scenario import environment, serve_command
 
 if TYPE_CHECKING:
@@ -48,6 +49,7 @@ def tree(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
 
 @pytest.mark.parametrize("subject", ["python-in-process", "python", "native"])
 def test_memory_and_idle_cpu_budget(subject: str, tree: Path, tmp_path: Path) -> None:
+    require_idle("the indexer's idle CPU and update time")
     command = [] if subject == "python-in-process" else ["--command", *serve_command(subject)]
     result = measure(tree, tmp_path, command)
     print(f"{subject}: {result}")  # noqa: T201 - the figures, for the record (pytest -s)

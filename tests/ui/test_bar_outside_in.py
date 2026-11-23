@@ -23,6 +23,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from neodesk.bar import sources, text, tray  # noqa: E402
+from tests.idle import require_idle  # noqa: E402
 from tests.ui.bar_drive import IMPLEMENTATIONS, WIDTH, Drive, pause, running_bar, say, wait, workspaces_answers  # noqa: E402
 from tests.ui.harness import Session  # noqa: E402
 from tests.unit.test_bar_tray import ITEM_XML, LAYOUT  # noqa: E402
@@ -189,6 +190,7 @@ def bar_items(drive: Drive) -> dict[str, str]:
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
 def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
     """bar_behaviour.py from outside: the bar's size and items, its click commands, previews, tray and tooltips."""
+    require_idle("GTK 3's tooltip timings (the 500 ms hover wait, the 60 ms while browsing)")
     anchor_file, right_file = tmp_path / "anchor", tmp_path / "right-clicked"
     config = (
         f"clock_click = 'printf %s \"$DROPDOWN_ANCHOR\" > {anchor_file}'\n"
