@@ -106,11 +106,15 @@ impl Shared {
 /// Every page and what the pages share (agents, watchers), built on Settings' thread in sidebar order.
 #[must_use]
 pub fn build(desktop: &Rc<Desktop>) -> Vec<PageSpec> {
-    let shared = Shared::new(desktop);
+    specs_of(&Shared::new(desktop))
+}
+
+/// Every page over `shared`, in sidebar order.
+fn specs_of(shared: &Shared) -> Vec<PageSpec> {
     let mut specs = Vec::new();
-    specs.extend(personal::specs(&shared));
-    specs.extend(connected::specs(&shared));
-    specs.extend(system::specs(&shared));
+    specs.extend(personal::specs(shared));
+    specs.extend(connected::specs(shared));
+    specs.extend(system::specs(shared));
     specs.sort_by_key(|spec| PAGES.iter().position(|p| p.id == spec.id));
     specs
 }
@@ -127,13 +131,22 @@ pub struct Thread {
 pub type Overlay = Box<dyn Fn(bool) -> Option<window::Settings>>;
 
 impl Thread {
-    /// Start Settings' thread: its pages are built there, with their backends, watchers and agents.
+    /// Start Settings' thread: its pages are built there, with their backends, watchers and agents. First it binds
+    /// the dock key as `wake_key` asks, in the Hyprland settings its pages change: one store holds them, as in the
+    /// Python host (a second one, read before the key was bound, wrote the settings back without it when the
+    /// touchpad or a monitor was changed: tapping Super no longer opened the dock).
     ///
     /// # Errors
     /// The thread could not be started.
-    pub fn start(dirs: &XdgDirs) -> std::io::Result<Self> {
+    pub fn start(dirs: &XdgDirs, wake_key: &str) -> std::io::Result<Self> {
         let (effects, received) = futures_channel::mpsc::unbounded();
-        let service = service::Service::start(dirs.clone(), effects, Box::new(|desktop: &Rc<Desktop>| build(desktop)))?;
+        let wake_key = wake_key.to_owned();
+        let pages = Box::new(move |desktop: &Rc<Desktop>| {
+            let shared = Shared::new(desktop);
+            crate::shell::bind_wake_key(&mut shared.hypr.borrow_mut(), &wake_key);
+            specs_of(&shared)
+        });
+        let service = service::Service::start(dirs.clone(), effects, pages)?;
         Ok(Self { service: Rc::new(service), effects: RefCell::new(Some(received)) })
     }
 

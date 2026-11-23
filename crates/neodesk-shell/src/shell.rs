@@ -75,6 +75,16 @@ pub fn apply_wake_key(hypr: &mut Store, key: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Bind the dock key as `key` asks ([`apply_wake_key`]); a failure is logged, and tapping Super opens nothing.
+pub fn bind_wake_key(hypr: &mut Store, key: &str) {
+    if let Err(err) = apply_wake_key(hypr, key) {
+        glib::g_warning!(
+            "neodesk-shell",
+            "could not bind the dock key in Hyprland; tapping Super will not open the dock: {err}"
+        );
+    }
+}
+
 fn text_arg(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
@@ -152,17 +162,18 @@ impl Shell {
     /// # Errors
     /// There is no display.
     pub fn new(dirs: &XdgDirs, display: &gtk::gdk::Display) -> Result<Self, NoDisplay> {
-        // Settings' thread first, off the main loop: its agents answer NetworkManager and BlueZ from the start, as
-        // the Python host's did; its overlay waits for the start-up queue (or a request).
-        let settings_thread = crate::settings::Thread::start(dirs)
-            .map_err(|err| glib::g_critical!("neodesk-shell", "Settings is not available: {err}"))
-            .ok();
         let cfg = config::load(&dirs.config_file()).unwrap_or_else(|err| {
             // The reference crashed here (and systemd restarted it in a loop); the file is followed, so fixing it
             // applies at once.
             glib::g_warning!("neodesk-shell", "the desktop starts with the default settings: {err}");
             Config::default()
         });
+        // Settings' thread next, off the main loop: its agents answer NetworkManager and BlueZ from the start, as
+        // the Python host's did, and it binds the dock key with the Hyprland settings its pages change (one store);
+        // its overlay waits for the start-up queue (or a request).
+        let settings_thread = crate::settings::Thread::start(dirs, &cfg.dock.wake_key)
+            .map_err(|err| glib::g_critical!("neodesk-shell", "Settings is not available: {err}"))
+            .ok();
         let latency = Latency::default();
         let apps = Apps::new(); // read once here, again on a worker when they change; every surface shares them
         let theme =
@@ -229,18 +240,16 @@ impl Shell {
         })
         .map_err(|err| glib::g_warning!("neodesk-shell", "the config file is not followed: {err}"))
         .ok();
-        let mut hypr = Store::new(
-            dirs.clone(),
-            Box::new(|code| Hyprland::default().eval_lua(code)),
-            Box::new(|| Hyprland::default().reload()),
-        );
-        if let Err(err) = apply_wake_key(&mut hypr, &cfg.dock.wake_key) {
-            glib::g_warning!(
-                "neodesk-shell",
-                "could not bind the dock key in Hyprland; tapping Super will not open the dock: {err}"
+        if surfaces.settings_thread.is_none() {
+            // Without Settings' thread nothing else changes Hyprland's settings: the key is bound from here.
+            let mut hypr = Store::new(
+                dirs.clone(),
+                Box::new(|code| Hyprland::default().eval_lua(code)),
+                Box::new(|| Hyprland::default().reload()),
             );
+            bind_wake_key(&mut hypr, &cfg.dock.wake_key);
+            crate::trace::startup("dock key bound");
         }
-        crate::trace::startup("dock key bound");
         let handlers = surfaces.handlers();
         Ok(Self { _surfaces: surfaces, handlers, _follow: follow, _dock: dock_cell })
     }

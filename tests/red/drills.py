@@ -3078,6 +3078,15 @@ DRILLS = [
         _pytest("tests/ui/test_shell_settings.py", "-k", "from_the_start"),
         r"the pairing agent registered [\d.]+ s after start",
     ),
+    Drill(
+        "settings-one-hyprland-store",
+        "the dock key is bound in the Hyprland settings Settings changes, so a Settings change keeps it",
+        "crates/neodesk-shell/src/settings/mod.rs",
+        "            crate::shell::bind_wake_key(&mut shared.hypr.borrow_mut(), &wake_key);",
+        "            crate::shell::bind_wake_key(&mut Shared::new(desktop).hypr.borrow_mut(), &wake_key);",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "same_files"),
+        r"the same files, byte for byte",
+    ),
 ]
 
 
