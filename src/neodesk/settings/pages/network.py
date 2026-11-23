@@ -91,7 +91,11 @@ class NetworkPage:
 
     def open_portal(self) -> str:
         """Open the network's login page in the browser."""
-        launching.open_target(net.PORTAL_PAGE)
+        try:
+            launching.open_target(net.PORTAL_PAGE)
+        except OSError as err:  # no browser could start: say so rather than fail the button
+            msg = f"the login page could not be opened: {err}"
+            raise c.SettingError(msg) from err
         return "Opened the login page" if self.service.portal() else "No login page detected; opened a test page anyway"
 
     # Advanced ------------------------------------------------------------------------------------------------

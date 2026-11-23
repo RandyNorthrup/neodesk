@@ -117,6 +117,66 @@ def test_priority_is_written_as_wireplumber_rules_and_read_back(sound: snd.Sound
     assert sound.priority() == []
 
 
+@pytest.mark.parametrize(
+    "dump",
+    [
+        '[{"type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink"}}}]',
+        '[{"id": "sixty", "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink"}}}]',
+        (
+            '[{"type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"},'
+            ' "metadata": [{"value": {"name": "alsa_output.speaker"}}]}]'
+        ),
+    ],
+)
+def test_malformed_objects_are_reported_as_unreadable(dump: str, tmp_path: Path) -> None:
+    """Defect fixed: an object without an id or a metadata entry without a key escaped as KeyError/ValueError."""
+    with pytest.raises(c.SettingError, match=r"^PipeWire returned something unreadable$"):
+        snd.Sound(tmp_path, Recorder(dump)).snapshot()
+
+
+@pytest.mark.parametrize("order", ["5", '"ab"', '{"a": 1}'])
+def test_an_order_line_that_is_not_a_list_orders_nothing(sound: snd.Sound, order: str) -> None:
+    """Defect fixed: a number escaped as TypeError; a string gave its letters, a mapping its keys."""
+    sound.priority_path.parent.mkdir(parents=True)
+    sound.priority_path.write_text(f"# neodesk-order: {order}\n", encoding="utf-8")
+    assert sound.priority() == []
+
+
+def test_an_order_file_that_is_not_utf8_orders_nothing(sound: snd.Sound) -> None:
+    """Defect fixed: UnicodeDecodeError escaped."""
+    sound.priority_path.parent.mkdir(parents=True)
+    sound.priority_path.write_bytes(b'# neodesk-order: ["\xff"]\n')
+    assert sound.priority() == []
+
+
+def test_an_unwritable_priority_file_is_reported(tmp_path: Path, recorder: Recorder) -> None:
+    """Defect fixed: the OSError escaped instead of the page's message."""
+    (tmp_path / "config").write_text("a file where the folder goes", encoding="utf-8")
+    sound = snd.Sound(tmp_path / "config", recorder)
+    with pytest.raises(c.SettingError, match=r"51-neodesk-priority\.conf cannot be written: Not a directory$"):
+        sound.set_priority(["alsa_output.speaker"])
+    assert recorder.calls == []
+
+
+def test_a_recorder_that_ignores_stop_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect fixed: a pw-record that did not stop in time escaped as subprocess.TimeoutExpired."""
+    # one half-scale sample once the request to stop is ignored, so the test knows the trap is set
+    tool(tmp_path, "pw-record", "trap '' TERM; printf '\\000\\100'; exec /usr/bin/sleep 30")
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(snd, "METER_STOP_S", 0.2)
+    meter = snd.Meter()
+    meter.start()
+    process = meter._proc  # the recorder it started
+    deadline = time.monotonic() + 5
+    while meter.level == 0 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert meter.level == pytest.approx(0.5)
+    meter.stop()
+    assert process is not None
+    assert process.returncode == -9  # killed, after ignoring the request to stop
+    assert meter.level == 0
+
+
 def tool(folder: Path, name: str, script: str) -> None:
     path = folder / name
     path.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")

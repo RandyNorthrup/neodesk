@@ -3,12 +3,14 @@
 They edit the chosen connection, and without the service they say so instead of failing.
 """
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from neodesk import launching
+from neodesk import connectivity, launching
 from neodesk.settings import controls as c
+from neodesk.settings.backends import bluetooth as bt
 from neodesk.settings.backends import network as net
 from neodesk.settings.pages import bluetooth as bluetooth_page
 from neodesk.settings.pages import network as network_page
@@ -206,3 +208,141 @@ def test_trust_is_toggled_per_paired_device(bluetooth: FakeBluetooth) -> None:
     assert actions(trust["Phone"])["Trust"].run("") == "Trusted"
     assert actions(trust["Speaker"])["Don't trust"].run("") == "No longer trusted"
     assert bluetooth.trusted == {PHONE}
+
+
+def test_a_browser_that_cannot_start_is_reported(
+    page: network_page.NetworkPage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect fixed: the OSError of a missing systemd-run escaped the login page button."""
+
+    def broken(_target: str) -> None:
+        msg = "Failed to execute child process “systemd-run” (No such file or directory)"
+        raise OSError(msg)
+
+    monkeypatch.setattr(launching, "open_target", broken)
+    with pytest.raises(c.SettingError, match=r"^the login page could not be opened: Failed to execute"):
+        controls(page.spec())["Open the Wi-Fi login page"].run()
+
+
+ASKER: Any = object()  # without NetworkManager or BlueZ no agent asks anything
+
+
+class PortalNetwork:
+    """What Connectivity reads of the network: the portal and where messages go."""
+
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    def portal(self) -> bool:
+        return True
+
+    def on_done(self, message: str) -> None:
+        self.messages.append(message)
+
+
+def services(open_login_pages: Any, changes: list[int]) -> connectivity.Connectivity:  # noqa: ANN401
+    found = connectivity.Connectivity(None, None, ASKER, lambda: changes.append(1), open_login_pages)
+    found.network = PortalNetwork()  # type: ignore[assignment]
+    return found
+
+
+def test_an_unreadable_config_still_refreshes_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect fixed: a config that could not be read raised in the refresh, so Settings never refreshed."""
+    opened: list[str] = []
+    monkeypatch.setattr(launching, "open_target", opened.append)
+    changes: list[int] = []
+
+    def unreadable() -> bool:
+        msg = "config.toml: unknown key"
+        raise c.SettingError(msg)
+
+    services(unreadable, changes)._refresh()  # the timeout's callback
+    assert (changes, opened) == ([1], [])
+
+
+def test_a_login_page_that_cannot_open_is_reported_and_settings_refreshes(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(_target: str) -> None:
+        msg = "no browser"
+        raise OSError(msg)
+
+    monkeypatch.setattr(launching, "open_target", broken)
+    changes: list[int] = []
+    found = services(lambda: True, changes)
+    found._refresh()  # the timeout's callback
+    assert changes == [1]
+    assert found.network.messages == ["the login page could not be opened: no browser"]  # type: ignore[union-attr]
+
+
+class Client:
+    """Records the signals Connectivity connects."""
+
+    def __init__(self) -> None:
+        self.handlers: dict[str, list[Any]] = {}
+
+    def connect(self, signal: str, handler: Any) -> None:  # noqa: ANN401
+        self.handlers.setdefault(signal, []).append(handler)
+
+
+def test_a_wifi_adapter_added_later_is_followed() -> None:
+    """Defect fixed: only the Wi-Fi adapters present at start had their access points followed."""
+    found = connectivity.Connectivity(None, None, ASKER, lambda: None, lambda: False)
+    client = Client()
+    network = type("Network", (), {"client": client, "wifi_devices": lambda _self: []})()
+    found._watch_networkmanager(network)  # what the constructor runs with a network
+    plugged = net.NM.DeviceWifi()
+    scheduled: list[int] = []
+    found._schedule = lambda: scheduled.append(1)  # type: ignore[method-assign]
+    for handler in client.handlers["device-added"]:
+        handler(client, plugged)
+    assert scheduled == [1]  # the new device itself
+    plugged.emit("access-point-added", net.NM.AccessPoint())
+    assert scheduled == [1, 1]  # and a network it finds
+    wired = net.NM.DeviceEthernet()
+    found._watch_device(wired)  # only Wi-Fi adapters have access points
+    assert not net.is_wifi(wired)
+
+
+@pytest.mark.parametrize(
+    ("manual", "refused"),
+    [
+        (net.ManualIp("2001:db8::2/64", "fe80::1%eth0"), "ipv6.gateway: gateway is invalid"),
+        (
+            net.ManualIp("2001:db8::2/64", "", "2001:db8::53 fe80::1%eth0"),
+            'ipv6.dns: 2. DNS server address is invalid: "fe80::1%eth0" is not a valid IP address or a supported URI',
+        ),
+    ],
+)
+def test_libnm_refuses_a_gateway_or_server_with_a_zone(tmp_path: Path, manual: net.ManualIp, refused: str) -> None:
+    """What the native page reproduces of libnm's checks (an address's zone is dropped, as ipaddress drops it)."""
+    connection = net.NM.SimpleConnection.new()
+    base = net.NM.SettingConnection.new()
+    base.set_property("id", "Wired")
+    base.set_property("uuid", HOME_UUID)
+    base.set_property("type", "802-3-ethernet")
+    connection.add_setting(base)
+    connection.add_setting(net.NM.SettingWired.new())
+    client = type("Client", (), {"get_connection_by_uuid": lambda _self, _uuid: connection})()
+    with pytest.raises(c.SettingError, match=f"^NetworkManager would not accept that: {refused}$"):
+        net.Network(tmp_path, client).set_ip(HOME_UUID, 6, "manual", manual)
+
+
+@pytest.mark.parametrize("typed", ["\uff11\uff12\uff13\uff14\uff15\uff16", "12³456", "1234567", "", "12a456"])
+def test_a_pairing_code_is_six_ascii_digits(typed: str) -> None:
+    """Defect fixed: other Unicode digits passed isdigit() (a superscript then failed int() with its own words)."""
+    with pytest.raises(ValueError, match=r"^the code is the 6 digits shown on the device$"):
+        bt.passkey(typed)
+    assert bt.passkey(" 000042 ") == 42
+
+
+def test_a_hung_nmcli_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect fixed: an nmcli that never answered escaped as subprocess.TimeoutExpired."""
+    nmcli = tmp_path / "bin" / "nmcli"
+    nmcli.parent.mkdir()
+    nmcli.write_text("#!/bin/sh\nexec /usr/bin/sleep 30\n", encoding="utf-8")
+    nmcli.chmod(0o755)
+    (tmp_path / "office.ovpn").write_text("client\n", encoding="utf-8")
+    monkeypatch.setenv("PATH", str(nmcli.parent))
+    monkeypatch.setattr(net, "IMPORT_TIMEOUT_S", 0.2)
+    backend = net.Network(tmp_path, object())
+    with pytest.raises(c.SettingError, match=r"^the VPN was not imported: nmcli did not answer$"):
+        backend.import_vpn("~/office.ovpn")

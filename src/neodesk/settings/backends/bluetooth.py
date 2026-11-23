@@ -276,7 +276,8 @@ class Bluetooth:
 def passkey(text: str) -> int:
     """A typed six-digit pairing code."""
     code = text.strip()
-    if not code.isdigit() or int(code) > MAX_PASSKEY:
+    # ASCII digits only: other Unicode digits slipped through (superscripts then failed int() with its own words)
+    if not (code.isascii() and code.isdigit()) or int(code) > MAX_PASSKEY:
         msg = "the code is the 6 digits shown on the device"
         raise ValueError(msg)
     return int(code)

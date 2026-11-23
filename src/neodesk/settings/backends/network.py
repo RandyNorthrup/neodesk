@@ -102,6 +102,11 @@ def _ssid(ap: NMDevice) -> str:
     return NM.utils_ssid_to_utf8(data.get_data()) if data is not None else ""
 
 
+def is_wifi(device: NMDevice) -> bool:
+    """Whether ``device`` is a Wi-Fi adapter."""
+    return isinstance(device, NM.DeviceWifi)
+
+
 def _settings_ssid(connection: NMConnection) -> str:
     wifi = connection.get_setting_wireless()
     data = wifi.get_ssid() if wifi is not None else None
@@ -121,7 +126,7 @@ class Network:
 
     def wifi_devices(self) -> list[NMDevice]:
         """Wi-Fi adapters."""
-        return [d for d in self.client.get_devices() if isinstance(d, NM.DeviceWifi)]
+        return [d for d in self.client.get_devices() if is_wifi(d)]
 
     def wifi_enabled(self) -> bool:
         """Whether Wi-Fi is switched on."""
@@ -295,13 +300,17 @@ class Network:
         if nmcli is None:
             msg = "nmcli is not installed"
             raise SettingError(msg)
-        proc = subprocess.run(  # noqa: S603 - fixed program; the path is one argument
-            [nmcli, "connection", "import", "type", kind, "file", str(path)],
-            capture_output=True,
-            text=True,
-            timeout=IMPORT_TIMEOUT_S,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(  # noqa: S603 - fixed program; the path is one argument
+                [nmcli, "connection", "import", "type", kind, "file", str(path)],
+                capture_output=True,
+                text=True,
+                timeout=IMPORT_TIMEOUT_S,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as err:  # a hung nmcli used to escape as an exception
+            msg = "the VPN was not imported: nmcli did not answer"
+            raise SettingError(msg) from err
         if proc.returncode != 0:
             msg = f"the VPN was not imported: {proc.stderr.strip() or proc.stdout.strip()}"
             raise SettingError(msg)

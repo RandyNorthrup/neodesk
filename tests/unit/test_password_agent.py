@@ -1,7 +1,7 @@
 """AC-NETWORK-1: the password agent answers from the keyring, asks only when allowed, and never answers twice."""
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 import pytest
 from gi.repository import GLib
@@ -217,6 +217,33 @@ def test_agent_owned_vpn_secrets_another_tool_saves_are_kept() -> None:
     agent.do_delete_secrets(connection, "/c/2", lambda *a: done.append(a))
     assert h.keyring.saved == {}
     assert len(done) == 2
+
+
+class RefusingKeyring(FakeKeyring):
+    @override
+    def put(self, _uuid: str, _setting: str, _key: str, _value: str, _label: str) -> None:
+        raise GLib.Error.new_literal(GLib.quark_from_string("secret-error"), "The keyring is locked", 1)
+
+
+def test_a_keyring_that_refuses_is_reported_and_networkmanager_still_answered() -> None:
+    """Defect fixed: a refused keyring write escaped, and NetworkManager's request was never answered."""
+    h = Harness(keyring=RefusingKeyring())
+    reported: list[str] = []
+    broker = pa.Broker(h.asked.append, h.withdrawn.append, h.keyring, lambda *_: None, reported.append)  # type: ignore[arg-type]
+    broker.handle(h.request(wifi(), pa.WIFI_SECURITY, INTERACTIVE))
+    h.asked[0].on_answer(prompt.Answer({"psk": "correct horse"}, remember=True))
+    assert reported == ["The password for HomeNet could not be saved: The keyring is locked"]
+    secrets, error = h.replies[0]
+    assert error is None
+    assert secrets is not None
+    assert secrets.unpack() == {pa.WIFI_SECURITY: {"psk": "correct horse"}}
+
+
+def test_vpn_flags_that_are_not_a_number_count_as_none() -> None:
+    """Defect fixed: a malformed "-flags" item escaped as ValueError and the request was never answered."""
+    keys, _ = pa.needed(vpn({"password-flags": "often"}), NM.SETTING_VPN_SETTING_NAME, ["password"])
+    assert keys == ["password"]
+    assert pa.needed(vpn({"password-flags": " 4 "}), NM.SETTING_VPN_SETTING_NAME, ["password"])[0] == []
 
 
 def test_saving_wifi_secrets_keeps_nothing() -> None:
