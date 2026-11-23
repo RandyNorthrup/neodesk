@@ -6,6 +6,12 @@ scale, one buffer pixel per device pixel. Keys go through fuzzel's bindings (``m
 the row it moves onto and a left click chooses it, a right click cancels; losing the keyboard closes the menu, as
 fuzzel exits then. ``toggle`` is the power key: it opens a fresh menu, or closes an open one without choosing
 (the script's ``pkill -x fuzzel``).
+
+One change from fuzzel, the owner's (2026-11-23): the menu is frosted glass like NeoDesk's other panels. fuzzel's
+window is translucent and nothing blurred what was behind it, so a light, detailed wallpaper was readable through it;
+a layer under the picture now asks the compositor to blur what is behind it (``backdrop-filter``, which GTK passes on
+through ext-background-effect), clipped to fuzzel's rounded window. The pixels drawn are fuzzel's, unchanged: the
+picture itself is neither clipped nor blurred.
 """
 
 import logging
@@ -25,7 +31,14 @@ log = logging.getLogger(__name__)
 NAMESPACE = "neodesk-power-menu"
 TITLE = "Power"
 CSS_CLASS = "neodesk-power-menu"
-CSS = f"window.{CSS_CLASS} {{ background: none; }}"  # the window is only fuzzel's pixels, translucency included
+FROST_BLUR_PX = 18  # the frost behind the menu: the blur the OSD's card and the flyouts ask for
+FROST_CLASS = "frost"
+# The window shows only fuzzel's pixels, translucency included, over a layer of frost as round as fuzzel's window.
+CSS = (
+    f"window.{CSS_CLASS} {{ background: none; }}\n"
+    f"window.{CSS_CLASS} .{FROST_CLASS} {{ backdrop-filter: blur({FROST_BLUR_PX}px);"
+    f" border-radius: {render.BORDER_RADIUS}px; }}"
+)
 BUTTON_LEFT, BUTTON_RIGHT = 1, 3  # a middle click pastes in fuzzel; there is nothing to paste into here
 MODIFIERS = {
     Gdk.ModifierType.CONTROL_MASK: model.Key.CTRL,
@@ -94,7 +107,13 @@ class PowerMenu:
         layer_shell.anchor(self.window, set())
         a11y.name(self.window, TITLE)
         self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.FILL, can_shrink=True)
-        self.window.set_child(self.picture)
+        # The frost under the picture, as large as it (a layer of its own: frost on the picture would clip fuzzel's
+        # antialiased corners to GTK's).
+        frost = Gtk.Box(css_classes=[FROST_CLASS])
+        layers = Gtk.Overlay(child=frost)
+        layers.add_overlay(self.picture)
+        layers.set_measure_overlay(self.picture, measure=True)
+        self.window.set_child(layers)
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self._key_pressed)
         self.window.add_controller(keys)

@@ -23,9 +23,11 @@ from neodesk.launcher.ranking import USAGE_FILE, Usage  # noqa: E402
 from neodesk.settings.backends import packages  # noqa: E402
 from neodesk.ui import a11y, flip, glass, overlay  # noqa: E402
 
-SHEET_WIDTH_PX = 840
-SHEET_HEIGHT_PX = 620
+SHEET_WIDTH_PX = 840  # the card's width; its height follows what it holds (the grid's rows, the controls, the footer)
 GRID_COLUMNS = 6
+# Rows of tiles in view: the grid's scroller is exactly this many rows tall, so every tile in view shows its label.
+# (The card was 620 px tall with the grid taking what was left, 3.7 rows: the fourth row's labels were cut off.)
+GRID_ROWS = 4
 SECONDARY_BUTTON = 3
 CSS = """
 .allapps-footer { border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 10px; }
@@ -80,7 +82,7 @@ class AllApps:
         self.front = _Face(self, favorites_only=False)
         self.back = _Face(self, favorites_only=True)
         self.card = flip.FlipCard(self.front.root, self.back.root)
-        self.card.set_size_request(SHEET_WIDTH_PX, SHEET_HEIGHT_PX)
+        self.card.set_size_request(SHEET_WIDTH_PX, -1)
         self.surface.set_child(self.card)
         # Esc closes it from anywhere on the sheet: the focused search field swallowed it in the bubble phase, so Esc
         # never closed All applications. Taken first, in the capture phase (a menu has its own surface and keys).
@@ -182,6 +184,25 @@ class AllApps:
         """Rebuild both faces from the current search, category, sort and favourites."""
         for face in (self.front, self.back):
             face.sync()
+        self._fit_rows()
+
+    def _fit_rows(self) -> None:
+        """Make both faces' grids GRID_ROWS whole rows tall, as tall as the tiles are now (the text size sets that).
+
+        Every tile is as tall as the tallest (the grid is homogeneous); with no tile on either face the height stays.
+        """
+        faces = (self.front, self.back)
+        tiles = [(tile, face.grid.get_row_spacing()) for face in faces if (tile := face.grid.get_first_child())]
+        if not tiles:
+            return
+        tile, spacing = tiles[0]
+        height = GRID_ROWS * (tile.measure(Gtk.Orientation.VERTICAL, -1)[1] + spacing) - spacing  # none under the last
+        for face in faces:
+            scroller = face.scroller
+            if scroller.get_max_content_height() != height or scroller.get_min_content_height() != height:
+                scroller.set_min_content_height(-1)  # GTK keeps min <= max at every step
+                scroller.set_max_content_height(height)
+                scroller.set_min_content_height(height)
 
     def flip(self) -> None:
         """Turn the card to the other side (its search takes the keyboard once it faces the user)."""
@@ -251,10 +272,14 @@ class _Face:
             selection_mode=Gtk.SelectionMode.NONE,
             valign=Gtk.Align.START,
         )
-        self.empty = Gtk.Label(label="", visible=False)
-        scroller = Gtk.ScrolledWindow(child=self.grid, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
-        body.append(scroller)
-        body.append(self.empty)
+        self.scroller = Gtk.ScrolledWindow(
+            child=self.grid, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True
+        )
+        # Shown when nothing matches, at the foot of the (empty) grid: the card keeps its height.
+        self.empty = Gtk.Label(label="", visible=False, valign=Gtk.Align.END, halign=Gtk.Align.CENTER, can_target=False)
+        area = Gtk.Overlay(child=self.scroller)
+        area.add_overlay(self.empty)
+        body.append(area)
         footer = Gtk.Box(halign=Gtk.Align.CENTER)
         footer.add_css_class("allapps-footer")
         # Where the button goes: back to all apps, or to the favourites (a solid star in every icon theme; some

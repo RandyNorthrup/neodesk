@@ -4,7 +4,7 @@
 //! Up/Down/Tab move the selection; Esc clears the search, then closes; a click outside closes. Suggestions are
 //! fetched (with libsoup, off the main loop) after a pause in typing and never move the selection.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
@@ -31,7 +31,9 @@ pub const WIDTH_PX: i32 = 680;
 /// The pill's top is this far down the screen.
 pub const TOP_FRACTION: f64 = 0.22;
 const FALLBACK_SCREEN_HEIGHT: i64 = 800;
+/// The pill keeps this far above the screen's bottom edge (the dock's resting orb is there).
 const BOTTOM_ROOM_PX: i32 = 120;
+/// The results' scroller is never capped lower than this.
 const MIN_RESULTS_PX: i32 = 200;
 const ICON_PX: i32 = 32;
 const CALC_ICON_PX: i32 = 40;
@@ -53,6 +55,7 @@ entry.launcher-entry { background: none; border: none; box-shadow: none; outline
 .launcher-row.selected { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.25); }
 .launcher-title { font-size: 11pt; }
 .launcher-detail, .launcher-kind, .launcher-hint { font-size: 9pt; opacity: 0.75; }
+.launcher-hint { margin: 6px 12px 0 12px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
 .launcher-calc .launcher-title { font-size: 20pt; font-weight: bold; }
 ";
 
@@ -85,6 +88,10 @@ struct Inner {
     list: gtk::Box,
     scroller: gtk::ScrolledWindow,
     results_box: gtk::Box,
+    /// How tall the whole pill may be on the screen it opened on.
+    room: Cell<i32>,
+    /// The pill's height less the results' scroller (the search row, the hint, paddings), measured once per opening.
+    chrome: Cell<Option<i32>>,
     usage: RefCell<Usage>,
     session: soup::Session,
     state: RefCell<State>,
@@ -149,6 +156,8 @@ impl Launcher {
             list,
             scroller,
             results_box,
+            room: Cell::new(0),
+            chrome: Cell::new(None),
             usage: RefCell::new(usage),
             session,
             state: RefCell::new(State {
@@ -169,6 +178,21 @@ impl Launcher {
         let launcher = Self { inner };
         launcher.connect();
         launcher
+    }
+
+    /// Cap the results' scroller so that the whole pill, not only its results, keeps [`BOTTOM_ROOM_PX`] clear.
+    ///
+    /// (The cap was the room left under the pill's top, as if the results were all of it: the search row, the hint
+    /// and the paddings, about 90 px, then reached over the dock's orb.)
+    fn fit_results(&self) {
+        let inner = &self.inner;
+        let chrome = inner.chrome.get().unwrap_or_else(|| {
+            let whole = inner.pill.measure(gtk::Orientation::Vertical, -1).1;
+            let chrome = whole - inner.scroller.measure(gtk::Orientation::Vertical, -1).1;
+            inner.chrome.set(Some(chrome));
+            chrome
+        });
+        inner.scroller.set_max_content_height(MIN_RESULTS_PX.max(inner.room.get() - chrome));
     }
 
     fn weak(&self) -> Weak<Inner> {
@@ -281,7 +305,8 @@ impl Launcher {
         let top = (height as f64 * TOP_FRACTION) as i32;
         self.inner.surface.place_at_top(top);
         let room = i32::try_from(height).unwrap_or(i32::MAX).saturating_sub(top).saturating_sub(BOTTOM_ROOM_PX);
-        self.inner.scroller.set_max_content_height(MIN_RESULTS_PX.max(room));
+        self.inner.room.set(room);
+        self.inner.chrome.set(None); // the text size may have changed since the last opening
         self.inner.entry.set_text(query);
         self.refresh(false);
         trace::mark("launcher: results");
@@ -375,6 +400,7 @@ impl Launcher {
             return;
         }
         self.inner.pill.add_css_class("expanded");
+        self.fit_results();
         let sections = {
             let state = self.inner.state.borrow();
             let usage = self.inner.usage.borrow();

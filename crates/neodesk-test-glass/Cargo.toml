@@ -1,0 +1,12 @@
+[package]
+name = "neodesk-test-glass"
+description = "The glass audit's measurement (tests/ui/glass.py), for the UI tests only: nothing of it is packaged"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

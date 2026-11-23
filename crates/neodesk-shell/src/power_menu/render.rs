@@ -32,7 +32,8 @@ const PAD_X: i32 = 40;
 const PAD_Y: i32 = 8;
 const PAD_INNER: i32 = 0;
 const BORDER_WIDTH: i32 = 2;
-const BORDER_RADIUS: i32 = 14;
+/// The window's corner radius (logical pixels).
+pub const BORDER_RADIUS: i32 = 14;
 const SELECTION_RADIUS: i32 = 8;
 const MSAA: i32 = 2; // fuzzel draws rounded rectangles at twice the size
 const SEL_MARGIN_DIVISOR: i32 = 3; // the selection reaches a third of the side padding beyond the text

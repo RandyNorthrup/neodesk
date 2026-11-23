@@ -63,10 +63,11 @@ def _session_bus(env: dict[str, str]) -> Bus:
 
 
 @contextlib.contextmanager
-def headless_sway(workdir: Path, *, gpu: bool = False) -> Iterator[Session]:
+def headless_sway(workdir: Path, *, gpu: bool = False, config: str = SWAY_CONFIG) -> Iterator[Session]:
     """Start Sway headless with a private runtime dir under ``workdir``; stop it on exit.
 
-    With ``gpu``, the output is rendered on the machine's GPU (``RENDER_NODE``) instead of in software.
+    With ``gpu``, the output is rendered on the machine's GPU (``RENDER_NODE``) instead of in software. ``config`` is
+    Sway's configuration (the output's size and scale).
     """
     sandbox.enter()
     sway = shutil.which("sway")
@@ -76,7 +77,7 @@ def headless_sway(workdir: Path, *, gpu: bool = False) -> Iterator[Session]:
     # Socket paths are limited to 108 bytes, so the runtime folder is a short one in /tmp, not under ``workdir``.
     runtime = Path(tempfile.mkdtemp(prefix="nd-run-", dir=SOCKET_ROOT))
     config_path = workdir / "sway.conf"
-    config_path.write_text(SWAY_CONFIG, encoding="utf-8")
+    config_path.write_text(config, encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if key not in sandbox.LIVE_VARIABLES}
     env |= {
         "XDG_RUNTIME_DIR": str(runtime),

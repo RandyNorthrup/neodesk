@@ -1,0 +1,40 @@
+{
+  "what": "tests/ui/test_glass.py on a nested Hyprland 0.57.1 with the owner's blur (size 10, passes 3, noise 0.02, vibrancy 0.25, brightness 0.9), 2560x1600 at scale 2, over the owner's light test pattern",
+  "date": "2026-11-23",
+  "measure": "per panel, the largest sharp share of the wallpaper seen through it (whole panel and 48 px windows): 1.00 behind clear glass, 0.00 behind frost; a defect above 0.20",
+  "calibration": {
+    "clear_glass_with_glass_blur_0": {"launcher": 0.999, "all-applications": 1.0, "settings": 1.0},
+    "frosted_window_max": 0.035
+  },
+  "sharp_share": {
+    "osd": [0.001],
+    "power-menu": [0.0],
+    "launcher": [0.023],
+    "launcher-results": [0.024],
+    "dock-open": [-0.001, 0.0, 0.001],
+    "dock-menu": [-0.001, 0.0, 0.001],
+    "all-applications": [0.01],
+    "all-applications-menu": [0.01],
+    "all-applications-sort": [0.01],
+    "all-applications-favorites": [0.01],
+    "switcher-grid": [0.022],
+    "switcher-list": [0.019],
+    "switcher-gallery": [0.035],
+    "settings": [0.057],
+    "settings-dropdown": [0.057],
+    "prompt": [0.013],
+    "tooltip": [0.009],
+    "workspace-preview": [0.006],
+    "flyout-audio-menu": [0.01],
+    "flyout-bt-menu": [0.008],
+    "flyout-wifi-menu": [0.009],
+    "flyout-clock-menu": [0.005],
+    "flyout-battery-menu": [0.01],
+    "tray-menu": []
+  },
+  "notes": {
+    "tray-menu": "the menu is opaque (as Waybar's GTK 3 menu was): nothing of the wallpaper comes through to be read; judged for what it draws outside itself",
+    "settings": "0.057 is the largest frosted figure (Settings' long glass sheet); clear glass reads 1.00"
+  },
+  "outcome": "every state frosted; nothing drawn or blurred outside the panels; no panel over the resting orb; each state has its own layer surfaces and no other"
+}

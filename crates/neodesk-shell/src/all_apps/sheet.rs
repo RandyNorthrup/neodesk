@@ -25,12 +25,13 @@ use crate::state::{self, FAVORITES_FILE, Favorites, USAGE_FILE, Usage};
 use crate::ui::warmup::Step;
 use crate::ui::{a11y, flip, glass, style};
 
-/// The card's size.
+/// The card's width (its height follows what it holds: the grid's rows, the controls above and the footer).
 pub const SHEET_WIDTH_PX: i32 = 840;
-/// The card's size.
-pub const SHEET_HEIGHT_PX: i32 = 620;
 /// Tiles per row.
 pub const GRID_COLUMNS: u32 = 6;
+/// Rows of tiles in view: the grid's scroller is exactly this many rows tall, so every tile in view shows its label.
+/// (The card was 620 px tall with the grid taking what was left, 3.7 rows: the fourth row's labels were cut off.)
+pub const GRID_ROWS: i32 = 4;
 const SECONDARY_BUTTON: u32 = 3;
 /// The sheet's own styling, above the theme stylesheet.
 pub const CSS: &str = "
@@ -130,7 +131,7 @@ impl AllApps {
         let state_dir = env.dirs.state_dir();
         let faces = [Face::new(false), Face::new(true)];
         let card = flip::FlipCard::new(&faces[FRONT].side, &faces[BACK].side);
-        card.set_size_request(SHEET_WIDTH_PX, SHEET_HEIGHT_PX);
+        card.set_size_request(SHEET_WIDTH_PX, -1);
         let inner = Rc::new(Inner {
             env,
             favorites: RefCell::new(Favorites::new(state_dir.join(FAVORITES_FILE))),
@@ -241,7 +242,9 @@ impl AllApps {
             }),
             Box::new(move || {
                 if let Some(inner) = back.upgrade() {
-                    Self { inner }.sync(BACK);
+                    let sheet = Self { inner };
+                    sheet.sync(BACK);
+                    sheet.fit_rows();
                 }
             }),
             Box::new(move || {
@@ -364,6 +367,27 @@ impl AllApps {
     fn refresh(&self) {
         for index in [FRONT, BACK] {
             self.sync(index);
+        }
+        self.fit_rows();
+    }
+
+    /// Make both faces' grids [`GRID_ROWS`] whole rows tall, as tall as the tiles are now (the text size sets that).
+    ///
+    /// Every tile is as tall as the tallest (the grid is homogeneous); with no tile on either face the height stays.
+    fn fit_rows(&self) {
+        let faces = &self.inner.faces;
+        let Some((tile, spacing)) = faces.iter().find_map(|f| f.grid.first_child().map(|t| (t, f.grid.row_spacing())))
+        else {
+            return;
+        };
+        let row = tile.measure(gtk::Orientation::Vertical, -1).1 + i32::try_from(spacing).unwrap_or(0);
+        let height = GRID_ROWS * row - i32::try_from(spacing).unwrap_or(0); // no spacing under the last row
+        for face in faces {
+            if face.scroller.max_content_height() != height || face.scroller.min_content_height() != height {
+                face.scroller.set_min_content_height(-1); // GTK keeps min <= max at every step
+                face.scroller.set_max_content_height(height);
+                face.scroller.set_min_content_height(height);
+            }
         }
     }
 
@@ -713,11 +737,22 @@ impl Face {
             .selection_mode(gtk::SelectionMode::None)
             .valign(gtk::Align::Start)
             .build();
-        let empty = gtk::Label::builder().label("").visible(false).build();
-        let scroller =
-            gtk::ScrolledWindow::builder().child(&grid).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
-        body.append(&scroller);
-        body.append(&empty);
+        let scroller = gtk::ScrolledWindow::builder()
+            .child(&grid)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .build();
+        // Shown when nothing matches, at the foot of the (empty) grid: the card keeps its height.
+        let empty = gtk::Label::builder()
+            .label("")
+            .visible(false)
+            .valign(gtk::Align::End)
+            .halign(gtk::Align::Center)
+            .can_target(false)
+            .build();
+        let area = gtk::Overlay::builder().child(&scroller).build();
+        area.add_overlay(&empty);
+        body.append(&area);
         let footer = gtk::Box::builder().halign(gtk::Align::Center).build();
         footer.add_css_class("allapps-footer");
         // Where the button goes: back to all apps, or to the favourites (a solid star in every icon theme; some

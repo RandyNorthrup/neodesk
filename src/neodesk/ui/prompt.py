@@ -117,8 +117,13 @@ class Prompt:
         buttons.append(cancel)
         buttons.append(confirm)
         body.append(buttons)
-        centre = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        # The dimmed backdrop covers the whole output and the card is centred on it: the backdrop was only as large as
+        # the card, a dark square that showed past its rounded corners on a light wallpaper.
+        centre = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)  # fills the window
         centre.add_css_class("neodesk-scrim")
+        sheet.set_halign(Gtk.Align.CENTER)
+        sheet.set_valign(Gtk.Align.CENTER)
+        sheet.set_vexpand(True)
         centre.append(sheet)
         self.window.set_child(centre)
         self.window.present()

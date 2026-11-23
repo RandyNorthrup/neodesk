@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 from neodesk.indexer import store, walker
-from tests.ui.shell_driver import Shell, name_of, running, wait_for
+from tests.ui.shell_driver import PYTHON_HOST, Screen, Shell, name_of, running, wait_for
+from tests.ui.shell_goldens import settled
 from tests.ui.test_shell_dock import QUIET, config
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
@@ -152,3 +153,59 @@ def test_the_launcher_is_named_and_reachable_by_keyboard(tmp_path: Path) -> None
         items = [n for n in shell.tree() if n["showing"] and n["role"] == "list item"]
         assert items, "the results are a list a screen reader can walk"
         assert all(n["name"] for n in items), f"every row is named by what it says: {items}"
+
+
+MANY_APPS = 30  # the launcher lists eight or more of them: taller than the room under its search
+MANY_APP = "[Desktop Entry]\nType=Application\nName=Many App {number:02d}\nExec=/usr/bin/true\nCategories=Utility;\n"
+BOTTOM_ROOM = 120  # the pill keeps this clear above the screen's bottom edge (the dock's resting orb is there)
+COLUMN = 340  # a column through the pill (680 px wide, centred) clear of the orb
+WALLPAPER_DIFFERS = 6  # a channel this far from the plain wallpaper is the pill
+EXPANDED = 600  # with its results shown the pill reaches below this (its search alone ends near y 240)
+SEPARATOR_SAMPLES = (560, 620, 680, 740, 800)  # across the pill, clear of the hint's text and the rows' kinds
+SEPARATOR_BRIGHTER = 9  # the separator line is this much brighter (channels summed) than the glass 2 px around it
+HINT_ZONE = (10, 50)  # the separator is this far above the pill's bottom: the hint's line and paddings
+
+
+def pill_bottom(shot: Screen) -> int:
+    """The lowest row of the pill in COLUMN (the wallpaper is plain), or 0 before it shows."""
+    wallpaper = shot.at(COLUMN, shot.height - 1)
+    return next(
+        (
+            y
+            for y in range(shot.height - 1, 0, -1)
+            if max(abs(a - b) for a, b in zip(shot.at(COLUMN, y), wallpaper, strict=True)) > WALLPAPER_DIFFERS
+        ),
+        0,
+    )
+
+
+def separator(shot: Screen, bottom: int) -> int | None:
+    """The row of a 1 px line across the pill just above its bottom (the hint's separator), or None."""
+    for y in range(bottom - HINT_ZONE[1], bottom - HINT_ZONE[0]):
+        if all(
+            sum(shot.at(x, y)) - max(sum(shot.at(x, y - 2)), sum(shot.at(x, y + 2))) >= SEPARATOR_BRIGHTER
+            for x in SEPARATOR_SAMPLES
+        ):
+            return y
+    return None
+
+
+@pytest.mark.parametrize("implementation", ["native", "python"])
+def test_with_many_results_the_launcher_keeps_clear_of_the_dock_and_its_hint_apart(
+    implementation: str, tmp_path: Path
+) -> None:
+    """The whole pill stays BOTTOM_ROOM above the screen's bottom, and a line sets the hint apart from the results.
+
+    The owner's report of 2026-11-23: with many results the pill reached over the dock's resting orb (only the results
+    were capped, as if they were all of it) and the hint line sat against the last row. Read from the screen alone
+    (the reference's rows are not in its accessibility tree).
+    """
+    apps = {f"many-{n:02d}.desktop": MANY_APP.format(number=n) for n in range(MANY_APPS)}
+    command = [*PYTHON_HOST] if implementation == "python" else None
+    with running(tmp_path, config(QUIET), apps=apps, command=command) as shell:
+        assert shell.request("launcher", query="many") == {"open": True}
+        assert wait_for(lambda: pill_bottom(shell.screen()) > EXPANDED), "the results show"
+        shot = settled(shell)
+        bottom = pill_bottom(shot)
+        assert bottom < shot.height - BOTTOM_ROOM, f"the pill ends at y {bottom}, inside the bottom {BOTTOM_ROOM} px"
+        assert separator(shot, bottom) is not None, "a line sets the hint apart from the results"
