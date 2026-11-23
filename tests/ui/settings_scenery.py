@@ -140,6 +140,10 @@ def prepare_home(home: Path) -> None:
     (home / ".config" / "mako" / "config").write_text(MAKO, encoding="utf-8")
 
 
+AGENT_MANAGER = "org.freedesktop.NetworkManager.AgentManager"
+AGENT_MANAGER_PATH = "/org/freedesktop/NetworkManager/AgentManager"
+
+
 def _object(address: str, name: str, path: str, interface: str = MOCK_IFACE) -> Any:  # noqa: ANN401 - dbus-python
     return dbus.Interface(dbus.bus.BusConnection(address).get_object(name, path), interface)
 
@@ -158,6 +162,14 @@ def _network(address: str) -> None:
         "org.freedesktop.NetworkManager.Device.Wireless", "ActiveAccessPoint", dbus.ObjectPath(home)
     )
     nm.AddEthernetDevice("eth0", "eth0", DEVICE_UNAVAILABLE)
+    # NetworkManager's agent manager (dbusmock's template has none), so that a registration is recorded. This one is
+    # run by the user, not root: libnm's password agent does not register with it, and neither must the native one.
+    nm.AddObject(
+        AGENT_MANAGER_PATH,
+        AGENT_MANAGER,
+        dbus.Dictionary({}, signature="sv"),
+        [("Register", "s", "", ""), ("RegisterWithCapabilities", "su", "", ""), ("Unregister", "", "", "")],
+    )
     settings = _object(address, NM_BUS, f"{NM_PATH}/Settings", "org.freedesktop.NetworkManager.Settings")
     settings.AddConnection(
         dbus.Dictionary(

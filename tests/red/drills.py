@@ -3032,6 +3032,33 @@ DRILLS = [
         _pytest("tests/integration/test_warm.py", "-k", "surface_requests"),
         r"assert \{'open': True\} == \{'open': False\}",
     ),
+    Drill(
+        "settings-password-agent-only-with-root",
+        "the password agent registers only with a NetworkManager run by root, as libnm's (no message on a page)",
+        "crates/neodesk-shell/src/settings/connected/backends/password_agent.rs",
+        "if uid != Some(network_manager_uid) || appeared",
+        "if uid.is_none() || appeared",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "agents_register and native"),
+        r"no password agent registered with a NetworkManager that is not root's",
+    ),
+    Drill(
+        "settings-password-agent-only-with-root-dbus",
+        "the password agent neither registers with, reports on nor answers a NetworkManager of another account",
+        "crates/neodesk-shell/src/settings/connected/backends/password_agent.rs",
+        "if uid != Some(network_manager_uid) || appeared",
+        "if uid.is_none() || appeared",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--test", "settings_connected_dbus", "run_by_its_account"),
+        r"the_password_agent_registers_only_with_a_networkmanager_run_by_its_account",
+    ),
+    Drill(
+        "settings-goldens-end-of-page",
+        "a page ends where a scroll changed only what the pictures leave out (the fading scrollbar)",
+        "tests/ui/settings_goldens.py",
+        "    return masked(before, scene, found).pixels == masked(after, scene, found).pixels",
+        "    return before.pixels == after.pixels",
+        _pytest("tests/ui/test_settings_goldens.py", "-k", "ends_where"),
+        r"assert False",
+    ),
 ]
 
 

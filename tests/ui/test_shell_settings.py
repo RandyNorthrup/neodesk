@@ -17,6 +17,7 @@ import pytest
 
 from neodesk import ipc
 from tests.ui.settings_scenery import (
+    AGENT_MANAGER_PATH,
     BLUEZ,
     HOSTNAMED,
     HOSTNAMED_PATH,
@@ -55,6 +56,7 @@ MOCKED = (  # (bus name, object path) of the services whose calls are compared
 )
 SPEAKER = "/org/bluez/hci0/dev_11_22_33_44_55_03"  # the nearby device
 READING = ("Get", "List")  # D-Bus methods that only read (libnm asks for its permissions at start, for one)
+AGENTS_S = 2.0  # both agents start together: the password agent's registration has long been sent by then
 SETTLE_S = 0.5  # what a change sets off (a refresh, a tool) has finished
 MOST_TABS = 60  # more than the focusable widgets on any page
 
@@ -223,6 +225,32 @@ def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None
     assert native["files"] == reference["files"], "the same files, byte for byte"
     assert native["tools"] == reference["tools"], "the same tools, with the same arguments, in the same order"
     assert native["services"] == reference["services"], "the same calls reached the services"
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_agents_register_as_the_references_and_a_page_opened_at_once_shows_no_message(
+    implementation: str, tmp_path: Path
+) -> None:
+    """The pairing agent registers with BlueZ; the password agent only with a NetworkManager run by root.
+
+    The scenery's NetworkManager is run by the user. libnm's agent does not register with it; the native agent did,
+    was refused (the scenery had no agent manager), and the refusal landed on the page asked for straight after
+    start (the request itself had started Settings): pages grew by a message the reference never showed.
+    """
+    with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
+        shell = run.shell
+        open_page(shell, "installed-apps", "Search apps")  # at once: the request itself may start Settings
+
+        def bluetooth() -> list[str]:
+            return [str(call[1]) for call in run.world.mock(BLUEZ, "/org/bluez").GetCalls()]
+
+        assert wait_for(lambda: "RegisterAgent" in bluetooth()), "the pairing agent registered with BlueZ"
+        time.sleep(AGENTS_S)
+        network = [str(call[1]) for call in run.world.mock(NM_BUS, AGENT_MANAGER_PATH).GetCalls()]
+        assert network == [], "no password agent registered with a NetworkManager that is not root's"
+        labels = [n["name"] for n in shell.tree() if n["showing"] and n["role"] == "label"]
+        heading = labels.index("Installed apps", labels.index("About") + 1)  # the page's, after the sidebar's rows
+        assert labels[heading + 1] == "APPS", f"the page starts with its first section: {labels[heading + 1]!r}"
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
