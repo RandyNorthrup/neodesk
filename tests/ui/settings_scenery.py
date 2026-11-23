@@ -65,6 +65,31 @@ MAKO_HISTORY = json.dumps(
         {"app_name": "Mail", "summary": "2 new messages"},
     ]
 )
+# PipeWire and mako as the tools change them: wpctl's mutes and makoctl's modes are kept, and read back, in files
+# beside the record (Settings reads back what it set, as from the real services).
+WPCTL = 'if [ "$1" = set-mute ]; then printf "%s %s\\n" "$2" "$3" >> "$NEODESK_TEST_TOOLS/muted"; fi\n'
+PW_DUMP = (  # in single quotes on the stand-in's command line: no single quotes inside
+    "import json, os, sys\n"
+    "dump = json.load(open(sys.argv[1]))\n"
+    'state = os.path.join(os.environ["NEODESK_TEST_TOOLS"], "muted")\n'
+    "muted = dict(line.split() for line in open(state)) if os.path.exists(state) else {}\n"
+    "for node in dump:\n"
+    '    info = node.get("info") if isinstance(node, dict) else None\n'
+    '    params = info.get("params") if isinstance(info, dict) else None\n'
+    '    for props in (params.get("Props") or []) if isinstance(params, dict) else []:\n'
+    '        if isinstance(props, dict) and str(node.get("id")) in muted and "mute" in props:\n'
+    '            props["mute"] = muted[str(node["id"])] == "1"\n'
+    "print(json.dumps(dump))\n"
+)
+MAKOCTL = (
+    'modes="$NEODESK_TEST_TOOLS/modes"\n'
+    'case "$1 $2" in\n'
+    '  "mode -a") printf "%s\\n" "$3" >> "$modes" ;;\n'
+    '  "mode -r") if [ -f "$modes" ]; then grep -vx -- "$3" "$modes" > "$modes.new"; mv "$modes.new" "$modes"; fi ;;\n'
+    '  "mode ") printf \'default\\n\'; if [ -f "$modes" ]; then cat "$modes"; fi ;;\n'
+    "  history*) printf '%s' 'HISTORY' ;;\n"
+    "esac\n"
+)
 # Each stand-in tool appends its arguments (one line per call, NUL-separated) to $NEODESK_TEST_TOOLS/<name>.
 RECORD = (
     'mkdir -p "$NEODESK_TEST_TOOLS"; printf "%s\\0" "$@" >> "$NEODESK_TEST_TOOLS/{name}"; '
@@ -86,13 +111,12 @@ def programs() -> dict[str, str]:
         "  *) printf 'ok' ;;\n"
         "esac\n"
     )
-    makoctl = f"case \"$1\" in\n  mode) printf 'default\\n' ;;\n  history) printf '%s' '{MAKO_HISTORY}' ;;\nesac\n"
     return {
-        "pw-dump": _tool("pw-dump", f"cat '{PIPEWIRE_DUMP}'\n"),
-        "wpctl": _tool("wpctl"),
+        "pw-dump": _tool("pw-dump", f"exec /usr/bin/python3 -I -c '{PW_DUMP}' '{PIPEWIRE_DUMP}'\n"),
+        "wpctl": _tool("wpctl", WPCTL),
         "pactl": _tool("pactl", 'if [ "$1" = subscribe ]; then exec sleep infinity; fi\n'),
         "pw-record": _tool("pw-record", f"exec sleep {RECORDING_S}\n"),
-        "makoctl": _tool("makoctl", makoctl),
+        "makoctl": _tool("makoctl", MAKOCTL.replace("HISTORY", MAKO_HISTORY)),
         "systemctl": _tool("systemctl"),
         "pkill": _tool("pkill", "exit 1\n"),  # nothing of the session's runs here
         "hyprctl": _tool("hyprctl", hyprctl),

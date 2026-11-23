@@ -200,10 +200,12 @@ impl Settings {
         let Some(shown) = self.page(page_id) else { return };
         shown.refresh();
         let previous = self.inner.stack.visible_child_name().map(|n| n.to_string());
+        let mut hidden_focus = false;
         if let Some(previous) = previous.filter(|p| p != page_id)
             && let Some(page) = self.inner.pages.borrow().get(&previous)
         {
             page.set_shown(false);
+            hidden_focus = GtkWindowExt::focus(self.window()).is_some_and(|f| f.is_ancestor(page.root()));
         }
         if self.inner.shown_once.replace(true) {
             self.inner.stack.set_visible_child_name(page_id);
@@ -217,10 +219,15 @@ impl Settings {
         shown.set_shown(self.is_open());
         let Some((index, _)) = Self::info(page_id) else { return };
         let row = i32::try_from(index).ok().and_then(|i| self.inner.list.row_at_index(i));
-        if let Some(row) = row
-            && self.inner.list.selected_row().as_ref() != Some(&row)
+        if let Some(row) = &row
+            && self.inner.list.selected_row().as_ref() != Some(row)
         {
-            self.inner.list.select_row(Some(&row));
+            self.inner.list.select_row(Some(row));
+        }
+        if hidden_focus && let Some(row) = row {
+            // The keyboard was in the page that went away; it stayed there, unseen, and typing changed a field
+            // nobody could see (fixed in both). It goes to the page's row in the sidebar.
+            row.grab_focus();
         }
     }
 

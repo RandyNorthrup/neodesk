@@ -54,6 +54,7 @@ MOCKED = (  # (bus name, object path) of the services whose calls are compared
     (HOSTNAMED, HOSTNAMED_PATH),
 )
 SPEAKER = "/org/bluez/hci0/dev_11_22_33_44_55_03"  # the nearby device
+READING = ("Get", "List")  # D-Bus methods that only read (libnm asks for its permissions at start, for one)
 SETTLE_S = 0.5  # what a change sets off (a refresh, a tool) has finished
 MOST_TABS = 60  # more than the focusable widgets on any page
 
@@ -103,30 +104,39 @@ def open_page(shell: Shell, page: str, shows: str) -> None:
     assert wait_for(lambda: node(shell, shows) is not None), f"{shows} is on the {page} page"
 
 
+def close(shell: Shell) -> None:
+    """Settings closed (if it is open)."""
+    if node(shell, "Close Settings") is not None:
+        assert shell.request("settings") == {"open": False}
+        assert wait_for(lambda: node(shell, "Close Settings") is None)
+
+
 def toggle(shell: Shell, name: str) -> None:
     """Flip the switch called ``name`` (its accessible action, as a click)."""
     assert shell.act(name, "switch"), f"the switch {name} can be flipped"
     time.sleep(SETTLE_S)
 
 
-def tab_to(shell: Shell, name: str, roles: tuple[str, ...]) -> dict[str, Any]:
-    """Move the keyboard focus with Shift+Tab until it is on the node called ``name`` (of one of ``roles``); that node.
+def tab_to(shell: Shell, name: str, roles: tuple[str, ...], *, forward: bool = False) -> dict[str, Any]:
+    """Move the keyboard focus with Tab until it is on the node called ``name`` (of one of ``roles``); that node.
 
-    (GTK's accessibility tree gives no way to focus a widget, and its positions leave out the containers' padding:
-    the keyboard is how a user gets there.)
+    Tab moves along the sidebar's rows (each showing its page) before it leaves them, so a page is reached from its
+    row backwards (Shift+Tab: from the first row out to the close button, then up the page) or, from the last row,
+    forwards. (GTK's accessibility tree gives no way to focus a widget, and its positions leave out the containers'
+    padding: the keyboard is how a user gets there.)
     """
     for _ in range(MOST_TABS):
         focused = next((n for n in shell.tree() if n["focused"] and n["showing"]), None)
         if focused is not None and focused["name"] == name and focused["role"] in roles:
             return focused
-        shell.key("Tab", modifier="shift")  # backwards: from the sidebar out to the close button, then the page
-    msg = f"Shift+Tab never reached {name}"
+        shell.key("Tab", modifier="" if forward else "shift")
+    msg = f"Tab never reached {name}"
     raise AssertionError(msg)
 
 
-def type_into(shell: Shell, name: str, text: str) -> None:
+def type_into(shell: Shell, name: str, text: str, *, forward: bool = False) -> None:
     """Replace the text of the field called ``name`` with ``text`` and press Enter."""
-    field = tab_to(shell, name, TEXT_ROLES)
+    field = tab_to(shell, name, TEXT_ROLES, forward=forward)
     shell.key("End")
     shell.key(*["BackSpace"] * len(str(field.get("text", ""))))
     shell.type(text)
@@ -135,7 +145,7 @@ def type_into(shell: Shell, name: str, text: str) -> None:
 
 
 def mock_calls(world: Scenery) -> dict[str, list[tuple[str, list[str]]]]:
-    """Every method each compared service was called with (ours, not the mock's own)."""
+    """Every method that changes something each compared service was called with (readings are left out)."""
     found = {}
     for name, path in MOCKED:
         try:
@@ -143,18 +153,35 @@ def mock_calls(world: Scenery) -> dict[str, list[tuple[str, list[str]]]]:
         except Exception as err:  # noqa: BLE001 - a service without the object answers with an error: no calls
             found[path] = [("unreachable", [type(err).__name__])]
             continue
-        found[path] = [(str(call[1]), [str(arg) for arg in call[2]]) for call in raw]
+        found[path] = [
+            (str(call[1]), [str(arg) for arg in call[2]]) for call in raw if not str(call[1]).startswith(READING)
+        ]
     return found
 
 
 def written(home: Path) -> dict[str, str]:
-    """The files Settings writes, as they are now ("" for one that does not exist)."""
-    return {name: (home / name).read_text(encoding="utf-8") if (home / name).exists() else "" for name in WRITTEN}
+    """The files Settings writes, as they are now ("" for one that does not exist), the home's path as ``~``.
+
+    (Each implementation runs in a home of its own; hyprland.lua names the home's generated settings.)
+    """
+    return {
+        name: (home / name).read_text(encoding="utf-8").replace(str(home), "~") if (home / name).exists() else ""
+        for name in WRITTEN
+    }
 
 
 def tool_calls(world: Scenery) -> dict[str, list[list[str]]]:
-    """Every call of each stand-in tool that changes something (pw-dump only reads)."""
-    return {name: calls(world.tools, name) for name in TOOLS}
+    """Every call of each stand-in tool that changes something, in order.
+
+    Questions are left out (hyprctl's ``-j`` queries, makoctl's mode and history): how often a page reads a value
+    is not a change, and each implementation reads when it refreshes.
+    """
+    return {name: [c for c in calls(world.tools, name) if not is_question(c)] for name in TOOLS}
+
+
+def is_question(call: list[str]) -> bool:
+    """Whether a tool call only reads."""
+    return call[:1] == ["-j"] or call in (["mode"], ["history", "-j"])
 
 
 def changes(run: Session) -> None:
@@ -174,10 +201,11 @@ def changes(run: Session) -> None:
     ):
         open_page(shell, page, switch)
         toggle(shell, switch)
+    close(shell)  # opened afresh, the keyboard starts on the sidebar's first row
     open_page(shell, "wallpaper", "Colour")
     type_into(shell, "Colour", "#102030")
-    open_page(shell, "about", "Device name")
-    type_into(shell, "Device name", "Study Laptop")
+    open_page(shell, "about", "Device name")  # the keyboard goes to About's row, the sidebar's last
+    type_into(shell, "Device name", "Study Laptop", forward=True)
 
 
 def outcome(tmp_path: Path, command: list[str] | None, act: Callable[[Session], None]) -> dict[str, object]:
@@ -293,3 +321,18 @@ def test_the_input_meter_stops_with_the_desktop_process(implementation: str, tmp
         run.shell.process.kill()  # however it ends
         run.shell.process.wait()
         assert wait_for(lambda: recorders() == []), "the recorder went with it"
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_keyboard_follows_to_the_page_shown(implementation: str, tmp_path: Path) -> None:
+    """The keyboard stayed in a page that went away, and typing changed a field no one could see (fixed in both)."""
+    with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
+        shell = run.shell
+        open_page(shell, "wallpaper", "Colour")
+        tab_to(shell, "Colour", TEXT_ROLES)
+        open_page(shell, "about", "Device name")
+
+        def focused() -> list[tuple[object, object]]:
+            return [(n["role"], n["name"]) for n in shell.tree() if n["focused"] and n["showing"]]
+
+        assert wait_for(lambda: focused() == [("list item", "About")]), focused()

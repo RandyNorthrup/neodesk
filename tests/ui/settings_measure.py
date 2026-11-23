@@ -140,8 +140,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--build", choices=["debug", "release"], default="release")
+    parser.add_argument("--binary", type=Path, help="a neodesk-shell already built (its examples/ beside it)")
     args = parser.parse_args()
-    if args.build == "release":
+    if args.binary is not None:
+        shell_driver.BINARY, shell_driver.INPUT = args.binary, args.binary.parent / "examples" / "test_input"
+    elif args.build == "release":
         subprocess.run(  # noqa: S603 - builds the repository's own binaries
             [
                 CARGO,
@@ -163,7 +166,7 @@ def main() -> int:
         shell_driver.BINARY, shell_driver.INPUT = release / "neodesk-shell", release / "examples" / "test_input"
     report: dict[str, object] = {
         "method": __doc__,
-        "build": args.build,
+        "build": str(args.binary or args.build),
         "rounds": args.rounds,
         "measured": time.strftime("%Y-%m-%d %H:%M"),
     }

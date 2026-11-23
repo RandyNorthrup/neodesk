@@ -85,7 +85,10 @@ class SoundPage:
 
     def start_meter(self) -> None:
         """Listen to the default input while the page is on screen."""
-        devices = self.devices(snd.INPUT)
+        try:
+            devices = self.devices(snd.INPUT)
+        except c.SettingError:
+            return  # PipeWire cannot be read: nothing to listen to (the page's reading says why); opening went on
         self.meter.start(devices[0].name if devices else "")
 
     def device_section(self, kind: str) -> c.Section:
