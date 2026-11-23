@@ -176,3 +176,20 @@ def test_defaults_are_written_into_the_users_mimeapps_list(tmp_path: Path) -> No
     (tmp_path / da.MIMEAPPS).unlink()
     backend.reset_role(da.ROLES[0])
     assert not (tmp_path / da.MIMEAPPS).exists(), "nothing to reset: no file is made"
+
+
+def test_a_terminal_list_that_cannot_be_removed_is_the_pages_message(tmp_path: Path) -> None:
+    """Found porting to Rust: Reset of the terminal let the OSError through instead of showing it."""
+    (tmp_path / "xdg-terminals.list").mkdir()
+    with pytest.raises(c.SettingError, match=r"^\[Errno 21\] Is a directory: "):
+        da.DefaultApps(tmp_path).reset_role(da.TERMINAL)
+
+
+def test_a_terminal_list_that_is_not_text_is_no_preference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Found porting to Rust: a list that is not UTF-8 raised UnicodeDecodeError instead of meaning no preference."""
+    (tmp_path / "xdg-terminals.list").write_bytes(b"\xffkitty.desktop\n")
+    backend = da.DefaultApps(tmp_path)
+    assert backend.terminal() == ""
+    monkeypatch.setattr(backend, "role_apps", lambda _role: [("foot.desktop", "Foot")])
+    backend.set_terminal("foot.desktop")
+    assert (tmp_path / "xdg-terminals.list").read_text(encoding="utf-8") == "foot.desktop\n"

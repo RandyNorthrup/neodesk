@@ -66,27 +66,7 @@ pub fn run(argv: &[String]) -> Result<String, String> {
 
 /// Python's `str.splitlines()`.
 fn splitlines(text: &str) -> Vec<&str> {
-    let breaks = |c: char| {
-        matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}')
-    };
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if breaks(c) {
-            lines.push(&text[start..i]);
-            let mut end = i + c.len_utf8();
-            if c == '\r' && chars.peek().is_some_and(|(_, next)| *next == '\n') {
-                chars.next();
-                end += 1;
-            }
-            start = end;
-        }
-    }
-    if start < text.len() {
-        lines.push(&text[start..]);
-    }
-    lines
+    pyrepr::splitlines(text, false)
 }
 
 fn size_unit(unit: &str) -> Option<u64> {

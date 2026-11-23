@@ -221,14 +221,14 @@ class DefaultApps:
     def reset_role(self, role: Role) -> None:
         """Back to the system defaults for ``role``."""
         if role is TERMINAL:
-            self.terminals.unlink(missing_ok=True)
+            self._forget_terminal()
             return
         self._change_defaults(dict.fromkeys(role.types))
 
     def reset_all(self, content_types: Sequence[str]) -> int:
         """Reset every type in ``content_types`` (and the terminal); returns how many."""
         self._change_defaults(dict.fromkeys(content_types))
-        self.terminals.unlink(missing_ok=True)
+        self._forget_terminal()
         return len(content_types)
 
     def file_types(self, query: str, limit: int) -> list[str]:
@@ -249,7 +249,7 @@ class DefaultApps:
         """The preferred terminal (the first entry of xdg-terminals.list), or ""."""
         try:
             lines = self.terminals.read_text(encoding="utf-8").splitlines()
-        except OSError:
+        except OSError, UnicodeDecodeError:  # unreadable or not text: no preference
             return ""
         return next((line.strip() for line in lines if line.strip() and not line.startswith("#")), "")
 
@@ -258,12 +258,21 @@ class DefaultApps:
         if app_id not in {i for i, _ in self.role_apps(TERMINAL)}:
             msg = f"{app_id} is not a terminal"
             raise SettingError(msg)
-        self.terminals.parent.mkdir(parents=True, exist_ok=True)
         others = [line for line in self._lines() if line != app_id]
-        self.terminals.write_text("\n".join([app_id, *others]) + "\n", encoding="utf-8")
+        try:
+            self.terminals.parent.mkdir(parents=True, exist_ok=True)
+            self.terminals.write_text("\n".join([app_id, *others]) + "\n", encoding="utf-8")
+        except OSError as err:
+            raise SettingError(str(err)) from err
+
+    def _forget_terminal(self) -> None:
+        try:
+            self.terminals.unlink(missing_ok=True)
+        except OSError as err:
+            raise SettingError(str(err)) from err
 
     def _lines(self) -> list[str]:
         try:
             return [ln.strip() for ln in self.terminals.read_text(encoding="utf-8").splitlines() if ln.strip()]
-        except OSError:
+        except OSError, UnicodeDecodeError:
             return []

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from neodesk import config, ipc
+from neodesk import config, ipc, paths
 from neodesk.launcher import ranking, sources_web
 from neodesk.settings import controls as c
 from neodesk.settings.context import Desktop
@@ -24,7 +24,10 @@ class Privacy:
         value = text.strip()
         if not value:
             return
-        path = config.expand_home(value, self.desktop.dirs.home) if value.startswith(("~", "/")) else None
+        try:
+            path = config.expand_home(value, self.desktop.dirs.home) if value.startswith(("~", "/")) else None
+        except config.ConfigError:  # ~name: another user's home is not written this way
+            path = None
         if path is None or not path.is_dir():
             msg = f"{value} is not a folder"
             raise c.SettingError(msg)
@@ -34,13 +37,20 @@ class Privacy:
 
     def clear_usage(self) -> str:
         """Forget which results were opened and when."""
-        Path(self.desktop.dirs.state_dir / ranking.USAGE_FILE).unlink(missing_ok=True)
+        try:
+            Path(self.desktop.dirs.state_dir / ranking.USAGE_FILE).unlink(missing_ok=True)
+        except OSError as err:
+            raise c.SettingError(str(err)) from err
         return "Usage history cleared"
 
     def rebuild(self) -> str:
         """Ask the indexer to rescan everything."""
         try:
-            ipc.call(self.desktop.dirs.socket("indexer"), ipc.Request("rebuild"))
+            socket = self.desktop.dirs.socket("indexer")
+        except paths.RuntimeDirMissingError as err:
+            raise c.SettingError(str(err)) from err
+        try:
+            ipc.call(socket, ipc.Request("rebuild"))
         except OSError as err:
             msg = "the file index is not running (systemctl --user start neodesk-indexer)"
             raise c.SettingError(msg) from err

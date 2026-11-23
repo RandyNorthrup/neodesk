@@ -77,6 +77,34 @@ pub fn strip(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
 }
 
+/// Python's `str.splitlines(keepends)`: lines split at every boundary Python knows (`\n`, `\r`, `\r\n`, the vertical
+/// tab, form feed, the file, group and record separators, NEL and the line and paragraph separators), each with its
+/// line break when `keepends`.
+#[must_use]
+pub fn splitlines(text: &str, keepends: bool) -> Vec<&str> {
+    let breaks = |c: char| {
+        matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}')
+    };
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if breaks(c) {
+            let mut end = i + c.len_utf8();
+            if c == '\r' && chars.peek().is_some_and(|(_, next)| *next == '\n') {
+                chars.next();
+                end += 1;
+            }
+            lines.push(&text[start..if keepends { end } else { i }]);
+            start = end;
+        }
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
 /// A string as Python's `repr` quotes it: single quotes unless the text has one and no double quote.
 #[must_use]
 pub fn string(value: &str) -> String {
@@ -172,6 +200,15 @@ pub fn string_tuple(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_split_as_python_splits_them() {
+        let text = "a\r\nb\rc\x0cd\u{2028}e\n\nf";
+        assert_eq!(splitlines(text, false), ["a", "b", "c", "d", "e", "", "f"]);
+        assert_eq!(splitlines(text, true), ["a\r\n", "b\r", "c\x0c", "d\u{2028}", "e\n", "\n", "f"]);
+        assert_eq!(splitlines("", true), Vec::<&str>::new());
+        assert_eq!(splitlines("x\n", true), ["x\n"]);
+    }
 
     #[test]
     fn floats_print_as_python_prints_them() {
