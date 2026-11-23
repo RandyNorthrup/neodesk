@@ -50,6 +50,7 @@ MOST_WAITS = 10
 OVER_PAGE = (737, 400)  # a place over the page, where the wheel scrolls it
 COLLAPSED_PX = 30  # an expander's height while closed (its title only)
 VALUES = (700, 1025)  # where the rows' values are written (left and right edge)
+SHEET_LEFT = 170  # the sheet's left edge: (1280 - 940) / 2
 # The places of values that come from this computer rather than the scenery: (x, y, width, height) by scene.
 MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 120), (VALUES[0], 400, VALUES[1] - VALUES[0], 240)],
@@ -90,6 +91,7 @@ def _advanced(title: str) -> Callable[[Shell], None]:
         assert wait_for(lambda: bool(shell.showing(name))), f"{name} is there"
         assert shell.act(name), f"{name} opens"
         assert wait_for(expanded), f"{name} opened"
+        _scroll(shell, -ENDS)  # from the top again, now with the Advanced settings
 
     return act
 

@@ -97,7 +97,13 @@ impl Settings {
         }
         sidebar.append(&list);
         sheet.append(&sidebar);
-        let stack = gtk::Stack::builder().hexpand(true).transition_type(gtk::StackTransitionType::Crossfade).build();
+        // Each page as tall as itself: a stack is as tall as its tallest page by default, so a short page scrolled
+        // on into empty space.
+        let stack = gtk::Stack::builder()
+            .hexpand(true)
+            .vhomogeneous(false)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
         let scroller = gtk::ScrolledWindow::builder()
             .child(&stack)
             .hexpand(true)

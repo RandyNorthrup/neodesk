@@ -213,6 +213,10 @@ class Page:
 
     def _choice(self, control: c.Choice) -> Gtk.Widget:
         menu = Gtk.DropDown(valign=Gtk.Align.CENTER)
+        # A long option (a date format, a time zone) widened the whole sheet, and with it every page: the menu shows
+        # the chosen option ending in "…" when it does not fit, and its list shows every option whole.
+        menu.set_list_factory(menu.get_factory())
+        menu.set_factory(_shortened_option())
         values: list[str] = []
         updating = [False]
 
@@ -388,6 +392,23 @@ class Page:
         except c.SettingError as err:
             self.show_message(str(err))
         self.refresh()
+
+
+def _shortened_option() -> Gtk.ListItemFactory:
+    """A menu's chosen option as a label that ends in "…" when it does not fit."""
+    factory = Gtk.SignalListItemFactory()
+
+    def setup(_factory: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        item.set_child(Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END))
+
+    def bind(_factory: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        label, option = item.get_child(), item.get_item()
+        if isinstance(label, Gtk.Label) and isinstance(option, Gtk.StringObject):
+            label.set_label(option.get_string())
+
+    factory.connect("setup", setup)
+    factory.connect("bind", bind)
+    return factory
 
 
 def _moved(items: list[str], index: int, step: int) -> list[str]:

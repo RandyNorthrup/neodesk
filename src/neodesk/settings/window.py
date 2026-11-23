@@ -64,7 +64,9 @@ class Settings:
         self.list.connect("row-selected", self._selected)
         sidebar.append(self.list)
         sheet.append(sidebar)
-        self.stack = Gtk.Stack(hexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
+        # Each page as tall as itself: a stack is as tall as its tallest page by default, so a short page scrolled
+        # on into empty space.
+        self.stack = Gtk.Stack(hexpand=True, vhomogeneous=False, transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.scroller = Gtk.ScrolledWindow(child=self.stack, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         sheet.append(self.scroller)
         close = Gtk.Button(icon_name="window-close-symbolic", valign=Gtk.Align.START)
