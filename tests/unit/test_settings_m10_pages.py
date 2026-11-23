@@ -179,3 +179,22 @@ def test_default_apps_page(monkeypatch: pytest.MonkeyPatch) -> None:
         ("type", "application/pdf", "a.desktop"),
         ("reset-type", "application/pdf"),
     ]
+
+
+def test_an_app_with_an_odd_id_and_a_missing_pacman_do_not_break_the_list(
+    xdg_env: paths.XdgDirs, tmp_path: Path
+) -> None:
+    """Found porting to Rust: Wine's ids (``Notepad++``) failed the whole list; a missing pacman escaped as OSError."""
+    apps = [app("wine-Programs-Notepad++.desktop", "Notepad++", "/w"), app("viewer.desktop", "Viewer", "/v")]
+    store = app_overrides.Overrides(xdg_env, [tmp_path])
+    view = installed_apps.InstalledAppsPage(store, lambda: apps, lambda _files: {})
+    assert [r.title for r in view.rows()] == ["Notepad++", "Viewer"]
+    with pytest.raises(c.SettingError, match="is not a desktop file id"):
+        view.rows()[0].actions[0].run("")
+
+    def no_pacman(_files: object) -> dict[str, packages.PackageInfo]:
+        raise FileNotFoundError(2, "No such file or directory", packages.PACMAN)
+
+    broken = installed_apps.InstalledAppsPage(store, lambda: apps, no_pacman)
+    with pytest.raises(c.SettingError, match=r"^\[Errno 2\] No such file or directory: '/usr/bin/pacman'$"):
+        broken.rows()
