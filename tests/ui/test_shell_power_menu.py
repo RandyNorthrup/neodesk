@@ -21,6 +21,7 @@ from dbusmock import DBusTestCase
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
+from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
 from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland  # noqa: E402
 from tests.ui.power_menu_states import GOLDEN, STATES  # noqa: E402
 from tests.ui.shell_driver import Shell, extents, running, wait_for  # noqa: E402
@@ -89,7 +90,7 @@ def menu_size(shell: Shell) -> tuple[int, int] | None:
 def screenshot(shell: Shell, path: Path) -> GdkPixbuf.Pixbuf:
     env = {k: v for k, v in shell.env.items() if k != "LD_PRELOAD"}
     subprocess.run(["/usr/bin/grim", str(path)], env=env, check=True)  # noqa: S603
-    image = GdkPixbuf.Pixbuf.new_from_file(str(path))
+    image = load_png(path)
     assert image is not None
     return image
 
@@ -102,7 +103,7 @@ def test_the_power_menu_is_fuzzels_menu_pixel_for_pixel(tmp_path: Path) -> None:
     with running(tmp_path, config(QUIET, BLACK)) as shell:
         for name, scale, typed, keys in STATES:
             sway(shell, f"output * scale {scale}")
-            golden = GdkPixbuf.Pixbuf.new_from_file(str(GOLDEN / f"{name}.png"))
+            golden = load_png(GOLDEN / f"{name}.png")
             assert golden is not None
             box = lit_box(golden)
             expected = region(golden, box)

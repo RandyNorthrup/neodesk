@@ -11,6 +11,7 @@ Usage: python tests/red/drills.py [drill-name ...]
 
 import argparse
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -2839,6 +2840,42 @@ DRILLS = [
         _pytest("tests/ui/test_shell_launcher.py", "-k", "named_and_reachable"),
         r"Calculator, Application",
     ),
+    Drill(
+        "session-guard-leak",
+        "a test that leaves a process running fails, and the process is killed (tests/sandbox.py, tests/conftest.py)",
+        "tests/unit/test_sandbox.py",
+        "    finally:\n        sandbox.stop(daemon)\n",
+        "    finally:\n        pass\n",
+        _pytest("tests/unit/test_sandbox.py", "-k", "finished_daemon"),
+        r"the test left processes running \(killed now\):\n\s+\d+ \S*dbus-daemon --config-file=",
+    ),
+    Drill(
+        "session-guard-real-runtime",
+        "a test that starts a process with the owner's real runtime folder is refused before the process starts",
+        "tests/unit/test_sandbox.py",
+        "CHILD_ENV: dict[str, str] = {}",
+        'CHILD_ENV: dict[str, str] = {"XDG_RUNTIME_DIR": str(sandbox.REAL_RUNTIME)}',
+        _pytest("tests/unit/test_sandbox.py", "-k", "private_child_starts"),
+        r"SandboxError: a test tried to start env with the owner's real session: XDG_RUNTIME_DIR=/run/user/\d+",
+    ),
+    Drill(
+        "session-guard-dies-with-parent",
+        "a daemon a test process starts dies when that process is killed outright (a mutation worker's CPU limit)",
+        "tests/sandbox.py",
+        "    _libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)\n",
+        "",
+        _pytest("tests/unit/test_sandbox.py", "-k", "dies_with_the_process"),
+        r"the daemon outlived the killed worker",
+    ),
+    Drill(
+        "session-guard-adopts-orphans",
+        "a process orphaned by a test is adopted by the test process, so the guard finds it",
+        "tests/sandbox.py",
+        "    _libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)\n",
+        "",
+        _pytest("tests/unit/test_sandbox.py", "-k", "leftovers_are_found"),
+        r"assert \['/usr/bin/sleep 61'\] == \['/usr/bin/sleep 61', '/usr/bin/sleep 62'\]",
+    ),
 ]
 
 
@@ -2938,6 +2975,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("names", nargs="*", help="drills to run (default: all)")
     args = parser.parse_args()
+    sys.path.insert(0, str(ROOT))
+    importlib.import_module("tests.sandbox").enter()  # every command below runs in the private test session
     selected = [d for d in DRILLS if not args.names or d.name in args.names]
     unknown = set(args.names) - {d.name for d in DRILLS}
     if unknown or not selected:

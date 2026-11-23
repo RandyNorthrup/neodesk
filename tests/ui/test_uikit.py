@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from neodesk import paths
+from tests import sandbox
 from tests.ui.harness import headless_sway
 
 pytestmark = pytest.mark.ui
@@ -25,7 +26,15 @@ def accessible_tree(
     assert dbus, "dbus-run-session (dbus) is needed for the accessibility bus"
     with headless_sway(tmp_path) as session:
         proc = subprocess.run(  # noqa: S603 - our interpreter and our own probe script
-            [dbus, "--", sys.executable, str(HERE / "atspi_probe.py"), str(script), *(args or [])],
+            [
+                dbus,
+                f"--config-file={sandbox.bus_config()}",
+                "--",
+                sys.executable,
+                str(HERE / "atspi_probe.py"),
+                str(script),
+                *(args or []),
+            ],
             env=session.env | (extra or {}),
             capture_output=True,
             text=True,

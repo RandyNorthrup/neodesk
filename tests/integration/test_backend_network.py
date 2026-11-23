@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 from dbusmock import DBusTestCase
 
+from tests import sandbox
+
 pytestmark = pytest.mark.integration
 
 HERE = Path(__file__).parent
@@ -98,7 +100,15 @@ def test_agents_keyring_and_live_refresh(tmp_path: Path, socket_dir: Path) -> No
         f'exec {as_root}"$0" {HERE / "agent_harness.py"} {tmp_path}'
     )
     proc = subprocess.run(  # noqa: S603 - dbus-run-session runs our interpreter and our own scripts
-        ["/usr/bin/dbus-run-session", "--", "sh", "-c", script, sys.executable],
+        [
+            "/usr/bin/dbus-run-session",
+            f"--config-file={sandbox.bus_config()}",
+            "--",
+            "sh",
+            "-c",
+            script,
+            sys.executable,
+        ],
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

@@ -84,11 +84,11 @@ precision = 2
 [tool.vulture]
 paths = ["src", "tests", "vulture_allowlist.py"]
 min_confidence = 60
-# pytest reads module-level `pytestmark` to apply markers. `sound_watch` and `config_follow` are held only to keep
+# pytest reads module-level `pytestmark` to apply markers, calls the `pytest_session*` hooks and reads `exitstatus`. `sound_watch` and `config_follow` are held only to keep
 # the PipeWire watcher and the config file monitor alive for the session. `_never_touch_the_real_desktop` and `_listed_by_name` are autouse pytest fixtures;
 # `gtk_cursor_blink` is a GTK settings property set in ui.style. `optionxform` is configparser's key-case hook and
 # `spawn_async` GLib's, replaced by a recorder in a test.
-ignore_names = ["pytestmark", "LAYERS", "KEYBOARD_MODES", "EDGES", "VFUNCS", "sound_watch", "config_follow", "_never_touch_the_real_desktop", "_listed_by_name", "gtk_cursor_blink", "optionxform", "spawn_async"]
+ignore_names = ["pytestmark", "pytest_sessionstart", "pytest_sessionfinish", "exitstatus", "LAYERS", "KEYBOARD_MODES", "EDGES", "VFUNCS", "sound_watch", "config_follow", "_never_touch_the_real_desktop", "_listed_by_name", "gtk_cursor_blink", "optionxform", "spawn_async"]
 
 [tool.deptry]
 known_first_party = ["neodesk"]

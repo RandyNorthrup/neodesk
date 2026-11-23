@@ -3,7 +3,11 @@
 Canonical rules for anyone (human or agent) changing this repository. Tool-specific files (`CLAUDE.md`, editor
 rule files) point here; do not copy these rules into them.
 
-Revision: 1 (2026-11-19, initial). Amendments record old/new revision, reason, authority and affected work here.
+Revision: 2 (2026-11-22). Amendments record old/new revision, reason, authority and affected work here.
+
+- 1 → 2 (2026-11-22): "Tests never touch the owner's session" added under Tests and red drills, after tests broke the
+  owner's accessibility bus and leaked processes; authority: the owner's lead session; affects every test, harness,
+  drill and the `just` test recipes.
 
 ## Sources of truth
 
@@ -44,6 +48,33 @@ search again for overlap before finishing.
   assertion/diagnostic fails with non-zero exit → restore exactly → green. Record drills in `reports/` and the
   ledger. Zero collected tests, skips, timeouts or unrelated errors never count as passing.
 - Run affected drills when behaviour, tests, configuration or tools change, and the full set at each milestone.
+
+### Tests never touch the owner's session, and nothing they start outlives them
+
+Tests once broke the owner's desktop: a reference script started a standard `dbus-daemon --session` with the real
+environment, Waybar asked it for the accessibility bus, and the launcher it activated replaced
+`/run/user/$UID/at-spi/bus_1` with a dead socket (every app lost accessibility for two days); hundreds of bus daemons,
+mocked services and indexers outlived killed runs. So, for every test, fixture, harness, drill, measurement and
+scratch script:
+
+- Everything runs in the private test session of `tests/sandbox.py`: `HOME`, every `XDG_*` folder and
+  `XDG_RUNTIME_DIR` private; a private session bus without service directories; no system bus; no display, X server,
+  compositor socket or clipboard (`WAYLAND_DISPLAY`, `DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE` removed); no
+  accessibility bridge (`NO_AT_BRIDGE=1`, `GTK_A11Y=none`) unless the test starts its own private accessibility bus
+  (`tests/ui/shell_driver.py`). `tests/conftest.py` enters it before any test module loads; `tests/ui/harness.py`
+  enters it when a compositor starts; a standalone tool or scratch script calls `sandbox.enter()` first (or uses the
+  harness). Never build a child's environment from anything but `os.environ` inside the session.
+- A process whose environment names the real runtime folder, the real `HOME` or a `DISPLAY`, and any `dbus-daemon`
+  or `dbus-run-session` without `--config-file` (use `sandbox.bus_daemon()` / `sandbox.bus_config()`), is refused
+  when it is started. Every child started from the test process dies with it (`PR_SET_PDEATHSIG`); orphans are
+  adopted by it.
+- After every test, anything it left running fails the test (and is killed), and so does any change to the owner's
+  accessibility bus sockets, NeoDesk sockets or NeoDesk folders; the run as a whole is checked the same way.
+- `just` runs every test command (pytest, `cargo test`, mutmut, the drills) through `packaging/test-scope.sh`: one
+  session in its own PID namespace, so the kernel kills whatever is left when the command ends, however it ends.
+  Run tests through `just`, or prefix a direct command with `packaging/test-scope.sh`.
+- Image files are read in the test process with `tests/images.py` (GdkPixbuf starts a sandboxed loader process per
+  image and leaves it running).
 
 ## Gates
 

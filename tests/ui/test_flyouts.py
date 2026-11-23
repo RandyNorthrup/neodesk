@@ -9,6 +9,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
 from neodesk import paths  # noqa: E402
+from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
 from tests.ui import flyout_states, native_bar  # noqa: E402
 from tests.ui.test_bar import _differing  # noqa: E402
 from tests.ui.test_dock import run  # noqa: E402
@@ -64,8 +65,8 @@ def test_the_flyouts_are_desktop_menus_flyouts(xdg_env: paths.XdgDirs, tmp_path:
     differing: dict[str, int | str] = {}
     off_centre = {}
     for state in flyout_states.STATES:
-        seen = GdkPixbuf.Pixbuf.new_from_file(str(shots / f"{state.name}.png"))
-        original = GdkPixbuf.Pixbuf.new_from_file(str(flyout_states.GOLDEN / f"{state.name}.png"))
+        seen = load_png(shots / f"{state.name}.png")
+        original = load_png(flyout_states.GOLDEN / f"{state.name}.png")
         assert seen is not None
         assert original is not None
         assert (seen.get_width(), seen.get_height()) == (original.get_width(), original.get_height())

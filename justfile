@@ -4,6 +4,9 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 venv := ".venv/bin"
+# Every test command runs in one private test session, in a PID namespace of its own (packaging/test-scope.sh): no test
+# reaches the owner's home, runtime folder, buses or display, and nothing a test starts outlives the run.
+scope := "packaging/test-scope.sh"
 # PyGObject, pycairo and dbus-python come from the distribution (as at runtime), not from PyPI builds pulled in by
 # pygobject-stubs and python-dbusmock.
 sync := "uv sync --locked --no-install-package pygobject --no-install-package pycairo --no-install-package dbus-python"
@@ -38,22 +41,22 @@ _tmpdir:
     mkdir -p "$TMPDIR"
 
 test-unit: _tmpdir
-    {{venv}}/pytest tests/unit
+    {{scope}} {{venv}}/pytest tests/unit
 
 test-integration: _tmpdir
-    {{venv}}/pytest tests/integration
+    {{scope}} {{venv}}/pytest tests/integration
 
 test-ui: _tmpdir
-    {{venv}}/pytest tests/ui
+    {{scope}} {{venv}}/pytest tests/ui
 
 # All tests with branch coverage; fails below the floor in pyproject.toml.
 test: _tmpdir
-    {{venv}}/pytest --cov --cov-report=term-missing --cov-fail-under=$({{venv}}/python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['tool']['coverage']['report']['fail_under'])")
+    {{scope}} {{venv}}/pytest --cov --cov-report=term-missing --cov-fail-under=$({{venv}}/python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['tool']['coverage']['report']['fail_under'])")
 
 # Mutation testing on the unit-tested modules; any surviving mutant fails.
 mutation: _tmpdir
     rm -rf mutants
-    {{venv}}/mutmut run
+    {{scope}} {{venv}}/mutmut run
     {{venv}}/python tests/red/check_mutants.py
 
 deadcode:
@@ -84,13 +87,13 @@ ci-local stop="":
 
 # Red drills: every gate and the maintained behaviour drills must fail on an injected defect, then pass again.
 test-red: _tmpdir
-    {{venv}}/python tests/red/drills.py
+    {{scope}} {{venv}}/python tests/red/drills.py
 
 # The native code: formatted, clippy (pedantic, warnings as errors) and its tests.
 rust:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo test --workspace --locked
+    {{scope}} cargo test --workspace --locked
 
 quality: format-check lint typecheck rust test deadcode security-audit build
 

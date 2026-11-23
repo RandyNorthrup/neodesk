@@ -1,4 +1,10 @@
-"""Shared fixtures: an isolated XDG environment so tests never touch the real home folder."""
+"""Shared fixtures, and the private session every test runs in (``tests/sandbox.py``).
+
+The session is entered here, when pytest loads this file and before any test module is imported, so no test, fixture
+or helper process can run with the owner's home, runtime folder, buses or display. After every test, anything it left
+running is killed and the test fails; so does a test that changed the owner's accessibility bus, NeoDesk sockets or
+NeoDesk folders. The run as a whole is checked the same way.
+"""
 
 import os
 import shutil
@@ -7,14 +13,18 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pytest
+from tests import sandbox
 
-from neodesk import paths
+sandbox.enter()
+
+import pytest  # noqa: E402 - the session is entered before anything else is loaded
+
+from neodesk import paths  # noqa: E402
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-SOCKET_ROOT = "/tmp"  # noqa: S108 - private 0700 folders made with mkdtemp; socket paths must stay under 108 bytes
+SOCKET_ROOT = sandbox.SOCKET_ROOT
 
 
 @pytest.fixture
@@ -60,13 +70,20 @@ DESKTOP_TOOLS = (
     "powerprofilesctl",
     "timedatectl",
     "localectl",
+    "xdg-open",
 )
 GUARD_EXIT = 97
 
 
 @pytest.fixture(autouse=True)
-def _never_touch_the_real_desktop(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
-    """GSettings in memory, and stubs in front of every desktop-changing tool, for every test and its children."""
+def _never_touch_the_real_desktop(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Stubs in front of every desktop-changing tool; afterwards, nothing left running and the real session as it was.
+
+    Set up before the test's other fixtures and torn down after them, so what it sees after the test is what the
+    test and its fixtures left.
+    """
     stubs = tmp_path_factory.getbasetemp() / "desktop-tool-stubs"
     if not stubs.is_dir():
         stubs.mkdir()
@@ -76,8 +93,52 @@ def _never_touch_the_real_desktop(tmp_path_factory: pytest.TempPathFactory, monk
                 f'#!/bin/sh\necho "test tried to run the real {tool} $*" >&2\nexit {GUARD_EXIT}\n', encoding="utf-8"
             )
             stub.chmod(0o755)
-    monkeypatch.setenv("GSETTINGS_BACKEND", "memory")
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}")
+    running = {proc.key for proc in sandbox.descendants().values()}
+    session = sandbox.real_session_state()
+    yield
+    sandbox.reset_dbusmock()
+    problems = []
+    if leaked := sandbox.leftovers(running):
+        problems.append(f"the test left processes running (killed now):\n{sandbox.describe_leaks(leaked)}")
+    if changes := sandbox.session_changes(session, sandbox.real_session_state()):
+        problems.append("the owner's real session changed during the test:\n" + "\n".join(changes))
+    if problems:
+        pytest.fail("\n".join(problems), pytrace=False)
+
+
+_SESSION_START = pytest.StashKey[tuple[set[tuple[int, int]], dict[str, tuple[int, int]]]]()
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Note what runs and the owner's session as the run starts; kill what earlier killed runs left behind."""
+    if stale := sandbox.orphans_of_dead_runs():
+        report = sandbox.describe_leaks(proc.describe() for proc in stale)
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter is not None:
+            reporter.write_line(f"killed processes that earlier, killed test runs left behind:\n{report}", yellow=True)
+        sandbox.kill(stale)
+    running = {proc.key for proc in sandbox.descendants().values()}
+    session.stash[_SESSION_START] = (running, sandbox.real_session_state())
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Fail the run if anything it started is still running or the owner's session changed."""
+    if _SESSION_START not in session.stash:
+        return
+    running, state = session.stash[_SESSION_START]
+    sandbox.reset_dbusmock()
+    problems = []
+    if leaked := sandbox.leftovers(running):
+        problems.append(f"processes outlived the test run (killed now):\n{sandbox.describe_leaks(leaked)}")
+    if changes := sandbox.session_changes(state, sandbox.real_session_state()):
+        problems.append("the owner's real session changed during the run:\n" + "\n".join(changes))
+    if problems:
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter is not None:
+            reporter.write_sep("=", "test session guard", red=True)
+            reporter.write_line("\n".join(problems))
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 ROOT = Path(__file__).resolve().parents[1]

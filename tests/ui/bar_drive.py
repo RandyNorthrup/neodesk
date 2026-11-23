@@ -307,7 +307,8 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
                 "HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE,
                 "PYTHONPATH": f"{ROOT / 'src'}:{ROOT}",
                 "DBUS_SYSTEM_BUS_ADDRESS": NOWHERE,
-                "NO_AT_BRIDGE": "0",
+                "NO_AT_BRIDGE": "0",  # its own accessibility bus (below): the session turns it off
+                "GTK_A11Y": "atspi",
                 "PATH": f"{tools}:{os.environ.get('PATH', '/usr/bin')}",
             }
             | (env or {})

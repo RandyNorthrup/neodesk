@@ -1,7 +1,5 @@
 """The tray speaks StatusNotifierItem and DBusMenu as Waybar's tray module did, on a private test bus."""
 
-import shutil
-import subprocess
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -14,6 +12,7 @@ gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
 from neodesk.bar import tray, traymenu  # noqa: E402
+from tests import sandbox  # noqa: E402
 from tests.unit.test_bar_sources import spin  # noqa: E402
 
 ITEM_XML = """
@@ -45,7 +44,6 @@ ITEM_XML = """
   </interface>
 </node>
 """
-DBUS_DAEMON = shutil.which("dbus-daemon") or "/usr/bin/dbus-daemon"
 PARSE_BUDGET_S = 0.05
 PIXELS = bytes([255, 255, 0, 0]) * 4  # 2x2 opaque red, ARGB
 
@@ -160,11 +158,7 @@ def connect() -> Iterator[Connect]:
     A daemon of its own rather than Gio.TestDBus: that one also swaps the process's session bus, and waits 30 s
     on shutdown for the connection GTK opened to the real bus when it was imported.
     """
-    daemon = subprocess.Popen(  # noqa: S603 - the system's dbus-daemon, a fixed command
-        [DBUS_DAEMON, "--session", "--nofork", "--print-address"], stdout=subprocess.PIPE, text=True
-    )
-    assert daemon.stdout is not None
-    address = daemon.stdout.readline().strip()
+    daemon, address = sandbox.bus_daemon()
     opened: list[Gio.DBusConnection] = []
 
     def new() -> Gio.DBusConnection:
@@ -177,9 +171,7 @@ def connect() -> Iterator[Connect]:
     for conn in opened:
         if not conn.is_closed():
             conn.close_sync(None)
-    daemon.terminate()
-    daemon.wait(timeout=5)
-    daemon.stdout.close()
+    sandbox.stop(daemon)
 
 
 def test_items_register_with_neodesk_as_the_watcher(connect: Connect) -> None:

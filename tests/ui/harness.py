@@ -3,8 +3,10 @@
 Sway implements wlr-layer-shell like Hyprland, and runs without a GPU or input devices
 (``WLR_BACKENDS=headless``, pixman renderer), so GTK layer-shell surfaces can be exercised in CI.
 
-Each session also has a private D-Bus session bus: what runs inside never reaches the developer's own session (their
-notification daemon, accessibility bus, tray). Tests that bring mocked services pass their own bus address.
+Each session also has a private D-Bus session bus without service directories: what runs inside never reaches the
+developer's own session (their notification daemon, accessibility bus, tray). Tests that bring mocked services pass
+their own bus address. Starting a session puts the calling process in the private test session first
+(``tests/sandbox.py``), so a standalone tool built on the harness is as isolated as a test.
 """
 
 import contextlib
@@ -17,30 +19,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
+from tests import sandbox
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 STARTUP_TIMEOUT_S = 10.0
-SOCKET_ROOT = "/tmp"  # noqa: S108 - private 0700 folder created with mkdtemp
+SOCKET_ROOT = sandbox.SOCKET_ROOT
 POLL_INTERVAL_S = 0.05
 SWAY_CONFIG = "output HEADLESS-1 resolution 1280x800 scale 1\n"
 # The machine's GPU, for measurements that need real rendering (frame times, key-to-screen latency): the headless
 # output is drawn on the render node, and clients then render on the GPU too. Nothing is shown on any screen.
 RENDER_NODE = Path("/dev/dri/renderD128")
-# A session bus without service directories: nothing installed on the machine (portals, notification daemons) is
-# started by a test; a test that needs a service brings a mock of it.
-BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:path={socket}</listen>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-"""
 
 
 class CompositorUnavailableError(RuntimeError):
@@ -59,28 +49,16 @@ class Session:
 class Bus:
     """A private D-Bus session bus."""
 
-    process: subprocess.Popen[bytes]
+    process: subprocess.Popen[str]
     address: str
 
 
-def _session_bus(runtime: Path, env: dict[str, str]) -> Bus:
-    daemon = shutil.which("dbus-daemon")
-    if daemon is None:
-        msg = "dbus-daemon is needed for the session's private bus"
-        raise CompositorUnavailableError(msg)
-    config = runtime / "bus.conf"
-    config.write_text(BUS_CONFIG.format(socket=runtime / "bus"), encoding="utf-8")
-    process = subprocess.Popen(  # noqa: S603 - the system's dbus-daemon, with fixed arguments
-        [daemon, f"--config-file={config}", "--nofork", "--print-address=1"],
-        env=env,
-        stdout=subprocess.PIPE,
-    )
-    assert process.stdout is not None
-    address = process.stdout.readline().decode().strip()
-    if not address:
-        process.kill()
-        msg = "the session's private bus did not start"
-        raise CompositorUnavailableError(msg)
+def _session_bus(env: dict[str, str]) -> Bus:
+    try:
+        process, address = sandbox.bus_daemon(env)
+    except (OSError, sandbox.SandboxError) as error:
+        msg = f"the session's private bus did not start: {error}"
+        raise CompositorUnavailableError(msg) from error
     return Bus(process, address)
 
 
@@ -90,6 +68,7 @@ def headless_sway(workdir: Path, *, gpu: bool = False) -> Iterator[Session]:
 
     With ``gpu``, the output is rendered on the machine's GPU (``RENDER_NODE``) instead of in software.
     """
+    sandbox.enter()
     sway = shutil.which("sway")
     if sway is None:
         msg = "sway is not installed"
@@ -98,11 +77,7 @@ def headless_sway(workdir: Path, *, gpu: bool = False) -> Iterator[Session]:
     runtime = Path(tempfile.mkdtemp(prefix="nd-run-", dir=SOCKET_ROOT))
     config_path = workdir / "sway.conf"
     config_path.write_text(SWAY_CONFIG, encoding="utf-8")
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in {"WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"}
-    }
+    env = {key: value for key, value in os.environ.items() if key not in sandbox.LIVE_VARIABLES}
     env |= {
         "XDG_RUNTIME_DIR": str(runtime),
         "WLR_BACKENDS": "headless",
@@ -120,7 +95,7 @@ def headless_sway(workdir: Path, *, gpu: bool = False) -> Iterator[Session]:
             raise CompositorUnavailableError(msg)
         env["WLR_RENDER_DRM_DEVICE"] = str(RENDER_NODE)
     log = (workdir / "sway.log").open("w")
-    bus = _session_bus(runtime, env)
+    bus = _session_bus(env)
     try:
         env["DBUS_SESSION_BUS_ADDRESS"] = bus.address
         with _sway(sway, config_path, env, log) as proc:
@@ -135,9 +110,7 @@ def headless_sway(workdir: Path, *, gpu: bool = False) -> Iterator[Session]:
             yield Session(env | {"WAYLAND_DISPLAY": display}, runtime)
     finally:
         log.close()
-        _stop(bus.process)
-        if bus.process.stdout is not None:
-            bus.process.stdout.close()
+        sandbox.stop(bus.process)
         shutil.rmtree(runtime, ignore_errors=True)
 
 

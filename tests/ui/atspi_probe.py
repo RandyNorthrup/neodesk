@@ -67,7 +67,7 @@ BUS_START_S = 1.0
 
 
 def main() -> int:
-    env = dict(os.environ) | {"NO_AT_BRIDGE": "0"}
+    env = dict(os.environ) | {"NO_AT_BRIDGE": "0", "GTK_A11Y": "atspi"}  # the session turns them off
     # On a private session bus D-Bus activation through systemd is unavailable: start the accessibility bus and
     # its registry directly.
     bus = subprocess.Popen([BUS_LAUNCHER, "--launch-immediately"], env=env)  # noqa: S603

@@ -22,8 +22,8 @@ import pytest
 from dbusmock import DBusTestCase
 
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
+from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
 from tests.ui import osd_look, osd_services  # noqa: E402
 from tests.ui.harness import SOCKET_ROOT  # noqa: E402
 from tests.ui.shell_driver import Screen, Shell, extents, running, wait_for  # noqa: E402
@@ -236,7 +236,7 @@ def test_the_cards_match_the_reference(tmp_path: Path) -> None:
         golden = GOLDEN / shot.name
         if UPDATE:
             continue  # the reference's pictures are made by tests/ui/test_osd.py, never by the native process
-        seen, reviewed = GdkPixbuf.Pixbuf.new_from_file(str(shot)), GdkPixbuf.Pixbuf.new_from_file(str(golden))
+        seen, reviewed = load_png(shot), load_png(golden)
         assert seen is not None
         assert reviewed is not None
         assert (seen.get_width(), seen.get_height()) == (reviewed.get_width(), reviewed.get_height()), shot.name

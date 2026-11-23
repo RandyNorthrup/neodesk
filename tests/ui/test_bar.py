@@ -18,6 +18,7 @@ from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_versi
 
 from neodesk import config, paths  # noqa: E402
 from neodesk.theme import model  # noqa: E402
+from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
 from tests.ui import native_bar  # noqa: E402
 from tests.ui.harness import headless_sway  # noqa: E402
 from tests.ui.test_dock import run  # noqa: E402
@@ -184,7 +185,7 @@ def test_the_bar_looks_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path) -> No
     if UPDATE:
         GOLDEN.parent.mkdir(parents=True, exist_ok=True)
         GOLDEN.write_bytes(shot.read_bytes())
-    seen, reviewed = GdkPixbuf.Pixbuf.new_from_file(str(shot)), GdkPixbuf.Pixbuf.new_from_file(str(GOLDEN))
+    seen, reviewed = load_png(shot), load_png(GOLDEN)
     assert seen is not None
     assert reviewed is not None
     assert (seen.get_width(), seen.get_height()) == (reviewed.get_width(), reviewed.get_height())
@@ -207,7 +208,7 @@ def test_the_native_bar_looks_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path
     )
     if UPDATE:
         NATIVE_GOLDEN.write_bytes(shot.read_bytes())
-    seen, reviewed = GdkPixbuf.Pixbuf.new_from_file(str(shot)), GdkPixbuf.Pixbuf.new_from_file(str(NATIVE_GOLDEN))
+    seen, reviewed = load_png(shot), load_png(NATIVE_GOLDEN)
     assert seen is not None
     assert reviewed is not None
     assert (seen.get_width(), seen.get_height()) == (reviewed.get_width(), reviewed.get_height())
@@ -233,8 +234,8 @@ def test_the_native_status_icons_look_as_reviewed(xdg_env: paths.XdgDirs, tmp_pa
     assert sorted(p.name for p in folder.iterdir()) == sorted(p.name for p in goldens.iterdir())
     differing = {}
     for reviewed_path in sorted(goldens.iterdir()):
-        seen = GdkPixbuf.Pixbuf.new_from_file(str(folder / reviewed_path.name))
-        reviewed = GdkPixbuf.Pixbuf.new_from_file(str(reviewed_path))
+        seen = load_png(folder / reviewed_path.name)
+        reviewed = load_png(reviewed_path)
         assert seen is not None
         assert reviewed is not None
         assert (seen.get_width(), seen.get_height()) == (reviewed.get_width(), reviewed.get_height())

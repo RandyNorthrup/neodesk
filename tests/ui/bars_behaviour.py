@@ -3,7 +3,6 @@
 import atexit
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,13 +20,13 @@ from neodesk import config  # noqa: E402
 from neodesk.bar import bars, sources, tray, traymenu, window  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
+from tests import sandbox  # noqa: E402
 from tests.ui.test_harness import _pixel  # noqa: E402
 from tests.ui.waiting import when  # noqa: E402
 from tests.unit.test_bar_sources import FakeHyprland  # noqa: E402
 from tests.unit.test_bar_tray import FakeApp  # noqa: E402
 
 SWAYMSG = "/usr/bin/swaymsg"  # by full path: the tests shadow the user's tools, and this one is the test's own Sway
-DBUS_DAEMON = shutil.which("dbus-daemon") or "/usr/bin/dbus-daemon"
 OFFLINE = ("BT Off", "Offline")  # what the items say without Bluetooth or NetworkManager
 CLICKED = "Event(1, 'clicked'"
 GRIM = "/usr/bin/grim"
@@ -70,11 +69,7 @@ def answers(connector: str, active: int) -> dict[str, str]:
 
 
 def private_bus() -> tuple[subprocess.Popen[str], Callable[[], Gio.DBusConnection]]:
-    daemon = subprocess.Popen(  # noqa: S603 - the system's dbus-daemon, a fixed command
-        [DBUS_DAEMON, "--session", "--nofork", "--print-address"], stdout=subprocess.PIPE, text=True
-    )
-    assert daemon.stdout is not None
-    address = daemon.stdout.readline().strip()
+    daemon, address = sandbox.bus_daemon()
 
     def connect() -> Gio.DBusConnection:
         flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION

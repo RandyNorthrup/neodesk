@@ -9,12 +9,13 @@ import gi
 import pytest
 
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf, Gio, GLib  # noqa: E402 - must follow gi.require_version
+from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_version
 
 from neodesk.compositor import hyprland  # noqa: E402
 from neodesk.compositor.base import Backend, CompositorError, Monitor, Window  # noqa: E402
 from neodesk.power_menu import actions, model, render  # noqa: E402
 from neodesk.power_menu.model import Action, Edit, Key, Menu, Outcome  # noqa: E402
+from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "power_menu"
 NO_KEYS: frozenset[Key] = frozenset()
@@ -351,7 +352,7 @@ def test_rows_under_the_pointer() -> None:
 
 def _golden_window(name: str, size: tuple[int, int]) -> bytes:
     """The window's pixels in fuzzel's screenshot (found by its border; the rest of the output is black)."""
-    shot = GdkPixbuf.Pixbuf.new_from_file(str(GOLDEN / f"{name}.png"))
+    shot = load_png(GOLDEN / f"{name}.png")
     assert shot is not None
     pixels, stride, channels = shot.get_pixels(), shot.get_rowstride(), shot.get_n_channels()
     lit = [
