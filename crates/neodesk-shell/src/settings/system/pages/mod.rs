@@ -1,0 +1,8 @@
+//! The Display, Power, Lock & login, Notifications, Keyboard & touchpad and Date & time pages.
+
+pub mod datetime;
+pub mod display;
+pub mod keyboard;
+pub mod lock;
+pub mod notifications;
+pub mod power;

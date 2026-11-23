@@ -19,7 +19,7 @@ gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 rusqlite.workspace = true
-nix = { workspace = true, features = ["process", "signal", "time", "feature", "fs"] }
+nix = { workspace = true, features = ["process", "signal", "time", "feature", "fs", "user"] }
 num-bigint.workspace = true
 num-integer.workspace = true
 num-traits.workspace = true
