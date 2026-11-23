@@ -16,6 +16,7 @@ pub mod layer;
 pub mod log;
 pub mod nm;
 pub mod power;
+pub mod recording;
 pub mod sources;
 pub mod text;
 pub mod theming;

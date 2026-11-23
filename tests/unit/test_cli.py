@@ -207,6 +207,11 @@ def test_help_text_matches_golden(monkeypatch: pytest.MonkeyPatch) -> None:
         (["switcher"], "switcher", {"view": ""}),
         (["switcher", "--view", "gallery"], "switcher", {"view": "gallery"}),
         (["switcher", "--preview", "2.5", "--view", "list"], "switcher", {"view": "list", "preview": 2.5}),
+        (["screenshot", "screen"], "screenshot", {"action": "screen"}),
+        (["screenshot", "selection"], "screenshot", {"action": "selection"}),
+        (["screenshot", "toolbar"], "screenshot", {"action": "toolbar"}),
+        (["screenshot", "window"], "screenshot", {"action": "window"}),
+        (["screenshot", "stop"], "screenshot", {"action": "stop"}),
     ],
 )
 def test_overlay_commands_send_their_request(

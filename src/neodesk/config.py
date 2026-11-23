@@ -163,6 +163,16 @@ class BarConfig:
     preview_background: str = _setting("#00000000", "Colour behind the windows in thumbnails (#rrggbb or #rrggbbaa)")
 
 
+SCREENSHOT_SOUNDS = ("none", "system", "microphone", "both")
+
+
+@dataclass(frozen=True)
+class ScreenshotsConfig:
+    """``[screenshots]``: screenshots and screen recording (the toolbar remembers its choices here)."""
+
+    sound: str = _setting("none", "Sound a screen recording takes", choices=SCREENSHOT_SOUNDS)
+
+
 @dataclass(frozen=True)
 class Config:
     """The whole config file."""
@@ -174,6 +184,7 @@ class Config:
     network: NetworkConfig = field(default_factory=NetworkConfig)
     notifications: NotificationsConfig = field(default_factory=NotificationsConfig)
     bar: BarConfig = field(default_factory=BarConfig)
+    screenshots: ScreenshotsConfig = field(default_factory=ScreenshotsConfig)
 
 
 def expand_home(value: str, home: Path) -> Path:

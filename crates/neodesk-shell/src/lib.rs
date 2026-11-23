@@ -12,6 +12,7 @@ pub mod osd;
 pub mod packages;
 pub mod power_menu;
 pub mod preload;
+pub mod screenshot;
 pub mod settings;
 pub mod shell;
 pub mod state;

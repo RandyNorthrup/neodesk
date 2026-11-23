@@ -31,12 +31,14 @@ futures-channel.workspace = true
 futures-util.workspace = true
 libsecret.workspace = true
 zbus.workspace = true
+# Screenshots: the outputs copied (wlr-screencopy) and the picture put on the clipboard (wlr-data-control) on a
+# connection of their own (the UI tests' input tool used them already).
+wayland-client.workspace = true
+wayland-protocols-wlr.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-wayland-client.workspace = true
 wayland-protocols-misc.workspace = true
-wayland-protocols-wlr.workspace = true
 
 [lints]
 workspace = true

@@ -131,6 +131,19 @@ NetworkManager asks for every other secret.
 Click commands run through `sh -c`, as Waybar ran them. Each one gets `DROPDOWN_ANCHOR="x,width,bar_width"`, the
 clicked item's place on the bar in logical pixels, so a flyout can hang from the item it belongs to.
 
+## `[screenshots]`
+
+Screenshots and screen recording (docs/native/screenshots.md). The toolbar (Alt+Shift+Super+5 or Print Screen)
+writes the sound you choose here, so the next recording takes the same.
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `sound` | `"none"` | `none`, `system`, `microphone`, `both` | What a screen recording hears: nothing, the sound the computer plays, the microphone, or both mixed |
+
+Screenshots and recordings are saved to `Screenshots` in your Pictures folder (`XDG_PICTURES_DIR`, else
+`~/Pictures`); a screenshot is also put on the clipboard. The keys are NeoDesk's own bindings in the generated
+Hyprland file below, bound when the desktop process starts.
+
 The keyboard shortcut editor never changes the bindings in `hyprland.lua`: a changed or removed shortcut is taken away with
 `hl.unbind` in NeoDesk's generated file (which loads last) and Reset gives it back. The date format is
 `LC_TIME` in the same file, for programs Hyprland starts afterwards.

@@ -24,6 +24,7 @@ use crate::flyouts::network::NetworkFlyout;
 use crate::flyouts::sound::SoundFlyout;
 use crate::nm::{self, Event, Nm};
 use crate::power::{KeepAwake, Power};
+use crate::recording::{self, Recording};
 use crate::sources::{self, Coalesce, Hyprland, HyprlandBar, Workspaces};
 use crate::text::NetworkState;
 use crate::thumbnails::{self, Store};
@@ -130,6 +131,8 @@ struct Inner {
     waiting: RefCell<HashSet<gdk::Monitor>>,
     monitors: gio::ListModel,
     subscriptions: RefCell<Vec<Subscription>>,
+    /// A screen recording's indicator, on every bar.
+    recording: Recording,
 }
 
 /// Keeps one bar on every monitor and all of them up to date.
@@ -202,7 +205,12 @@ impl Bars {
             waiting: RefCell::new(HashSet::new()),
             monitors: display.monitors(),
             subscriptions: RefCell::new(Vec::new()),
+            recording: Recording::new(
+                runtime.join(neodesk_core::ipc::RECORDING_FILE),
+                xdg.as_ref().and_then(|x| x.socket(neodesk_core::ipc::WARM_SOCKET).ok()),
+            ),
         }));
+        crate::theming::install(display, "bar-recording", recording::CSS, crate::theming::ABOVE_APPLICATION);
         let weak = Rc::downgrade(&bars.0);
         let volume = Audio::new(Rc::new(move || {
             if let Some(inner) = weak.upgrade() {
@@ -394,6 +402,9 @@ impl Bars {
             let Some(monitor) = present.get(&name) else { continue };
             let bar = Bar::new(monitor, &name, &wiring);
             bar.update(&self.0.state.borrow());
+            if let Some(right) = bar.tray().parent().and_downcast::<gtk4::Box>() {
+                self.0.recording.attach(&right); // first on the right, as macOS shows it
+            }
             self.0.tray.widgets(bar.tray());
             bar.show();
             self.0.bars.borrow_mut().insert(name, bar);
