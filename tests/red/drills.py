@@ -2856,7 +2856,7 @@ DRILLS = [
         "CHILD_ENV: dict[str, str] = {}",
         'CHILD_ENV: dict[str, str] = {"XDG_RUNTIME_DIR": str(sandbox.REAL_RUNTIME)}',
         _pytest("tests/unit/test_sandbox.py", "-k", "private_child_starts"),
-        r"SandboxError: a test tried to start env with the owner's real session: XDG_RUNTIME_DIR=/run/user/\d+",
+        r"SandboxError: a test tried to start /usr/bin/env with the owner's real session: XDG_RUNTIME_DIR=/run/user/\d",
     ),
     Drill(
         "session-guard-dies-with-parent",
@@ -2874,7 +2874,7 @@ DRILLS = [
         "    if marker:\n",
         "    if not marker:\n",
         _pytest("tests/unit/test_sandbox.py", "-k", "leftovers_are_found"),
-        r"assert \['/usr/bin/sleep 61'\] == \['/usr/bin/sleep 61', '/usr/bin/sleep 62'\]",
+        r"Right contains one more item: '/usr/bin/sleep 62'",
     ),
 ]
 

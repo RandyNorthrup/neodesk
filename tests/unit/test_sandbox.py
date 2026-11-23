@@ -105,7 +105,7 @@ def test_a_daemon_dies_with_the_process_that_started_it() -> None:
         "import os, signal, subprocess, sys\n"
         "from tests import sandbox\n"
         "sandbox.enter()\n"
-        "daemon = subprocess.Popen(['sleep', '60'])\n"
+        "daemon = subprocess.Popen(['sleep', '60'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
         "print(daemon.pid, flush=True)\n"
         "os.kill(os.getpid(), signal.SIGKILL)\n"
     )
