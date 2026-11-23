@@ -1,0 +1,214 @@
+{
+  "method": "Measure Settings in the desktop process against the Python warm host, on the headless test compositor.\n\n``python -m tests.ui.settings_measure [--rounds N] [--build debug|release]`` runs the same scenario against both,\neach in its own headless Sway on the machine's GPU (``harness.RENDER_NODE``), in Settings' scenery\n(``tests/ui/settings_scenery.py``: mocked NetworkManager, BlueZ, UPower, logind, timedated, hostnamed, the PipeWire\nand mako tools) at the owner's volumes (``tests/ui/volumes.py``: this machine's installed apps and icons, a full\nfile index, the browser histories), and writes reports/settings-measurements.json:\n\n* the first opening: a fresh process is left to start (SETTLE_S), then ``neodesk settings`` opens Settings once;\n  the figure is that opening's key to screen (``neodesk stats``: from the command's start to the end of the first\n  frame Settings paints).\n* openings: ``neodesk settings`` opens and closes Settings ``rounds`` times.\n* page switches: with Settings open, ``neodesk settings PAGE`` shows each of the sixteen pages in turn, ``rounds``\n  times round (each timed as an opening: from the command's start to the frame that shows the page).\n* memory: the process's resident and proportional set before Settings was opened, after the first opening, and\n  after every page was shown; and idle CPU and wakeups before and after.\n* the load: /proc/loadavg before and after each part (a timing taken under load says nothing; the method is to\n  measure with the 1-minute load below 1.5).\n",
+  "build": "/tmp/claude-1000/-home-randy/3b887e6c-a9ac-4e9c-ba0e-3785ace5ebff/scratchpad/bin-release/neodesk-shell",
+  "rounds": 10,
+  "measured": "2026-11-23 00:44",
+  "native": {
+    "load_before_openings": [
+      "1.25",
+      "1.25",
+      "1.32"
+    ],
+    "idle_before": {
+      "processes": 2,
+      "cpu_percent": 4.6,
+      "wakeups_per_s": 41.4,
+      "rss_kib": 204516,
+      "pss_kib": 117737,
+      "each": {
+        "48 neodesk-shell": {
+          "rss_kib": 200420,
+          "pss_kib": 117573
+        },
+        "97 sleep infinity": {
+          "rss_kib": 4096,
+          "pss_kib": 164
+        }
+      }
+    },
+    "first_opening": {
+      "count": 1,
+      "median_ms": 48.2,
+      "p95_ms": 48.2,
+      "worst_ms": 48.2
+    },
+    "memory_after_first_opening": {
+      "rss_kib": 242496,
+      "pss_kib": 145323,
+      "each": {
+        "48 neodesk-shell": {
+          "rss_kib": 213868,
+          "pss_kib": 130845
+        },
+        "97 sleep infinity": {
+          "rss_kib": 4096,
+          "pss_kib": 163
+        },
+        "243 pacman -Qqm": {
+          "rss_kib": 24532,
+          "pss_kib": 14315
+        }
+      }
+    },
+    "openings": {
+      "count": 11,
+      "median_ms": 24.9,
+      "p95_ms": 48.2,
+      "worst_ms": 48.2
+    },
+    "load_after_openings": [
+      "1.11",
+      "1.22",
+      "1.31"
+    ],
+    "load_before_switches": [
+      "1.10",
+      "1.21",
+      "1.30"
+    ],
+    "page_switches": {
+      "count": 161,
+      "median_ms": 11.2,
+      "p95_ms": 34.2,
+      "worst_ms": 66.5
+    },
+    "memory_after_every_page": {
+      "rss_kib": 242592,
+      "pss_kib": 155487,
+      "each": {
+        "332 neodesk-shell": {
+          "rss_kib": 238512,
+          "pss_kib": 155324
+        },
+        "381 sleep infinity": {
+          "rss_kib": 4080,
+          "pss_kib": 163
+        }
+      }
+    },
+    "idle_after": {
+      "processes": 2,
+      "cpu_percent": 5.3,
+      "wakeups_per_s": 44.9,
+      "rss_kib": 242564,
+      "pss_kib": 155459,
+      "each": {
+        "332 neodesk-shell": {
+          "rss_kib": 238484,
+          "pss_kib": 155296
+        },
+        "381 sleep infinity": {
+          "rss_kib": 4080,
+          "pss_kib": 163
+        }
+      }
+    },
+    "load_after_switches": [
+      "1.33",
+      "1.25",
+      "1.30"
+    ]
+  },
+  "python": {
+    "load_before_openings": [
+      "1.28",
+      "1.24",
+      "1.30"
+    ],
+    "idle_before": {
+      "processes": 2,
+      "cpu_percent": 7.3,
+      "wakeups_per_s": 40.2,
+      "rss_kib": 189576,
+      "pss_kib": 97280,
+      "each": {
+        "2324 python -m neodesk": {
+          "rss_kib": 185496,
+          "pss_kib": 97121
+        },
+        "2350 sleep infinity": {
+          "rss_kib": 4080,
+          "pss_kib": 159
+        }
+      }
+    },
+    "first_opening": {
+      "count": 1,
+      "median_ms": 205.0,
+      "p95_ms": 205.0,
+      "worst_ms": 205.0
+    },
+    "memory_after_first_opening": {
+      "rss_kib": 231508,
+      "pss_kib": 135439,
+      "each": {
+        "2324 python -m neodesk": {
+          "rss_kib": 227428,
+          "pss_kib": 135280
+        },
+        "2350 sleep infinity": {
+          "rss_kib": 4080,
+          "pss_kib": 159
+        }
+      }
+    },
+    "openings": {
+      "count": 11,
+      "median_ms": 52.0,
+      "p95_ms": 205.0,
+      "worst_ms": 205.0
+    },
+    "load_after_openings": [
+      "0.90",
+      "1.16",
+      "1.27"
+    ],
+    "load_before_switches": [
+      "0.91",
+      "1.15",
+      "1.26"
+    ],
+    "page_switches": {
+      "count": 161,
+      "median_ms": 57.9,
+      "p95_ms": 150.2,
+      "worst_ms": 846.7
+    },
+    "memory_after_every_page": {
+      "rss_kib": 283060,
+      "pss_kib": 187280,
+      "each": {
+        "2471 python -m neodesk": {
+          "rss_kib": 278980,
+          "pss_kib": 187121
+        },
+        "2497 sleep infinity": {
+          "rss_kib": 4080,
+          "pss_kib": 159
+        }
+      }
+    },
+    "idle_after": {
+      "processes": 2,
+      "cpu_percent": 8.5,
+      "wakeups_per_s": -3.9,
+      "rss_kib": 282988,
+      "pss_kib": 187202,
+      "each": {
+        "2471 python -m neodesk": {
+          "rss_kib": 278908,
+          "pss_kib": 187046
+        },
+        "2497 sleep infinity": {
+          "rss_kib": 4080,
+          "pss_kib": 156
+        }
+      }
+    },
+    "load_after_switches": [
+      "1.33",
+      "1.27",
+      "1.29"
+    ]
+  }
+}
