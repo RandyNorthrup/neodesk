@@ -63,11 +63,6 @@ pub fn to_str(value: &Value) -> String {
     }
 }
 
-/// Python's `str.isspace()` for one character.
-fn is_space(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
-}
-
 /// Digits with single underscores between them, as Python's `int()` and `float()` allow (`1_000`).
 fn without_underscores(digits: &str) -> Option<String> {
     if digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
@@ -91,7 +86,7 @@ pub fn to_int(value: &Value) -> Result<i64, String> {
             _ => Err(format!("int too large: {n}")),
         },
         Value::String(s) => {
-            let text = s.trim_matches(is_space);
+            let text = pyrepr::strip(s);
             let (sign, digits) = match text.strip_prefix('-') {
                 Some(rest) => (-1, rest),
                 None => (1, text.strip_prefix('+').unwrap_or(text)),
@@ -119,7 +114,7 @@ pub fn to_float(value: &Value) -> Result<f64, String> {
         Value::Bool(b) => Ok(f64::from(u8::from(*b))),
         Value::Number(n) => Ok(n.as_f64().unwrap_or_default()),
         Value::String(s) => {
-            let text = s.trim_matches(is_space);
+            let text = pyrepr::strip(s);
             let lowered = text.to_ascii_lowercase();
             let unsigned = lowered.trim_start_matches(['+', '-']);
             let special = ["inf", "infinity", "nan"].contains(&unsigned) && lowered.len() - unsigned.len() <= 1;
