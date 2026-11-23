@@ -104,12 +104,12 @@ class Settings:
         """Show ``page_id`` (values re-read) and select it in the sidebar."""
         shown = self.page(page_id)
         shown.refresh()
-        previous = self.stack.get_visible_child_name()
-        left = previous != page_id and previous in self.pages
-        if left:
-            self.pages[previous].set_shown(False)
+        name = self.stack.get_visible_child_name()
+        previous = self.pages.get(name) if name is not None and name != page_id else None
+        if previous is not None:
+            previous.set_shown(False)
         focus = self.surface.window.get_focus()
-        hidden_focus = left and focus is not None and focus.is_ancestor(self.pages[previous].root)
+        hidden_focus = previous is not None and focus is not None and focus.is_ancestor(previous.root)
         self.stack.set_visible_child_name(page_id)
         shown.set_shown(self.is_open)
         index = next(i for i, s in enumerate(self.specs) if s.id == page_id)

@@ -295,7 +295,7 @@ impl Settings {
 
     /// Open Settings on `page_id` (default: the page shown last, or the first).
     fn open(&self, page_id: Option<&str>, on_shown: OnShown) {
-        let page = page_id.map_or_else(|| self.current(), str::to_owned);
+        let page = page_id.map_or_else(|| self.asked().1, str::to_owned);
         self.show_page_then(&page, true, Some(on_shown));
     }
 
@@ -310,12 +310,28 @@ impl Settings {
         {
             return Err(unknown_page(page_id));
         }
-        if self.is_open() && page_id.is_none_or(|p| p == self.current()) {
+        let (open, current) = self.asked();
+        if open && page_id.is_none_or(|p| p == current) {
             self.inner.surface.close();
+            if let Some(pending) = self.inner.pending.borrow_mut().as_mut() {
+                // Closed before its page was read: it is the page Settings opens on next, as when the Python
+                // window switched to it and then closed; nothing opens.
+                pending.present = false;
+                pending.on_shown = None;
+            }
             return Ok(false);
         }
         self.open(page_id, on_shown);
         Ok(true)
+    }
+
+    /// Whether Settings is open or opening, and on which page, counting a page asked for and still being read
+    /// (requests in a row answer as the Python window's did, which showed each page before it answered).
+    fn asked(&self) -> (bool, String) {
+        match self.inner.pending.borrow().as_ref() {
+            Some(pending) => (self.is_open() || pending.present, pending.page.clone()),
+            None => (self.is_open(), self.current()),
+        }
     }
 
     /// Show `text` on the page on show (an operation that finished later).

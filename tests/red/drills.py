@@ -2996,6 +2996,15 @@ DRILLS = [
         _pytest("tests/ui/test_shell_settings.py", "-k", "opening_switching and native"),
         r"is on the privacy page",
     ),
+    Drill(
+        "settings-requests-in-a-row",
+        "a request after an opening still being read answers as the Python window did (another page stays open)",
+        "crates/neodesk-shell/src/settings/window.rs",
+        "            Some(pending) => (self.is_open() || pending.present, pending.page.clone()),",
+        "            Some(pending) => (self.is_open(), pending.page.clone()),",
+        _pytest("tests/integration/test_warm.py", "-k", "surface_requests"),
+        r"assert \{'open': True\} == \{'open': False\}",
+    ),
 ]
 
 
