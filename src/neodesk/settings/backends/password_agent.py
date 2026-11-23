@@ -59,6 +59,17 @@ class Request:
             self.callback(self.agent, self.connection, secrets, error)
 
 
+def secret_flags(vpn: NMObject, key: str) -> int:
+    """A VPN secret's flags; a value that is not a number counts as none.
+
+    It used to escape as an exception, and NetworkManager's request was never answered.
+    """
+    try:
+        return int(vpn.get_data_item(f"{key}-flags") or 0)
+    except ValueError:
+        return 0
+
+
 def needed(connection: NMObject, setting_name: str, hints: list[str]) -> tuple[list[str], str]:
     """(secret keys to ask for, message from the VPN plugin); no keys means this agent cannot help."""
     if setting_name == NM.SETTING_VPN_SETTING_NAME:
@@ -69,7 +80,7 @@ def needed(connection: NMObject, setting_name: str, hints: list[str]) -> tuple[l
             kind = vpn.get_data_item("connection-type") or "password"
             keys = ["password"] if "password" in kind else []
         not_required = int(NM.SettingSecretFlags.NOT_REQUIRED)
-        return [k for k in keys if not int(vpn.get_data_item(f"{k}-flags") or 0) & not_required], message
+        return [k for k in keys if not secret_flags(vpn, k) & not_required], message
     if setting_name == WIFI_SECURITY:
         security = connection.get_setting_wireless_security()
         if security is not None and security.get_key_mgmt() in {"wpa-psk", "sae"}:
@@ -143,10 +154,22 @@ class Broker:
         withdraw: Callable[[prompt.Question], None],
         keyring: Keyring,
         save_flags: Callable[[Request, list[str], bool], None],
+        report: Callable[[str], None] = lambda _m: None,
     ) -> None:
-        """``ask``/``withdraw`` show and drop prompts; ``save_flags`` records saved/ask-every-time on the connection."""
+        """``ask``/``withdraw`` show and drop prompts; ``save_flags`` records saved/ask-every-time on the connection.
+
+        ``report`` tells the user what went wrong after the fact (a password the keyring would not keep).
+        """
         self.ask, self.withdraw, self.keyring, self.save_flags = ask, withdraw, keyring, save_flags
+        self.report = report
         self.pending: list[Request] = []
+
+    def store(self, uuid: str, name: str, setting: str, key: str, value: str) -> None:
+        """Save a secret; a keyring that refuses is reported (it used to escape, and the request went unanswered)."""
+        try:
+            self.keyring.put(uuid, setting, key, value, f"Network secret for {name}/{setting}/{key}")
+        except GLib.Error as err:
+            self.report(f"The password for {name} could not be saved: {err.message}")
 
     def handle(self, request: Request) -> None:
         """Answer ``request`` now or after the user answers the prompt."""
@@ -187,13 +210,7 @@ class Broker:
         uuid, name = request.connection.get_uuid(), request.connection.get_id()
         for key in keys:
             if answer.remember:
-                self.keyring.put(
-                    uuid,
-                    request.setting_name,
-                    key,
-                    answer.values[key],
-                    f"Network secret for {name}/{request.setting_name}/{key}",
-                )
+                self.store(uuid, name, request.setting_name, key, answer.values[key])
             else:
                 self.keyring.clear(uuid, request.setting_name, key)
         self.save_flags(request, keys, answer.remember)
@@ -266,13 +283,13 @@ class Agent(NM.SecretAgentOld):  # type: ignore[misc, no-any-unimported]  # libn
         if vpn is not None:
             for key in vpn.get_secret_keys() or []:
                 value = vpn.get_secret(key)
-                if value and int(vpn.get_data_item(f"{key}-flags") or 0) == int(NM.SettingSecretFlags.AGENT_OWNED):
-                    self.keyring.put(
+                if value and secret_flags(vpn, key) == int(NM.SettingSecretFlags.AGENT_OWNED):
+                    self.broker.store(
                         connection.get_uuid(),
+                        connection.get_id(),
                         NM.SETTING_VPN_SETTING_NAME,
                         key,
                         value,
-                        f"Network secret for {connection.get_id()}/vpn/{key}",
                     )
         callback(self, connection, None)
 
@@ -297,6 +314,7 @@ def start(client: NMObject, shown_by: prompt.Prompt, report: Callable[[str], Non
         shown_by.withdraw,
         keyring,
         lambda request, keys, saved: save_flags(client, request, keys, report, saved=saved),
+        report,
     )
 
     def initialised(source: NMObject, result: object, _data: object) -> None:
