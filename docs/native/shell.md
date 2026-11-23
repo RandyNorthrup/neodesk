@@ -47,8 +47,8 @@ The Python warm host ran every backend on its main loop: a D-Bus service that wa
 administrator prompt (up to two minutes for timedated) froze the dock, the launcher and the socket with it. Here a
 backend that waits holds up only Settings. Its thread starts with the desktop process (the agents answer
 NetworkManager and BlueZ from the start, as the Python host's did). The page an opening shows is prepared in an idle
-moment afterwards and the sheet drawn once offscreen (its fonts, glyphs and pipelines ready), so the first opening
-costs what a later one does; the other pages are built one at a time in idle moments once Settings has first been
+moment afterwards and the window realized (its surface and renderer made), so the first opening does not pay for
+them; the other pages are built one at a time in idle moments once Settings has first been
 opened, so the desktop's start pays nothing for them and a page switch does not wait for its page. A page asked for
 before it is built and read is shown when its first reading is in (the page on show stays until then): no frame
 shows a page without its values, and `stats` times the opening to that frame.

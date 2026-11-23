@@ -52,9 +52,8 @@ struct Inner {
     shown_once: Cell<bool>,
     /// A page asked for before it was built: shown once its first reading is in.
     pending: RefCell<Option<Pending>>,
-    /// The sheet (drawn offscreen once, when its first page is ready, so the first opening's frame is not the first).
-    sheet: gtk::Box,
-    rehearsed: Cell<bool>,
+    /// The window has been realized ahead of the first opening (see [`Settings::realize_later`]).
+    realized: Cell<bool>,
     /// The other pages are being built, one at a time in idle moments, since Settings was first opened.
     preparing: Cell<bool>,
     _css: gtk::CssProvider,
@@ -142,8 +141,7 @@ impl Settings {
                 hooks,
                 shown_once: Cell::new(false),
                 pending: RefCell::new(None),
-                sheet: sheet.clone(),
-                rehearsed: Cell::new(false),
+                realized: Cell::new(false),
                 preparing: Cell::new(false),
                 _css: css,
             }),
@@ -390,8 +388,8 @@ impl Settings {
                     if let Some(pending) = self.inner.pending.take() {
                         self.show_page_then(&pending.page, pending.present, pending.on_shown);
                     }
-                } else if !self.inner.rehearsed.get() && !self.is_open() && page.is_ready() {
-                    self.rehearse_later();
+                } else if !self.inner.realized.get() && !self.is_open() && page.is_ready() {
+                    self.realize_later();
                 }
             }
             Effect::PageMessage(page, message) => {
@@ -413,21 +411,18 @@ impl Settings {
         }
     }
 
-    /// Draw the sheet offscreen once, in an idle moment, with its prepared page: its fonts, glyphs, icons and
-    /// the renderer's pipelines are then ready, and the first opening costs what a later one does.
-    fn rehearse_later(&self) {
-        self.inner.rehearsed.set(true);
+    /// Realize the window in an idle moment once its prepared page has been read: its surface and renderer are
+    /// made then, not in the first opening's frame (the first opening took ~105 ms in the harness, now ~45). They
+    /// cost what the first opening would have added (~30 MB PSS); drawing the sheet offscreen as well saved ~15 ms
+    /// more but kept ~23 MB more for good, so it is not done.
+    fn realize_later(&self) {
+        self.inner.realized.set(true);
         let weak = Rc::downgrade(&self.inner);
         glib::idle_add_local_full(glib::Priority::LOW, move || {
-            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
-            if inner.surface.is_open() {
-                return glib::ControlFlow::Break; // already opened for real
-            }
-            WidgetExt::realize(inner.surface.window()); // its renderer, made now rather than in the first opening
-            if let Some(renderer) = inner.surface.window().renderer() {
-                let (_, natural) = inner.sheet.preferred_size();
-                inner.sheet.allocate(natural.width(), natural.height(), -1, None);
-                crate::ui::rehearse::draw(&renderer, &inner.sheet);
+            if let Some(inner) = weak.upgrade()
+                && !inner.surface.is_open()
+            {
+                WidgetExt::realize(inner.surface.window());
             }
             glib::ControlFlow::Break
         });
