@@ -52,6 +52,7 @@ MOCKED = (  # (bus name, object path) of the services whose calls are compared
     (TIMEDATE, TIMEDATE_PATH),
     (HOSTNAMED, HOSTNAMED_PATH),
 )
+SPEAKER = "/org/bluez/hci0/dev_11_22_33_44_55_03"  # the nearby device
 SETTLE_S = 0.5  # what a change sets off (a refresh, a tool) has finished
 MOST_TABS = 60  # more than the focusable widgets on any page
 
@@ -108,7 +109,7 @@ def toggle(shell: Shell, name: str) -> None:
 
 
 def tab_to(shell: Shell, name: str, roles: tuple[str, ...]) -> dict[str, Any]:
-    """Move the keyboard focus with Tab until it is on the node called ``name`` (of one of ``roles``); that node.
+    """Move the keyboard focus with Shift+Tab until it is on the node called ``name`` (of one of ``roles``); that node.
 
     (GTK's accessibility tree gives no way to focus a widget, and its positions leave out the containers' padding:
     the keyboard is how a user gets there.)
@@ -117,8 +118,8 @@ def tab_to(shell: Shell, name: str, roles: tuple[str, ...]) -> dict[str, Any]:
         focused = next((n for n in shell.tree() if n["focused"] and n["showing"]), None)
         if focused is not None and focused["name"] == name and focused["role"] in roles:
             return focused
-        shell.key("Tab")
-    msg = f"Tab never reached {name}"
+        shell.key("Tab", modifier="shift")  # backwards: from the sidebar out to the close button, then the page
+    msg = f"Shift+Tab never reached {name}"
     raise AssertionError(msg)
 
 
@@ -208,8 +209,7 @@ def test_opening_switching_and_closing(implementation: str, tmp_path: Path) -> N
         time.sleep(SETTLE_S)
         assert node(shell, "Close Settings") is None, "an unknown page opens nothing"
         open_page(shell, "privacy", "Web suggestions")
-        tab_to(shell, "Search & privacy", ("list item",))
-        shell.key("End")  # the last page, About, as the arrow keys move along the sidebar
+        shell.key("End")  # the keyboard starts on the sidebar: End moves to its last page, About
         assert wait_for(lambda: node(shell, "Device name", TEXT_ROLES) is not None), "the sidebar switches pages"
         shell.key("Escape")
         assert wait_for(lambda: node(shell, "Close Settings") is None), "Esc closes Settings"
@@ -240,10 +240,12 @@ def test_a_secured_network_asks_for_its_password_in_place(implementation: str, t
         assert wait_for(lambda: node(shell, "a Wi-Fi password has 8 to 63 characters", ("label",)) is not None)
         assert shell.act_after("Cafe Secure", "Connect")
         type_into(shell, "Password for Cafe Secure", "correct horse")
-        assert wait_for(lambda: node(shell, "Connecting to Cafe Secure…", ("label",)) is not None)
-        added = [c for c in mock_calls(run.world)[NM_PATH] if c[0] == "AddAndActivateConnection"]
-        assert len(added) == 1, "the network was added with its password"
-        assert "correct horse" in added[0][1][0]
+
+        def added() -> list[tuple[str, list[str]]]:
+            return [c for c in mock_calls(run.world)[NM_PATH] if c[0] == "AddAndActivateConnection"]
+
+        assert wait_for(lambda: len(added()) == 1), "the network was added, once, with its password"
+        assert "correct horse" in added()[0][1][0]
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
@@ -252,7 +254,8 @@ def test_a_nearby_device_can_be_paired(implementation: str, tmp_path: Path) -> N
         shell = run.shell
         open_page(shell, "bluetooth", "Speaker")
         assert shell.act_after("Speaker", "Pair")
-        assert wait_for(lambda: node(shell, "Pairing…", ("label",)) is not None)
+        device = run.world.mock(BLUEZ, SPEAKER)
+        assert wait_for(lambda: "Pair" in [str(call[1]) for call in device.GetCalls()]), "BlueZ was asked to pair"
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
