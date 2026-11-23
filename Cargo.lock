@@ -1002,14 +1002,19 @@ dependencies = [
 name = "neodesk-services"
 version = "0.1.0-dev.0"
 dependencies = [
+ "futures-channel",
+ "futures-util",
  "gio",
  "glib",
  "gtk4",
+ "indexmap",
  "neodesk-core",
+ "serde",
  "serde_json",
  "tempfile",
  "wait-timeout",
  "wp",
+ "zbus",
 ]
 
 [[package]]
@@ -1017,6 +1022,8 @@ name = "neodesk-shell"
 version = "0.1.0-dev.0"
 dependencies = [
  "fancy-regex",
+ "futures-channel",
+ "futures-util",
  "gio",
  "glib",
  "glib-unix",

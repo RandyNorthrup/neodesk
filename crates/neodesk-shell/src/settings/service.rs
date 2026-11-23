@@ -1,0 +1,403 @@
+//! Settings' own thread: the pages, their controls and their backends (`neodesk.settings.page`'s reading and writing).
+//!
+//! The thread runs a GLib main loop of its own, so backends follow their services (D-Bus signals, NetworkManager's
+//! cache, `pactl subscribe`) and answer their agents' calls there, as they did on the Python warm host's loop. It
+//! takes [`Command`]s one at a time, in the order GTK's thread sent them, and sends back [`Effect`]s: a page's
+//! layout when it is built, what its controls read, messages and prompts. A backend that waits (an administrator
+//! prompt, a slow tool) holds up only Settings, never the desktop's other surfaces or its socket.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use futures_channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use futures_util::StreamExt;
+use neodesk_core::paths::XdgDirs;
+
+use super::context::{Desktop, Outbox};
+use super::controls::{Control, PageSpec, RowRun, Section};
+use super::view::{
+    ActionId, Command, ControlId, ControlView, Effect, Input, Kind, PageView, Reading, RowActionView, RowView,
+    SectionView, Status, Value,
+};
+
+/// Builds every page (and what the pages share: backends, agents) on Settings' thread.
+pub type Pages = Box<dyn FnOnce(&Rc<Desktop>) -> Vec<PageSpec> + Send>;
+
+/// GTK's thread's handle on Settings' thread.
+#[derive(Clone)]
+pub struct Service {
+    commands: UnboundedSender<Command>,
+}
+
+impl Service {
+    /// Start Settings' thread: `pages` builds the pages there; effects come back through `effects`.
+    ///
+    /// # Errors
+    /// The thread could not be started.
+    pub fn start(dirs: XdgDirs, effects: UnboundedSender<Effect>, pages: Pages) -> std::io::Result<Self> {
+        let (commands, received) = mpsc::unbounded();
+        std::thread::Builder::new().name("neodesk-settings".to_owned()).spawn(move || {
+            run(dirs, Outbox::new(effects), pages, received);
+        })?;
+        Ok(Self { commands })
+    }
+
+    /// Send `command` to Settings' thread.
+    pub fn send(&self, command: Command) {
+        let _ = self.commands.unbounded_send(command); // the thread ends only with the process
+    }
+}
+
+fn run(dirs: XdgDirs, out: Outbox, pages: Pages, mut received: UnboundedReceiver<Command>) {
+    let context = glib::MainContext::new();
+    let main_loop = glib::MainLoop::new(Some(&context), false);
+    let ran = context.with_thread_default(|| {
+        let desktop = Desktop::new(dirs, out.clone());
+        let registry = Registry::new(Rc::clone(&desktop), pages(&desktop), out);
+        context.spawn_local(async move {
+            while let Some(command) = received.next().await {
+                registry.handle(command);
+            }
+        });
+        main_loop.run();
+    });
+    if let Err(err) = ran {
+        glib::g_critical!("neodesk-shell", "Settings could not start: {err}");
+    }
+}
+
+/// A Rows control's live actions.
+struct LiveRows {
+    actions: Vec<ActionId>,
+}
+
+/// A Group control's children as shown.
+struct LiveGroup {
+    labels: Vec<String>,
+    children: Vec<ControlId>,
+}
+
+/// One built page's controls.
+struct Built {
+    controls: HashMap<ControlId, Control>,
+    /// The controls with something to read, in the order the page built them (the Python page's refreshers).
+    order: Vec<ControlId>,
+    groups: HashMap<ControlId, LiveGroup>,
+    rows: HashMap<ControlId, LiveRows>,
+    actions: HashMap<ActionId, RowRun>,
+    meters: Vec<ControlId>,
+    next: u64,
+    shown: bool,
+}
+
+impl Built {
+    fn new() -> Self {
+        Self {
+            controls: HashMap::new(),
+            order: Vec::new(),
+            groups: HashMap::new(),
+            rows: HashMap::new(),
+            actions: HashMap::new(),
+            meters: Vec::new(),
+            next: 1,
+            shown: false,
+        }
+    }
+
+    fn number(&mut self) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        id
+    }
+
+    /// Register `control` (and, for the page's own controls, its place in the refresh order).
+    fn add(&mut self, control: Control, refreshed: bool) -> ControlView {
+        let id = self.number();
+        let kind = match &control {
+            Control::Toggle(_) => Kind::Toggle,
+            Control::Choice(_) => Kind::Choice,
+            Control::Slider(c) => {
+                Kind::Slider { minimum: c.minimum, maximum: c.maximum, step: c.step, unit: c.unit.clone() }
+            }
+            Control::Text(c) => Kind::Text { placeholder: c.placeholder.clone() },
+            Control::Items(c) => Kind::Items { reorderable: c.reorderable },
+            Control::Rows(c) => Kind::Rows { empty: c.empty.clone() },
+            Control::Action(c) => Kind::Action { destructive: c.destructive },
+            Control::Info(_) => Kind::Info,
+            Control::Meter(c) => {
+                self.meters.push(id);
+                Kind::Meter { level: c.level.clone() }
+            }
+            Control::Group(c) => {
+                self.groups.insert(id, LiveGroup { labels: Vec::new(), children: Vec::new() });
+                Kind::Group { empty: c.empty.clone() }
+            }
+            Control::Arrangement(_) => Kind::Arrangement,
+        };
+        if refreshed && reads(&control) {
+            self.order.push(id);
+        }
+        let view =
+            ControlView { id, label: control.label().to_owned(), description: control.description().to_owned(), kind };
+        self.controls.insert(id, control);
+        view
+    }
+
+    fn sections(&mut self, sections: Vec<Section>) -> Vec<SectionView> {
+        sections
+            .into_iter()
+            .map(|section| SectionView {
+                title: section.title,
+                controls: section.controls.into_iter().map(|control| self.add(control, true)).collect(),
+            })
+            .collect()
+    }
+
+    /// Forget a control and everything inside it.
+    fn remove(&mut self, id: ControlId) {
+        self.controls.remove(&id);
+        self.meters.retain(|m| *m != id);
+        if let Some(rows) = self.rows.remove(&id) {
+            for action in rows.actions {
+                self.actions.remove(&action);
+            }
+        }
+        if let Some(group) = self.groups.remove(&id) {
+            for child in group.children {
+                self.remove(child);
+            }
+        }
+    }
+}
+
+/// Whether a control has something to read on a refresh (an Action button and a meter do not).
+fn reads(control: &Control) -> bool {
+    !matches!(control, Control::Action(_) | Control::Meter(_))
+}
+
+struct Registry {
+    desktop: Rc<Desktop>,
+    specs: Vec<PageSpec>,
+    built: RefCell<HashMap<String, Built>>,
+    out: Outbox,
+}
+
+impl Registry {
+    fn new(desktop: Rc<Desktop>, specs: Vec<PageSpec>, out: Outbox) -> Self {
+        Self { desktop, specs, built: RefCell::new(HashMap::new()), out }
+    }
+
+    fn handle(&self, command: Command) {
+        match command {
+            Command::Build(page) => self.build(&page),
+            Command::Refresh { page, editing } => self.refresh(&page, Status::Keep, &editing),
+            Command::Set { page, control, input, editing } => {
+                let result = self.apply(&page, control, input);
+                self.refresh(&page, Status::Set(result.err().map(|err| err.0)), &editing);
+            }
+            Command::Press { page, control } => {
+                let found = self.control(&page, control);
+                if let Some(Control::Action(action)) = found {
+                    let message = match (action.run)() {
+                        Ok(message) => message,
+                        Err(err) => Some(err.0),
+                    };
+                    self.out.send(Effect::PageMessage(page, message));
+                }
+            }
+            Command::RowAction { page, action, text, editing } => {
+                let run = self.built.borrow().get(&page).and_then(|b| b.actions.get(&action).cloned());
+                if let Some(run) = run {
+                    let message = match run(text) {
+                        Ok(message) => message,
+                        Err(err) => Some(err.0),
+                    };
+                    self.refresh(&page, Status::Set(message), &editing);
+                }
+            }
+            Command::Shown { page, shown } => self.shown(&page, shown),
+            Command::Answer { question, answer } => self.desktop.answered(question, answer),
+        }
+    }
+
+    fn control(&self, page: &str, id: ControlId) -> Option<Control> {
+        self.built.borrow().get(page).and_then(|b| b.controls.get(&id).cloned())
+    }
+
+    /// Build `page` (the Python `Page()`: its sections, then a first refresh).
+    fn build(&self, page: &str) {
+        if self.built.borrow().contains_key(page) {
+            return;
+        }
+        let Some(spec) = self.specs.iter().find(|s| s.id == page).cloned() else { return };
+        let mut built = Built::new();
+        let basic = built.sections((spec.basic)());
+        let advanced = built.sections((spec.advanced)());
+        self.built.borrow_mut().insert(page.to_owned(), built);
+        self.out.send(Effect::Page(PageView { id: spec.id.clone(), title: spec.title.clone(), basic, advanced }));
+        self.refresh(page, Status::Keep, &[]);
+    }
+
+    fn apply(&self, page: &str, id: ControlId, input: Input) -> super::controls::Res<()> {
+        let Some(control) = self.control(page, id) else { return Ok(()) };
+        match (control, input) {
+            (Control::Toggle(c), Input::Bool(on)) => (c.set)(on),
+            (Control::Choice(c), Input::Text(value)) => (c.set)(value),
+            (Control::Slider(c), Input::Number(value)) => (c.set)(value),
+            (Control::Text(c), Input::Text(text)) => (c.set)(text),
+            (Control::Items(c), Input::List(items)) => (c.set)(items),
+            (Control::Arrangement(c), Input::Move(name, x, y)) => (c.r#move)(name, x, y),
+            _ => Ok(()),
+        }
+    }
+
+    fn shown(&self, page: &str, shown: bool) {
+        let meters: Vec<Control> = {
+            let mut built = self.built.borrow_mut();
+            let Some(built) = built.get_mut(page) else { return };
+            if built.shown == shown {
+                return;
+            }
+            built.shown = shown;
+            built.meters.iter().filter_map(|id| built.controls.get(id).cloned()).collect()
+        };
+        for meter in meters {
+            if let Control::Meter(meter) = meter {
+                if shown {
+                    (meter.start)();
+                } else {
+                    (meter.stop)();
+                    meter.level.set(0.0);
+                }
+            }
+        }
+    }
+
+    /// Read every control of `page` and send what they read, after `message` (see [`Effect::Readings`]).
+    fn refresh(&self, page: &str, message: Status, editing: &[ControlId]) {
+        let order = match self.built.borrow().get(page) {
+            Some(built) => built.order.clone(),
+            None => return,
+        };
+        let readings: Vec<Reading> = order.into_iter().map(|id| (id, self.read(page, id, editing))).collect();
+        self.out.send(Effect::Readings { page: page.to_owned(), message, readings });
+    }
+
+    fn read(&self, page: &str, id: ControlId, editing: &[ControlId]) -> Result<Value, String> {
+        let Some(control) = self.control(page, id) else { return Err(String::new()) };
+        let failed = |err: super::controls::SettingError| err.0;
+        Ok(match control {
+            Control::Toggle(c) => Value::Toggle((c.get)().map_err(failed)?),
+            Control::Choice(c) => {
+                let options = (c.options)().map_err(failed)?;
+                let current = (c.get)().map_err(failed);
+                Value::Choice { options, current }
+            }
+            Control::Slider(c) => Value::Slider((c.get)().map_err(failed)?),
+            Control::Text(c) => {
+                Value::Text(if editing.contains(&id) { None } else { Some((c.get)().map_err(failed)?) })
+            }
+            Control::Items(c) => {
+                let items = (c.get)().map_err(failed)?;
+                let mut described = Vec::with_capacity(items.len());
+                for item in items {
+                    let text = match &c.describe {
+                        Some(describe) => describe(&item).map_err(failed)?,
+                        None => item.clone(),
+                    };
+                    described.push((item, text));
+                }
+                Value::Items(described)
+            }
+            Control::Rows(c) => Value::Rows(self.rows(page, id, (c.rows)().map_err(failed)?)),
+            Control::Info(c) => Value::Info((c.get)().map_err(failed)?),
+            Control::Arrangement(c) => Value::Arrangement((c.screens)().map_err(failed)?),
+            Control::Group(c) => {
+                let controls = (c.controls)().map_err(failed)?;
+                return Ok(self.group(page, id, controls, editing));
+            }
+            Control::Action(_) | Control::Meter(_) => return Err(String::new()),
+        })
+    }
+
+    /// A Rows control's rows, their actions numbered (the previous reading's actions are forgotten).
+    fn rows(&self, page: &str, id: ControlId, rows: Vec<super::controls::Row>) -> Vec<RowView> {
+        let mut built = self.built.borrow_mut();
+        let Some(built) = built.get_mut(page) else { return Vec::new() };
+        if let Some(old) = built.rows.remove(&id) {
+            for action in old.actions {
+                built.actions.remove(&action);
+            }
+        }
+        let mut live = LiveRows { actions: Vec::new() };
+        let views = rows
+            .into_iter()
+            .map(|row| RowView {
+                actions: row
+                    .actions
+                    .into_iter()
+                    .map(|action| {
+                        let number = built.number();
+                        built.actions.insert(number, action.run);
+                        live.actions.push(number);
+                        RowActionView {
+                            id: number,
+                            label: action.label,
+                            text_hint: action.text_hint,
+                            secret: action.secret,
+                            destructive: action.destructive,
+                        }
+                    })
+                    .collect(),
+                title: row.title,
+                detail: row.detail,
+                icon: row.icon,
+                app_icon: row.app_icon,
+            })
+            .collect();
+        built.rows.insert(id, live);
+        views
+    }
+
+    /// A Group's reading: rebuilt only when the set of labels changed (so a slider being dragged survives), then
+    /// each child read in order until one fails, as the Python group refreshed its own refreshers.
+    fn group(&self, page: &str, id: ControlId, controls: Vec<Control>, editing: &[ControlId]) -> Value {
+        let labels: Vec<String> = controls.iter().map(|c| c.label().to_owned()).collect();
+        let (rebuilt, children) = {
+            let mut built = self.built.borrow_mut();
+            let Some(built) = built.get_mut(page) else {
+                return Value::Group { rebuilt: None, children: Vec::new(), problem: None };
+            };
+            let same = built.groups.get(&id).is_some_and(|g| g.labels == labels);
+            if same {
+                (None, built.groups.get(&id).map(|g| g.children.clone()).unwrap_or_default())
+            } else {
+                let old = built.groups.get(&id).map(|g| g.children.clone()).unwrap_or_default();
+                for child in old {
+                    built.remove(child);
+                }
+                let views: Vec<ControlView> = controls.into_iter().map(|c| built.add(c, false)).collect();
+                let children: Vec<ControlId> = views.iter().map(|v| v.id).collect();
+                built.groups.insert(id, LiveGroup { labels, children: children.clone() });
+                (Some(views), children)
+            }
+        };
+        let mut read = Vec::new();
+        let mut problem = None;
+        for child in children {
+            let Some(control) = self.control(page, child) else { continue };
+            if !reads(&control) {
+                continue;
+            }
+            match self.read(page, child, editing) {
+                Ok(value) => read.push((child, value)),
+                Err(err) => {
+                    problem = Some(err);
+                    break;
+                }
+            }
+        }
+        Value::Group { rebuilt, children: read, problem }
+    }
+}

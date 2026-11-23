@@ -1,0 +1,625 @@
+//! The building blocks of every Settings page: declarative controls bound to a backend (`neodesk.settings.controls`).
+//!
+//! A control says what it shows and how it reads and writes its value; the page renders it (switch, menu, slider,
+//! text field, list, button or read-only value), labels it for assistive technology, and re-reads the value when
+//! the page is shown so a change made elsewhere is visible. A setter that cannot apply the value returns a
+//! [`SettingError`]; the page shows the message and puts the control back to the real current value.
+//!
+//! Controls live on Settings' own thread (see [`super::service`]), with the backends they read: their functions are
+//! plain `Rc` closures, as the Python page's were plain callables. The window on GTK's thread sees only what they
+//! read ([`super::view`]).
+
+use std::fmt;
+use std::rc::Rc;
+
+/// The value was not applied (or could not be read); the message is shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingError(pub String);
+
+impl SettingError {
+    /// An error with `message`.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl fmt::Display for SettingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SettingError {}
+
+/// What a control's functions return.
+pub type Res<T> = Result<T, SettingError>;
+
+/// A function reading a value.
+pub type Get<T> = Rc<dyn Fn() -> Res<T>>;
+/// A function applying a value.
+pub type Set<T> = Rc<dyn Fn(T) -> Res<()>>;
+/// (value, label) pairs of a menu.
+pub type Options = Vec<(String, String)>;
+
+/// A reader of `T` from a closure.
+pub fn get<T>(f: impl Fn() -> Res<T> + 'static) -> Get<T> {
+    Rc::new(f)
+}
+
+/// A writer of `T` from a closure.
+pub fn set<T>(f: impl Fn(T) -> Res<()> + 'static) -> Set<T> {
+    Rc::new(f)
+}
+
+/// A reader that cannot fail.
+pub fn always<T>(f: impl Fn() -> T + 'static) -> Get<T> {
+    Rc::new(move || Ok(f()))
+}
+
+/// Fixed menu options from (value, label) pairs.
+#[must_use]
+pub fn options(pairs: &[(&str, &str)]) -> Options {
+    pairs.iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect()
+}
+
+/// An on/off switch.
+#[derive(Clone)]
+pub struct Toggle {
+    /// Its label.
+    pub label: String,
+    /// The current state.
+    pub get: Get<bool>,
+    /// Applies a new state.
+    pub set: Set<bool>,
+    /// The line under the label ("" for none).
+    pub description: String,
+}
+
+/// One of a fixed list of options: (value, label) pairs.
+#[derive(Clone)]
+pub struct Choice {
+    /// Its label.
+    pub label: String,
+    /// The options, read on every refresh.
+    pub options: Get<Options>,
+    /// The current value.
+    pub get: Get<String>,
+    /// Applies a chosen value.
+    pub set: Set<String>,
+    /// The line under the label.
+    pub description: String,
+}
+
+/// A number in a range.
+#[derive(Clone)]
+pub struct Slider {
+    /// Its label.
+    pub label: String,
+    /// The lowest value.
+    pub minimum: f64,
+    /// The highest value.
+    pub maximum: f64,
+    /// The step.
+    pub step: f64,
+    /// The current value.
+    pub get: Get<f64>,
+    /// Applies a new value.
+    pub set: Set<f64>,
+    /// Written after the number (" %", "x").
+    pub unit: String,
+    /// The line under the label.
+    pub description: String,
+}
+
+/// A line of text; `set` validates it.
+#[derive(Clone)]
+pub struct Text {
+    /// Its label.
+    pub label: String,
+    /// The current text.
+    pub get: Get<String>,
+    /// Applies typed text (on Enter).
+    pub set: Set<String>,
+    /// Shown while empty.
+    pub placeholder: String,
+    /// The line under the label.
+    pub description: String,
+}
+
+/// An editable list of strings (folders, pinned apps …): add, remove, reorder.
+#[derive(Clone)]
+pub struct Items {
+    /// Its label.
+    pub label: String,
+    /// The items.
+    pub get: Get<Vec<String>>,
+    /// Applies a changed list.
+    pub set: Set<Vec<String>>,
+    /// An item as people read it (None: the item itself).
+    pub describe: Option<Describe>,
+    /// The add button's label (the Python control's; no page asks for new items with a button of its own).
+    pub add_label: String,
+    /// Up and down buttons on each item.
+    pub reorderable: bool,
+    /// The line under the label.
+    pub description: String,
+}
+
+/// An item of a list as people read it.
+pub type Describe = Rc<dyn Fn(&str) -> Res<String>>;
+
+/// What a row action does with the row's text field (its text, "" without one); Some message to show.
+pub type RowRun = Rc<dyn Fn(String) -> Res<Option<String>>>;
+
+/// A button on a row; with `text_hint` the row first shows a field and passes its text to `run`.
+#[derive(Clone)]
+pub struct RowAction {
+    /// The button's label.
+    pub label: String,
+    /// What it does.
+    pub run: RowRun,
+    /// The field's placeholder (None: no field).
+    pub text_hint: Option<String>,
+    /// The field hides what is typed.
+    pub secret: bool,
+    /// Drawn as a dangerous action.
+    pub destructive: bool,
+}
+
+impl RowAction {
+    /// A plain button.
+    pub fn new(label: &str, run: impl Fn() -> Res<String> + 'static) -> Self {
+        Self {
+            label: label.to_owned(),
+            run: Rc::new(move |_text| run().map(Some)),
+            text_hint: None,
+            secret: false,
+            destructive: false,
+        }
+    }
+
+    /// A button that first shows a field (`hint`) and passes its text.
+    pub fn with_text(label: &str, hint: &str, run: impl Fn(String) -> Res<String> + 'static) -> Self {
+        Self {
+            label: label.to_owned(),
+            run: Rc::new(move |text| run(text).map(Some)),
+            text_hint: Some(hint.to_owned()),
+            secret: false,
+            destructive: false,
+        }
+    }
+
+    /// The field hides what is typed.
+    #[must_use]
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    /// Drawn as a dangerous action.
+    #[must_use]
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+}
+
+/// One line of a dynamic list (a network, a device): what it is and what can be done with it.
+#[derive(Clone)]
+pub struct Row {
+    /// Its title.
+    pub title: String,
+    /// The line under it ("" for none).
+    pub detail: String,
+    /// Its buttons.
+    pub actions: Vec<RowAction>,
+    /// A symbolic icon name, at text size ("" for none).
+    pub icon: String,
+    /// An app's own icon (a GIO icon string: a name or an image file), at app size ("" for none).
+    pub app_icon: String,
+}
+
+impl Row {
+    /// A row with a symbolic icon.
+    #[must_use]
+    pub fn new(title: &str, detail: &str, actions: Vec<RowAction>, icon: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            detail: detail.to_owned(),
+            actions,
+            icon: icon.to_owned(),
+            app_icon: String::new(),
+        }
+    }
+}
+
+/// A list that changes on its own (networks in range, nearby devices); re-read on every refresh.
+#[derive(Clone)]
+pub struct Rows {
+    /// Its label.
+    pub label: String,
+    /// The rows.
+    pub rows: Get<Vec<Row>>,
+    /// Shown when there are none.
+    pub empty: String,
+    /// The line under the label.
+    pub description: String,
+}
+
+/// A button that does something now; Some message to show.
+#[derive(Clone)]
+pub struct Action {
+    /// Its label (also the button's).
+    pub label: String,
+    /// What it does.
+    pub run: Get<Option<String>>,
+    /// The line under the label.
+    pub description: String,
+    /// Drawn as a dangerous action.
+    pub destructive: bool,
+}
+
+/// A read-only value.
+#[derive(Clone)]
+pub struct Info {
+    /// Its label.
+    pub label: String,
+    /// The value.
+    pub get: Get<String>,
+}
+
+/// A live level (0 to 1), read only while the page is on screen; `start`/`stop` run on show and hide.
+#[derive(Clone)]
+pub struct Meter {
+    /// Its label.
+    pub label: String,
+    /// Where the level is kept (written by whatever measures it, read by the page ten times a second).
+    pub level: Level,
+    /// Starts measuring.
+    pub start: Rc<dyn Fn()>,
+    /// Stops measuring.
+    pub stop: Rc<dyn Fn()>,
+    /// The line under the label.
+    pub description: String,
+}
+
+/// A level from 0 to 1 shared between whatever measures it and the page that shows it.
+#[derive(Debug, Clone, Default)]
+pub struct Level(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl Level {
+    /// The level now.
+    #[must_use]
+    pub fn get(&self) -> f64 {
+        f64::from_bits(self.0.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Set the level.
+    pub fn set(&self, value: f64) {
+        self.0.store(value.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Controls that come and go with the system (one volume slider per playing app); re-read on every refresh.
+#[derive(Clone)]
+pub struct Group {
+    /// Its label.
+    pub label: String,
+    /// The controls.
+    pub controls: Get<Vec<Control>>,
+    /// Shown when there are none.
+    pub empty: String,
+    /// The line under the label.
+    pub description: String,
+}
+
+/// One screen in an Arrangement, in logical pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    /// Its output name.
+    pub name: String,
+    /// Left edge.
+    pub x: i64,
+    /// Top edge.
+    pub y: i64,
+    /// Width.
+    pub width: i64,
+    /// Height.
+    pub height: i64,
+}
+
+/// Screens to drag into place; `move` gets the new top-left corner of the screen that was dropped.
+#[derive(Clone)]
+pub struct Arrangement {
+    /// Its label.
+    pub label: String,
+    /// The screens.
+    pub screens: Get<Vec<Screen>>,
+    /// Places a screen.
+    pub r#move: Rc<dyn Fn(String, i64, i64) -> Res<()>>,
+    /// The line under the label.
+    pub description: String,
+}
+
+/// Any control.
+#[derive(Clone)]
+pub enum Control {
+    /// An on/off switch.
+    Toggle(Toggle),
+    /// A menu.
+    Choice(Choice),
+    /// A slider.
+    Slider(Slider),
+    /// A text field.
+    Text(Text),
+    /// An editable list.
+    Items(Items),
+    /// A live list.
+    Rows(Rows),
+    /// A button.
+    Action(Action),
+    /// A read-only value.
+    Info(Info),
+    /// A live level.
+    Meter(Meter),
+    /// Controls that come and go.
+    Group(Group),
+    /// Screens to drag.
+    Arrangement(Arrangement),
+}
+
+impl Control {
+    /// Its label.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Toggle(c) => &c.label,
+            Self::Choice(c) => &c.label,
+            Self::Slider(c) => &c.label,
+            Self::Text(c) => &c.label,
+            Self::Items(c) => &c.label,
+            Self::Rows(c) => &c.label,
+            Self::Action(c) => &c.label,
+            Self::Info(c) => &c.label,
+            Self::Meter(c) => &c.label,
+            Self::Group(c) => &c.label,
+            Self::Arrangement(c) => &c.label,
+        }
+    }
+
+    /// The line under its label ("" for none; a read-only value has none).
+    #[must_use]
+    pub fn description(&self) -> &str {
+        match self {
+            Self::Toggle(c) => &c.description,
+            Self::Choice(c) => &c.description,
+            Self::Slider(c) => &c.description,
+            Self::Text(c) => &c.description,
+            Self::Items(c) => &c.description,
+            Self::Rows(c) => &c.description,
+            Self::Action(c) => &c.description,
+            Self::Meter(c) => &c.description,
+            Self::Group(c) => &c.description,
+            Self::Arrangement(c) => &c.description,
+            Self::Info(_) => "",
+        }
+    }
+
+    /// The Python control class's name (`Toggle`, `Choice` …), as the structure goldens write it.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Toggle(_) => "Toggle",
+            Self::Choice(_) => "Choice",
+            Self::Slider(_) => "Slider",
+            Self::Text(_) => "Text",
+            Self::Items(_) => "Items",
+            Self::Rows(_) => "Rows",
+            Self::Action(_) => "Action",
+            Self::Info(_) => "Info",
+            Self::Meter(_) => "Meter",
+            Self::Group(_) => "Group",
+            Self::Arrangement(_) => "Arrangement",
+        }
+    }
+}
+
+/// Builders with Python's keyword defaults, so pages read as the Python pages did.
+pub mod build {
+    use super::{
+        Action, Arrangement, Choice, Control, Describe, Get, Group, Info, Items, Options, Res, Row, Rows, Screen, Set,
+        Slider, Text, Toggle,
+    };
+    use std::rc::Rc;
+
+    /// `c.Toggle(label, get, set, description)`.
+    pub fn toggle(label: &str, get: Get<bool>, set: Set<bool>, description: &str) -> Control {
+        Control::Toggle(Toggle { label: label.to_owned(), get, set, description: description.to_owned() })
+    }
+
+    /// `c.Choice(label, options, get, set, description)`.
+    pub fn choice(
+        label: &str,
+        options: Get<Options>,
+        get: Get<String>,
+        set: Set<String>,
+        description: &str,
+    ) -> Control {
+        Control::Choice(Choice { label: label.to_owned(), options, get, set, description: description.to_owned() })
+    }
+
+    /// `c.Slider(label, minimum, maximum, step, get, set, unit=, description=)`.
+    #[allow(clippy::too_many_arguments)] // Python's positional and keyword arguments, in order
+    pub fn slider(
+        label: &str,
+        minimum: f64,
+        maximum: f64,
+        step: f64,
+        get: Get<f64>,
+        set: Set<f64>,
+        unit: &str,
+        description: &str,
+    ) -> Control {
+        Control::Slider(Slider {
+            label: label.to_owned(),
+            minimum,
+            maximum,
+            step,
+            get,
+            set,
+            unit: unit.to_owned(),
+            description: description.to_owned(),
+        })
+    }
+
+    /// `c.Text(label, get, set, placeholder=, description=)`.
+    pub fn text(label: &str, get: Get<String>, set: Set<String>, placeholder: &str, description: &str) -> Control {
+        Control::Text(Text {
+            label: label.to_owned(),
+            get,
+            set,
+            placeholder: placeholder.to_owned(),
+            description: description.to_owned(),
+        })
+    }
+
+    /// `c.Items(label, get, set, describe=, reorderable=, description=)` (no add button, "Add…" its label).
+    pub fn items(
+        label: &str,
+        get: Get<Vec<String>>,
+        set: Set<Vec<String>>,
+        describe: Option<Describe>,
+        reorderable: bool,
+        description: &str,
+    ) -> Control {
+        Control::Items(Items {
+            label: label.to_owned(),
+            get,
+            set,
+            describe,
+            add_label: "Add…".to_owned(),
+            reorderable,
+            description: description.to_owned(),
+        })
+    }
+
+    /// `c.Rows(label, rows, empty, description)`; Python's default `empty` is "Nothing here".
+    pub fn rows(label: &str, rows: Get<Vec<Row>>, empty: &str, description: &str) -> Control {
+        Control::Rows(Rows {
+            label: label.to_owned(),
+            rows,
+            empty: empty.to_owned(),
+            description: description.to_owned(),
+        })
+    }
+
+    /// `c.Action(label, run, description, destructive)`.
+    pub fn action(label: &str, run: Get<Option<String>>, description: &str, destructive: bool) -> Control {
+        Control::Action(Action { label: label.to_owned(), run, description: description.to_owned(), destructive })
+    }
+
+    /// `c.Info(label, get)`.
+    pub fn info(label: &str, get: Get<String>) -> Control {
+        Control::Info(Info { label: label.to_owned(), get })
+    }
+
+    /// `c.Group(label, controls, empty, description)`.
+    pub fn group(label: &str, controls: Get<Vec<Control>>, empty: &str, description: &str) -> Control {
+        Control::Group(Group {
+            label: label.to_owned(),
+            controls,
+            empty: empty.to_owned(),
+            description: description.to_owned(),
+        })
+    }
+
+    /// `c.Arrangement(label, screens, move, description)`.
+    pub fn arrangement(
+        label: &str,
+        screens: Get<Vec<Screen>>,
+        r#move: Rc<dyn Fn(String, i64, i64) -> Res<()>>,
+        description: &str,
+    ) -> Control {
+        Control::Arrangement(Arrangement {
+            label: label.to_owned(),
+            screens,
+            r#move,
+            description: description.to_owned(),
+        })
+    }
+
+    /// Python's default `empty` for Rows and Group.
+    pub const NOTHING_HERE: &str = "Nothing here";
+}
+
+/// A titled group of controls.
+#[derive(Clone)]
+pub struct Section {
+    /// Its title (shown in capitals).
+    pub title: String,
+    /// Its controls.
+    pub controls: Vec<Control>,
+}
+
+impl Section {
+    /// A section.
+    #[must_use]
+    pub fn new(title: &str, controls: Vec<Control>) -> Self {
+        Self { title: title.to_owned(), controls }
+    }
+}
+
+/// The sections of one part of a page, read when the page is built.
+pub type Sections = Rc<dyn Fn() -> Vec<Section>>;
+
+/// A Settings page: Basic sections shown first, Advanced sections in an expandable area.
+#[derive(Clone)]
+pub struct PageSpec {
+    /// Its id (`neodesk settings PAGE`).
+    pub id: String,
+    /// Its title.
+    pub title: String,
+    /// Its sidebar icon.
+    pub icon: String,
+    /// The Basic sections.
+    pub basic: Sections,
+    /// The Advanced sections (none: no expander).
+    pub advanced: Sections,
+}
+
+impl PageSpec {
+    /// A page with Basic and Advanced sections.
+    pub fn new(
+        id: &str,
+        title: &str,
+        icon: &str,
+        basic: impl Fn() -> Vec<Section> + 'static,
+        advanced: impl Fn() -> Vec<Section> + 'static,
+    ) -> Self {
+        Self {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            icon: icon.to_owned(),
+            basic: Rc::new(basic),
+            advanced: Rc::new(advanced),
+        }
+    }
+
+    /// A page with Basic sections only.
+    pub fn basic_only(id: &str, title: &str, icon: &str, basic: impl Fn() -> Vec<Section> + 'static) -> Self {
+        Self::new(id, title, icon, basic, Vec::new)
+    }
+}
+
+/// Python's `f"{value:g}"`: a number in its shortest general form (6 significant digits).
+#[must_use]
+pub fn fmt_g(value: f64) -> String {
+    neodesk_core::pyrepr::format_g(value)
+}
+
+/// Python's `round(value, digits)` (round half to even on the binary value, as Python rounds).
+#[must_use]
+pub fn round_to(value: f64, digits: usize) -> f64 {
+    neodesk_core::pyrepr::round_digits(value, digits)
+}

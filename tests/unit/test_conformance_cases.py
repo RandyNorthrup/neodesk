@@ -20,6 +20,9 @@ MAKERS = {
     "osd_cases.json": "make_osd_cases.py",
     "power_menu_cases.json": "make_power_menu_cases.py",
     "switcher_cases.json": "make_switcher_cases.py",
+    "settings_connected_cases.json": "make_settings_connected_cases.py",
+    "settings_system_cases.json": "make_settings_system_cases.py",
+    "settings_personal_cases.json": "make_settings_personal_cases.py",
 }
 TIMEOUT_S = 120
 

@@ -92,7 +92,6 @@ fn main() -> ExitCode {
         held.replace(Some(app.hold())); // resident: stay alive with no windows
     });
     let status = app.run_with_args::<&str>(&[]);
-    shell.stop();
     serving_source.remove(); // the socket goes with the last reference to it, which this watch held
     drop(listening);
     if status == glib::ExitCode::SUCCESS { ExitCode::SUCCESS } else { ExitCode::FAILURE }

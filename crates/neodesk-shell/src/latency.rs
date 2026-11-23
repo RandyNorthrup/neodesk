@@ -122,18 +122,6 @@ impl Latency {
     }
 }
 
-/// The figures of `stats` from another process merged into these (the Python helper's surfaces).
-#[must_use]
-pub fn merged(own: Map<String, Value>, other: Option<&Value>) -> Map<String, Value> {
-    let mut all = own;
-    if let Some(Value::Object(theirs)) = other {
-        for (kind, figures) in theirs {
-            all.entry(kind.clone()).or_insert_with(|| figures.clone());
-        }
-    }
-    all
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -168,13 +156,5 @@ mod tests {
         assert_eq!(started_of(&args(json!({"started": true}))), None);
         assert_eq!(started_of(&args(json!({"started": "3"}))), None);
         assert_eq!(started_of(&args(json!({}))), None);
-    }
-
-    #[test]
-    fn the_helpers_figures_join_without_replacing_these() {
-        let own = json!({"dock": {"count": 1}}).as_object().cloned().unwrap();
-        let theirs = json!({"dock": {"count": 9}, "osd": {"count": 2}});
-        let all = merged(own, Some(&theirs));
-        assert_eq!(counts(&all), HashMap::from([("dock".to_owned(), 1), ("osd".to_owned(), 2)]));
     }
 }
