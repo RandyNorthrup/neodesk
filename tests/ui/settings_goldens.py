@@ -55,6 +55,9 @@ SHEET_LEFT = 170  # the sheet's left edge: (1280 - 940) / 2
 # Controls whose values come from this computer (its backlights, its clock), wherever a page shows them.
 FROM_THIS_COMPUTER = {("Brightness", "slider"), ("Keyboard backlight", "slider"), ("Date and time", "text")}
 PADDING_PX = 50
+# The page's overlay scrollbar: GTK shows it for a while after a scroll and sometimes leaves it shown; where the page
+# is scrolled to is in the rest of the picture.
+SCROLLBAR = (1012, 100, 16, 620)
 MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 120), (VALUES[0], 400, VALUES[1] - VALUES[0], 240)],
 }
@@ -140,7 +143,7 @@ def machine_values(shell: Shell) -> list[tuple[int, int, int, int]]:
 
 def masked(screen: Screen, scene: str, found: list[tuple[int, int, int, int]] | None = None) -> Screen:
     """``screen`` with the places of :data:`MASKS` and ``found`` blanked (black)."""
-    boxes = [*MASKS.get(scene, []), *(found or [])]
+    boxes = [SCROLLBAR, *MASKS.get(scene, []), *(found or [])]
     if not boxes:
         return screen
     pixels = bytearray(screen.pixels)
