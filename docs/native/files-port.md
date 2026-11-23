@@ -24,18 +24,83 @@ its **only** file manager:
    NeoDesk's file index (the same index the launcher uses), and shares thumbnails and the trash with the rest of
    the desktop.
 
-Owner decisions so far (kept):
+In this document "Files" names the Windows program being ported. The port itself is called **File Explorer**,
+and that is the only name a user ever sees (see the branding rule below).
 
-- 2026-11-23: a native port inside NeoDesk; the goal above.
-- 2026-11-23: **no git integration** (listed as dropped, with no mapping, phase or question; libgit2 is not used).
-- 2026-11-23: dropped WIN-07 (splash screen), WIN-09 (keep running in the background / tray icon / start at login)
-  and WIN-13 (F1 help); kept WIN-14 (jump list), emulated on the dock.
-- 2026-11-23: "pin to start = pin to dock" (OPS-36): Windows' Start and taskbar concepts map to NeoDesk's dock,
-  launcher and All applications wherever there is a natural match.
-- 2026-11-23: "pin to favorites as well": pinning to the sidebar's favourites (Quick access) stays a core feature
-  next to Pin to dock, both in the context menu, as on Windows.
+## Final owner decisions (2026-11-23)
 
-Everything else that needs the owner is in [Decisions needed](#decisions-needed) (Q1 to Q28).
+The plan is final. Every decision, one line each:
+
+- **Scope:** a native Rust + GTK 4 port of Files inside NeoDesk, as File Explorer, the system's only file manager.
+- **Git:** no git integration; GIT-01…07, COL-09 and STAT-03 dropped; libgit2 not used.
+- **Dropped features (owner):** WIN-07 splash screen; WIN-09 and SET-ADV-02 keep running in the background, tray
+  icon, start at login; WIN-13 and KEY-39 F1 help; NAV-07 and KEY-16 command palette (Ctrl+Shift+P); FIRST-02
+  what's new and the "Release notes" command; SET-ABT-01 About page.
+- **Kept features:** every other optional feature of the checklist (159 of 162).
+- **Windows features:** emulated with their closest Linux meaning; only the seven listed under
+  [What is still dropped](#what-is-still-dropped-and-why) are dropped, for lack of any Linux meaning.
+- **Jump list (WIN-14):** kept, emulated as the File Explorer dock icon's right-click menu.
+- **Pin to Start (OPS-36):** "pin to start = pin to dock": Pin to dock / Unpin from dock for folders, files and apps.
+- **Favorites:** "pin to favorites as well": Pin to Sidebar (folders) and Add to Favorites (files) are core, next to
+  Pin to dock in the context menu.
+- **Branding (overrides Q7), in the owner's words:** "make sure all of the files links and branding and about stuff
+  goes away we will call it file explorer in OS". See the rule below.
+- **Q1 Brief:** amend `PROJECT_BRIEF.md` (File Explorer replaces Thunar; its light theme allowed; Files/Explorer is
+  the look reference); English only, no telemetry, no update checks stay.
+- **Q2 Light/dark:** both Fluent palettes; "System default" follows the desktop's colour-scheme preference; default
+  dark; Ctrl+Alt+T toggles.
+- **Q3 Accent:** the NeoDesk theme's accent on Fluent's neutral greys.
+- **Q4 Backdrop:** Mica Alt by default, drawn from the wallpaper at the window's position; all five options kept.
+- **Q5 Fonts and icons:** Selawik and Fluent UI System Icons by default; the font setting can use another font.
+- **Q6 File icons:** a Windows 11-style icon theme in File Explorer; the rest of the desktop unchanged unless the
+  owner asks.
+- **Q7 Name:** superseded by the branding rule: "File Explorer" everywhere, no attribution or links in the UI.
+- **Q8 Settings:** options in `config.toml` `[explorer]`; state in `$XDG_STATE_HOME/neodesk/explorer/`;
+  export/import in Files' JSON format.
+- **Q9 Pins:** pinned folders in GTK bookmarks; pinned files (Favorites) in
+  `$XDG_DATA_HOME/neodesk/explorer/favorites`.
+- **Q10 Tags:** tag ids in the `user.neodesk.tags` extended attribute, indexed by `neodesk-indexer`.
+- **Q11 Archives:** libarchive; split parts, dictionary size, word size and 7z passwords dropped.
+- **Q12 Hidden items:** Hidden attribute emulated with `.hidden` (real attribute on Windows drives); both settings
+  kept; "Show dot files" off by default.
+- **Q13 Drive letters:** yes; C: is the system drive; letters remembered per drive; `C:\…` accepted.
+- **Q14 Packages:** `gvfs-smb`, `gvfs-wsdd`, `gvfs-mtp`, `gvfs-gphoto2`, `ffmpegthumbnailer` installed with
+  `pacman -S` when their phase starts; cloud support for the services the owner names.
+- **Q15 Shortcuts and protocols:** symlinks and `.desktop` launchers with arrow overlays; `.lnk` followed on Windows
+  drives; SFTP, SMB and WebDAV allowed.
+- **Q16 Dock:** `pinned` accepts folder and file paths (both docks); dock tiles get a right-click menu, its look
+  agreed with the owner before it is built.
+- **Q17 Minimise:** emulated (hidden special workspace; restored from the dock or the switcher).
+- **Q18 Process:** resident as part of the desktop, like `explorer.exe`, with nothing visible in the background.
+- **Q19 Previews:** WebKitGTK 6 installed in Phase 2 for HTML; Office previews only if the owner uses Office files.
+- **Q20 Run as administrator:** programs and scripts as root in kitty after polkit; documents through `admin://`.
+- **Q21 File dialog:** File Explorer is the system Open/Save dialog through the FileChooser portal (Phase 5).
+- **Q22 Share:** hidden until LocalSend is installed; then nearby sharing and email.
+- **Q23 Contents search:** full-text index in `neodesk-indexer` in Phase 4, also used by the launcher.
+- **Q24 Property editing:** audio (tags, cover) and pictures (title, comment, rating, remove location and camera
+  data); other types read-only.
+- **Q25 What's new:** superseded: FIRST-02 is dropped, so there is no what's-new tab.
+- **Q26 Thunar:** uninstalled at the end of Phase 1 after a day of use, with a rollback from the package cache;
+  NeoDesk's Thunar-only theme parts retired.
+- **Q27 Verification:** `dotnet-sdk` installed as a development tool for conformance cases; a scripted Files capture
+  if a Windows PC becomes available.
+- **Q28 "This PC":** Files' wording, "Drives", kept.
+
+### The branding rule
+
+- The name a user sees is **File Explorer**, everywhere: window title, application name, desktop entry
+  (`org.neodesk.FileExplorer.desktop`, `Name=File Explorer`), the dock, the launcher, All applications, the
+  Open/Save dialog's titles, Settings headings, notifications and messages. Every one of Files' 1 530 strings that
+  names the product ("Files", "Files Community") is rewritten to "File Explorer" or reworded; a test scans the
+  string table and every rendered surface's accessibility tree for "Files Community", "files.community" and the
+  product name "Files".
+- There is no About page, no "based on" line, no Files logo, and no link to files.community, GitHub, Discord,
+  Crowdin, documentation, sponsorship, reviews, the store or the privacy policy anywhere in the UI
+  (`Constants.ExternalUrl` is not ported).
+- Command and ids follow the name: `neodesk explorer`, application id `org.neodesk.FileExplorer`,
+  `neodesk migrate --explorer`, crates `neodesk-explorer` and `neodesk-explorer-core`.
+- The licences are honoured invisibly (see [Licensing](#licensing-and-attribution)): notices in the source files
+  and licence texts in `/usr/share/licenses/neodesk/`, nothing in the UI.
 
 ## Contents
 
@@ -45,13 +110,13 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 4. [Keyboard shortcuts](#keyboard-shortcuts)
 5. [Windows concepts and their NeoDesk counterparts](#windows-concepts-and-their-neodesk-counterparts)
 6. [Back-end map](#back-end-map)
-7. [Decisions needed](#decisions-needed)
+7. [Decisions and their reasons](#decisions-and-their-reasons)
 8. [What is still dropped, and why](#what-is-still-dropped-and-why)
 9. [Look and verification](#look-and-verification)
 10. [Licensing and attribution](#licensing-and-attribution)
 11. [Architecture and crate layout](#architecture-and-crate-layout)
 12. [Phases](#phases), including Thunar's removal
-13. [Optional extras: the pruning checklist](#optional-extras-the-pruning-checklist)
+13. [The owner's checklist](#the-owners-checklist)
 
 ## Reference source
 
@@ -76,8 +141,7 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 - **ID**: area prefix and number; stable (a dropped item keeps its id).
 - **What it is**: one plain-English line.
 - **Tier**: **Core** (the file manager does not work without it, or the owner made it core; Phase 1) or
-  **Optional** (an extra that can be cut on its own; all optional rows are in the
-  [pruning checklist](#optional-extras-the-pruning-checklist)).
+  **Optional** (an extra the owner reviewed; see [the owner's checklist](#the-owners-checklist)).
 - **Files source**: where it lives in Files.
 - **On Linux / in NeoDesk**: what the port does.
 - **Class**:
@@ -102,11 +166,11 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 | WIN-05 | Full screen (F11) | Optional | `Actions/Global/ToggleFullScreenAction.cs` | `gtk_window_fullscreen` | Direct |
 | WIN-06 | Compact overlay: a small window that stays on top (Ctrl+Alt+Up / Ctrl+Alt+Down / F12) | Optional | `Actions/Global/{Enter,Exit,Toggle}CompactOverlayAction.cs` | Float, pin and resize the window through `neodesk-services::compositor` | Adapted |
 | WIN-07 | Splash screen while starting | — | `App/Views/SplashScreenPage.xaml` | Dropped by the owner (2026-11-23) | Dropped (owner) |
-| WIN-08 | Reopens last session's tabs, and recovers tabs after a crash | Core | `GeneralSettingsService.{ContinueLastSessionOnStartUp,LastSessionTabList,LastCrashedTabList}` | Same, under `$XDG_STATE_HOME/neodesk/files/` | Direct |
+| WIN-08 | Reopens last session's tabs, and recovers tabs after a crash | Core | `GeneralSettingsService.{ContinueLastSessionOnStartUp,LastSessionTabList,LastCrashedTabList}` | Same, under `$XDG_STATE_HOME/neodesk/explorer/` | Direct |
 | WIN-09 | Keep running after the last window closes; tray icon; "still running" notification; start at login | — | `GeneralSettingsService.{CloseToBackground,ShowSystemTrayIcon}`, `Server/Tray/` | Dropped by the owner (2026-11-23). The process itself stays part of the desktop, as `explorer.exe` does on Windows (→ Q18) | Dropped (owner) |
-| WIN-10 | The system's file manager: every folder opens in Files | Core | `App/Views/Settings/AdvancedPage.xaml`, `Files.App.Launcher/` | `inode/directory` default, `org.freedesktop.FileManager1` (ShowFolders, ShowItems, ShowItemProperties), Super+F and Super+E (Windows' key), set by `neodesk migrate --files`; Thunar removed (Phase 1) | Adapted |
+| WIN-10 | The system's file manager: every folder opens in Files | Core | `App/Views/Settings/AdvancedPage.xaml`, `Files.App.Launcher/` | `inode/directory` default, `org.freedesktop.FileManager1` (ShowFolders, ShowItems, ShowItemProperties), Super+F and Super+E (Windows' key), set by `neodesk migrate --explorer`; Thunar removed (Phase 1) | Adapted |
 | WIN-11 | The Open and Save dialog of every other app (on Windows, Explorer *is* the file dialog) | Core | `Files.App.OpenDialog/`, `Files.App.SaveDialog/` | An `xdg-desktop-portal` FileChooser back end (`org.freedesktop.impl.portal.FileChooser`) drawn by Files; apps that do not use the portal are pointed at it (→ Q21) | Adapted |
-| WIN-12 | Log file and commands to open it (Ctrl+. / Ctrl+Shift+.) | Optional | `Actions/Open/OpenLogFile{,Location}Action.cs` | Log under `$XDG_STATE_HOME/neodesk/files/` and in the journal | Adapted |
+| WIN-12 | Log file and commands to open it (Ctrl+. / Ctrl+Shift+.) | Optional | `Actions/Open/OpenLogFile{,Location}Action.cs` | Log under `$XDG_STATE_HOME/neodesk/explorer/` and in the journal | Adapted |
 | WIN-13 | Help (F1) opens Files' online documentation | — | `Actions/Global/OpenHelpAction.cs` | Dropped by the owner (2026-11-23) | Dropped (owner) |
 | WIN-14 | Jump list: recent and pinned folders on the taskbar icon's menu | Optional | `Server/Catalogs/JumpListCatalog.cs`, `Server/Services/JumpListService.cs` | The Files icon on the dock gets a right-click menu with pinned and recent folders, "New window" and "Unpin from dock" (→ Q16) | Emulated |
 
@@ -136,7 +200,7 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 | NAV-04 | Address bar as clickable steps (breadcrumbs), a chevron per step listing subfolders, "…" for long paths | Core | `Controls/BreadcrumbBar/`, `Controls/Omnibar/` | Translated | Direct |
 | NAV-05 | Click the bar or Ctrl+L / Alt+D to type a path, with folder suggestions and history | Core | `EditPathAction.cs`, `App/ViewModels/UserControls/NavigationToolbarViewModel.cs` | Same; Linux paths and URIs (`~`, `smb://`, `sftp://`, `ftp://`, `trash:///`) | Adapted |
 | NAV-06 | Folder aliases ("downloads" goes to the folder) and special pages (Home, Settings) | Optional | `GoToFolderAliasAction.cs` | Same; default aliases from the XDG user folders | Direct |
-| NAV-07 | Command palette (Ctrl+Shift+P) | Optional | `OpenCommandPaletteAction.cs` | Same | Direct |
+| NAV-07 | Command palette (Ctrl+Shift+P) | — | `OpenCommandPaletteAction.cs` | Dropped by the owner (2026-11-23) | Dropped (owner) |
 | NAV-08 | Search in the address bar (see SRCH) | Core | Omnibar search mode | See SRCH | Direct |
 | NAV-09 | Status center button with a progress ring (see STAT) | Core | `NavigationToolbar.xaml` | See STAT | Direct |
 | NAV-10 | Shelf button in the address bar (setting) | Optional | `AppearanceSettingsService.ShowShelfPaneToggleButton` | Same | Direct |
@@ -169,9 +233,9 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 | SB-02 | Icons-only or pop-over sidebar when the window is narrow | Core | `Controls/Sidebar/SidebarDisplayMode.cs` | Same breakpoints | Direct |
 | SB-03 | "Home" at the top | Core | `SidebarViewModel.cs` | Same | Direct |
 | SB-04 | Pinned folders (Quick access): "Pin to Sidebar" / "Unpin", drag to reorder | Core | `App/Utils/Global/QuickAccessManager.cs`, `Actions/Sidebar/{Pin,Unpin}FolderToSidebarAction.cs`, `Server/Services/PinnedFoldersService.cs` | GTK bookmarks (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`), so other apps' dialogs show them too, as Quick access shows in Windows' dialogs (→ Q9) | Adapted |
-| SB-17 | Pinned files (Favorites): "Add to Favorites" / "Remove from Favorites" on files, shown after the pinned folders | Core | not in Files (Files pins folders only; Windows 11 Explorer has Favorites) | Files' own list `$XDG_DATA_HOME/neodesk/files/favorites` (one URI per line) (→ Q9) | Emulated |
+| SB-17 | Pinned files (Favorites): "Add to Favorites" / "Remove from Favorites" on files, shown after the pinned folders | Core | not in Files (Files pins folders only; Windows 11 Explorer has Favorites) | Files' own list `$XDG_DATA_HOME/neodesk/explorer/favorites` (one URI per line) (→ Q9) | Emulated |
 | SB-05 | Recycle Bin pinned on first run | Core | `QuickAccessManager.cs` (`IsFirstRun`) | The shared trash, shown as "Recycle Bin" | Adapted |
-| SB-06 | Libraries section: Documents, Music, Pictures, Videos, and your own; create and restore libraries | Optional | `SidebarViewModel.cs`, `App/Utils/Library/LibraryManager.cs` | Virtual folders over several folders (TOML files in `$XDG_DATA_HOME/neodesk/files/libraries/`), defaults built on the XDG user folders; a library shows its folders' items together and saves into its default folder | Emulated |
+| SB-06 | Libraries section: Documents, Music, Pictures, Videos, and your own; create and restore libraries | Optional | `SidebarViewModel.cs`, `App/Utils/Library/LibraryManager.cs` | Virtual folders over several folders (TOML files in `$XDG_DATA_HOME/neodesk/explorer/libraries/`), defaults built on the XDG user folders; a library shows its folders' items together and saves into its default folder | Emulated |
 | SB-07 | Drives section: disks, USB sticks, phones, cameras and network drives with eject (Explorer's "This PC") | Core | `Server/Catalogs/DriveCatalog.cs`, `Server/Services/DriveService.cs` | GIO volume monitor (udisks2, plus GVfs MTP/PTP for phones and cameras: → Q14), with drive letters (NAV-13) | Adapted |
 | SB-08 | Cloud drives section | Optional | `SidebarViewModel.cs` | See CLOUD | Emulated |
 | SB-09 | Network section | Optional | `SidebarViewModel.cs` | See NET | Adapted |
@@ -208,7 +272,7 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 | VIEW-06 | Columns layout (each folder opens in a new column) | Optional | `ColumnsLayoutPage.xaml`, `ColumnLayoutPage.xaml`, `Controls/BladeView/` | A row of `GtkListView`s | Direct |
 | VIEW-07 | Adaptive layout: grid for folders mostly pictures/videos (over 60 % of the first 200), details otherwise; honours a folder's `desktop.ini` view hint | Optional | `App/Helpers/Layout/AdaptiveLayoutHelpers.cs` | Same rule; `desktop.ini` honoured where present (Windows drives) | Direct |
 | VIEW-08 | Ctrl+Shift+1…6 switch layouts; Ctrl+plus/minus and Ctrl+wheel resize | Core | `LayoutAction.cs` | Same | Direct |
-| VIEW-09 | Layout, sort and grouping per folder, or one for all (setting) | Core | `LayoutPreferencesManager.cs` | SQLite under `$XDG_STATE_HOME/neodesk/files/` | Adapted |
+| VIEW-09 | Layout, sort and grouping per folder, or one for all (setting) | Core | `LayoutPreferencesManager.cs` | SQLite under `$XDG_STATE_HOME/neodesk/explorer/` | Adapted |
 | VIEW-10 | "Gallery" layout | — | not present | Files has no gallery at the pinned commit (Tiles became Cards); nothing to port | — |
 | VIEW-11 | Messages for an empty folder, no results, an unreachable location | Core | `FolderEmptyIndicator.xaml`, `LocationUnavailableIndicator.xaml` | Same | Direct |
 | VIEW-12 | Thumbnails for pictures, videos, documents (setting) | Core | `StorageCacheService.cs`, `IconCacheService.cs` | The shared freedesktop thumbnail cache (`~/.cache/thumbnails`) and thumbnailers (glycin, Papers; video needs `ffmpegthumbnailer`: → Q14) | Adapted |
@@ -332,7 +396,7 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 | OPS-32 | Run as administrator; run as another user | Optional | `Actions/Content/Run/RunAs*.cs` | Polkit: programs and scripts run as root (or the chosen user) in a terminal after the password prompt; files open in their app through `admin://` ("open as administrator"). Graphical programs are not run as root (Wayland does not allow it safely) (→ Q20) | Emulated |
 | OPS-33 | Run with PowerShell | Optional | `RunWithPowershellAction.cs` | "Run in Terminal": shell scripts run in kitty; `.ps1` with PowerShell if installed | Emulated |
 | OPS-34 | Share (the Windows share sheet) | Optional | `ShareItemAction.cs` | A share flyout: send to nearby devices with LocalSend if installed (not installed now), and email with the default mail app (→ Q22) | Emulated |
-| OPS-35 | Send to: Compressed (zipped) folder, Desktop (create shortcut), Documents, Mail recipient, removable drives, plus your own entries | Optional | `ContentPageContextFlyoutFactory.cs` (`SendTo`) | The same default entries, and a Send To folder (`$XDG_DATA_HOME/neodesk/files/SendTo`) for your own, as Windows' `shell:sendto` | Emulated |
+| OPS-35 | Send to: Compressed (zipped) folder, Desktop (create shortcut), Documents, Mail recipient, removable drives, plus your own entries | Optional | `ContentPageContextFlyoutFactory.cs` (`SendTo`) | The same default entries, and a Send To folder (`$XDG_DATA_HOME/neodesk/explorer/SendTo`) for your own, as Windows' `shell:sendto` | Emulated |
 | OPS-36 | Pin to Start / Unpin from Start (and Pin to taskbar) | Core | `Actions/Start/{PinToStart,UnpinFromStart}Action.cs` | "Pin to dock" / "Unpin from dock" for folders, files and apps, through the dock's pins (`dock/pins.py`, `crates/neodesk-shell/src/dock/pins.rs`), the same as Settings › Dock and All applications' Pin (→ Q16) | Emulated |
 | OPS-37 | Classic Properties (Alt+Shift+Enter): Windows' tabbed property sheet | Optional | `OpenClassicPropertiesAction.cs` | A classic tabbed Properties window (General, Security, Details, and Shortcut/Customize where they apply) drawn like Windows' property sheet, over the same data as PROP | Emulated |
 | OPS-38 | Format a drive | Optional | `FormatDrive*.cs` | Windows' Format dialog (capacity, file system: exFAT, FAT32, NTFS, ext4; allocation size, label, quick format) through udisks2 `Format` (polkit) | Emulated |
@@ -463,7 +527,7 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 
 | ID | What it is | Tier | Files source | On Linux / in NeoDesk | Class |
 |---|---|---|---|---|---|
-| SET-00 | Settings in a tab: pages, search, Ctrl+, | Core | `App/Views/Settings/SettingsPage.xaml` | Same | Direct |
+| SET-00 | Settings in a tab: pages (General, Appearance, Layout, Files & folders, Actions, Tags, Dev tools, Advanced; no About), search, Ctrl+, | Core | `App/Views/Settings/SettingsPage.xaml` | Same, headed "File Explorer" | Direct |
 | SET-GEN-01 | Language | — | `GeneralPage.xaml` | English only (brief) | Dropped (brief) |
 | SET-GEN-02 | Date format (Files', system, universal) | Core | `DateTimeFormat` | "System" = the locale | Adapted |
 | SET-GEN-03 | Start-up: new tab, continue, or specific pages | Core | `OpenNewTabOnStartup` etc. | Same | Direct |
@@ -510,11 +574,11 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 | SET-DEV-01 | Code editor name and path | Optional | `DevToolsPage.xaml` | Same, without GitHub sign-in | Adapted |
 | SET-ADV-01 | Export/import settings; edit settings file | Optional | `AdvancedPage.xaml` | Files' JSON format for export/import (→ Q8) | Adapted |
 | SET-ADV-02 | Start at login, keep running, tray | — | WIN-09 | Dropped by the owner | Dropped (owner) |
-| SET-ADV-03 | Default file manager | Core | WIN-10 | Shows the state; done by `neodesk migrate --files` | Adapted |
-| SET-ADV-04 | Files as Open/Save dialog | Core | WIN-11 | Shows the state; done by `neodesk migrate --files` (→ Q21) | Adapted |
+| SET-ADV-03 | Default file manager ("Set File Explorer as the default file manager") | Core | WIN-10 | Shows the state; done by `neodesk migrate --explorer` | Adapted |
+| SET-ADV-04 | Files as Open/Save dialog | Core | WIN-11 | Shows the state; done by `neodesk migrate --explorer` (→ Q21) | Adapted |
 | SET-ADV-05 | Thumbnail cache on/off, limit, size, clear | Optional | `ThumbnailCacheSizeLimit` | The shared cache; the limit prunes the oldest entries | Adapted |
 | SET-ADV-06 | Show flatten options | Optional | | Same | Direct |
-| SET-ABT-01 | About: version, links, licences | Optional | `AboutPage.xaml` | Version, licences and Files' attribution; links to Files' site; no user id | Adapted |
+| SET-ABT-01 | About page: version, links, licences | — | `AboutPage.xaml`, `Constants.ExternalUrl` | Dropped by the owner (2026-11-23); no About page, no links (branding rule) | Dropped (owner) |
 
 ### 26. Look (THEME)
 
@@ -536,7 +600,7 @@ Everything else that needs the owner is in [Decisions needed](#decisions-needed)
 | ID | What it is | Tier | Files source | On Linux / in NeoDesk | Class |
 |---|---|---|---|---|---|
 | FIRST-01 | First run: Recycle Bin pinned; default pins | Core | `QuickAccessManager.cs` | Same; existing GTK bookmarks kept | Adapted |
-| FIRST-02 | What's new after an update; "Release notes" command | Optional | `ReleaseNotesPage.xaml`, `OpenReleaseNotesAction.cs` | After a NeoDesk update, a tab with the Files entries of NeoDesk's changelog (offline) (→ Q25) | Emulated |
+| FIRST-02 | What's new after an update; "Release notes" command | — | `ReleaseNotesPage.xaml`, `OpenReleaseNotesAction.cs` | Dropped by the owner (2026-11-23) | Dropped (owner) |
 | FIRST-03 | Store-review and sponsor banners | — | `MainPage.xaml` (`RateUs`, `Sponsor`) | They ask for Microsoft Store reviews and sponsorship of Files Community; nothing here to review or sponsor | No meaning |
 | FIRST-04 | Warning when running as administrator; data-streams prompt | Optional | `ShowRunningAsAdminPrompt`, `ShowDataStreamsAreHiddenPrompt` | Warn when Files runs as root; warn that extended attributes (tags, OPS-17) are lost when copying to a drive without them, as Windows warns about streams on FAT | Emulated |
 | FIRST-05 | Automatic updates | — | `Files.App.BackgroundTasks/UpdateTask.cs` | Updates come from the package manager (brief: no update checks) | Dropped (brief) |
@@ -576,7 +640,7 @@ MacBook, so F-key bindings are checked on the real keyboard in Phase 1.
 | KEY-13 | Ctrl+F, F3 | Search | Core | Direct |
 | KEY-14 | Ctrl+Shift+F | Filter | Optional | Direct |
 | KEY-15 | Ctrl+L, Alt+D | Edit path | Core | Direct |
-| KEY-16 | Ctrl+Shift+P | Command palette | Optional | Direct |
+| KEY-16 | Ctrl+Shift+P | Command palette | — | Dropped (owner) |
 | KEY-17 | Alt+Left, Backspace, mouse back / Alt+Right, mouse forward | Back / forward | Core | Direct |
 | KEY-18 | Alt+Up | Up | Core | Direct |
 | KEY-19 | F5, Ctrl+R | Refresh | Core | Direct |
@@ -656,7 +720,9 @@ MacBook, so F-key bindings are checked on the real keyboard in Phase 1.
 | Media, PDF, code preview | GStreamer, poppler-glib, GtkSourceView 5 | Installed |
 | Thunar | `inode/directory` default, Super+F, Hyprland rule `thunar-glass`, NeoDesk's GTK 3 glass variant for it, one custom action (Open Terminal Here); depends on exo, libxfce4ui, libxfce4util, xfconf | Removed in Phase 1 |
 
-## Decisions needed
+## Decisions and their reasons
+
+All accepted as recommended on 2026-11-23, except Q7 (superseded by the branding rule) and Q25 (superseded by dropping FIRST-02).
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -666,9 +732,9 @@ MacBook, so F-key bindings are checked on the real keyboard in Phase 1.
 | Q4 | Backdrop: Files' default is Mica Alt. Windows' Mica is the desktop wallpaper, blurred and tinted, seen at the window's position, not the windows behind. Files can draw exactly that itself from NeoDesk's wallpaper and its window position (no compositor trick needed); Acrylic uses the compositor's blur. Default Mica Alt? | Yes: Mica Alt by default, drawn by Files from the wallpaper; all five options kept. |
 | Q5 | Fonts: Segoe UI Variable and Segoe Fluent Icons are licensed for Windows only. Default to Selawik (Microsoft's open-licence font with Segoe UI's measurements) and Fluent UI System Icons (MIT, the same design family)? If you copy Segoe UI Variable from your own Windows installation, Files' font setting can use it; that is your licence call. | Selawik and Fluent UI System Icons by default. |
 | Q6 | File and folder icons: Explorer shows Windows' icons (yellow folders, Office icons), which cannot be copied. Use a Windows 11-style icon theme for Linux (e.g. Win11 or Fluent icon themes, GPL-3, installed as themes, not built into the code) in Files, or NeoDesk's rose-gold Papirus icons? And for the whole desktop too? | A Windows 11-style icon theme for Files. Whether the rest of the desktop follows is your call; it would change the dock, launcher and All applications icons too. |
-| Q7 | Name: what do the dock, launcher and window title call it? "File Explorer" (what Windows calls it), "Files", or another? Files' logo belongs to Files Community and is not used. | "File Explorer", with "Based on Files by Files Community" and the licences on its About page. Revisit only if the repository is ever published (both names are others' trademarks). |
-| Q8 | Settings storage: user options in `config.toml` under `[files]` (the brief's single config file), state in `$XDG_STATE_HOME/neodesk/files/`, export/import in Files' JSON format? | Yes. |
-| Q9 | Pin to Sidebar and Favorites: which store? | Pinned **folders** in GTK bookmarks: other apps' file dialogs show them, as Quick access shows in Windows' dialogs. Pinned **files** (Favorites) in Files' own list (`$XDG_DATA_HOME/neodesk/files/favorites`, same line format): GTK bookmarks are defined for folders, and a file there breaks other apps' dialogs (choosing it tries to open it as a folder). Files' sidebar shows folders, then files; Home shows Quick access and Favorites, as Windows 11 does. Files itself pins folders only, so pinning files is an Explorer feature added on top. |
+| Q7 | Name: what do the dock, launcher and window title call it? | **Superseded** by the owner's branding rule: "File Explorer" everywhere a user can see it; no About page, attribution, logo or links in the UI. |
+| Q8 | Settings storage: user options in `config.toml` under `[explorer]` (the brief's single config file), state in `$XDG_STATE_HOME/neodesk/explorer/`, export/import in Files' JSON format? | Yes. |
+| Q9 | Pin to Sidebar and Favorites: which store? | Pinned **folders** in GTK bookmarks: other apps' file dialogs show them, as Quick access shows in Windows' dialogs. Pinned **files** (Favorites) in Files' own list (`$XDG_DATA_HOME/neodesk/explorer/favorites`, same line format): GTK bookmarks are defined for folders, and a file there breaks other apps' dialogs (choosing it tries to open it as a folder). Files' sidebar shows folders, then files; Home shows Quick access and Favorites, as Windows 11 does. Files itself pins folders only, so pinning files is an Explorer feature added on top. |
 | Q10 | Tags on Linux: tag ids in an extended attribute `user.neodesk.tags` (as Files stores ids), indexed by `neodesk-indexer`? | Yes. |
 | Q11 | Archives: libarchive lacks four Files options (split, dictionary size, word size, 7z passwords), which need 7-Zip's engine, and a password must not appear on its command line. Drop the four, or add 7-Zip after a spike? | Drop the four unless you use them (Explorer itself has none of them). |
 | Q12 | Hidden items: Windows has a Hidden attribute, and Files has a separate "Show dot files" setting (on by default). Emulate the attribute with the folder's `.hidden` list (and the real attribute on Windows drives), keep both settings, but default dot files **off**? A Linux home has dozens of dot folders a Windows user never sees in their profile. | Yes. |
@@ -680,11 +746,11 @@ MacBook, so F-key bindings are checked on the real keyboard in Phase 1.
 | Q18 | WIN-09 is dropped (no tray, setting or notification). May the process still stay resident as part of the desktop, as `explorer.exe` does, so folders and file dialogs open in well under 50 ms? | Yes; it is not visible as "running in the background". |
 | Q19 | Previews: HTML needs WebKitGTK 6 (139 MiB); Office previews need a thumbnailer for Office files (none installed; LibreOffice-based ones are large). Install WebKitGTK; Office previews via an Office thumbnailer? | Install WebKitGTK 6 when Phase 2 starts (Files shows HTML rendered). Office previews only if you use Office files; otherwise their icon. |
 | Q20 | Run as administrator: graphical programs cannot safely run as root under Wayland. Emulate it as: programs and scripts run as root in a terminal after polkit's password prompt; documents open in their app through `admin://` (the app saves with elevation)? | Yes. |
-| Q21 | Files as the system Open/Save dialog: on Windows, Explorer is the file dialog. Register Files as the FileChooser portal back end, and have `neodesk migrate --files` point GTK 3, Qt, Chrome and Firefox at the portal (a session variable, Chrome/Firefox settings), with rollback? | Yes, as Phase 5; it is how the whole system gets Explorer's dialog. |
+| Q21 | Files as the system Open/Save dialog: on Windows, Explorer is the file dialog. Register Files as the FileChooser portal back end, and have `neodesk migrate --explorer` point GTK 3, Qt, Chrome and Firefox at the portal (a session variable, Chrome/Firefox settings), with rollback? | Yes, as Phase 5; it is how the whole system gets Explorer's dialog. |
 | Q22 | Share: LocalSend is not installed. Install it (from AUR) for "nearby sharing", and offer email through the default mail app; or hide Share? | Hide Share until LocalSend is installed; it appears by itself once it is. |
 | Q23 | Windows Search indexes file contents. Add a full-text index of text, PDF and office documents to `neodesk-indexer` (also making the launcher search contents)? | Yes, in Phase 4, for the indexed folders; size and speed measured first. |
 | Q24 | Details page: Explorer lets you edit title, tags, rating, authors, comments and remove personal information. Allow editing for audio files (tags, cover) and pictures (EXIF title/comment/rating, remove location and camera data)? | Yes for audio and pictures; other types read-only. |
-| Q25 | What's new: show the Files entries of NeoDesk's changelog in a tab after a NeoDesk update (offline)? | Yes, small. |
+| Q25 | What's new: show NeoDesk's changelog entries after an update? | **Superseded**: the owner dropped FIRST-02; no what's-new tab. |
 | Q26 | Thunar: once Phase 1 passes on the reference machine and Files has taken over, uninstall Thunar (`pacman -Rns thunar`, which also removes exo, libxfce4ui, libxfce4util and xfconf if nothing else needs them) and retire NeoDesk's Thunar-only parts (the GTK 3 glass variant, the `thunar-glass` rule)? | Yes, at the end of Phase 1, after a day of use; the switch-over keeps a rollback that reinstalls it from the package cache. |
 | Q27 | Verification: no Windows machine, and a VM is impractical (8 GB RAM, 4 cores). Install `dotnet-sdk` (development only) so Files' own neutral C# generates conformance cases? If you have access to any Windows PC, a one-off scripted capture of Files' screens would sharpen the look checks. | Yes to `dotnet-sdk`. A Windows capture if one is available. |
 | Q28 | "This PC": Files (on Windows too) calls it "Drives" in the sidebar and on Home. Keep Files' wording, or rename it "This PC" as Explorer does? | Keep Files' wording ("Drives"); it is the program being ported, and it holds the same drives and devices. |
@@ -705,7 +771,8 @@ No possible meaning on Linux:
 
 Dropped by the brief (Q1 keeps them): SET-GEN-01 and A11Y-05 (languages: English only), NAV-11 and FIRST-05
 (update checks), FIRST-06 (telemetry). Dropped by the owner: WIN-07, WIN-09 (and SET-ADV-02), WIN-13 (and
-KEY-39), and git (GIT-01…07, COL-09, STAT-03). Not present in Files: VIEW-10 (gallery).
+KEY-39), NAV-07 (and KEY-16), FIRST-02, SET-ABT-01, and git (GIT-01…07, COL-09, STAT-03). Not present in Files:
+VIEW-10 (gallery).
 
 Two items first expected to be dropped are emulated instead, because they do have a Linux
 meaning: **Install certificate** (OPS-31: the system trust store) and **Pin to Start** (OPS-36: the dock, as the
@@ -754,7 +821,7 @@ The look is derived from sources, not eyeballed, and is Files' Windows 11 look, 
    D-Bus with its own `gvfsd`, local FTP/SFTP/SMB servers, a trash on a temporary filesystem, the portal driven by
    a test client, failure injection (`gvfsd` killed, network dropped mid-copy, disk full, drive pulled mid-copy).
 5. **Pixel goldens and the owner's side-by-side.** Once a surface is accepted (`manual` AC), its rendering with
-   staged neutral content is frozen in `tests/golden/files/`. Every affected surface and state is screenshotted
+   staged neutral content is frozen in `tests/golden/explorer/`. Every affected surface and state is screenshotted
    and inspected before a phase is called done.
 
 If a Windows PC becomes available, one scripted capture of Files at 100 % scale in light and dark, in each listed
@@ -789,7 +856,7 @@ What a translation carries:
   combination as a "Larger Work"). MPL-derived code is never mixed into an MIT file.
 - **MIT files** keep "Copyright (c) Files Community" and refer to the MIT text.
 - **Every port file** starts with an SPDX line, the copyright line(s) and
-  `Translated from files-community/Files 802ee68: src/<path>` per source. `crates/neodesk-files/PROVENANCE.toml`
+  `Translated from files-community/Files 802ee68: src/<path>` per source. `crates/neodesk-explorer/PROVENANCE.toml`
   (Rust file → sources and licences) is generated and checked by a test (a file with an MPL source must be
   MPL-2.0), with a red drill.
 - **Crate licence files**: `LICENSE-MIT` (Files Community), `LICENSE-MPL` (full text), `NOTICE.md`
@@ -798,24 +865,29 @@ What a translation carries:
 - **Assets**: ThemedIcon SVGs (MIT). Not used: Files' logo and tiles, Windows' icons, Segoe fonts (Windows-only
   licences). The Windows 11-style icon theme (Q6) is installed as a separate theme package, never copied into the
   code.
-- **Names**: neither licence grants trademark rights (MPL-2.0 §2.3). "File Explorer" and "Files" belong to others;
-  for personal, private use this is low risk (Q7).
+- **Names**: neither licence grants trademark rights (MPL-2.0 §2.3), and none is used: the program is called File
+  Explorer and carries no Files name, logo or link (the branding rule).
+- **The rule: licences are honoured, invisibly.** The MIT and MPL-2.0 copyright and licence notices stay in every
+  translated source file, and the licence texts (`LICENSE-MIT`, `LICENSE-MPL`, `NOTICE.md` with the third-party
+  notices and Selawik's OFL) are installed by the package in `/usr/share/licenses/neodesk/`, as both licences
+  require. Nothing about them appears in the UI: no About page, no credits, no links. A packaging test checks the
+  texts are installed; the provenance test checks the headers.
 - **Distribution**: while the repository and package stay private, MPL's source duty is not triggered; headers and
   notices are kept anyway.
 
 ## Architecture and crate layout
 
 ```
-crates/neodesk-files-core   (lib, no GTK)  model, enumeration over GIO, sorting/grouping, drive letters, search
+crates/neodesk-explorer-core   (lib, no GTK)  model, enumeration over GIO, sorting/grouping, drive letters, search
                                            query parsers (AQS subset, tags, natural language), index client,
                                            tags, libraries, favourites, operations engine (copy, move, delete,
                                            trash, restore, conflicts, progress, undo, elevation), archives,
                                            shortcuts, permissions/ACLs, settings and state, per-folder layouts,
                                            cloud detection, Send To, cleanup
-crates/neodesk-files        (bin + lib)    the GTK 4 program: windows, tabs, panes, layouts, sidebar, Home,
+crates/neodesk-explorer        (bin + lib)    the GTK 4 program: windows, tabs, panes, layouts, sidebar, Home,
                                            toolbar, Omnibar, dialogs, Properties (modern and classic), Settings,
                                            generated styles, icons, Mica; the FileManager1 service; the
-                                           FileChooser portal back end; `neodesk files`
+                                           FileChooser portal back end; `neodesk explorer`
 ```
 
 - Shared code stays shared: paths, config, theme tokens, desktop entries, launching (`neodesk-core`); theme
@@ -866,7 +938,7 @@ Scope: every Core row except WIN-11/SET-ADV-04 (Phase 5), OPS-36/WIN-14's dock w
 Phase 3/4 search extensions. Includes: windows, tabs, Omnibar, toolbar, sidebar with Pinned and Favorites, Home,
 Details and Grid, sorting, status bar and center, copy/move/delete with undo, Recycle Bin, drives with letters,
 search through `neodesk-indexer`, Properties (General, drives), Settings' core rows, light/dark, Mica, accent,
-icons, accessibility; `FileManager1`; `neodesk migrate --files` (default folder handler, Super+E and Super+F,
+icons, accessibility; `FileManager1`; `neodesk migrate --explorer` (default folder handler, Super+E and Super+F,
 D-Bus service, rollback); Thunar removal (Q26).
 
 - AC-FILES-1-1: given the reference machine, when Super+E is pressed, then File Explorer shows Home in ≤ 50 ms (p95
@@ -887,7 +959,7 @@ D-Bus service, rollback); Thunar removal (Q26).
   (checks: manual).
 - AC-FILES-1-7: given the launcher's Ctrl+Enter, the viewer's "show in folder" and `xdg-open` on a folder, when
   used, then File Explorer opens it (with the item selected) through `FileManager1` (checks: integration).
-- AC-FILES-1-8: given `neodesk migrate --files`, when run and rolled back, then the folder handler, Super+E/Super+F
+- AC-FILES-1-8: given `neodesk migrate --explorer`, when run and rolled back, then the folder handler, Super+E/Super+F
   and the D-Bus service point to Files and then back, byte for byte (checks: integration).
 - AC-FILES-1-9: given a folder pinned with "Pin to Sidebar" and a file with "Add to Favorites", when another GTK
   app's file dialog opens, then the folder is in its sidebar and the file is not; both show in Files' sidebar and
@@ -906,7 +978,7 @@ the title-bar tab strip under Hyprland; Mica tracking window moves cheaply.
 ### Phase 2: views, panes and previews (size L)
 
 Scope: VIEW-03/04/06/07/13/20/21/23/24; COL-02/08; SORT-02/04; TB-03/05/08…12; TAB-05…11; PANE-*; INFO-*;
-PREV-01…09, 12 (Q19); SHELF-01; SRCH-02/06/07; NAV-06/07/10; OPS-07/10/11/15; CTX-04; STAT-05; WIN-05/06.
+PREV-01…09, 12 (Q19); SHELF-01; SRCH-02/06/07; NAV-06/10; OPS-07/10/11/15; CTX-04; STAT-05; WIN-05/06.
 
 - AC-FILES-2-1: every layout and size matches the look spec; Ctrl+Shift+1…6 and Ctrl+wheel switch them (ui).
 - AC-FILES-2-2: a folder 70 % pictures opens in Grid under Adaptive, 50 % in Details (conformance).
@@ -962,7 +1034,7 @@ Risks: GVfs mount questions; slow networks; package installs; content-index size
 
 Scope: WIN-11/SET-ADV-04 the FileChooser portal (Q21); OPS-36 and WIN-14 dock pins and dock menu (Q16); WIN-02
 minimise (Q17); OPS-32/33/23 run as administrator, scripts, admin terminal (Q20); OPS-34 Share (Q22); OPS-35 Send
-To; CTX-03 service menus; FIRST-02 what's new (Q25); OPS-24…28.
+To; CTX-03 service menus; OPS-24…28.
 
 - AC-FILES-5-1: given GTK 3, GTK 4, Qt, Chrome and Firefox test apps, when each opens an Open and a Save dialog, then
   Files' dialog appears in ≤ 50 ms with Pinned, Favorites, Libraries and drives, and returns the chosen paths
@@ -980,7 +1052,7 @@ Risks: apps that ignore the portal; dock changes touching certified dock code; p
 
 ### Phase 6: settings and appearance parity (size M)
 
-Scope: every remaining SET row; SET-APP-03…11; SET-ACT-01; SET-ADV-01/05/06; SET-ABT-01; THEME-09; WIN-12.
+Scope: every remaining SET row; SET-APP-03…11; SET-ACT-01; SET-ADV-01/05/06; THEME-09; WIN-12; the branding scan.
 
 - AC-FILES-6-1: each option takes effect at once, survives a restart, and is stored as Q8 says (integration, red
   drill per page).
@@ -988,11 +1060,14 @@ Scope: every remaining SET row; SET-APP-03…11; SET-ACT-01; SET-ADV-01/05/06; S
   rest (integration).
 - AC-FILES-6-3: each backdrop over a bright and a dark wallpaper keeps text contrast ≥ 4.5:1 (ui, measurement).
 - AC-FILES-6-4: a binding changed in Settings › Actions runs the new command; the old one no longer does (ui).
+- AC-FILES-6-5: no rendered surface, string or accessible name contains "Files Community", "files.community",
+  a link to Files' sites or the product name "Files"; the licence texts are installed in
+  `/usr/share/licenses/neodesk/` (ui, package check, red drill).
 
 ### Phase 7: certification (size M)
 
 Scope: the definition of done for the whole program: 24-hour soak, every failure injection, performance with
-margin, mutation score ≥ 0.80 on `neodesk-files-core`, independent review, the certification report, the owner's
+margin, mutation score ≥ 0.80 on `neodesk-explorer-core`, independent review, the certification report, the owner's
 side-by-side sign-off of every surface.
 
 - AC-FILES-7-1: a 24-hour soak (folders open, copies running, drives plugged and pulled, dialogs opened by other
@@ -1002,209 +1077,15 @@ side-by-side sign-off of every surface.
 
 ### Thunar's removal
 
-At the end of Phase 1, once its criteria pass on the reference machine (Q26): `neodesk migrate --files` makes
+At the end of Phase 1, once its criteria pass on the reference machine (Q26): `neodesk migrate --explorer` makes
 Files the folder handler, registers `FileManager1`, binds Super+E and Super+F to it, and keeps a rollback. After a
 day of use Thunar is uninstalled with its now-unused Xfce libraries, and NeoDesk's Thunar-only parts are retired in
 both implementations: the GTK 3 glass variant made for it (the GTK 3 theme itself stays for other GTK 3 apps) and
 the Hyprland `thunar-glass` rule. Thunar's one custom action ("Open Terminal Here") is OPS-22. From then on Files
 is the only file manager; the file dialog follows in Phase 5.
 
-## Optional extras: the pruning checklist
+## The owner's checklist
 
-Every **Optional** row, grouped by area. Untick what is not wanted; dropping an item removes it from the phases.
-Keyboard shortcuts follow the feature they trigger. Items already dropped (owner, brief, no meaning) are listed in
-[What is still dropped](#what-is-still-dropped-and-why) instead.
-
-**Window**
-- [ ] WIN-05 Full screen
-- [ ] WIN-06 Compact always-on-top window
-- [ ] WIN-12 Log file commands
-- [ ] WIN-14 Jump list on the dock icon (owner: kept)
-
-**Tabs**
-- [ ] TAB-05 Duplicate tab
-- [ ] TAB-06 Tab menu
-- [ ] TAB-07 Close all tabs
-- [ ] TAB-08 Drag, tear off and move tabs
-- [ ] TAB-09 Hover a drag over a tab to switch
-- [ ] TAB-10 Tab actions "…" menu
-- [ ] TAB-11 Scroll over tabs
-
-**Navigation**
-- [ ] NAV-06 Folder aliases
-- [ ] NAV-07 Command palette
-- [ ] NAV-10 Shelf button
-
-**Toolbar**
-- [ ] TB-03 Buttons for the selection type
-- [ ] TB-05 Group menu
-- [ ] TB-08 Filter button
-- [ ] TB-09 Pane button
-- [ ] TB-10 Customise toolbar
-- [ ] TB-11 Hide toolbar
-- [ ] TB-12 Alt key tips
-
-**Sidebar and Home**
-- [ ] SB-06 Libraries
-- [ ] SB-08 Cloud drives
-- [ ] SB-09 Network
-- [ ] SB-11 Tags section
-- [ ] SB-14 Drop files on sidebar items
-- [ ] HOME-04 Network locations widget
-- [ ] HOME-05 Tags widget
-- [ ] HOME-06 Recent files widget
-
-**Layouts and columns**
-- [ ] VIEW-03 List
-- [ ] VIEW-04 Cards
-- [ ] VIEW-06 Columns
-- [ ] VIEW-07 Adaptive
-- [ ] VIEW-13 Tick boxes
-- [ ] VIEW-15 Cloud sync icons
-- [ ] VIEW-20 Select on hover
-- [ ] VIEW-21 Double-click empty space goes up
-- [ ] VIEW-23 Smooth-scrolling switch
-- [ ] VIEW-24 Middle-click actions
-- [ ] COL-02 Date created and Tags columns
-- [ ] COL-06 Sync status column
-- [ ] COL-07 Property columns
-- [ ] COL-08 Auto-size columns
-- [ ] SORT-02 Extra sort keys
-- [ ] SORT-04 Grouping
-
-**Panes and previews**
-- [ ] PANE-01 Dual pane
-- [ ] PANE-02 Arrange/close/switch panes
-- [ ] PANE-03 Open in other or new pane
-- [ ] PANE-04 Dual-pane settings
-- [ ] INFO-01 Details/preview pane
-- [ ] INFO-02 Details tab
-- [ ] PREV-01 Pictures
-- [ ] PREV-02 Video and audio
-- [ ] PREV-03 Text
-- [ ] PREV-04 Code
-- [ ] PREV-05 Markdown
-- [ ] PREV-06 PDF
-- [ ] PREV-07 HTML
-- [ ] PREV-08 Rich text
-- [ ] PREV-09 Folder preview
-- [ ] PREV-10 Office and other previews
-- [ ] PREV-11 Download cloud file to preview
-- [ ] PREV-12 Quick look (Space)
-- [ ] SHELF-01 Shelf
-
-**Status**
-- [ ] STAT-02 Zip name-encoding picker
-- [ ] STAT-05 First-time status-center tip
-
-**File operations**
-- [ ] OPS-03 Default clash answer
-- [ ] OPS-07 New folder from selection
-- [ ] OPS-08 Shortcuts
-- [ ] OPS-10 Flatten folder
-- [ ] OPS-11 Bulk rename
-- [ ] OPS-13 Continue with administrator permission
-- [ ] OPS-15 Folder sizes
-- [ ] OPS-17 Alternate data streams (extended attributes)
-- [ ] OPS-23 Terminal as administrator
-- [ ] OPS-24 Edit in text editor
-- [ ] OPS-25 Open in code editor
-- [ ] OPS-26 Play all
-- [ ] OPS-27 Rotate pictures
-- [ ] OPS-28 Set as background / lock screen / slideshow
-- [ ] OPS-29 Install font
-- [ ] OPS-31 Install certificate
-- [ ] OPS-32 Run as administrator / another user
-- [ ] OPS-33 Run in terminal (PowerShell)
-- [ ] OPS-34 Share
-- [ ] OPS-35 Send to
-- [ ] OPS-37 Classic properties
-- [ ] OPS-38 Format drive
-- [ ] OPS-39 Cleanup (Storage Sense)
-- [ ] CTX-03 Other programs' menu entries (Show more options)
-- [ ] CTX-04 Switches to hide menu entries
-
-**Search**
-- [ ] SRCH-02 Suggestions and earlier searches
-- [ ] SRCH-03 Search filters
-- [ ] SRCH-04 Tag search
-- [ ] SRCH-05 Natural-language search (rule-based)
-- [ ] SRCH-06 Filter box
-- [ ] SRCH-07 Search in Settings
-- [ ] SRCH-08 Search inside files
-
-**Tags**
-- [ ] TAG-01 Tags and the Tags page
-- [ ] TAG-02 Edit tags
-- [ ] TAG-03 Tags stored on files and indexed
-- [ ] TAG-04 Tags column, sort, group
-- [ ] TAG-05 Tags in sidebar and Home
-- [ ] TAG-06 Open all tagged
-- [ ] TAG-07 Tags in settings export
-
-**Archives**
-- [ ] ARC-01 Quick compress
-- [ ] ARC-02 Create-archive dialog
-- [ ] ARC-03 Extract commands
-- [ ] ARC-04 Browse zip files as folders
-- [ ] ARC-05 Skipped-items dialog
-- [ ] ARC-06 Recent extraction places
-
-**Cloud, network, devices**
-- [ ] CLOUD-01 Cloud drives
-- [ ] CLOUD-02 Sync status
-- [ ] NET-01 Network browsing
-- [ ] NET-02 Map network drive / disconnect
-- [ ] NET-03 Network locations
-- [ ] NET-04 FTP/FTPS
-- [ ] NET-05 Remembered passwords
-- [ ] NET-06 SFTP, SMB, WebDAV
-- [ ] DRV-03 Unlock encrypted drives
-- [ ] DRV-05 Phones and cameras
-- [ ] TRASH-04 Recycle Bin size and menu
-- [ ] TRASH-07 Recycle Bin properties (size limit)
-
-**Properties**
-- [ ] PROP-06 Compress contents (where supported)
-- [ ] PROP-07 Album cover
-- [ ] PROP-08 Shortcut page
-- [ ] PROP-09 Library page
-- [ ] PROP-10 Details page (all properties, editing)
-- [ ] PROP-11 Security page (permissions and ACLs)
-- [ ] PROP-12 Custom folder icon
-- [ ] PROP-14 Hashes page
-
-**Settings**
-- [ ] SET-GEN-05 Switch to new tabs
-- [ ] SET-GEN-07 Dual-pane settings
-- [ ] SET-GEN-08 Context-menu switches
-- [ ] SET-GEN-09 Scrolling options
-- [ ] SET-APP-03 Background colour
-- [ ] SET-APP-04 Background picture
-- [ ] SET-APP-05 Font choice
-- [ ] SET-APP-06 Tab actions
-- [ ] SET-APP-07 Shelf button
-- [ ] SET-APP-08 Status-center button visibility
-- [ ] SET-APP-09 Toolbar visibility and customisation
-- [ ] SET-APP-11 Per-area colours
-- [ ] SET-LAY-04 Default grouping
-- [ ] SET-FLD-03 Protected operating-system files
-- [ ] SET-FLD-04 Show alternate streams
-- [ ] SET-FLD-07 Tick boxes
-- [ ] SET-FLD-09 Open folders in new tab
-- [ ] SET-FLD-12 Hover select, double-click up, previous folder
-- [ ] SET-FLD-14 Folder sizes
-- [ ] SET-FLD-15 Natural-language search
-- [ ] SET-FLD-16 Folder aliases
-- [ ] SET-ACT-01 Change shortcuts
-- [ ] SET-TAG-01 Tags page
-- [ ] SET-DEV-01 Code-editor settings
-- [ ] SET-ADV-01 Export/import, edit settings file
-- [ ] SET-ADV-05 Thumbnail cache settings
-- [ ] SET-ADV-06 Show flatten options
-- [ ] SET-ABT-01 About page
-
-**Look and first run**
-- [ ] THEME-09 High contrast
-- [ ] FIRST-02 What's new after updates
-- [ ] FIRST-04 Running-as-root and lost-attributes warnings
+The owner reviewed the 162 optional features on 2026-11-23 and kept all of them except three, now marked
+"Dropped (owner)" in the inventory: NAV-07 (command palette), FIRST-02 (what's new and "Release notes") and
+SET-ABT-01 (the About page). Every other row marked Optional is in scope, in the phase that lists it.
