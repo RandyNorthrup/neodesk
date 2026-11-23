@@ -95,7 +95,7 @@ fn builtin(key: &str) -> Res<Theme> {
 /// The page's settings and their backends.
 pub struct Appearance {
     desktop: Rc<Desktop>,
-    interface: Interface,
+    interface: Rc<Interface>,
     hypr: Rc<RefCell<Store>>,
     restyle: Restyle,
     apply_theme: ApplyTheme,
@@ -106,7 +106,7 @@ impl Appearance {
     #[must_use]
     pub fn new(
         desktop: &Rc<Desktop>,
-        interface: Interface,
+        interface: Rc<Interface>,
         hypr: &Rc<RefCell<Store>>,
         restyle: Restyle,
         apply_theme: ApplyTheme,
@@ -512,7 +512,7 @@ pub(crate) mod tests {
         let (r, a) = (Rc::clone(&restyled), Rc::clone(&applied));
         let page = Appearance::new(
             desktop,
-            Interface::in_memory(SCHEMA),
+            Rc::new(Interface::in_memory(SCHEMA)),
             &store,
             Rc::new(move |theme, look| r.borrow_mut().push((theme.key, look.glass_opacity))),
             Rc::new(move |theme, previous| {
@@ -558,8 +558,13 @@ pub(crate) mod tests {
     fn cursor_sizes_reach_gtk_and_hyprland_and_others_are_refused() {
         let (desktop, _home) = structure::desktop();
         let (store, told, _reloads) = hypr(&desktop.dirs);
-        let page =
-            Appearance::new(&desktop, Interface::in_memory(SCHEMA), &store, Rc::new(|_, _| {}), Rc::new(|_, _| {}));
+        let page = Appearance::new(
+            &desktop,
+            Rc::new(Interface::in_memory(SCHEMA)),
+            &store,
+            Rc::new(|_, _| {}),
+            Rc::new(|_, _| {}),
+        );
         assert_eq!(page.set_cursor_size("48"), Ok(()));
         assert_eq!(page.interface.get_int("cursor-size"), Ok(48));
         assert_eq!(store.borrow().settings.env.get("XCURSOR_SIZE").map(String::as_str), Some("48"));
@@ -585,7 +590,7 @@ pub(crate) mod tests {
         );
         let page = Appearance::new(
             &desktop,
-            Interface::in_memory(SCHEMA),
+            Rc::new(Interface::in_memory(SCHEMA)),
             &Rc::new(RefCell::new(store)),
             Rc::new(|_, _| {}),
             Rc::new(|_, _| {}),

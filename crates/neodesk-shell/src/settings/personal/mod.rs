@@ -26,7 +26,7 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
     vec![
         Appearance::new(
             desktop,
-            Interface::new(SCHEMA),
+            Rc::new(Interface::new(SCHEMA)),
             &shared.hypr,
             appearance::restyle_desktop(desktop),
             appearance::apply_in_background(desktop),
