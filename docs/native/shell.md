@@ -121,9 +121,15 @@ power menu) and no longer reach the Python helper, which builds neither (`surfac
   heaptrack there: 64 MB still allocated at exit against a 98 MB peak. The rest was the start-up burst's freed memory
   (Mesa compiling the renderer's shaders for the rehearsals, 24 MB at peak and 9 MB kept; GTK indexing the icon theme,
   14 MB kept; SVG icons parsed) held among what it kept. With both: 80.9 MB after start, 93.7 MB after ten switcher
-  openings and every surface; each hand-back takes 0.8 to 2.7 ms at low priority. Of what is left, the largest
-  single part is the wallpaper's decoded picture (2560 x 1600 RGB, 12 MB), which `gtk::Picture` keeps next to its
-  GPU copy.
+  openings and every surface; each hand-back takes 0.8 to 2.7 ms at low priority. But that harness closed the
+  switcher at once, before its pictures came, so it never kept one. Held open for a second as a person does
+  (`LOOK_S`), it keeps the three windows' last pictures (1280 x 762 RGB, 2.9 MB each, by design: they show at once
+  on the next opening) and gives 100 to 101 MB after use. Live is 110 MB (load 2.2); heaptrack shows the same
+  allocated memory in both (76.6 MB live, 76.2 harness, 110 / 111 MB peaks), and neither the owner's RoseGold icon
+  theme, an accessibility client listening, nor one allocator arena for all threads changes it. What is left is
+  memory in use: the wallpaper's decoded picture (12 MB) and the kept window pictures (8.8 MB), each also held by
+  the GPU renderer as its own copy; GTK's index of the icon theme (14 MB); Mesa's compiled shaders and state
+  (about 20 MB).
 * **The dock's click catcher** is shown once the dock's frame on the overlay layer is out, so it maps under the dock:
   shown at once, it could map above it for a moment, the pointer resting on the dock left it, and the open dock
   closed itself after 1.2 s (in the Python dock too; fixed in both).

@@ -91,6 +91,10 @@ SETTLE_S = 3.0
 IDLE_S = 10.0
 CLOSING_S = 0.5
 CARD_S = 1.6  # the key OSD's card goes by itself this long after its key
+# A surface stays open this long before the key closes it, as when a person looks at it: the switcher's pictures
+# arrive, are drawn and kept. Closed at once, every picture came after the switcher had closed and was dropped, so
+# the measurement never held one (live 110 MB anonymous after use, the harness 94).
+LOOK_S = 1.0
 CARGO = shutil.which("cargo") or "cargo"
 COMMIT = re.compile(r"\[(\d+):(\d+):(\d+\.\d+)\][^\n]*?-> wl_surface#(\d+)\.commit\(\)")  # wall clock
 SHEET_MS = 360  # the sheet grows in this long (crates/neodesk-shell/src/dock/motion.rs SHEET_MS, at speed 1)
@@ -183,7 +187,7 @@ def count(shell: Shell, kind: str) -> int:
 
 
 def _press(shell: Shell, kind: str, words: tuple[str, ...], done: int) -> None:
-    """The key opens ``kind`` (its ``done + 1``-th timing: the frame that shows it was drawn), then closes it again.
+    """The key opens ``kind`` (its ``done + 1``-th timing: the frame that shows it was drawn); after a look, closes it.
 
     Nothing reads the accessibility tree meanwhile: asked for a window by index as a surface hides, GTK 4.24.1
     crashes (tests/ui/test_gtk_atspi_crash.py), and the Python warm host, which has no guard against it, stopped
@@ -194,6 +198,7 @@ def _press(shell: Shell, kind: str, words: tuple[str, ...], done: int) -> None:
     if kind in GOES_BY_ITSELF:
         time.sleep(CARD_S)
     else:
+        time.sleep(LOOK_S)
         assert shell.neodesk(*words).returncode == 0  # the key again closes it
     time.sleep(CLOSING_S)  # the closing motion has ended before the next key
 
