@@ -188,6 +188,8 @@ impl Shell {
         dock_cell.replace(Some(dock.clone()));
         crate::trace::startup("dock made");
         Self::warm_up(osd.as_ref(), &launcher, &sheet, &dock, &switcher, display);
+        warmup::after_all(crate::memory::settle); // start-up's burst (shaders, the icon theme) frees most of its peak
+        crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
         dock.follow_installed_apps(&apps);
         dock.show();

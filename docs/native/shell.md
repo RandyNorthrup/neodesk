@@ -112,6 +112,18 @@ power menu) and no longer reach the Python helper, which builds neither (`surfac
   a time on one thread (`neodesk-services::capture`, the switcher's capture pool). Read from a pipe on a new thread
   each time, the full-size pictures left their memory with each thread's allocator (370 MB after ten openings at
   2560 x 1600 in the harness, 383 MB live). The drawings made ahead are parts, not whole full-screen downloads.
+* **Freed memory goes back** (`src/memory.rs`): glibc's mmap threshold is fixed at 1 MiB, so every picture is a
+  mapping of its own and unmapped when freed (glibc raised the threshold to the largest picture freed so far, and
+  later pictures stayed in the heap). And once a burst of work is over (the start-up work done, any window hidden,
+  2 s after the last), `malloc_trim` hands back the free pages in the middle of the heap and the threads' arenas, which
+  glibc otherwise keeps. Live the process was at 92.7 MB anonymous after start and 126.4 MB after use; the harness
+  reproduces that only with the owner's icon theme (Papirus-Dark: 91.0 / 126.1 MB, GTK's default 73 / 88 MB).
+  heaptrack there: 64 MB still allocated at exit against a 98 MB peak. The rest was the start-up burst's freed memory
+  (Mesa compiling the renderer's shaders for the rehearsals, 24 MB at peak and 9 MB kept; GTK indexing the icon theme,
+  14 MB kept; SVG icons parsed) held among what it kept. With both: 80.9 MB after start, 93.7 MB after ten switcher
+  openings and every surface; each hand-back takes 0.8 to 2.7 ms at low priority. Of what is left, the largest
+  single part is the wallpaper's decoded picture (2560 x 1600 RGB, 12 MB), which `gtk::Picture` keeps next to its
+  GPU copy.
 * **The dock's click catcher** is shown once the dock's frame on the overlay layer is out, so it maps under the dock:
   shown at once, it could map above it for a moment, the pointer resting on the dock left it, and the open dock
   closed itself after 1.2 s (in the Python dock too; fixed in both).

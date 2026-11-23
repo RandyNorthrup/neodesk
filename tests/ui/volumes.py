@@ -4,7 +4,9 @@ Measured on the owner's machine (2026-11-22): two Chrome profiles whose history 
 1 714 pages, "Profile 1" with 19 069), the apps installed on this machine (37 with the fixtures), and a file index of
 about 7 500 files in 860 folders. Nothing is copied from the owner's home: the pages, names and files are made up,
 at those counts. ``populate`` writes them into a test home before the surfaces are opened; ``DATA_DIRS`` lets the
-process see this machine's installed apps and their real icons.
+process see this machine's installed apps and their real icons. ``desktop_settings`` gives a test home the owner's
+icon theme: GTK indexes the whole theme and parses its SVG icons, and with Papirus-Dark the desktop process held
+91 MB anonymous after start where GTK's default theme gave 73 (the harness missed the live figure until it had it).
 """
 
 import json
@@ -17,6 +19,7 @@ PROFILES = {"Default": 1_714, "Profile 1": 19_069}
 INDEX_FILES = 7_500
 INDEX_FOLDERS = 860
 DATA_DIRS = "/usr/local/share:/usr/share"  # this machine's apps and icons, after the test's own data folder
+ICON_THEME = "Papirus-Dark"  # the owner's (gtk-4.0/settings.ini)
 WORDS = [
     "news",
     "mail",
@@ -108,3 +111,13 @@ def populate(home: Path) -> None:
     local_state = {"profile": {"info_cache": profiles, "last_used": "Profile 1"}}
     (chrome / "Local State").write_text(json.dumps(local_state), encoding="utf-8")
     _index(home)
+
+
+def desktop_settings(home: Path) -> None:
+    """Give ``home`` the owner's GTK settings: their icon theme, found in ``DATA_DIRS``."""
+    if not any((Path(d) / "icons" / ICON_THEME / "index.theme").is_file() for d in DATA_DIRS.split(":")):
+        msg = f"the owner's icon theme {ICON_THEME} is not installed: the figures would not be the owner's"
+        raise FileNotFoundError(msg)
+    gtk = home / ".config" / "gtk-4.0"
+    gtk.mkdir(parents=True, exist_ok=True)
+    (gtk / "settings.ini").write_text(f"[Settings]\ngtk-icon-theme-name={ICON_THEME}\n", encoding="utf-8")

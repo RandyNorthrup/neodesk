@@ -276,11 +276,12 @@ def _live_hyprland(request: str) -> bytes:
 def switcher_live(tmp_path: Path, command: list[str] | None, rounds: int, extra: dict[str, str]) -> dict[str, object]:
     """The switcher as on the owner's desktop: key to screen, memory.
 
-    Scale 2, three windows, full-size captures, an image wallpaper.
+    Scale 2, three windows, full-size captures, an image wallpaper, the owner's icon theme.
     """
     picture = tmp_path / "capture.ppm"
     width, height = CAPTURE_PX
     tmp_path.mkdir(parents=True, exist_ok=True)
+    volumes.desktop_settings(tmp_path / "home")
     pixels = bytes(range(256)) * (width * height * 3 // 256)
     picture.write_bytes(b"P6\n%d %d\n255\n" % (width, height) + pixels)
     wallpaper = tmp_path / "wallpaper.png"
@@ -338,6 +339,7 @@ def measure(tmp_path: Path, command: list[str] | None, rounds: int, *, owner: bo
     if owner:  # the browser history read on each opening, this machine's apps and icons, a full file index
         home = tmp_path / "idle" / "home"
         volumes.populate(home)
+        volumes.desktop_settings(home)
         config, extra = OWNER_CONFIG, {"XDG_DATA_DIRS": f"{tmp_path / 'idle' / 'data'}:{volumes.DATA_DIRS}"}
     loads: dict[str, list[float]] = {}  # the 1-minute load average as each part starts (idle) and ends
     found["load"] = loads
