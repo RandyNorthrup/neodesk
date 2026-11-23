@@ -18,9 +18,9 @@ import pytest
 from dbusmock import DBusTestCase
 
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
 from neodesk import paths  # noqa: E402
+from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
 from tests.ui import osd_look, osd_services  # noqa: E402
 from tests.ui.harness import headless_sway  # noqa: E402
 from tests.ui.test_bar import _differing  # noqa: E402
@@ -145,7 +145,7 @@ def test_the_cards_look_as_reviewed(xdg_env: paths.XdgDirs, tmp_path: Path, mock
         if UPDATE:
             GOLDEN.mkdir(parents=True, exist_ok=True)
             golden.write_bytes(shot.read_bytes())
-        seen, reviewed = GdkPixbuf.Pixbuf.new_from_file(str(shot)), GdkPixbuf.Pixbuf.new_from_file(str(golden))
+        seen, reviewed = load_png(shot), load_png(golden)
         assert seen is not None
         assert reviewed is not None
         assert (seen.get_width(), seen.get_height()) == (reviewed.get_width(), reviewed.get_height())

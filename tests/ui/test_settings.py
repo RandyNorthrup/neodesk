@@ -6,11 +6,11 @@ import sys
 import time
 from pathlib import Path
 
+import cairo
 import gi
 import pytest
 
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
 from neodesk import paths  # noqa: E402
 from tests.ui.harness import headless_sway  # noqa: E402
@@ -83,10 +83,11 @@ def test_every_settings_control_is_named(
 
 def test_wallpaper_image_is_drawn_once_off_the_main_loop(tmp_path: Path) -> None:
     image = tmp_path / "wall.png"
-    pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 40)
-    assert pixbuf is not None
-    pixbuf.fill(0x10C04000)
-    pixbuf.savev(str(image), "png", [], [])
+    picture = cairo.ImageSurface(cairo.FORMAT_RGB24, 64, 40)  # written by cairo: GdkPixbuf leaves a glycin process
+    context = cairo.Context(picture)
+    context.set_source_rgb(0x10 / 255, 0xC0 / 255, 0x40 / 255)
+    context.paint()
+    picture.write_to_png(str(image))
     grim = shutil.which("grim")
     assert grim
     with headless_sway(tmp_path) as session:

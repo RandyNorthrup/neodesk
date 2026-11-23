@@ -16,8 +16,8 @@ from pathlib import Path
 import gi
 
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf, GLib  # noqa: E402
 
+from tests.images import load_png, save_png  # noqa: E402 - after gi.require_version, as the imports above
 from tests.ui.shell_driver import BINARY, PYTHON_HOST, SCREEN, Screen, Shell, extents, name_of, running, wait_for  # noqa: E402
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "shell"
@@ -173,17 +173,12 @@ def capture_prompt(tmp_path: Path, command: list[str], ready_line: str) -> Scree
 
 def save(screen: Screen, path: Path) -> None:
     """``screen`` as a PNG file."""
-    data = GLib.Bytes.new(screen.pixels)
-    pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(
-        data, GdkPixbuf.Colorspace.RGB, False, 8, screen.width, screen.height, screen.width * 3
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pixbuf.savev(str(path), "png", [], [])
+    save_png(screen.width, screen.height, screen.pixels, path)
 
 
 def load(path: Path) -> Screen:
     """A PNG file as a screen."""
-    pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
+    pixbuf = load_png(path)
     assert pixbuf is not None, f"{path} is a picture"
     width, height, stride, channels = (
         pixbuf.get_width(),

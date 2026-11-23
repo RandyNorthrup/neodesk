@@ -13,6 +13,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
 from neodesk import paths  # noqa: E402
+from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
 from tests.ui.power_menu_states import GOLDEN, STATES  # noqa: E402
 from tests.ui.test_dock import run  # noqa: E402
 
@@ -34,8 +35,8 @@ def test_the_power_menu_is_fuzzels_menu_pixel_for_pixel(xdg_env: paths.XdgDirs, 
     assert run("power_menu_look.py", tmp_path, env) == []
     differing = {}
     for name, *_ in STATES:
-        seen = GdkPixbuf.Pixbuf.new_from_file(str(shots / f"{name}.png"))
-        fuzzel = GdkPixbuf.Pixbuf.new_from_file(str(GOLDEN / f"{name}.png"))
+        seen = load_png(shots / f"{name}.png")
+        fuzzel = load_png(GOLDEN / f"{name}.png")
         assert seen is not None
         assert fuzzel is not None
         differing[name] = _differing(seen, fuzzel)
