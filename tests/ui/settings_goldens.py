@@ -49,7 +49,7 @@ INDICATOR_S = 1.2  # GTK hides a scrolled window's scrollbar indicator about a s
 MOST_WAITS = 10
 OVER_PAGE = (737, 400)  # a place over the page, where the wheel scrolls it
 COLLAPSED_PX = 30  # an expander's height while closed (its title only)
-VALUES = (700, 1025)  # where the rows' values are written (left and right edge)
+VALUES = (640, 1025)  # where the rows' values are written (left and right edge: a long value starts further left)
 SHEET_LEFT = 170  # the sheet's left edge: (1280 - 940) / 2
 # The places of values that come from this computer rather than the scenery: (x, y, width, height) by scene.
 # Controls whose values come from this computer (its backlights, its clock), wherever a page shows them.
