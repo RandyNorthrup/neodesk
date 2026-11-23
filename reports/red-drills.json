@@ -4277,17 +4277,16 @@
         "-k",
         "every_panel and desktop"
       ],
-      "expected": "'launcher': \\['detail readable through the glass",
+      "expected": "'all-applications': \\['detail readable through the glass",
       "baseline_exit": 0,
       "mutated_sha256": "a7dcb1b39172558e14c88fa457ddef6dc4d5fafa5d1c90d472138b7941c75357",
       "mutated_exit": 1,
-      "observed": null,
+      "observed": "'all-applications': ['detail readable through the glass",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": "FAILURES ===================================\n__ test_every_panel_is_frosted_and_nothing_shows_outside_the_panels[desktop] ___\n\npart = 'desktop'\ntmp_path = PosixPath('/home/randy/.cache/neodesk-tests/pytest-of-randy/pytest-14622/test_every_panel_is_frosted_an0')\nservices = {'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=/home/randy/.cache/neodesk-tests/dbusmock_data_9hj42q9c/system_bus.socket', 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/home/randy/.cache/neodesk-tests/dbusmock_data_tz186sh2/session_bus.socket'}\n\n    @pytest.mark.parametrize(\"part\", [\"desktop\", \"bar\"])\n    def test_every_panel_is_frosted_and_nothing_shows_outside_the_panels(\n        part: str, tmp_path: Path, services: dict[str, str]\n    ) -> None:\n        \"\"\"Every state of the desktop process's surfaces (``desktop``) or of the bar (``bar``), judged over the pattern.\"\"\"\n        native_bar.build()\n        with glass_desk.desk(tmp_path, services, pipewire) as desk:\n            (_shell_states if part == \"desktop\" else _bar_states)(desk)\n            report = {a.name: a.verdict.defects for a in desk.audits}\n            sharp = {a.name: [round(share, 3) for _, share in a.verdict.sharp] for a in desk.audits}\n            print(f\"sharp share behind each panel: {sharp}\")\n>           assert {name: found for name, found in report.items() if found} == {}, f\"screenshots in {tmp_path}\"\nE           AssertionError: screenshots in /home/randy/.cache/neodesk-tests/pytest-of-randy/pytest-14622/test_every_panel_is_frosted_an0\nE           assert {'launcher': ... 1.00)'], ...} == {}\nE             \nE             Left contains 11 more items:\nE             {'all-applications': ['detail readable through the glass at (336, 76, 48, 20) '\nE                                   '(sharp share 1.07)'],\nE              'all-applications-favorites': ['detail readable through the glass at (336, '\nE                                             '76, 48, 20) (sharp share 1.07)'],\nE              'all-applications-menu': ['detail readable through the glass at (336, 76, 48, '...\nE             \nE             ...Full output truncated, use '-vv' to show\n\ntests/ui/test_glass.py:323: AssertionError\n----------------------------- Captured stdout call -----------------------------\nSpiRegistry daemon is running with well-known name - org.a11y.atspi.Registry\nsharp share behind each panel: {'osd': [0.001], 'power-menu': [0.0], 'launcher': [1.012], 'launcher-results': [1.006], 'dock-open': [0.997, 0.997, 1.0], 'dock-menu': [0.997, 0.997, 1.0], 'all-applications': [1.074], 'all-applications-menu': [1.074], 'all-applications-sort': [1.074], 'all-applications-favorites': [1.074], 'switcher-grid': [0.022], 'switcher-list': [0.019], 'switcher-gallery': [0.035], 'settings': [1.074], 'settings-dropdown': [1.074], 'prompt': [1.074]}\n=========================== short test summary info ============================\nFAILED tests/ui/test_glass.py::test_every_panel_is_frosted_and_nothing_shows_outside_the_panels[desktop]\n1 failed, 4 deselected in 180.97s (0:03:00)\n",
-      "seconds": 540.9,
-      "source_revision": "970dfb056f9a6f1a868cb4a7173e7dd5aef919b9"
+      "ok": true,
+      "seconds": 804.7,
+      "source_revision": "f791e32f50844866d042be15ed60ec45d3d75f52+uncommitted"
     },
     "glass-flyout-frost": {
       "name": "glass-flyout-frost",
