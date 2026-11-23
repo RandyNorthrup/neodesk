@@ -1,5 +1,6 @@
 """Settings, Apps > Installed apps: search, sort and filter; Uninstall; Modify through a per-user override."""
 
+import subprocess
 import time
 from collections.abc import Callable, Sequence
 
@@ -55,9 +56,19 @@ class InstalledAppsPage:
     def info(self) -> dict[str, packages.PackageInfo]:
         """What installed each app (cached: pacman is slow to ask for every app)."""
         if time.monotonic() - self._read_at > CATALOGUE_TTL_S:
-            self._info = self.catalogue([a.filename for a in self.apps()])
+            try:
+                self._info = self.catalogue([a.filename for a in self.apps()])
+            except (OSError, subprocess.TimeoutExpired) as err:  # pacman missing or too slow
+                raise c.SettingError(str(err)) from err
             self._read_at = time.monotonic()
         return self._info
+
+    def modified(self, app_id: str) -> bool:
+        """Whether ``app_id`` has an override (an unreadable one is the page's message)."""
+        try:
+            return self.overrides.modified(app_id)
+        except app_overrides.OverrideError as err:
+            raise c.SettingError(str(err)) from err
 
     def shown(self) -> list[desktop_entries.App]:
         """Apps matching the search and filter, sorted."""
@@ -71,7 +82,7 @@ class InstalledAppsPage:
             keep = {
                 "all": True,
                 "removable": meta.removable,
-                "modified": self.overrides.modified(app.id),
+                "modified": self.modified(app.id),
                 "flatpak": meta.source == packages.Source.FLATPAK,
             }[self.filter]
             if keep and all(w in text for w in words):
@@ -90,7 +101,7 @@ class InstalledAppsPage:
         for app in self.shown():
             meta = info.get(app.filename)
             detail = SOURCE_LABELS.get(meta.source, "") + size_text(meta) if meta else ""
-            if self.overrides.modified(app.id):
+            if self.modified(app.id):
                 detail += " · modified"
             actions = [c.RowAction("Modify", c.ignoring_text(self.select, app.id))]
             if meta is not None and meta.removable:
@@ -148,7 +159,10 @@ class InstalledAppsPage:
 
     def reset(self) -> str:
         """Remove the override: the app's original properties come back."""
-        self.overrides.reset(self.app_id())
+        try:
+            self.overrides.reset(self.app_id())
+        except app_overrides.OverrideError as err:
+            raise c.SettingError(str(err)) from err
         return "Back to the original"
 
     def field(self, label: str, name: str, description: str = "", placeholder: str = "") -> c.Text:

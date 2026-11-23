@@ -177,6 +177,29 @@ class Shell:
         )
         return proc.returncode == 0
 
+    def _atspi(self, *words: str) -> bool:
+        proc = subprocess.run(  # noqa: S603 - our interpreter and our own script
+            [sys.executable, str(HERE / "atspi_cli.py"), str(self.process.pid), *words],
+            env=self._plain(),
+            capture_output=True,
+            text=True,
+            timeout=REQUEST_TIMEOUT_S * 3,
+            check=False,
+        )
+        return proc.returncode == 0
+
+    def act_after(self, anchor: str, name: str) -> bool:
+        """Activate the first showing node called ``name`` after the one called ``anchor`` (a row's button)."""
+        return self._atspi("act-after", anchor, name)
+
+    def focus(self, name: str, role: str | None = None) -> bool:
+        """Give the showing node called ``name`` (of ``role``) the keyboard focus."""
+        return self._atspi("focus", name, *([role] if role else []))
+
+    def focus_after(self, anchor: str, name: str) -> bool:
+        """Give the first showing node called ``name`` after the one called ``anchor`` the keyboard focus."""
+        return self._atspi("focus-after", anchor, name)
+
     def _sway(self, *command: str) -> None:
         sock = next(self.session.runtime_dir.glob("sway-ipc.*.sock"))
         subprocess.run([SWAYMSG, "-s", str(sock), *command], env=self._plain(), check=True, capture_output=True)  # noqa: S603
@@ -200,6 +223,10 @@ class Shell:
         if answer != "ok":
             msg = f"the test input could not do {line!r}: {answer!r}"
             raise RuntimeError(msg)
+
+    def scroll(self, steps: int) -> None:
+        """Turn the wheel ``steps`` notches (down when positive) where the pointer is."""
+        self._input(f"scroll {steps}")
 
     def key(self, *names: str, modifier: str = "") -> None:
         """Press keys by name (Escape, Return, Down…), with Ctrl or Shift when ``modifier`` says so."""
@@ -287,6 +314,32 @@ def _start_a11y(env: dict[str, str]) -> list[subprocess.Popen[bytes]]:
     return [bus, registry]
 
 
+def _lay_out(  # noqa: PLR0913 - the parts of one scenario's folders, by keyword
+    home: Path,
+    data: Path,
+    tools: Path,
+    launched: Path,
+    *,
+    apps: dict[str, str] | None,
+    programs: dict[str, str] | None,
+    run_launched: bool,
+) -> None:
+    """The scenario's folders: the fixture apps (plus ``apps``), a recording systemd-run and ``programs`` on PATH."""
+    (data / "applications").mkdir(parents=True)
+    for desktop in APPS.iterdir():
+        (data / "applications" / desktop.name).write_bytes(desktop.read_bytes())
+    for name, entry in (apps or {}).items():
+        (data / "applications" / name).write_text(entry, encoding="utf-8")
+    tools.mkdir()
+    script = FAKE_RUN_AND_EXEC if run_launched else FAKE_SYSTEMD_RUN
+    (tools / "systemd-run").write_text(script.format(record=launched), encoding="utf-8")
+    (tools / "systemd-run").chmod(0o755)
+    for name, text in (programs or {}).items():
+        (tools / name).write_text(text, encoding="utf-8")
+        (tools / name).chmod(0o755)
+    home.mkdir(exist_ok=True)  # a test may have written into it first
+
+
 @contextlib.contextmanager
 def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     tmp_path: Path,
@@ -301,6 +354,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     ready_line: str | None = None,
     programs: dict[str, str] | None = None,
     wait: bool = True,
+    prepare: Callable[[Session], None] | None = None,
 ) -> Iterator[Shell]:
     """Start the native desktop process (or ``command``, the reference) in a headless Sway; stop it all on exit.
 
@@ -309,24 +363,13 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     entries (file name: text) to the fixture apps. A ``command`` that serves no socket (a test program) is ready once
     it prints ``ready_line``; ``Shell.tell`` writes a line to its input. ``programs`` puts scripts (name: text) first
     on the process's PATH, in place of the system's programs of those names (a fake grim). Without ``wait`` it is
-    yielded as soon as it is started, not once it answers.
+    yielded as soon as it is started, not once it answers. ``prepare`` sets up what
+    must be in the session before the process starts (a stand-in Hyprland socket in its runtime folder).
     """
     with headless_sway(tmp_path, gpu=gpu) as session:
         home, data, tools = tmp_path / "home", tmp_path / "data", tmp_path / "bin"
-        (data / "applications").mkdir(parents=True)
-        for desktop in APPS.iterdir():
-            (data / "applications" / desktop.name).write_bytes(desktop.read_bytes())
-        for name, entry in (apps or {}).items():
-            (data / "applications" / name).write_text(entry, encoding="utf-8")
-        tools.mkdir()
         launched = tmp_path / "systemd-run.record"
-        script = FAKE_RUN_AND_EXEC if run_launched else FAKE_SYSTEMD_RUN
-        (tools / "systemd-run").write_text(script.format(record=launched), encoding="utf-8")
-        (tools / "systemd-run").chmod(0o755)
-        for name, script in (programs or {}).items():
-            (tools / name).write_text(script, encoding="utf-8")
-            (tools / name).chmod(0o755)
-        home.mkdir(exist_ok=True)  # a test may have written into it first
+        _lay_out(home, data, tools, launched, apps=apps, programs=programs, run_launched=run_launched)
         env = (
             session.env
             | {
@@ -345,6 +388,8 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
         if config:
             (home / ".config" / "neodesk").mkdir(parents=True)
             (home / ".config" / "neodesk" / "config.toml").write_text(config, encoding="utf-8")
+        if prepare is not None:
+            prepare(session)
         helpers = _start_a11y(env) if a11y else []
         devices = subprocess.Popen(  # noqa: S603 - the repository's own test tool
             [str(INPUT)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True

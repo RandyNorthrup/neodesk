@@ -1,6 +1,6 @@
 //! The desktop's services, shared by the bar, the desktop process and Settings: sound devices and volumes through
-//! WirePlumber ([`audio`]), the media players over MPRIS ([`players`]) and the backlights through logind
-//! ([`backlight`]).
+//! WirePlumber ([`audio`]), the media players over MPRIS ([`players`]), the backlights through logind
+//! ([`backlight`]), NetworkManager's objects ([`nm`]) and the D-Bus calls and signals they are read with ([`dbus`]).
 //!
 //! The `neodesk` command does not link this crate: every key pays for what the command loads, and WirePlumber is
 //! not light. A program that needs a service links it here, so each service has one implementation.
@@ -9,7 +9,9 @@ pub mod audio;
 pub mod backlight;
 pub mod capture;
 pub mod compositor;
+pub mod dbus;
 pub mod listeners;
 mod log;
+pub mod nm;
 pub mod players;
 pub mod theming;

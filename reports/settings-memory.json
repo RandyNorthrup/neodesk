@@ -1,0 +1,47 @@
+{
+  "method": "Measure what Settings adds to the desktop process's memory, against the Python warm host.\n\n``python -m tests.ui.settings_memory [--binary PATH]`` starts each implementation in Settings' scenery\n(tests/ui/settings_scenery.py) at the owner's volumes (tests/ui/volumes.py), lets it settle, then reads its resident\nand proportional set (``/proc/PID/smaps_rollup``, the process and its children): before Settings is opened, after it\nis opened once, after every page has been shown once, and after it is closed again. Memory does not depend on the\nmachine's load, unlike timings. Writes reports/settings-memory.json.\n",
+  "binary": "/tmp/claude-1000/-home-randy/3b887e6c-a9ac-4e9c-ba0e-3785ace5ebff/scratchpad/bin-release/neodesk-shell",
+  "measured": "2026-11-23 00:50",
+  "native": {
+    "before_settings": {
+      "rss_kib": 362924,
+      "pss_kib": 285702
+    },
+    "after_first_opening": {
+      "rss_kib": 408632,
+      "pss_kib": 329216
+    },
+    "after_every_page": {
+      "rss_kib": 436320,
+      "pss_kib": 355288
+    },
+    "after_closing": {
+      "rss_kib": 435876,
+      "pss_kib": 354844
+    },
+    "added_pss_kib_after_first_opening": 43514,
+    "added_pss_kib_after_every_page": 69586,
+    "added_pss_kib_after_closing": 69142
+  },
+  "python": {
+    "before_settings": {
+      "rss_kib": 280876,
+      "pss_kib": 198561
+    },
+    "after_first_opening": {
+      "rss_kib": 360540,
+      "pss_kib": 272410
+    },
+    "after_every_page": {
+      "rss_kib": 415172,
+      "pss_kib": 325212
+    },
+    "after_closing": {
+      "rss_kib": 415180,
+      "pss_kib": 325188
+    },
+    "added_pss_kib_after_first_opening": 73849,
+    "added_pss_kib_after_every_page": 126651,
+    "added_pss_kib_after_closing": 126627
+  }
+}

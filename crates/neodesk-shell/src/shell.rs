@@ -1,9 +1,9 @@
 //! Every resident surface, created once, and the requests that drive them.
 //!
-//! The warm socket answers `ping`, `stats`, `theme`, `dock`, `launcher` and `all-apps` here; `settings`, `osd`,
-//! `power-menu` and `switcher` are handed to the Python helper (see [`crate::handover`]).
+//! The warm socket answers every request here: `ping`, `stats`, `theme`, `dock`, `launcher`, `all-apps`, `settings`,
+//! `osd`, `power-menu` and `switcher`.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::os::unix::net::UnixListener;
 use std::rc::Rc;
@@ -26,7 +26,6 @@ use crate::apps::Apps;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
-use crate::handover::Handover;
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
 use crate::osd::actions as osd_actions;
@@ -34,8 +33,10 @@ use crate::osd::card::Osd;
 use crate::packages;
 use crate::power_menu::actions as power_actions;
 use crate::power_menu::window::PowerMenu;
+use crate::settings::window::{Hooks, Settings};
 use crate::switcher::model::{VIEWS, View};
 use crate::switcher::window::{self as switcher_window, Switcher};
+use crate::ui::prompt::Prompt;
 use crate::ui::style::{NoDisplay, Stylesheet};
 use crate::ui::warmup;
 use crate::wallpaper::Wallpaper;
@@ -94,13 +95,17 @@ struct Surfaces {
     dock: Dock,
     apps: Apps,
     applied: RefCell<Config>,
+    dirs: XdgDirs,
+    /// The prompt Settings' agents and its keep-or-revert question ask with.
+    prompt: Prompt,
+    /// Settings (started once the desktop is up, or by the first request for it).
+    settings: OnceCell<Option<Settings>>,
 }
 
-/// The desktop process: its surfaces, its socket and the hand-over to the Python helper.
+/// The desktop process: its surfaces and its socket.
 pub struct Shell {
-    surfaces: Rc<Surfaces>,
+    _surfaces: Rc<Surfaces>,
     handlers: HashMap<String, Handler>,
-    handover: Option<Handover>,
     _follow: Option<Follow>,
     /// The dock, as All applications reaches it (its callbacks hold it weakly: it lives as long as the shell).
     _dock: Rc<RefCell<Option<Dock>>>,
@@ -141,7 +146,7 @@ impl Shell {
         }
     }
 
-    /// Create and show the resident surfaces, and start the Python helper.
+    /// Create and show the resident surfaces; Settings starts once they are up.
     ///
     /// # Errors
     /// There is no display.
@@ -205,6 +210,18 @@ impl Shell {
             dock,
             apps,
             applied: RefCell::new(cfg.clone()),
+            dirs: dirs.clone(),
+            prompt: Prompt::new(),
+            settings: OnceCell::new(),
+        });
+        let starting = Rc::downgrade(&surfaces);
+        // Settings starts in the start-up queue, after the surfaces a key needs (its agents then answer
+        // NetworkManager and BlueZ, as the Python host's did); a request for it starts it at once.
+        warmup::then(move || {
+            if let Some(surfaces) = starting.upgrade() {
+                crate::trace::startup("warm-up: Settings");
+                surfaces.settings();
+            }
         });
         let weak = Rc::downgrade(&surfaces);
         let follow = Follow::new(dirs.config_file(), "the desktop process", move |changed| {
@@ -226,18 +243,8 @@ impl Shell {
             );
         }
         crate::trace::startup("dock key bound");
-        let handover = Handover::start(dirs)
-            .map_err(|err| {
-                glib::g_critical!(
-                    "neodesk-shell",
-                    "Settings, the key OSD, the power menu and the switcher are unavailable: {err}"
-                );
-            })
-            .ok()
-            .inspect(Handover::launch_after_start_up);
-        crate::trace::startup("Python helper's socket ready (it starts after the start-up work)");
         let handlers = surfaces.handlers();
-        Ok(Self { surfaces, handlers, handover, _follow: follow, _dock: dock_cell })
+        Ok(Self { _surfaces: surfaces, handlers, _follow: follow, _dock: dock_cell })
     }
 
     /// The surfaces get ready in steps, below the socket, input and drawing ([`warmup`]): the key OSD first
@@ -297,7 +304,7 @@ impl Shell {
         })
     }
 
-    /// Answer one client of `listener`: here, or through the Python helper.
+    /// Answer one client of `listener`.
     pub fn serve_one(&self, listener: &UnixListener) {
         let Ok((mut stream, _)) = listener.accept() else { return };
         if stream.set_read_timeout(Some(ipc::CLIENT_TIMEOUT)).is_err() {
@@ -312,26 +319,7 @@ impl Shell {
             Err(err) => return send(stream, &ipc::reply_error(&err.to_string())),
         };
         crate::trace::begin(&request.cmd, latency::started_of(&request.args));
-        match (request.cmd.as_str(), &self.handover) {
-            (cmd, Some(handover)) if Handover::hands_over(cmd) => handover.forward(stream, request),
-            ("stats", Some(handover)) => handover.stats(stream, self.surfaces.latency.stats()),
-            ("theme", Some(handover)) => {
-                let reply = ipc::dispatch(&raw, &self.handlers);
-                if ipc::decode_body(&reply[4..]).is_ok_and(|r| r.get("ok") == Some(&Value::Bool(true))) {
-                    handover.theme(stream, request, reply);
-                } else {
-                    send(stream, &reply);
-                }
-            }
-            _ => send(stream, &ipc::dispatch(&raw, &self.handlers)),
-        }
-    }
-
-    /// Stop the Python helper (the process is ending).
-    pub fn stop(&self) {
-        if let Some(handover) = &self.handover {
-            handover.stop();
-        }
+        send(stream, &ipc::dispatch(&raw, &self.handlers));
     }
 }
 
@@ -356,21 +344,51 @@ impl Surfaces {
         self.dock.orb().set_theme(theme);
     }
 
-    /// The config file changed (by hand, by Settings, by another process): apply what differs.
+    /// The config file changed (by hand, or another process): apply what differs.
     fn file_changed(&self, changed: Config) {
         if changed == *self.applied.borrow() {
-            return;
+            return; // Settings' own save, already applied
         }
-        let previous = self.applied.replace(changed.clone());
-        self.dock.apply_settings(changed.dock.clone(), &self.apps.current().installed);
-        self.dock.set_reduced_motion(changed.appearance.animations != "full");
-        self.launcher.set_settings(changed.search.clone());
-        self.wallpaper.update(changed.wallpaper.clone());
+        let previous = self.applied.borrow().clone();
+        self.config_changed(&changed);
         if changed.appearance != previous.appearance
             && let Ok(theme) = model::builtin(&changed.appearance.theme)
         {
             self.restyle(theme, Some(changed.appearance));
         }
+    }
+
+    /// Follow a changed config (Settings saved it, or the file changed); Settings restyles by itself.
+    fn config_changed(&self, changed: &Config) {
+        self.applied.replace(changed.clone());
+        self.dock.apply_settings(changed.dock.clone(), &self.apps.current().installed);
+        self.dock.set_reduced_motion(changed.appearance.animations != "full"); // All applications reads it on opening
+        self.launcher.set_settings(changed.search.clone());
+        self.wallpaper.update(changed.wallpaper.clone());
+    }
+
+    /// Settings, started on first use (None, with a message, when its thread could not start).
+    fn settings(self: &Rc<Self>) -> Option<&Settings> {
+        self.settings
+            .get_or_init(|| {
+                let (saved, restyled) = (Rc::downgrade(self), Rc::downgrade(self));
+                let hooks = Hooks {
+                    config_saved: Box::new(move |config| {
+                        if let Some(surfaces) = saved.upgrade() {
+                            surfaces.config_changed(&config);
+                        }
+                    }),
+                    restyle: Box::new(move |theme, look| {
+                        if let Some(surfaces) = restyled.upgrade() {
+                            surfaces.restyle(theme, Some(look));
+                        }
+                    }),
+                };
+                crate::settings::start(&self.dirs, self.prompt.clone(), hooks)
+                    .map_err(|err| glib::g_critical!("neodesk-shell", "Settings is not available: {err}"))
+                    .ok()
+            })
+            .as_ref()
     }
 
     fn handlers(self: &Rc<Self>) -> HashMap<String, Handler> {
@@ -412,6 +430,19 @@ impl Surfaces {
                 },
                 |s| s.switcher.window().clone(),
             ),
+        );
+        let surfaces = Rc::clone(self);
+        handlers.insert(
+            "settings".to_owned(),
+            Box::new(move |args| {
+                let page = text_arg(args, "page");
+                let settings = surfaces.settings().ok_or_else(|| "Settings is not available".to_owned())?;
+                // Timed to the frame that shows the page with its values (it may still be being read: then later).
+                let (latency, window, started) =
+                    (surfaces.latency.clone(), settings.window().clone(), latency::started_of(args));
+                let watch = Box::new(move || latency.watch("settings", &window, started));
+                Ok(json!({"open": settings.toggle((!page.is_empty()).then_some(page.as_str()), watch)?}))
+            }),
         );
         let surfaces = Rc::clone(self);
         handlers.insert(

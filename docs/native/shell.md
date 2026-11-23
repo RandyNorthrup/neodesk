@@ -24,25 +24,34 @@ of tiles and the All applications sheet, so opening it is one continuous motion:
 The surface covers the output only while the sheet is open (input region and keyboard follow), so the desktop
 under the resting dock stays clickable as now.
 
-## Handing over to the Python part
+## Settings and its own thread (wave 3)
 
-Wave 1 ported the process, the UI kit, the wallpaper, the dock with All applications and the launcher; wave 2 the
-key OSD, the power menu and the window switcher (below). Settings (and the agent prompt it shares) is still drawn by
-Python, in one helper process the native one starts and owns, so the socket never has two servers:
+Every request is served by `neodesk-shell`; the Python helper that drew Settings until wave 3 (`neodesk.handover`,
+its socket and its restart logic) is gone. `neodesk warm` (the unit's command) runs `neodesk-shell`;
+`tests/integration/test_warm.py` drives it. The Python warm host (`python -m neodesk warm`) stays as the reference
+the native process is certified against.
 
-* `neodesk-shell` binds `neodesk-warm.sock` and serves every request. It creates a second socket,
-  `neodesk-handover.sock` (mode 0600), and starts `/usr/bin/python3 -m neodesk.handover` with that listening
-  socket as its standard input; the helper dies with it (`PR_SET_PDEATHSIG`) and is restarted with a backoff
-  (1 s doubling to 60 s, reset after a minute's run) if it stops.
-* `settings` is passed on unchanged, in order, by one worker thread; its
-  replies come back unchanged. While the helper is down they answer "the Python part of NeoDesk is not running".
-* `theme` restyles the native surfaces, then is passed on so the helper's surfaces follow; `stats` merges the
-  helper's key-to-screen figures into the native ones. The helper also follows the config file for its own look.
-* `src/neodesk/handover.py` runs the same `warm.run` loop as the Python warm host, with only the handed-over
-  handlers (`surfaces.Handover`), so the Python warm host (`neodesk warm` before this wave; still runnable as
-  `python -m neodesk warm`) and the helper share one implementation.
+Settings (`crates/neodesk-shell/src/settings`) is in two halves on either side of a thread boundary:
 
-`neodesk warm` (the unit's command) now runs `neodesk-shell`; `tests/integration/test_warm.py` drives it.
+* On GTK's thread, the overlay (`window.rs`: the sidebar of the sixteen pages, the page stack, the close button) and
+  each page's widgets (`page.rs`), built exactly as `settings/window.py` and `settings/page.py` build them.
+* On Settings' own thread (`service.rs`), with a GLib main loop of its own, everything the pages read and change:
+  their controls (`controls.rs`, the twin of `settings/controls.py`), their backends (NetworkManager through the
+  libnm-equivalent cache in `neodesk-services`, BlueZ, PipeWire's tools, logind, UPower, timedated, hostnamed,
+  fprintd, mako, the config file, NeoDesk's Hyprland settings) and the agents that ask for Wi-Fi and VPN passwords
+  and Bluetooth codes. The window sees only plain data: a page's layout, what its controls read, messages and
+  prompts (`view.rs`); it sends back what the user did. A refresh reads every control in the page's order and
+  shows the first problem, as the Python page did.
+
+The Python warm host ran every backend on its main loop: a D-Bus service that was slow to answer, a `pw-dump` or an
+administrator prompt (up to two minutes for timedated) froze the dock, the launcher and the socket with it. Here a
+backend that waits holds up only Settings. Its thread starts with the desktop process (the agents answer
+NetworkManager and BlueZ from the start, as the Python host's did). The page an opening shows is prepared in an idle
+moment afterwards and the window realized (its surface and renderer made), so the first opening does not pay for
+them; the other pages are built one at a time in idle moments once Settings has first been
+opened, so the desktop's start pays nothing for them and a page switch does not wait for its page. A page asked for
+before it is built and read is shown when its first reading is in (the page on show stays until then): no frame
+shows a page without its values, and `stats` times the opening to that frame.
 
 ## Looks and behaviour
 
@@ -73,7 +82,7 @@ drops one frame (about 50 ms) when the sheet's content first draws; later openin
 ## Wave 2: the key OSD, the power menu and the window switcher
 
 Both are recreated from their Python implementations (themselves recreations of desktop-osd and the owner's fuzzel
-power menu) and no longer reach the Python helper, which builds neither (`surfaces.Handover`).
+power menu).
 
 * The key OSD (`crates/neodesk-shell/src/osd`): the card, its actions and arithmetic, on the shared services
   (`neodesk-services`: WirePlumber audio, MPRIS players, logind backlights reached on the system bus when a key needs

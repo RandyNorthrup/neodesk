@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import gi
 
@@ -35,6 +36,7 @@ METER_STOP_S = 5
 METER_CHUNK_BYTES = 1_600  # 50 ms of 16-bit mono
 SAMPLE_MAX = 32_768
 WATCHED = (" on sink", " on source", " on sink-input", " on card", " on server")
+UNREADABLE = "PipeWire returned something unreadable"
 
 
 @dataclass(frozen=True)
@@ -156,12 +158,16 @@ def parse(dump: str) -> Snapshot:
     try:
         objects = json.loads(dump)
     except ValueError as err:
-        msg = "PipeWire returned something unreadable"
-        raise SettingError(msg) from err
+        raise SettingError(UNREADABLE) from err
     if not isinstance(objects, list):
-        msg = "PipeWire returned something unreadable"
-        raise SettingError(msg)
-    objects = [o for o in objects if isinstance(o, dict)]
+        raise SettingError(UNREADABLE)
+    try:
+        return _snapshot([o for o in objects if isinstance(o, dict)])
+    except (KeyError, TypeError, ValueError, OverflowError) as err:  # an object without an id, a key …
+        raise SettingError(UNREADABLE) from err  # it used to escape as an exception, not this message
+
+
+def _snapshot(objects: list[dict[str, Any]]) -> Snapshot:
     defaults = _defaults(objects)
     devices, streams, cards = [], [], []
     for obj in objects:
@@ -274,13 +280,15 @@ class Sound:
         """Device names in the order the user prefers them (first = default when connected)."""
         try:
             text = self.priority_path.read_text(encoding="utf-8")
-        except OSError:
+        except OSError, ValueError:  # not UTF-8 (edited by hand) used to escape as an exception
             return []
         marker = "# neodesk-order: "
         line = next((line for line in text.splitlines() if line.startswith(marker)), "")
         try:
             names = json.loads(line.removeprefix(marker)) if line else []
         except ValueError:
+            return []
+        if not isinstance(names, list):  # a hand-edited order that is not a list: none (a number used to escape)
             return []
         return [n for n in names if isinstance(n, str)]
 
@@ -299,8 +307,12 @@ class Sound:
             "monitor.alsa.rules = [\n" + "\n".join(rules) + "\n]\n"
             "monitor.bluez.rules = [\n" + "\n".join(rules) + "\n]\n"
         )
-        self.priority_path.parent.mkdir(parents=True, exist_ok=True)
-        self.priority_path.write_text(body, encoding="utf-8")
+        try:
+            self.priority_path.parent.mkdir(parents=True, exist_ok=True)
+            self.priority_path.write_text(body, encoding="utf-8")
+        except OSError as err:  # it used to escape as an exception
+            msg = f"{self.priority_path} cannot be written: {err.strerror}"
+            raise SettingError(msg) from err
         self.run(["systemctl", "--user", "restart", "wireplumber.service"])
         return "Device priority saved"
 
@@ -319,10 +331,13 @@ class Meter:
     def start(self, target: str = "") -> None:
         """Start listening to ``target`` (a node name; empty: the default input)."""
         self.stop()
-        tool = shutil.which("pw-record")
-        if tool is None:
+        # Under ``setpriv --pdeathsig TERM`` (as follow_lines): a recorder left behind when the warm host ended went
+        # on listening to the microphone.
+        tool, setpriv = shutil.which("pw-record"), shutil.which("setpriv")
+        if tool is None or setpriv is None:
             return
-        args = [tool, "--rate", str(METER_RATE), "--channels", "1", "--format", "s16"]
+        args = [setpriv, "--pdeathsig", "TERM", "--", tool, "--rate", str(METER_RATE), "--channels", "1"]
+        args += ["--format", "s16"]
         args += ["--target", target] if target else []
         self._proc = subprocess.Popen(  # noqa: S603 - a fixed PipeWire tool
             [*args, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
@@ -347,7 +362,11 @@ class Meter:
         """Stop listening."""
         if self._proc is not None:
             self._proc.terminate()
-            self._proc.wait(timeout=METER_STOP_S)
+            try:
+                self._proc.wait(timeout=METER_STOP_S)
+            except subprocess.TimeoutExpired:  # it did not stop (this used to escape as an exception)
+                self._proc.kill()
+                self._proc.wait()
             self._proc = None
         self.level = 0.0
 

@@ -198,8 +198,10 @@ class Page:
 
         def refresh() -> None:
             updating[0] = True
-            switch.set_active(control.get())
-            updating[0] = False
+            try:  # a value that cannot be read must not leave the switch ignoring the user
+                switch.set_active(control.get())
+            finally:
+                updating[0] = False
 
         def changed(*_args: object) -> None:
             if not updating[0]:
@@ -211,18 +213,24 @@ class Page:
 
     def _choice(self, control: c.Choice) -> Gtk.Widget:
         menu = Gtk.DropDown(valign=Gtk.Align.CENTER)
+        # A long option (a date format, a time zone) widened the whole sheet, and with it every page: the menu shows
+        # the chosen option ending in "…" when it does not fit, and its list shows every option whole.
+        menu.set_list_factory(menu.get_factory())
+        menu.set_factory(_shortened_option())
         values: list[str] = []
         updating = [False]
 
         def refresh() -> None:
             updating[0] = True
-            options = list(control.options())
-            values[:] = [value for value, _ in options]
-            menu.set_model(Gtk.StringList.new([label for _, label in options]))
-            current = control.get()
-            if current in values:
-                menu.set_selected(values.index(current))
-            updating[0] = False
+            try:  # a value that cannot be read must not leave the menu ignoring the user
+                options = list(control.options())
+                values[:] = [value for value, _ in options]
+                menu.set_model(Gtk.StringList.new([label for _, label in options]))
+                current = control.get()
+                if current in values:
+                    menu.set_selected(values.index(current))
+            finally:
+                updating[0] = False
 
         def changed(*_args: object) -> None:
             index = menu.get_selected()
@@ -242,8 +250,10 @@ class Page:
 
         def refresh() -> None:
             updating[0] = True
-            scale.set_value(control.get())
-            updating[0] = False
+            try:  # a value that cannot be read must not leave the slider ignoring the user
+                scale.set_value(control.get())
+            finally:
+                updating[0] = False
 
         def changed(*_args: object) -> None:
             if not updating[0]:
@@ -382,6 +392,23 @@ class Page:
         except c.SettingError as err:
             self.show_message(str(err))
         self.refresh()
+
+
+def _shortened_option() -> Gtk.ListItemFactory:
+    """A menu's chosen option as a label that ends in "…" when it does not fit."""
+    factory = Gtk.SignalListItemFactory()
+
+    def setup(_factory: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        item.set_child(Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END))
+
+    def bind(_factory: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
+        label, option = item.get_child(), item.get_item()
+        if isinstance(label, Gtk.Label) and isinstance(option, Gtk.StringObject):
+            label.set_label(option.get_string())
+
+    factory.connect("setup", setup)
+    factory.connect("bind", bind)
+    return factory
 
 
 def _moved(items: list[str], index: int, step: int) -> list[str]:

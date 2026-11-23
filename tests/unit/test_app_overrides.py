@@ -123,3 +123,12 @@ def test_the_users_own_entry_counts_as_the_original(store: ov.Overrides) -> None
     assert store.read("viewer.desktop").name == "Mine"
     store.reset("viewer.desktop")
     assert own.exists()
+
+
+def test_a_file_that_cannot_be_written_is_an_override_error(store: ov.Overrides) -> None:
+    """Found porting to Rust: the OSError of a blocked folder escaped the page instead of being its message."""
+    store.user_dir.parent.mkdir(parents=True, exist_ok=True)
+    store.user_dir.write_text("not a folder", encoding="utf-8")
+    with pytest.raises(ov.OverrideError, match=r"^\[Errno 17\] File exists: "):
+        store.write("viewer.desktop", ov.with_value(store.read("viewer.desktop"), "name", "Photos"))
+    assert not store.modified("wine-Programs-Notepad++.desktop"), "an id no override can have is never modified"

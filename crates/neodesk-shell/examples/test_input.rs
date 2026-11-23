@@ -10,7 +10,8 @@
 //! It reads lines from standard input and answers each with `ok` once the compositor has taken it:
 //! `key NAME` (`Escape`, `Return`, arrows, `Tab`, `BackSpace`, `Home`, `End`, `Page_Up`, `Page_Down`, `Delete`, `F10`,
 //! `Menu`, `LaunchA`, `1`-`3`), `ctrl NAME`, `shift NAME`,
-//! `type TEXT`, `move X Y` (screen pixels), `press left|right`, `release left|right`. The keymap is the US layout,
+//! `type TEXT`, `move X Y` (screen pixels), `press left|right`, `release left|right`, `scroll N` (N wheel notches, down
+//! when positive). The keymap is the US layout,
 //! compiled by `xkbcli`; the screen is taken to be `WIDTH`x`HEIGHT` (the harness's output).
 
 use std::io::{BufRead, Write};
@@ -34,6 +35,8 @@ const PRESSED: u32 = 1;
 const RELEASED: u32 = 0;
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 800;
+/// One wheel notch, in the axis units a mouse wheel sends.
+const WHEEL_STEP: f64 = 15.0;
 const BUTTON_LEFT: u32 = 0x110;
 const BUTTON_RIGHT: u32 = 0x111;
 
@@ -135,6 +138,7 @@ fn character(c: char) -> Option<(u32, bool)> {
         ')' => (11, true),
         '^' => (7, true),
         '%' => (6, true),
+        '#' => (4, true),
         _ => return None,
     })
 }
@@ -207,6 +211,19 @@ fn main() {
                 }
                 _ => false,
             },
+            ["scroll", steps] => steps.parse::<i32>().is_ok_and(|steps| {
+                for _ in 0..steps.unsigned_abs() {
+                    pointer.axis_source(wl_pointer::AxisSource::Wheel);
+                    pointer.axis_discrete(
+                        now(),
+                        wl_pointer::Axis::VerticalScroll,
+                        WHEEL_STEP * f64::from(steps.signum()),
+                        steps.signum(),
+                    );
+                    pointer.frame();
+                }
+                true
+            }),
             ["press" | "release", name] => button(name).is_some_and(|code| {
                 let state = if words[0] == "press" {
                     wl_pointer::ButtonState::Pressed

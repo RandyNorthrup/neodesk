@@ -1,0 +1,454 @@
+//! The Settings overlay: a sidebar of pages and the selected page, as a centred glass sheet
+//! (`neodesk.settings.window`).
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gtk::prelude::*;
+
+use super::page::{self, Page};
+use super::view::{Command, Effect, QuestionId, QuestionView};
+use super::{PAGES, PageInfo};
+use crate::ui::{a11y, overlay::Overlay, prompt};
+
+/// The sheet's size.
+pub const WIDTH_PX: i32 = 940;
+/// The sheet's height.
+pub const HEIGHT_PX: i32 = 640;
+/// The sidebar's width.
+pub const SIDEBAR_PX: i32 = 230;
+/// The sidebar, the page and the close button each stand apart.
+pub const COLUMN_GAP_PX: i32 = 20;
+/// Settings' own styles, over the desktop's stylesheet.
+pub const CSS: &str = "
+.settings-sidebar row { border-radius: 10px; padding: 6px 10px; }
+.settings-sidebar row:selected { background: rgba(255, 255, 255, 0.14); }
+.settings-section { font-size: 8.5pt; font-weight: bold; letter-spacing: 1px; margin-top: 8px; }
+.settings-row { padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
+.settings-detail { font-size: 9pt; opacity: 0.75; }
+.settings-message { padding: 8px 12px; border-radius: 12px; background: rgba(232, 115, 124, 0.14); }
+.settings-danger { background: #e8737c; color: #1a0f12; }
+";
+
+/// What the window does with what Settings' thread saved or chose (the running surfaces follow).
+pub struct Hooks {
+    /// The config was saved by Settings.
+    pub config_saved: Box<dyn Fn(neodesk_core::config::Config)>,
+    /// A theme or glass look was chosen.
+    pub restyle: Box<dyn Fn(neodesk_core::theme::model::Theme, neodesk_core::config::AppearanceConfig)>,
+}
+
+struct Inner {
+    surface: Overlay,
+    list: gtk::ListBox,
+    stack: gtk::Stack,
+    pages: RefCell<HashMap<String, Page>>,
+    send: page::Send,
+    prompt: prompt::Prompt,
+    questions: RefCell<HashMap<QuestionId, Rc<prompt::Question>>>,
+    hooks: Hooks,
+    /// A page has been shown (the first one appears without the stack's fade).
+    shown_once: Cell<bool>,
+    /// A page asked for before it was built: shown once its first reading is in.
+    pending: RefCell<Option<Pending>>,
+    /// The window has been realized ahead of the first opening (see [`Settings::realize_later`]).
+    realized: Cell<bool>,
+    /// The other pages are being built, one at a time in idle moments, since Settings was first opened.
+    preparing: Cell<bool>,
+    _css: gtk::CssProvider,
+}
+
+/// Told once the page asked for is on screen (to time the opening from its key to that frame).
+pub type OnShown = Box<dyn FnOnce()>;
+
+/// A page asked for before it was built.
+struct Pending {
+    page: String,
+    /// Open Settings when it is ready (an opening), or only switch to it.
+    present: bool,
+    on_shown: Option<OnShown>,
+}
+
+/// The overlay; [`Settings::toggle`] opens or closes it on a page.
+#[derive(Clone)]
+pub struct Settings {
+    inner: Rc<Inner>,
+}
+
+/// The reply to a request for a page that does not exist (`neodesk.settings.window.Settings.page`'s message).
+#[must_use]
+pub fn unknown_page(page_id: &str) -> String {
+    let ids: Vec<&str> = PAGES.iter().map(|p| p.id).collect();
+    format!("no Settings page {} (pages: {})", neodesk_core::pyrepr::string(page_id), ids.join(", "))
+}
+
+impl Settings {
+    /// Build the overlay with the sidebar of [`PAGES`]; pages are built when first shown (or prepared).
+    #[must_use]
+    pub fn new(send: page::Send, prompt: prompt::Prompt, hooks: Hooks) -> Self {
+        let surface = Overlay::new("neodesk-settings", "Settings", true);
+        let css = crate::ui::style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        let sheet = gtk::Box::new(gtk::Orientation::Horizontal, COLUMN_GAP_PX);
+        sheet.add_css_class("neodesk-glass");
+        sheet.add_css_class("neodesk-sheet");
+        sheet.set_size_request(WIDTH_PX, HEIGHT_PX);
+        let sidebar =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).width_request(SIDEBAR_PX).build();
+        let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+        title.add_css_class("heading");
+        sidebar.append(&title);
+        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
+        list.add_css_class("settings-sidebar");
+        a11y::name(&list, "Settings pages", None);
+        for info in PAGES {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            row.append(&gtk::Image::from_icon_name(info.icon));
+            row.append(&gtk::Label::builder().label(info.title).xalign(0.0).build());
+            list.append(&row);
+            if let Some(list_row) = list.last_child().and_downcast::<gtk::ListBoxRow>() {
+                a11y::name(&list_row, info.title, None);
+            }
+        }
+        sidebar.append(&list);
+        sheet.append(&sidebar);
+        // Each page as tall as itself: a stack is as tall as its tallest page by default, so a short page scrolled
+        // on into empty space.
+        let stack = gtk::Stack::builder()
+            .hexpand(true)
+            .vhomogeneous(false)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
+        let scroller = gtk::ScrolledWindow::builder()
+            .child(&stack)
+            .hexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        sheet.append(&scroller);
+        let close = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Start).build();
+        a11y::name(&close, "Close Settings", None);
+        sheet.append(&close);
+        surface.set_child(&sheet);
+        let settings = Self {
+            inner: Rc::new(Inner {
+                surface,
+                list,
+                stack,
+                pages: RefCell::new(HashMap::new()),
+                send,
+                prompt,
+                questions: RefCell::new(HashMap::new()),
+                hooks,
+                shown_once: Cell::new(false),
+                pending: RefCell::new(None),
+                realized: Cell::new(false),
+                preparing: Cell::new(false),
+                _css: css,
+            }),
+        };
+        let weak = Rc::downgrade(&settings.inner);
+        close.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.surface.close();
+            }
+        });
+        let weak = Rc::downgrade(&settings.inner);
+        settings.inner.surface.set_on_closed(move || {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.closed();
+            }
+        });
+        let weak = Rc::downgrade(&settings.inner);
+        settings.inner.list.connect_row_selected(move |_, row| {
+            if let (Some(inner), Some(row)) = (weak.upgrade(), row) {
+                Self { inner }.selected(row);
+            }
+        });
+        settings
+    }
+
+    /// The layer surface.
+    #[must_use]
+    pub fn window(&self) -> &gtk::Window {
+        self.inner.surface.window()
+    }
+
+    /// Whether Settings is showing.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.inner.surface.is_open()
+    }
+
+    /// The id of the page on show.
+    #[must_use]
+    pub fn current(&self) -> String {
+        self.inner.stack.visible_child_name().map_or_else(|| PAGES[0].id.to_owned(), |n| n.to_string())
+    }
+
+    fn info(page_id: &str) -> Option<(usize, &'static PageInfo)> {
+        PAGES.iter().enumerate().find(|(_, p)| p.id == page_id)
+    }
+
+    /// The page with `page_id`, created on first use (its widgets follow once Settings' thread has built it).
+    fn page(&self, page_id: &str) -> Option<Page> {
+        Self::info(page_id)?;
+        if let Some(page) = self.inner.pages.borrow().get(page_id) {
+            return Some(page.clone());
+        }
+        let page = Page::new(page_id, Rc::clone(&self.inner.send));
+        self.inner.stack.add_named(page.root(), Some(page_id));
+        self.inner.pages.borrow_mut().insert(page_id.to_owned(), page.clone());
+        Some(page)
+    }
+
+    /// Build the page an opening shows (the first, or the one shown last) in an idle moment, so the key that opens
+    /// Settings does not wait for it; the others are built when first shown, as the Python window built them, and
+    /// cost nothing until then.
+    pub fn prepare(&self) {
+        let weak = Rc::downgrade(&self.inner);
+        glib::idle_add_local_full(glib::Priority::LOW, move || {
+            if let Some(inner) = weak.upgrade() {
+                let settings = Self { inner };
+                drop(settings.page(&settings.current()));
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// Build the next page not built yet in an idle moment; once it has been read, the one after (see
+    /// [`Self::effect`]). Started by the first opening, so the desktop's start pays nothing and a page switch does
+    /// not wait for its page to be built and read (installed apps ask pacman, for one).
+    fn prepare_next(&self) {
+        let weak = Rc::downgrade(&self.inner);
+        glib::idle_add_local_full(glib::Priority::LOW, move || {
+            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let settings = Self { inner };
+            let next = PAGES.iter().find(|p| !settings.inner.pages.borrow().contains_key(p.id));
+            if let Some(info) = next {
+                drop(settings.page(info.id));
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// Show `page_id` (values re-read) and select it in the sidebar.
+    fn show_page(&self, page_id: &str) {
+        self.show_page_then(page_id, false, None);
+    }
+
+    /// Show `page_id` once it is built and read (Settings opened too when `present`); then tell `on_shown`.
+    ///
+    /// The Python window built a page within the key that first showed it, and nothing else ran meanwhile. Here
+    /// Settings' thread builds and reads it while the desktop goes on; until its first reading is in, the page on
+    /// show stays (or Settings stays closed), so no frame shows a page without its values.
+    fn show_page_then(&self, page_id: &str, present: bool, on_shown: Option<OnShown>) {
+        let Some(shown) = self.page(page_id) else { return };
+        if !shown.is_ready() {
+            self.inner.pending.replace(Some(Pending { page: page_id.to_owned(), present, on_shown }));
+            return;
+        }
+        self.inner.pending.replace(None); // a later request goes before an earlier one still waiting
+        if present {
+            self.inner.surface.open();
+            if !self.inner.preparing.replace(true) {
+                shown.mark_prepared(); // one chain: from here, each page built prepares the next
+                self.prepare_next(); // Settings is in use: its other pages are built while the user looks
+            }
+        }
+        shown.refresh();
+        let previous = self.inner.stack.visible_child_name().map(|n| n.to_string());
+        let mut hidden_focus = false;
+        if let Some(previous) = previous.filter(|p| p != page_id)
+            && let Some(page) = self.inner.pages.borrow().get(&previous)
+        {
+            page.set_shown(false);
+            hidden_focus = GtkWindowExt::focus(self.window()).is_some_and(|f| f.is_ancestor(page.root()));
+        }
+        if self.inner.shown_once.replace(true) {
+            self.inner.stack.set_visible_child_name(page_id);
+        } else {
+            // The first page shown appears at once, as the Python window's first page did (its stack had no other
+            // page to fade from; here the prepared page is already in it).
+            self.inner.stack.set_transition_type(gtk::StackTransitionType::None);
+            self.inner.stack.set_visible_child_name(page_id);
+            self.inner.stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        }
+        let index = Self::info(page_id).and_then(|(index, _)| i32::try_from(index).ok());
+        let row = index.and_then(|i| self.inner.list.row_at_index(i));
+        if let Some(row) = &row
+            && self.inner.list.selected_row().as_ref() != Some(row)
+        {
+            self.inner.list.select_row(Some(row));
+        }
+        shown.set_shown(self.is_open());
+        if hidden_focus && let Some(row) = row {
+            // The keyboard was in the page that went away; it stayed there, unseen, and typing changed a field
+            // nobody could see (fixed in both). It goes to the page's row in the sidebar.
+            row.grab_focus();
+        }
+        if let Some(on_shown) = on_shown {
+            on_shown();
+        }
+    }
+
+    /// Open Settings on `page_id` (default: the page shown last, or the first).
+    fn open(&self, page_id: Option<&str>, on_shown: OnShown) {
+        let page = page_id.map_or_else(|| self.asked().1, str::to_owned);
+        self.show_page_then(&page, true, Some(on_shown));
+    }
+
+    /// Open (on `page_id`) or close; returns whether it is now open (`on_shown` is told when the page is on
+    /// screen, once it is built and read).
+    ///
+    /// # Errors
+    /// There is no page `page_id` (nothing is opened).
+    pub fn toggle(&self, page_id: Option<&str>, on_shown: OnShown) -> Result<bool, String> {
+        if let Some(page_id) = page_id
+            && Self::info(page_id).is_none()
+        {
+            return Err(unknown_page(page_id));
+        }
+        let (open, current) = self.asked();
+        if open && page_id.is_none_or(|p| p == current) {
+            self.inner.surface.close();
+            if let Some(pending) = self.inner.pending.borrow_mut().as_mut() {
+                // Closed before its page was read: it is the page Settings opens on next, as when the Python
+                // window switched to it and then closed; nothing opens.
+                pending.present = false;
+                pending.on_shown = None;
+            }
+            return Ok(false);
+        }
+        self.open(page_id, on_shown);
+        Ok(true)
+    }
+
+    /// Whether Settings is open or opening, and on which page, counting a page asked for and still being read
+    /// (requests in a row answer as the Python window's did, which showed each page before it answered).
+    fn asked(&self) -> (bool, String) {
+        match self.inner.pending.borrow().as_ref() {
+            Some(pending) => (self.is_open() || pending.present, pending.page.clone()),
+            None => (self.is_open(), self.current()),
+        }
+    }
+
+    /// Show `text` on the page on show (an operation that finished later).
+    fn show_message(&self, text: &str) {
+        if let Some(page) = self.inner.pages.borrow().get(&self.current()) {
+            page.show_message(Some(text));
+        }
+    }
+
+    /// Re-read the page on show (the system changed under it).
+    fn refresh_current(&self) {
+        if self.is_open()
+            && let Some(page) = self.inner.pages.borrow().get(&self.current())
+        {
+            page.refresh();
+        }
+    }
+
+    fn closed(&self) {
+        if let Some(page) = self.inner.pages.borrow().get(&self.current()) {
+            page.set_shown(false);
+        }
+    }
+
+    fn selected(&self, row: &gtk::ListBoxRow) {
+        let Some(info) = usize::try_from(row.index()).ok().and_then(|i| PAGES.get(i)) else { return };
+        if self.inner.stack.visible_child_name().as_deref() == Some(info.id) {
+            // Back on the page on show: a page asked for before and still being read is not shown after all. (The
+            // first opening's sidebar, given the keyboard as it maps, selects its first row before the page asked
+            // for is selected, as in the Python window; that first row's page must not follow later.)
+            self.inner.pending.replace(None);
+        } else {
+            self.show_page(info.id);
+        }
+    }
+
+    /// Do what Settings' thread asked.
+    pub fn effect(&self, effect: Effect) {
+        match effect {
+            Effect::Page(view) => {
+                let page = self.inner.pages.borrow().get(&view.id).cloned();
+                if let Some(page) = page {
+                    page.fill(&view);
+                }
+            }
+            Effect::Readings { page: id, message, readings } => {
+                let page = self.inner.pages.borrow().get(&id).cloned();
+                let Some(page) = page else { return };
+                page.apply(message, readings);
+                let waiting = self.inner.pending.borrow().as_ref().is_some_and(|p| p.page == id);
+                if self.inner.preparing.get() && page.is_ready() && !page.was_prepared() {
+                    page.mark_prepared();
+                    self.prepare_next();
+                }
+                if waiting && page.is_ready() {
+                    if let Some(pending) = self.inner.pending.take() {
+                        self.show_page_then(&pending.page, pending.present, pending.on_shown);
+                    }
+                } else if !self.inner.realized.get() && !self.is_open() && page.is_ready() {
+                    self.realize_later();
+                }
+            }
+            Effect::PageMessage(page, message) => {
+                if let Some(page) = self.inner.pages.borrow().get(&page) {
+                    page.show_message(message.as_deref());
+                }
+            }
+            Effect::Notify(message) => self.show_message(&message),
+            Effect::Changed => self.refresh_current(),
+            Effect::ConfigSaved(config) => (self.inner.hooks.config_saved)(*config),
+            Effect::Restyle(theme, look) => (self.inner.hooks.restyle)(*theme, *look),
+            Effect::Ask(id, question) => self.ask(id, question),
+            Effect::Withdraw(id) => {
+                let question = self.inner.questions.borrow_mut().remove(&id);
+                if let Some(question) = question {
+                    self.inner.prompt.withdraw(&question);
+                }
+            }
+        }
+    }
+
+    /// Realize the window in an idle moment once its prepared page has been read: its surface and renderer are
+    /// made then, not in the first opening's frame (the first opening took ~105 ms in the harness, now ~45). They
+    /// cost what the first opening would have added (~30 MB PSS); drawing the sheet offscreen as well saved ~15 ms
+    /// more but kept ~23 MB more for good, so it is not done.
+    fn realize_later(&self) {
+        self.inner.realized.set(true);
+        let weak = Rc::downgrade(&self.inner);
+        glib::idle_add_local_full(glib::Priority::LOW, move || {
+            if let Some(inner) = weak.upgrade()
+                && !inner.surface.is_open()
+            {
+                WidgetExt::realize(inner.surface.window());
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn ask(&self, id: QuestionId, view: QuestionView) {
+        let (send, weak) = (Rc::clone(&self.inner.send), Rc::downgrade(&self.inner));
+        let question = Rc::new(prompt::Question {
+            title: view.title,
+            message: view.message,
+            fields: view
+                .fields
+                .into_iter()
+                .map(|f| prompt::Field { key: f.key, label: f.label, secret: f.secret, value: f.value })
+                .collect(),
+            confirm_label: view.confirm_label,
+            remember_label: view.remember_label,
+            on_answer: Box::new(move |answer| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.questions.borrow_mut().remove(&id);
+                }
+                let answer = answer.map(|a| super::view::Answer { values: a.values, remember: a.remember });
+                send(Command::Answer { question: id, answer });
+            }),
+        });
+        self.inner.questions.borrow_mut().insert(id, Rc::clone(&question));
+        self.inner.prompt.ask(question);
+    }
+}

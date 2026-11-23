@@ -8,7 +8,7 @@ pub use neodesk_services::audio;
 pub mod bars;
 pub mod battery;
 pub mod bluez;
-pub mod dbus;
+pub use neodesk_services::dbus;
 pub mod flyouts;
 pub mod icons;
 pub mod label;

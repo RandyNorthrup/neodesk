@@ -136,3 +136,18 @@ def test_bluetooth_page_offers_the_codec_of_connected_headphones(
     assert recorder.calls == [["wpctl", "set-profile", "50", "3"]]
     no_audio = controls(bluetooth_page.BluetoothPage(FakeBluetooth()).advanced())["Audio quality"]  # type: ignore[arg-type]
     assert no_audio.controls() == []
+
+
+def test_a_meter_that_cannot_read_pipewire_does_not_listen(tmp_path: Path) -> None:
+    """Showing Sound with PipeWire unreadable failed the whole `settings` request (fixed in both).
+
+    Found with the outside-in scenarios: the meter's start raised from the page being shown. Now nothing listens and
+    the page's reading says why.
+    """
+    alerts = Interface(Gio.Settings.new_with_backend(sound_page.SOUND_SCHEMA, Gio.memory_settings_backend_new()))
+    page = sound_page.SoundPage(snd.Sound(tmp_path, Recorder("not json")), alerts, FakeMeter())
+    found = controls(page.basic())
+    found["Input level"].start()
+    assert page.meter.targets == []  # type: ignore[attr-defined]
+    with pytest.raises(c.SettingError, match="PipeWire returned something unreadable"):
+        found["Input device"].get()

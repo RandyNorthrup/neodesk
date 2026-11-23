@@ -86,6 +86,11 @@ def version() -> str:
     return __version__
 
 
+def static_name(name: str) -> str:
+    """The static hostname a pretty ``name`` gives (letters and digits kept, the rest dashes)."""
+    return "".join(ch if ch.isalnum() else "-" for ch in name.strip().lower()).strip("-") or "localhost"
+
+
 class Hostname:
     """The device name through systemd-hostnamed (changing it asks polkit)."""
 
@@ -116,7 +121,7 @@ class Hostname:
         if not name or len(name) > MAX_NAME:
             msg = "the device name must be 1 to 64 characters"
             raise SettingError(msg)
-        static = "".join(ch if ch.isalnum() else "-" for ch in name.lower()).strip("-") or "localhost"
+        static = static_name(name)
         try:
             proxy = self._proxy()
             for method, value in (("SetPrettyHostname", name), ("SetStaticHostname", static)):

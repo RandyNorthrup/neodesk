@@ -1,6 +1,6 @@
 [package]
 name = "neodesk-shell"
-description = "NeoDesk's resident desktop process: the dock and All applications, the launcher and the wallpaper"
+description = "NeoDesk's resident desktop process: the dock and All applications, the launcher, Settings, the key OSD, the power menu, the switcher and the wallpaper"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,16 +16,21 @@ gtk.workspace = true
 gtk4-layer-shell.workspace = true
 soup.workspace = true
 gio.workspace = true
+gio-unix.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 rusqlite.workspace = true
-nix = { workspace = true, features = ["process", "signal", "time"] }
+nix = { workspace = true, features = ["process", "signal", "time", "feature", "fs", "user"] }
 num-bigint.workspace = true
 num-integer.workspace = true
 num-traits.workspace = true
 fancy-regex.workspace = true
 indexmap.workspace = true
 wait-timeout.workspace = true
+futures-channel.workspace = true
+futures-util.workspace = true
+libsecret.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

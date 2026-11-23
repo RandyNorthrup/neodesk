@@ -1,7 +1,8 @@
-//! D-Bus for the bar's sources (zbus), run on GTK's main loop.
+//! D-Bus for the desktop's programs (zbus), run on a GLib main loop: the bar's sources and Settings' NetworkManager.
 //!
 //! zbus reads and writes the buses on its own thread; every call and every signal handler here runs as a task on the
-//! GLib main context, so the sources keep their state in plain `Rc`/`RefCell` as the Python bar kept it in objects.
+//! calling thread's GLib main context (the thread-default one: GTK's main loop in the bar, Settings' own thread in
+//! the desktop process), so the sources keep their state in plain `Rc`/`RefCell` as the Python bar kept it in objects.
 //! Calls carry the Python bar's timeouts, and failures read as GDBus wrote them (`GDBus.Error:<name>: <message>`,
 //! "Timeout was reached"), so the notifications and messages built from them say the same.
 
@@ -180,9 +181,9 @@ where
     Ok(reply.body().deserialize::<R>()?)
 }
 
-/// Run `task` on the GLib main context (the bar's thread).
+/// Run `task` on this thread's GLib main context (the thread-default one: the default context on GTK's thread).
 pub fn spawn(task: impl Future<Output = ()> + 'static) -> glib::JoinHandle<()> {
-    glib::MainContext::default().spawn_local(task)
+    glib::MainContext::ref_thread_default().spawn_local(task)
 }
 
 /// Follows signals while it is kept; dropping it stops following.
@@ -262,13 +263,13 @@ pub fn subscribe(
     let conn = conn.clone();
     Subscription(Some(spawn(async move {
         let Some(rule) = rule else {
-            log::warn("the bar could not follow a D-Bus signal: its match rule is not valid");
+            log::warn("NeoDesk could not follow a D-Bus signal: its match rule is not valid");
             return;
         };
         let mut stream = match MessageStream::for_match_rule(rule, &conn, None).await {
             Ok(stream) => stream,
             Err(err) => {
-                log::warn(&format!("the bar could not follow a D-Bus signal: {err}"));
+                log::warn(&format!("NeoDesk could not follow a D-Bus signal: {err}"));
                 return;
             }
         };

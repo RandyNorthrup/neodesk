@@ -105,3 +105,16 @@ def test_bad_shortcuts_are_refused(
     with pytest.raises(c.SettingError):
         keyboard.set_shortcut(keys, command)
     assert store.settings.shortcuts == []
+
+
+def test_a_command_with_a_lua_only_escape_is_shown_as_lua() -> None:
+    """Defect fixed: an escape JSON does not know (Lua's escaped quote or number) failed the whole Shortcuts list."""
+    text = (
+        'hl.bind("SUPER + A", hl.dsp.exec_cmd("it\\\'s"))\n'
+        'hl.bind("SUPER + B", hl.dsp.exec_cmd("\\065"))\n'
+        'hl.bind("SUPER + C", hl.dsp.exec_cmd("ok \\"quoted\\""))\n'
+    )
+    found = {s.keys: s for s in kb.user_shortcuts(text)}
+    assert found["SUPER + A"] == kb.Shortcut("SUPER + A", "Lua", None, yours=True)
+    assert found["SUPER + B"] == kb.Shortcut("SUPER + B", "Lua", None, yours=True)
+    assert found["SUPER + C"].command == 'ok "quoted"'

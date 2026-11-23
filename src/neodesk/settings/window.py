@@ -64,7 +64,9 @@ class Settings:
         self.list.connect("row-selected", self._selected)
         sidebar.append(self.list)
         sheet.append(sidebar)
-        self.stack = Gtk.Stack(hexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
+        # Each page as tall as itself: a stack is as tall as its tallest page by default, so a short page scrolled
+        # on into empty space.
+        self.stack = Gtk.Stack(hexpand=True, vhomogeneous=False, transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.scroller = Gtk.ScrolledWindow(child=self.stack, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         sheet.append(self.scroller)
         close = Gtk.Button(icon_name="window-close-symbolic", valign=Gtk.Align.START)
@@ -83,14 +85,18 @@ class Settings:
         """The id of the page on show."""
         return self.stack.get_visible_child_name() or self.specs[0].id
 
+    def _spec(self, page_id: str) -> PageSpec:
+        """The page ``page_id``'s spec; LookupError naming the pages there are."""
+        spec = next((s for s in self.specs if s.id == page_id), None)
+        if spec is None:
+            msg = f"no Settings page {page_id!r} (pages: {', '.join(s.id for s in self.specs)})"
+            raise LookupError(msg)
+        return spec
+
     def page(self, page_id: str) -> page_view.Page:
         """The page with ``page_id``, built on first use."""
         if page_id not in self.pages:
-            spec = next((s for s in self.specs if s.id == page_id), None)
-            if spec is None:
-                msg = f"no Settings page {page_id!r} (pages: {', '.join(s.id for s in self.specs)})"
-                raise LookupError(msg)
-            self.pages[page_id] = page_view.Page(spec)
+            self.pages[page_id] = page_view.Page(self._spec(page_id))
             self.stack.add_named(self.pages[page_id].root, page_id)
         return self.pages[page_id]
 
@@ -98,15 +104,22 @@ class Settings:
         """Show ``page_id`` (values re-read) and select it in the sidebar."""
         shown = self.page(page_id)
         shown.refresh()
-        previous = self.stack.get_visible_child_name()
-        if previous != page_id and previous in self.pages:
-            self.pages[previous].set_shown(False)
+        name = self.stack.get_visible_child_name()
+        previous = self.pages.get(name) if name is not None and name != page_id else None
+        if previous is not None:
+            previous.set_shown(False)
+        focus = self.surface.window.get_focus()
+        hidden_focus = previous is not None and focus is not None and focus.is_ancestor(previous.root)
         self.stack.set_visible_child_name(page_id)
         shown.set_shown(self.is_open)
         index = next(i for i, s in enumerate(self.specs) if s.id == page_id)
         row = self.list.get_row_at_index(index)
         if row is not None and self.list.get_selected_row() is not row:
             self.list.select_row(row)
+        if hidden_focus and row is not None:
+            # The keyboard was in the page that went away; it stayed there, unseen, and typing changed a field
+            # nobody could see. It goes to the page's row in the sidebar.
+            row.grab_focus()
 
     def open(self, page_id: str | None = None) -> None:
         """Open Settings on ``page_id`` (default: the page shown last, or the first)."""
@@ -124,7 +137,9 @@ class Settings:
             self.pages[self.current].refresh()
 
     def toggle(self, page_id: str | None = None) -> bool:
-        """Open (on ``page_id``) or close; returns whether it is now open."""
+        """Open (on ``page_id``) or close; returns whether it is now open (a page that does not exist opens nothing)."""
+        if page_id is not None:
+            self._spec(page_id)
         if self.is_open and (page_id is None or page_id == self.current):
             self.surface.close()
             return False
