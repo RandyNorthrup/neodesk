@@ -9,4 +9,5 @@ pub mod layer;
 pub mod orb;
 pub mod overlay;
 pub mod prompt;
+pub mod rehearse;
 pub mod style;

@@ -177,6 +177,8 @@ impl Shell {
             prepare.0.prepare(&prepare.1, prepare.2.window().scale_factor());
             prepare.2.rehearse_sheet();
         });
+        let rehearsed = switcher.clone();
+        glib::idle_add_local_once(move || rehearsed.prepare());
         let warm = launcher.clone();
         glib::idle_add_local_once(move || warm.prepare());
         if let Some(osd) = osd.clone() {

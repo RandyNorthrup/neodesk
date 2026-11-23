@@ -53,6 +53,9 @@ const LABEL_SPACING_LARGE: i32 = 12;
 const VIEW_BUTTON_SPACING: i32 = 6;
 const HEADER_SPACING: i32 = 8;
 const LIST_ROW_SPACING: i32 = 16;
+/// Hyprland's events after which the windows, their titles, places or order may differ.
+const WINDOW_EVENTS: [&str; 7] =
+    ["openwindow", "closewindow", "movewindow", "windowtitle", "activewindow", "workspace", "monitor"];
 const FALLBACK_ICON: &str = "application-x-executable-symbolic";
 const SCOPE: &str = "window.switcher";
 const CSS: &str = "
@@ -174,6 +177,8 @@ struct State {
     preview_size: (i32, i32),
     generation: u64,
     preview_timer: Option<glib::SourceId>,
+    /// What the view in the window was built for (None: nothing built).
+    built: Option<Built>,
 }
 
 struct Inner {
@@ -186,6 +191,36 @@ struct Inner {
     header: gtk::CenterBox,
     content: gtk::Box,
     search: gtk::SearchEntry,
+    /// What the views' boxes and the header add around thumbnails: measured once (the theme recolours, it does
+    /// not resize), again when the font settings change.
+    chromes: RefCell<Option<Chromes>>,
+    /// A window label's height, by what it shows and its style's icon size.
+    label_heights: RefCell<HashMap<LabelKey, i32>>,
+}
+
+/// What a built view shows: the view, the windows (each label), the ones the filter leaves, the problem, and the
+/// sizes. An opening that would build the same view keeps the one it has.
+#[derive(Clone, PartialEq)]
+struct Built {
+    view: View,
+    labels: Vec<(String, String, String, String, bool, Option<String>)>,
+    shown: Vec<usize>,
+    problem: Option<String>,
+    columns_area: (u64, u64, u64),
+}
+
+/// A window label by what it shows (app, title, workspace, special) and its style's icon size.
+type LabelKey = (String, String, String, bool, i32);
+
+/// What [`Switcher::measure`] measures once: each box's chrome without its label, and the header's height.
+#[derive(Clone, Copy)]
+struct Chromes {
+    card: Chrome,
+    preview: Chrome,
+    strip: Chrome,
+    row: Chrome,
+    panel: Chrome,
+    header: f64,
 }
 
 /// Owns the switcher overlay; [`Switcher::toggle`] opens it (in a view, or as a timed preview) or closes it.
@@ -239,6 +274,8 @@ impl Switcher {
                 header,
                 content,
                 search,
+                chromes: RefCell::new(None),
+                label_heights: RefCell::new(HashMap::new()),
             }),
         };
         switcher.connect();
@@ -322,6 +359,11 @@ impl Switcher {
                 }
             });
         }
+        let settings = gtk::Settings::for_display(&WidgetExt::display(&inner.window));
+        for property in ["gtk-font-name", "gtk-xft-dpi"] {
+            let weak = Rc::downgrade(inner);
+            settings.connect_notify_local(Some(property), move |_, _| Self::with(&weak, Self::remeasure));
+        }
         let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
         let weak = Rc::downgrade(inner);
         keys.connect_key_pressed(move |_, keyval, _code, state| {
@@ -370,7 +412,9 @@ impl Switcher {
                 (Vec::new(), Some(format!("{NO_LIST}: {err}")))
             }
         };
+        crate::trace::mark("switcher: windows listed");
         let apps = desktop_entries::by_window_class();
+        crate::trace::mark("switcher: apps read");
         let entries: Vec<Entry> = windows.iter().map(|w| model::entry_of(w, &apps)).collect();
         let view = view.unwrap_or_else(|| self.saved_view());
         {
@@ -386,17 +430,29 @@ impl Switcher {
         self.activate_button(view); // the group lets go of the others
         inner.search.set_text("");
         let monitor = self.monitor();
+        crate::trace::mark("switcher: monitor read");
         let geometry = self.measure(monitor.as_ref());
+        crate::trace::mark("switcher: measured");
         inner.state.borrow_mut().geometry = Some(geometry);
+        {
+            // the last pictures show at once; windows that have gone lose theirs
+            let mut state = inner.state.borrow_mut();
+            let open: std::collections::HashSet<String> =
+                state.entries.iter().map(|e| e.window.address.clone()).collect();
+            state.textures.retain(|address, _| open.contains(address));
+        }
         self.rebuild();
-        self.capture_all();
+        crate::trace::mark("switcher: view built");
         inner.overlay.set_keyboard(if preview_seconds.is_some() {
             KeyboardMode::None
         } else {
             KeyboardMode::Exclusive
         });
+        crate::trace::mark("switcher: keyboard set");
         inner.overlay.open();
+        crate::trace::mark("switcher: presented");
         inner.search.grab_focus();
+        self.capture_after_frame(); // fresh pictures once the view is on screen
         if let Some(seconds) = preview_seconds {
             let weak = Rc::downgrade(inner);
             let timer = glib::timeout_add_local_once(Duration::from_secs_f64(seconds), move || {
@@ -432,10 +488,8 @@ impl Switcher {
             if let Some(timer) = state.preview_timer.take() {
                 timer.remove();
             }
-            state.textures.clear();
             state.chosen.take()
         };
-        self.clear_content();
         if let Some(window) = chosen
             && let Err(err) = self.inner.compositor.focus_window(&window)
         {
@@ -475,29 +529,73 @@ impl Switcher {
 
     fn measure(&self, monitor: Option<&Monitor>) -> Geometry {
         let (screen_w, screen_h, scale) = model::screen_of(monitor);
-        let header_h = f64::from(self.inner.header.measure(gtk::Orientation::Vertical, -1).1);
+        let chromes = self.chromes();
         let area = Area {
             width: screen_w - 2.0 * model::SIDE_MARGIN,
-            height: screen_h - model::TOP_MARGIN - header_h - model::HEADER_GAP - model::SIDE_MARGIN,
+            height: screen_h - model::TOP_MARGIN - chromes.header - model::HEADER_GAP - model::SIDE_MARGIN,
             aspect: model::aspect_of(screen_w, screen_h),
         };
-        let horizontal = gtk::Orientation::Horizontal;
-        let vertical = gtk::Orientation::Vertical;
+        let below = |chrome: Chrome, style: LabelStyle| (chrome.0, chrome.1 + f64::from(self.tallest_label(style)));
         Geometry {
             screen_w,
             scale,
             area,
-            card: self.chrome("card", Some(CARD_LABEL), vertical),
-            preview: self.chrome("gallery-preview", Some(PREVIEW_LABEL), vertical),
-            strip: self.chrome("strip-item", None, horizontal),
-            row: self.chrome("list-row", None, horizontal),
-            panel: self.chrome("list-panel", None, vertical),
+            card: below(chromes.card, CARD_LABEL),
+            preview: below(chromes.preview, PREVIEW_LABEL),
+            strip: chromes.strip,
+            row: chromes.row,
+            panel: chromes.panel,
         }
     }
 
-    /// (width, height) a `css_class` box adds around a thumbnail: its padding and border, plus the label line under
-    /// it when `label` is given (the tallest among the open windows: a symbol from a fallback font is taller).
-    fn chrome(&self, css_class: &str, label: Option<LabelStyle>, orientation: gtk::Orientation) -> Chrome {
+    fn chromes(&self) -> Chromes {
+        if let Some(chromes) = *self.inner.chromes.borrow() {
+            return chromes;
+        }
+        let (horizontal, vertical) = (gtk::Orientation::Horizontal, gtk::Orientation::Vertical);
+        let chromes = Chromes {
+            card: self.chrome("card", vertical),
+            preview: self.chrome("gallery-preview", vertical),
+            strip: self.chrome("strip-item", horizontal),
+            row: self.chrome("list-row", horizontal),
+            panel: self.chrome("list-panel", vertical),
+            header: f64::from(self.inner.header.measure(vertical, -1).1),
+        };
+        self.inner.chromes.replace(Some(chromes));
+        chromes
+    }
+
+    /// Forget the measurements (the font settings changed).
+    fn remeasure(&self) {
+        self.inner.chromes.replace(None);
+        self.inner.label_heights.borrow_mut().clear();
+    }
+
+    /// The tallest label line among the open windows in `style` (a symbol from a fallback font is taller).
+    fn tallest_label(&self, style: LabelStyle) -> i32 {
+        let entries = self.inner.state.borrow().entries.clone();
+        let mut tallest = 0;
+        for entry in &entries {
+            let key = (
+                entry.app_name.clone(),
+                entry.window.title.clone(),
+                entry.workspace.clone(),
+                entry.special,
+                style.icon_size,
+            );
+            let known = self.inner.label_heights.borrow().get(&key).copied();
+            let height = known.unwrap_or_else(|| {
+                let height = self.natural(&Self::label(entry, style), gtk::Orientation::Vertical);
+                self.inner.label_heights.borrow_mut().insert(key, height);
+                height
+            });
+            tallest = tallest.max(height);
+        }
+        tallest
+    }
+
+    /// (width, height) a `css_class` box adds around a thumbnail: its padding and border.
+    fn chrome(&self, css_class: &str, orientation: gtk::Orientation) -> Chrome {
         let outer = gtk::Box::new(orientation, 0);
         outer.add_css_class(css_class);
         let thumb = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -505,14 +603,94 @@ impl Switcher {
         thumb.append(&ThumbPicture::new(PROBE_W, PROBE_H));
         outer.append(&thumb);
         let extra_w = f64::from(self.natural(&outer, gtk::Orientation::Horizontal) - PROBE_W);
-        let mut extra_h = f64::from(self.natural(&outer, gtk::Orientation::Vertical) - PROBE_H);
-        if let Some(style) = label {
-            let entries = self.inner.state.borrow().entries.clone();
-            let tallest =
-                entries.iter().map(|e| self.natural(&Self::label(e, style), gtk::Orientation::Vertical)).max();
-            extra_h += f64::from(tallest.unwrap_or(0));
-        }
+        let extra_h = f64::from(self.natural(&outer, gtk::Orientation::Vertical) - PROBE_H);
         (extra_w, extra_h)
+    }
+
+    /// Keep the view built for the windows as they are, from Hyprland's events (coalesced; only while hidden), so
+    /// an opening finds its labels measured and its view built and only selects and shows.
+    pub fn follow_windows(&self) {
+        let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+        let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
+        let Some(folder) = hyprland_dir(runtime.as_deref(), signature.as_deref()) else { return };
+        let hyprland = services_compositor::Hyprland::new(folder, "the switcher reads the windows when it opens");
+        let weak = Rc::downgrade(&self.inner);
+        hyprland.watch(Rc::new(move || Self::with(&weak, Self::build_ahead)), &WINDOW_EVENTS);
+        self.build_ahead();
+    }
+
+    /// Build the view an opening would show now (it is hidden; nothing is shown).
+    fn build_ahead(&self) {
+        if self.is_open() {
+            return;
+        }
+        let Ok(windows) = self.inner.compositor.windows() else { return };
+        let apps = desktop_entries::by_window_class();
+        let entries: Vec<Entry> = windows.iter().map(|w| model::entry_of(w, &apps)).collect();
+        let view = self.saved_view();
+        {
+            let mut state = self.inner.state.borrow_mut();
+            state.problem = None;
+            state.shown = (0..entries.len()).collect();
+            state.selected = model::initial_selection(&entries);
+            state.entries = entries;
+            state.view = Some(view);
+        }
+        let monitor = self.monitor();
+        let geometry = self.measure(monitor.as_ref());
+        self.inner.state.borrow_mut().geometry = Some(geometry);
+        self.rebuild();
+    }
+
+    /// Make the first opening cost what a later one does (at idle after start; nothing is shown): measure the
+    /// views' boxes, and draw each view offscreen (its CSS boxes, text, icons and a thumbnail) through the window's
+    /// renderer, so the first frame's fonts, glyph and icon textures and pipelines are ready.
+    pub fn prepare(&self) {
+        if self.is_open() {
+            return;
+        }
+        let inner = &self.inner;
+        let window = Window {
+            address: "0x0".to_owned(),
+            stable_id: String::new(),
+            wm_class: String::new(),
+            initial_class: String::new(),
+            title: "Window 0123456789".to_owned(),
+            workspace: "1".to_owned(),
+        };
+        let entry = Entry {
+            window,
+            app_name: "Application".to_owned(),
+            icon: None,
+            workspace: "1".to_owned(),
+            special: false,
+            search: String::new(),
+        };
+        let pixels = glib::Bytes::from_owned(vec![128_u8; 4 * 4 * 3]);
+        let texture = gtk::gdk::MemoryTexture::new(4, 4, gtk::gdk::MemoryFormat::R8g8b8, &pixels, 4 * 3);
+        {
+            let mut state = inner.state.borrow_mut();
+            state.entries = vec![entry.clone(), Entry { special: true, ..entry }];
+            state.shown = vec![0, 1];
+            state.selected = Some(0);
+            state.textures.insert("0x0".to_owned(), texture.upcast());
+        }
+        let geometry = self.measure(None);
+        inner.state.borrow_mut().geometry = Some(geometry);
+        WidgetExt::realize(&inner.window); // its renderer, made now rather than in the first opening
+        let Some(renderer) = inner.window.renderer() else { return };
+        let Some(body) = inner.window.child() else { return };
+        #[allow(clippy::cast_possible_truncation)] // the fallback screen in logical pixels
+        let (width, height) = (model::FALLBACK_SCREEN.0 as i32, model::FALLBACK_SCREEN.1 as i32);
+        for view in model::VIEWS {
+            inner.state.borrow_mut().view = Some(view);
+            self.rebuild();
+            body.allocate(width, height, -1, None);
+            crate::ui::rehearse::draw(&renderer, &body);
+        }
+        self.clear_content();
+        *inner.state.borrow_mut() = State { columns: 1, ..State::default() };
+        self.follow_windows();
     }
 
     // Pieces shared by the views -------------------------------------------------------------------------------
@@ -626,6 +804,7 @@ impl Switcher {
     // Views ----------------------------------------------------------------------------------------------------
 
     fn clear_content(&self) {
+        self.inner.state.borrow_mut().built = None;
         while let Some(child) = self.inner.content.first_child() {
             self.inner.content.remove(&child);
         }
@@ -634,6 +813,33 @@ impl Switcher {
         state.items.clear();
         state.scrollers.clear();
         state.preview_box = None;
+    }
+
+    /// What the view for the current state shows (None: no sizes yet).
+    fn wanted(&self) -> Option<Built> {
+        let state = self.inner.state.borrow();
+        let geometry = state.geometry?;
+        Some(Built {
+            view: state.view.unwrap_or(View::Grid),
+            labels: state
+                .entries
+                .iter()
+                .map(|e| {
+                    let icon = e.icon.as_ref().and_then(IconExt::to_string).map(|i| i.to_string());
+                    (
+                        e.window.address.clone(),
+                        e.app_name.clone(),
+                        e.window.title.clone(),
+                        e.workspace.clone(),
+                        e.special,
+                        icon,
+                    )
+                })
+                .collect(),
+            shown: state.shown.clone(),
+            problem: state.problem.clone(),
+            columns_area: (geometry.area.width.to_bits(), geometry.area.height.to_bits(), geometry.screen_w.to_bits()),
+        })
     }
 
     fn shown_entries(&self) -> Vec<Entry> {
@@ -647,7 +853,13 @@ impl Switcher {
 
     /// Build the current view for the windows that match the filter.
     pub fn rebuild(&self) {
+        let wanted = self.wanted();
+        if wanted.is_some() && wanted == self.inner.state.borrow().built {
+            self.show_selection(); // the same windows, view and sizes: the built view stays
+            return;
+        }
         self.clear_content();
+        self.inner.state.borrow_mut().built = wanted;
         let (empty, text) = {
             let state = self.inner.state.borrow();
             let text = state
@@ -965,6 +1177,24 @@ impl Switcher {
     }
 
     // Thumbnails -----------------------------------------------------------------------------------------------
+
+    /// Start the captures once the window has drawn its next frame (at once when it has no frame clock).
+    fn capture_after_frame(&self) {
+        let Some(clock) = self.inner.window.frame_clock() else {
+            self.capture_all();
+            return;
+        };
+        let weak = Rc::downgrade(&self.inner);
+        let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+        let once = Rc::clone(&handler);
+        let id = clock.connect_after_paint(move |clock| {
+            if let Some(id) = once.borrow_mut().take() {
+                clock.disconnect(id);
+            }
+            Self::with(&weak, Self::capture_all);
+        });
+        handler.replace(Some(id));
+    }
 
     /// One capture per window, at the largest size any view shows it (the gallery preview); the smaller views scale
     /// the same texture down on the GPU.

@@ -322,24 +322,7 @@ impl Osd {
         self.draw(card);
         let (_, natural) = panel.preferred_size(); // every label laid out: Pango's fonts, glyphs and metrics
         panel.allocate(natural.width(), natural.height(), -1, None);
-        // The renderer has a pipeline for each way an operation is clipped (not at all, by a rectangle, by rounded
-        // corners), and a frame that redraws only what changed clips the card's parts every way: each part is
-        // drawn plain, cut straight and cut round, through windows that leave it whole or cut it.
-        for clip in [Clip::None, Clip::Straight, Clip::Round] {
-            let snapshot = gtk::Snapshot::new();
-            for scale in monitor_scales(&WidgetExt::display(&inner.window)) {
-                snapshot.save();
-                #[allow(clippy::cast_precision_loss)] // a monitor's scale factor
-                let factor = scale as f32;
-                snapshot.scale(factor, factor);
-                draw_widgets(&panel, &panel, &snapshot, scale, clip);
-                snapshot.restore();
-            }
-            let Some(node) = snapshot.to_node() else { continue };
-            for view in &damages(&node.bounds()) {
-                let _ = renderer.render_texture(&node, view.as_ref());
-            }
-        }
+        crate::ui::rehearse::draw(&renderer, &panel);
         inner.card.replace(None); // drawn: the card is again nothing shown
     }
 
@@ -360,97 +343,6 @@ impl Osd {
                 widget.remove_css_class(OFF);
             }
         }
-    }
-}
-
-/// The parts of a drawing of the card a frame may redraw: all of it, its middle clear of the corners, a corner, and a
-/// band across it.
-fn damages(bounds: &gtk::graphene::Rect) -> [Option<gtk::graphene::Rect>; 4] {
-    let (x, y, width, height) = (bounds.x(), bounds.y(), bounds.width(), bounds.height());
-    [
-        None,
-        Some(gtk::graphene::Rect::new(x + width * 0.3, y + height * 0.3, width * 0.4, height * 0.4)),
-        Some(gtk::graphene::Rect::new(x, y, width * 0.5, height * 0.5)),
-        Some(gtk::graphene::Rect::new(x, y + height * 0.35, width, height * 0.3)),
-    ]
-}
-
-/// Every monitor's integer scale, once each.
-fn monitor_scales(display: &gtk::gdk::Display) -> Vec<i32> {
-    let monitors = display.monitors();
-    let mut found: Vec<i32> = (0..monitors.n_items())
-        .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
-        .map(|m| m.scale_factor())
-        .collect();
-    found.sort_unstable();
-    found.dedup();
-    if found.is_empty() {
-        found.push(1);
-    }
-    found
-}
-
-/// How [`draw_widgets`] cuts each part it draws.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Clip {
-    None,
-    Straight,
-    Round,
-}
-
-/// Draw `widget` and what is inside it into `snapshot`, offset as they sit in `origin`, as their own drawing does:
-/// each CSS box's background, shadows and border, the labels' text and the images' symbolic icons in their CSS
-/// colours.
-///
-/// GTK draws a widget only while its window is on screen, and the card's is not until a key; these are GTK's own
-/// CSS box and text drawing (deprecated for widgets, which draw themselves) giving the same render nodes offscreen.
-#[allow(deprecated)] // gtk_snapshot_render_* and the style context: see above
-fn draw_widgets(widget: &gtk::Widget, origin: &gtk::Widget, snapshot: &gtk::Snapshot, scale: i32, clip: Clip) {
-    // its own flags: the window is hidden, so none of its widgets counts as visible on screen
-    if !widget.get_visible() || !widget.is_child_visible() {
-        return;
-    }
-    let Some(bounds) = widget.compute_bounds(origin) else { return };
-    let (x, y) = (f64::from(bounds.x()), f64::from(bounds.y()));
-    let (width, height) = (f64::from(bounds.width()), f64::from(bounds.height()));
-    let context = widget.style_context();
-    #[allow(clippy::cast_possible_truncation)] // a radius in logical pixels
-    let radius = (width.min(height) / 2.0) as f32;
-    match clip {
-        Clip::None => snapshot.push_clip(&bounds), // contains the part: the renderer drops it
-        Clip::Straight => snapshot.push_clip(&bounds.inset_r(1.0, 1.0)),
-        Clip::Round => snapshot.push_rounded_clip(&gtk::gsk::RoundedRect::from_rect(bounds, radius)),
-    }
-    snapshot.render_background(&context, x, y, width, height);
-    snapshot.render_frame(&context, x, y, width, height);
-    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
-        snapshot.render_layout(&context, x, y, &label.layout());
-    }
-    if let Some(image) = widget.downcast_ref::<gtk::Image>()
-        && let Some(name) = image.icon_name()
-    {
-        #[allow(clippy::cast_possible_truncation)] // an icon's size in logical pixels
-        let size = width.min(height) as i32;
-        let icon = gtk::IconTheme::for_display(&widget.display()).lookup_icon(
-            &name,
-            &[],
-            size,
-            scale,
-            widget.direction(),
-            gtk::IconLookupFlags::empty(),
-        );
-        let colour = context.color();
-        snapshot.save();
-        #[allow(clippy::cast_possible_truncation)] // positions in logical pixels
-        snapshot.translate(&gtk::graphene::Point::new(x as f32, y as f32));
-        icon.snapshot_symbolic(snapshot, width, height, &[colour, colour, colour, colour]);
-        snapshot.restore();
-    }
-    snapshot.pop();
-    let mut child = widget.first_child();
-    while let Some(inside) = child {
-        draw_widgets(&inside, origin, snapshot, scale, clip);
-        child = inside.next_sibling();
     }
 }
 
