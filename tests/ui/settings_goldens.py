@@ -88,7 +88,8 @@ def _scroll(shell: Shell, steps: int) -> None:
 def _open(page: str, title: str) -> Callable[[Shell], None]:
     def act(shell: Shell) -> None:
         shell.request("settings", page=page)
-        wait_for(lambda: bool(shell.showing(title, "label")))
+        # The page's heading as well as its row in the sidebar (the native page is shown once it has been read)
+        wait_for(lambda: len(shell.showing(title, "label")) > 1)
         _scroll(shell, -ENDS)  # the page keeps the place the previous one was scrolled to: back to its top
 
     return act

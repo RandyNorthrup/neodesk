@@ -390,15 +390,15 @@ impl Surfaces {
         let surfaces = Rc::clone(self);
         handlers.insert(
             "settings".to_owned(),
-            self.timed(
-                "settings",
-                move |args| {
-                    let page = text_arg(args, "page");
-                    let settings = surfaces.settings().ok_or_else(|| "Settings is not available".to_owned())?;
-                    Ok(json!({"open": settings.toggle((!page.is_empty()).then_some(page.as_str()))?}))
-                },
-                |s| s.settings.get().and_then(|s| s.as_ref()).map_or_else(gtk::Window::new, |s| s.window().clone()),
-            ),
+            Box::new(move |args| {
+                let page = text_arg(args, "page");
+                let settings = surfaces.settings().ok_or_else(|| "Settings is not available".to_owned())?;
+                // Timed to the frame that shows the page with its values (it may still be being read: then later).
+                let (latency, window, started) =
+                    (surfaces.latency.clone(), settings.window().clone(), latency::started_of(args));
+                let watch = Box::new(move || latency.watch("settings", &window, started));
+                Ok(json!({"open": settings.toggle((!page.is_empty()).then_some(page.as_str()), watch)?}))
+            }),
         );
         let surfaces = Rc::clone(self);
         handlers.insert(

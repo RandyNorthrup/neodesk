@@ -50,7 +50,25 @@ struct Inner {
     hooks: Hooks,
     /// A page has been shown (the first one appears without the stack's fade).
     shown_once: Cell<bool>,
+    /// A page asked for before it was built: shown once its first reading is in.
+    pending: RefCell<Option<Pending>>,
+    /// The sheet (drawn offscreen once, when its first page is ready, so the first opening's frame is not the first).
+    sheet: gtk::Box,
+    rehearsed: Cell<bool>,
+    /// The other pages are being built, one at a time in idle moments, since Settings was first opened.
+    preparing: Cell<bool>,
     _css: gtk::CssProvider,
+}
+
+/// Told once the page asked for is on screen (to time the opening from its key to that frame).
+pub type OnShown = Box<dyn FnOnce()>;
+
+/// A page asked for before it was built.
+struct Pending {
+    page: String,
+    /// Open Settings when it is ready (an opening), or only switch to it.
+    present: bool,
+    on_shown: Option<OnShown>,
 }
 
 /// The overlay; [`Settings::toggle`] opens or closes it on a page.
@@ -123,6 +141,10 @@ impl Settings {
                 questions: RefCell::new(HashMap::new()),
                 hooks,
                 shown_once: Cell::new(false),
+                pending: RefCell::new(None),
+                sheet: sheet.clone(),
+                rehearsed: Cell::new(false),
+                preparing: Cell::new(false),
                 _css: css,
             }),
         };
@@ -195,9 +217,46 @@ impl Settings {
         });
     }
 
+    /// Build the next page not built yet in an idle moment; once it has been read, the one after (see
+    /// [`Self::effect`]). Started by the first opening, so the desktop's start pays nothing and a page switch does
+    /// not wait for its page to be built and read (installed apps ask pacman, for one).
+    fn prepare_next(&self) {
+        let weak = Rc::downgrade(&self.inner);
+        glib::idle_add_local_full(glib::Priority::LOW, move || {
+            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let settings = Self { inner };
+            let next = PAGES.iter().find(|p| !settings.inner.pages.borrow().contains_key(p.id));
+            if let Some(info) = next {
+                drop(settings.page(info.id));
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
     /// Show `page_id` (values re-read) and select it in the sidebar.
     fn show_page(&self, page_id: &str) {
+        self.show_page_then(page_id, false, None);
+    }
+
+    /// Show `page_id` once it is built and read (Settings opened too when `present`); then tell `on_shown`.
+    ///
+    /// The Python window built a page within the key that first showed it, and nothing else ran meanwhile. Here
+    /// Settings' thread builds and reads it while the desktop goes on; until its first reading is in, the page on
+    /// show stays (or Settings stays closed), so no frame shows a page without its values.
+    fn show_page_then(&self, page_id: &str, present: bool, on_shown: Option<OnShown>) {
         let Some(shown) = self.page(page_id) else { return };
+        if !shown.is_ready() {
+            self.inner.pending.replace(Some(Pending { page: page_id.to_owned(), present, on_shown }));
+            return;
+        }
+        self.inner.pending.replace(None); // a later request goes before an earlier one still waiting
+        if present {
+            self.inner.surface.open();
+            if !self.inner.preparing.replace(true) {
+                shown.mark_prepared(); // one chain: from here, each page built prepares the next
+                self.prepare_next(); // Settings is in use: its other pages are built while the user looks
+            }
+        }
         shown.refresh();
         let previous = self.inner.stack.visible_child_name().map(|n| n.to_string());
         let mut hidden_focus = false;
@@ -216,33 +275,36 @@ impl Settings {
             self.inner.stack.set_visible_child_name(page_id);
             self.inner.stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         }
-        shown.set_shown(self.is_open());
-        let Some((index, _)) = Self::info(page_id) else { return };
-        let row = i32::try_from(index).ok().and_then(|i| self.inner.list.row_at_index(i));
+        let index = Self::info(page_id).and_then(|(index, _)| i32::try_from(index).ok());
+        let row = index.and_then(|i| self.inner.list.row_at_index(i));
         if let Some(row) = &row
             && self.inner.list.selected_row().as_ref() != Some(row)
         {
             self.inner.list.select_row(Some(row));
         }
+        shown.set_shown(self.is_open());
         if hidden_focus && let Some(row) = row {
             // The keyboard was in the page that went away; it stayed there, unseen, and typing changed a field
             // nobody could see (fixed in both). It goes to the page's row in the sidebar.
             row.grab_focus();
         }
+        if let Some(on_shown) = on_shown {
+            on_shown();
+        }
     }
 
     /// Open Settings on `page_id` (default: the page shown last, or the first).
-    fn open(&self, page_id: Option<&str>) {
-        self.inner.surface.open();
+    fn open(&self, page_id: Option<&str>, on_shown: OnShown) {
         let page = page_id.map_or_else(|| self.current(), str::to_owned);
-        self.show_page(&page);
+        self.show_page_then(&page, true, Some(on_shown));
     }
 
-    /// Open (on `page_id`) or close; returns whether it is now open.
+    /// Open (on `page_id`) or close; returns whether it is now open (`on_shown` is told when the page is on
+    /// screen, once it is built and read).
     ///
     /// # Errors
     /// There is no page `page_id` (nothing is opened).
-    pub fn toggle(&self, page_id: Option<&str>) -> Result<bool, String> {
+    pub fn toggle(&self, page_id: Option<&str>, on_shown: OnShown) -> Result<bool, String> {
         if let Some(page_id) = page_id
             && Self::info(page_id).is_none()
         {
@@ -252,7 +314,7 @@ impl Settings {
             self.inner.surface.close();
             return Ok(false);
         }
-        self.open(page_id);
+        self.open(page_id, on_shown);
         Ok(true)
     }
 
@@ -280,7 +342,12 @@ impl Settings {
 
     fn selected(&self, row: &gtk::ListBoxRow) {
         let Some(info) = usize::try_from(row.index()).ok().and_then(|i| PAGES.get(i)) else { return };
-        if self.inner.stack.visible_child_name().as_deref() != Some(info.id) {
+        if self.inner.stack.visible_child_name().as_deref() == Some(info.id) {
+            // Back on the page on show: a page asked for before and still being read is not shown after all. (The
+            // first opening's sidebar, given the keyboard as it maps, selects its first row before the page asked
+            // for is selected, as in the Python window; that first row's page must not follow later.)
+            self.inner.pending.replace(None);
+        } else {
             self.show_page(info.id);
         }
     }
@@ -294,9 +361,21 @@ impl Settings {
                     page.fill(&view);
                 }
             }
-            Effect::Readings { page, message, readings } => {
-                if let Some(page) = self.inner.pages.borrow().get(&page) {
-                    page.apply(message, readings);
+            Effect::Readings { page: id, message, readings } => {
+                let page = self.inner.pages.borrow().get(&id).cloned();
+                let Some(page) = page else { return };
+                page.apply(message, readings);
+                let waiting = self.inner.pending.borrow().as_ref().is_some_and(|p| p.page == id);
+                if self.inner.preparing.get() && page.is_ready() && !page.was_prepared() {
+                    page.mark_prepared();
+                    self.prepare_next();
+                }
+                if waiting && page.is_ready() {
+                    if let Some(pending) = self.inner.pending.take() {
+                        self.show_page_then(&pending.page, pending.present, pending.on_shown);
+                    }
+                } else if !self.inner.rehearsed.get() && !self.is_open() && page.is_ready() {
+                    self.rehearse_later();
                 }
             }
             Effect::PageMessage(page, message) => {
@@ -316,6 +395,26 @@ impl Settings {
                 }
             }
         }
+    }
+
+    /// Draw the sheet offscreen once, in an idle moment, with its prepared page: its fonts, glyphs, icons and
+    /// the renderer's pipelines are then ready, and the first opening costs what a later one does.
+    fn rehearse_later(&self) {
+        self.inner.rehearsed.set(true);
+        let weak = Rc::downgrade(&self.inner);
+        glib::idle_add_local_full(glib::Priority::LOW, move || {
+            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if inner.surface.is_open() {
+                return glib::ControlFlow::Break; // already opened for real
+            }
+            WidgetExt::realize(inner.surface.window()); // its renderer, made now rather than in the first opening
+            if let Some(renderer) = inner.surface.window().renderer() {
+                let (_, natural) = inner.sheet.preferred_size();
+                inner.sheet.allocate(natural.width(), natural.height(), -1, None);
+                crate::ui::rehearse::draw(&renderer, &inner.sheet);
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     fn ask(&self, id: QuestionId, view: QuestionView) {

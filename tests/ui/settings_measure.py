@@ -91,7 +91,7 @@ def first_and_openings(shell: Shell, rounds: int) -> dict[str, object]:
 
 def switches(shell: Shell, rounds: int) -> dict[str, object]:
     """Every page shown in turn ``rounds`` times round, Settings open; memory once every page was shown."""
-    _open(shell, 0, "appearance")
+    _open(shell, 0, PAGES[-1][0])  # the last page: each round starts on another one (the same page would close it)
     done = 1
     for _ in range(rounds):
         for page, _title in PAGES:

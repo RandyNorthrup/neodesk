@@ -61,6 +61,10 @@ struct Inner {
     /// For each command sent that is answered with a reading, the control it changed (None: a plain refresh).
     expected: RefCell<VecDeque<Option<ControlId>>>,
     built: Cell<bool>,
+    /// Its first reading has been applied.
+    ready: Cell<bool>,
+    /// The next page has been prepared after this one.
+    prepared: Cell<bool>,
     shown: Cell<bool>,
 }
 
@@ -88,6 +92,8 @@ impl Page {
                 in_flight: RefCell::new(HashMap::new()),
                 expected: RefCell::new(VecDeque::new()),
                 built: Cell::new(false),
+                ready: Cell::new(false),
+                prepared: Cell::new(false),
                 shown: Cell::new(false),
             }),
         };
@@ -102,10 +108,21 @@ impl Page {
         &self.inner.root
     }
 
-    /// Whether its layout has arrived and been built.
+    /// Whether its layout has arrived, been built and been read once (it can be shown).
     #[must_use]
-    pub fn is_built(&self) -> bool {
-        self.inner.built.get()
+    pub fn is_ready(&self) -> bool {
+        self.inner.ready.get()
+    }
+
+    /// Whether the page after it has been prepared (see `window::Settings`).
+    #[must_use]
+    pub fn was_prepared(&self) -> bool {
+        self.inner.prepared.get()
+    }
+
+    /// The page after it has been prepared.
+    pub fn mark_prepared(&self) {
+        self.inner.prepared.set(true);
     }
 
     /// Build the widgets of `view` (the Python `Page.__init__`).
@@ -206,6 +223,9 @@ impl Page {
         }
         if let Some(first) = problems.first() {
             self.show_message(Some(first));
+        }
+        if self.inner.built.get() {
+            self.inner.ready.set(true);
         }
     }
 

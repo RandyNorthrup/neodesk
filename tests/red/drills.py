@@ -2978,6 +2978,24 @@ DRILLS = [
         _pytest("tests/ui/test_shell_settings.py", "-k", "same_files"),
         r"the same files, byte for byte",
     ),
+    Drill(
+        "settings-first-opening-shows-the-page-asked-for",
+        "the first opening shows the page asked for, not the sidebar's first row's page once that is read (native)",
+        "crates/neodesk-shell/src/settings/window.rs",
+        "            self.inner.pending.replace(None);\n        } else {",
+        "            drop(self.inner.pending.borrow());\n        } else {",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "opening_switching and native"),
+        r"is on the privacy page",
+    ),
+    Drill(
+        "settings-a-page-shows-with-its-values",
+        "a page asked for before it has been read is shown once its first reading is in (native)",
+        "crates/neodesk-shell/src/settings/page.rs",
+        "        if self.inner.built.get() {\n            self.inner.ready.set(true);",
+        "        if self.inner.built.get() {\n            self.inner.ready.set(false);",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "opening_switching and native"),
+        r"is on the privacy page",
+    ),
 ]
 
 
