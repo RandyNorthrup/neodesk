@@ -114,8 +114,8 @@ pub fn build(desktop: &Rc<Desktop>) -> Vec<PageSpec> {
     specs
 }
 
-/// Start Settings: its thread (pages, backends, agents) and its overlay (hidden until asked for), whose pages are then
-/// prepared in idle moments.
+/// Start Settings: its thread (pages, backends, agents) and its overlay (hidden until asked for), whose first page is
+/// then prepared in an idle moment.
 ///
 /// # Errors
 /// Settings' thread could not be started.

@@ -46,8 +46,8 @@ Settings (`crates/neodesk-shell/src/settings`) is in two halves on either side o
 The Python warm host ran every backend on its main loop: a D-Bus service that was slow to answer, a `pw-dump` or an
 administrator prompt (up to two minutes for timedated) froze the dock, the launcher and the socket with it. Here a
 backend that waits holds up only Settings. Its thread starts with the desktop process (the agents answer
-NetworkManager and BlueZ from the start, as the Python host's did), and the pages are prepared one at a time in idle
-moments afterwards, so neither an opening nor a page switch builds one.
+NetworkManager and BlueZ from the start, as the Python host's did); the page an opening shows is prepared in an idle
+moment afterwards, and every other page is built when it is first shown, so a page costs no memory until it is used.
 
 ## Looks and behaviour
 

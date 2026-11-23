@@ -43,6 +43,7 @@ PAGES = (
     ("about", "About"),
 )
 ENDS = 40  # wheel notches that reach the top of the longest page
+NOTCH_S = 0.05  # more than a frame (60 Hz) between two wheel notches
 STEP = 5  # wheel notches between two pictures of one page (each moves it by less than its height)
 MOST_STEPS = 12  # the longest page is photographed in fewer steps
 INDICATOR_S = 1.2  # GTK hides a scrolled window's scrollbar indicator about a second after the last scroll
@@ -72,8 +73,15 @@ class Scene:
 
 
 def _scroll(shell: Shell, steps: int) -> None:
+    """Turn the wheel over the page one notch at a time, each in a frame of its own.
+
+    Notches sent together reach GTK in one frame or several depending on the machine's load, and the page then
+    moves by a pixel more or less: one at a time, it moves the same way every run.
+    """
     shell.pointer(*OVER_PAGE)
-    shell.scroll(steps)
+    for _ in range(abs(steps)):
+        shell.scroll(1 if steps > 0 else -1)
+        time.sleep(NOTCH_S)
     shell.pointer(*PARK)
 
 

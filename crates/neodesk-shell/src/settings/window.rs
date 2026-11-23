@@ -48,8 +48,6 @@ struct Inner {
     prompt: prompt::Prompt,
     questions: RefCell<HashMap<QuestionId, Rc<prompt::Question>>>,
     hooks: Hooks,
-    /// Pages are being prepared.
-    preparing: Cell<bool>,
     /// A page has been shown (the first one appears without the stack's fade).
     shown_once: Cell<bool>,
     _css: gtk::CssProvider,
@@ -124,7 +122,6 @@ impl Settings {
                 prompt,
                 questions: RefCell::new(HashMap::new()),
                 hooks,
-                preparing: Cell::new(false),
                 shown_once: Cell::new(false),
                 _css: css,
             }),
@@ -184,26 +181,15 @@ impl Settings {
         Some(page)
     }
 
-    /// Build every page while nothing waits, one at a time in idle moments (each page's widgets and first
-    /// reading), so no opening and no page switch builds one: the Python window built a page on its first showing,
-    /// within that key's time.
+    /// Build the page an opening shows (the first, or the one shown last) in an idle moment, so the key that opens
+    /// Settings does not wait for it; the others are built when first shown, as the Python window built them, and
+    /// cost nothing until then.
     pub fn prepare(&self) {
-        self.inner.preparing.set(true);
-        self.prepare_next();
-    }
-
-    fn prepare_next(&self) {
-        if !self.inner.preparing.get() {
-            return;
-        }
         let weak = Rc::downgrade(&self.inner);
         glib::idle_add_local_full(glib::Priority::LOW, move || {
-            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
-            let settings = Self { inner };
-            let next = PAGES.iter().find(|p| !settings.inner.pages.borrow().contains_key(p.id));
-            match next {
-                Some(info) => drop(settings.page(info.id)), // built: its layout's arrival prepares the next
-                None => settings.inner.preparing.set(false),
+            if let Some(inner) = weak.upgrade() {
+                let settings = Self { inner };
+                drop(settings.page(&settings.current()));
             }
             glib::ControlFlow::Break
         });
@@ -223,7 +209,7 @@ impl Settings {
             self.inner.stack.set_visible_child_name(page_id);
         } else {
             // The first page shown appears at once, as the Python window's first page did (its stack had no other
-            // page to fade from; here the prepared pages are already in it).
+            // page to fade from; here the prepared page is already in it).
             self.inner.stack.set_transition_type(gtk::StackTransitionType::None);
             self.inner.stack.set_visible_child_name(page_id);
             self.inner.stack.set_transition_type(gtk::StackTransitionType::Crossfade);
@@ -300,7 +286,6 @@ impl Settings {
                 if let Some(page) = page {
                     page.fill(&view);
                 }
-                self.prepare_next();
             }
             Effect::Readings { page, message, readings } => {
                 if let Some(page) = self.inner.pages.borrow().get(&page) {

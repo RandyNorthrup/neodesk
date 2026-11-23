@@ -14,6 +14,8 @@ file index, the browser histories), and writes reports/settings-measurements.jso
   times round (each timed as an opening: from the command's start to the frame that shows the page).
 * memory: the process's resident and proportional set before Settings was opened, after the first opening, and
   after every page was shown; and idle CPU and wakeups before and after.
+* the load: /proc/loadavg before and after each part (a timing taken under load says nothing; the method is to
+  measure with the 1-minute load below 1.5).
 """
 
 import argparse
@@ -42,6 +44,14 @@ CLOSING_S = 0.5
 SHOWN_S = 0.2  # a page is looked at this long before the next
 
 
+def target_dir() -> Path:
+    """Where cargo builds this workspace (its configuration may put the folder outside the repository)."""
+    metadata = subprocess.run(  # noqa: S603 - the workspace's own build tool
+        [CARGO, "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout
+    return Path(json.loads(metadata)["target_directory"])
+
+
 def latency(shell: Shell) -> dict[str, object]:
     """The host's figures for Settings."""
     stats = shell.request("stats")
@@ -50,7 +60,7 @@ def latency(shell: Shell) -> dict[str, object]:
     assert isinstance(figures, dict)
     found = figures["settings"]
     assert isinstance(found, dict)
-    return found
+    return dict(found)
 
 
 def _open(shell: Shell, done: int, *words: str) -> None:
@@ -76,7 +86,7 @@ def first_and_openings(shell: Shell, rounds: int) -> dict[str, object]:
         _open(shell, done)
         _close(shell)
     found["openings"] = latency(shell)
-    return found
+    return dict(found)
 
 
 def switches(shell: Shell, rounds: int) -> dict[str, object]:
@@ -92,7 +102,7 @@ def switches(shell: Shell, rounds: int) -> dict[str, object]:
     found["memory_after_every_page"] = memory_kib(descendants(shell.process.pid))
     _close(shell)
     found["idle_after"] = idle(shell)
-    return found
+    return dict(found)
 
 
 def measure(tmp_path: Path, command: list[str] | None, rounds: int) -> dict[str, object]:
@@ -118,8 +128,10 @@ def measure(tmp_path: Path, command: list[str] | None, rounds: int) -> dict[str,
             ) as shell,
         ):
             time.sleep(SETTLE_S)
+            found[f"load_before_{part}"] = Path("/proc/loadavg").read_text(encoding="utf-8").split()[:3]
             found |= first_and_openings(shell, rounds) if part == "openings" else switches(shell, rounds)
-    return found
+            found[f"load_after_{part}"] = Path("/proc/loadavg").read_text(encoding="utf-8").split()[:3]
+    return dict(found)
 
 
 def main() -> int:
@@ -147,7 +159,7 @@ def main() -> int:
             cwd=ROOT,
             check=True,
         )
-        release = ROOT / "target" / "release"
+        release = target_dir() / "release"
         shell_driver.BINARY, shell_driver.INPUT = release / "neodesk-shell", release / "examples" / "test_input"
     report: dict[str, object] = {
         "method": __doc__,
