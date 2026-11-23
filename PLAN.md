@@ -1842,9 +1842,9 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     {
       "id": "AC-ENV-SCREENSHOT",
       "requirement": "REQ-ENVIRONMENT",
-      "given": "The screenshot or recording keys",
-      "when": "A screenshot of the screen, a window or a selected region is taken, or a recording is started and stopped",
-      "then": "the image or video is saved and copied as configured, a notification offers to open it, region selection is precise at every scale, recording can include audio, and nothing is captured without the owner's key; design agreed with the owner first",
+      "given": "The screenshot and recording keys (design agreed with the owner 2026-11-23, docs/native/screenshots.md): Alt+Shift+Super+3 full screen, Alt+Shift+Super+4 region (Space switches to window pick), Alt+Shift+Super+5 or Print Screen the toolbar; Shift+Super+N keeps moving windows to workspace N",
+      "when": "A capture is taken in each mode (full screen, active window, rectangle region, freehand lasso) or a recording (full screen, window or region; audio none, system, microphone or both, chosen in the toolbar and remembered) is started and stopped",
+      "then": "the image (lasso: cut to the drawn outline, transparent outside) or video is saved to ~/Pictures/Screenshots and the image copied to the clipboard; a macOS-style thumbnail floats bottom-right for a few seconds (click opens it, drag drops it into an app, swipe discards it); selection is pixel-exact at every scale and across monitors; a recording shows an indicator in the bar that stops it; nothing is captured without the owner's key; key to selection overlay within 50 ms",
       "checks": [
         "behavior",
         "red"
