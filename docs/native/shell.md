@@ -115,6 +115,20 @@ power menu).
   turn of the main loop at a priority below the socket, input and drawing. As whole pieces they held the main loop
   for up to 3.2 s and keys right after a restart waited 253 ms to 1.9 s. The drawings made ahead are parts of a
   surface (quarters, the middle, a band), never all of it at once (`src/ui/rehearse.rs`).
+* **Start-up beside the main thread** (`src/preload.rs`): with the owner's icon theme, GTK's first icon lookup
+  indexes Papirus-Dark and every theme it inherits (Papirus, breeze-dark, breeze, Adwaita, hicolor), about 470 ms
+  of CPU (perf, the main thread before its first key); GTK's application start-up made that lookup on the main
+  thread, and the first surface realized loaded the GL driver there (glvnd opening Mesa's EGL library and
+  libgallium, about 74 ms). The process now makes the first lookup on a worker (GTK allows lookups from other
+  threads once the theme is set up on the main thread) and opens the GL driver glvnd will open on another, while the
+  main thread makes the surfaces. GTK's start-up added the application's resource path to the icon theme, which
+  threw the index away and made it again on the main thread (390 ms); the process has no resources, so its resource
+  base path is unset. The loader's own start-up (137 libraries, bound at once) is 7 to 10 million cycles, a few
+  milliseconds. Every surface draws theme icons, so a key before the index is made (about 0.55 s after start) waits
+  for it; Settings' start is one step of under 11 ms and its first page 0.2 to 1.4 ms on the main thread (its thread
+  builds it). Keys after start, the owner's icon theme, Settings in, before / after, the two builds alternated at the
+  same load (2.5 to 3.0, so not a verdict): at 0.2 s 899 to 1243 / 557 to 706 ms; at 0.5 s 632 to 694 / 201 to
+  307 ms; at 1 s 87 to 396 / 24 to 114 ms (the switcher before its views are drawn ahead, at 1.44 s at that load).
 * **The switcher's first opening**: the windows' icons are loaded (on GTK's loader thread) while the view is built
   ahead, not in the opening's frame (69 ms live).
 * **Memory**: window captures are written by grim into a file in memory and read once at their size, one capture at

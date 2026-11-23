@@ -209,7 +209,12 @@ impl Settings {
         glib::idle_add_local_full(glib::Priority::LOW, move || {
             if let Some(inner) = weak.upgrade() {
                 let settings = Self { inner };
+                let built = std::time::Instant::now();
                 drop(settings.page(&settings.current()));
+                crate::trace::startup(&format!(
+                    "Settings: first page built ({:.1} ms)",
+                    built.elapsed().as_secs_f64() * 1e3
+                ));
             }
             glib::ControlFlow::Break
         });

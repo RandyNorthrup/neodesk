@@ -44,12 +44,16 @@ fn main() -> ExitCode {
     {
         return osd_without_host(action);
     }
+    neodesk_shell::preload::gl_driver(); // beside the main thread's start-up (allocator settings are made above)
     let dirs = match paths::resolve() {
         Ok(dirs) => dirs,
         Err(err) => return fail(&err.to_string()),
     };
     // Single instance is enforced by the socket, not D-Bus.
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::NON_UNIQUE);
+    // No resources of its own: GTK's start-up would otherwise add their path to the icon theme, which throws its
+    // index away (made on a worker, `preload::icon_theme`) and makes it again on the main thread (390 ms measured).
+    app.set_resource_base_path(None);
     let socket = match dirs.socket(ipc::WARM_SOCKET) {
         Ok(socket) => socket,
         Err(err) => return fail(&err.to_string()),
@@ -80,6 +84,7 @@ fn main() -> ExitCode {
             app.quit();
         }
     });
+    neodesk_shell::preload::icon_theme(&display); // indexed on a worker while the surfaces are made
     neodesk_shell::trace::startup("GTK started");
     let shell = match Shell::new(&dirs, &display) {
         Ok(shell) => Rc::new(shell),
@@ -93,7 +98,9 @@ fn main() -> ExitCode {
         });
     neodesk_shell::trace::startup("serving");
     let held: RefCell<Option<gio::ApplicationHoldGuard>> = RefCell::default();
+    app.connect_startup(|_| neodesk_shell::trace::startup("GTK's application start-up"));
     app.connect_activate(move |app| {
+        neodesk_shell::trace::startup("main loop running");
         held.replace(Some(app.hold())); // resident: stay alive with no windows
     });
     let status = app.run_with_args::<&str>(&[]);

@@ -11,6 +11,7 @@ pub mod memory;
 pub mod osd;
 pub mod packages;
 pub mod power_menu;
+pub mod preload;
 pub mod settings;
 pub mod shell;
 pub mod state;

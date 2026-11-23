@@ -197,6 +197,7 @@ impl Shell {
         crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
         dock.follow_installed_apps(&apps);
+        crate::trace::startup_frame(dock.window(), "the dock");
         dock.show();
         crate::trace::startup("dock shown");
         let surfaces = Rc::new(Surfaces {

@@ -80,13 +80,12 @@ pub fn frame(window: &impl IsA<gtk::Widget>) {
     }
 }
 
-thread_local! {
-    static STARTED: Cell<Option<f64>> = const { Cell::new(None) };
-}
+/// When the process started (the boot clock, in seconds), for every thread's [`startup`] marks.
+static STARTED: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
 
 /// Note that the process has started (the first thing `main` does), for [`startup`].
 pub fn process_started() {
-    STARTED.with(|started| started.set(Some(latency::now())));
+    let _ = STARTED.set(latency::now());
 }
 
 /// Log a start-up `step` with the time since the process started (with tracing on).
@@ -94,6 +93,31 @@ pub fn startup(step: &str) {
     if !enabled() {
         return;
     }
-    let Some(started) = STARTED.with(Cell::get) else { return };
+    let Some(started) = STARTED.get().copied() else { return };
     glib::g_message!("neodesk-shell", "start +{:.1} ms {step}", (latency::now() - started) * 1000.0);
+}
+
+/// Log a start-up mark when `window` has drawn its first frame (with tracing on).
+pub fn startup_frame(window: &gtk::Window, what: &'static str) {
+    if !enabled() {
+        return;
+    }
+    let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+    let once = Rc::clone(&handler);
+    let id = window.connect_map(move |window| {
+        if let Some(id) = once.borrow_mut().take() {
+            window.disconnect(id);
+        }
+        let Some(clock) = window.frame_clock() else { return };
+        let painted: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+        let first = Rc::clone(&painted);
+        let id = clock.connect_after_paint(move |clock| {
+            if let Some(id) = first.borrow_mut().take() {
+                clock.disconnect(id);
+            }
+            startup(&format!("{what}: first frame drawn"));
+        });
+        painted.replace(Some(id));
+    });
+    handler.replace(Some(id));
 }

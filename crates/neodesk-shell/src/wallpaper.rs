@@ -239,6 +239,9 @@ impl Wallpaper {
             ));
             picture.set_content_fit(content_fit(&chosen.fit));
             self.show_image(name, &picture, chosen.image.as_deref());
+            if !window.is_mapped() {
+                crate::trace::startup_frame(&window, "a wallpaper");
+            }
             window.present();
         }
     }
