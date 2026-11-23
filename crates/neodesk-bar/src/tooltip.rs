@@ -10,6 +10,12 @@
 //! wait is [`BROWSE_MS`]. Leaving the widget or pressing a button hides it. The browsing state is shared by every bar
 //! ([`Browse`]); each bar has its own window for it, on its monitor.
 //!
+//! No tooltip shows while a flyout is on screen, as with the Python bar, whose flyouts cover the bar. The native
+//! flyouts leave the bar uncovered (one click swaps them), so the pointer still reaches the items: hovering one, or
+//! the pointer crossing that swapping flyouts sends to the item just clicked, armed its tooltip, which then showed,
+//! a top-layer surface, through the new flyout's frosted glass (an overlay surface). Every flyout opens from a click
+//! on the bar, which hides the tooltip first, or from a choice in a flyout already open.
+//!
 //! Placement (`gtk_tooltip_position`): the widget grown by 4 px is the anchor; the tooltip hangs from its bottom,
 //! centred under it but never more than 32 px from the pointer, and slides sideways to stay on the monitor.
 
@@ -21,6 +27,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib, graphene};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer};
 
+use crate::flyouts::frame;
 use crate::label::{BarLabel, Shadow};
 use crate::{layer, theming};
 
@@ -298,6 +305,7 @@ impl Tooltip {
         self.0.timer.borrow_mut().take();
         let waiting = self.0.waiting.borrow_mut().take();
         if let Some((widget, query)) = waiting
+            && !frame::any_open() // none while a flyout is on screen
             && let Some(content) = query()
         {
             self.show(&widget, &content);

@@ -1,7 +1,8 @@
 //! A modal glass prompt for agents (network passwords, Bluetooth pairing codes).
 //!
 //! It takes the keyboard exclusively and stays until answered: a request arriving on its own must not vanish on a
-//! stray click. [`Prompt::ask`] shows one question and calls back with the answer (None when cancelled); requests
+//! stray click. The dimmed backdrop (`neodesk-scrim`) covers the whole output and the card is centred on it; the
+//! backdrop was only as large as the card, a dark square that showed past its rounded corners on a light wallpaper. [`Prompt::ask`] shows one question and calls back with the answer (None when cancelled); requests
 //! that arrive while one is open wait their turn.
 
 use std::cell::RefCell;
@@ -204,8 +205,11 @@ impl Prompt {
         buttons.append(&cancel);
         buttons.append(&confirm);
         body.append(&buttons);
-        let centre = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+        let centre = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build(); // fills the window
         centre.add_css_class("neodesk-scrim");
+        sheet.set_halign(gtk::Align::Center);
+        sheet.set_valign(gtk::Align::Center);
+        sheet.set_vexpand(true);
         centre.append(&sheet);
         {
             let mut state = self.state.borrow_mut();

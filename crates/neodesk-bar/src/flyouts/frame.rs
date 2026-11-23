@@ -2,9 +2,9 @@
 //! (`neodesk.bar.flyouts.frame`).
 //!
 //! The same look (desktop-menus' CSS, scoped to the flyout windows so nothing else in the bar's process is restyled)
-//! and the same behaviour: a click anywhere else closes the flyout (a transparent full-screen layer under it catches
-//! the click, the bar's own items included, so a second click on the item closes it), and so do Esc and the focus
-//! moving elsewhere. A menu is a table of sections of items with a search box: type to filter, arrows to move, Enter
+//! and the same behaviour: a click anywhere else closes the flyout (a transparent layer under it catches a click
+//! outside the bar; the bar closes it on a click of its own, or swaps in another item's), and so do Esc and the focus
+//! moving elsewhere. While a flyout is on screen the bar shows no tooltip ([`any_open`]). A menu is a table of sections of items with a search box: type to filter, arrows to move, Enter
 //! to choose. The chosen action comes back through a callback once the flyout has closed, and a menu is updated in
 //! place when what it shows changes.
 
@@ -517,6 +517,7 @@ impl Flyout {
         if let Some(focus) = focus {
             focus.grab_focus();
         }
+        OPENED.with(|opened| opened.borrow_mut().push(Rc::downgrade(&self.0)));
     }
 
     /// A transparent layer under the popup over the rest of the output: a click anywhere else closes it.
@@ -556,6 +557,22 @@ impl Flyout {
         let margin = EDGE_GAP.max(left.min(anchor.bar_width - width - EDGE_GAP));
         layer::anchor(popup, &[Edge::Top, Edge::Left], &[(Edge::Left, margin)]);
     }
+}
+
+thread_local! {
+    /// The flyouts that have opened, every bar's (GTK runs on this thread only); one is on screen while it has its
+    /// windows, so a flyout closed or dropped in any way stops counting at once.
+    static OPENED: RefCell<Vec<Weak<FlyoutInner>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether a flyout (a menu, a follow-up or a prompt) is on screen.
+#[must_use]
+pub fn any_open() -> bool {
+    OPENED.with(|opened| {
+        let mut opened = opened.borrow_mut();
+        opened.retain(|flyout| flyout.upgrade().is_some_and(|f| !f.windows.borrow().is_empty()));
+        !opened.is_empty()
+    })
 }
 
 // Rows ---------------------------------------------------------------------------------------------------------------

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.images import save_png
-from tests.ui.shell_driver import SCREEN, Screen, Shell, extents, name_of, running, wait_for
+from tests.ui.shell_driver import PYTHON_HOST, SCREEN, Screen, Shell, extents, name_of, running, wait_for
 from tests.ui.test_shell_dock import ORB, PINS, QUIET, REDUCED, config, on_screen, shown_tiles
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
@@ -26,7 +26,7 @@ SLOW = "[dock]\nanimation_speed = 0.25\n"  # the transition takes 1.44 s: frames
 NEW_APP = "[Desktop Entry]\nType=Application\nName=New Editor\nExec=/usr/bin/true\nCategories=Utility;\n"
 LIGHT_TEXT = 150  # the brightest pixel of a tile's name, on 0-255; the themes' body text is light
 DARK_FIELD = 80  # GTK's own parts are drawn dark on the glass
-CARD = (220, 90, 840, 620)  # where the sheet ends, as the reference's centred overlay placed it
+CARD = (220, 72, 840, 656)  # where the sheet ends, as the reference's centred overlay places it (four whole rows)
 LOOKED_AT = SCREEN[1] - 120  # the glass is looked for above the orb and the arc's lowest tiles
 SEEN_CARD = (CARD[0], CARD[1], CARD[2], LOOKED_AT - CARD[1])
 GLASS_DIFFERS = 6  # a channel this far from the scrimmed background is the sheet
@@ -287,3 +287,31 @@ def test_an_icon_larger_than_any_tile_is_decoded_at_the_largest_size_drawn(tmp_p
         shown = sum(1 for i in range(0, len(pixels), 3) if tuple(pixels[i : i + 3]) == BIG_ICON_RGB)
         assert shown > ICON_PIXELS, f"its icon shows ({shown} pixels)"
         assert shell.output().count("oversized app icons decoded smaller") == 1, "once"
+
+
+MANY_APPS = 30  # more than four rows of six
+MANY_APP = "[Desktop Entry]\nType=Application\nName=Many App {number:02d}\nExec=/usr/bin/true\nCategories=Utility;\n"
+GRID_ROWS = 4
+
+
+@pytest.mark.parametrize("implementation", ["native", "python"])
+def test_every_tile_in_view_shows_its_whole_name(implementation: str, tmp_path: Path) -> None:
+    """The grid shows whole rows: no tile in view is cut off, its name included (the owner's report of 2026-11-23).
+
+    The card was 620 px tall with the grid taking what was left: 3.7 rows, the fourth row's names under the footer.
+    """
+    apps = {f"many-{n:02d}.desktop": MANY_APP.format(number=n) for n in range(MANY_APPS)}
+    command = PYTHON_HOST if implementation == "python" else None
+    with running(tmp_path, config(QUIET, REDUCED), apps=apps, command=command) as shell:
+        assert shell.request("all-apps") == {"open": True}
+        assert wait_for(lambda: sheet_open(shell)), "All applications opens"
+        assert wait_for(lambda: len(grid(shell)) == MANY_APPS + len(APPS)), "every app is in the grid"
+        tree = shell.tree()
+        view = next(n for n in tree if n["role"] == "scroll pane" and n["showing"])  # the grid's viewport
+        grid_end = extents(view)[1] + extents(view)[3]
+        tiles = [extents(n) for n in tree if n["role"] == "button" and name_of(n).startswith("Many App")]
+        in_view = [(x, y, w, h) for x, y, w, h in tiles if y < grid_end]
+        cut = [box for box in in_view if box[1] + box[3] > grid_end]
+        assert cut == [], f"tiles cut off by the grid's end at y {grid_end}: {cut}"
+        rows = sorted({y for _, y, _, _ in in_view})
+        assert len(rows) == GRID_ROWS, f"{GRID_ROWS} whole rows in view, not {rows}"

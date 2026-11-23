@@ -7,10 +7,17 @@
 //! pointer selects the row it moves onto and a left click chooses it, a right click cancels; losing the keyboard
 //! closes the menu, as fuzzel exits then. [`PowerMenu::toggle`] is the power key: it opens a fresh menu, or closes an
 //! open one without choosing (the script's `pkill -x fuzzel`).
+//!
+//! One change from fuzzel, the owner's (2026-11-23): the menu is frosted glass like NeoDesk's other panels. fuzzel's
+//! window is translucent and nothing blurred what was behind it, so a light, detailed wallpaper was readable through
+//! it; a layer under the picture now asks the compositor to blur what is behind it (`backdrop-filter`, which GTK
+//! passes on through ext-background-effect), clipped to fuzzel's rounded window. The pixels drawn are fuzzel's,
+//! unchanged: the picture itself is neither clipped nor blurred.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::sync::LazyLock;
 
 use gtk::prelude::*;
 use gtk4_layer_shell::{KeyboardMode, Layer};
@@ -22,10 +29,24 @@ use crate::ui::layer;
 
 const NAMESPACE: &str = "neodesk-power-menu";
 const TITLE: &str = "Power";
-const CSS: &str = "window.neodesk-power-menu { background: none; }"; // only fuzzel's pixels, translucency included
 const CSS_CLASS: &str = "neodesk-power-menu";
+const FROST_CLASS: &str = "frost";
+/// The frost behind the menu: the blur the OSD's card and the flyouts ask for.
+pub const FROST_BLUR_PX: i32 = 18;
 const BUTTON_LEFT: u32 = 1;
 const BUTTON_RIGHT: u32 = 3; // a middle click pastes in fuzzel; there is nothing to paste into here
+
+static CSS: LazyLock<String> = LazyLock::new(css);
+
+/// The window shows only fuzzel's pixels, translucency included, over a layer of frost as round as fuzzel's window.
+#[must_use]
+pub fn css() -> String {
+    format!(
+        "window.{CSS_CLASS} {{ background: none; }}\n\
+         window.{CSS_CLASS} .{FROST_CLASS} {{ backdrop-filter: blur({FROST_BLUR_PX}px); border-radius: {}px; }}",
+        render::BORDER_RADIUS
+    )
+}
 
 /// The modifiers a binding sees: those held, minus those the layout used to make the key (Shift for "!").
 #[must_use]
@@ -93,14 +114,20 @@ impl PowerMenu {
     /// Build the (hidden) surface; `run` carries out a chosen action.
     #[must_use]
     pub fn new(display: &gtk::gdk::Display, run: impl Fn(Action) + 'static) -> Self {
-        theming::install(display, "power menu", CSS, theming::APPLICATION);
+        theming::install(display, "power menu", CSS.as_str(), theming::APPLICATION);
         let window = gtk::Window::builder().title(TITLE).build();
         window.add_css_class(CSS_CLASS);
         layer::init(&window, NAMESPACE, Layer::Overlay, KeyboardMode::Exclusive);
         layer::anchor(&window, &[], &[]);
         window.update_property(&[gtk::accessible::Property::Label(TITLE)]);
         let picture = gtk::Picture::builder().content_fit(gtk::ContentFit::Fill).can_shrink(true).build();
-        window.set_child(Some(&picture));
+        // The frost under the picture, as large as it (a layer of its own: frost on the picture would clip fuzzel's
+        // antialiased corners to GTK's).
+        let frost = gtk::Box::builder().css_classes([FROST_CLASS]).build();
+        let layers = gtk::Overlay::builder().child(&frost).build();
+        layers.add_overlay(&picture);
+        layers.set_measure_overlay(&picture, true);
+        window.set_child(Some(&layers));
         let menu = Self {
             inner: Rc::new(Inner {
                 window,

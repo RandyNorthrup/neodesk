@@ -68,6 +68,11 @@ todo = "warn"
 print_stdout = "warn"
 print_stderr = "warn"
 
+# The glass audit's measurement reads six full screenshots per state (tests/ui/test_glass.py): unoptimised it took 13 s
+# a state, optimised 1 s. It depends on nothing, so optimising it changes no other crate's build.
+[profile.dev.package.neodesk-test-glass]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

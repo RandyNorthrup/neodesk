@@ -25,8 +25,8 @@ from neodesk.ui import a11y, overlay  # noqa: E402
 WIDTH_PX = 680
 TOP_FRACTION = 0.22
 FALLBACK_SCREEN_HEIGHT = 800
-BOTTOM_ROOM_PX = 120
-MIN_RESULTS_PX = 200
+BOTTOM_ROOM_PX = 120  # the pill keeps this far above the screen's bottom edge (the dock's resting orb is there)
+MIN_RESULTS_PX = 200  # the results' scroller is never capped lower than this
 ICON_PX, CALC_ICON_PX = 32, 40
 SUGGEST_DELAY_MS = 150
 PLACEHOLDER = "Search apps, files, folders and the web"
@@ -44,6 +44,7 @@ entry.launcher-entry { background: none; border: none; box-shadow: none; outline
 .launcher-row.selected { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.25); }
 .launcher-title { font-size: 11pt; }
 .launcher-detail, .launcher-kind, .launcher-hint { font-size: 9pt; opacity: 0.75; }
+.launcher-hint { margin: 6px 12px 0 12px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
 .launcher-calc .launcher-title { font-size: 20pt; font-weight: bold; }
 """
 
@@ -111,6 +112,8 @@ class Launcher:
         self.results_box.append(self.scroller)
         self.results_box.append(hint)
         self.pill.append(self.results_box)
+        self._room = 0  # how tall the whole pill may be on the screen it opened on
+        self._chrome: int | None = None  # the pill's height less the results' scroller, measured once per opening
         self.surface.set_child(self.pill)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key_pressed)
@@ -138,7 +141,8 @@ class Launcher:
                 height = FALLBACK_SCREEN_HEIGHT
         top = int(height * TOP_FRACTION)
         self.surface.place_at_top(top)
-        self.scroller.set_max_content_height(max(MIN_RESULTS_PX, height - top - BOTTOM_ROOM_PX))
+        self._room = height - top - BOTTOM_ROOM_PX  # how tall the whole pill may be on this screen
+        self._chrome = None  # the text size may have changed since the last opening
         self.entry.set_text(query)
         self.refresh()
         self.surface.open()
@@ -174,6 +178,17 @@ class Launcher:
             self.apps, self.env.dirs.cache_dir / store.DB_NAME, self.env.dirs.home, self.websites, self.usage
         )
 
+    def _fit_results(self) -> None:
+        """Cap the results' scroller so that the whole pill, not only its results, keeps BOTTOM_ROOM_PX clear.
+
+        (The cap was the room left under the pill's top, as if the results were all of it: the search row, the hint
+        and the paddings, about 90 px, then reached over the dock's orb.)
+        """
+        if self._chrome is None:  # the pill's height less the scroller's: the search row, the hint, paddings
+            whole = self.pill.measure(Gtk.Orientation.VERTICAL, -1)[1]
+            self._chrome = whole - self.scroller.measure(Gtk.Orientation.VERTICAL, -1)[1]
+        self.scroller.set_max_content_height(max(MIN_RESULTS_PX, self._room - self._chrome))
+
     def refresh(self, *, keep_selection: bool = False) -> None:
         """Show results for the search text (``keep_selection`` keeps the selected row when suggestions arrive)."""
         selected_key = self.rows[self.selected][1].key if keep_selection and self.selected is not None else None
@@ -186,6 +201,7 @@ class Launcher:
             self.pill.remove_css_class("expanded")
             return
         self.pill.add_css_class("expanded")
+        self._fit_results()
         sections = ranking.results(query, self.sources(), self.suggested.get(query, []))
         if not keep_selection:
             self._ask_suggestions(query)
