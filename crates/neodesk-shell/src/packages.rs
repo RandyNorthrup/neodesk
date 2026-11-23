@@ -64,11 +64,6 @@ pub fn run(argv: &[String]) -> Result<String, String> {
     process::run(argv, TIMEOUT).map(|out| out.stdout).map_err(|err| err.python_message(argv, TIMEOUT))
 }
 
-/// Python's `str.splitlines()`.
-fn splitlines(text: &str) -> Vec<&str> {
-    pyrepr::splitlines(text, false)
-}
-
 fn size_unit(unit: &str) -> Option<u64> {
     Some(match unit {
         "B" => 1,
@@ -107,7 +102,7 @@ pub fn parse_info(text: &str) -> HashMap<String, HashMap<String, String>> {
     let mut packages = HashMap::new();
     let mut current: HashMap<String, String> = HashMap::new();
     let Some(field) = field_pattern() else { return packages };
-    for line in splitlines(text) {
+    for line in pyrepr::splitlines(text) {
         if let Ok(Some(found)) = field.captures(line) {
             let key = found.name("key").map_or("", |m| m.as_str());
             let value = found.name("value").map_or("", |m| m.as_str());
@@ -136,7 +131,7 @@ pub fn catalogue(files: &[String], run: Run<'_>) -> Result<HashMap<String, Packa
         let mut argv = vec![PACMAN.to_owned(), "-Qo".to_owned()];
         argv.extend(native.iter().map(|f| (*f).clone()));
         let pattern = owner_pattern().ok_or("the owner pattern did not compile")?;
-        for line in splitlines(&run(&argv)?) {
+        for line in pyrepr::splitlines(&run(&argv)?) {
             if let Ok(Some(found)) = pattern.captures(pyrepr::strip(line)) {
                 let path = found.name("path").map_or("", |m| m.as_str());
                 let package = found.name("pkg").map_or("", |m| m.as_str());

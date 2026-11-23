@@ -12,7 +12,7 @@ use gio::prelude::*;
 use gio_unix::DesktopAppInfo;
 use indexmap::IndexMap;
 use neodesk_core::process::python_os_error;
-use neodesk_core::pyrepr::{splitlines, strip};
+use neodesk_core::pyrepr::{splitlines, splitlines_keepends, strip};
 
 use crate::dock::pins::{self, TERMINAL_CATEGORY, TERMINALS_LIST};
 use crate::settings::controls::{Res, SettingError};
@@ -103,7 +103,7 @@ pub fn with_defaults(text: &str, choices: &Choices) -> String {
     let mut group: Option<&str> = None;
     let mut left_first_defaults = false;
     let mut insert_at: Option<usize> = None; // after the last line of the first [Default Applications] group
-    for line in splitlines(text, true) {
+    for line in splitlines_keepends(text) {
         if let Some(header) = group_of(line) {
             left_first_defaults = left_first_defaults || group == Some(DEFAULTS_GROUP);
             group = Some(header);
@@ -157,7 +157,7 @@ pub fn with_defaults(text: &str, choices: &Choices) -> String {
 /// The terminal list `text` with `app_id` first (the other entries kept, stripped, in order, without blank lines).
 #[must_use]
 pub fn with_terminal(text: &str, app_id: &str) -> String {
-    let others = splitlines(text, false).into_iter().map(strip).filter(|line| !line.is_empty() && *line != app_id);
+    let others = splitlines(text).into_iter().map(strip).filter(|line| !line.is_empty() && *line != app_id);
     let lines: Vec<&str> = std::iter::once(app_id).chain(others).collect();
     lines.join("\n") + "\n"
 }

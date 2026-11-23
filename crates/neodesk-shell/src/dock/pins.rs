@@ -52,7 +52,7 @@ fn first_with_category(apps: &[App], category: &str) -> Option<String> {
 #[must_use]
 pub fn preferred_terminal(config_home: &Path) -> String {
     let Ok(text) = fs::read_to_string(config_home.join(TERMINALS_LIST)) else { return String::new() };
-    neodesk_core::pyrepr::splitlines(&text, false)
+    neodesk_core::pyrepr::splitlines(&text)
         .into_iter()
         .find(|line| !neodesk_core::pyrepr::strip(line).is_empty() && !line.starts_with('#'))
         .map(|line| neodesk_core::pyrepr::strip(line).to_owned())
