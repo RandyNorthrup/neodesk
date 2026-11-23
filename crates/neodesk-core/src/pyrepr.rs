@@ -206,7 +206,7 @@ mod tests {
         let text = "a\r\nb\rc\x0cd\u{2028}e\n\nf";
         assert_eq!(splitlines(text, false), ["a", "b", "c", "d", "e", "", "f"]);
         assert_eq!(splitlines(text, true), ["a\r\n", "b\r", "c\x0c", "d\u{2028}", "e\n", "\n", "f"]);
-        assert!(splitlines("", true).is_empty());
+        assert_eq!(splitlines("", true), Vec::<&str>::new());
         assert_eq!(splitlines("x\n", true), ["x\n"]);
     }
 
