@@ -28,6 +28,8 @@ indexmap.workspace = true
 wait-timeout.workspace = true
 futures-channel.workspace = true
 futures-util.workspace = true
+libsecret.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
