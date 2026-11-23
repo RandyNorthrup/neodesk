@@ -3059,6 +3059,25 @@ DRILLS = [
         _pytest("tests/ui/test_settings_goldens.py", "-k", "ends_where"),
         r"assert False",
     ),
+    Drill(
+        "settings-keep-awake-releases-the-lock",
+        "switching Keep awake off closes logind's idle lock (a lock kept would keep the machine awake)",
+        "crates/neodesk-shell/src/settings/system/backends/power.rs",
+        "            self.inhibitor.replace(None); // closing the lock's descriptor releases it",
+        "            std::mem::forget(self.inhibitor.replace(None));",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--test", "settings_system_services", "power_reads"),
+        r"switching it off closes the lock",
+    ),
+    Drill(
+        "settings-agents-at-start",
+        "Settings' agents register as the process starts, not when the start-up queue reaches its overlay",
+        "crates/neodesk-shell/src/settings/service.rs",
+        "            run(dirs, Outbox::new(effects), pages, received);",
+        "            std::thread::sleep(std::time::Duration::from_secs(3)); // as late as the start-up queue\n"
+        "            run(dirs, Outbox::new(effects), pages, received);",
+        _pytest("tests/ui/test_shell_settings.py", "-k", "from_the_start"),
+        r"the pairing agent registered [\d.]+ s after start",
+    ),
 ]
 
 

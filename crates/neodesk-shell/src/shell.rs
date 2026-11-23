@@ -95,11 +95,12 @@ struct Surfaces {
     dock: Dock,
     apps: Apps,
     applied: RefCell<Config>,
-    dirs: XdgDirs,
     /// The prompt Settings' agents and its keep-or-revert question ask with.
     prompt: Prompt,
-    /// Settings (started once the desktop is up, or by the first request for it).
+    /// Settings' overlay (made once the desktop is up, or by the first request for it or question).
     settings: OnceCell<Option<Settings>>,
+    /// Settings' thread, with its backends and agents (started with the process).
+    settings_thread: Option<crate::settings::Thread>,
 }
 
 /// The desktop process: its surfaces and its socket.
@@ -151,6 +152,11 @@ impl Shell {
     /// # Errors
     /// There is no display.
     pub fn new(dirs: &XdgDirs, display: &gtk::gdk::Display) -> Result<Self, NoDisplay> {
+        // Settings' thread first, off the main loop: its agents answer NetworkManager and BlueZ from the start, as
+        // the Python host's did; its overlay waits for the start-up queue (or a request).
+        let settings_thread = crate::settings::Thread::start(dirs)
+            .map_err(|err| glib::g_critical!("neodesk-shell", "Settings is not available: {err}"))
+            .ok();
         let cfg = config::load(&dirs.config_file()).unwrap_or_else(|err| {
             // The reference crashed here (and systemd restarted it in a loop); the file is followed, so fixing it
             // applies at once.
@@ -210,19 +216,11 @@ impl Shell {
             dock,
             apps,
             applied: RefCell::new(cfg.clone()),
-            dirs: dirs.clone(),
             prompt: Prompt::new(),
             settings: OnceCell::new(),
+            settings_thread,
         });
-        let starting = Rc::downgrade(&surfaces);
-        // Settings starts in the start-up queue, after the surfaces a key needs (its agents then answer
-        // NetworkManager and BlueZ, as the Python host's did); a request for it starts it at once.
-        warmup::then(move || {
-            if let Some(surfaces) = starting.upgrade() {
-                crate::trace::startup("warm-up: Settings");
-                surfaces.settings();
-            }
-        });
+        surfaces.settings_later();
         let weak = Rc::downgrade(&surfaces);
         let follow = Follow::new(dirs.config_file(), "the desktop process", move |changed| {
             if let Some(surfaces) = weak.upgrade() {
@@ -368,6 +366,25 @@ impl Surfaces {
     }
 
     /// Settings, started on first use (None, with a message, when its thread could not start).
+    /// Settings' overlay is made in the start-up queue, after the surfaces a key needs (its thread and agents
+    /// started with the process); a request for it, or an agent's question, makes it at once.
+    fn settings_later(self: &Rc<Self>) {
+        if let Some(thread) = &self.settings_thread {
+            let weak = Rc::downgrade(self);
+            thread.deliver(Box::new(move |make| {
+                let surfaces = weak.upgrade()?;
+                if make { surfaces.settings().cloned() } else { surfaces.settings.get().cloned().flatten() }
+            }));
+        }
+        let starting = Rc::downgrade(self);
+        warmup::then(move || {
+            if let Some(surfaces) = starting.upgrade() {
+                crate::trace::startup("warm-up: Settings");
+                surfaces.settings();
+            }
+        });
+    }
+
     fn settings(self: &Rc<Self>) -> Option<&Settings> {
         self.settings
             .get_or_init(|| {
@@ -384,9 +401,7 @@ impl Surfaces {
                         }
                     }),
                 };
-                crate::settings::start(&self.dirs, self.prompt.clone(), hooks)
-                    .map_err(|err| glib::g_critical!("neodesk-shell", "Settings is not available: {err}"))
-                    .ok()
+                self.settings_thread.as_ref().map(|thread| thread.window(self.prompt.clone(), hooks))
             })
             .as_ref()
     }

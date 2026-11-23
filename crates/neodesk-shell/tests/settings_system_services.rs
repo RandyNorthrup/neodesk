@@ -29,6 +29,8 @@ use neodesk_shell::settings::system::backends::power::{Battery, Power, PowerBack
 use neodesk_shell::settings::tools::Helper;
 
 const DEADLINE: Duration = Duration::from_secs(10);
+/// How soon a released logind lock is closed in every copy (GDBus's worker threads close the ones in messages).
+const RELEASE: Duration = Duration::from_secs(1);
 /// Where the bus socket goes: a private folder with a short path (socket paths must stay under 108 bytes).
 const SOCKET_ROOT: &str = "/tmp";
 const DENIED: (&str, &str) =
@@ -390,6 +392,15 @@ fn power_reads_upower_switches_profiles_and_holds_one_idle_lock() {
     power.keep_awake(false).unwrap();
     assert!(!power.keeping_awake());
     let locks = LOCKS.lock().unwrap();
+    // The lock is released once every copy of its descriptor is closed. Ours closes now; the stand-in logind runs in
+    // this process, and GDBus closes the copy in the reply it sent on its own worker thread, a moment after the
+    // reply went out (measured: up to 0.2 ms after keep awake was switched off, in 1 run of 10 on a busy machine;
+    // real logind's copy is in logind). So the test waits for the end of the pipe, briefly: a lock still held then
+    // was leaked, and would keep the machine awake.
+    let deadline = Instant::now() + RELEASE;
+    while !released(locks.last().unwrap()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert!(released(locks.last().unwrap()), "switching it off closes the lock");
     let missing = Power::new(
         LazyBus::of(connect(&bus)),

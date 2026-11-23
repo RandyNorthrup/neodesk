@@ -39,6 +39,7 @@ pub mod window;
 
 use context::Desktop;
 use controls::PageSpec;
+use view::Effect;
 
 /// A page in the sidebar: what GTK's thread knows of it before Settings' thread has built it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,26 +115,50 @@ pub fn build(desktop: &Rc<Desktop>) -> Vec<PageSpec> {
     specs
 }
 
-/// Start Settings: its thread (pages, backends, agents) and its overlay (hidden until asked for), whose first page is
-/// then prepared in an idle moment.
-///
-/// # Errors
-/// Settings' thread could not be started.
-pub fn start(
-    dirs: &XdgDirs,
-    prompt: crate::ui::prompt::Prompt,
-    hooks: window::Hooks,
-) -> std::io::Result<window::Settings> {
-    let (effects, mut received) = futures_channel::mpsc::unbounded();
-    let service = service::Service::start(dirs.clone(), effects, Box::new(|desktop: &Rc<Desktop>| build(desktop)))?;
-    let send: page::Send = Rc::new(move |command| service.send(command));
-    let settings = window::Settings::new(send, prompt, hooks);
-    let shown = settings.clone();
-    glib::MainContext::default().spawn_local(async move {
-        while let Some(effect) = received.next().await {
-            shown.effect(effect);
-        }
-    });
-    settings.prepare();
-    Ok(settings)
+/// Settings' thread: the pages' backends, the session's services and the agents that answer NetworkManager and
+/// BlueZ. It starts with the desktop process ([`Thread::start`]), as the Python host's did, on its own thread: the
+/// main loop pays only for starting a thread. The overlay comes later ([`Thread::window`]).
+pub struct Thread {
+    service: Rc<service::Service>,
+    effects: RefCell<Option<futures_channel::mpsc::UnboundedReceiver<Effect>>>,
+}
+
+/// The overlay, when it has been made (`make`: make it now, as a question needs it).
+pub type Overlay = Box<dyn Fn(bool) -> Option<window::Settings>>;
+
+impl Thread {
+    /// Start Settings' thread: its pages are built there, with their backends, watchers and agents.
+    ///
+    /// # Errors
+    /// The thread could not be started.
+    pub fn start(dirs: &XdgDirs) -> std::io::Result<Self> {
+        let (effects, received) = futures_channel::mpsc::unbounded();
+        let service = service::Service::start(dirs.clone(), effects, Box::new(|desktop: &Rc<Desktop>| build(desktop)))?;
+        Ok(Self { service: Rc::new(service), effects: RefCell::new(Some(received)) })
+    }
+
+    /// Deliver what the thread does to the overlay `overlay` gives (once; later calls do nothing). Before the
+    /// overlay is made there is no page: what would be shown on one goes, as in the Python window before its first
+    /// page was built; a question (an agent asking for a password or a code) makes the overlay at once.
+    pub fn deliver(&self, overlay: Overlay) {
+        let Some(mut received) = self.effects.take() else { return };
+        glib::MainContext::default().spawn_local(async move {
+            while let Some(effect) = received.next().await {
+                let question = matches!(effect, Effect::Ask(..) | Effect::Withdraw(..));
+                if let Some(settings) = overlay(question) {
+                    settings.effect(effect);
+                }
+            }
+        });
+    }
+
+    /// Make the overlay (hidden until asked for) on this thread; its first page is then prepared in an idle moment.
+    #[must_use]
+    pub fn window(&self, prompt: crate::ui::prompt::Prompt, hooks: window::Hooks) -> window::Settings {
+        let service = Rc::clone(&self.service);
+        let send: page::Send = Rc::new(move |command| service.send(command));
+        let settings = window::Settings::new(send, prompt, hooks);
+        settings.prepare();
+        settings
+    }
 }
