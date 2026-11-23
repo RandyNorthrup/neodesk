@@ -22,6 +22,7 @@ from tests.ui.settings_scenery import (
     HOSTNAMED_PATH,
     NM_BUS,
     NM_PATH,
+    RECORDING_S,
     TIMEDATE,
     TIMEDATE_PATH,
     Scenery,
@@ -270,3 +271,25 @@ def test_the_input_meter_listens_only_while_its_page_is_shown(implementation: st
         assert wait_for(lambda: node(shell, "Close Settings") is None)
         time.sleep(SETTLE_S)
         assert len(calls(run.world.tools, "pw-record")) == 1, "hidden: it does not listen again"
+
+
+def recorders() -> list[int]:
+    """The stand-in recorders running (``sleep RECORDING_S``)."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            with contextlib.suppress(OSError):
+                if (entry / "cmdline").read_bytes() == f"sleep\0{RECORDING_S}\0".encode():
+                    found.append(int(entry.name))
+    return found
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_input_meter_stops_with_the_desktop_process(implementation: str, tmp_path: Path) -> None:
+    """A recorder left behind when the process ended went on listening to the microphone (fixed in both)."""
+    with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
+        open_page(run.shell, "sound", "Input level")
+        assert wait_for(lambda: len(recorders()) == 1), "shown: it listens"
+        run.shell.process.kill()  # however it ends
+        run.shell.process.wait()
+        assert wait_for(lambda: recorders() == []), "the recorder went with it"

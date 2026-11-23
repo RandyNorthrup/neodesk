@@ -51,6 +51,7 @@ INFRASTRUCTURE = 2
 PSK = 0x100  # NM_802_11_AP_SEC_KEY_MGMT_PSK
 ACTIVATED = 2  # NM_ACTIVE_CONNECTION_STATE_ACTIVATED
 BATTERY_SECONDS = 8100  # 2 h 15 min left
+RECORDING_S = 1_000_001  # the stand-in recorder sleeps this long: a process to look for
 TIMEZONES = ["America/New_York", "Europe/Berlin", "Etc/UTC"]
 USER_LUA = """hl.monitor({ output = "" })
 hl.bind("SUPER + Return", hl.dsp.exec_cmd("kitty"))
@@ -90,7 +91,7 @@ def programs() -> dict[str, str]:
         "pw-dump": _tool("pw-dump", f"cat '{PIPEWIRE_DUMP}'\n"),
         "wpctl": _tool("wpctl"),
         "pactl": _tool("pactl", 'if [ "$1" = subscribe ]; then exec sleep infinity; fi\n'),
-        "pw-record": _tool("pw-record", "exec sleep infinity\n"),
+        "pw-record": _tool("pw-record", f"exec sleep {RECORDING_S}\n"),
         "makoctl": _tool("makoctl", makoctl),
         "systemctl": _tool("systemctl"),
         "pkill": _tool("pkill", "exit 1\n"),  # nothing of the session's runs here

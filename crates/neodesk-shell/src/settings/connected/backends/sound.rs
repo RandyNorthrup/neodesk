@@ -569,8 +569,11 @@ impl InputMeter for Meter {
 
     fn start(&self, target: &str) {
         self.stop();
-        let Some(tool) = tools::which(&self.program) else { return };
-        let mut command = Command::new(tool);
+        // Under `setpriv --pdeathsig TERM` (as `tools::follow_lines`): a recorder left behind when the desktop
+        // process ended went on listening to the microphone (fixed in both).
+        let (Some(tool), Some(setpriv)) = (tools::which(&self.program), tools::which("setpriv")) else { return };
+        let mut command = Command::new(setpriv);
+        command.args(["--pdeathsig", "TERM", "--"]).arg(tool);
         command.args(["--rate", &METER_RATE.to_string(), "--channels", "1", "--format", "s16"]);
         if !target.is_empty() {
             command.args(["--target", target]);

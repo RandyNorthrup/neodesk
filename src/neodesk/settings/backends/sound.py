@@ -331,10 +331,13 @@ class Meter:
     def start(self, target: str = "") -> None:
         """Start listening to ``target`` (a node name; empty: the default input)."""
         self.stop()
-        tool = shutil.which("pw-record")
-        if tool is None:
+        # Under ``setpriv --pdeathsig TERM`` (as follow_lines): a recorder left behind when the warm host ended went
+        # on listening to the microphone.
+        tool, setpriv = shutil.which("pw-record"), shutil.which("setpriv")
+        if tool is None or setpriv is None:
             return
-        args = [tool, "--rate", str(METER_RATE), "--channels", "1", "--format", "s16"]
+        args = [setpriv, "--pdeathsig", "TERM", "--", tool, "--rate", str(METER_RATE), "--channels", "1"]
+        args += ["--format", "s16"]
         args += ["--target", target] if target else []
         self._proc = subprocess.Popen(  # noqa: S603 - a fixed PipeWire tool
             [*args, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
