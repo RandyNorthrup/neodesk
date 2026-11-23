@@ -94,7 +94,7 @@ def _never_touch_the_real_desktop(
             )
             stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}")
-    running = {proc.key for proc in sandbox.descendants().values()}
+    running = {proc.key for proc in sandbox.tracked().values()}
     session = sandbox.real_session_state()
     yield
     sandbox.reset_dbusmock()
@@ -118,7 +118,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         if reporter is not None:
             reporter.write_line(f"killed processes that earlier, killed test runs left behind:\n{report}", yellow=True)
         sandbox.kill(stale)
-    running = {proc.key for proc in sandbox.descendants().values()}
+    running = {proc.key for proc in sandbox.tracked().values()}
     session.stash[_SESSION_START] = (running, sandbox.real_session_state())
 
 
