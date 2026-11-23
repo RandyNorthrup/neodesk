@@ -3,6 +3,10 @@
 Usage (inside the session's environment, with its accessibility bus running):
     atspi_cli.py PID dump               every node as a JSON line (role, name, states, extents, value, text)
     atspi_cli.py PID act NAME [ROLE]    run the first action ("click") of the showing node called NAME
+    atspi_cli.py PID act-after ANCHOR NAME    the same, for the first such node after the one called ANCHOR (a row's
+                                        button after the row's title)
+    atspi_cli.py PID focus NAME [ROLE]  give the showing node called NAME the keyboard focus
+    atspi_cli.py PID focus-after ANCHOR NAME    the same, for the first such node after the one called ANCHOR
 
 The behaviour scenarios of the native desktop process drive it through this, its requests and simulated input,
 and read the results here, on screen and in its files: nothing reaches into the process.
@@ -74,24 +78,44 @@ def walk(accessible: Atspi.Accessible, depth: int = 0) -> list[tuple[Atspi.Acces
     return found
 
 
+type Nodes = list[tuple[Atspi.Accessible, dict[str, object]]]
+
+
+def actionable(accessible: Atspi.Accessible) -> bool:
+    return accessible.get_action_iface() is not None and Atspi.Action.get_n_actions(accessible) > 0
+
+
+def reach(nodes: Nodes, how: str, name: str, role: str | None, anchor: str | None) -> int:
+    """Act on (``how`` "act") or focus the first showing node called ``name`` (of ``role``; after ``anchor``)."""
+    after = anchor is None
+    for accessible, found in nodes:
+        if not after:
+            after = found["name"] == anchor and bool(found["showing"])
+            continue
+        if found["name"] != name or not found["showing"] or (role is not None and found["role"] != role):
+            continue
+        if how == "act" and actionable(accessible):
+            print(json.dumps({"done": Atspi.Action.do_action(accessible, 0), "role": found["role"]}))
+            return 0
+        if how == "focus" and accessible.get_component_iface() is not None:
+            print(json.dumps({"done": Atspi.Component.grab_focus(accessible), "role": found["role"]}))
+            return 0
+    print(json.dumps({"error": f"nothing showing called {name!r} can be reached"}))
+    return 1
+
+
 def main() -> int:
     Atspi.init()
-    pid, command = int(sys.argv[1]), sys.argv[2]
+    pid, command, words = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
     nodes = walk(application(pid))
     if command == "dump":
         for _accessible, found in nodes:
             print(json.dumps(found))
         return 0
-    if command == "act":
-        name, role = sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None
-        for accessible, found in nodes:
-            if found["name"] == name and found["showing"] and (role is None or found["role"] == role):
-                if accessible.get_action_iface() is None or Atspi.Action.get_n_actions(accessible) == 0:
-                    continue
-                print(json.dumps({"done": Atspi.Action.do_action(accessible, 0), "role": found["role"]}))
-                return 0
-        print(json.dumps({"error": f"nothing showing called {name!r} can be acted on"}))
-        return 1
+    if command in {"act", "focus"}:
+        return reach(nodes, command, words[0], words[1] if len(words) > 1 else None, None)
+    if command in {"act-after", "focus-after"}:
+        return reach(nodes, command.removesuffix("-after"), words[1], None, words[0])
     msg = f"unknown command {command!r}"
     raise SystemExit(msg)
 

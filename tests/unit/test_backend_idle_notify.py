@@ -126,3 +126,33 @@ def test_dnd_history_and_restore(tmp_path: Path) -> None:
         Commands(failing=frozenset({"makoctl mode", "makoctl history -j"})),
     )
     assert (broken.dnd(), broken.history(), broken.text()) == (False, [], "")
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        '{"lock_minutes": "5"}',  # text, not minutes
+        '{"lock_minutes": 5.5}',
+        '{"sleep_minutes": true}',
+        '{"screen_off_minutes": 721}',
+        '{"lock_on_suspend": 1}',
+        '{"colour": "red"}',
+        "[5]",
+    ],
+)
+def test_a_marker_neodesk_cannot_have_written_is_read_as_a_plain_configuration(tmp_path: Path, marker: str) -> None:
+    """Defect fixed: a hand-edited marker reached the page as text or fractions and failed when it was written."""
+    conf = tmp_path / "hypr" / "hypridle.conf"
+    conf.parent.mkdir()
+    listener = "listener {\n    timeout = 120\n    on-timeout = loginctl lock-session\n}\n"
+    conf.write_text(f"{idl.MARKER}{marker}\n{listener}", encoding="utf-8")
+    assert idl.Idle(tmp_path, Commands()).read() == idl.IdleSettings(2, 0, 0, lock_on_suspend=False)
+    conf.write_text(f'{idl.MARKER}{{"lock_minutes": 0}}\n{listener}', encoding="utf-8")
+    assert idl.Idle(tmp_path, Commands()).read() == idl.IdleSettings(lock_minutes=0), "a valid marker still wins"
+
+
+@pytest.mark.parametrize("output", ["5", "null", "true", '"text"', '{"app_name": "x"}'])
+def test_mako_history_that_is_not_a_list_is_empty(tmp_path: Path, output: str) -> None:
+    """Defect fixed: a number or null from makoctl failed the page instead of showing no history."""
+    mako = nt.Notifications(tmp_path / "c", tmp_path / "t", lambda: None, Commands({"makoctl history -j": output}))
+    assert mako.history() == []

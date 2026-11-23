@@ -132,8 +132,12 @@ class Overrides:
         raise OverrideError(msg)
 
     def modified(self, app_id: str) -> bool:
-        """Whether NeoDesk has an override for ``app_id``."""
-        return is_ours(self.override_path(app_id))
+        """Whether NeoDesk has an override for ``app_id``.
+
+        Never for an id that is not a desktop file id, such as Wine's ``wine-Programs-Notepad++.desktop``: no
+        override can be written for one.
+        """
+        return bool(_ID.fullmatch(app_id)) and is_ours(self.override_path(app_id))
 
     def read(self, app_id: str) -> AppProperties:
         """The app's properties as menus show them (the override's when there is one)."""
@@ -179,27 +183,25 @@ class Overrides:
         keys.set_string_list(GROUP, "Keywords", list(props.keywords))
         keys.set_boolean(GROUP, "NoDisplay", props.hidden)
         keys.set_boolean(GROUP, MARKER, value=True)
-        self.user_dir.mkdir(parents=True, exist_ok=True)
-        keys.save_to_file(str(self.override_path(app_id)))
+        _save(keys, self.user_dir, self.override_path(app_id))
         self._set_autostart(app_id, keys, on=props.autostart)
 
     def reset(self, app_id: str) -> None:
         """Remove NeoDesk's override and autostart entry: the app shows its original properties again."""
         for path in (self.override_path(app_id), self.autostart_dir / _check_id(app_id)):
             if is_ours(path):
-                path.unlink()
+                _remove(path)
 
     def _set_autostart(self, app_id: str, keys: GLib.KeyFile, *, on: bool) -> None:
         target = self.autostart_dir / app_id
         if not on:
             if is_ours(target):
-                target.unlink()
+                _remove(target)
             return
         if target.exists() and not is_ours(target):
             msg = f"{target} is the user's own autostart entry; NeoDesk leaves it alone"
             raise OverrideError(msg)
-        self.autostart_dir.mkdir(parents=True, exist_ok=True)
-        keys.save_to_file(str(target))
+        _save(keys, self.autostart_dir, target)
 
 
 def _id_paths(app_id: str) -> list[str]:
@@ -211,15 +213,37 @@ def _id_paths(app_id: str) -> list[str]:
     return [app_id, *("/".join(parts[:i]) + "/" + "-".join(parts[i:]) for i in range(1, len(parts)))]
 
 
+def _save(keys: GLib.KeyFile, folder: Path, path: Path) -> None:
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        keys.save_to_file(str(path))
+    except OSError as err:
+        raise OverrideError(str(err)) from err
+    except GLib.Error as err:
+        raise OverrideError(err.message) from err
+
+
+def _remove(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError as err:
+        raise OverrideError(str(err)) from err
+
+
+def _keys(keys: GLib.KeyFile) -> list[str]:
+    """The keys of the entry's group (none without the group)."""
+    return list(keys.get_keys(GROUP)[0]) if keys.has_group(GROUP) else []
+
+
 def _set_or_remove(keys: GLib.KeyFile, key: str, value: str) -> None:
     if value:
         keys.set_string(GROUP, key, value)
-    elif key in keys.get_keys(GROUP)[0]:
+    elif key in _keys(keys):
         keys.remove_key(GROUP, key)
 
 
 def _drop_translations(keys: GLib.KeyFile, key: str) -> None:
-    for name in keys.get_keys(GROUP)[0]:
+    for name in _keys(keys):
         if name.startswith(f"{key}["):
             keys.remove_key(GROUP, name)
 

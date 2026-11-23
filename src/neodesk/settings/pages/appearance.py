@@ -4,6 +4,7 @@ import threading
 from collections.abc import Callable, Sequence
 
 from neodesk import config
+from neodesk.compositor.base import CompositorError
 from neodesk.compositor.hyprland_settings import Store as HyprStore
 from neodesk.settings import controls as c
 from neodesk.settings.backends.interface import Interface, cursor_themes, icon_themes
@@ -108,8 +109,11 @@ class Appearance:
         self.interface.set("cursor-theme", name)
         self.interface.set_int("cursor-size", px)
         if self.hypr is not None:
-            self.hypr.set_env("XCURSOR_THEME", name)
-            self.hypr.set_env("XCURSOR_SIZE", str(px))
+            try:
+                self.hypr.set_env("XCURSOR_THEME", name)
+                self.hypr.set_env("XCURSOR_SIZE", str(px))
+            except (CompositorError, OSError) as err:  # Hyprland refused, or its settings could not be saved
+                raise c.SettingError(str(err)) from err
 
     def set_cursor_size(self, value: str) -> None:
         """Cursor size as the menu gives it (pixels, as text)."""

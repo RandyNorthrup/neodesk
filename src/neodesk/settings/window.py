@@ -64,7 +64,9 @@ class Settings:
         self.list.connect("row-selected", self._selected)
         sidebar.append(self.list)
         sheet.append(sidebar)
-        self.stack = Gtk.Stack(hexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
+        # Each page as tall as itself: a stack is as tall as its tallest page by default, so a short page scrolled
+        # on into empty space.
+        self.stack = Gtk.Stack(hexpand=True, vhomogeneous=False, transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.scroller = Gtk.ScrolledWindow(child=self.stack, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         sheet.append(self.scroller)
         close = Gtk.Button(icon_name="window-close-symbolic", valign=Gtk.Align.START)
@@ -83,14 +85,18 @@ class Settings:
         """The id of the page on show."""
         return self.stack.get_visible_child_name() or self.specs[0].id
 
+    def _spec(self, page_id: str) -> PageSpec:
+        """The page ``page_id``'s spec; LookupError naming the pages there are."""
+        spec = next((s for s in self.specs if s.id == page_id), None)
+        if spec is None:
+            msg = f"no Settings page {page_id!r} (pages: {', '.join(s.id for s in self.specs)})"
+            raise LookupError(msg)
+        return spec
+
     def page(self, page_id: str) -> page_view.Page:
         """The page with ``page_id``, built on first use."""
         if page_id not in self.pages:
-            spec = next((s for s in self.specs if s.id == page_id), None)
-            if spec is None:
-                msg = f"no Settings page {page_id!r} (pages: {', '.join(s.id for s in self.specs)})"
-                raise LookupError(msg)
-            self.pages[page_id] = page_view.Page(spec)
+            self.pages[page_id] = page_view.Page(self._spec(page_id))
             self.stack.add_named(self.pages[page_id].root, page_id)
         return self.pages[page_id]
 
@@ -124,7 +130,9 @@ class Settings:
             self.pages[self.current].refresh()
 
     def toggle(self, page_id: str | None = None) -> bool:
-        """Open (on ``page_id``) or close; returns whether it is now open."""
+        """Open (on ``page_id``) or close; returns whether it is now open (a page that does not exist opens nothing)."""
+        if page_id is not None:
+            self._spec(page_id)
         if self.is_open and (page_id is None or page_id == self.current):
             self.surface.close()
             return False

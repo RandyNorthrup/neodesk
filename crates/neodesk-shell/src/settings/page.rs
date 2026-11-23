@@ -325,6 +325,11 @@ impl Page {
             }
             Kind::Choice => {
                 let menu = gtk::DropDown::builder().valign(gtk::Align::Center).build();
+                // A long option (a date format, a time zone) widened the whole sheet, and with it every page: the
+                // menu shows the chosen option ending in "…" when it does not fit, and its list shows every option
+                // whole.
+                menu.set_list_factory(menu.factory().as_ref());
+                menu.set_factory(Some(&shortened_option()));
                 let values: Rc<RefCell<Vec<String>>> = Rc::default();
                 let updating = Rc::new(Cell::new(false));
                 let (page, guard, known) = (self.clone(), Rc::clone(&updating), Rc::clone(&values));
@@ -567,6 +572,25 @@ impl Page {
 }
 
 type ActionIdOf = super::view::ActionId;
+
+/// A menu's chosen option as a label that ends in "…" when it does not fit.
+fn shortened_option() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            let label = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            item.set_child(Some(&label));
+        }
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let (label, option) = (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>());
+        if let (Some(label), Some(option)) = (label, option) {
+            label.set_label(&option.string());
+        }
+    });
+    factory
+}
 
 /// `items` with the item at `index` swapped with its neighbour `step` away (unchanged at either end).
 #[must_use]

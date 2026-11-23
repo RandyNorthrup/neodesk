@@ -74,7 +74,58 @@ pub fn format_g_precision(value: f64, precision: u8) -> String {
 /// information separators).
 #[must_use]
 pub fn strip(text: &str) -> &str {
-    text.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
+    text.trim_matches(is_space)
+}
+
+/// Python's `str.isspace()` for one character: Unicode white space and the four information separators.
+#[must_use]
+pub fn is_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// Python's `str.lstrip()`.
+#[must_use]
+pub fn lstrip(text: &str) -> &str {
+    text.trim_start_matches(is_space)
+}
+
+/// Python's `str.split()` without arguments: the words between runs of white space.
+#[must_use]
+pub fn split_whitespace(text: &str) -> Vec<&str> {
+    text.split(is_space).filter(|word| !word.is_empty()).collect()
+}
+
+fn is_line_break(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
+/// Python's `str.splitlines(keepends=True)`: every line with its line break (`\r\n` counting as one).
+#[must_use]
+pub fn splitlines_keepends(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if is_line_break(c) {
+            let mut end = i + c.len_utf8();
+            if c == '\r' && chars.peek().is_some_and(|(_, next)| *next == '\n') {
+                chars.next();
+                end += 1;
+            }
+            lines.push(&text[start..end]);
+            start = end;
+        }
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
+/// Python's `str.splitlines()`: the lines without their line breaks (a kept line ends in exactly one break).
+#[must_use]
+pub fn splitlines(text: &str) -> Vec<&str> {
+    splitlines_keepends(text).into_iter().map(|line| line.trim_end_matches(is_line_break)).collect()
 }
 
 /// A string as Python's `repr` quotes it: single quotes unless the text has one and no double quote.
@@ -174,6 +225,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lines_split_as_python_splits_them() {
+        let text = "a\r\nb\rc\x0cd\u{2028}e\n\nf";
+        assert_eq!(splitlines(text), ["a", "b", "c", "d", "e", "", "f"]);
+        assert_eq!(splitlines_keepends(text), ["a\r\n", "b\r", "c\x0c", "d\u{2028}", "e\n", "\n", "f"]);
+        assert_eq!(splitlines_keepends(""), Vec::<&str>::new());
+        assert_eq!(splitlines_keepends("x\n"), ["x\n"]);
+    }
+
+    #[test]
     fn floats_print_as_python_prints_them() {
         for (value, python) in [
             (1.0, "1.0"),
@@ -230,5 +290,16 @@ mod tests {
             toml::from_str("a = [\"x\", 2, true, 1.5]\nb = { c = false }").unwrap_or_else(|e| unreachable!("{e}"));
         assert_eq!(toml_value(&parsed["a"]), "['x', 2, True, 1.5]");
         assert_eq!(toml_value(&parsed["b"]), "{'c': False}");
+    }
+
+    #[test]
+    fn lines_and_words_split_as_python_splits_them() {
+        let text = "a\r\nb\rc\x0bd\x1ce\u{2028}f\n\ng";
+        assert_eq!(splitlines(text), ["a", "b", "c", "d", "e", "f", "", "g"]);
+        assert_eq!(splitlines_keepends(text), ["a\r\n", "b\r", "c\x0b", "d\x1c", "e\u{2028}", "f\n", "\n", "g"]);
+        assert_eq!(splitlines("x\n"), ["x"]);
+        assert_eq!(splitlines(""), Vec::<&str>::new());
+        assert_eq!(split_whitespace(" a\x1fb \u{3000}c\n"), ["a", "b", "c"]);
+        assert_eq!(lstrip("\x1d [x] "), "[x] ");
     }
 }

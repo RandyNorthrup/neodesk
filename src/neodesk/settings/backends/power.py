@@ -61,7 +61,7 @@ def effective(files: Sequence[Path], key: str) -> str | None:
         for path in sorted(entry.glob("*.conf")) if entry.is_dir() else [entry]:
             try:
                 lines = path.read_text(encoding="utf-8").splitlines()
-            except OSError:
+            except OSError, ValueError:  # unreadable, or not UTF-8 text: skipped
                 continue
             for line in lines:
                 name, sep, found = line.partition("=")

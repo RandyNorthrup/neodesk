@@ -11,6 +11,8 @@ layer_shell.ensure_preloaded()
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from neodesk import config  # noqa: E402
+from neodesk.settings import controls as c  # noqa: E402
+from neodesk.settings import page as page_view  # noqa: E402
 from neodesk.settings.window import Settings  # noqa: E402
 from neodesk.theme import model  # noqa: E402
 from neodesk.ui import style  # noqa: E402
@@ -96,6 +98,32 @@ def rows(settings: Settings) -> None:
     shown_meter = listening and stopped and not sound.shown
     print(f"the input level meter runs only while shown: {shown_meter}", flush=True)
     settings.open("sound")
+
+
+def robustness(settings: Settings) -> None:
+    """A wrong page opens nothing; a control whose value could not be read still takes the user's change."""
+    try:
+        settings.toggle("no-such-page")
+    except LookupError:
+        refused = True
+    else:
+        refused = False
+    print(f"an unknown page is refused and opens nothing: {refused and not settings.is_open}", flush=True)
+    changes: list[bool] = []
+    readable = [False]
+
+    def get() -> bool:
+        if not readable[0]:
+            msg = "not readable"
+            raise c.SettingError(msg)
+        return changes[-1] if changes else False
+
+    spec = c.PageSpec("t", "T", "x", lambda: [c.Section("S", [c.Toggle("Switch", get, changes.append)])])
+    page = page_view.Page(spec)  # its first reading fails
+    explained = page.message.get_label() == "not readable"
+    readable[0] = True
+    widgets(page.root, Gtk.Switch)[0].set_active(True)
+    print(f"a control that could not be read still takes a change: {explained and changes == [True]}", flush=True)
 
 
 def main() -> int:
@@ -193,6 +221,7 @@ def main() -> int:
         handled()
         closes_otherwise = not settings.is_open
         print(f"a dropdown's menu does not close Settings: {shown and kept and closes_otherwise}", flush=True)
+        robustness(settings)
         loop.quit()
         return False
 

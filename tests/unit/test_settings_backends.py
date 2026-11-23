@@ -7,7 +7,7 @@ from gi.repository import Gio, GLib
 
 from neodesk import config, dbus_error, paths
 from neodesk.settings import controls as c
-from neodesk.settings.backends import about
+from neodesk.settings.backends import about, power
 from neodesk.settings.backends import default_apps as da
 from neodesk.settings.backends import wallpaper as wp
 from neodesk.settings.backends.interface import SCHEMA, Interface
@@ -176,3 +176,31 @@ def test_defaults_are_written_into_the_users_mimeapps_list(tmp_path: Path) -> No
     (tmp_path / da.MIMEAPPS).unlink()
     backend.reset_role(da.ROLES[0])
     assert not (tmp_path / da.MIMEAPPS).exists(), "nothing to reset: no file is made"
+
+
+def test_a_terminal_list_that_cannot_be_removed_is_the_pages_message(tmp_path: Path) -> None:
+    """Found porting to Rust: Reset of the terminal let the OSError through instead of showing it."""
+    (tmp_path / "xdg-terminals.list").mkdir()
+    with pytest.raises(c.SettingError, match=r"^\[Errno 21\] Is a directory: "):
+        da.DefaultApps(tmp_path).reset_role(da.TERMINAL)
+
+
+def test_a_terminal_list_that_is_not_text_is_no_preference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Found porting to Rust: a list that is not UTF-8 raised UnicodeDecodeError instead of meaning no preference."""
+    (tmp_path / "xdg-terminals.list").write_bytes(b"\xffkitty.desktop\n")
+    backend = da.DefaultApps(tmp_path)
+    assert backend.terminal() == ""
+    monkeypatch.setattr(backend, "role_apps", lambda _role: [("foot.desktop", "Foot")])
+    backend.set_terminal("foot.desktop")
+    assert (tmp_path / "xdg-terminals.list").read_text(encoding="utf-8") == "foot.desktop\n"
+
+
+def test_a_config_file_that_is_not_text_is_skipped(tmp_path: Path) -> None:
+    """Defect fixed: one logind drop-in that is not UTF-8 failed the whole Power page instead of being skipped."""
+    (tmp_path / "conf.d").mkdir()
+    (tmp_path / "logind.conf").write_text("[Login]\nHandleLidSwitch=lock\n", encoding="utf-8")
+    (tmp_path / "conf.d" / "50-broken.conf").write_bytes(b"HandleLidSwitch=\xff\xfe\n")
+    (tmp_path / "conf.d" / "60-later.conf").write_text("HandlePowerKey=ignore\n", encoding="utf-8")
+    files = (tmp_path / "logind.conf", tmp_path / "conf.d")
+    assert power.effective(files, "HandleLidSwitch") == "lock"
+    assert power.effective(files, "HandlePowerKey") == "ignore"

@@ -1,13 +1,15 @@
 """AC-APPEARANCE/DOCKSET/WALLPAPER/PRIVACY/ABOUT: each control changes its real setting through its backend."""
 
+import dataclasses
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import pytest
 from gi.repository import Gio
 
 from neodesk import config, paths
+from neodesk.compositor.base import CompositorError
 from neodesk.compositor.hyprland_settings import Bind, HyprSettings, Store
 from neodesk.desktop_entries import App
 from neodesk.helper import client
@@ -248,7 +250,6 @@ def test_wallpaper_slideshow_and_login_image(
 
 def test_dock_page_lists_monitors(desktop: Desktop) -> None:
     from neodesk.compositor import hyprland  # noqa: PLC0415
-    from neodesk.compositor.base import CompositorError  # noqa: PLC0415
 
     fixture = (Path(__file__).parents[1] / "fixtures" / "hyprland" / "monitors-laptop.json").read_text()
     backend = hyprland.Hyprland(lambda _args: fixture)
@@ -526,3 +527,30 @@ def test_adding_an_exclusion(desktop: Desktop, xdg_env: paths.XdgDirs) -> None:
     assert desktop.load().search.excluded_folders == ("~/Private",), "nothing changed"
     ctl["Left out"].set([])
     assert desktop.load().search.excluded_folders == ()
+
+
+# Failures the pages once let through as exceptions (found porting them to Rust): each is now the page's message.
+
+
+def test_hyprland_refusing_the_cursor_is_the_pages_message(desktop: Desktop, interface: Interface) -> None:
+    class Refusing(FakeHypr):
+        @override
+        def set_env(self, name: str, value: str) -> None:
+            msg = "Hyprland is not running"
+            raise CompositorError(msg)
+
+    ctl = appearance_page(desktop, interface, Refusing())  # type: ignore[arg-type]
+    with pytest.raises(c.SettingError, match=r"^Hyprland is not running$"):
+        ctl["Cursor size"].set("32")
+
+
+def test_privacy_failures_are_the_pages_messages(desktop: Desktop, xdg_env: paths.XdgDirs) -> None:
+    page = privacy.Privacy(desktop)
+    with pytest.raises(c.SettingError, match=r"^~nobody is not a folder$"):
+        page.add_folder("excluded_folders", "~nobody")
+    (xdg_env.state_dir / ranking.USAGE_FILE).mkdir(parents=True)
+    with pytest.raises(c.SettingError, match=r"^\[Errno 21\] Is a directory: "):
+        page.clear_usage()
+    no_runtime = privacy.Privacy(Desktop(dataclasses.replace(xdg_env, runtime_dir=None)))
+    with pytest.raises(c.SettingError, match=r"^XDG_RUNTIME_DIR is not set"):
+        no_runtime.rebuild()

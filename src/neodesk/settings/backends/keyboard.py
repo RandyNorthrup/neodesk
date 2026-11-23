@@ -103,10 +103,25 @@ def user_shortcuts(text: str) -> list[Shortcut]:
             continue
         keys, target = match.group(1), match.group(2)
         command = _EXEC.search(target)
-        dispatcher = _DISPATCHER.search(target)
-        action = json.loads(f'"{command.group(1)}"') if command else dispatcher.group(1) if dispatcher else "Lua"
-        found.append(Shortcut(_normal(keys), action, action if command else None, yours=True))
+        if command:
+            decoded = _decoded(command.group(1))
+            action = "Lua" if decoded is None else decoded
+        else:
+            dispatcher = _DISPATCHER.search(target)
+            action, decoded = (dispatcher.group(1) if dispatcher else "Lua"), None
+        found.append(Shortcut(_normal(keys), action, decoded, yours=True))
     return found
+
+
+def _decoded(escaped: str) -> str | None:
+    """A command's text with its escapes decoded; None when JSON does not know one (Lua's escaped quote or number).
+
+    Such a binding is shown as Lua: it can be removed, not edited (reading it used to fail the whole list).
+    """
+    try:
+        return str(json.loads(f'"{escaped}"'))
+    except ValueError:
+        return None
 
 
 def _normal(keys: str) -> str:

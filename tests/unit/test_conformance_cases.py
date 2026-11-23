@@ -23,6 +23,7 @@ MAKERS = {
     "settings_connected_cases.json": "make_settings_connected_cases.py",
     "settings_system_cases.json": "make_settings_system_cases.py",
     "settings_personal_cases.json": "make_settings_personal_cases.py",
+    "settings_window_cases.json": "make_settings_window_cases.py",
 }
 TIMEOUT_S = 120
 

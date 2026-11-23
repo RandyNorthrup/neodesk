@@ -92,8 +92,9 @@ impl Desktop {
     pub fn set_config(&self, section: &str, key: &str, value: &ConfigValue) -> Res<()> {
         let changed = self.load()?.with_value(section, key, value).map_err(|err| SettingError(err.to_string()))?;
         let path = self.dirs.config_file();
-        config::write(&changed, &path)
-            .map_err(|err| SettingError(format!("{} cannot be written: {}", path.display(), config::strerror(&err))))?;
+        config::write(&changed, &path).map_err(|err| {
+            SettingError(format!("{}: cannot write config: {}", path.display(), config::strerror(&err)))
+        })?;
         self.out.send(Effect::ConfigSaved(Box::new(changed)));
         Ok(())
     }
@@ -146,5 +147,32 @@ impl Desktop {
         if let Some(on_answer) = on_answer {
             on_answer(answer);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn a_config_that_cannot_be_written_is_a_setting_error_and_nothing_is_told() {
+        let home = tempfile::tempdir().unwrap();
+        let environ: HashMap<String, String> =
+            [("HOME".to_owned(), home.path().display().to_string())].into_iter().collect();
+        let dirs = neodesk_core::paths::resolve_from(&environ).unwrap();
+        let (effects, mut received) = futures_channel::mpsc::unbounded();
+        let desktop = Desktop::new(dirs.clone(), Outbox::new(effects));
+        desktop.load().unwrap(); // writes the documented defaults
+        let folder = dirs.config_file().parent().unwrap().to_path_buf();
+        let before = std::fs::read_to_string(dirs.config_file()).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let refused = desktop.set_config("dock", "magnify", &ConfigValue::Bool(false));
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let message = refused.unwrap_err().0;
+        assert!(message.ends_with("config.toml: cannot write config: Permission denied"), "{message}");
+        assert_eq!(std::fs::read_to_string(dirs.config_file()).unwrap(), before, "nothing changed");
+        assert!(received.try_recv().is_err(), "the running surfaces were told nothing");
     }
 }

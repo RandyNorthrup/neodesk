@@ -39,7 +39,11 @@ class Desktop:
             changed = config.with_value(self.load(), section, key, value)
         except config.ConfigError as err:
             raise SettingError(str(err)) from err
-        config.write(changed, self.dirs.config_file)
+        try:
+            config.write(changed, self.dirs.config_file)
+        except OSError as err:  # shown on the page, as any other refusal
+            msg = f"{self.dirs.config_file}: cannot write config: {err.strerror}"
+            raise SettingError(msg) from err
         for hook in self.on_config_changed:
             hook(changed)
 

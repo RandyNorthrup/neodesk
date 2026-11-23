@@ -50,7 +50,6 @@ def warm_host(tmp_path: Path) -> Iterator[tuple[Session, Path]]:
         env = session.env | {
             "HOME": str(tmp_path / "home"),
             "DBUS_SYSTEM_BUS_ADDRESS": NO_SYSTEM_BUS,
-            "PYTHONPATH": str(ROOT / "src"),  # the helper (`python -m neodesk.handover`) runs from the working tree
         }
         log = (tmp_path / "warm.log").open("w")
         proc = subprocess.Popen([str(NATIVE_COMMAND), "warm"], env=env, stdout=log, stderr=subprocess.STDOUT)  # noqa: S603

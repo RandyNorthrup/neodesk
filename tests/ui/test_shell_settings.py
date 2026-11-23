@@ -1,0 +1,272 @@
+"""Settings' behaviour outside-in: the native desktop process does what the reference does (settings_behaviour).
+
+Each scenario runs against the native process and the Python warm host in the same scenery
+(tests/ui/settings_scenery.py): requests through the warm socket, clicks and keys through the test's keyboard and
+pointer, the accessibility tree for what is on screen, and the mocked services, the stand-in tools and the home's
+files for what reached the system. The same actions must leave byte-identical files and the same calls.
+"""
+
+import contextlib
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from neodesk import ipc
+from tests.ui.settings_scenery import (
+    BLUEZ,
+    HOSTNAMED,
+    HOSTNAMED_PATH,
+    NM_BUS,
+    NM_PATH,
+    TIMEDATE,
+    TIMEDATE_PATH,
+    Scenery,
+    calls,
+    prepare_home,
+    programs,
+    scenery,
+)
+from tests.ui.shell_driver import PYTHON_HOST, Shell, running, wait_for
+from tests.ui.shell_goldens import CONFIG, PARK
+
+pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
+
+IMPLEMENTATIONS = {"native": None, "python": PYTHON_HOST}
+TEXT_ROLES = ("text", "entry", "password text")
+WRITTEN = (  # the files Settings writes, under the home
+    ".config/neodesk/config.toml",
+    ".config/neodesk/generated/hyprland-settings.lua",
+    ".config/hypr/hyprland.lua",
+    ".config/hypr/hypridle.conf",
+    ".config/hypr/hyprsunset.conf",
+    ".config/mako/config",
+)
+TOOLS = ("wpctl", "pactl", "makoctl", "systemctl", "pkill", "hyprctl", "nmcli")
+MOCKED = (  # (bus name, object path) of the services whose calls are compared
+    (NM_BUS, NM_PATH),
+    (BLUEZ, "/org/bluez/hci0"),
+    (TIMEDATE, TIMEDATE_PATH),
+    (HOSTNAMED, HOSTNAMED_PATH),
+)
+SPEAKER = "/org/bluez/hci0/dev_11_22_33_44_55_03"  # the nearby device
+SETTLE_S = 0.5  # what a change sets off (a refresh, a tool) has finished
+MOST_TABS = 60  # more than the focusable widgets on any page
+
+
+@dataclass
+class Session:
+    """A running implementation in its scenery."""
+
+    shell: Shell
+    world: Scenery
+    home: Path
+
+
+@contextlib.contextmanager
+def session(tmp_path: Path, command: list[str] | None) -> Iterator[Session]:
+    """``command`` (the reference) or the native process, started in the scenery with Settings' files at hand."""
+    home = tmp_path / "home"
+    prepare_home(home)
+    with (
+        scenery(tmp_path) as world,
+        running(
+            tmp_path,
+            CONFIG,
+            command=command,
+            extra_env=world.env(),
+            programs=programs(),
+            prepare=world.prepare,
+        ) as shell,
+    ):
+        shell.pointer(*PARK)
+        assert wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
+        yield Session(shell, world, home)
+
+
+def node(shell: Shell, name: str, roles: tuple[str, ...] | None = None) -> dict[str, Any] | None:
+    """The first showing node called ``name`` (of one of ``roles``)."""
+    return next(
+        (n for n in shell.tree() if n["name"] == name and n["showing"] and (roles is None or n["role"] in roles)),
+        None,
+    )
+
+
+def open_page(shell: Shell, page: str, shows: str) -> None:
+    """Settings on ``page``, once ``shows`` (a control's name) is on screen."""
+    result = shell.request("settings", page=page)
+    assert result == {"open": True}, f"settings {page}: {result}"
+    assert wait_for(lambda: node(shell, shows) is not None), f"{shows} is on the {page} page"
+
+
+def toggle(shell: Shell, name: str) -> None:
+    """Flip the switch called ``name`` (its accessible action, as a click)."""
+    assert shell.act(name, "switch"), f"the switch {name} can be flipped"
+    time.sleep(SETTLE_S)
+
+
+def tab_to(shell: Shell, name: str, roles: tuple[str, ...]) -> dict[str, Any]:
+    """Move the keyboard focus with Shift+Tab until it is on the node called ``name`` (of one of ``roles``); that node.
+
+    (GTK's accessibility tree gives no way to focus a widget, and its positions leave out the containers' padding:
+    the keyboard is how a user gets there.)
+    """
+    for _ in range(MOST_TABS):
+        focused = next((n for n in shell.tree() if n["focused"] and n["showing"]), None)
+        if focused is not None and focused["name"] == name and focused["role"] in roles:
+            return focused
+        shell.key("Tab", modifier="shift")  # backwards: from the sidebar out to the close button, then the page
+    msg = f"Shift+Tab never reached {name}"
+    raise AssertionError(msg)
+
+
+def type_into(shell: Shell, name: str, text: str) -> None:
+    """Replace the text of the field called ``name`` with ``text`` and press Enter."""
+    field = tab_to(shell, name, TEXT_ROLES)
+    shell.key("End")
+    shell.key(*["BackSpace"] * len(str(field.get("text", ""))))
+    shell.type(text)
+    shell.key("Return")
+    time.sleep(SETTLE_S)
+
+
+def mock_calls(world: Scenery) -> dict[str, list[tuple[str, list[str]]]]:
+    """Every method each compared service was called with (ours, not the mock's own)."""
+    found = {}
+    for name, path in MOCKED:
+        try:
+            raw = world.mock(name, path).GetCalls()
+        except Exception as err:  # noqa: BLE001 - a service without the object answers with an error: no calls
+            found[path] = [("unreachable", [type(err).__name__])]
+            continue
+        found[path] = [(str(call[1]), [str(arg) for arg in call[2]]) for call in raw]
+    return found
+
+
+def written(home: Path) -> dict[str, str]:
+    """The files Settings writes, as they are now ("" for one that does not exist)."""
+    return {name: (home / name).read_text(encoding="utf-8") if (home / name).exists() else "" for name in WRITTEN}
+
+
+def tool_calls(world: Scenery) -> dict[str, list[list[str]]]:
+    """Every call of each stand-in tool that changes something (pw-dump only reads)."""
+    return {name: calls(world.tools, name) for name in TOOLS}
+
+
+def changes(run: Session) -> None:
+    """One change on each page, through the controls the user has: switches and typed fields."""
+    shell = run.shell
+    for page, switch in (
+        ("privacy", "Web suggestions"),
+        ("dock", "Magnify on hover"),
+        ("network", "Wi-Fi"),
+        ("bluetooth", "Bluetooth"),
+        ("sound", "Mute output"),
+        ("display", "Night light"),
+        ("lock", "Lock when going to sleep"),
+        ("notifications", "Do not disturb"),
+        ("keyboard", "Natural scrolling"),
+        ("datetime", "Set the time automatically"),
+    ):
+        open_page(shell, page, switch)
+        toggle(shell, switch)
+    open_page(shell, "wallpaper", "Colour")
+    type_into(shell, "Colour", "#102030")
+    open_page(shell, "about", "Device name")
+    type_into(shell, "Device name", "Study Laptop")
+
+
+def outcome(tmp_path: Path, command: list[str] | None, act: Callable[[Session], None]) -> dict[str, object]:
+    """What ``act`` left in the files, the tools and the services."""
+    with session(tmp_path, command) as run:
+        act(run)
+        time.sleep(SETTLE_S)
+        return {"files": written(run.home), "tools": tool_calls(run.world), "services": mock_calls(run.world)}
+
+
+def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None:
+    reference = outcome(tmp_path / "python", PYTHON_HOST, changes)
+    native = outcome(tmp_path / "native", None, changes)
+    assert reference["files"] != dict.fromkeys(WRITTEN, ""), "the reference changed files"
+    assert native["files"] == reference["files"], "the same files, byte for byte"
+    assert native["tools"] == reference["tools"], "the same tools, with the same arguments, in the same order"
+    assert native["services"] == reference["services"], "the same calls reached the services"
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_opening_switching_and_closing(implementation: str, tmp_path: Path) -> None:
+    with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
+        shell = run.shell
+        open_page(shell, "privacy", "Web suggestions")
+        assert node(shell, "Search & privacy", ("label",)) is not None, "opens on the requested page"
+        assert shell.request("settings", page="privacy") == {"open": False}, "the same page again closes it"
+        assert wait_for(lambda: node(shell, "Close Settings") is None)
+        with pytest.raises(ipc.RemoteError, match=r"^settings: no Settings page 'nope' \(pages: appearance, dock,"):
+            shell.request("settings", page="nope")
+        time.sleep(SETTLE_S)
+        assert node(shell, "Close Settings") is None, "an unknown page opens nothing"
+        open_page(shell, "privacy", "Web suggestions")
+        shell.key("End")  # the keyboard starts on the sidebar: End moves to its last page, About
+        assert wait_for(lambda: node(shell, "Device name", TEXT_ROLES) is not None), "the sidebar switches pages"
+        shell.key("Escape")
+        assert wait_for(lambda: node(shell, "Close Settings") is None), "Esc closes Settings"
+        assert shell.request("settings") == {"open": True}, "it opens again on the page shown last"
+        assert wait_for(lambda: node(shell, "Device name", TEXT_ROLES) is not None)
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_a_refused_value_is_explained_and_not_saved(implementation: str, tmp_path: Path) -> None:
+    with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
+        shell = run.shell
+        open_page(shell, "wallpaper", "Colour")
+        before = (run.home / WRITTEN[0]).read_text(encoding="utf-8")
+        type_into(shell, "Colour", "teal")
+        assert wait_for(lambda: node(shell, "teal is not a colour like #0d0809", ("label",)) is not None)
+        assert (run.home / WRITTEN[0]).read_text(encoding="utf-8") == before, "nothing was saved"
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_a_secured_network_asks_for_its_password_in_place(implementation: str, tmp_path: Path) -> None:
+    with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
+        shell = run.shell
+        open_page(shell, "network", "Cafe Secure")
+        assert node(shell, "Password for Cafe Secure") is None, "the password field stays hidden until needed"
+        assert shell.act_after("Cafe Secure", "Connect")
+        assert wait_for(lambda: node(shell, "Password for Cafe Secure") is not None), "Connect asks for it"
+        type_into(shell, "Password for Cafe Secure", "short")
+        assert wait_for(lambda: node(shell, "a Wi-Fi password has 8 to 63 characters", ("label",)) is not None)
+        assert shell.act_after("Cafe Secure", "Connect")
+        type_into(shell, "Password for Cafe Secure", "correct horse")
+
+        def added() -> list[tuple[str, list[str]]]:
+            return [c for c in mock_calls(run.world)[NM_PATH] if c[0] == "AddAndActivateConnection"]
+
+        assert wait_for(lambda: len(added()) == 1), "the network was added, once, with its password"
+        assert "correct horse" in added()[0][1][0]
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_a_nearby_device_can_be_paired(implementation: str, tmp_path: Path) -> None:
+    with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
+        shell = run.shell
+        open_page(shell, "bluetooth", "Speaker")
+        assert shell.act_after("Speaker", "Pair")
+        device = run.world.mock(BLUEZ, SPEAKER)
+        assert wait_for(lambda: "Pair" in [str(call[1]) for call in device.GetCalls()]), "BlueZ was asked to pair"
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_input_meter_listens_only_while_its_page_is_shown(implementation: str, tmp_path: Path) -> None:
+    with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
+        shell = run.shell
+        assert calls(run.world.tools, "pw-record") == []
+        open_page(shell, "sound", "Input level")
+        assert wait_for(lambda: len(calls(run.world.tools, "pw-record")) == 1), "shown: it listens"
+        open_page(shell, "about", "Device name")
+        shell.request("settings")  # closed
+        assert wait_for(lambda: node(shell, "Close Settings") is None)
+        time.sleep(SETTLE_S)
+        assert len(calls(run.world.tools, "pw-record")) == 1, "hidden: it does not listen again"

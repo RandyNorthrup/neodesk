@@ -65,6 +65,8 @@ def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "the input level meter runs only while shown: True",
         "a slider shows its track: True",
         "a dropdown's menu does not close Settings: True",
+        "an unknown page is refused and opens nothing: True",
+        "a control that could not be read still takes a change: True",
     ]
 
 

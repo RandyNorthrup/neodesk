@@ -1,0 +1,351 @@
+//! Settings, Power page: battery, power mode, keep awake, lid, idle timers; buttons, low battery, charge limit
+//! (`neodesk.settings.pages.power`).
+
+use std::rc::Rc;
+
+use neodesk_core::pyvalue;
+use serde_json::Value;
+
+use crate::settings::controls::build::{choice, info, slider, toggle};
+use crate::settings::controls::{Control, Options, PageSpec, Res, Section, SettingError, always, fmt_g, get, set};
+use crate::settings::system::backends::idle::{Idle, IdleSettings};
+use crate::settings::system::backends::power::{Battery, PowerBackend};
+
+/// The idle times offered, in minutes (0: never).
+pub const MINUTES: [i64; 9] = [0, 1, 2, 5, 10, 15, 30, 60, 120];
+/// Power profiles as the page names them.
+pub const PROFILE_LABELS: [(&str, &str); 3] =
+    [("power-saver", "Power saver"), ("balanced", "Balanced"), ("performance", "Performance")];
+/// What the lid and keys can do.
+pub const ACTION_LABELS: [(&str, &str); 6] = [
+    ("suspend", "Sleep"),
+    ("lock", "Lock the screen"),
+    ("hibernate", "Hibernate"),
+    ("suspend-then-hibernate", "Sleep, then hibernate"),
+    ("poweroff", "Shut down"),
+    ("ignore", "Do nothing"),
+];
+/// What an almost empty battery can do.
+pub const CRITICAL_LABELS: [(&str, &str); 3] =
+    [("HybridSleep", "Hybrid sleep"), ("Hibernate", "Hibernate"), ("PowerOff", "Shut down")];
+/// The charge limit slider's step.
+pub const CHARGE_STEP: f64 = 5.0;
+const CHARGE_LOWEST: f64 = 50.0;
+const FULL: f64 = 100.0;
+const MINUTES_PER_HOUR: i64 = 60;
+
+/// Idle times as choices.
+#[must_use]
+pub fn minute_options() -> Options {
+    MINUTES
+        .iter()
+        .map(|m| {
+            let label = match m {
+                0 => "Never".to_owned(),
+                1 => "1 minute".to_owned(),
+                _ => format!("{m} minutes"),
+            };
+            (m.to_string(), label)
+        })
+        .collect()
+}
+
+/// The known choices, plus the current value when it is something else (set outside NeoDesk).
+#[must_use]
+pub fn with_current(labels: &[(&str, &str)], current: &str) -> Options {
+    let mut options: Options = labels.iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect();
+    if !current.is_empty() && !labels.iter().any(|(v, _)| *v == current) {
+        options.insert(0, (current.to_owned(), format!("{current} (set elsewhere)")));
+    }
+    options
+}
+
+/// Charge, state and time left.
+#[must_use]
+pub fn battery_text(battery: Option<&Battery>) -> String {
+    let Some(battery) = battery else { return "No battery".to_owned() };
+    let left = match battery.minutes_left.filter(|m| *m != 0) {
+        Some(m) => format!(" · {} h {} min left", m.div_euclid(MINUTES_PER_HOUR), m.rem_euclid(MINUTES_PER_HOUR)),
+        None => String::new(),
+    };
+    format!("{} % · {}{left}", fmt_g(battery.percent), battery.state)
+}
+
+/// Capacity now compared with new.
+#[must_use]
+pub fn health_text(battery: Option<&Battery>) -> String {
+    match battery.and_then(|b| b.health) {
+        Some(health) => format!("{} % of its original capacity", fmt_g(health)),
+        None => "Not reported".to_owned(),
+    }
+}
+
+/// Python's `int(value)` of a menu's value.
+///
+/// # Errors
+/// Not a whole number (Python's message).
+pub fn int(value: &str) -> Res<i64> {
+    pyvalue::to_int(&Value::String(value.to_owned())).map_err(SettingError)
+}
+
+/// Change the idle settings shared by the Power and Lock & login pages.
+///
+/// # Errors
+/// They cannot be read or are refused.
+pub fn set_idle(idle: &Idle, change: impl FnOnce(&mut IdleSettings)) -> Res<()> {
+    let mut settings = idle.read()?;
+    change(&mut settings);
+    idle.write(&settings)
+}
+
+/// A choice of idle minutes, read from and written to one of the idle settings.
+pub fn idle_choice(
+    label: &str,
+    idle: &Rc<Idle>,
+    read: fn(&IdleSettings) -> i64,
+    write: fn(&mut IdleSettings, i64),
+    description: &str,
+) -> Control {
+    let (reading, writing) = (Rc::clone(idle), Rc::clone(idle));
+    choice(
+        label,
+        always(minute_options),
+        get(move || Ok(read(&reading.read()?).to_string())),
+        set(move |value: String| {
+            let minutes = int(&value)?;
+            set_idle(&writing, |s| write(s, minutes))
+        }),
+        description,
+    )
+}
+
+/// The page's settings and their backends.
+pub struct PowerPage {
+    power: Rc<dyn PowerBackend>,
+    idle: Rc<Idle>,
+}
+
+impl PowerPage {
+    /// Bind the page.
+    #[must_use]
+    pub fn new(power: Rc<dyn PowerBackend>, idle: Rc<Idle>) -> Rc<Self> {
+        Rc::new(Self { power, idle })
+    }
+
+    /// A choice for what a logind key does.
+    fn button(&self, label: &str, key: &'static str, description: &str) -> Control {
+        let (p1, p2, p3) = (Rc::clone(&self.power), Rc::clone(&self.power), Rc::clone(&self.power));
+        choice(
+            label,
+            always(move || with_current(&ACTION_LABELS, &p1.button(key))),
+            always(move || p2.button(key)),
+            set(move |action: String| p3.set_button(key, &action)),
+            description,
+        )
+    }
+
+    /// Basic settings.
+    #[must_use]
+    pub fn basic(self: &Rc<Self>) -> Vec<Section> {
+        let p = |page: &Rc<Self>| Rc::clone(&page.power);
+        let (b1, b2, p1, p2, p3, p4, p5) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self));
+        vec![
+            Section::new(
+                "Battery",
+                vec![
+                    info("Battery", get(move || Ok(battery_text(b1.battery()?.as_ref())))),
+                    info("Battery health", get(move || Ok(health_text(b2.battery()?.as_ref())))),
+                ],
+            ),
+            Section::new(
+                "Power mode",
+                vec![
+                    choice(
+                        "Power mode",
+                        always(move || {
+                            p1.profiles()
+                                .into_iter()
+                                .map(|name| {
+                                    let label = PROFILE_LABELS
+                                        .iter()
+                                        .find(|(k, _)| *k == name)
+                                        .map_or_else(|| name.clone(), |(_, l)| (*l).to_owned());
+                                    (name, label)
+                                })
+                                .collect()
+                        }),
+                        always(move || p2.profile()),
+                        set(move |name: String| p3.set_profile(&name)),
+                        "Power saver gives longer battery life",
+                    ),
+                    toggle(
+                        "Keep awake",
+                        always(move || p4.keeping_awake()),
+                        set(move |on: bool| p5.keep_awake(on)),
+                        "The screen stays on and the computer does not sleep or lock while this is on",
+                    ),
+                ],
+            ),
+            Section::new(
+                "When idle",
+                vec![
+                    idle_choice(
+                        "Turn the screen off after",
+                        &self.idle,
+                        |s| s.screen_off_minutes,
+                        |s, m| s.screen_off_minutes = m,
+                        "",
+                    ),
+                    idle_choice("Sleep after", &self.idle, |s| s.sleep_minutes, |s, m| s.sleep_minutes = m, ""),
+                ],
+            ),
+            Section::new(
+                "Lid",
+                vec![
+                    self.button(
+                        "When the lid is closed",
+                        "HandleLidSwitch",
+                        "Changing this asks for the administrator password",
+                    ),
+                    self.button("When the lid is closed on mains power", "HandleLidSwitchExternalPower", ""),
+                ],
+            ),
+        ]
+    }
+
+    /// Advanced settings.
+    #[must_use]
+    pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
+        let charge = if self.power.charge_limit().is_some() {
+            let (reading, writing) = (Rc::clone(&self.power), Rc::clone(&self.power));
+            slider(
+                "Stop charging at",
+                CHARGE_LOWEST,
+                FULL,
+                CHARGE_STEP,
+                #[allow(clippy::cast_precision_loss)] // a percentage
+                always(move || reading.charge_limit().filter(|l| *l != 0).map_or(FULL, |l| l as f64)),
+                #[allow(clippy::cast_possible_truncation)] // Python's int(): toward zero
+                set(move |percent: f64| writing.set_charge_limit(percent.trunc() as i64)),
+                " %",
+                "A lower limit makes the battery last more years",
+            )
+        } else {
+            info("Battery charge limit", always(|| "This battery cannot limit charging".to_owned()))
+        };
+        let (c1, c2, c3) = (Rc::clone(&self.power), Rc::clone(&self.power), Rc::clone(&self.power));
+        vec![
+            Section::new(
+                "Buttons",
+                vec![
+                    self.button("Power button", "HandlePowerKey", ""),
+                    self.button("Sleep key", "HandleSuspendKey", ""),
+                ],
+            ),
+            Section::new(
+                "Locking",
+                vec![idle_choice(
+                    "Lock the screen after",
+                    &self.idle,
+                    |s| s.lock_minutes,
+                    |s, m| s.lock_minutes = m,
+                    "Also on the Lock & login page",
+                )],
+            ),
+            Section::new(
+                "Battery",
+                vec![
+                    choice(
+                        "When the battery is almost empty",
+                        always(move || with_current(&CRITICAL_LABELS, &c1.critical_action())),
+                        always(move || c2.critical_action()),
+                        set(move |action: String| c3.set_critical_action(&action)),
+                        "",
+                    ),
+                    charge,
+                ],
+            ),
+        ]
+    }
+
+    /// The page.
+    #[must_use]
+    pub fn spec(self: &Rc<Self>) -> PageSpec {
+        let (basic, advanced) = (Rc::clone(self), Rc::clone(self));
+        PageSpec::new("power", "Power", "battery-good-symbolic", move || basic.basic(), move || advanced.advanced())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::controls::options as menu;
+    use crate::settings::structure;
+    use crate::settings::system::backends::test_support::{Commands, FakePower, Found};
+
+    fn page(power: &Rc<FakePower>, root: &std::path::Path) -> Rc<PowerPage> {
+        let backend: Rc<dyn PowerBackend> = Rc::clone(power) as Rc<dyn PowerBackend>;
+        PowerPage::new(backend, Rc::new(Idle::new(root, Commands::new(&[], &[]).run)))
+    }
+
+    #[test]
+    fn the_page_matches_its_reviewed_structure() {
+        let root = tempfile::tempdir().unwrap();
+        let spec = page(&Rc::new(FakePower::new(true, Some(80))), root.path()).spec();
+        assert_eq!(structure::render(&spec), structure::golden("power"));
+    }
+
+    #[test]
+    fn each_control_reaches_its_backend() {
+        let root = tempfile::tempdir().unwrap();
+        let power = Rc::new(FakePower::new(true, Some(80)));
+        let view = page(&power, root.path());
+        let found = Found::of([view.basic(), view.advanced()].concat());
+        assert_eq!((found.info("Battery").get)().unwrap(), "64 % · On battery · 2 h 15 min left");
+        assert_eq!((found.info("Battery health").get)().unwrap(), "91 % of its original capacity");
+        (found.choice("Power mode").set)("performance".to_owned()).unwrap();
+        (found.toggle("Keep awake").set)(true).unwrap();
+        assert_eq!((power.active.borrow().as_str(), power.awake.get()), ("performance", true));
+        (found.choice("Turn the screen off after").set)("5".to_owned()).unwrap();
+        (found.choice("Sleep after").set)("60".to_owned()).unwrap();
+        (found.choice("Lock the screen after").set)("2".to_owned()).unwrap();
+        let idle = Idle::new(root.path(), Commands::new(&[], &[]).run);
+        let expected =
+            IdleSettings { lock_minutes: 2, screen_off_minutes: 5, sleep_minutes: 60, lock_on_suspend: false };
+        assert_eq!(idle.read().unwrap(), expected, "nothing configured before");
+        (found.choice("When the lid is closed").set)("lock".to_owned()).unwrap();
+        (found.choice("Power button").set)("ignore".to_owned()).unwrap();
+        (found.choice("When the battery is almost empty").set)("Hibernate".to_owned()).unwrap();
+        (found.slider("Stop charging at").set)(75.9).unwrap();
+        let calls: Vec<Vec<String>> = power.calls.borrow().clone();
+        let expected: Vec<Vec<String>> = [
+            &["button", "HandleLidSwitch", "lock"][..],
+            &["button", "HandlePowerKey", "ignore"],
+            &["critical", "Hibernate"],
+            &["charge", "75"],
+        ]
+        .iter()
+        .map(|call| call.iter().map(|c| (*c).to_owned()).collect())
+        .collect();
+        assert_eq!(calls, expected);
+        let first = |label: &str| (found.choice(label).options)().unwrap()[0].clone();
+        assert_eq!(first("Power button"), ("custom-thing".to_owned(), "custom-thing (set elsewhere)".to_owned()));
+        assert_eq!(first("When the lid is closed"), ("suspend".to_owned(), "Sleep".to_owned()));
+        assert_eq!(
+            (found.choice("Sleep after").set)("soon".to_owned()),
+            Err(SettingError::new("invalid literal for int() with base 10: 'soon'"))
+        );
+    }
+
+    #[test]
+    fn a_desktop_without_battery_or_charge_limit_says_so() {
+        let root = tempfile::tempdir().unwrap();
+        let view = page(&Rc::new(FakePower::new(false, None)), root.path());
+        let found = Found::of([view.basic(), view.advanced()].concat());
+        assert_eq!((found.info("Battery").get)().unwrap(), "No battery");
+        assert_eq!((found.info("Battery health").get)().unwrap(), "Not reported");
+        assert_eq!((found.info("Battery charge limit").get)().unwrap(), "This battery cannot limit charging");
+        assert!(!found.has("Stop charging at"));
+        assert_eq!(minute_options()[..3], menu(&[("0", "Never"), ("1", "1 minute"), ("2", "2 minutes")]));
+    }
+}

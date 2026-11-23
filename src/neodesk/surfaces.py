@@ -1,9 +1,8 @@
 """Every resident NeoDesk surface, created once in the warm host, and the requests that drive them.
 
-Settings is built by ``Rest``: the Python warm host (``Surfaces``) has it beside the dock, the launcher, All
-applications, the key OSD, the power menu and the window switcher, and while the native desktop process
-(neodesk-shell) has taken those over, its Python helper (``Handover``, run by ``neodesk.handover``) serves Rest
-alone.
+Settings is built by ``Rest``: the Python warm host (``Surfaces``, the reference the native desktop process
+``neodesk-shell`` is certified against) has it beside the dock, the launcher, All applications, the key OSD, the
+power menu and the window switcher.
 """
 
 import logging
@@ -327,44 +326,5 @@ class Surfaces:
                 lambda args: {"open": self.switcher.toggle(*_switcher_args(args))},
                 lambda: self.switcher.window,
             ),
-            "stats": lambda _args: {"latency": self.latency.stats()},
-        }
-
-
-class Handover:
-    """The Python helper of the native desktop process: Rest, styled and themed like the native surfaces.
-
-    The native process applies the dock, launcher and wallpaper settings itself; this process follows the config file
-    only for the look of its own surfaces, and takes the theme requests the native process passes on.
-    """
-
-    def __init__(self, xdg: paths.XdgDirs) -> None:
-        """Create the surfaces Rest builds, in the configured theme."""
-        cfg = config.load(xdg.config_file)
-        self.latency = latency.Latency()
-        self.stylesheet = Stylesheet(model.builtin(cfg.appearance.theme), cfg.appearance)
-        theming.use(self.stylesheet.theme)
-        self.compositor = Hyprland()
-        self.desktop = Desktop(xdg)
-        self._applied = cfg.appearance
-        self.config_follow = config_watch.Follow(xdg.config_file, self._file_changed, "the Python part of NeoDesk")
-        hypr = HyprStore(xdg, self.compositor.eval_lua, self.compositor.reload)
-        self.rest = Rest(xdg, self.compositor, self.desktop, hypr, self._restyle)
-
-    def _restyle(self, theme: model.Theme, look: config.AppearanceConfig | None = None) -> None:
-        """These surfaces in ``theme`` (and the glass ``look``)."""
-        self.stylesheet.use(theme, look)
-        theming.use(self.stylesheet.theme)
-
-    def _file_changed(self, changed: config.Config) -> None:
-        if changed.appearance != self._applied:
-            self._applied = changed.appearance
-            self._restyle(model.builtin(changed.appearance.theme), changed.appearance)
-
-    def handlers(self) -> dict[str, ipc.Handler]:
-        """The requests the native process hands over, a theme to follow, and these surfaces' measurements."""
-        return {
-            **self.rest.handlers(self.latency),
-            "theme": lambda args: _theme_request(self._restyle, args),
             "stats": lambda _args: {"latency": self.latency.stats()},
         }
