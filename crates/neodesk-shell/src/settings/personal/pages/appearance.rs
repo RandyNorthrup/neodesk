@@ -1,0 +1,595 @@
+//! Settings, Appearance page: theme, icons, text, animations; glass, cursor and which programs are themed
+//! (`neodesk.settings.pages.appearance`).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use neodesk_core::compositor::hyprland_settings::Store;
+use neodesk_core::config::{self, AppearanceConfig, THEMED_SURFACES, Value as ConfigValue};
+use neodesk_core::paths::XdgDirs;
+use neodesk_core::pyrepr::{self, strip};
+use neodesk_core::theme::{apply, model, model::Theme};
+
+use crate::settings::context::Desktop;
+use crate::settings::controls::build::{choice, items, slider, text};
+use crate::settings::controls::{
+    Options, PageSpec, Res, Section, SettingError, always, fmt_g, get, options, round_to, set,
+};
+use crate::settings::interface::{Interface, cursor_themes, icon_themes};
+
+/// Text sizes for GTK apps: (scale, label).
+pub const TEXT_SCALES: [(&str, &str); 5] =
+    [("0.9", "Small"), ("1.0", "Default"), ("1.15", "Large"), ("1.3", "Larger"), ("1.5", "Largest")];
+/// The text size shown when the scale is none of [`TEXT_SCALES`].
+pub const DEFAULT_TEXT_SCALE: &str = "1.0";
+/// Cursor sizes in pixels.
+pub const CURSOR_SIZES: [i32; 5] = [16, 24, 32, 48, 64];
+/// What a size outside [`CURSOR_SIZES`] is told.
+pub const CURSOR_SIZE_HINT: &str = "the cursor size is one of 16, 24, 32, 48, 64 px";
+/// The programs NeoDesk can theme, as people know them.
+pub const SURFACE_LABELS: [(&str, &str); 9] = [
+    ("waybar", "Waybar (the top bar)"),
+    ("gtk", "GTK 3 apps"),
+    ("icons", "Folder icons"),
+    ("hyprland", "Window borders"),
+    ("mako", "Notifications"),
+    ("kitty", "kitty terminal"),
+    ("hyprlock", "Lock screen"),
+    ("hyprtoolkit", "Hyprland apps"),
+    ("sddm", "Login screen (asks for the administrator password)"),
+];
+/// Glass opacity is kept to this many decimals.
+pub const OPACITY_DIGITS: usize = 2;
+/// The empty choice of a menu that adds something.
+pub const NOTHING: (&str, &str) = ("", "—");
+
+/// Restyles NeoDesk's own surfaces in a theme with a glass look.
+pub type Restyle = Rc<dyn Fn(Theme, AppearanceConfig)>;
+/// Themes the other programs: the new theme, and the theme whose colours their files have now.
+pub type ApplyTheme = Rc<dyn Fn(Theme, Theme)>;
+
+/// A program's label (the program itself when it has none).
+#[must_use]
+pub fn surface_label(name: &str) -> String {
+    SURFACE_LABELS.iter().find(|(key, _)| *key == name).map_or(name, |(_, label)| label).to_owned()
+}
+
+/// NeoDesk's surfaces restyled on GTK's thread.
+#[must_use]
+pub fn restyle_desktop(desktop: &Rc<Desktop>) -> Restyle {
+    let desktop = Rc::clone(desktop);
+    Rc::new(move |theme, look| desktop.restyle(theme, look))
+}
+
+/// Theme every enabled program without holding up Settings (SDDM may wait for the administrator password).
+#[must_use]
+pub fn apply_in_background(desktop: &Desktop) -> ApplyTheme {
+    let dirs = desktop.dirs.clone();
+    Rc::new(move |theme, previous| {
+        let dirs = dirs.clone();
+        let started = std::thread::Builder::new().name("neodesk-theme".to_owned()).spawn(move || {
+            if let Err(err) = apply_all(&dirs, &theme, &previous) {
+                glib::g_warning!("neodesk-shell", "the other programs were not themed: {err}");
+            }
+        });
+        if let Err(err) = started {
+            glib::g_warning!("neodesk-shell", "the other programs were not themed: {err}");
+        }
+    })
+}
+
+fn apply_all(dirs: &XdgDirs, theme: &Theme, previous: &Theme) -> Result<(), String> {
+    let mut ctx = apply::Context::new(dirs.clone(), apply::load_state(dirs).map_err(|err| err.to_string())?);
+    let enabled = config::load(&dirs.config_file()).map_err(|err| err.to_string())?.appearance.themed_surfaces;
+    apply::apply_theme(theme, &enabled, &mut ctx, previous).map(|_| ()).map_err(|err| err.to_string())
+}
+
+fn failed(err: impl std::fmt::Display) -> SettingError {
+    SettingError(err.to_string())
+}
+
+fn builtin(key: &str) -> Res<Theme> {
+    model::builtin(key).map_err(failed)
+}
+
+/// The page's settings and their backends.
+pub struct Appearance {
+    desktop: Rc<Desktop>,
+    interface: Interface,
+    hypr: Rc<RefCell<Store>>,
+    restyle: Restyle,
+    apply_theme: ApplyTheme,
+}
+
+impl Appearance {
+    /// The page, bound to its backends.
+    #[must_use]
+    pub fn new(
+        desktop: &Rc<Desktop>,
+        interface: Interface,
+        hypr: &Rc<RefCell<Store>>,
+        restyle: Restyle,
+        apply_theme: ApplyTheme,
+    ) -> Rc<Self> {
+        Rc::new(Self { desktop: Rc::clone(desktop), interface, hypr: Rc::clone(hypr), restyle, apply_theme })
+    }
+
+    /// The [appearance] settings.
+    ///
+    /// # Errors
+    /// The config file is not valid.
+    pub fn appearance(&self) -> Res<AppearanceConfig> {
+        Ok(self.desktop.load()?.appearance)
+    }
+
+    /// Switch the desktop theme: NeoDesk at once, the other programs in the background.
+    ///
+    /// # Errors
+    /// Not a theme, or the config cannot be saved.
+    pub fn set_theme(&self, key: &str) -> Res<()> {
+        let theme = builtin(key)?;
+        let previous = builtin(&self.appearance()?.theme)?;
+        self.desktop.set_config("appearance", "theme", &ConfigValue::Str(key.to_owned()))?;
+        (self.restyle)(theme.clone(), self.appearance()?);
+        (self.apply_theme)(theme, previous);
+        Ok(())
+    }
+
+    /// Animation level for NeoDesk and GTK apps.
+    ///
+    /// # Errors
+    /// Not a level, or it cannot be saved.
+    pub fn set_animations(&self, level: &str) -> Res<()> {
+        self.desktop.set_config("appearance", "animations", &ConfigValue::Str(level.to_owned()))?;
+        self.interface.set_bool("enable-animations", level == "full")
+    }
+
+    /// Glass opacity, blur or corner radius.
+    ///
+    /// # Errors
+    /// Out of range, or it cannot be saved.
+    pub fn set_look(&self, key: &str, value: f64) -> Res<()> {
+        let saved = if key == "glass_opacity" {
+            ConfigValue::Float(round_to(value, OPACITY_DIGITS))
+        } else {
+            #[allow(clippy::cast_possible_truncation)] // Python's int(): toward zero
+            ConfigValue::Int(value.trunc() as i64)
+        };
+        self.desktop.set_config("appearance", key, &saved)?;
+        let look = self.appearance()?;
+        (self.restyle)(builtin(&look.theme)?, look);
+        Ok(())
+    }
+
+    fn dirs(&self) -> &XdgDirs {
+        &self.desktop.dirs
+    }
+
+    /// Icon theme for GTK apps (only an installed one).
+    ///
+    /// # Errors
+    /// Not an installed icon theme, or GTK's setting cannot be changed.
+    pub fn set_icon_theme(&self, name: &str) -> Res<()> {
+        if !icon_themes(&self.dirs().data_home, &self.dirs().home).iter().any(|t| t == name) {
+            return Err(SettingError(format!("{} is not an installed icon theme", pyrepr::string(name))));
+        }
+        self.interface.set("icon-theme", name)
+    }
+
+    /// Interface font for GTK apps, as family and size (e.g. Inter 11).
+    ///
+    /// # Errors
+    /// Empty, or GTK's setting cannot be changed.
+    pub fn set_font(&self, value: &str) -> Res<()> {
+        if strip(value).is_empty() {
+            return Err(SettingError::new("type a font family and size, e.g. Inter 11"));
+        }
+        self.interface.set("font-name", strip(value))
+    }
+
+    /// Text size for GTK apps (one of [`TEXT_SCALES`]).
+    ///
+    /// # Errors
+    /// Not one of them, or GTK's setting cannot be changed.
+    pub fn set_text_scale(&self, value: &str) -> Res<()> {
+        let Some(scale) = TEXT_SCALES.iter().find(|(v, _)| *v == value).and_then(|(v, _)| v.parse().ok()) else {
+            return Err(SettingError(format!("{} is not a text size here", pyrepr::string(value))));
+        };
+        self.interface.set_number("text-scaling-factor", scale)
+    }
+
+    /// Cursor theme and size for GTK apps and Hyprland (new windows use it).
+    ///
+    /// # Errors
+    /// Not an installed cursor theme or not a cursor size, or GTK or Hyprland refused it.
+    pub fn set_cursor(&self, theme: Option<&str>, size: Option<i32>) -> Res<()> {
+        if let Some(theme) = theme
+            && !cursor_themes(&self.dirs().data_home, &self.dirs().home).iter().any(|t| t == theme)
+        {
+            return Err(SettingError(format!("{} is not an installed cursor theme", pyrepr::string(theme))));
+        }
+        if size.is_some_and(|px| !CURSOR_SIZES.contains(&px)) {
+            return Err(SettingError::new(CURSOR_SIZE_HINT));
+        }
+        let name = match theme {
+            Some(theme) => theme.to_owned(),
+            None => self.interface.get("cursor-theme")?,
+        };
+        let px = match size {
+            Some(px) => px,
+            None => self.interface.get_int("cursor-size")?,
+        };
+        self.interface.set("cursor-theme", &name)?;
+        self.interface.set_int("cursor-size", px)?;
+        let mut hypr = self.hypr.borrow_mut();
+        hypr.set_env("XCURSOR_THEME", &name).map_err(failed)?;
+        hypr.set_env("XCURSOR_SIZE", &px.to_string()).map_err(failed)
+    }
+
+    /// Cursor size as the menu gives it (pixels, as text).
+    ///
+    /// # Errors
+    /// Not a cursor size, or as [`Self::set_cursor`].
+    pub fn set_cursor_size(&self, value: &str) -> Res<()> {
+        let Some(px) = CURSOR_SIZES.iter().copied().find(|px| px.to_string() == value) else {
+            return Err(SettingError::new(CURSOR_SIZE_HINT));
+        };
+        self.set_cursor(None, Some(px))
+    }
+
+    /// The text size option nearest the current scale.
+    ///
+    /// # Errors
+    /// GTK's settings cannot be read.
+    pub fn text_scale(&self) -> Res<String> {
+        let current = fmt_g(self.interface.get_number("text-scaling-factor")?);
+        Ok(if TEXT_SCALES.iter().any(|(v, _)| *v == current) { current } else { DEFAULT_TEXT_SCALE.to_owned() })
+    }
+
+    /// Programs NeoDesk themes.
+    ///
+    /// # Errors
+    /// The config file is not valid.
+    pub fn themed(&self) -> Res<Vec<String>> {
+        Ok(self.appearance()?.themed_surfaces)
+    }
+
+    /// Change which programs NeoDesk themes.
+    ///
+    /// # Errors
+    /// Not programs NeoDesk themes, or it cannot be saved.
+    pub fn set_themed(&self, values: Vec<String>) -> Res<()> {
+        self.desktop.set_config("appearance", "themed_surfaces", &ConfigValue::List(values))
+    }
+
+    /// Theme one more program.
+    ///
+    /// # Errors
+    /// As [`Self::set_themed`].
+    pub fn add_themed(&self, value: &str) -> Res<()> {
+        if value.is_empty() {
+            return Ok(());
+        }
+        let mut themed = self.themed()?;
+        themed.push(value.to_owned());
+        self.set_themed(themed)
+    }
+
+    /// The programs that can be themed again.
+    ///
+    /// # Errors
+    /// The config file is not valid.
+    pub fn add_back_options(&self) -> Res<Options> {
+        let themed = self.themed()?;
+        let mut found = options(&[NOTHING]);
+        found.extend(
+            THEMED_SURFACES
+                .iter()
+                .filter(|s| !themed.iter().any(|t| t == *s))
+                .map(|s| ((*s).to_owned(), surface_label(s))),
+        );
+        Ok(found)
+    }
+
+    /// Basic settings.
+    #[must_use]
+    pub fn basic(self: &Rc<Self>) -> Vec<Section> {
+        let page = |f: fn(&Self) -> Res<String>| {
+            let page = Rc::clone(self);
+            get(move || f(&page))
+        };
+        let setter = |f: fn(&Self, &str) -> Res<()>| {
+            let page = Rc::clone(self);
+            set(move |value: String| f(&page, &value))
+        };
+        let dirs = self.dirs().clone();
+        vec![
+            Section::new(
+                "Theme",
+                vec![
+                    choice(
+                        "Theme",
+                        get(|| {
+                            Ok(model::all_builtin().map_err(failed)?.into_iter().map(|t| (t.key, t.name)).collect())
+                        }),
+                        page(|p| Ok(p.appearance()?.theme)),
+                        setter(Self::set_theme),
+                        "Recolours the whole desktop: NeoDesk, the bar, apps, borders, lock and login",
+                    ),
+                    choice(
+                        "Icons",
+                        always(move || {
+                            icon_themes(&dirs.data_home, &dirs.home).into_iter().map(|n| (n.clone(), n)).collect()
+                        }),
+                        page(|p| p.interface.get("icon-theme")),
+                        setter(Self::set_icon_theme),
+                        "",
+                    ),
+                ],
+            ),
+            Section::new(
+                "Text",
+                vec![
+                    text(
+                        "Interface font",
+                        page(|p| p.interface.get("font-name")),
+                        setter(Self::set_font),
+                        "Sans 11",
+                        "Font family and size, e.g. Inter 11",
+                    ),
+                    choice(
+                        "Text size",
+                        always(|| options(&TEXT_SCALES)),
+                        page(Self::text_scale),
+                        setter(Self::set_text_scale),
+                        "",
+                    ),
+                ],
+            ),
+            Section::new(
+                "Motion",
+                vec![choice(
+                    "Animations",
+                    always(|| options(&[("full", "Full"), ("reduced", "Reduced"), ("off", "Off")])),
+                    page(|p| Ok(p.appearance()?.animations)),
+                    setter(Self::set_animations),
+                    "Reduced and Off also turn animations off in GTK apps",
+                )],
+            ),
+        ]
+    }
+
+    fn look_slider(
+        self: &Rc<Self>,
+        label: &str,
+        range: (f64, f64, f64),
+        key: &'static str,
+        unit: &str,
+        description: &str,
+    ) -> crate::settings::controls::Control {
+        let (reading, saving) = (Rc::clone(self), Rc::clone(self));
+        slider(
+            label,
+            range.0,
+            range.1,
+            range.2,
+            get(move || {
+                let look = reading.appearance()?;
+                #[allow(clippy::cast_precision_loss)] // pixels
+                Ok(match key {
+                    "glass_blur" => look.glass_blur as f64,
+                    "corner_radius" => look.corner_radius as f64,
+                    _ => look.glass_opacity,
+                })
+            }),
+            set(move |value: f64| saving.set_look(key, value)),
+            unit,
+            description,
+        )
+    }
+
+    /// Advanced settings.
+    #[must_use]
+    pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
+        let dirs = self.dirs().clone();
+        let (theme_reader, theme_setter, size_reader, size_setter) =
+            (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
+        let (themed, set_themed, add_options, add) =
+            (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
+        vec![
+            Section::new(
+                "Glass",
+                vec![
+                    self.look_slider(
+                        "Glass opacity",
+                        (0.88, 1.0, 0.01),
+                        "glass_opacity",
+                        "",
+                        "Can only go up from the level that keeps text readable",
+                    ),
+                    self.look_slider("Blur", (0.0, 48.0, 1.0), "glass_blur", " px", ""),
+                    self.look_slider("Corner radius", (6.0, 36.0, 1.0), "corner_radius", " px", ""),
+                ],
+            ),
+            Section::new(
+                "Cursor",
+                vec![
+                    choice(
+                        "Cursor theme",
+                        always(move || {
+                            cursor_themes(&dirs.data_home, &dirs.home).into_iter().map(|n| (n.clone(), n)).collect()
+                        }),
+                        get(move || theme_reader.interface.get("cursor-theme")),
+                        set(move |value: String| theme_setter.set_cursor(Some(&value), None)),
+                        "",
+                    ),
+                    choice(
+                        "Cursor size",
+                        always(|| CURSOR_SIZES.iter().map(|s| (s.to_string(), format!("{s} px"))).collect()),
+                        get(move || Ok(size_reader.interface.get_int("cursor-size")?.to_string())),
+                        set(move |value: String| size_setter.set_cursor_size(&value)),
+                        "",
+                    ),
+                ],
+            ),
+            Section::new(
+                "Themed programs",
+                vec![
+                    items(
+                        "Programs NeoDesk themes",
+                        get(move || themed.themed()),
+                        set(move |values: Vec<String>| set_themed.set_themed(values)),
+                        Some(Rc::new(|s: &str| Ok(surface_label(s)))),
+                        false,
+                        "Remove a program to keep its colours",
+                    ),
+                    choice(
+                        "Add a program back",
+                        get(move || add_options.add_back_options()),
+                        always(String::new),
+                        set(move |value: String| add.add_themed(&value)),
+                        "",
+                    ),
+                ],
+            ),
+        ]
+    }
+
+    /// The page.
+    #[must_use]
+    pub fn spec(self: &Rc<Self>) -> PageSpec {
+        let (basic, advanced) = (Rc::clone(self), Rc::clone(self));
+        PageSpec::new(
+            "appearance",
+            "Appearance",
+            "preferences-desktop-appearance-symbolic",
+            move || basic.basic(),
+            move || advanced.advanced(),
+        )
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::settings::controls::Control;
+    use crate::settings::interface::SCHEMA;
+    use crate::settings::structure;
+
+    /// What the fake Hyprland was told.
+    pub(crate) type Told = Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// NeoDesk's Hyprland settings in `dirs` (an existing hyprland.lua), Hyprland faked: what it was told, and how
+    /// often it reloaded.
+    pub(crate) fn hypr(dirs: &XdgDirs) -> (Rc<RefCell<Store>>, Told, Arc<AtomicUsize>) {
+        let lua = dirs.config_home.join("hypr").join("hyprland.lua");
+        std::fs::create_dir_all(lua.parent().unwrap_or(&dirs.config_home)).unwrap_or_else(|err| panic!("{err}"));
+        std::fs::write(&lua, "-- mine\n").unwrap_or_else(|err| panic!("{err}"));
+        let (told, reloads) = (Arc::new(std::sync::Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)));
+        let (telling, reloading) = (Arc::clone(&told), Arc::clone(&reloads));
+        let store = Store::new(
+            dirs.clone(),
+            Box::new(move |code| {
+                telling.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(code.to_owned());
+                Ok(())
+            }),
+            Box::new(move || {
+                reloading.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        );
+        (Rc::new(RefCell::new(store)), told, reloads)
+    }
+
+    type Seen = Rc<RefCell<Vec<(String, f64)>>>;
+
+    fn page(desktop: &Rc<Desktop>) -> (Rc<Appearance>, Seen, Seen) {
+        let (store, _told, _reloads) = hypr(&desktop.dirs);
+        let (restyled, applied): (Seen, Seen) = (Rc::default(), Rc::default());
+        let (r, a) = (Rc::clone(&restyled), Rc::clone(&applied));
+        let page = Appearance::new(
+            desktop,
+            Interface::in_memory(SCHEMA),
+            &store,
+            Rc::new(move |theme, look| r.borrow_mut().push((theme.key, look.glass_opacity))),
+            Rc::new(move |theme, previous| {
+                a.borrow_mut().push((format!("{}<{}", theme.key, previous.key), 0.0));
+            }),
+        );
+        (page, restyled, applied)
+    }
+
+    pub(crate) fn controls(spec: &PageSpec) -> std::collections::HashMap<String, Control> {
+        (spec.basic)()
+            .into_iter()
+            .chain((spec.advanced)())
+            .flat_map(|s| s.controls)
+            .map(|c| (c.label().to_owned(), c))
+            .collect()
+    }
+
+    #[test]
+    fn the_page_matches_its_reviewed_structure() {
+        let (desktop, _home) = structure::desktop();
+        let (page, _, _) = page(&desktop);
+        assert_eq!(structure::render(&page.spec()), structure::golden("appearance"));
+    }
+
+    #[test]
+    fn a_theme_restyles_neodesk_at_once_and_themes_the_rest_from_the_old_colours() {
+        let (desktop, _home) = structure::desktop();
+        let (page, restyled, applied) = page(&desktop);
+        let found = controls(&page.spec());
+        let Some(Control::Choice(theme)) = found.get("Theme") else { panic!("no Theme") };
+        assert_eq!((theme.set)("slate".to_owned()), Ok(()));
+        assert_eq!(restyled.borrow().last(), Some(&("slate".to_owned(), 0.88)));
+        assert_eq!(applied.borrow().as_slice(), [("slate<rose-gold".to_owned(), 0.0)]);
+        let Some(Control::Slider(opacity)) = found.get("Glass opacity") else { panic!("no slider") };
+        assert_eq!((opacity.set)(0.951), Ok(()));
+        assert_eq!(desktop.load().map(|c| c.appearance.glass_opacity), Ok(0.95));
+        assert!((opacity.set)(0.5).is_err_and(|err| err.0.contains("from 0.88")));
+        assert_eq!(restyled.borrow().len(), 2, "a rejected value restyles nothing");
+    }
+
+    #[test]
+    fn cursor_sizes_reach_gtk_and_hyprland_and_others_are_refused() {
+        let (desktop, _home) = structure::desktop();
+        let (store, told, _reloads) = hypr(&desktop.dirs);
+        let page =
+            Appearance::new(&desktop, Interface::in_memory(SCHEMA), &store, Rc::new(|_, _| {}), Rc::new(|_, _| {}));
+        assert_eq!(page.set_cursor_size("48"), Ok(()));
+        assert_eq!(page.interface.get_int("cursor-size"), Ok(48));
+        assert_eq!(store.borrow().settings.env.get("XCURSOR_SIZE").map(String::as_str), Some("48"));
+        assert!(
+            told.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&"hl.env(\"XCURSOR_SIZE\", \"48\")".to_owned())
+        );
+        assert_eq!(page.set_cursor_size("20"), Err(SettingError::new(CURSOR_SIZE_HINT)));
+        assert_eq!(
+            page.set_cursor(Some("Missing"), None),
+            Err(SettingError::new("'Missing' is not an installed cursor theme"))
+        );
+    }
+
+    #[test]
+    fn hyprland_refusing_the_cursor_is_the_settings_message() {
+        let (desktop, _home) = structure::desktop();
+        let store = Store::new(
+            desktop.dirs.clone(),
+            Box::new(|_| Err(neodesk_core::compositor::CompositorError("hyprctl is not running".to_owned()))),
+            Box::new(|| Ok(())),
+        );
+        let page = Appearance::new(
+            &desktop,
+            Interface::in_memory(SCHEMA),
+            &Rc::new(RefCell::new(store)),
+            Rc::new(|_, _| {}),
+            Rc::new(|_, _| {}),
+        );
+        assert_eq!(page.set_cursor_size("32"), Err(SettingError::new("hyprctl is not running")));
+    }
+}

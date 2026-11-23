@@ -1025,6 +1025,7 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "gio",
+ "gio-unix",
  "glib",
  "glib-unix",
  "gtk4",
