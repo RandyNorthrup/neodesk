@@ -262,6 +262,13 @@ impl Shell {
         if let Some(osd) = osd.cloned() {
             warmup::then(move || osd.prepare());
         }
+        // The switcher next: opened before its views are drawn ahead it took 114 ms (1 s after start), the others
+        // 24 to 71 ms; then the launcher, All applications and the dock's drawing of it.
+        let prepared = switcher.clone();
+        warmup::then(move || {
+            crate::trace::startup("warm-up: the switcher");
+            prepared.prepare();
+        });
         let warm = launcher.clone();
         warmup::then(move || {
             crate::trace::startup("warm-up: the launcher");
@@ -272,11 +279,6 @@ impl Shell {
         warmup::add(sheet.prepare_steps(display, move || scaled.window().scale_factor()));
         warmup::then(|| crate::trace::startup("warm-up: the dock draws All applications"));
         warmup::add(dock.rehearse_sheet());
-        let prepared = switcher.clone();
-        warmup::then(move || {
-            crate::trace::startup("warm-up: the switcher");
-            prepared.prepare();
-        });
     }
 
     fn all_apps(dirs: &XdgDirs, dock: &Rc<RefCell<Option<Dock>>>, apps: &Apps) -> AllApps {
