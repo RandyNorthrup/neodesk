@@ -22,7 +22,7 @@ use crate::flyouts::clock::{self, ClockFlyout};
 use crate::flyouts::frame::{Anchor, Menu};
 use crate::flyouts::network::NetworkFlyout;
 use crate::flyouts::sound::SoundFlyout;
-use crate::nm::{Event, Nm};
+use crate::nm::{self, Event, Nm};
 use crate::power::{KeepAwake, Power};
 use crate::sources::{self, Coalesce, Hyprland, HyprlandBar, Workspaces};
 use crate::text::NetworkState;
@@ -164,7 +164,7 @@ impl Bars {
             workspaces,
             now: now(),
             bluetooth: None, // known once BlueZ has answered
-            network: network.as_ref().map_or_else(NetworkState::offline, |n| n.network_state()),
+            network: network.as_ref().map_or_else(NetworkState::offline, |n| nm::network_state(n)),
             volume: None,
             battery: battery::read(std::path::Path::new(battery::POWER_SUPPLY)),
             output: String::new(),
@@ -262,7 +262,7 @@ impl Bars {
             let weak = Rc::downgrade(&self.0);
             let coalesce = Coalesce::new(Rc::new(move || {
                 if let Some(inner) = weak.upgrade() {
-                    let state = inner.network.as_ref().map_or_else(NetworkState::offline, |n| n.network_state());
+                    let state = inner.network.as_ref().map_or_else(NetworkState::offline, |n| nm::network_state(n));
                     inner.state.borrow_mut().network = state;
                     Bars(inner).refresh();
                 }
