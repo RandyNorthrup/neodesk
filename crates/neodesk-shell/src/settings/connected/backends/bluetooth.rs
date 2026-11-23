@@ -159,7 +159,11 @@ pub trait BluetoothService {
 
 /// The value inside a `v`.
 fn inner(value: &glib::Variant) -> glib::Variant {
-    value.as_variant().unwrap_or_else(|| value.clone())
+    if value.type_() == glib::VariantTy::VARIANT {
+        value.as_variant().unwrap_or_else(|| value.clone())
+    } else {
+        value.clone()
+    }
 }
 
 /// An `a{sv}` as (name, value) pairs, in order.
