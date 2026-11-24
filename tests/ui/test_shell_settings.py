@@ -23,6 +23,8 @@ from tests.ui.settings_scenery import (
     BLUEZ,
     HOSTNAMED,
     HOSTNAMED_PATH,
+    LAPTOP_AND_ACER,
+    MONITORS,
     NM_BUS,
     NM_PATH,
     RECORDING_S,
@@ -75,18 +77,18 @@ class Session:
 
 
 @contextlib.contextmanager
-def session(tmp_path: Path, command: list[str] | None) -> Iterator[Session]:
+def session(tmp_path: Path, command: list[str] | None, monitors: Path = MONITORS) -> Iterator[Session]:
     """``command`` (the reference) or the native process, started in the scenery with Settings' files at hand."""
     home = tmp_path / "home"
     prepare_home(home)
     with (
-        scenery(tmp_path) as world,
+        scenery(tmp_path, monitors) as world,
         running(
             tmp_path,
             CONFIG,
             command=command,
             extra_env=world.env(),
-            programs=programs(),
+            programs=programs(monitors),
             prepare=world.prepare,
         ) as shell,
     ):
@@ -413,3 +415,49 @@ def test_the_keyboard_follows_to_the_page_shown(implementation: str, tmp_path: P
             return [(n["role"], n["name"]) for n in shell.tree() if n["focused"] and n["showing"]]
 
         assert wait_for(lambda: focused() == [("list item", "About")]), focused()
+
+
+SYSFS_BACKLIGHTS = Path("/sys/class/backlight")  # read only: which screen this computer's backlight lights
+DRM_CONNECTOR = re.compile(r"card\d+-(.+)")  # a connector's sysfs folder; a raw backlight sits inside it
+
+
+def lit_by_this_computer() -> str | None:
+    """The connector this computer's screen backlight lights, by the kernel's layout (None: it has none).
+
+    A raw backlight is inside its connector's folder; an ACPI, firmware or platform one lights the built-in screen,
+    which in the scenery is eDP-1.
+    """
+    lights = sorted(path.parent for path in SYSFS_BACKLIGHTS.glob("*/max_brightness"))
+    if not lights:
+        return None
+    owner = DRM_CONNECTOR.fullmatch(lights[0].resolve().parent.name)
+    return owner[1] if owner is not None else "eDP-1"
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_brightness_shows_only_for_the_screen_it_lights(implementation: str, tmp_path: Path) -> None:
+    """The Screen section changes the screen chosen in it; Brightness is the backlight's (the owner's Acer has none).
+
+    With the Acer V226HQL on DP-1 chosen, a Brightness row read as the Acer's brightness and changed the laptop's.
+    """
+    lit = lit_by_this_computer()
+    with session(tmp_path, IMPLEMENTATIONS[implementation], LAPTOP_AND_ACER) as run:
+        shell = run.shell
+        open_page(shell, "display", "Resolution")
+
+        def brightness() -> bool:
+            return node(shell, "Brightness", ("slider",)) is not None
+
+        assert wait_for(lambda: brightness() == (lit == "eDP-1")), "the built-in screen is chosen first"
+        tab_to(shell, "Screen", ("combo box",))
+        shell.key("Return")  # the menu opens on the screen chosen
+        shell.key("Down")
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "1920 x 1080", ("label",)) is not None), "the Acer is chosen"
+        time.sleep(SETTLE_S)
+        assert not brightness(), "no Brightness row for the Acer"
+        shell.key("Return")
+        shell.key("Up")
+        shell.key("Return")
+        assert wait_for(lambda: node(shell, "2560 x 1600", ("label",)) is not None), "the built-in screen again"
+        assert wait_for(lambda: brightness() == (lit == "eDP-1")), "its Brightness row is back"

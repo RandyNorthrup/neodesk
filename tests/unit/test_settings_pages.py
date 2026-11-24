@@ -368,13 +368,23 @@ def test_blur_and_corner_radius_restyle_the_glass(desktop: Desktop, interface: I
     css = neodesk_css.render(model.builtin(look.theme), look.glass_opacity, look.glass_blur, look.corner_radius)
     assert "backdrop-filter: blur(30px);" in css
     assert ".neodesk-sheet { border-radius: 12px; }" in css
-    ctl["Blur"].set(0.0)
-    assert restyled[-1].glass_blur == 0
+    ctl["Blur"].set(float(config.GLASS_BLUR_MIN))  # the lowest: glass is always frosted
+    assert restyled[-1].glass_blur == config.GLASS_BLUR_MIN
     count = len(restyled)
-    for label, bad in (("Blur", 49.0), ("Blur", -1.0), ("Corner radius", 5.0), ("Corner radius", 37.0)):
+    below = float(config.GLASS_BLUR_MIN - 1)  # clear glass
+    for label, bad in (
+        ("Blur", 49.0),
+        ("Blur", below),
+        ("Blur", -1.0),
+        ("Corner radius", 5.0),
+        ("Corner radius", 37.0),
+    ):
         with pytest.raises(c.SettingError, match=rf"expected a value from \d+ to \d+, got {int(bad)}"):
             ctl[label].set(bad)
-    assert (desktop.load().appearance.glass_blur, desktop.load().appearance.corner_radius) == (0, 12)
+    assert (desktop.load().appearance.glass_blur, desktop.load().appearance.corner_radius) == (
+        config.GLASS_BLUR_MIN,
+        12,
+    )
     assert len(restyled) == count, "a rejected value restyles nothing"
     desktop.set_config("appearance", "corner_radius", 20)  # changed elsewhere (the config file)
     assert ctl["Corner radius"].get() == 20

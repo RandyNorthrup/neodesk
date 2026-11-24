@@ -7,7 +7,7 @@
 //!              lid closed too
 //! ```
 //!
-//! Everything comes from the bar's own sources (`power::Power`, `power::KeepAwake`), followed by signal: the flyout
+//! Everything comes from the bar's own sources (`power::Power`, `keep_awake::KeepAwake`), followed by signal: the flyout
 //! opens with what is current, nothing is started to open it, and it changes while open.
 
 use std::cell::Cell;
@@ -19,7 +19,9 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use super::frame::{Action, Anchor, Column, Item, Menu, MenuSpec, Section, cells, label};
 use crate::dbus::{self, Props};
-use crate::power::{self, KeepAwake, Power};
+use neodesk_services::keep_awake::{self, KeepAwake};
+
+use crate::power::Power;
 
 /// The flyout's layer namespace.
 pub const NAME: &str = "battery-menu";
@@ -203,7 +205,7 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         let active = state.is_some_and(|s| s.choice == seconds);
         let status = match state {
             Some(s) if active && s.until.is_some_and(|u| u != 0.0) => {
-                format!("until {}", power::clock_of(s.until.unwrap_or(0.0)))
+                format!("until {}", keep_awake::clock_of(s.until.unwrap_or(0.0)))
             }
             _ if active => "on".to_owned(),
             _ => String::new(),
@@ -211,7 +213,7 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         let starter = Rc::clone(awake);
         let action: Action = Rc::new(move || {
             #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
-            let until = seconds.map(|s| power::now_epoch() + s as f64);
+            let until = seconds.map(|s| keep_awake::now_epoch() + s as f64);
             let lid = starter.lid_preference();
             starter.start(until, lid, seconds);
         });

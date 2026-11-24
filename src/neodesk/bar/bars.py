@@ -12,7 +12,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gio", "2.0")
 from gi.repository import Gdk, Gio  # noqa: E402 - must follow gi.require_version
 
-from neodesk import config, paths  # noqa: E402
+from neodesk import config, keep_awake, paths  # noqa: E402
 from neodesk.bar import audio, bluez, power, sources, text, thumbnails, timedate, tray, traymenu, window  # noqa: E402
 from neodesk.bar.flyouts import battery, bluetooth, clock, network, sound  # noqa: E402
 from neodesk.bar.flyouts.frame import Anchor  # noqa: E402
@@ -88,11 +88,7 @@ class Bars:
         sources.watch_network(network, self._network_changed)
         sources.watch_battery(self._battery_changed, feeds.system_bus)
         self.power = power.Power(feeds.system_bus)
-        xdg = paths.resolve()
-        runtime = xdg.runtime_dir or xdg.state_home  # the state file is only read while the unit runs
-        self.keep_awake = power.KeepAwake(
-            feeds.session_bus, runtime / "keep-awake.json", xdg.state_home / "keep-awake-lid"
-        )
+        self.keep_awake = keep_awake.KeepAwake(feeds.session_bus, *keep_awake.files(paths.resolve()))
         self.flyout: Flyout | None = None
         self.flyout_item: str | None = None
         self.wiring = window.Wiring(

@@ -1,4 +1,4 @@
-"""Power, keep awake and fingerprints against mocked UPower, power-profiles-daemon, logind and fprintd.
+"""Power and fingerprints against mocked UPower, power-profiles-daemon and fprintd (keep awake: test_keep_awake).
 
 Prints one result per line for tests/integration/test_backend_power.py; argv[1] is a scratch folder.
 """
@@ -11,6 +11,7 @@ from typing import Any
 import dbus
 from gi.repository import Gio
 
+from neodesk import keep_awake
 from neodesk.compositor.hyprland_settings import HyprSettings
 from neodesk.helper import client
 from neodesk.settings import controls as c
@@ -60,11 +61,15 @@ def power(scratch: Path) -> None:
         helper_calls.append(list(argv))
         return (0, "") if argv[-1] != "PowerOff" else (126, "")
 
+    no_session = keep_awake.KeepAwake(None, scratch / "keep-awake.json", scratch / "keep-awake-lid")
     backend = pwr.Power(
+        no_session,
         helper=helper,
-        logind_configs=(logind / "logind.conf", logind / "conf.d"),
-        upower_configs=(scratch / "none",),
-        power_supply=scratch / "ps",
+        files=pwr.PowerFiles(
+            logind_configs=(logind / "logind.conf", logind / "conf.d"),
+            upower_configs=(scratch / "none",),
+            power_supply=scratch / "ps",
+        ),
     )
     found = backend.battery()
     report("battery read (health to whole percent)", found == pwr.Battery(42.0, "On battery", 90, 88.0))
@@ -93,17 +98,16 @@ def power(scratch: Path) -> None:
         refused(lambda: backend.set_critical_action("PowerOff"), "password was not given"),
     )
     report("keep awake starts off", not backend.keeping_awake())
-    backend.keep_awake(True)
-    backend.keep_awake(True)  # a second switch-on keeps one lock
-
-    def inhibitors() -> list[Any]:
-        manager = dbus.SystemBus().get_object("org.freedesktop.login1", "/org/freedesktop/login1")
-        return list(dbus.Interface(manager, "org.freedesktop.login1.Manager").ListInhibitors())
-
-    report("keep awake holds one idle lock", backend.keeping_awake() and [str(i[0]) for i in inhibitors()] == ["idle"])
-    backend.keep_awake(False)
-    report("switching it off releases the lock", spin(lambda: not inhibitors()) and not backend.keeping_awake())
-    report("no battery limit file: none", pwr.Power(power_supply=scratch / "nothing").charge_limit() is None)
+    report(
+        "without a session bus keep awake says why it cannot change",
+        refused(
+            lambda: backend.keep_awake(True), "keep awake could not be turned on: the session bus is not available"
+        ),
+    )
+    report(
+        "no battery limit file: none",
+        pwr.Power(no_session, files=pwr.PowerFiles(power_supply=scratch / "nothing")).charge_limit() is None,
+    )
 
 
 def fingerprints() -> None:

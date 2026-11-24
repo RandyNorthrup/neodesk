@@ -161,6 +161,8 @@ class DisplayPage:
                         lambda: self.display.brightness() or 100,
                         self.display.set_brightness,
                         unit=" %",
+                        # under "the screen the settings below change": only for the screen whose light it is
+                        shown=lambda: self.display.backlit_screen() == self.screen().name,
                     ),
                 ],
             ),

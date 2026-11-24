@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 PIPEWIRE_DUMP = FIXTURES / "pipewire" / "dump.json"
 MONITORS = FIXTURES / "hyprland" / "monitors-laptop.json"
+LAPTOP_AND_ACER = FIXTURES / "hyprland" / "monitors-laptop-acer.json"  # the owner's two screens
 MOCK_IFACE = "org.freedesktop.DBus.Mock"
 NM_BUS, NM_PATH = "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager"
 BLUEZ = "org.bluez"
@@ -101,9 +102,9 @@ def _tool(name: str, then: str = "exit 0\n") -> str:
     return "#!/bin/sh\n" + RECORD.format(name=name) + then
 
 
-def programs() -> dict[str, str]:
+def programs(monitors_file: Path = MONITORS) -> dict[str, str]:
     """The stand-in tools, by name (scripts put first on the process's PATH)."""
-    monitors = MONITORS.read_text(encoding="utf-8").replace("'", "'\\''")
+    monitors = monitors_file.read_text(encoding="utf-8").replace("'", "'\\''")
     hyprctl = (
         'case "$*" in\n'
         f"  '-j monitors all') printf '%s' '{monitors}' ;;\n"
@@ -223,11 +224,12 @@ class Scenery:
 
     bus: str  # the private system bus's address
     tools: Path  # where the stand-in tools record their calls
+    monitors: Path = MONITORS  # what Hyprland says its monitors are (hyprctl and the socket)
     hyprland: FakeHyprland | None = None
 
     def prepare(self, session: Session) -> None:
         """Put the stand-in Hyprland socket in ``session``'s runtime folder (before the process starts)."""
-        self.hyprland = FakeHyprland(session.runtime_dir, _hyprland_answer)
+        self.hyprland = FakeHyprland(session.runtime_dir, lambda request: _hyprland_answer(request, self.monitors))
 
     def env(self) -> dict[str, str]:
         """What the process under test runs with (with ``programs()`` first on its PATH)."""
@@ -243,14 +245,14 @@ class Scenery:
         return _object(self.bus, name, path)
 
 
-def _hyprland_answer(request: str) -> bytes:
+def _hyprland_answer(request: str, monitors: Path) -> bytes:
     if request == "j/monitors all" or request.startswith("j/monitors"):
-        return MONITORS.read_bytes()
+        return monitors.read_bytes()
     return b"[]" if request.startswith("j/") else b"ok"
 
 
 @contextlib.contextmanager
-def scenery(tmp_path: Path) -> Iterator[Scenery]:
+def scenery(tmp_path: Path, monitors: Path = MONITORS) -> Iterator[Scenery]:
     """Start the mocked services (``Scenery.prepare`` adds the Hyprland socket once the session is there)."""
     previous = os.environ.get("DBUS_SYSTEM_BUS_ADDRESS")
     DBusTestCase.start_system_bus()
@@ -278,7 +280,7 @@ def scenery(tmp_path: Path) -> Iterator[Scenery]:
         timedate.AddMethod(TIMEDATE, "ListTimezones", "", "as", f"ret = {TIMEZONES!r}")
         tools = tmp_path / "tool-calls"
         tools.mkdir()
-        found = Scenery(address, tools)
+        found = Scenery(address, tools, monitors)
         yield found
     finally:
         if found is not None and found.hyprland is not None:

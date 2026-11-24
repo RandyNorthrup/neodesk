@@ -26,27 +26,44 @@ fn value_of(json: &serde_json::Value) -> Value {
     }
 }
 
+/// The native reading of `text` matches the reference's `expected` outcome (as the desktop reads it, or strictly).
+fn read_as_the_reference(text: &str, path: &Path, strict: bool, expected: &serde_json::Value) {
+    match (config::read(text, path, strict), expected.get("render"), expected.get("error")) {
+        (Ok(parsed), Some(rendered), None) => {
+            assert_eq!(config::render(&parsed.config), rendered.as_str().unwrap_or_default(), "rendering {text:?}");
+            let warnings: Vec<&str> =
+                expected["warnings"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str).collect();
+            assert_eq!(parsed.warnings, warnings, "the warnings reading {text:?} (strict: {strict})");
+            if strict {
+                assert_eq!(config::parse_strict(text, path), Ok(parsed.config), "parse_strict reads {text:?} the same");
+            } else {
+                assert_eq!(config::parse(text, path), Ok(parsed.config), "parse reads {text:?} the same");
+            }
+        }
+        (Err(err), None, Some(message)) => {
+            let message = message.as_str().unwrap_or_default();
+            if message.ends_with("not valid TOML") {
+                assert!(err.0.starts_with(message), "{text:?}: {err}");
+            } else {
+                assert_eq!(err.0, message, "rejecting {text:?} (strict: {strict})");
+            }
+        }
+        (got, _, _) => panic!("{text:?}: the reference and the native core disagree: {got:?} vs {expected}"),
+    }
+}
+
 #[test]
 fn every_file_is_read_rendered_or_rejected_as_the_reference_did() {
     let all = cases();
     let path = PathBuf::from(all["path"].as_str().unwrap_or_default());
+    let mut settled = 0;
     for case in all["cases"].as_array().into_iter().flatten() {
         let text = case["text"].as_str().unwrap_or_default();
-        match (config::parse(text, &path), case.get("render"), case.get("error")) {
-            (Ok(parsed), Some(expected), None) => {
-                assert_eq!(config::render(&parsed), expected.as_str().unwrap_or_default(), "rendering {text:?}");
-            }
-            (Err(err), None, Some(expected)) => {
-                let expected = expected.as_str().unwrap_or_default();
-                if expected.ends_with("not valid TOML") {
-                    assert!(err.0.starts_with(expected), "{text:?}: {err}");
-                } else {
-                    assert_eq!(err.0, expected, "rejecting {text:?}");
-                }
-            }
-            (got, _, _) => panic!("{text:?}: the reference and the native core disagree: {got:?} vs {case}"),
-        }
+        read_as_the_reference(text, &path, false, case);
+        read_as_the_reference(text, &path, true, &case["strict"]);
+        settled += usize::from(case["warnings"].as_array().is_some_and(|w| !w.is_empty()));
     }
+    assert!(settled > 0, "the cases include values read as their raised minimum");
 }
 
 #[test]

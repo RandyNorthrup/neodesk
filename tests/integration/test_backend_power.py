@@ -43,4 +43,4 @@ def power_bus(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 def test_power_fingerprints_and_time(power_bus: str, tmp_path: Path) -> None:
     lines = run("power_scenario.py", power_bus, str(tmp_path))
     assert [line for line in lines if not line.endswith("True")] == []
-    assert len(lines) == 35
+    assert len(lines) == 34

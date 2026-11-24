@@ -8,6 +8,8 @@ use neodesk_core::compositor::Backend;
 use neodesk_core::paths::APP_NAME;
 use neodesk_core::theme::{apply, model};
 use neodesk_services::backlight::{Backlight, KEYBOARD_LIGHT, LEDS, SCREENS, SystemBus};
+use neodesk_services::dbus;
+use neodesk_services::keep_awake::{self, KeepAwake};
 
 use super::Shared;
 use super::context::Desktop;
@@ -47,6 +49,17 @@ fn mako_rerender(desktop: &Rc<Desktop>) -> backends::notifications::Rerender {
     })
 }
 
+/// The bar's keep awake (one state, the user unit's) on the session bus, told to the open page when it changes.
+fn keep_awake(desktop: &Rc<Desktop>) -> Rc<KeepAwake> {
+    let context = glib::MainContext::ref_thread_default();
+    let session = context.block_on(dbus::connect(zbus::Address::session())).ok(); // None: the page says so
+    let (state_file, lid_file) = keep_awake::files(&desktop.dirs);
+    let awake = KeepAwake::new(session, state_file, lid_file);
+    let changed = Rc::clone(desktop);
+    awake.listeners.add(Rc::new(move || changed.changed()));
+    awake
+}
+
 /// This group's pages, built on Settings' thread.
 #[must_use]
 pub fn specs(shared: &Shared) -> Vec<PageSpec> {
@@ -67,7 +80,7 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
         Rc::new(move |id| desktop_withdraw.withdraw(id)),
         std::time::Duration::from_secs(backends::display::REVERT_S),
     );
-    let power = Rc::new(Power::new(LazyBus::default(), tools::helper(), PowerFiles::default()));
+    let power = Rc::new(Power::new(LazyBus::default(), tools::helper(), PowerFiles::default(), keep_awake(desktop)));
     let lock = pages::lock::LockPage::new(pages::lock::Sources {
         desktop: Rc::clone(desktop),
         idle: Rc::clone(&idle),

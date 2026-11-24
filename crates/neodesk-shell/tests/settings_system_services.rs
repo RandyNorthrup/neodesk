@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
@@ -19,6 +18,7 @@ use std::time::{Duration, Instant};
 use gio::prelude::*;
 use glib::Variant;
 use neodesk_services::backlight::Backlight;
+use neodesk_services::keep_awake::KeepAwake;
 use neodesk_shell::settings::controls::SettingError;
 use neodesk_shell::settings::interface::{Interface, SCHEMA};
 use neodesk_shell::settings::system::backends::LazyBus;
@@ -29,8 +29,6 @@ use neodesk_shell::settings::system::backends::power::{Battery, Power, PowerBack
 use neodesk_shell::settings::tools::Helper;
 
 const DEADLINE: Duration = Duration::from_secs(10);
-/// How soon a released logind lock is closed in every copy (GDBus's worker threads close the ones in messages).
-const RELEASE: Duration = Duration::from_secs(1);
 /// Where the bus socket goes: a private folder with a short path (socket paths must stay under 108 bytes).
 const SOCKET_ROOT: &str = "/tmp";
 const DENIED: (&str, &str) =
@@ -84,7 +82,6 @@ fn connect(bus: &PrivateBus) -> gio::DBusConnection {
 enum Reply {
     Value(Option<Variant>),
     Error(&'static str, &'static str),
-    WithFd(Variant, OwnedFd),
 }
 
 /// A call's method and its arguments as `GVariant` text.
@@ -165,12 +162,6 @@ fn serve(
                             match handler(&conn, path, method, &params, &props) {
                                 Reply::Value(value) => invocation.return_value(value.as_ref()),
                                 Reply::Error(name, message) => invocation.return_dbus_error(name, message),
-                                Reply::WithFd(value, fd) => {
-                                    let fds = gio::UnixFDList::new();
-                                    fds.append(&fd).unwrap();
-                                    drop(fd); // the list keeps its own copy
-                                    invocation.return_value_with_unix_fd_list(Some(&value), Some(&fds));
-                                }
                             }
                         })
                         .property(move |_, _, path, _, name| {
@@ -271,16 +262,6 @@ fn power_services(bus: &PrivateBus) -> Services {
             ),
             handler: Box::new(|_, _, _, _, _| ok()),
         },
-        Object {
-            path: "/org/freedesktop/login1",
-            xml: interface("org.freedesktop.login1.Manager", &method("Inhibit", "ssss", "h")),
-            handler: Box::new(|_, _, _, _, _| {
-                let (read, write) = nix::unistd::pipe().unwrap();
-                nix::fcntl::fcntl(&read, nix::fcntl::FcntlArg::F_SETFL(nix::fcntl::OFlag::O_NONBLOCK)).unwrap();
-                LOCKS.lock().unwrap().push(read);
-                Reply::WithFd((glib::variant::Handle(0),).to_variant(), write)
-            }),
-        },
     ];
     let profile = |name: &str| {
         let dict = glib::VariantDict::new(None);
@@ -305,24 +286,16 @@ fn power_services(bus: &PrivateBus) -> Services {
             (path, "Capacity", capacity.to_variant()),
         ]);
     }
-    serve(
-        bus,
-        &["org.freedesktop.UPower", "org.freedesktop.UPower.PowerProfiles", "org.freedesktop.login1"],
-        objects,
-        &properties,
-    )
+    serve(bus, &["org.freedesktop.UPower", "org.freedesktop.UPower.PowerProfiles"], objects, &properties)
 }
 
-/// The read ends of the locks logind handed out (EOF once every copy of the lock is closed).
-static LOCKS: Mutex<Vec<OwnedFd>> = Mutex::new(Vec::new());
-
-fn released(lock: &OwnedFd) -> bool {
-    let mut buffer = [0u8; 1];
-    matches!(nix::unistd::read(lock, &mut buffer), Ok(0))
+/// Keep awake without a session bus (its files under the scratch folder of no one).
+fn no_session() -> Rc<KeepAwake> {
+    KeepAwake::new(None, PathBuf::from("/nonexistent/keep-awake.json"), PathBuf::from("/nonexistent/keep-awake-lid"))
 }
 
 #[test]
-fn power_reads_upower_switches_profiles_and_holds_one_idle_lock() {
+fn power_reads_upower_and_switches_profiles() {
     let bus = private_bus();
     let services = power_services(&bus);
     let scratch = tempfile::tempdir().unwrap();
@@ -345,7 +318,7 @@ fn power_reads_upower_switches_profiles_and_holds_one_idle_lock() {
         upower_configs: vec![scratch.path().join("none")],
         power_supply: scratch.path().join("ps"),
     };
-    let power = Power::new(LazyBus::of(connect(&bus)), helper, files);
+    let power = Power::new(LazyBus::of(connect(&bus)), helper, files, no_session());
     let battery = Battery { percent: 42.0, state: "On battery".to_owned(), minutes_left: Some(90), health: Some(88.0) };
     assert_eq!(power.battery().unwrap(), Some(battery), "the battery, its health to the whole percent");
     assert_eq!(power.profiles(), ["power-saver", "balanced", "performance"]);
@@ -373,39 +346,19 @@ fn power_reads_upower_switches_profiles_and_holds_one_idle_lock() {
         power.set_critical_action("PowerOff"),
         Err(SettingError::new("the low-battery action was not changed: the administrator password was not given"))
     );
+    // Keep awake is the bar's (the user unit keep-awake.service on the session bus: tests/ui/test_keep_awake.py
+    // drives it from both surfaces); without a session bus the page says why it cannot change it.
     assert!(!power.keeping_awake());
-    power.keep_awake(true).unwrap();
-    power.keep_awake(true).unwrap(); // a second switch-on keeps one lock
-    let inhibits = services.calls().iter().filter(|(m, _)| m == "Inhibit").count();
-    assert_eq!(inhibits, 1);
-    assert!(
-        services.calls().contains(&(
-            "Inhibit".to_owned(),
-            "('idle', 'NeoDesk', 'Keep awake is on in Settings', 'block')".to_owned()
-        ))
+    assert_eq!(
+        power.keep_awake(true),
+        Err(SettingError::new("keep awake could not be turned on: the session bus is not available"))
     );
-    assert!(power.keeping_awake());
-    {
-        let locks = LOCKS.lock().unwrap();
-        assert!(!released(locks.last().unwrap()), "the lock is held while keep awake is on");
-    }
-    power.keep_awake(false).unwrap();
     assert!(!power.keeping_awake());
-    let locks = LOCKS.lock().unwrap();
-    // The lock is released once every copy of its descriptor is closed. Ours closes now; the stand-in logind runs in
-    // this process, and GDBus closes the copy in the reply it sent on its own worker thread, a moment after the
-    // reply went out (measured: up to 0.2 ms after keep awake was switched off, in 1 run of 10 on a busy machine;
-    // real logind's copy is in logind). So the test waits for the end of the pipe, briefly: a lock still held then
-    // was leaked, and would keep the machine awake.
-    let deadline = Instant::now() + RELEASE;
-    while !released(locks.last().unwrap()) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert!(released(locks.last().unwrap()), "switching it off closes the lock");
     let missing = Power::new(
         LazyBus::of(connect(&bus)),
         no_helper(),
         PowerFiles { power_supply: scratch.path().join("nothing"), ..PowerFiles::default() },
+        no_session(),
     );
     assert_eq!(missing.charge_limit(), None);
 }
@@ -413,7 +366,7 @@ fn power_reads_upower_switches_profiles_and_holds_one_idle_lock() {
 #[test]
 fn a_missing_upower_is_reported_and_profiles_are_empty() {
     let bus = private_bus();
-    let power = Power::new(LazyBus::of(connect(&bus)), no_helper(), PowerFiles::default());
+    let power = Power::new(LazyBus::of(connect(&bus)), no_helper(), PowerFiles::default(), no_session());
     let refused = power.battery().unwrap_err();
     assert!(refused.0.starts_with("org.freedesktop.UPower did not answer: GDBus.Error:"), "{refused}");
     assert_eq!(power.profiles(), Vec::<String>::new());
@@ -422,6 +375,7 @@ fn a_missing_upower_is_reported_and_profiles_are_empty() {
         LazyBus::new(Box::new(|| Err(glib::Error::new(gio::IOErrorEnum::NotFound, "no bus here")))),
         no_helper(),
         PowerFiles::default(),
+        no_session(),
     );
     assert_eq!(unreachable.battery(), Err(SettingError::new("the system bus is not available: no bus here")));
 }

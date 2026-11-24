@@ -5,10 +5,14 @@
 //! the file, line, key and expected value, and nothing runs on an invalid config. The file, the defaults, the
 //! messages and the rendered text are the same as the Python implementation's, byte for byte, so both read and
 //! write the same file while NeoDesk moves to native code.
+//!
+//! A key whose minimum was raised (`glass_blur`: glass is always frosted) reads a value below it as the minimum,
+//! with a warning naming the file, line and key, so a file written before keeps the bar and the desktop running; a
+//! strict reading (`neodesk config check`, [`parse_strict`]) rejects it like any value out of range.
 
 use std::fmt::{self, Write};
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use crate::{paths, pyrepr};
@@ -37,6 +41,14 @@ pub const NOTIFICATION_POSITIONS: &[&str] =
 pub const PREVIEW_FITS: &[&str] = &["fill", "fit", "center", "stretch"];
 
 const FILE_HEADER: &str = "# NeoDesk configuration. NeoDesk Settings rewrites this file; values you edit are kept.";
+/// The lowest glass blur proven to frost (`tests/ui/test_glass.py`, GTK 4.24.1 on Hyprland 0.57.1): 9 px and below
+/// show clear glass, 10 px and above frost alike, whatever Hyprland's own blur size. Owner, 2026-11-23: "minimum
+/// blur, not 0".
+pub const GLASS_BLUR_MIN: i64 = 10;
+/// The highest glass blur.
+pub const GLASS_BLUR_MAX: i64 = 48;
+/// The keys whose minimum was raised: a whole number below it is read as the minimum unless reading strictly.
+const SETTLED: &[(&str, &str)] = &[("appearance", "glass_blur")];
 
 /// The config file is unreadable, unknown or out of range; the message names file, line and key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,8 +327,8 @@ section! {
             "Animation level; 'reduced' and 'off' turn NeoDesk's animations off";
         glass_opacity: f64 = 0.88, Kind::Float(Some((Limit::Float(0.88), Limit::Float(1.0)))),
             "Glass opacity (the minimum keeps text readable over a white wallpaper)";
-        glass_blur: i64 = 22, Kind::Int(Some((Limit::Int(0), Limit::Int(48)))),
-            "Blur behind glass panels in pixels (0 = none)";
+        glass_blur: i64 = 22, Kind::Int(Some((Limit::Int(GLASS_BLUR_MIN), Limit::Int(GLASS_BLUR_MAX)))),
+            "Blur behind glass panels in pixels; glass is always frosted";
         corner_radius: i64 = 24, Kind::Int(Some((Limit::Int(6), Limit::Int(36)))),
             "Corner radius of NeoDesk panels in pixels";
         themed_surfaces: Vec<String> = list(THEMED_SURFACES), Kind::List(Some(THEMED_SURFACES)),
@@ -640,12 +652,53 @@ fn check(value: &toml::Value, kind: Kind) -> Result<Value, ConfigError> {
     }
 }
 
-/// Build a Config from TOML `text` read from `path`.
+/// A config file as read: the settings, and the values read as their minimum (one warning each).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed {
+    /// The settings.
+    pub config: Config,
+    /// What was read as a key's minimum, and where (`file:line: section.key: …`).
+    pub warnings: Vec<String>,
+}
+
+/// The minimum, for a whole number below the raised minimum of `section.key` (None: checked as it is).
+fn settled(section: &str, key: &str, kind: Kind, value: &toml::Value) -> Option<i64> {
+    let (Kind::Int(Some((Limit::Int(low), _))), toml::Value::Integer(number)) = (kind, value) else { return None };
+    (SETTLED.contains(&(section, key)) && *number < low).then_some(low)
+}
+
+/// Write each warning to standard error, as the Python implementation logged them.
+fn report(parsed: Parsed) -> Config {
+    let mut err = io::stderr().lock();
+    for warning in &parsed.warnings {
+        let _ = writeln!(err, "{warning}");
+    }
+    parsed.config
+}
+
+/// Build a Config from TOML `text` read from `path`; a value below a raised minimum is read as the minimum (the
+/// warning goes to standard error).
 ///
 /// # Errors
 /// The text is not TOML, or has an unknown table or key, or a value that is not valid for its key; the message
 /// names the file, line and key.
 pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
+    read(text, path, false).map(report)
+}
+
+/// [`parse`], rejecting a value below a raised minimum like any value out of range (`neodesk config check`).
+///
+/// # Errors
+/// As [`parse`], and a value below its key's minimum.
+pub fn parse_strict(text: &str, path: &Path) -> Result<Config, ConfigError> {
+    read(text, path, true).map(|parsed| parsed.config)
+}
+
+/// [`parse`] (or with `strict`, [`parse_strict`]), with the warnings returned instead of written.
+///
+/// # Errors
+/// As [`parse`].
+pub fn read(text: &str, path: &Path, strict: bool) -> Result<Parsed, ConfigError> {
     let raw: toml::Table = match toml::from_str(text) {
         Ok(table) => table,
         Err(err) => {
@@ -662,6 +715,7 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
         ));
     }
     let mut config = Config::default();
+    let mut warnings = Vec::new();
     for section in SECTIONS {
         let fields = Config::fields_of(section).unwrap_or_default();
         let empty = toml::Table::new();
@@ -684,7 +738,16 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
             let Some(field) = fields.iter().find(|f| f.name == key.as_str()) else {
                 continue;
             };
-            match check(value, field.kind) {
+            let low = if strict { None } else { settled(section, key, field.kind, value) };
+            if let Some(low) = low {
+                let shown = pyrepr::toml_value(value);
+                warnings.push(format!(
+                    "{}: {shown} is below the minimum; {low} is used",
+                    location(path, text, section, Some(key))
+                ));
+            }
+            let value = low.map_or_else(|| value.clone(), toml::Value::Integer);
+            match check(&value, field.kind) {
                 Ok(checked) => {
                     config.set_checked(section, key, checked);
                 }
@@ -694,7 +757,7 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
             }
         }
     }
-    Ok(config)
+    Ok(Parsed { config, warnings })
 }
 
 fn describe(kind: Kind) -> String {
@@ -746,13 +809,25 @@ pub fn strerror(err: &io::Error) -> String {
 /// # Errors
 /// The file cannot be read or written, or it is not valid (see [`parse`]).
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
+    load_reading(path, false).map(report)
+}
+
+/// [`load`], rejecting a value below a raised minimum (see [`parse_strict`]).
+///
+/// # Errors
+/// As [`load`], and a value below its key's minimum.
+pub fn load_strict(path: &Path) -> Result<Config, ConfigError> {
+    load_reading(path, true).map(|parsed| parsed.config)
+}
+
+fn load_reading(path: &Path, strict: bool) -> Result<Parsed, ConfigError> {
     match fs::read_to_string(path) {
-        Ok(text) => parse(&text, path),
+        Ok(text) => read(&text, path, strict),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             let config = Config::default();
             write(&config, path)
                 .or_else(|err| error(format!("{}: cannot write config: {}", path.display(), strerror(&err))))?;
-            Ok(config)
+            Ok(Parsed { config, warnings: Vec::new() })
         }
         Err(err) => error(format!("{}: cannot read config: {}", path.display(), strerror(&err))),
     }

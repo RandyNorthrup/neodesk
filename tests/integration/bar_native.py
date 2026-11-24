@@ -2,7 +2,7 @@
 
 ``examples/probe.rs`` (never installed) runs one native source against the test's mocks and prints its state as a JSON
 line on every change; the classes here read those lines and offer the attributes and methods of the Python sources
-(``audio.Audio``, ``bluez.BlueZ``, ``power.Power`` and ``power.KeepAwake``), so a scenario runs unchanged against
+(``audio.Audio``, ``bluez.BlueZ``, ``power.Power`` and ``keep_awake.KeepAwake``), so a scenario runs unchanged against
 either implementation.
 """
 
@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from neodesk.bar import audio, bluez, power, text
+from neodesk import keep_awake
+from neodesk.bar import audio, bluez, text
 from tests.ui import native_bar
 
 type Json = dict[str, Any]
@@ -208,7 +209,7 @@ class NativeBlueZ:
 
 @dataclass
 class NativePower:
-    """The native UPower and power-profiles source and keep awake, as ``power.Power`` and ``power.KeepAwake``."""
+    """The native UPower and power-profiles source and keep awake, as ``power.Power`` and ``keep_awake.KeepAwake``."""
 
     probe: Probe
 
@@ -235,9 +236,9 @@ class NativePower:
         self.probe.send("profile", profile)
 
     @property
-    def state(self) -> power.Awake | None:
+    def state(self) -> keep_awake.Awake | None:
         value = self._state().get("awake")
-        return power.Awake(value["until"], lid=value["lid"], choice=value["choice"]) if value else None
+        return keep_awake.Awake(value["until"], lid=value["lid"], choice=value["choice"]) if value else None
 
     @property
     def lid_preference(self) -> bool:
