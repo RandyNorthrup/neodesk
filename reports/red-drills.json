@@ -4806,14 +4806,14 @@
       ],
       "expected": "drive_letters::tests::a_replugged_drive_keeps_its_letter \\.\\.\\. FAILED",
       "baseline_exit": 0,
-      "mutated_sha256": "9448bde5ea60dd0488b7853f506e00efec7353b8b27364cce7dbd92df3b1e591",
+      "mutated_sha256": "c8c7aa595254177dd1b38b60881087a82be234fbf82b3b279ea9eab174a3edbd",
       "mutated_exit": 101,
       "observed": "drive_letters::tests::a_replugged_drive_keeps_its_letter ... FAILED",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 102.3,
-      "source_revision": "8052c30a9245806a6b813706b16d52d5e98ea929+uncommitted"
+      "seconds": 98.5,
+      "source_revision": "35edbbe19c0876171cbb1caefdebaf40e542882d+uncommitted"
     },
     "explorer-drive-letter-state-rejects-duplicates": {
       "name": "explorer-drive-letter-state-rejects-duplicates",
@@ -4830,14 +4830,14 @@
       ],
       "expected": "drive_letters::tests::garbled_state_files_are_rejected_with_the_line \\.\\.\\. FAILED",
       "baseline_exit": 0,
-      "mutated_sha256": "31fa87e5b20ffc86b2179a38f7466ca3a47f8341b0aafddfd14646183e78a632",
+      "mutated_sha256": "f002b682dedeebb729e95a139f4b3e123ab8bee9fe703a6719c38ef2a7a8eaec",
       "mutated_exit": 101,
       "observed": "drive_letters::tests::garbled_state_files_are_rejected_with_the_line ... FAILED",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 1.4,
-      "source_revision": "8052c30a9245806a6b813706b16d52d5e98ea929+uncommitted"
+      "seconds": 1.5,
+      "source_revision": "35edbbe19c0876171cbb1caefdebaf40e542882d+uncommitted"
     }
   }
 }
