@@ -434,14 +434,28 @@ def lit_by_this_computer() -> str | None:
     return owner[1] if owner is not None else "eDP-1"
 
 
-@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
-def test_brightness_shows_only_for_the_screen_it_lights(implementation: str, tmp_path: Path) -> None:
+MENU = ("combo box", "toggle button")
+BUILT_IN, ACER = "Apple Computer Inc Color LCD", "Acer Technologies V226HQL"  # the Screen menu's choices
+
+
+def choose(shell: Shell, menu: str, key: str) -> None:
+    """In the menu showing ``menu``, move to the next choice ``key`` (Down or Up) from it and take it."""
+    tab_to(shell, menu, ("toggle button",))
+    shell.key("Return")  # the menu opens on its choice
+    shell.key(key)
+    shell.key("Return")
+
+
+def test_brightness_shows_only_for_the_screen_it_lights(tmp_path: Path) -> None:
     """The Screen section changes the screen chosen in it; Brightness is the backlight's (the owner's Acer has none).
 
     With the Acer V226HQL on DP-1 chosen, a Brightness row read as the Acer's brightness and changed the laptop's.
+    The native process only: once a menu of the Python reference's has been used from the keyboard, its accessibility
+    tree no longer answers and the host stops serving requests (GTK 4.24.1's accessibility root, docs/native/shell.md);
+    the reference's row is proven in-process (settings_behaviour.py, "a row shown only for some screens").
     """
     lit = lit_by_this_computer()
-    with session(tmp_path, IMPLEMENTATIONS[implementation], LAPTOP_AND_ACER) as run:
+    with session(tmp_path, None, LAPTOP_AND_ACER) as run:
         shell = run.shell
         open_page(shell, "display", "Resolution")
 
@@ -449,15 +463,10 @@ def test_brightness_shows_only_for_the_screen_it_lights(implementation: str, tmp
             return node(shell, "Brightness", ("slider",)) is not None
 
         assert wait_for(lambda: brightness() == (lit == "eDP-1")), "the built-in screen is chosen first"
-        tab_to(shell, "Screen", ("combo box",))
-        shell.key("Return")  # the menu opens on the screen chosen
-        shell.key("Down")
-        shell.key("Return")
-        assert wait_for(lambda: node(shell, "1920 x 1080", ("label",)) is not None), "the Acer is chosen"
+        choose(shell, BUILT_IN, "Down")  # a menu names itself after its choice
+        assert wait_for(lambda: node(shell, "1920 x 1080", MENU) is not None), "the Acer is chosen"
         time.sleep(SETTLE_S)
         assert not brightness(), "no Brightness row for the Acer"
-        shell.key("Return")
-        shell.key("Up")
-        shell.key("Return")
-        assert wait_for(lambda: node(shell, "2560 x 1600", ("label",)) is not None), "the built-in screen again"
+        choose(shell, ACER, "Up")
+        assert wait_for(lambda: node(shell, "2560 x 1600", MENU) is not None), "the built-in screen again"
         assert wait_for(lambda: brightness() == (lit == "eDP-1")), "its Brightness row is back"

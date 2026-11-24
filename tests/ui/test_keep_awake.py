@@ -40,6 +40,8 @@ MANAGER = "org.freedesktop.systemd1.Manager"
 SETTINGS_WAIT_S = 30.0  # a ceiling against a hang: the desktop process starts and builds the page
 REQUEST_S = 10.0
 HOUR_S = 3600
+# The desktop process draws the wallpaper: black, as the bar's tests read its flyouts off a black screen.
+BLACK_WALLPAPER = '\n[wallpaper]\nmode = "colour"\ncolour = "#000000"\n'
 
 
 @pytest.fixture
@@ -66,12 +68,13 @@ def manager(env: dict[str, str]) -> Any:  # noqa: ANN401 - dbus-python is untype
 
 def unit_runs(env: dict[str, str]) -> bool:
     """Whether keep-awake.service runs, as systemd says."""
+    bus = dbus.bus.BusConnection(env["DBUS_SESSION_BUS_ADDRESS"])
     try:
         path = dbus.Interface(manager(env), MANAGER).GetUnit(keep_awake.KEEP_AWAKE_UNIT)
+        unit = dbus.Interface(bus.get_object(systemd_user_template.BUS_NAME, path), "org.freedesktop.DBus.Properties")
+        state = unit.Get(systemd_user_template.UNIT_IFACE, "ActiveState")
     except dbus.exceptions.DBusException:
-        return False  # not loaded: a stopped transient unit is collected
-    unit = dbus.bus.BusConnection(env["DBUS_SESSION_BUS_ADDRESS"]).get_object(systemd_user_template.BUS_NAME, path)
-    state = dbus.Interface(unit, "org.freedesktop.DBus.Properties").Get(systemd_user_template.UNIT_IFACE, "ActiveState")
+        return False  # not loaded, or collected between the two calls: a stopped transient unit goes
     return str(state) == "active"
 
 
@@ -134,6 +137,11 @@ class Desktop:
 
         assert wait(opened, SETTINGS_WAIT_S), "Settings opens on its Power page"
 
+    def close(self) -> None:
+        """Settings closed (its dimmed backdrop covers the bar while it is open)."""
+        assert ipc.call(self.socket, ipc.Request("settings", {}), timeout=REQUEST_S) == {"open": False}
+        assert wait(lambda: self.switch() is None, REQUEST_S), "Settings closed"
+
     def flip(self) -> None:
         """Flip the switch, as a click does."""
         assert self._atspi("act", "Keep awake", "switch").returncode == 0, "the switch can be flipped"
@@ -148,68 +156,105 @@ def desktop(drive: Drive, command: list[str], log: Path) -> Iterator[Desktop]:
         started.stop()
 
 
+def another_program_starts_it(env: dict[str, str]) -> None:
+    """What a terminal or desktop-menus does: the unit started through systemd, not through NeoDesk."""
+    properties = dbus.Array(
+        [
+            ("Description", dbus.String("Keep awake until turned off", variant_level=1)),
+            (
+                "ExecStart",
+                dbus.Array(
+                    [("/usr/bin/systemd-inhibit", ["systemd-inhibit", "sleep", "infinity"], False)],
+                    signature="(sasb)",
+                    variant_level=1,
+                ),
+            ),
+        ],
+        signature="(sv)",
+    )
+    aux = dbus.Array([], signature="(sa(sv))")
+    dbus.Interface(manager(env), MANAGER).StartTransientUnit(keep_awake.KEEP_AWAKE_UNIT, "replace", properties, aux)
+
+
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
 def test_the_bar_and_settings_show_and_change_one_keep_awake(
     implementation: str, tmp_path: Path, systemd: dict[str, str]
 ) -> None:
+    """Either surface shows and changes the one state; an open Settings page follows it at once; it outlives a restart.
+
+    Settings' overlay dims the whole output, the bar included, so the bar is driven while Settings is closed.
+    """
     battery = text.battery(sources.battery())
     if not battery:
         pytest.skip("the power flyout opens from the battery item, which shows only on a machine with a battery")
     item = battery.split()[0]
     command = [str(BINARY)] if implementation == "native" else PYTHON_HOST
     log = tmp_path / "desktop.log"
-    with running_bar(implementation, tmp_path, env=systemd) as drive:
+    with running_bar(implementation, tmp_path, config=BLACK_WALLPAPER, env=systemd) as drive:
         with desktop(drive, command, log) as first:
             first.open_power()
             assert first.keeping_awake() is False, "off: no unit runs"
 
-            # The bar turns it on for an hour: Settings shows it at once.
+            # Started or stopped by another program while the page is open: the switch follows at once.
+            another_program_starts_it(systemd)
+            assert wait(lambda: first.keeping_awake() is True), "an open page follows the unit"
+            dbus.Interface(manager(systemd), MANAGER).StopUnit(keep_awake.KEEP_AWAKE_UNIT, "replace")
+            assert wait(lambda: first.keeping_awake() is False), "and follows it going"
+            first.close()
+
+            # The bar turns it on for an hour: Settings shows it.
             reopen(drive, item)
             click_row(drive, "For 1 hour")
             assert wait(lambda: unit_runs(systemd)), "the bar started the unit"
-            assert wait(lambda: first.keeping_awake() is True), "Settings shows the bar's keep awake"
             argv = started_with(systemd)[-1]
-            assert argv[:5] == [
-                "--what=idle:sleep",
-                "--who=Keep awake",
-                argv[2],
-                "--mode=block",
-                "sleep",
-            ]
+            assert argv[:2] == ["--what=idle:sleep", "--who=Keep awake"]
             assert argv[2].startswith("--why=Keep awake until ")
+            assert argv[3:5] == ["--mode=block", "sleep"]
             assert HOUR_S - 60 <= int(argv[5]) <= HOUR_S, "until an hour from now"
+            if flyout_box(drive) is not None:
+                drive.keys("Escape")
+            first.open_power()
+            assert wait(lambda: first.keeping_awake() is True), "Settings shows the bar's keep awake"
 
             # Settings turns it off: the unit goes, and the bar's flyout shows it off.
             first.flip()
             assert wait(lambda: not unit_runs(systemd)), "Settings stopped the unit"
-            assert wait(lambda: first.keeping_awake() is False)
-            drive.keys("Escape")
+            assert wait(lambda: first.keeping_awake() is False), "the switch stays where it was put"
+            first.close()
             reopen(drive, item)
             assert wait(lambda: marked(drive, "Off")), "the bar shows Settings' change"
-
-            # Settings turns it on: until turned off, with the bar's lid choice; the bar shows it.
             drive.keys("Escape")
+
+            # Settings turns it on: until turned off, with the bar's lid choice (off); the bar shows it.
+            first.open_power()
             first.flip()
             assert wait(lambda: unit_runs(systemd)), "Settings started the unit"
-            assert started_with(systemd)[-1][-2:] == ["sleep", "infinity"]
-            assert started_with(systemd)[-1][0] == "--what=idle:sleep", "the lid is left to logind (the default)"
+            assert wait(lambda: first.keeping_awake() is True)
+            argv = started_with(systemd)[-1]
+            assert (argv[0], argv[-2:]) == ("--what=idle:sleep", ["sleep", "infinity"])
+            first.close()
             reopen(drive, item)
             assert wait(lambda: marked(drive, "Until I turn it off")), "the bar shows Settings' keep awake"
 
-            # The bar's lid option still applies at once, and Settings still shows keep awake on.
+            # The bar's lid option still applies at once; Settings still shows keep awake on.
             click_row(drive, "Also with the lid closed")
             assert wait(lambda: started_with(systemd)[-1][0] == "--what=idle:sleep:handle-lid-switch")
             assert wait(lambda: unit_runs(systemd))
-            assert wait(lambda: first.keeping_awake() is True)
             if flyout_box(drive) is not None:
                 drive.keys("Escape")
+            first.open_power()
+            assert wait(lambda: first.keeping_awake() is True)
 
         # The desktop process restarts: keep awake outlives it, as the unit does, and Settings shows it again.
         assert unit_runs(systemd), "the unit outlives the desktop process"
         with desktop(drive, command, log) as second:
             second.open_power()
             assert wait(lambda: second.keeping_awake() is True), "Settings shows it after a restart"
+            second.close()
             reopen(drive, item)
             click_row(drive, "Off")
             assert wait(lambda: not unit_runs(systemd)), "the bar stopped the unit"
-            assert wait(lambda: second.keeping_awake() is False), "Settings shows the bar's change at once"
+            if flyout_box(drive) is not None:
+                drive.keys("Escape")
+            second.open_power()
+            assert wait(lambda: second.keeping_awake() is False), "Settings shows the bar's change"

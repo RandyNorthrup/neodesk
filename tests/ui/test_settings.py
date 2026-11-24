@@ -67,6 +67,7 @@ def test_settings_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
         "a dropdown's menu does not close Settings: True",
         "an unknown page is refused and opens nothing: True",
         "a control that could not be read still takes a change: True",
+        "a row shown only for some screens hides, unread, and comes back: True",
     ]
 
 

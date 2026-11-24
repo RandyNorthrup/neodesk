@@ -124,6 +124,25 @@ def robustness(settings: Settings) -> None:
     readable[0] = True
     widgets(page.root, Gtk.Switch)[0].set_active(True)
     print(f"a control that could not be read still takes a change: {explained and changes == [True]}", flush=True)
+    shown_for()
+
+
+def shown_for() -> None:
+    """A slider shown only for some state (Brightness: the screen whose light it is) hides its row, unread, and back."""
+    shown, values = [True], [50.0]
+    slider = c.Slider("Light", 1, 100, 1, lambda: values[-1], values.append, shown=lambda: shown[0])
+    page = page_view.Page(c.PageSpec("u", "U", "x", lambda: [c.Section("S", [slider])]))
+    scale = widgets(page.root, Gtk.Scale)[0]
+    row = scale.get_parent()
+    assert row is not None
+    first = row.get_visible() and scale.get_value() == values[-1]
+    shown[0], values[-1] = False, 70.0
+    page.refresh()
+    hidden = not row.get_visible() and scale.get_value() == 50.0  # not read while hidden
+    shown[0] = True
+    page.refresh()
+    back = row.get_visible() and scale.get_value() == 70.0
+    print(f"a row shown only for some screens hides, unread, and comes back: {first and hidden and back}", flush=True)
 
 
 def main() -> int:
