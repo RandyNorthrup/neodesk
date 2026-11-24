@@ -6,6 +6,18 @@ path = "crates/neodesk-explorer/src/lib.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/examples/spike_copy.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/examples/spike_drives.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/drive_letters.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/lib.rs"
 licence = "MIT"
 
