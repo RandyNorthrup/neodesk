@@ -4790,6 +4790,54 @@
       "ok": true,
       "seconds": 27.6,
       "source_revision": "e24820a1e45bcc5fb4448b427810c478a904a190+uncommitted"
+    },
+    "explorer-drive-letter-kept-on-replug": {
+      "name": "explorer-drive-letter-kept-on-replug",
+      "claim": "a drive plugged in again keeps the letter it was given (Windows' mount manager remembers it)",
+      "path": "crates/neodesk-explorer-core/src/drive_letters.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer-core",
+        "--locked",
+        "--lib",
+        "drive_letters"
+      ],
+      "expected": "drive_letters::tests::a_replugged_drive_keeps_its_letter \\.\\.\\. FAILED",
+      "baseline_exit": 0,
+      "mutated_sha256": "9448bde5ea60dd0488b7853f506e00efec7353b8b27364cce7dbd92df3b1e591",
+      "mutated_exit": 101,
+      "observed": "drive_letters::tests::a_replugged_drive_keeps_its_letter ... FAILED",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 102.3,
+      "source_revision": "8052c30a9245806a6b813706b16d52d5e98ea929+uncommitted"
+    },
+    "explorer-drive-letter-state-rejects-duplicates": {
+      "name": "explorer-drive-letter-state-rejects-duplicates",
+      "claim": "a state file giving one drive two letters is rejected, naming the line",
+      "path": "crates/neodesk-explorer-core/src/drive_letters.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer-core",
+        "--locked",
+        "--lib",
+        "drive_letters"
+      ],
+      "expected": "drive_letters::tests::garbled_state_files_are_rejected_with_the_line \\.\\.\\. FAILED",
+      "baseline_exit": 0,
+      "mutated_sha256": "31fa87e5b20ffc86b2179a38f7466ca3a47f8341b0aafddfd14646183e78a632",
+      "mutated_exit": 101,
+      "observed": "drive_letters::tests::garbled_state_files_are_rejected_with_the_line ... FAILED",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 1.4,
+      "source_revision": "8052c30a9245806a6b813706b16d52d5e98ea929+uncommitted"
     }
   }
 }

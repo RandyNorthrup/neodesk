@@ -12,6 +12,7 @@ pub mod calendar;
 pub mod culture;
 pub mod dotnet_collation;
 pub mod dotnet_format;
+pub mod drive_letters;
 pub mod grouping;
 pub mod names;
 pub mod natural;

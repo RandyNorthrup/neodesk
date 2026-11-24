@@ -3257,6 +3257,26 @@ DRILLS = [
         _pytest("tests/integration/test_files_conformance_cases.py", "-k", "fresh_run"),
         r"run python -m tests\.conformance\.make_files_cases and commit: \['files_size_cases\.json'\] changed",
     ),
+    # File Explorer drive letters (NAV-13, crates/neodesk-explorer-core/src/drive_letters.rs). The copy builds the
+    # crate from scratch: run with CARGO_BUILD_JOBS=1 on the owner's machine.
+    Drill(
+        "explorer-drive-letter-kept-on-replug",
+        "a drive plugged in again keeps the letter it was given (Windows' mount manager remembers it)",
+        "crates/neodesk-explorer-core/src/drive_letters.rs",
+        "            if let Some(letter) = self.letter_of(&drive.id).filter(|letter| *letter != SYSTEM_LETTER) {",
+        "            if let Some(letter) = None::<char> {",
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--lib", "drive_letters"),
+        r"drive_letters::tests::a_replugged_drive_keeps_its_letter \.\.\. FAILED",
+    ),
+    Drill(
+        "explorer-drive-letter-state-rejects-duplicates",
+        "a state file giving one drive two letters is rejected, naming the line",
+        "crates/neodesk-explorer-core/src/drive_letters.rs",
+        "            if letters.held.values().any(|held| held.id == id) {",
+        "            if letters.held.values().any(|held| held.id == id && held.seen == u64::MAX) {",
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--lib", "drive_letters"),
+        r"drive_letters::tests::garbled_state_files_are_rejected_with_the_line \.\.\. FAILED",
+    ),
 ]
 
 
