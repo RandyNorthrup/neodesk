@@ -2,6 +2,10 @@
 # Generated from the files' headers by tests/explorer_provenance.py (run it with --write); do not edit.
 
 [[file]]
+path = "crates/neodesk-explorer/examples/spike_columnview.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/lib.rs"
 licence = "MIT"
 
