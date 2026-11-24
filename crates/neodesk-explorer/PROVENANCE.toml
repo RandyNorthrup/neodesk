@@ -6,6 +6,10 @@ path = "crates/neodesk-explorer/examples/spike_columnview.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/examples/spike_mica.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/lib.rs"
 licence = "MIT"
 

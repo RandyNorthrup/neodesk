@@ -1,7 +1,297 @@
 {
+  "columnview": {
+    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.columnview report.json",
+    "decision": "Lazy Vec-backed GListModel, sorting and inserts in Rust, chunked enumeration; budgets to confirm on an idle machine.",
+    "result": [
+      {
+        "all_items_on_screen_ms": 551.97,
+        "chunk": 10000,
+        "first_chunk_added_ms": 414.62,
+        "first_screen_items": 10000,
+        "first_screen_ms": 551.97,
+        "inserts_ms": 1229.06,
+        "inserts_to_frame_ms": 1235.71,
+        "items": 10000,
+        "load_after": 4.05,
+        "load_before": 3.98,
+        "model": "store",
+        "rss_kib_end": 155252,
+        "rss_kib_loaded": 154116,
+        "rss_kib_start": 39848,
+        "scroll_fps": 61.3,
+        "scroll_frame_ms_max": 18.962,
+        "scroll_frame_ms_median": 16.303,
+        "scroll_frame_ms_p95": 16.818,
+        "scroll_frames": 240,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 120.74,
+        "sort_to_frame_ms": 158.2
+      },
+      {
+        "all_items_on_screen_ms": 617.49,
+        "chunk": 1000,
+        "first_chunk_added_ms": 335.61,
+        "first_screen_items": 1000,
+        "first_screen_ms": 475.4,
+        "inserts_ms": 76.82,
+        "inserts_to_frame_ms": 80.89,
+        "items": 10000,
+        "load_after": 4.12,
+        "load_before": 4.05,
+        "model": "lazy",
+        "rss_kib_end": 157896,
+        "rss_kib_loaded": 152452,
+        "rss_kib_start": 39844,
+        "scroll_fps": 61.3,
+        "scroll_frame_ms_max": 21.228,
+        "scroll_frame_ms_median": 16.29,
+        "scroll_frame_ms_p95": 16.668,
+        "scroll_frames": 240,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 257.96,
+        "sort_to_frame_ms": 365.4
+      },
+      {
+        "all_items_on_screen_ms": 963.63,
+        "chunk": 100000,
+        "first_chunk_added_ms": 843.81,
+        "first_screen_items": 100000,
+        "first_screen_ms": 963.63,
+        "inserts_ms": 3270.52,
+        "inserts_to_frame_ms": 3277.99,
+        "items": 100000,
+        "load_after": 3.95,
+        "load_before": 4.12,
+        "model": "store",
+        "rss_kib_end": 190956,
+        "rss_kib_loaded": 187800,
+        "rss_kib_start": 39832,
+        "scroll_fps": 61.6,
+        "scroll_frame_ms_max": 17.597,
+        "scroll_frame_ms_median": 16.288,
+        "scroll_frame_ms_p95": 16.605,
+        "scroll_frames": 240,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 1184.14,
+        "sort_to_frame_ms": 1221.61
+      },
+      {
+        "all_items_on_screen_ms": 525.69,
+        "chunk": 100000,
+        "first_chunk_added_ms": 400.37,
+        "first_screen_items": 100000,
+        "first_screen_ms": 525.69,
+        "inserts_ms": 100.46,
+        "inserts_to_frame_ms": 113.82,
+        "items": 100000,
+        "load_after": 3.87,
+        "load_before": 3.95,
+        "model": "lazy",
+        "rss_kib_end": 176972,
+        "rss_kib_loaded": 171636,
+        "rss_kib_start": 40116,
+        "scroll_fps": 61.6,
+        "scroll_frame_ms_max": 17.183,
+        "scroll_frame_ms_median": 16.286,
+        "scroll_frame_ms_p95": 16.545,
+        "scroll_frames": 240,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 1123.79,
+        "sort_to_frame_ms": 1229.5
+      },
+      {
+        "all_items_on_screen_ms": 753.05,
+        "chunk": 5000,
+        "first_chunk_added_ms": 314.0,
+        "first_screen_items": 5000,
+        "first_screen_ms": 442.59,
+        "inserts_ms": 103.73,
+        "inserts_to_frame_ms": 118.34,
+        "items": 100000,
+        "load_after": 3.72,
+        "load_before": 3.87,
+        "model": "lazy",
+        "rss_kib_end": 176504,
+        "rss_kib_loaded": 171128,
+        "rss_kib_start": 39688,
+        "scroll_fps": 61.4,
+        "scroll_frame_ms_max": 17.669,
+        "scroll_frame_ms_median": 16.303,
+        "scroll_frame_ms_p95": 16.637,
+        "scroll_frames": 240,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 940.8,
+        "sort_to_frame_ms": 1039.8
+      }
+    ],
+    "status": "functional run only (debug build, load 3.7-4.1); idle release timings not taken: machine busy"
+  },
+  "mica": {
+    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.mica reports/files-spike-mica.json",
+    "decision": "File Explorer draws Mica itself: the wallpaper covering the monitor, blurred once on the GPU into a texture per wallpaper and monitor (GskRenderer.render_texture of a blur node), cropped at the window's position each frame, then a luminosity blend with the tint and the tint at its opacity. The position is read from Hyprland's socket (no move event exists) while the window may be moving; opacities need a Windows capture or the owner's eye.",
+    "result": {
+      "load_after": 2.19,
+      "load_before": 1.92,
+      "variants": [
+        {
+          "follows_moves": true,
+          "frame_interval_ms": {
+            "max": 17.49,
+            "median": 16.67
+          },
+          "hue_error_degrees": [
+            3.8,
+            0.6,
+            0.9,
+            1.1,
+            2.6,
+            3.8
+          ],
+          "kind": "mica",
+          "move_to_frame_ms": {
+            "each": [
+              52.2,
+              49.6,
+              36.0,
+              24.2,
+              34.2
+            ],
+            "max": 52.2,
+            "median": 36.0
+          },
+          "paint_ms": {
+            "frames": 120,
+            "max": 0.16,
+            "median": 0.09,
+            "p95": 0.11
+          },
+          "radius": 60,
+          "rss_mb": 143.7,
+          "screenshot": "/tmp/neodesk-spikes/mica-live-mica-dark.png",
+          "strategy": "live",
+          "theme": "dark"
+        },
+        {
+          "follows_moves": true,
+          "frame_interval_ms": {
+            "max": 17.9,
+            "median": 16.66
+          },
+          "hue_error_degrees": [
+            3.8,
+            0.6,
+            0.9,
+            1.1,
+            2.6,
+            3.8
+          ],
+          "kind": "mica",
+          "move_to_frame_ms": {
+            "each": [
+              38.0,
+              24.8,
+              39.2,
+              31.7,
+              32.6
+            ],
+            "max": 39.2,
+            "median": 32.6
+          },
+          "paint_ms": {
+            "frames": 120,
+            "max": 0.16,
+            "median": 0.08,
+            "p95": 0.1
+          },
+          "radius": 60,
+          "rss_mb": 145.1,
+          "screenshot": "/tmp/neodesk-spikes/mica-baked-mica-dark.png",
+          "strategy": "baked",
+          "theme": "dark"
+        },
+        {
+          "follows_moves": true,
+          "frame_interval_ms": {
+            "max": 23.98,
+            "median": 16.67
+          },
+          "hue_error_degrees": [
+            1.3,
+            0.6,
+            1.4,
+            0.5,
+            1.9,
+            1.3
+          ],
+          "kind": "alt",
+          "move_to_frame_ms": {
+            "each": [
+              58.5,
+              29.8,
+              29.6,
+              40.0,
+              33.1
+            ],
+            "max": 58.5,
+            "median": 33.1
+          },
+          "paint_ms": {
+            "frames": 120,
+            "max": 0.15,
+            "median": 0.07,
+            "p95": 0.11
+          },
+          "radius": 60,
+          "rss_mb": 145.3,
+          "screenshot": "/tmp/neodesk-spikes/mica-baked-alt-dark.png",
+          "strategy": "baked",
+          "theme": "dark"
+        },
+        {
+          "follows_moves": true,
+          "frame_interval_ms": {
+            "max": 22.66,
+            "median": 16.67
+          },
+          "hue_error_degrees": [
+            0.8,
+            2.6,
+            1.9,
+            4.6,
+            1.9,
+            0.8
+          ],
+          "kind": "mica",
+          "move_to_frame_ms": {
+            "each": [
+              22.5,
+              34.7,
+              28.5,
+              34.2,
+              32.9
+            ],
+            "max": 34.7,
+            "median": 32.9
+          },
+          "paint_ms": {
+            "frames": 120,
+            "max": 0.17,
+            "median": 0.08,
+            "p95": 0.15
+          },
+          "radius": 60,
+          "rss_mb": 145.1,
+          "screenshot": "/tmp/neodesk-spikes/mica-baked-mica-light.png",
+          "strategy": "baked",
+          "theme": "light"
+        }
+      ]
+    },
+    "status": "done (nested Hyprland, debug build, load ~2: timings indicative)"
+  },
   "minimise": {
     "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.minimise_special report.json",
-    "status": "done (timings indicative: load ~3)",
+    "decision": "File Explorer moves its own window to special:minimized with Hyprland's Lua dispatcher and restores it to the remembered workspace + focus; dock and switcher find it by workspace name; xdg_toplevel.set_minimized is not delivered to Hyprland 0.57's window.minimize hook.",
     "result": {
       "after": {
         "at": [
@@ -145,17 +435,17 @@
       "window_answer_while_minimised": "ticks 201 entry 'typed before minimising'",
       "window_said": "ticks 273 entry 'typed before minimising' sent True"
     },
-    "decision": "File Explorer moves its own window to special:minimized with Hyprland's Lua dispatcher and restores it to the remembered workspace + focus; dock and switcher find it by workspace name; xdg_toplevel.set_minimized is not delivered to Hyprland 0.57's window.minimize hook."
+    "status": "done (timings indicative: load ~3)"
   },
   "portal": {
     "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.portal_filechooser report.json",
-    "status": "done",
+    "decision": "Phase 5: File Explorer implements org.freedesktop.impl.portal.FileChooser; migrate sets the FileChooser line in hyprland-portals.conf plus GTK_USE_PORTAL=1 and GDK_DEBUG=portals; Chrome/Electron need nothing; Qt not reached yet (to investigate).",
     "result": [
       {
         "client": "gtk4",
         "env": {},
-        "reached_backend": false,
         "got_the_file": false,
+        "reached_backend": false,
         "windows_when_waiting": [
           "GTK 4 client",
           "Spike open (GTK 4)"
@@ -166,8 +456,8 @@
         "env": {
           "GDK_DEBUG": "portals"
         },
-        "reached_backend": true,
         "got_the_file": true,
+        "reached_backend": true,
         "windows_when_waiting": [
           "GTK 4 client"
         ]
@@ -175,8 +465,8 @@
       {
         "client": "gtk3",
         "env": {},
-        "reached_backend": false,
         "got_the_file": false,
+        "reached_backend": false,
         "windows_when_waiting": [
           "Spike open (GTK 3)"
         ]
@@ -186,15 +476,15 @@
         "env": {
           "GTK_USE_PORTAL": "1"
         },
-        "reached_backend": true,
         "got_the_file": true,
+        "reached_backend": true,
         "windows_when_waiting": []
       },
       {
         "client": "zenity",
         "env": {},
-        "reached_backend": false,
         "got_the_file": false,
+        "reached_backend": false,
         "windows_when_waiting": [
           "zenity"
         ]
@@ -204,8 +494,8 @@
         "env": {
           "QT_QPA_PLATFORM": "offscreen"
         },
-        "reached_backend": false,
         "got_the_file": false,
+        "reached_backend": false,
         "windows_when_waiting": []
       },
       {
@@ -214,8 +504,8 @@
           "QT_QPA_PLATFORM": "offscreen",
           "QT_QPA_PLATFORMTHEME": "xdgdesktopportal"
         },
-        "reached_backend": false,
         "got_the_file": false,
+        "reached_backend": false,
         "windows_when_waiting": []
       },
       {
@@ -224,8 +514,8 @@
           "QT_QPA_PLATFORM": "offscreen",
           "QT_QPA_PLATFORMTHEME": "qt5ct"
         },
-        "reached_backend": false,
         "got_the_file": false,
+        "reached_backend": false,
         "windows_when_waiting": []
       },
       {
@@ -233,8 +523,8 @@
         "env": {
           "QT_QPA_PLATFORM": "wayland"
         },
-        "reached_backend": false,
         "got_the_file": false,
+        "reached_backend": false,
         "windows_when_waiting": [
           "Spike open (Qt)"
         ]
@@ -245,8 +535,8 @@
           "QT_QPA_PLATFORM": "wayland",
           "QT_QPA_PLATFORMTHEME": "xdgdesktopportal"
         },
-        "reached_backend": false,
         "got_the_file": false,
+        "reached_backend": false,
         "windows_when_waiting": [
           "Spike open (Qt)"
         ]
@@ -257,8 +547,8 @@
           "QT_QPA_PLATFORM": "wayland",
           "QT_QPA_PLATFORMTHEME": "qt5ct"
         },
-        "reached_backend": false,
         "got_the_file": false,
+        "reached_backend": false,
         "windows_when_waiting": [
           "Spike open (Qt)"
         ]
@@ -266,8 +556,8 @@
       {
         "client": "electron",
         "env": {},
-        "reached_backend": true,
         "got_the_file": true,
+        "reached_backend": true,
         "windows_when_waiting": []
       },
       {
@@ -275,15 +565,15 @@
         "env": {
           "GTK_USE_PORTAL": "1"
         },
-        "reached_backend": true,
         "got_the_file": true,
+        "reached_backend": true,
         "windows_when_waiting": []
       },
       {
         "client": "chrome",
         "env": {},
-        "reached_backend": true,
         "got_the_file": true,
+        "reached_backend": true,
         "windows_when_waiting": [
           "chosen chosen.txt - Google Chrome"
         ]
@@ -293,144 +583,13 @@
         "env": {
           "GTK_USE_PORTAL": "1"
         },
-        "reached_backend": true,
         "got_the_file": true,
+        "reached_backend": true,
         "windows_when_waiting": [
           "chosen chosen.txt - Google Chrome"
         ]
       }
     ],
-    "decision": "Phase 5: File Explorer implements org.freedesktop.impl.portal.FileChooser; migrate sets the FileChooser line in hyprland-portals.conf plus GTK_USE_PORTAL=1 and GDK_DEBUG=portals; Chrome/Electron need nothing; Qt not reached yet (to investigate)."
-  },
-  "columnview": {
-    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.columnview report.json",
-    "status": "functional run only (debug build, load 3.7-4.1); idle release timings not taken: machine busy",
-    "result": [
-      {
-        "model": "store",
-        "items": 10000,
-        "chunk": 10000,
-        "rss_kib_start": 39848,
-        "first_chunk_added_ms": 414.62,
-        "first_screen_ms": 551.97,
-        "first_screen_items": 10000,
-        "all_items_on_screen_ms": 551.97,
-        "rss_kib_loaded": 154116,
-        "scroll_frames": 240,
-        "scroll_fps": 61.3,
-        "scroll_frame_ms_median": 16.303,
-        "scroll_frame_ms_p95": 16.818,
-        "scroll_frame_ms_max": 18.962,
-        "scroll_reached_px": 9600.0,
-        "sort_call_ms": 120.74,
-        "sort_to_frame_ms": 158.2,
-        "inserts_ms": 1229.06,
-        "inserts_to_frame_ms": 1235.71,
-        "rss_kib_end": 155252,
-        "load_before": 3.98,
-        "load_after": 4.05
-      },
-      {
-        "model": "lazy",
-        "items": 10000,
-        "chunk": 1000,
-        "rss_kib_start": 39844,
-        "first_chunk_added_ms": 335.61,
-        "first_screen_ms": 475.4,
-        "first_screen_items": 1000,
-        "all_items_on_screen_ms": 617.49,
-        "rss_kib_loaded": 152452,
-        "scroll_frames": 240,
-        "scroll_fps": 61.3,
-        "scroll_frame_ms_median": 16.29,
-        "scroll_frame_ms_p95": 16.668,
-        "scroll_frame_ms_max": 21.228,
-        "scroll_reached_px": 9600.0,
-        "sort_call_ms": 257.96,
-        "sort_to_frame_ms": 365.4,
-        "inserts_ms": 76.82,
-        "inserts_to_frame_ms": 80.89,
-        "rss_kib_end": 157896,
-        "load_before": 4.05,
-        "load_after": 4.12
-      },
-      {
-        "model": "store",
-        "items": 100000,
-        "chunk": 100000,
-        "rss_kib_start": 39832,
-        "first_chunk_added_ms": 843.81,
-        "first_screen_ms": 963.63,
-        "first_screen_items": 100000,
-        "all_items_on_screen_ms": 963.63,
-        "rss_kib_loaded": 187800,
-        "scroll_frames": 240,
-        "scroll_fps": 61.6,
-        "scroll_frame_ms_median": 16.288,
-        "scroll_frame_ms_p95": 16.605,
-        "scroll_frame_ms_max": 17.597,
-        "scroll_reached_px": 9600.0,
-        "sort_call_ms": 1184.14,
-        "sort_to_frame_ms": 1221.61,
-        "inserts_ms": 3270.52,
-        "inserts_to_frame_ms": 3277.99,
-        "rss_kib_end": 190956,
-        "load_before": 4.12,
-        "load_after": 3.95
-      },
-      {
-        "model": "lazy",
-        "items": 100000,
-        "chunk": 100000,
-        "rss_kib_start": 40116,
-        "first_chunk_added_ms": 400.37,
-        "first_screen_ms": 525.69,
-        "first_screen_items": 100000,
-        "all_items_on_screen_ms": 525.69,
-        "rss_kib_loaded": 171636,
-        "scroll_frames": 240,
-        "scroll_fps": 61.6,
-        "scroll_frame_ms_median": 16.286,
-        "scroll_frame_ms_p95": 16.545,
-        "scroll_frame_ms_max": 17.183,
-        "scroll_reached_px": 9600.0,
-        "sort_call_ms": 1123.79,
-        "sort_to_frame_ms": 1229.5,
-        "inserts_ms": 100.46,
-        "inserts_to_frame_ms": 113.82,
-        "rss_kib_end": 176972,
-        "load_before": 3.95,
-        "load_after": 3.87
-      },
-      {
-        "model": "lazy",
-        "items": 100000,
-        "chunk": 5000,
-        "rss_kib_start": 39688,
-        "first_chunk_added_ms": 314.0,
-        "first_screen_ms": 442.59,
-        "first_screen_items": 5000,
-        "all_items_on_screen_ms": 753.05,
-        "rss_kib_loaded": 171128,
-        "scroll_frames": 240,
-        "scroll_fps": 61.4,
-        "scroll_frame_ms_median": 16.303,
-        "scroll_frame_ms_p95": 16.637,
-        "scroll_frame_ms_max": 17.669,
-        "scroll_reached_px": 9600.0,
-        "sort_call_ms": 940.8,
-        "sort_to_frame_ms": 1039.8,
-        "inserts_ms": 103.73,
-        "inserts_to_frame_ms": 118.34,
-        "rss_kib_end": 176504,
-        "load_before": 3.87,
-        "load_after": 3.72
-      }
-    ],
-    "decision": "Lazy Vec-backed GListModel, sorting and inserts in Rust, chunked enumeration; budgets to confirm on an idle machine."
-  },
-  "mica": {
-    "status": "not done",
-    "decision": "Drawn by File Explorer from the wallpaper; tint colours from WinUI resources; opacities and blur strategy open; position must be queried (no geometry events in Hyprland 0.57)."
+    "status": "done"
   }
 }

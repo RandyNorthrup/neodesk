@@ -1,0 +1,158 @@
+{
+  "load_after": 2.19,
+  "load_before": 1.92,
+  "variants": [
+    {
+      "follows_moves": true,
+      "frame_interval_ms": {
+        "max": 17.49,
+        "median": 16.67
+      },
+      "hue_error_degrees": [
+        3.8,
+        0.6,
+        0.9,
+        1.1,
+        2.6,
+        3.8
+      ],
+      "kind": "mica",
+      "move_to_frame_ms": {
+        "each": [
+          52.2,
+          49.6,
+          36.0,
+          24.2,
+          34.2
+        ],
+        "max": 52.2,
+        "median": 36.0
+      },
+      "paint_ms": {
+        "frames": 120,
+        "max": 0.16,
+        "median": 0.09,
+        "p95": 0.11
+      },
+      "radius": 60,
+      "rss_mb": 143.7,
+      "screenshot": "/tmp/neodesk-spikes/mica-live-mica-dark.png",
+      "strategy": "live",
+      "theme": "dark"
+    },
+    {
+      "follows_moves": true,
+      "frame_interval_ms": {
+        "max": 17.9,
+        "median": 16.66
+      },
+      "hue_error_degrees": [
+        3.8,
+        0.6,
+        0.9,
+        1.1,
+        2.6,
+        3.8
+      ],
+      "kind": "mica",
+      "move_to_frame_ms": {
+        "each": [
+          38.0,
+          24.8,
+          39.2,
+          31.7,
+          32.6
+        ],
+        "max": 39.2,
+        "median": 32.6
+      },
+      "paint_ms": {
+        "frames": 120,
+        "max": 0.16,
+        "median": 0.08,
+        "p95": 0.1
+      },
+      "radius": 60,
+      "rss_mb": 145.1,
+      "screenshot": "/tmp/neodesk-spikes/mica-baked-mica-dark.png",
+      "strategy": "baked",
+      "theme": "dark"
+    },
+    {
+      "follows_moves": true,
+      "frame_interval_ms": {
+        "max": 23.98,
+        "median": 16.67
+      },
+      "hue_error_degrees": [
+        1.3,
+        0.6,
+        1.4,
+        0.5,
+        1.9,
+        1.3
+      ],
+      "kind": "alt",
+      "move_to_frame_ms": {
+        "each": [
+          58.5,
+          29.8,
+          29.6,
+          40.0,
+          33.1
+        ],
+        "max": 58.5,
+        "median": 33.1
+      },
+      "paint_ms": {
+        "frames": 120,
+        "max": 0.15,
+        "median": 0.07,
+        "p95": 0.11
+      },
+      "radius": 60,
+      "rss_mb": 145.3,
+      "screenshot": "/tmp/neodesk-spikes/mica-baked-alt-dark.png",
+      "strategy": "baked",
+      "theme": "dark"
+    },
+    {
+      "follows_moves": true,
+      "frame_interval_ms": {
+        "max": 22.66,
+        "median": 16.67
+      },
+      "hue_error_degrees": [
+        0.8,
+        2.6,
+        1.9,
+        4.6,
+        1.9,
+        0.8
+      ],
+      "kind": "mica",
+      "move_to_frame_ms": {
+        "each": [
+          22.5,
+          34.7,
+          28.5,
+          34.2,
+          32.9
+        ],
+        "max": 34.7,
+        "median": 32.9
+      },
+      "paint_ms": {
+        "frames": 120,
+        "max": 0.17,
+        "median": 0.08,
+        "p95": 0.15
+      },
+      "radius": 60,
+      "rss_mb": 145.1,
+      "screenshot": "/tmp/neodesk-spikes/mica-baked-mica-light.png",
+      "strategy": "baked",
+      "theme": "light"
+    }
+  ]
+}
