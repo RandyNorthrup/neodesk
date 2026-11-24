@@ -138,8 +138,10 @@ fn draw(view: &imp::View, snapshot: &gtk::Snapshot) {
     let widget = view.obj();
     let (width, height) = (f64::from(widget.width()), f64::from(widget.height()));
     if let Some(texture) = view.texture.borrow().as_ref() {
-        // one texture pixel to one device pixel: drawn without filtering, it is the screen as it was
-        snapshot.append_scaled_texture(texture, gsk::ScalingFilter::Nearest, &rect(0.0, 0.0, width, height));
+        // One texture pixel to one device pixel, every device pixel sampled at its texel's centre: it is the screen as
+        // it was. A plain texture node: GSK draws a scaled-texture node (the nearest filter) through an offscreen at
+        // the node's logical size, which at scale 2 kept every other pixel.
+        snapshot.append_texture(texture, &rect(0.0, 0.0, width, height));
     }
     let Some(selection) = view.selection.borrow().clone() else { return };
     let selection = selection.borrow();

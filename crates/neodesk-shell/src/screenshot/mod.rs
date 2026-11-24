@@ -252,18 +252,19 @@ impl Screenshots {
         for step in crate::ui::rehearse::steps(&renderer, &toolbar, &always) {
             step();
         }
-        // the frozen picture is a texture drawn without filtering
+        // the frozen picture is a texture node, one texel to a device pixel
         let tiny =
             gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::B8g8r8x8, &glib::Bytes::from_static(&[0, 0, 0, 0]), 4);
-        let node = gtk::gsk::TextureScaleNode::new(
-            &tiny,
-            &gtk::graphene::Rect::new(0.0, 0.0, 1.0, 1.0),
-            gtk::gsk::ScalingFilter::Nearest,
-        );
+        let node = gtk::gsk::TextureNode::new(&tiny, &gtk::graphene::Rect::new(0.0, 0.0, 1.0, 1.0));
         let _ = renderer.render_texture(&node, None);
     }
 
     fn client(&self) -> std::cell::Ref<'_, Option<Client>> {
+        // a connection the compositor ended (it restarted, or closed it) is made again at the next key
+        let gone = self.0.client.borrow().as_ref().is_some_and(|client| !client.is_alive());
+        if gone {
+            self.0.client.replace(None);
+        }
         if self.0.client.borrow().is_none() {
             match Client::start() {
                 Ok(client) => {

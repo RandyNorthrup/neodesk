@@ -236,6 +236,7 @@ def test_a_region_at_scale_two_is_its_device_pixels(tmp_path: Path) -> None:
         assert (before.width, before.height) == (2 * W, 2 * H)
         shell.neodesk("screenshot", "selection")
         opened(shell)
+        assert differing(before, shell.screen()) == 0, "at scale 2 the frozen screen is not the screen, pixel for pixel"
         # the pointer's positions are logical pixels: (101, 77) to (300, 230) is 398 x 306 device pixels
         drag(shell, [(101, 77), (300, 230)])
         time.sleep(SETTLE_S)

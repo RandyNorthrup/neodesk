@@ -14,11 +14,13 @@ use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use futures_channel::oneshot;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::memfd::{MFdFlags, memfd_create};
+use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child};
 use wayland_protocols_wlr::data_control::v1::client::{
@@ -64,6 +66,17 @@ enum Command {
 pub struct Client {
     commands: mpsc::Sender<Command>,
     wake: UnixStream,
+    /// Cleared when the thread ends (the compositor closed the connection): a new client is then made.
+    alive: Arc<AtomicBool>,
+}
+
+/// Clears the thread's `alive` flag when the thread ends, however it ends.
+struct Ending(Arc<AtomicBool>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Client {
@@ -75,11 +88,22 @@ impl Client {
         let (wake, woken) = UnixStream::pair().map_err(|err| format!("no wake-up socket: {err}"))?;
         woken.set_nonblocking(true).map_err(|err| err.to_string())?;
         let (commands, received) = mpsc::channel();
+        let alive = Arc::new(AtomicBool::new(true));
+        let ending = Ending(Arc::clone(&alive));
         std::thread::Builder::new()
             .name(THREAD_NAME.to_owned())
-            .spawn(move || run(&received, &woken))
+            .spawn(move || {
+                let _ending = ending;
+                run(&received, &woken);
+            })
             .map_err(|err| format!("no capture thread: {err}"))?;
-        Ok(Self { commands, wake })
+        Ok(Self { commands, wake, alive })
+    }
+
+    /// Whether its thread and connection are still there.
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
     }
 
     fn send(&self, command: Command) -> Result<(), String> {
@@ -157,6 +181,8 @@ struct State {
     copying: HashMap<u64, Copying>,
     captures: Vec<Capture>,
     offered: Option<Offered>,
+    /// Offers of the clipboard announced to this client: the current one, until another replaces it.
+    offers: Vec<ZwlrDataControlOfferV1>,
     next_frame: u64,
 }
 
@@ -176,27 +202,25 @@ fn run(commands: &mpsc::Receiver<Command>, woken: &UnixStream) {
     );
     match session {
         Ok((connection, mut queue, mut state)) => serve(&connection, &mut queue, &mut state, commands, woken),
-        Err(problem) => refuse(&problem, commands, woken),
+        Err(problem) => refuse(&problem, commands),
     }
 }
 
-/// Without a connection: every capture says why.
-fn refuse(problem: &str, commands: &mpsc::Receiver<Command>, woken: &UnixStream) {
-    let mut fds = [PollFd::new(woken.as_fd(), PollFlags::POLLIN)];
-    loop {
-        if poll(&mut fds, PollTimeout::NONE).is_err() {
-            return;
-        }
-        drain(woken);
-        loop {
-            match commands.try_recv() {
-                Ok(Command::Capture(reply)) => drop(reply.send(Err(problem.to_owned()))),
-                Ok(_) => {}
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => return,
-            }
+/// Without a connection: the captures already asked for say why, and the thread ends (the next key makes a new
+/// connection: the compositor may not have been ready).
+fn refuse(problem: &str, commands: &mpsc::Receiver<Command>) {
+    crate::screenshot::warn(problem);
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Capture(reply) = command {
+            drop(reply.send(Err(problem.to_owned())));
         }
     }
+}
+
+/// Whether `problem` ends the connection. "Would block" does not: a read woken with nothing whole to read yet (it
+/// came on Hyprland, between two captures, and ended the connection when taken for an error), or a full socket.
+fn ended(problem: &WaylandError) -> bool {
+    !matches!(problem, WaylandError::Io(err) if err.kind() == std::io::ErrorKind::WouldBlock)
 }
 
 fn drain(woken: &UnixStream) {
@@ -213,9 +237,12 @@ fn serve(
 ) {
     let handle = queue.handle();
     loop {
-        if queue.dispatch_pending(state).is_err() || connection.flush().is_err() {
-            state.fail_all("the connection to the compositor broke");
-            return;
+        if let Err(problem) = queue.dispatch_pending(state) {
+            return state.broke(&problem.to_string());
+        }
+        match connection.flush() {
+            Err(problem) if ended(&problem) => return state.broke(&problem.to_string()),
+            _ => {} // sent, or the socket is full for now: the rest goes on the next turn
         }
         if let Some(guard) = queue.prepare_read() {
             let mut fds =
@@ -224,9 +251,11 @@ fn serve(
                 continue; // a signal: look again
             }
             let readable = fds[0].revents().is_some_and(|r| !r.is_empty());
-            if readable && guard.read().is_err() {
-                state.fail_all("the connection to the compositor broke");
-                return;
+            if readable
+                && let Err(problem) = guard.read()
+                && ended(&problem)
+            {
+                return state.broke(&problem.to_string());
             }
         }
         drain(woken);
@@ -398,6 +427,12 @@ impl State {
         }
     }
 
+    /// The connection ended (`problem` says how): every capture waiting is told, and the journal says why.
+    fn broke(&mut self, problem: &str) {
+        crate::screenshot::warn(&format!("the connection to the compositor ended: {problem}"));
+        self.fail_all("the connection to the compositor broke");
+    }
+
     fn fail_all(&mut self, problem: &str) {
         for capture in self.captures.drain(..) {
             drop(capture.reply.send(Err(problem.to_owned())));
@@ -520,15 +555,38 @@ impl Dispatch<ZwlrScreencopyFrameV1, u64> for State {
 
 impl Dispatch<ZwlrDataControlDeviceV1, ()> for State {
     fn event(
-        _: &mut Self,
-        _: &ZwlrDataControlDeviceV1,
+        state: &mut Self,
+        device: &ZwlrDataControlDeviceV1,
         event: zwlr_data_control_device_v1::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let zwlr_data_control_device_v1::Event::DataOffer { id } = event {
-            id.destroy(); // other clients' clipboards are not read
+        // Other clients' clipboards are never read, but their offers are the protocol's: one is announced, then
+        // named by the selection event that follows, so it lives until a newer selection replaces it.
+        match event {
+            zwlr_data_control_device_v1::Event::DataOffer { id } => state.offers.push(id),
+            zwlr_data_control_device_v1::Event::Selection { id } => {
+                let kept = id.map(|offer| offer.id());
+                state.offers.retain(|offer| {
+                    let current = Some(offer.id()) == kept;
+                    if !current {
+                        offer.destroy();
+                    }
+                    current
+                });
+            }
+            zwlr_data_control_device_v1::Event::Finished => {
+                // the seat went away: this device is done with
+                for offer in state.offers.drain(..) {
+                    offer.destroy();
+                }
+                if state.device.as_ref() == Some(device) {
+                    device.destroy();
+                    state.device = None;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -593,3 +651,18 @@ no_events!(
     ZwlrDataControlManagerV1,
     ZwlrDataControlOfferV1
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_real_failure_ends_the_connection() {
+        let would_block = WaylandError::Io(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+        assert!(!ended(&would_block), "nothing whole to read yet, or a full socket: try again");
+        let reset = WaylandError::Io(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        assert!(ended(&reset));
+        let broken = WaylandError::Io(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        assert!(ended(&broken));
+    }
+}

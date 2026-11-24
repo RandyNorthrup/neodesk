@@ -28,7 +28,7 @@ from gi.repository import Gio, GLib
 
 from tests.ui import glass_desk, native_bar
 from tests.ui.bar_drive import bar_command
-from tests.ui.glass_desk import Desk
+from tests.ui.glass_desk import Desk, Reopen
 from tests.ui.harness import Session
 from tests.ui.hyprland_nest import SCALE, Nest, nested_hyprland
 from tests.ui.shell_driver import PYTHON_HOST, decode_ppm, wait_for
@@ -153,8 +153,15 @@ def park(desk: Desk) -> None:
 def _shell_states(desk: Desk) -> None:
     resting = set(desk.layers())
 
-    def judged(name: str, extra: set[str], *, dimmed: bool = False, keep: Callable[[], None] | None = None) -> None:
-        audit = desk.audit(name, dimmed=dimmed, keep=keep)
+    def judged(
+        name: str,
+        extra: set[str],
+        *,
+        dimmed: bool = False,
+        keep: Callable[[], None] | None = None,
+        reopen: Reopen | None = None,
+    ) -> None:
+        audit = desk.audit(name, dimmed=dimmed, keep=keep, reopen=reopen)
         assert set(audit.layers) == resting | extra, (name, audit.layers)
 
     desk.neodesk("osd", "volume-up")
@@ -219,15 +226,22 @@ def _shell_states(desk: Desk) -> None:
     park(desk)
 
     # Screenshots (docs/native/screenshots.md). The toolbar over the frozen screen, in the lasso mode (nothing dims or
-    # tints the frozen screen there: only the toolbar may differ from the desktop); then the thumbnail of a whole-screen
-    # capture, kept by the pointer resting on it (it goes after a few seconds otherwise).
-    desk.neodesk("screenshot", "toolbar")
-    opened(desk, "neodesk-screenshot")
-    desk.click(*shell_node(desk, "toggle button", "Capture Freehand Selection", "neodesk-screenshot"))
-    park(desk)
-    judged("screenshot-toolbar", {"neodesk-screenshot"})
-    desk.key("Escape")
-    closed(desk, "neodesk-screenshot")
+    # tints the frozen screen there: only the toolbar may differ from the desktop), opened again over each wallpaper
+    # (it shows the screen as it was at its key); then the thumbnail of a whole-screen capture, kept by the pointer
+    # resting on it (it goes after a few seconds otherwise).
+    def screenshot_toolbar() -> None:
+        desk.neodesk("screenshot", "toolbar")
+        opened(desk, "neodesk-screenshot")
+        desk.click(*shell_node(desk, "toggle button", "Capture Freehand Selection", "neodesk-screenshot"))
+        park(desk)
+
+    def screenshot_toolbar_closed() -> None:
+        desk.key("Escape")
+        closed(desk, "neodesk-screenshot")
+
+    screenshot_toolbar()
+    judged("screenshot-toolbar", {"neodesk-screenshot"}, reopen=(screenshot_toolbar_closed, screenshot_toolbar))
+    screenshot_toolbar_closed()
     desk.neodesk("screenshot", "screen")
     opened(desk, "neodesk-screenshot-thumbnail")
     thumbnail = desk.layer("neodesk-screenshot-thumbnail")
