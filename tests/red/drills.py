@@ -3482,6 +3482,15 @@ DRILLS = [
         r"no GPU buffer",
     ),
     Drill(
+        "screenshot-gpu-caches-kept",
+        "GTK keeps what the drawings made ahead made: a key long after start compiles no GL program in its frame",
+        "crates/neodesk-shell/src/main.rs",
+        "    neodesk_shell::memory::keep_gpu_caches(); // and while it still is\n",
+        "",
+        _pytest("tests/ui/test_shell_screenshot.py", "-k", "long_after_start"),
+        r"the first frames after a pause compiled \[",
+    ),
+    Drill(
         "orb-draws-nothing-unseen",
         "the orb draws no frame while it cannot be seen (screen off, locked, under a fullscreen window)",
         "crates/neodesk-shell/src/ui/orb.rs",

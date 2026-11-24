@@ -1,29 +1,34 @@
 {
   "build": "release",
   "rounds": 20,
-  "load_at_start": 1.47,
+  "outputs": 1,
+  "load_at_start": 1.49,
   "idle_before": {
-    "cpu_percent": 2.7,
-    "wakeups_per_s": 43.5,
+    "cpu_percent": 1.9,
+    "wakeups_per_s": 40.7,
     "capture_thread_wakeups": 0
   },
-  "anon_kib_before": 54668,
-  "first_key_ms": 73.1,
+  "anon_kib_before": 58244,
+  "first_key_ms": 7.6,
+  "load_before_pause_key": 1.36,
+  "after_pause_at_most_ms": 29.2,
+  "worst_before_pause_ms": 22.7,
   "key_to_overlay": {
-    "count": 20,
-    "median_ms": 76.7,
-    "p95_ms": 126.8,
-    "worst_ms": 126.8
+    "count": 21,
+    "median_ms": 17.6,
+    "p95_ms": 22.7,
+    "worst_ms": 29.2
   },
-  "load_after_keys": 1.34,
-  "anon_kib_after_captures": 67612,
-  "anon_kib_growth": 12944,
-  "load_before_idle_after": 1.48,
+  "load_after_keys": 1.36,
+  "on_gpu": true,
+  "anon_kib_after_captures": 60964,
+  "anon_kib_growth": 2720,
+  "load_before_idle_after": 1.35,
   "idle_after": {
-    "cpu_percent": 5.8,
-    "wakeups_per_s": 49.2,
+    "cpu_percent": 2.1,
+    "wakeups_per_s": 32.0,
     "capture_thread_wakeups": 0
   },
-  "load_at_end": 1.41,
-  "captures": 40
+  "load_at_end": 1.38,
+  "captures": 41
 }

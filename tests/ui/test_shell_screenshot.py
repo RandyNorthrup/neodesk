@@ -806,6 +806,34 @@ def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path
         assert paste(shell, "--type", "image/png").stdout in {first.read_bytes(), second.read_bytes()}
 
 
+GSK_COMPILED = re.compile(r"Gsk-Message: [0-9:.]+: (vertex|fragment) \d+, (\w+):")
+PAUSE_S = 20.0  # longer than GTK's renderer keeps what it has not used by default (15 s)
+
+
+def test_a_key_long_after_start_makes_no_gl_program_in_its_first_frame(tmp_path: Path, wallpaper: Path) -> None:
+    """A key long after the start-up work compiles no GL program in its first frame.
+
+    The overlay's and the toolbar's drawings are made ahead, and GTK keeps what they made: a key after a pause longer
+    than GTK's default 15 s compiles nothing (``GSK_DEBUG=shaders`` logs every program GTK compiles).
+
+    Not a timing: what is counted is the programs compiled, which is what a first frame waited for.
+    """
+    env = {"GSK_DEBUG": "shaders", "NEODESK_TRACE": "1"}
+    with running(tmp_path, config(wallpaper), gpu=True, extra_env=env, prepare=scale_two) as shell:
+        assert wait_for(lambda: "warm-up: screenshots: a GPU picture drawn" in shell.output()), "not made ahead"
+        made_ahead = len(GSK_COMPILED.findall(shell.output()))
+        time.sleep(PAUSE_S)
+        assert len(GSK_COMPILED.findall(shell.output())) == made_ahead, "programs were made after the start-up work"
+        assert made_ahead > 0, "GTK logged no program: the check would see nothing"
+        for action in ("selection", "toolbar"):
+            shell.neodesk("screenshot", action)
+            opened(shell)
+            shell.key("Escape")
+            assert wait_for(lambda: not status(shell)["open"])
+        compiled = GSK_COMPILED.findall(shell.output())[made_ahead:]
+        assert compiled == [], f"the first frames after a pause compiled {sorted({name for _, name in compiled})}"
+
+
 def test_the_key_reaches_the_overlay_within_50_ms_every_time(tmp_path: Path, wallpaper: Path) -> None:
     require_idle("the key-to-overlay time")
     with running(tmp_path, config(wallpaper), gpu=True) as shell:

@@ -113,11 +113,16 @@ power menu).
 * **One list of installed apps** (`src/apps.rs`): read once as the process starts, again on a worker thread when GIO
   says they changed; the launcher, All applications, the dock's pins and the switcher take it. The switcher read the
   desktop files on every opening (13 to 35 ms live).
-* **Start-up work in steps** (`src/ui/warmup.rs`): the surfaces' preparation (the key OSD's looks first, then the
+* **Start-up work in steps** (`src/ui/warmup.rs`; each step names itself in its `NEODESK_TRACE` line): the surfaces'
+  preparation (the key OSD's looks first, then the
   launcher, All applications and the switcher) is a queue of steps of one drawing or one layout each, one step per
   turn of the main loop at a priority below the socket, input and drawing. As whole pieces they held the main loop
   for up to 3.2 s and keys right after a restart waited 253 ms to 1.9 s. The drawings made ahead are parts of a
-  surface (quarters, the middle, a band), never all of it at once (`src/ui/rehearse.rs`).
+  surface (quarters, the middle, a band), never all of it at once (`src/ui/rehearse.rs`); before a drawing's first
+  view its parts are drawn one per step, since the renderer makes each kind of node's GL programs (3 to 8 ms each)
+  the first time it draws one. Measured 2026-11-24 at idle (release, load 1.3 to 1.5): the longest steps went from
+  43, 41 and 35 ms to 35, 29 and 26 ms (a part that still meets several new programs, the switcher's preparation,
+  the dock's quarters of All applications); steps over 10 ms are each a first drawing's programs.
 * **Start-up beside the main thread** (`src/preload.rs`): with the owner's icon theme, GTK's first icon lookup
   indexes Papirus-Dark and every theme it inherits (Papirus, breeze-dark, breeze, Adwaita, hicolor), about 470 ms
   of CPU (perf, the main thread before its first key); GTK's application start-up made that lookup on the main
@@ -253,18 +258,29 @@ Built in the desktop process (`crates/neodesk-shell/src/screenshot`) to the desi
   `test_shell_screenshot_goldens.py` (overlay, toolbar and thumbnail in five themes at 1x and 2x), the glass audit
   (`test_glass.py`: the toolbar and the thumbnail), unit tests in each module and red drills.
 
-Measured 2026-11-23 (`python -m tests.ui.screenshot_measure`, release build, the headless compositor on this machine's
-GPU at 2560 x 1600, scale 2; load 1.47 at the start, 1.34 after the keys, 1.41 at the end;
-reports/screenshot-measurements.json): key to the overlay's first frame, 20 openings, first 73.1 ms, median 76.7, p95
-126.8, worst 126.8 ms: **over the 50 ms budget**. Traced (`NEODESK_TRACE`), one opening is the compositor copying the
-output into shared memory (42 ms: its read back from the GPU), reading that copy (13 ms), and GTK's first frame
-uploading the 16 MB picture (19 ms). Before the fixes recorded in the history it was 169 ms median (81 ms of it putting
-each pixel in blue-first order, now left to the save worker). What remains is the shared-memory path itself; a copy
-into a GPU buffer (screencopy's dmabuf buffers, shown by GTK without a read back) would take both the 42 and most of
-the 19 ms away, and is not built (it needs libgbm bound in this process). At rest the capture thread made 0 wakeups in
-10 s, before and after 40 captures; the process used 2.7 % CPU. Memory: 40 whole-screen captures in a row leave the
-process's anonymous memory where it was (54.3 MB before, 50.2 MB after; each capture's pictures are freed once
-saved); the first openings of the overlay add 12.9 MB once (its surfaces at scale 2, kept for the next opening).
+Measured 2026-11-23, before the copy was kept on the GPU: key to the overlay's first frame median 76.7, p95 126.8 ms,
+over the 50 ms budget; one opening was the compositor copying the output into shared memory (42 ms: its read back
+from the GPU), reading that copy (13 ms) and GTK's first frame uploading the 16 MB picture (19 ms).
+
+Measured 2026-11-24 (`python -m tests.ui.screenshot_measure [--outputs 2]`, release build, the headless compositor on
+this machine's GPU, 20 openings alternating selection and toolbar, then the toolbar once more after 20 s without a
+key; reports/screenshot-measurements.json and screenshot-measurements-2.json), every copy kept on the GPU:
+
+| Outputs | Load | First key | Median | p95 | Worst (the key after the pause included) |
+|---|---|---|---|---|---|
+| 2560 x 1600 at 2 | 1.36 to 1.49 | 7.6 ms | 17.6 ms | 22.7 ms | 29.2 ms |
+| that and 1920 x 1080 at 1 (the owner's) | 1.33 to 1.47 | 7.3 ms | 25.0 ms | 32.0 ms | 34.0 ms |
+
+Traced, an opening is now: the compositor's offer (0.1 to 0.8 ms), the GPU buffer allocated (1.6 to 2 ms, up to 8 ms
+under load), the compositor's blit at its next frame (up to a refresh, 16.7 ms at 60 Hz), the overlay presented
+(1 to 2 ms, the toolbar 4 to 6) and its first frame (0.5 to 3 ms, the toolbar 2 to 8 in the test compositor, which
+blurs the glass in GTK; Hyprland blurs it itself). A key more than 15 s after the last had been 60 to 100 ms: GTK's
+renderer drops what it made and has not used for 15 s, its GL programs too, so the toolbar's first frame made seven
+again (`GSK_DEBUG=shaders`); the process now has it keep them an hour (`memory.rs`, `GSK_CACHE_TIMEOUT`; textures
+whose `GdkTexture` is gone are still collected before the next frame). At rest the capture thread made 0 wakeups in
+10 s before and after 41 captures. Memory: 41 captures leave the anonymous memory within 3 MB of where it was (58.2 MB
+before, 61.0 after; the pictures are on the GPU and freed with their textures).
+
 ## Wave 3 follow-up: four defects and the resting orb (2026-11-23)
 
 * **Glass is always frosted.** GTK hands a glass panel's `backdrop-filter: blur()` to the compositor only from a
@@ -288,3 +304,16 @@ saved); the first openings of the overlay add 12.9 MB once (its surfaces at scal
   (`reports/idle-cpu-2026-11-23.json`, `python -m tests.ui.idle_probe`). Each frame is one GTK frame of the dock
   surface (only the orb's 40 x 40 pixels damaged) and the GLArea's own pass; neither a graphics offload nor drawing
   the orb into a texture of its own was cheaper.
+* **The orb stops when it cannot be seen** (owner, 2026-11-24: "stop when not seen"). It keeps its look and 20 frames
+  a second whenever it can be seen, and draws no frame at all while its output is off (DPMS, idle blanking), the
+  session is locked, or a fullscreen window covers the resting dock on its output (the open dock is on the overlay
+  layer, over it); it moves on at once when it can be seen again. What can be seen is followed from the compositor's
+  events, never asked again and again (`neodesk_services::compositor::sight`): each output's power from
+  wlr-output-power-management's `mode` events (Hyprland's event socket says nothing of DPMS), the lock from Hyprland's
+  lock notifier (hyprlock tells logind nothing: its `LockedHint` stays false), fullscreen windows from Hyprland's
+  events (a window made fullscreen, a workspace shown, a window opened, closed or moved: its windows and outputs
+  read once after each). Only the dock's own output counts. On the nested Hyprland (`tests/ui/test_shell_orb_unseen.py`,
+  `python -m tests.ui.orb_unseen_measure`, release, load 1.36 to 1.48, 15 s each; reports/orb-unseen-measurements.json):
+  seen 3.2 % CPU, 98 wakeups a second, 20 frames a second; screen off 0.27 %, 0.7 wakeups, no frame; locked 0.07 %,
+  0.7, none; under a fullscreen window 0.07 %, 1.1, none; seen again 2.1 %, 102, 19.9 frames a second. The Python dock
+  (the reference) keeps drawing: following these states needs Wayland protocols PyGObject does not reach.

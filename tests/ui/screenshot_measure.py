@@ -6,6 +6,8 @@ reports/screenshot-measurements.json (with two outputs, reports/screenshot-measu
 * key to overlay: the native ``neodesk screenshot selection`` (what Alt+Shift+Super+4 runs) and ``toolbar`` (Print
   Screen), from the command's start to the end of the overlay's first frame (``neodesk stats``, kind ``screenshot``),
   the first press after start included (the first round's figure is kept on its own);
+* after a pause: the toolbar key once more after PAUSE_S without any key (longer than GTK's renderer keeps what it
+  has not used, 15 s by default: ``memory::keep_gpu_caches``), counted on its own and in the figures;
 * idle: CPU and wakeups of the whole process over IDLE_S, and of the capture thread alone (``neodesk-screen``), before
   any capture and again after the captures;
 * memory: the process's anonymous memory before any capture, after ``rounds`` whole-screen captures (saved, copied,
@@ -45,6 +47,7 @@ LOOK_S = 0.5
 THUMBNAIL_GONE_S = 6.0  # the thumbnail goes 5 s after its capture
 HANDED_BACK_S = 3.0  # freed memory is handed back 2 s after the last window hides
 BUDGET_MS = 50.0
+PAUSE_S = 20.0
 SECOND_OUTPUT = ("HEADLESS-2", "1920x1080", "1", "1280")  # name, mode, scale, x: the owner's Acer V226HQL
 
 
@@ -150,7 +153,15 @@ def measure(tmp_path: Path, rounds: int, outputs: int = 1) -> dict[str, object]:
         report["first_key_ms"] = first
         for done in range(1, rounds):
             _open_and_cancel(shell, "selection" if done % 2 else "toolbar", done)
-        report["key_to_overlay"] = _figures(shell)
+        time.sleep(PAUSE_S)
+        before_pause = _figures(shell)
+        report["load_before_pause_key"] = idle.load()
+        _open_and_cancel(shell, "toolbar", rounds)
+        after_pause = _figures(shell)
+        # the figures keep no single sample: the key after the pause took at most the worst after it
+        report["after_pause_at_most_ms"] = after_pause.get("worst_ms")
+        report["worst_before_pause_ms"] = before_pause.get("worst_ms")
+        report["key_to_overlay"] = after_pause
         report["load_after_keys"] = idle.load()
         report["on_gpu"] = _status(shell)["on_gpu"]
         for _ in range(rounds):

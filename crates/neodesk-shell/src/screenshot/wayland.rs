@@ -964,7 +964,12 @@ impl State {
                     copying.offered_gpu = Some((code, width, height));
                 }
             }
-            Said::BufferDone => self.allocate(key, handle),
+            Said::BufferDone => {
+                if let Some(copying) = self.copying.get(&key) {
+                    trace_step(copying, "the compositor offered its buffers");
+                }
+                self.allocate(key, handle);
+            }
             Said::Inverted(inverted) => {
                 if let Some(copying) = self.copying.get_mut(&key) {
                     copying.y_invert = inverted;

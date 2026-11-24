@@ -1,0 +1,39 @@
+{
+  "build": "release",
+  "seconds": 15.0,
+  "seen_at_rest": {
+    "load": 1.45,
+    "seen": true,
+    "cpu_percent": 3.2,
+    "wakeups_per_s": 98.0,
+    "orb_frames_per_s": 20.0
+  },
+  "screen_off": {
+    "load": 1.48,
+    "seen": false,
+    "cpu_percent": 0.27,
+    "wakeups_per_s": 0.7,
+    "orb_frames_per_s": 0.0
+  },
+  "locked": {
+    "load": 1.45,
+    "seen": false,
+    "cpu_percent": 0.07,
+    "wakeups_per_s": 0.7,
+    "orb_frames_per_s": 0.0
+  },
+  "fullscreen_over_the_dock": {
+    "load": 1.46,
+    "seen": false,
+    "cpu_percent": 0.07,
+    "wakeups_per_s": 1.1,
+    "orb_frames_per_s": 0.0
+  },
+  "seen_again": {
+    "load": 1.36,
+    "seen": true,
+    "cpu_percent": 2.13,
+    "wakeups_per_s": 102.1,
+    "orb_frames_per_s": 19.9
+  }
+}

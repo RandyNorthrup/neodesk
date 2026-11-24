@@ -15,6 +15,10 @@ use super::warmup::Step;
 
 const CLIPS: [Clip; 3] = [Clip::None, Clip::Straight, Clip::Round];
 const DAMAGES: usize = 6;
+/// A part of a drawing drawn on its own before the drawing's first view: the renderer makes its GL programs as it
+/// first draws a kind of node (3 to 8 ms each on the owner's machine), so a first view that met them all at once
+/// held the main loop for 30 to 45 ms (the key OSD's card, the switcher's views).
+const PARTS_PER_STEP: usize = 1;
 
 /// Draw `root` (laid out and allocated, in a hidden window) and what is inside it through `renderer`: plain, cut
 /// straight and cut round (the renderer has a pipeline for each way an operation is clipped), through damage
@@ -48,7 +52,30 @@ pub fn steps(
                     return;
                 }
                 if index == 0 {
-                    node.replace(drawing(&root, clip));
+                    // made now, drawn in the steps after: first its parts one by one, then this view
+                    let made = drawing(&root, clip);
+                    node.replace(made.clone());
+                    super::warmup::name(format!("{what} drawn ahead: {clip:?} clip, made"));
+                    let mut first: Vec<Step> = Vec::new();
+                    for (number, part) in made.as_ref().map(parts).unwrap_or_default().into_iter().enumerate() {
+                        let (renderer, wanted) = (renderer.clone(), Rc::clone(&wanted));
+                        first.push(super::warmup::named(
+                            format!("{what} drawn ahead: {clip:?} clip, part {number}"),
+                            move || {
+                                if wanted() {
+                                    let _ = renderer.render_texture(&part, None);
+                                }
+                            },
+                        ));
+                    }
+                    let (renderer, node, wanted) = (renderer.clone(), Rc::clone(&node), Rc::clone(&wanted));
+                    first.push(super::warmup::named(format!("{what} drawn ahead: {clip:?} clip, view 0"), move || {
+                        if let Some(drawn) = node.borrow().clone().filter(|_| wanted()) {
+                            let _ = renderer.render_texture(&drawn, damages(&drawn.bounds())[0].as_ref());
+                        }
+                    }));
+                    super::warmup::next(first);
+                    return;
                 }
                 let Some(drawn) = node.borrow().clone() else { return };
                 let view = damages(&drawn.bounds())[index];
@@ -57,6 +84,36 @@ pub fn steps(
         }
     }
     steps
+}
+
+/// The parts of a drawing to draw on its own, each as it lies in the drawing (under its scale): the children of each
+/// scale's drawing, in groups of [`PARTS_PER_STEP`].
+fn parts(drawing: &gtk::gsk::RenderNode) -> Vec<gtk::gsk::RenderNode> {
+    let mut found = Vec::new();
+    let tops: Vec<gtk::gsk::RenderNode> = drawing
+        .downcast_ref::<gtk::gsk::ContainerNode>()
+        .map_or_else(|| vec![drawing.clone()], |c| (0..c.n_children()).map(|i| c.child(i)).collect());
+    for top in tops {
+        let Some(scaled) = top.downcast_ref::<gtk::gsk::TransformNode>() else {
+            found.push(top);
+            continue;
+        };
+        let transform = scaled.transform();
+        let inside = scaled.child();
+        let children: Vec<gtk::gsk::RenderNode> = inside
+            .downcast_ref::<gtk::gsk::ContainerNode>()
+            .map_or_else(|| vec![inside.clone()], |c| (0..c.n_children()).map(|i| c.child(i)).collect());
+        for group in children.chunks(PARTS_PER_STEP) {
+            let part = gtk::gsk::ContainerNode::new(group);
+            found.push(gtk::gsk::TransformNode::new(part, Some(&transform)).upcast());
+        }
+    }
+    // a part that covers no pixel (an empty box) has nothing to draw: GTK renders no texture for it
+    found.retain(|part| {
+        let bounds = part.bounds();
+        bounds.width() > 0.0 && bounds.height() > 0.0
+    });
+    found
 }
 
 /// `root` and what is inside it, cut by `clip`, at every monitor's scale.
@@ -189,7 +246,30 @@ fn draw_widgets(widget: &gtk::Widget, origin: &gtk::Widget, snapshot: &gtk::Snap
 
 #[cfg(test)]
 mod tests {
-    use super::damages;
+    use gtk::prelude::*;
+
+    use super::{damages, parts};
+
+    #[test]
+    fn a_drawing_is_drawn_first_in_parts_each_under_its_scale() {
+        let colour = |x: f32| {
+            gtk::gsk::ColorNode::new(&gtk::gdk::RGBA::WHITE, &gtk::graphene::Rect::new(x, 0.0, 1.0, 1.0)).upcast()
+        };
+        let scale = gtk::gsk::Transform::new().scale(2.0, 2.0);
+        let empty: gtk::gsk::RenderNode = gtk::gsk::ContainerNode::new(&[]).upcast();
+        let inside = gtk::gsk::ContainerNode::new(&[colour(0.0), empty, colour(1.0), colour(2.0)]);
+        let scaled: gtk::gsk::RenderNode = gtk::gsk::TransformNode::new(inside, Some(&scale)).upcast();
+        let drawing: gtk::gsk::RenderNode = gtk::gsk::ContainerNode::new(&[scaled]).upcast();
+        let found = parts(&drawing);
+        assert_eq!(found.len(), 3, "a part a child of the scale's drawing, none for one that covers no pixel");
+        for (index, part) in found.iter().enumerate() {
+            let part = part.downcast_ref::<gtk::gsk::TransformNode>().expect("under its scale");
+            assert_eq!(part.transform().to_2d(), scale.to_2d(), "at the drawing's scale");
+            #[allow(clippy::cast_precision_loss)] // three parts
+            let x = index as f32 * 2.0;
+            assert_eq!(part.bounds().x(), x, "part {index} is the drawing's own child, in its place");
+        }
+    }
 
     #[test]
     fn the_quarters_cover_the_drawing_exactly_and_no_view_is_a_whole_drawing() {

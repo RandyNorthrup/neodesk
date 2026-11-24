@@ -378,6 +378,12 @@ impl Overlay {
         let _ = self.0.toolbar.widget().measure(gtk::Orientation::Horizontal, -1);
     }
 
+    /// The renderers of the surfaces made so far (each draws its own output's frames).
+    #[must_use]
+    pub fn renderers(&self) -> Vec<gsk::Renderer> {
+        self.0.surfaces.borrow().iter().filter_map(|s| s.window.renderer()).collect()
+    }
+
     /// The surface of `monitor` (made the first time).
     fn surface_for(&self, monitor: &gdk::Monitor) -> Rc<Surface> {
         let connector = monitor.connector().map(|c| c.to_string()).unwrap_or_default();

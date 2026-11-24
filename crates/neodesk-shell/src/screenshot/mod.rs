@@ -52,6 +52,9 @@ pub const LATENCY_KIND: &str = "screenshot";
 const VIEWER: &str = "org.neodesk.ImageViewer.desktop";
 /// The files saved lately that `status` reports.
 const SAVED_KEPT: usize = 8;
+/// The size (logical pixels) and blur of the glass drawn ahead of the first key.
+const REHEARSAL_BLURRED: f32 = 64.0;
+const REHEARSAL_BLUR_PX: f32 = 24.0;
 
 /// Say in the journal what went wrong with a capture.
 pub fn warn(message: &str) {
@@ -299,34 +302,36 @@ impl Screenshots {
     /// Draw the toolbar and a frozen picture once, offscreen, through a surface's renderer (GTK's GL pipelines for
     /// them are made now, not at the first key): the toolbar one drawing per step of the start-up work (all of them
     /// in one step held the main loop for 20 ms), then the pictures.
+    ///
+    /// Through each overlay surface's own renderer, which draws that output's first frame: drawn through another
+    /// surface's, the toolbar's first frame still made its GL programs (60 to 80 ms in the test compositor).
     fn rehearse(&self) {
-        let Some(renderer) = self.0.thumbnail.window().renderer() else { return };
         let toolbar = self.0.overlay.toolbar().widget().clone();
         let _ = toolbar.measure(gtk::Orientation::Horizontal, -1);
         let always: Rc<dyn Fn() -> bool> = Rc::new(|| true);
-        let mut steps = crate::ui::rehearse::steps(&renderer, &toolbar, &always, "the screenshot toolbar");
+        let mut steps = Vec::new();
+        for renderer in self.0.overlay.renderers() {
+            steps.extend(crate::ui::rehearse::steps(&renderer, &toolbar, &always, "the screenshot toolbar"));
+            steps.push(crate::ui::warmup::named("screenshots: a picture drawn", move || rehearse_pictures(&renderer)));
+        }
         let this = self.clone();
-        steps.push(crate::ui::warmup::named("screenshots: a picture drawn", move || this.rehearse_pictures()));
+        steps.push(crate::ui::warmup::named("screenshots: a GPU picture asked for", move || this.rehearse_gpu()));
         crate::ui::warmup::next(steps);
     }
 
-    /// A frozen picture is a texture node, one texel to a device pixel: drawn once from memory and, where the screen
-    /// is kept on the GPU, once from a buffer of the GPU's (EGL's image and the texture made of it are made now, not
-    /// in the first key's frame).
-    fn rehearse_pictures(&self) {
-        let window = self.0.thumbnail.window().clone();
-        let Some(renderer) = window.renderer() else { return };
-        let tiny =
-            gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::B8g8r8x8, &glib::Bytes::from_static(&[0, 0, 0, 0]), 4);
-        let node = gtk::gsk::TextureNode::new(&tiny, &gtk::graphene::Rect::new(0.0, 0.0, 1.0, 1.0));
-        let _ = renderer.render_texture(&node, None);
+    /// Where the screen is kept on the GPU, a frozen picture drawn once through each overlay surface's renderer from a
+    /// buffer of the GPU's (EGL's image and the texture made of it are made now, not in the first key's frame).
+    fn rehearse_gpu(&self) {
         let Some(rehearsal) = self.0.client.borrow().as_ref().map(Client::rehearsal) else { return };
+        let renderers = self.0.overlay.renderers();
         glib::MainContext::default().spawn_local(async move {
             let Some(buffer) = rehearsal.await else { return };
-            let (Some(renderer), Ok(texture)) = (window.renderer(), gpu_texture(&buffer)) else { return };
+            let Ok(texture) = gpu_texture(&buffer) else { return };
             let size = f32::from(u8::try_from(buffer.width).unwrap_or(u8::MAX));
             let node = gtk::gsk::TextureNode::new(&texture, &gtk::graphene::Rect::new(0.0, 0.0, size, size));
-            let _ = renderer.render_texture(&node, None);
+            for renderer in renderers {
+                let _ = renderer.render_texture(&node, None);
+            }
             crate::trace::startup("warm-up: screenshots: a GPU picture drawn");
         });
     }
@@ -828,6 +833,21 @@ impl Screenshots {
         });
         true
     }
+}
+
+/// A frozen picture drawn once through `renderer` from memory, with the toolbar's glass over it where GTK blurs what
+/// is behind it itself (a compositor without background effects: the first frame compiled the blur, 56 ms in the test
+/// compositor).
+fn rehearse_pictures(renderer: &gtk::gsk::Renderer) {
+    let tiny = gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::B8g8r8x8, &glib::Bytes::from_static(&[0, 0, 0, 0]), 4);
+    let node = gtk::gsk::TextureNode::new(&tiny, &gtk::graphene::Rect::new(0.0, 0.0, 1.0, 1.0));
+    let _ = renderer.render_texture(&node, None);
+    let bounds = gtk::graphene::Rect::new(0.0, 0.0, REHEARSAL_BLURRED, REHEARSAL_BLURRED);
+    let backdrop = gtk::gsk::TextureNode::new(&tiny, &bounds);
+    let blurred = gtk::gsk::BlurNode::new(&backdrop, REHEARSAL_BLUR_PX);
+    let clipped =
+        gtk::gsk::RoundedClipNode::new(&blurred, &gtk::gsk::RoundedRect::from_rect(bounds, REHEARSAL_BLURRED / 4.0));
+    let _ = renderer.render_texture(&clipped, None);
 }
 
 /// Where and how the pictures of one capture are saved.

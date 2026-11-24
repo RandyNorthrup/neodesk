@@ -15,8 +15,16 @@
 //!   peak: with Papirus-Dark, 126 MB anonymous after start and ten switcher openings, of which heaptrack found 64 MB
 //!   still allocated. Only `malloc_trim` hands back free pages from the middle of the heap and the arenas, so
 //!   [`settle`] runs it once a burst is over (the start-up work done, a surface hidden): 89 MB after the same use.
+//!
+//! GTK's GPU renderer keeps what it made (its GL programs, glyphs, uploads) in a cache it empties of anything unused
+//! for 15 s. The surfaces' first drawings are made ahead so that a first opening costs what a later one does
+//! (`ui/rehearse.rs`), but a surface opened more than 15 s later found its programs gone and made them again in its
+//! first frame: the screenshot toolbar's seven, 60 to 80 ms in the test compositor (`GSK_DEBUG=shaders`). So
+//! [`keep_gpu_caches`] makes it an hour. Textures whose `GdkTexture` is gone are still dropped at once (GTK collects
+//! them before the next frame once a megapixel of them is dead, whatever the timeout), so a frozen screen's or a
+//! window picture's GPU copy does not outlive it.
 
-#![allow(unsafe_code)] // two calls into glibc's allocator; see the comment at each call
+#![allow(unsafe_code)] // two calls into glibc's allocator and one environment variable set; see the comment at each
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -48,6 +56,24 @@ pub fn return_large_buffers() {
     if done != 1 {
         glib::g_warning!("neodesk-shell", "the allocator keeps its own mmap threshold: freed pictures stay in memory");
     }
+}
+
+/// How long GTK's GPU renderer keeps what it made and has not used since (its default is 15 s).
+pub const GPU_CACHE_S: &str = "3600";
+/// The environment variable GTK reads it from, as its renderer starts.
+const GPU_CACHE_VARIABLE: &str = "GSK_CACHE_TIMEOUT";
+
+/// Make GTK's GPU renderer keep its programs, glyphs and uploads for [`GPU_CACHE_S`] of not being used, unless the
+/// environment already says how long.
+///
+/// Call it first in `main`, before any other thread exists.
+pub fn keep_gpu_caches() {
+    if std::env::var_os(GPU_CACHE_VARIABLE).is_some() {
+        return;
+    }
+    // SAFETY: the process has one thread (no other can read or write the environment meanwhile), and GTK reads the
+    // variable later, when its renderer starts.
+    unsafe { std::env::set_var(GPU_CACHE_VARIABLE, GPU_CACHE_S) };
 }
 
 /// Hand the free pages of the heap and of every thread's arena back to the system now; whether any were.
