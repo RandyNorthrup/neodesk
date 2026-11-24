@@ -191,7 +191,14 @@ Each spike has a report in `reports/files-spike-*.md`. Machine-readable results 
 
 ## Gates
 
-- **`just rust`:** run with `CARGO_BUILD_JOBS=1`; the result is in the delivery note.
+- **`just rust`** (with `CARGO_BUILD_JOBS=1`):
+  - fmt and clippy (`-D warnings`) are clean;
+  - 433 tests pass across the workspace.
+  - In the first full run the neodesk-bar doc-test step could not find `neodesk_services`'s rlib in the shared build
+    folder. A rerun of every doc-test passed, so it looks like the shared build folder changed under the run (another
+    worktree's build); not reproduced.
+  - The merge of the file-operation branch needed one fix: `drive_letters.rs` passes `&char` to
+    `RangeInclusive::contains`.
 - **ruff, ruff format --check and mypy:** clean on every file added or changed.
 - **Suites added:**
   - unit: `test_explorer_provenance.py`, `test_csharp_extract.py`, `test_files_look_spec.py`, and
