@@ -110,6 +110,16 @@ pub struct Slider {
     pub unit: String,
     /// The line under the label.
     pub description: String,
+    /// Whether its row shows, read on every refresh before its value (None: always); hidden, it is not read.
+    pub shown: Option<Get<bool>>,
+}
+
+impl Slider {
+    /// The slider, its row shown only while `shown` says so (`c.Slider(..., shown=)`).
+    #[must_use]
+    pub fn shown_when(self, shown: Get<bool>) -> Control {
+        Control::Slider(Self { shown: Some(shown), ..self })
+    }
 }
 
 /// A line of text; `set` validates it.
@@ -470,6 +480,7 @@ pub mod build {
             set,
             unit: unit.to_owned(),
             description: description.to_owned(),
+            shown: None,
         })
     }
 

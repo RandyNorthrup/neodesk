@@ -1,17 +1,19 @@
-//! Power and battery: UPower (battery), power-profiles-daemon, logind (buttons, keep awake) and the helper
+//! Power and battery: UPower (battery), power-profiles-daemon, logind (buttons), keep awake and the helper
 //! (`neodesk.settings.backends.power`).
 //!
 //! Reading needs no privileges. Changing what the lid and power button do, the low-battery action and the charge
-//! limit goes through the polkit helper (one administrator prompt each).
+//! limit goes through the polkit helper (one administrator prompt each). Keep awake is the bar's
+//! ([`neodesk_services::keep_awake`]: the user unit keep-awake.service), so the page and the bar's power flyout show
+//! and change one state.
 
-use std::cell::RefCell;
-use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gio::prelude::*;
 use glib::Variant;
 use neodesk_core::pyvalue;
+use neodesk_services::keep_awake::KeepAwake;
 use serde_json::Value;
 
 use super::{LazyBus, effective, inner, millis};
@@ -29,11 +31,6 @@ pub const DEVICE_IFACE: &str = "org.freedesktop.UPower.Device";
 pub const PROFILES_BUS: &str = "org.freedesktop.UPower.PowerProfiles";
 /// power-profiles-daemon's object.
 pub const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
-/// logind's bus name.
-pub const LOGIND: &str = "org.freedesktop.login1";
-/// logind's manager.
-pub const LOGIND_PATH: &str = "/org/freedesktop/login1";
-const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// How long a service may take to answer.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -92,12 +89,12 @@ pub trait PowerBackend {
     /// # Errors
     /// Not a profile here, or the daemon refused.
     fn set_profile(&self, name: &str) -> Res<()>;
-    /// Whether NeoDesk is holding off idle actions.
+    /// Whether keep awake is on (from the bar, a terminal or this page): idle actions and sleep held off.
     fn keeping_awake(&self) -> bool;
-    /// Hold off idle actions (or stop).
+    /// Hold off idle actions and sleep until switched off (or stop).
     ///
     /// # Errors
-    /// logind refused.
+    /// There is no session bus to reach systemd's user instance on.
     fn keep_awake(&self, on: bool) -> Res<()>;
     /// What a logind key is set to.
     fn button(&self, key: &str) -> String;
@@ -148,8 +145,8 @@ pub struct Power {
     bus: LazyBus,
     helper: Helper,
     files: PowerFiles,
-    /// The logind lock while keep-awake is on.
-    inhibitor: RefCell<Option<OwnedFd>>,
+    /// Keep awake: the user unit keep-awake.service, as the bar's power flyout shows and changes it.
+    awake: Rc<KeepAwake>,
 }
 
 /// A number inside a variant, as Python compares it (ints and doubles).
@@ -172,10 +169,10 @@ fn number(value: &Variant) -> Option<f64> {
 }
 
 impl Power {
-    /// Defaults talk to the real system; tests pass a private bus, fake files and a recording helper.
+    /// `awake` is keep awake on the session bus; tests pass a private bus, fake files and a recording helper.
     #[must_use]
-    pub fn new(bus: LazyBus, helper: Helper, files: PowerFiles) -> Self {
-        Self { bus, helper, files, inhibitor: RefCell::new(None) }
+    pub fn new(bus: LazyBus, helper: Helper, files: PowerFiles, awake: Rc<KeepAwake>) -> Self {
+        Self { bus, helper, files, awake }
     }
 
     fn get(&self, name: &str, path: &str, iface: &str, key: &str) -> Res<Variant> {
@@ -290,39 +287,22 @@ impl PowerBackend for Power {
     }
 
     fn keeping_awake(&self) -> bool {
-        self.inhibitor.borrow().is_some()
+        self.awake.state.get().is_some()
     }
 
     fn keep_awake(&self, on: bool) -> Res<()> {
+        if !self.awake.available() {
+            let turned = if on { "on" } else { "off" };
+            return Err(SettingError(format!(
+                "keep awake could not be turned {turned}: the session bus is not available"
+            )));
+        }
         if !on {
-            self.inhibitor.replace(None); // closing the lock's descriptor releases it
-            return Ok(());
+            self.awake.stop();
+        } else if self.awake.state.get().is_none() {
+            // the bar's "Until I turn it off", with its lid choice
+            self.awake.start(None, self.awake.lid_preference(), None);
         }
-        if self.inhibitor.borrow().is_some() {
-            return Ok(());
-        }
-        let failed = |why: String| SettingError(format!("keep awake could not be turned on: {why}"));
-        let (_reply, fds) = self
-            .bus
-            .get()?
-            .call_with_unix_fd_list_sync(
-                Some(LOGIND),
-                LOGIND_PATH,
-                LOGIND_MANAGER,
-                "Inhibit",
-                Some(&("idle", "NeoDesk", "Keep awake is on in Settings", "block").to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                millis(CALL_TIMEOUT),
-                None::<&gio::UnixFDList>,
-                gio::Cancellable::NONE,
-            )
-            .map_err(|err| failed(tools::message(&err)))?;
-        let lock = fds
-            .filter(|fds| fds.length() > 0)
-            .and_then(|fds| fds.get(0).ok())
-            .ok_or_else(|| failed("logind returned no lock".to_owned()))?;
-        self.inhibitor.replace(Some(lock));
         Ok(())
     }
 

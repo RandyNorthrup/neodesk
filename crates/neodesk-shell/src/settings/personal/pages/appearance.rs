@@ -407,7 +407,14 @@ impl Appearance {
                         "",
                         "Can only go up from the level that keeps text readable",
                     ),
-                    self.look_slider("Blur", (0.0, 48.0, 1.0), "glass_blur", " px", ""),
+                    #[allow(clippy::cast_precision_loss)] // the schema's small bounds
+                    self.look_slider(
+                        "Blur",
+                        (config::GLASS_BLUR_MIN as f64, config::GLASS_BLUR_MAX as f64, 1.0),
+                        "glass_blur",
+                        " px",
+                        "",
+                    ),
                     self.look_slider("Corner radius", (6.0, 36.0, 1.0), "corner_radius", " px", ""),
                 ],
             ),

@@ -10,7 +10,7 @@ from collections.abc import Callable
 
 from gi.repository import Gio, GLib, Gtk
 
-from neodesk import app_overrides, config, config_watch, desktop_entries, ipc, launching, paths
+from neodesk import app_overrides, config, config_watch, desktop_entries, ipc, keep_awake, launching, paths
 from neodesk.all_apps.window import AllApps
 from neodesk.bar import theming
 from neodesk.compositor.base import CompositorError
@@ -130,7 +130,7 @@ class Rest:
                     self.prompt.ask,
                     self.prompt.withdraw,
                 ).spec(),
-                power_page.PowerPage(pwr.Power(), idle).spec(),
+                power_page.PowerPage(pwr.Power(self._keep_awake(xdg)), idle).spec(),
                 lock_page.LockPage(
                     lock_page.Sources(
                         self.desktop,
@@ -166,6 +166,16 @@ class Rest:
 
         templates = xdg.config_home / paths.APP_NAME / "templates"
         return nt.Notifications(xdg.config_home / "mako" / "config", templates / "mako", rerender)
+
+    def _keep_awake(self, xdg: paths.XdgDirs) -> keep_awake.KeepAwake:
+        """The bar's keep awake (one state, the user unit's), told to the open page when it changes."""
+        try:
+            session: Gio.DBusConnection | None = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except GLib.Error:
+            session = None  # the page says keep awake cannot be changed
+        awake = keep_awake.KeepAwake(session, *keep_awake.files(xdg))
+        awake.listeners.append(self.desktop.changed)
+        return awake
 
     def _login_pages(self) -> bool:
         return self.desktop.load().network.open_login_pages

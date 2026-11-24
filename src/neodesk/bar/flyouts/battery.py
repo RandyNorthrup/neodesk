@@ -5,7 +5,7 @@
   KEEP AWAKE   stop the laptop going to sleep for 1 hour, 2 hours or until turned off, optionally with the
                lid closed too
 
-Everything comes from the bar's own sources (``power.Power``, ``power.KeepAwake``), followed by signal: the flyout
+Everything comes from the bar's own sources (``power.Power``, ``keep_awake.KeepAwake``), followed by signal: the flyout
 opens with what is current, nothing is started to open it, and it changes while open (the charge, the time left).
 """
 
@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from neodesk import keep_awake
 from neodesk.bar import power
 from neodesk.bar.flyouts.frame import Action, Anchor, Column, Item, Menu, MenuSpec, Section
 
@@ -108,7 +109,7 @@ def _clock(epoch: float) -> str:
     return time.strftime("%-I:%M %p", time.localtime(epoch))
 
 
-def build(source: power.Power, awake: power.KeepAwake) -> list[Section]:
+def build(source: power.Power, awake: keep_awake.KeepAwake) -> list[Section]:
     """The power modes and keep-awake options as they are now."""
     modes = Section("POWER MODE")
     if source.profile is None:
@@ -159,7 +160,7 @@ def _profile(source: power.Power, key: str) -> Action:
     return lambda: source.set_profile(key)
 
 
-def _awake(awake: power.KeepAwake, seconds: int | None) -> Action:
+def _awake(awake: keep_awake.KeepAwake, seconds: int | None) -> Action:
     return lambda: awake.start(
         None if seconds is None else time.time() + seconds, lid=awake.lid_preference, choice=seconds
     )
@@ -178,7 +179,7 @@ def info_of(source: power.Power, sysfs: Callable[[], dict[str, object]] = sysfs_
 class BatteryFlyout:
     """The power flyout, following the battery and keep awake while it is open."""
 
-    def __init__(self, source: power.Power, awake: power.KeepAwake, anchor: Anchor | None) -> None:
+    def __init__(self, source: power.Power, awake: keep_awake.KeepAwake, anchor: Anchor | None) -> None:
         """The flyout for ``source`` and ``awake``, hanging from ``anchor``."""
         self.source, self.awake = source, awake
         spec = MenuSpec(

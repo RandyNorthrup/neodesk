@@ -294,7 +294,10 @@ impl Registry {
                 let current = (c.get)().map_err(failed);
                 Value::Choice { options, current }
             }
-            Control::Slider(c) => Value::Slider((c.get)().map_err(failed)?),
+            Control::Slider(c) => match &c.shown {
+                Some(shown) if !shown().map_err(failed)? => Value::Hidden,
+                _ => Value::Slider((c.get)().map_err(failed)?),
+            },
             Control::Text(c) => {
                 Value::Text(if editing.contains(&id) { None } else { Some((c.get)().map_err(failed)?) })
             }

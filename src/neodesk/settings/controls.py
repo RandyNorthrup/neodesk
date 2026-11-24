@@ -47,6 +47,7 @@ class Slider:
     set: Callable[[float], None]
     unit: str = ""
     description: str = ""
+    shown: Callable[[], bool] | None = None  # None: always; else read on every refresh, and the row hidden when False
 
 
 @dataclass(frozen=True)

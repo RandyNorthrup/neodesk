@@ -3,9 +3,14 @@
 Each table is a frozen dataclass; each key carries its documentation and valid range in field metadata, so the
 schema, the validation and the commented default file come from one definition. Unknown keys and invalid values
 are rejected with the file, line, key and expected value, and nothing runs on an invalid config.
+
+A key whose minimum was raised (``glass_blur``: glass is always frosted) reads a value below it as the minimum, with
+a warning naming the file, line and key, so a file written before keeps the bar and the desktop running; a strict
+reading (``neodesk config check``) rejects it like any value out of range.
 """
 
 import dataclasses
+import logging
 import tomllib
 import typing
 from dataclasses import dataclass, field
@@ -18,15 +23,24 @@ from neodesk import paths
 if typing.TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+log = logging.getLogger(__name__)
+
 DOC = "doc"
 MIN = "min"
 MAX = "max"
 CHOICES = "choices"
+SETTLES = "settles"  # a value below the minimum is read as the minimum (with a warning) unless reading strictly
 
 THEME_NAMES = ("rose-gold", "slate", "powder-blue", "forest-green", "sand")
 ANIMATION_LEVELS = ("full", "reduced", "off")
 BROWSERS = ("google-chrome", "chromium", "brave", "vivaldi", "microsoft-edge")
 THEMED_SURFACES = ("waybar", "gtk", "icons", "hyprland", "mako", "kitty", "hyprlock", "hyprtoolkit", "sddm")
+
+# The lowest glass blur proven to frost (tests/ui/test_glass.py, GTK 4.24.1 on Hyprland 0.57.1): 9 px and below show
+# clear glass, 10 px and above frost alike, whatever Hyprland's own blur size. Owner, 2026-11-23: "minimum blur, not
+# 0".
+GLASS_BLUR_MIN = 10
+GLASS_BLUR_MAX = 48
 
 type Scalar = bool | int | float | str
 type Value = Scalar | tuple[str, ...]
@@ -51,7 +65,13 @@ class AppearanceConfig:
     glass_opacity: float = _setting(
         0.88, "Glass opacity (the minimum keeps text readable over a white wallpaper)", min=0.88, max=1.0
     )
-    glass_blur: int = _setting(22, "Blur behind glass panels in pixels (0 = none)", min=0, max=48)
+    glass_blur: int = _setting(
+        22,
+        "Blur behind glass panels in pixels; glass is always frosted",
+        min=GLASS_BLUR_MIN,
+        max=GLASS_BLUR_MAX,
+        settles=True,
+    )
     corner_radius: int = _setting(24, "Corner radius of NeoDesk panels in pixels", min=6, max=36)
     themed_surfaces: tuple[str, ...] = _setting(
         THEMED_SURFACES, "Programs NeoDesk themes ('sddm' asks for the administrator password)", choices=THEMED_SURFACES
@@ -290,8 +310,34 @@ def _check(value: object, expected: object, meta: Mapping[str, object]) -> Value
     return checker(value, expected, meta)
 
 
-def parse(text: str, path: Path) -> Config:
-    """Build a Config from TOML ``text``; ConfigError names the problem and where it is."""
+@dataclass(frozen=True)
+class Parsed:
+    """A config file as read: the settings, and the values read as their minimum (one warning each)."""
+
+    config: Config
+    warnings: tuple[str, ...] = ()
+
+
+def _settled(value: object, meta: Mapping[str, object]) -> int | None:
+    """The minimum, for a whole number below a key's raised minimum (None: the value is checked as it is)."""
+    low = meta.get(MIN)
+    whole = isinstance(value, int) and not isinstance(value, bool)
+    return low if meta.get(SETTLES) and whole and isinstance(low, int) and typing.cast("int", value) < low else None
+
+
+def parse(text: str, path: Path, *, strict: bool = False) -> Config:
+    """Build a Config from TOML ``text``; ConfigError names the problem and where it is.
+
+    A value below a raised minimum is read as the minimum and logged as a warning; ``strict`` rejects it instead.
+    """
+    parsed = read(text, path, strict=strict)
+    for warning in parsed.warnings:
+        log.warning("%s", warning)
+    return parsed.config
+
+
+def read(text: str, path: Path, *, strict: bool = False) -> Parsed:
+    """``parse``, with the warnings returned instead of logged."""
     try:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as err:
@@ -303,6 +349,7 @@ def parse(text: str, path: Path) -> Config:
         msg = f"{_where(path, text, unknown_sections[0])}: unknown section (known: {', '.join(sections)})"
         raise ConfigError(msg)
     built: dict[str, object] = {}
+    warnings: list[str] = []
     for name, section_type in sections.items():
         table = raw.get(name, {})
         if not isinstance(table, dict):
@@ -316,13 +363,17 @@ def parse(text: str, path: Path) -> Config:
             raise ConfigError(msg)
         values: dict[str, Value] = {}
         for key, value in table.items():
+            meta = section_fields[key].metadata
+            settled = None if strict else _settled(value, meta)
+            if settled is not None:
+                warnings.append(f"{_where(path, text, name, key)}: {value!r} is below the minimum; {settled} is used")
             try:
-                values[key] = _check(value, hints[key], section_fields[key].metadata)
+                values[key] = _check(value if settled is None else settled, hints[key], meta)
             except ConfigError as err:
                 msg = f"{_where(path, text, name, key)}: {err}"
                 raise ConfigError(msg) from err
         built[name] = section_type(**values)
-    return Config(**typing.cast("dict[str, typing.Any]", built))
+    return Parsed(Config(**typing.cast("dict[str, typing.Any]", built)), tuple(warnings))
 
 
 def _describe(meta: Mapping[str, object]) -> str:
@@ -352,8 +403,8 @@ def write(config: Config, path: Path) -> None:
     paths.write_atomic(path, render(config))
 
 
-def load(path: Path) -> Config:
-    """The config at ``path``; a missing file is created with the documented defaults."""
+def load(path: Path, *, strict: bool = False) -> Config:
+    """The config at ``path``; a missing file is created with the documented defaults (``strict``: see ``parse``)."""
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -362,7 +413,7 @@ def load(path: Path) -> Config:
     except OSError as err:
         msg = f"{path}: cannot read config: {err.strerror}"
         raise ConfigError(msg) from err
-    return parse(text, path)
+    return parse(text, path, strict=strict)
 
 
 def with_value(config: Config, section: str, key: str, value: Value) -> Config:

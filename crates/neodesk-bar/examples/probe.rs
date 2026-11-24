@@ -26,8 +26,9 @@ use neodesk_bar::audio::{self, Audio};
 use neodesk_bar::bluez::{self, BlueZ};
 use neodesk_bar::dbus::{self, Props};
 use neodesk_bar::flyouts::battery;
-use neodesk_bar::power::{KeepAwake, Power};
+use neodesk_bar::power::Power;
 use neodesk_bar::text::{BluetoothState, VolumeState};
+use neodesk_services::keep_awake::KeepAwake;
 use serde_json::{Value, json};
 use zbus::zvariant::Value as Variant;
 

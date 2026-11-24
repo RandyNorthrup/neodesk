@@ -47,6 +47,7 @@ BLUE, BLUE_MARGIN = 200, 100  # the tray app's pixmap is pure blue
 FLYOUTS = ("clock-menu", "audio-menu", "battery-menu", "bt-menu", "wifi-menu")
 WATCH_S = 3.0  # after each step, the screen is watched this long for a tooltip under a flyout
 WAIT_S = 30.0
+LOWEST = re.compile(r"appearance\.glass_blur: expected a value from (\d+) to \d+, got 0")
 
 
 @pytest.fixture
@@ -355,6 +356,59 @@ def test_every_panel_is_frosted_and_nothing_shows_outside_the_panels(
         print(f"sharp share behind each panel: {sharp}")
         assert {name: found for name, found in report.items() if found} == {}, f"screenshots in {tmp_path}"
         assert all(a.verdict.panels for a in desk.audits), "every state shows a panel"
+
+
+def lowest_blur(work: Path) -> int:
+    """The lowest ``glass_blur``, as the native ``neodesk config check`` states it for a file holding 0."""
+    home = work / "check-home"
+    config = home / ".config" / "neodesk" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("[appearance]\nglass_blur = 0\n", encoding="utf-8")
+    env = os.environ | {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    done = subprocess.run(  # noqa: S603 - the repository's own command
+        [str(glass_desk.COMMAND), "config", "check"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=WAIT_S,
+    )
+    assert done.returncode == 1, f"glass_blur = 0 (clear glass) is refused by the check: {done.stdout}{done.stderr}"
+    found = LOWEST.search(done.stderr)
+    assert found is not None, done.stderr
+    return int(found[1])
+
+
+def test_glass_below_the_lowest_blur_is_read_as_it_and_frosts(tmp_path: Path, services: dict[str, str]) -> None:
+    """Owner, 2026-11-23: "minimum blur, not 0": glass is always frosted.
+
+    The blur's radius reaches the compositor only from GTK's threshold (on GTK 4.24.1 and Hyprland 0.57.1, 9 px and
+    below were clear, 10 px and above frosted alike, whatever Hyprland's own blur size): the schema's minimum is the
+    lowest that frosts. A file holding a lower value (0, clear before) is read as the minimum, with a warning naming
+    the file, line and key; the bar and the desktop start on it and every glass panel is frosted.
+    """
+    native_bar.build()
+    lowest = lowest_blur(tmp_path)
+    with glass_desk.desk(tmp_path, services, pipewire, appearance="glass_blur = 0\n") as desk:
+        desk.neodesk("launcher")
+        opened(desk, "neodesk-launcher")
+        desk.audit("launcher")
+        desk.key("Escape")
+        closed(desk, "neodesk-launcher")
+        desk.neodesk("apps")
+        desk.audit("all-applications", dimmed=True)
+        desk.neodesk("apps")
+        park(desk)
+        desk.neodesk("settings")
+        opened(desk, "neodesk-settings")
+        desk.audit("settings", dimmed=True)
+        sharp = {a.name: [round(share, 3) for _, share in a.verdict.sharp] for a in desk.audits}
+        print(f"glass_blur = 0 read as {lowest}; sharp share behind each panel: {sharp}")
+        assert {a.name: a.verdict.defects for a in desk.audits if a.verdict.defects} == {}, f"screenshots in {tmp_path}"
+        assert all(a.verdict.panels for a in desk.audits), "every state shows a panel"
+    warned = f"config.toml:3: appearance.glass_blur: 0 is below the minimum; {lowest} is used"  # after animations
+    for log in ("shell.log", "bar.log"):
+        assert warned in (tmp_path / log).read_text(encoding="utf-8"), f"{log} names the file, line and key"
 
 
 def test_the_reference_power_menu_is_frosted_too(tmp_path: Path, services: dict[str, str]) -> None:

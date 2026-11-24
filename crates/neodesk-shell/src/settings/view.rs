@@ -171,6 +171,8 @@ pub enum Value {
     },
     /// The screens.
     Arrangement(Vec<Screen>),
+    /// The control's row is not shown now (a control shown only for some screens); nothing else was read.
+    Hidden,
 }
 
 /// What to do with a page's status line before a reading is applied.

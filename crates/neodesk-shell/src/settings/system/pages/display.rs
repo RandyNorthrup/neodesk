@@ -14,7 +14,9 @@ use serde_json::Value;
 
 use crate::settings::context::OnAnswer;
 use crate::settings::controls::build::{arrangement, choice, slider, text, toggle};
-use crate::settings::controls::{Options, PageSpec, Res, Screen, Section, SettingError, always, fmt_g, get, set};
+use crate::settings::controls::{
+    Control, Get, Options, PageSpec, Res, Screen, Section, Set, SettingError, always, fmt_g, get, set,
+};
 use crate::settings::system::backends::display::{
     self as dsp, Change, Display, Fields, MAX_KELVIN, MIN_KELVIN, NightLight, REVERT_S, SCALES, Sunset, TRANSFORMS,
 };
@@ -98,6 +100,14 @@ fn field(key: &str, value: Value) -> Fields {
     let mut fields = Fields::new();
     fields.insert(key.to_owned(), value);
     fields
+}
+
+/// The Brightness slider, its row shown while `shown` says the chosen screen is the one it lights.
+fn brightness(read: Get<f64>, change: Set<f64>, shown: Get<bool>) -> Control {
+    match slider("Brightness", BRIGHTNESS_MIN, PERCENT, BRIGHTNESS_STEP, read, change, " %", "") {
+        Control::Slider(slider) => slider.shown_when(shown),
+        other => other,
+    }
 }
 
 impl DisplayPage {
@@ -287,7 +297,7 @@ impl DisplayPage {
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
         let p = |page: &Rc<Self>| Rc::clone(page);
         let (s1, s2, s3, s4, s5, s6, s7) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self));
-        let (s8, s9, s10, s11) = (p(self), p(self), p(self), p(self));
+        let (s8, s9, s10, s11, s12) = (p(self), p(self), p(self), p(self), p(self));
         vec![
             Section::new(
                 "Screen",
@@ -321,16 +331,12 @@ impl DisplayPage {
                         }),
                         "",
                     ),
-                    slider(
-                        "Brightness",
-                        BRIGHTNESS_MIN,
-                        PERCENT,
-                        BRIGHTNESS_STEP,
+                    brightness(
                         #[allow(clippy::cast_precision_loss)] // a percentage
                         always(move || s9.display.brightness().filter(|b| *b != 0).map_or(PERCENT, |b| b as f64)),
                         set(move |percent: f64| s10.display.set_brightness(percent)),
-                        " %",
-                        "",
+                        // under "the screen the settings below change": only for the screen whose light it is
+                        get(move || Ok(s12.display.backlit_screen()? == Some(s12.screen()?.name))),
                     ),
                 ],
             ),
@@ -526,6 +532,15 @@ mod tests {
     }
 
     type Applied = Rc<RefCell<Vec<(String, Value)>>>;
+    /// The tests' backlight folder, under each test's scratch folder.
+    const LIGHTS: &str = "backlight";
+
+    /// A backlight's sysfs folder at half its range.
+    fn light(folder: &Path) {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("max_brightness"), "400\n").unwrap();
+        std::fs::write(folder.join("brightness"), "200\n").unwrap();
+    }
 
     fn display_of(monitors: Vec<Monitor>, root: &Path) -> (Display, Applied) {
         let applied: Applied = Rc::new(RefCell::new(Vec::new()));
@@ -536,7 +551,7 @@ mod tests {
                 seen.borrow_mut().push((name.to_owned(), Value::Object(fields)));
                 Ok(())
             }),
-            Box::new(Backlight::new("backlight", &root.join("no-backlight"), "", NoBus, 1)),
+            Box::new(Backlight::new("backlight", &root.join(LIGHTS), "", NoBus, 1)), // none unless a test adds one
         );
         (display, applied)
     }
@@ -686,5 +701,21 @@ mod tests {
         let Control::Slider(brightness) = &controls[3] else { panic!("Brightness is a slider") };
         assert!(((brightness.get)().unwrap() - 100.0).abs() < f64::EPSILON, "no backlight: shown full");
         assert_eq!((brightness.set)(50.0), Err(SettingError::new("this light cannot be adjusted")));
+    }
+
+    #[test]
+    fn brightness_shows_only_with_the_screen_it_lights() {
+        // The Screen section changes the screen chosen in it: Brightness is there only for the screen it lights.
+        let monitors = vec![screen("eDP-1", 0, SLOW), screen("DP-1", 1280, SLOW)];
+        let (page, _, _, root) = page_with(monitors, Duration::from_secs(REVERT_S));
+        light(&root.path().join(LIGHTS).join("acpi_video0"));
+        let controls: Vec<Control> = page.basic().into_iter().flat_map(|s| s.controls).collect();
+        let Control::Slider(brightness) = &controls[3] else { panic!("Brightness is a slider") };
+        let shown = brightness.shown.clone().expect("Brightness shows for some screens only");
+        assert_eq!(shown(), Ok(true), "the built-in screen is chosen first");
+        page.select("DP-1");
+        assert_eq!(shown(), Ok(false), "the Acer's brightness is not the backlight's");
+        page.select("eDP-1");
+        assert_eq!(shown(), Ok(true));
     }
 }

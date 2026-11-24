@@ -1,13 +1,14 @@
-"""Power and battery: UPower (battery), power-profiles-daemon, logind (buttons, keep awake) and the helper.
+"""Power and battery: UPower (battery), power-profiles-daemon, logind (buttons), keep awake and the helper.
 
 Reading needs no privileges. Changing what the lid and power button do, the low-battery action and the charge
-limit goes through the polkit helper (one administrator prompt each).
+limit goes through the polkit helper (one administrator prompt each). Keep awake is the bar's (``neodesk.keep_awake``:
+the user unit keep-awake.service), so the page and the bar's power flyout show and change one state.
 """
 
-import os
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import gi
 
@@ -17,13 +18,14 @@ from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_versi
 from neodesk.helper import client  # noqa: E402
 from neodesk.settings.controls import SettingError  # noqa: E402
 
+if TYPE_CHECKING:
+    from neodesk.keep_awake import KeepAwake
+
 UPOWER = "org.freedesktop.UPower"
 DISPLAY_DEVICE = "/org/freedesktop/UPower/devices/DisplayDevice"
 DEVICE_IFACE = "org.freedesktop.UPower.Device"
 PROFILES_BUS = "org.freedesktop.UPower.PowerProfiles"
 PROFILES_PATH = "/org/freedesktop/UPower/PowerProfiles"
-LOGIND = "org.freedesktop.login1"
-LOGIND_PATH = "/org/freedesktop/login1"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 CALL_TIMEOUT_MS = 5_000
 BATTERY_TYPE = 2  # UPower DeviceKind battery
@@ -70,22 +72,33 @@ def effective(files: Sequence[Path], key: str) -> str | None:
     return value
 
 
+@dataclass(frozen=True)
+class PowerFiles:
+    """Where the backend reads the system's configuration (tests point it at files of their own)."""
+
+    logind_configs: Sequence[Path] = field(default=LOGIND_CONFIGS)
+    upower_configs: Sequence[Path] = field(default=UPOWER_CONFIGS)
+    power_supply: Path = POWER_SUPPLY
+
+
 class Power:
     """Battery, profiles, buttons, keep awake and charge limit for Settings."""
 
     def __init__(
         self,
+        awake: KeepAwake,
+        *,
         bus: Gio.DBusConnection | None = None,
         helper: client.StatusRunner | None = None,
-        logind_configs: Sequence[Path] = LOGIND_CONFIGS,
-        upower_configs: Sequence[Path] = UPOWER_CONFIGS,
-        power_supply: Path = POWER_SUPPLY,
+        files: PowerFiles | None = None,
     ) -> None:
-        """Defaults talk to the real system; tests pass a private bus, fake files and a recording helper."""
+        """``awake`` is keep awake on the session bus; tests pass a private bus, fake files and a recording helper."""
         self._bus = bus
-        self.helper, self.logind_configs, self.upower_configs = helper, logind_configs, upower_configs
-        self.power_supply = power_supply
-        self._inhibitor: int | None = None  # the logind lock's file descriptor while keep-awake is on
+        self.awake = awake
+        self.helper = helper
+        found = files or PowerFiles()
+        self.logind_configs, self.upower_configs = found.logind_configs, found.upower_configs
+        self.power_supply = found.power_supply
 
     @property
     def bus(self) -> Gio.DBusConnection:
@@ -194,38 +207,18 @@ class Power:
     # Keep awake ---------------------------------------------------------------------------------------------
 
     def keeping_awake(self) -> bool:
-        """Whether NeoDesk is holding off idle actions (screen off, lock, sleep)."""
-        return self._inhibitor is not None
+        """Whether keep awake is on (from the bar, a terminal or this page): idle actions and sleep held off."""
+        return self.awake.state is not None
 
     def keep_awake(self, on: bool) -> None:  # noqa: FBT001 - a switch
-        """Hold off idle actions until switched off or the session ends (a logind inhibitor lock)."""
-        if not on:
-            if self._inhibitor is not None:
-                os.close(self._inhibitor)
-                self._inhibitor = None
-            return
-        if self._inhibitor is not None:
-            return
-        try:
-            _reply, fds = self.bus.call_with_unix_fd_list_sync(
-                LOGIND,
-                LOGIND_PATH,
-                "org.freedesktop.login1.Manager",
-                "Inhibit",
-                GLib.Variant("(ssss)", ("idle", "NeoDesk", "Keep awake is on in Settings", "block")),
-                None,
-                Gio.DBusCallFlags.NONE,
-                CALL_TIMEOUT_MS,
-                None,
-                None,
-            )
-        except GLib.Error as err:
-            msg = f"keep awake could not be turned on: {err.message}"
-            raise SettingError(msg) from err
-        if fds is None or fds.get_length() == 0:
-            msg = "keep awake could not be turned on: logind returned no lock"
+        """Hold off idle actions and sleep until switched off (the bar's "Until I turn it off", with its lid choice)."""
+        if not self.awake.available:
+            msg = f"keep awake could not be turned {'on' if on else 'off'}: the session bus is not available"
             raise SettingError(msg)
-        self._inhibitor = fds.steal_fds()[0]
+        if not on:
+            self.awake.stop()
+        elif self.awake.state is None:
+            self.awake.start(None, lid=self.awake.lid_preference, choice=None)
 
     # Buttons, low battery, charge limit (through the helper) ----------------------------------------------------
 

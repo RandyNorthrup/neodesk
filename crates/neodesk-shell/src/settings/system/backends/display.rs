@@ -229,6 +229,40 @@ impl Display {
     pub fn set_brightness(&self, percent: f64) -> Res<()> {
         self.screen_light.set_percent(percent)
     }
+
+    /// The output whose backlight Brightness changes (None: no output has one NeoDesk can change).
+    ///
+    /// A raw backlight belongs to the connector whose sysfs folder holds it; any other kind (ACPI, firmware,
+    /// platform) to the built-in screen. An external screen's brightness is its own (its buttons, DDC/CI).
+    ///
+    /// # Errors
+    /// The compositor did not answer.
+    pub fn backlit_screen(&self) -> Res<Option<String>> {
+        let Some(device) = self.screen_light.device() else { return Ok(None) };
+        let names: Vec<String> = self.monitors()?.into_iter().map(|m| m.name).collect();
+        Ok(backlit_screen(&device, &names))
+    }
+}
+
+/// The kernel's connectors of a screen built into the computer (a backlight not a connector's own lights it).
+pub const BUILT_IN_CONNECTORS: [&str; 3] = ["eDP", "LVDS", "DSI"];
+
+/// Which of the outputs `names` the backlight `device` (its sysfs folder) lights.
+#[must_use]
+pub fn backlit_screen(device: &Path, names: &[String]) -> Option<String> {
+    let real = std::fs::canonicalize(device).unwrap_or_else(|_| device.to_path_buf());
+    let folder = real.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+    match folder.as_deref().and_then(connector_of) {
+        Some(connector) => names.iter().find(|name| *name == connector).cloned(),
+        None => names.iter().find(|name| BUILT_IN_CONNECTORS.iter().any(|kind| name.starts_with(kind))).cloned(),
+    }
+}
+
+/// The connector a DRM connector's sysfs folder is ("card1-eDP-1": "eDP-1"); a raw backlight sits inside it.
+fn connector_of(folder: &str) -> Option<&str> {
+    let (card, connector) = folder.split_once('-')?;
+    let number = card.strip_prefix("card")?;
+    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) && !connector.is_empty()).then_some(connector)
 }
 
 /// Night light settings.
@@ -324,4 +358,37 @@ pub fn render(light: &NightLight) -> String {
         light.start,
         light.temperature
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn light(folder: &Path) -> PathBuf {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("max_brightness"), "400\n").unwrap();
+        folder.to_path_buf()
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_backlight_belongs_to_its_connector_or_else_to_the_built_in_screen() {
+        let root = tempfile::tempdir().unwrap();
+        let firmware = light(&root.path().join("firmware").join("acpi_video0"));
+        let laptop_and_acer = names(&["eDP-1", "DP-1"]);
+        assert_eq!(backlit_screen(&firmware, &laptop_and_acer), Some("eDP-1".to_owned()));
+        assert_eq!(backlit_screen(&firmware, &names(&["DP-1", "HDMI-A-1"])), None, "no built-in screen");
+        assert_eq!(backlit_screen(&firmware, &names(&["LVDS-1"])), Some("LVDS-1".to_owned()));
+        let raw = light(&root.path().join("devices").join("card1").join("card1-eDP-2").join("intel_backlight"));
+        std::fs::create_dir_all(root.path().join("class")).unwrap();
+        let listed = root.path().join("class").join("intel_backlight");
+        std::os::unix::fs::symlink(&raw, &listed).unwrap();
+        assert_eq!(backlit_screen(&listed, &names(&["eDP-1", "eDP-2"])), Some("eDP-2".to_owned()), "its own connector");
+        assert_eq!(backlit_screen(&listed, &names(&["eDP-1"])), None, "its screen is not here");
+        let not_a_card = light(&root.path().join("cardx-eDP-2").join("panel"));
+        assert_eq!(backlit_screen(&not_a_card, &names(&["eDP-1", "eDP-2"])), Some("eDP-1".to_owned()));
+    }
 }

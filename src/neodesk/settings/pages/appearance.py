@@ -212,8 +212,8 @@ class Appearance:
                     ),
                     c.Slider(
                         "Blur",
-                        0,
-                        48,
+                        config.GLASS_BLUR_MIN,
+                        config.GLASS_BLUR_MAX,
                         1,
                         lambda: self.appearance().glass_blur,
                         lambda v: self.set_look("glass_blur", v),

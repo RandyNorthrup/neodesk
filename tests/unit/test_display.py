@@ -223,6 +223,53 @@ def test_brightness_reads_sysfs_and_sets_through_logind(tmp_path: Path) -> None:
         nothing.set_brightness(50)
 
 
+def light(folder: Path) -> Path:
+    """A backlight's sysfs folder at half its range."""
+    folder.mkdir(parents=True)
+    (folder / "max_brightness").write_text("400\n", encoding="utf-8")
+    (folder / "brightness").write_text("200\n", encoding="utf-8")
+    return folder
+
+
+def test_the_backlight_belongs_to_its_connector_or_else_to_the_built_in_screen(tmp_path: Path) -> None:
+    """A raw backlight lights the connector it sits in; an ACPI or firmware one, the built-in (eDP/LVDS/DSI) screen."""
+    laptop_and_acer = Screens(monitor("eDP-1"), monitor("DP-1", 1280))
+    firmware = tmp_path / "firmware"
+    light(firmware / "acpi_video0")
+    assert dsp.Display(laptop_and_acer, laptop_and_acer.apply, backlight=firmware).backlit_screen() == "eDP-1"
+    desktop = Screens(monitor("DP-1"), monitor("HDMI-A-1", 1920))
+    assert dsp.Display(desktop, desktop.apply, backlight=firmware).backlit_screen() is None, "no built-in screen"
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "intel_backlight").symlink_to(light(tmp_path / "devices" / "card1" / "card1-eDP-2" / "intel_backlight"))
+    two_panels = Screens(monitor("eDP-1"), monitor("eDP-2", 1280))
+    assert dsp.Display(two_panels, two_panels.apply, backlight=raw).backlit_screen() == "eDP-2", "its own connector"
+    unplugged = Screens(monitor("eDP-1"))
+    assert dsp.Display(unplugged, unplugged.apply, backlight=raw).backlit_screen() is None, "its screen is not here"
+    nothing = dsp.Display(laptop_and_acer, laptop_and_acer.apply, backlight=tmp_path / "none")
+    assert nothing.backlit_screen() is None
+
+
+def test_brightness_shows_only_with_the_screen_it_lights(tmp_path: Path) -> None:
+    """The Screen section changes the screen chosen in it: Brightness is there only for the screen it lights."""
+    fake = Screens(monitor("eDP-1"), monitor("DP-1", 1280))
+    light(tmp_path / "lights" / "acpi_video0")
+    page = display_page.DisplayPage(
+        dsp.Display(fake, fake.apply, backlight=tmp_path / "lights"),
+        dsp.Sunset(tmp_path, lambda _a: ""),
+        lambda _q: None,
+        lambda _q: None,
+    )
+    brightness = next(control for control in page.basic()[0].controls if control.label == "Brightness")
+    assert isinstance(brightness, c.Slider)
+    assert brightness.shown is not None
+    assert brightness.shown(), "the built-in screen is chosen first"
+    page.select("DP-1")
+    assert not brightness.shown(), "the Acer's brightness is not the backlight's"
+    page.select("eDP-1")
+    assert brightness.shown()
+
+
 def test_night_light_schedule_is_written_and_applied(tmp_path: Path) -> None:
     calls: list[list[str]] = []
 

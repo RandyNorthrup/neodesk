@@ -103,9 +103,22 @@ class Page:
             detail.add_css_class("settings-detail")
             text.append(detail)
         row.append(text)
+        first = len(self.refreshers)
         widget = self._widget(control)
         a11y.name(widget, control.label, description or None)
         row.append(widget)
+        shown = getattr(control, "shown", None)
+        if shown is not None:  # the row shows only while ``shown`` says so, and its value is read only then
+            reads, self.refreshers[first:] = self.refreshers[first:], []
+
+            def refresh() -> None:
+                visible = shown()
+                row.set_visible(visible)
+                if visible:
+                    for read in reads:
+                        read()
+
+            self.refreshers.append(refresh)
         return row
 
     def _widget(self, control: c.Control) -> Gtk.Widget:  # noqa: PLR0911, C901 - one branch per control kind

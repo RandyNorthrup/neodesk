@@ -255,7 +255,9 @@ fn config_command(dirs: &XdgDirs, action: &str) -> u8 {
         say(&path.display().to_string());
         return EXIT_OK;
     }
-    match config::load(&path) {
+    // check: every value as the schema has it (a value below a raised minimum is an error, not settled)
+    let loaded = if action == "check" { config::load_strict(&path) } else { config::load(&path) };
+    match loaded {
         Err(err) => {
             complain(&err.to_string());
             EXIT_FAILED

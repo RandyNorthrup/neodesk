@@ -65,6 +65,21 @@ def test_version_and_config_commands_match(native: Path, xdg_env: paths.XdgDirs)
     same(native, ["config", "show"], env)
 
 
+def test_a_blur_below_the_minimum_is_read_as_it_but_does_not_check_out(native: Path, xdg_env: paths.XdgDirs) -> None:
+    """glass_blur's minimum was raised (glass is always frosted): ``show`` reads 0 as it, ``check`` refuses 0."""
+    env = environment(xdg_env)
+    xdg_env.config_file.parent.mkdir(parents=True, exist_ok=True)
+    xdg_env.config_file.write_text("[appearance]\nglass_blur = 0\n", encoding="utf-8")
+    where = f"{xdg_env.config_file}:2: appearance.glass_blur"
+    checked = same(native, ["config", "check"], env)
+    assert checked.returncode == 1
+    assert checked.stderr == f"neodesk: {where}: expected a value from {config.GLASS_BLUR_MIN} to 48, got 0\n"
+    shown = same(native, ["config", "show"], env)
+    assert shown.returncode == 0
+    assert f"appearance.glass_blur = {config.GLASS_BLUR_MIN}\n" in shown.stdout
+    assert shown.stderr == f"{where}: 0 is below the minimum; {config.GLASS_BLUR_MIN} is used\n"
+
+
 def test_without_a_host_the_messages_and_codes_match(native: Path, xdg_env: paths.XdgDirs) -> None:
     env = environment(xdg_env)
     for args in (["ping"], ["stats"], ["dock", "toggle"], ["launcher", "calc"], ["apps"], ["power-menu"]):

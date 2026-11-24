@@ -24,7 +24,7 @@ BASIC
 ADVANCED
  Glass
   Slider 'Glass opacity' — Can only go up from the level that keeps text readable [0.88..1 step 0.01]
-  Slider 'Blur' [0..48 step 1 px]
+  Slider 'Blur' [10..48 step 1 px]
   Slider 'Corner radius' [6..36 step 1 px]
  Cursor
   Choice 'Cursor theme'

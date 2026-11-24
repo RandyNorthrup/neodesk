@@ -253,3 +253,26 @@ the 19 ms away, and is not built (it needs libgbm bound in this process). At res
 10 s, before and after 40 captures; the process used 2.7 % CPU. Memory: 40 whole-screen captures in a row leave the
 process's anonymous memory where it was (54.3 MB before, 50.2 MB after; each capture's pictures are freed once
 saved); the first openings of the overlay add 12.9 MB once (its surfaces at scale 2, kept for the next opening).
+## Wave 3 follow-up: four defects and the resting orb (2026-11-23)
+
+* **Glass is always frosted.** GTK hands a glass panel's `backdrop-filter: blur()` to the compositor only from a
+  radius of 10 px: on the owner's Hyprland 0.57.1 with GTK 4.24.1 the glass audit (`tests/ui/test_glass.py`) found
+  0 to 9 px clear (sharp share 1.01) and 10 px and above frosted alike (0.01 to 0.04), whatever Hyprland's own blur
+  size. `[appearance] glass_blur` therefore starts at 10; a file holding less is read as 10 with a warning naming
+  the file, line and key (the bar and the desktop still start), and `neodesk config check` reports it.
+* **Brightness belongs to one screen.** Display's Brightness row changes the backlight, which lights one screen: the
+  connector a raw backlight sits in, else (ACPI, firmware, platform backlights, as the owner's `acpi_video0`) the
+  built-in eDP/LVDS/DSI screen. The row shows only while that screen is the one chosen under "Screen".
+* **One keep awake.** The bar's power flyout and Settings' Power page use one implementation
+  (`neodesk_services::keep_awake`, `neodesk.keep_awake`) whose state is the user unit keep-awake.service: either shows
+  and changes it, an open page follows it at once, and it outlives the desktop process. Settings' switch is the
+  flyout's "Until I turn it off" with its lid choice. `tests/ui/test_keep_awake.py` drives the bar and Settings as
+  two processes on a stand-in systemd user manager (`tests/systemd_user_template.py`).
+* **Checked checks and radios** on NeoDesk's glass take the theme accent: GTK 4.24 paints them with a gradient image
+  over the colour, which the theme now clears (`tests/ui/test_check_colours.py`).
+* **Idle CPU is the resting orb.** With the orb still (`animations = "off"`) the resting process uses 0.05 % CPU and
+  under one wakeup a second; with it breathing at its 20 frames a second, 1.4 to 5 % and about 40 to 50 wakeups,
+  the same binary varying from run to run on an idle machine, one output or two alike
+  (`reports/idle-cpu-2026-11-23.json`, `python -m tests.ui.idle_probe`). Each frame is one GTK frame of the dock
+  surface (only the orb's 40 x 40 pixels damaged) and the GLArea's own pass; neither a graphics offload nor drawing
+  the orb into a texture of its own was cheaper.

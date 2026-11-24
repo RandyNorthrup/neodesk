@@ -19,7 +19,7 @@ colour or image is ignored, and a relative search folder stops the file index. C
 | `theme` | `"rose-gold"` | `rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand` | Desktop theme |
 | `animations` | `"full"` | `full`, `reduced`, `off` | Animation level: `reduced` and `off` (the same today) turn NeoDesk's animations off, and Settings also turns them off in GTK apps |
 | `glass_opacity` | `0.88` | 0.88 to 1.0 | Glass opacity; the minimum keeps text readable over a white wallpaper |
-| `glass_blur` | `22` | 0 to 48 | Blur behind glass panels (px) |
+| `glass_blur` | `22` | 10 to 48 | Blur behind glass panels (px). Glass is always frosted: below 10 px it shows clear, so a lower value is read as 10, with a warning naming the file, line and key; `neodesk config check` reports it as out of range |
 | `corner_radius` | `24` | 6 to 36 | Corner radius of NeoDesk panels (px) |
 | `themed_surfaces` | all | any of `waybar`, `gtk`, `icons`, `hyprland`, `mako`, `kitty`, `hyprlock`, `hyprtoolkit`, `sddm` | Programs NeoDesk themes; `sddm` asks for the administrator password |
 

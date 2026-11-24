@@ -36,7 +36,7 @@ def _config_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
         print(path)
         return EXIT_OK
     try:
-        loaded = config.load(path)
+        loaded = config.load(path, strict=args.action == "check")  # check: every value as the schema has it
     except config.ConfigError as err:
         print(f"neodesk: {err}", file=sys.stderr)
         return EXIT_FAILED

@@ -10,6 +10,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use neodesk_core::config::BarConfig;
 use neodesk_core::paths;
+use neodesk_services::keep_awake::{self, KeepAwake};
 use zbus::Connection;
 
 use crate::audio::{self, Audio};
@@ -23,7 +24,7 @@ use crate::flyouts::frame::{Anchor, Menu};
 use crate::flyouts::network::NetworkFlyout;
 use crate::flyouts::sound::SoundFlyout;
 use crate::nm::{self, Event, Nm};
-use crate::power::{KeepAwake, Power};
+use crate::power::Power;
 use crate::recording::{self, Recording};
 use crate::sources::{self, Coalesce, Hyprland, HyprlandBar, Workspaces};
 use crate::text::NetworkState;
@@ -180,9 +181,7 @@ impl Bars {
             store.start();
             store
         });
-        let xdg = paths::resolve().ok();
-        let state_home = xdg.as_ref().map(|x| x.state_home.clone()).unwrap_or_default();
-        let runtime = xdg.as_ref().and_then(|x| x.runtime_dir.clone()).unwrap_or_else(|| state_home.clone()); // the state file is only read while the unit runs
+        let (awake_state, awake_lid) = paths::resolve().map(|xdg| keep_awake::files(&xdg)).unwrap_or_default();
         let bars = Self(Rc::new(Inner {
             settings: RefCell::new(settings.clone()),
             display: display.clone(),
@@ -198,7 +197,7 @@ impl Bars {
             previews,
             volume: RefCell::new(None),
             power: Power::new(system_bus.clone()),
-            keep_awake: KeepAwake::new(session_bus, runtime.join("keep-awake.json"), state_home.join("keep-awake-lid")),
+            keep_awake: KeepAwake::new(session_bus, awake_state, awake_lid),
             flyout: RefCell::new(None),
             flyout_item: RefCell::new(None),
             wiring: RefCell::new(None),

@@ -50,7 +50,7 @@ RED = (0.85, 0.0, 0.0)
 EXTRA_APPS = 26  # with the fixture apps, All applications has more than four rows, as the owner's has
 BASE_CONFIG = """[appearance]
 animations = "off"
-
+{appearance}
 [search]
 web_suggestions = false
 browser_history = false
@@ -166,6 +166,7 @@ class Desk:
     rest: tuple[Path, Path, Path] | None = None
     shown: str = "pattern"
     audits: list[Audit] = field(default_factory=list)
+    appearance: str = ""  # more of the [appearance] table (glass_blur = 0), kept in every wallpaper's file
 
     # Hands ----------------------------------------------------------------------------------------------------------
 
@@ -245,7 +246,7 @@ class Desk:
         if kind == self.shown:
             return
         before = self._probe()
-        text = BASE_CONFIG + WALLPAPERS[kind].format(pattern=self.pattern)
+        text = BASE_CONFIG.format(appearance=self.appearance) + WALLPAPERS[kind].format(pattern=self.pattern)
         temporary = self.config.with_suffix(".tmp")
         temporary.write_text(text, encoding="utf-8")
         temporary.replace(self.config)  # as NeoDesk saves it: a finished copy renamed over the file
@@ -365,16 +366,19 @@ def desk(
     services: dict[str, str],
     prepare: Callable[[Nest], list[subprocess.Popen[bytes]]],
     shell_command: list[str] | None = None,
+    appearance: str = "",
 ) -> Iterator[Desk]:
     """The desktop on a nested Hyprland, on ``services``' buses; ``prepare`` starts what must run first (PipeWire).
 
-    ``shell_command`` runs another desktop process in place of the native one (the Python reference).
+    ``shell_command`` runs another desktop process in place of the native one (the Python reference);
+    ``appearance`` adds lines to the config's ``[appearance]`` table.
     """
     with nested_hyprland(work, WINDOW_RULE) as nest:
         home, data, config = _lay_out(work)
         image = work / "pattern.png"
         pattern(image)
-        config.write_text(BASE_CONFIG + WALLPAPERS["pattern"].format(pattern=image), encoding="utf-8")
+        base = BASE_CONFIG.format(appearance=appearance)
+        config.write_text(base + WALLPAPERS["pattern"].format(pattern=image), encoding="utf-8")
         env = (
             nest.env
             | {
@@ -400,7 +404,7 @@ def desk(
                 shell_command or [str(SHELL)], env=env, stdout=shell_log, stderr=subprocess.STDOUT, text=True
             )
             bar = subprocess.Popen([str(BAR)], env=env, stdout=bar_log, stderr=subprocess.STDOUT, text=True)  # noqa: S603
-        found = Desk(nest, env, work, config, image, shell, bar, devices, [*helpers, window])
+        found = Desk(nest, env, work, config, image, shell, bar, devices, [*helpers, window], appearance=appearance)
         try:
             assert wait_for(
                 lambda: {"neodesk-wallpaper", "neodesk-bar", "neodesk-dock"} <= set(found.layers()), START_S

@@ -77,6 +77,7 @@ window {
 }
 .neodesk-glass check:checked, .neodesk-glass radio:checked {
   background-color: #b76e79; border-color: #b76e79; color: #0d0809;
+  background-image: none;  /* GTK paints its checked boxes with a gradient image over the colour */
 }
 .neodesk-glass entry:focus-within { outline-color: rgba(183, 110, 121, 0.6); }
 .neodesk-glass selection { background-color: rgba(183, 110, 121, 0.45); color: #f6e4e0; }

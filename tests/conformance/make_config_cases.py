@@ -1,7 +1,9 @@
 """Write the config conformance cases from the Python implementation (the reference while both exist).
 
-Each case is a config file's text and what the reference made of it: the file rendered back, or the error message
-word for word. The native core must give the same for every case (crates/neodesk-core/tests/conformance.rs).
+Each case is a config file's text and what the reference made of it, as the desktop reads it (a value below a
+raised minimum read as the minimum, with its warning) and strictly (``neodesk config check``): the file rendered
+back, or the error message word for word. The native core must give the same for every case
+(crates/neodesk-core/tests/conformance.rs).
 Run: .venv/bin/python tests/conformance/make_config_cases.py
 """
 
@@ -47,21 +49,32 @@ TEXTS = [
     '[screenshots]\nsound = "loud"\n',
     "[screenshots]\nsound = 1\n",
     '[screenshots]\nvolume = "none"\n',
+    # glass_blur's raised minimum: below it the glass was clear (owner, 2026-11-23: "minimum blur, not 0")
+    "[appearance]\nglass_blur = 0\n",
+    f"[appearance]\nglass_blur = {config.GLASS_BLUR_MIN - 1}\n",
+    f"[appearance]\nglass_blur = {config.GLASS_BLUR_MIN}\n",
+    "[appearance]\nglass_blur = -4\n",
+    "[appearance]\nglass_blur = 49\n",
+    "[appearance]\nglass_blur = 0.0\n",
+    "[appearance]\nglass_blur = false\n",
+    "[dock]\norb_size = 20\n[appearance]\nglass_blur = 3\n",
+    "[appearance]\nglass_blur = 0\ncorner_radius = 5\n",
 ]
 
 
-def outcome(text: str) -> dict[str, str]:
+def outcome(text: str, *, strict: bool) -> dict[str, object]:
     try:
-        return {"render": config.render(config.parse(text, PATH))}
+        parsed = config.read(text, PATH, strict=strict)
     except config.ConfigError as err:
         message = str(err)
         if "not valid TOML" in message:  # the parsers' own wording differs; the prefix is the contract
             message = message.split("not valid TOML", 1)[0] + "not valid TOML"
         return {"error": message}
+    return {"render": config.render(parsed.config), "warnings": list(parsed.warnings)}
 
 
 def main() -> int:
-    cases = [{"text": text, **outcome(text)} for text in TEXTS]
+    cases = [{"text": text, **outcome(text, strict=False), "strict": outcome(text, strict=True)} for text in TEXTS]
     edits: list[tuple[str, str, config.Value | list[str]]] = [
         ("dock", "magnification", 1.8),
         ("dock", "pinned", ["x.desktop"]),
