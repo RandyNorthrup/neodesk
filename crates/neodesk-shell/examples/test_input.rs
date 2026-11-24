@@ -160,6 +160,27 @@ fn character(c: char) -> Option<(u32, bool)> {
     })
 }
 
+/// A named key, or one character of the US layout (a letter with Ctrl: its code, the modifiers as asked).
+fn key_code(name: &str) -> Option<u32> {
+    named(name).or_else(|| {
+        let mut chars = name.chars();
+        chars.next().filter(|_| chars.next().is_none()).and_then(character).map(|(code, _)| code)
+    })
+}
+
+/// The modifiers a key command holds (`ctrl`, `shift`, `alt` and their pairs; `key` none).
+fn held(command: &str) -> u32 {
+    match command {
+        "ctrl" => CTRL,
+        "shift" => SHIFT,
+        "alt" => ALT,
+        "ctrl-shift" => CTRL | SHIFT,
+        "ctrl-alt" => CTRL | ALT,
+        "shift-alt" => SHIFT | ALT,
+        _ => 0,
+    }
+}
+
 fn button(name: &str) -> Option<u32> {
     match name {
         "left" => Some(BUTTON_LEFT),
@@ -216,28 +237,11 @@ fn main() {
         let Ok(line) = line else { break };
         let words: Vec<&str> = line.splitn(3, ' ').collect();
         let done = match words.as_slice() {
-            ["key" | "ctrl" | "shift" | "alt" | "ctrl-shift" | "ctrl-alt" | "shift-alt", name] => {
-                // a named key, or one character (a letter with Ctrl: the code, the modifiers as asked)
-                let single = || {
-                    let mut chars = name.chars();
-                    chars.next().filter(|_| chars.next().is_none()).and_then(character).map(|(code, _)| code)
-                };
-                named(name).or_else(single).is_some_and(|code| {
-                    press(
-                        code,
-                        match words[0] {
-                            "ctrl" => CTRL,
-                            "shift" => SHIFT,
-                            "alt" => ALT,
-                            "ctrl-shift" => CTRL | SHIFT,
-                            "ctrl-alt" => CTRL | ALT,
-                            "shift-alt" => SHIFT | ALT,
-                            _ => 0,
-                        },
-                    );
+            ["key" | "ctrl" | "shift" | "alt" | "ctrl-shift" | "ctrl-alt" | "shift-alt", name] => key_code(name)
+                .is_some_and(|code| {
+                    press(code, held(words[0]));
                     true
-                })
-            }
+                }),
             ["type", rest @ ..] => rest.join(" ").chars().all(|c| {
                 character(c).is_some_and(|(code, shift)| {
                     press(code, if shift { SHIFT } else { 0 });
