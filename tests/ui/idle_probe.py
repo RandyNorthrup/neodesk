@@ -32,6 +32,7 @@ from tests.ui.shell_measure import CONFIG, SETTLE_S, TICKS, cpu_and_switches
 SECOND_OUTPUT = ("HEADLESS-2", "1920x1080", "1")  # the owner's Acer V226HQL on DP-1
 COMMIT = re.compile(r"-> wl_surface#(\d+)\.commit\(\)")
 PERF_FREQ_HZ = 999
+WAIT_IDLE_S = 4 * 3600.0  # other sessions share the machine: wait for an idle moment, however long
 STILL = '\n[appearance]\nanimations = "off"\n'  # the orb still: what the rest costs without it
 PERF = shutil.which("perf") or "/usr/bin/perf"
 
@@ -67,7 +68,7 @@ def measure(outputs: int, seconds: float, perf: Path | None, *, commits: bool, s
             name, mode, scale = SECOND_OUTPUT
             shell._sway("output", name, "resolution", mode, "scale", scale, "position", "1280", "0")
             assert shell_driver.wait_for(lambda: bool(shell.showing(f"Wallpaper {name}", "frame")))
-        load = machine.wait_idle()
+        load = machine.wait_idle(WAIT_IDLE_S)
         time.sleep(SETTLE_S)
         pid = shell.process.pid
         cpu0, sw0 = cpu_and_switches(pid)

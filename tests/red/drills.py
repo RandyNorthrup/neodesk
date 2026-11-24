@@ -3241,6 +3241,24 @@ DRILLS = [
         _pytest("tests/ui/test_settings.py", "-k", "behaviour"),
         r"a row shown only for some screens hides, unread, and comes back: False",
     ),
+    Drill(
+        "checks-take-the-accent",
+        "a checked check box or radio on NeoDesk's glass takes the theme accent (GTK's gradient covered it in blue)",
+        "src/neodesk/theme/render/neodesk_css.py",
+        "  background-image: none;  /* GTK paints its checked boxes with a gradient image over the colour */\n",
+        "",
+        _pytest("tests/ui/test_check_colours.py", "-k", "rose"),
+        r"a checked check is \(\d+, \d+, \d+\), the rose-gold accent is \(183, 110, 121\)",
+    ),
+    Drill(
+        "checks-take-the-accent-native",
+        "the native stylesheet keeps the reference's accent on checked checks and radios",
+        "crates/neodesk-core/src/theme/render/neodesk_css.rs",
+        "  background-image: none;  /* GTK paints its checked boxes with a gradient image over the colour */\n",
+        "",
+        _core_test("theme_conformance", "every_renderer_writes"),
+        r"neodesk\.css for rose-gold",
+    ),
 ]
 
 

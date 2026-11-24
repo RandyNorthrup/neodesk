@@ -113,6 +113,7 @@ window {{
 }}
 .neodesk-glass check:checked, .neodesk-glass radio:checked {{
   background-color: {theme.accent.hex}; border-color: {theme.accent.hex}; color: {theme.bg.hex};
+  background-image: none;  /* GTK paints its checked boxes with a gradient image over the colour */
 }}
 .neodesk-glass entry:focus-within {{ outline-color: {_rgba(theme.accent, FOCUS_ALPHA)}; }}
 .neodesk-glass selection {{ background-color: {_rgba(theme.accent, SELECTION_ALPHA)}; color: {theme.hi.hex}; }}
