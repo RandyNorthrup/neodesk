@@ -4838,6 +4838,54 @@
       "ok": true,
       "seconds": 1.5,
       "source_revision": "35edbbe19c0876171cbb1caefdebaf40e542882d+uncommitted"
+    },
+    "explorer-switch-rollback-removes-its-service": {
+      "name": "explorer-switch-rollback-removes-its-service",
+      "claim": "the explorer switch's rollback removes the FileManager1 activation file it created (byte for byte back)",
+      "path": "src/neodesk/migrate.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_migrate_explorer.py",
+        "-k",
+        "byte_for_byte"
+      ],
+      "expected": "FAILED .*test_run_takes_over_and_rollback_gives_back_every_file_byte_for_byte",
+      "baseline_exit": 0,
+      "mutated_sha256": "d08b06c8bda100f983b623636dcb87c1b7b06a8be0d4016f12a3e4ebad393f97",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_migrate_explorer.py::test_run_takes_over_and_rollback_gives_back_every_file_byte_for_byte",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.7,
+      "source_revision": "a40c0e1c344905f2402606b910e6cdbe4dda3920+uncommitted"
+    },
+    "explorer-switch-takes-every-thunar-key": {
+      "name": "explorer-switch-takes-every-thunar-key",
+      "claim": "every key that ran Thunar, by any path or capitalisation, runs File Explorer after the switch",
+      "path": "src/neodesk/migrate.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_migrate_explorer.py",
+        "-k",
+        "keys_that_ran_thunar"
+      ],
+      "expected": "FAILED .*test_the_keys_that_ran_thunar_run_file_explorer_and_super_e_is_bound",
+      "baseline_exit": 0,
+      "mutated_sha256": "0610360ea3f4711acab26b6d8c4825fa3205d35c8d610fa3c0399ed84a3a4229",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_migrate_explorer.py::test_the_keys_that_ran_thunar_run_file_explorer_and_super_e_is_bound",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.5,
+      "source_revision": "a40c0e1c344905f2402606b910e6cdbe4dda3920+uncommitted"
     }
   }
 }

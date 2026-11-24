@@ -3277,6 +3277,26 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--lib", "drive_letters"),
         r"drive_letters::tests::garbled_state_files_are_rejected_with_the_line \.\.\. FAILED",
     ),
+    # neodesk migrate --explorer (AC-FILES-1-8).
+    Drill(
+        "explorer-switch-rollback-removes-its-service",
+        "the explorer switch's rollback removes the FileManager1 activation file it created (byte for byte back)",
+        "src/neodesk/migrate.py",
+        "        done += apply_undo(undo, EXPLORER_BACKUP)\n"
+        '        done += _remove_created(record.get("created", {}))\n',
+        "        done += apply_undo(undo, EXPLORER_BACKUP)\n",
+        _pytest("tests/unit/test_migrate_explorer.py", "-k", "byte_for_byte"),
+        r"FAILED .*test_run_takes_over_and_rollback_gives_back_every_file_byte_for_byte",
+    ),
+    Drill(
+        "explorer-switch-takes-every-thunar-key",
+        "every key that ran Thunar, by any path or capitalisation, runs File Explorer after the switch",
+        "src/neodesk/migrate.py",
+        r"""(?:[^"\s]*/)?[Tt]hunar((?: [^"]*)?)""",
+        r"""(?:[^"\s]*/)?thunar((?: [^"]*)?)""",
+        _pytest("tests/unit/test_migrate_explorer.py", "-k", "keys_that_ran_thunar"),
+        r"FAILED .*test_the_keys_that_ran_thunar_run_file_explorer_and_super_e_is_bound",
+    ),
 ]
 
 
