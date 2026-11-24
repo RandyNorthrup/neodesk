@@ -47,7 +47,8 @@ def test_the_bar_shows_the_time_recorded_first_on_the_right_and_a_click_stops_it
             if n["window"] == 0 and not STOP.fullmatch(str(n["name"])) and int(n["x"]) > x - 400
         ]
         assert right, "no other item on the right"
-        assert x < min(right) and x > drive.shot().width // 2, "the indicator is not first on the right"
+        assert x < min(right), "the indicator is not first on the right"
+        assert x > drive.shot().width // 2, "the indicator is not on the right half"
         asked: list[dict[str, ipc.JsonValue]] = []
 
         def stop(args: dict[str, ipc.JsonValue]) -> ipc.JsonValue:

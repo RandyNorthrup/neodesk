@@ -154,6 +154,18 @@ fn button(name: &str) -> Option<u32> {
     }
 }
 
+/// Two fingers `pixels` sideways on a touchpad (right when positive), in steps, then the fingers lift.
+fn swipe(pointer: &ZwlrVirtualPointerV1, pixels: i32, now: &dyn Fn() -> u32) {
+    for _ in 0..(pixels.unsigned_abs() / SWIPE_STEP) {
+        pointer.axis_source(wl_pointer::AxisSource::Finger);
+        pointer.axis(now(), wl_pointer::Axis::HorizontalScroll, f64::from(SWIPE_STEP) * f64::from(pixels.signum()));
+        pointer.frame();
+    }
+    pointer.axis_source(wl_pointer::AxisSource::Finger);
+    pointer.axis_stop(now(), wl_pointer::Axis::HorizontalScroll);
+    pointer.frame();
+}
+
 fn main() {
     let connection = Connection::connect_to_env().unwrap_or_else(|err| panic!("no Wayland display: {err}"));
     let mut queue = connection.new_event_queue();
@@ -224,19 +236,7 @@ fn main() {
                 _ => false,
             },
             ["swipe", pixels] => pixels.parse::<i32>().is_ok_and(|pixels| {
-                // two fingers sideways on a touchpad (right when positive), in steps, then the fingers lift
-                for _ in 0..(pixels.unsigned_abs() / SWIPE_STEP) {
-                    pointer.axis_source(wl_pointer::AxisSource::Finger);
-                    pointer.axis(
-                        now(),
-                        wl_pointer::Axis::HorizontalScroll,
-                        f64::from(SWIPE_STEP) * f64::from(pixels.signum()),
-                    );
-                    pointer.frame();
-                }
-                pointer.axis_source(wl_pointer::AxisSource::Finger);
-                pointer.axis_stop(now(), wl_pointer::Axis::HorizontalScroll);
-                pointer.frame();
+                swipe(&pointer, pixels, &now);
                 true
             }),
             ["scroll", steps] => steps.parse::<i32>().is_ok_and(|steps| {

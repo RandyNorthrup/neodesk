@@ -18,7 +18,8 @@ from Waybar).
 Arch Linux (or Arch-based) with Hyprland, Python 3.14, GTK 4.24+, `gtk4-layer-shell`, `python-gobject`,
 `python-cairo`, `python-tomli-w`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber` (the bar and the volume keys),
 `grim` (1.5 or later: the bar's and the window switcher's thumbnails), and `fontconfig`, `freetype2`, `harfbuzz` and
-`pixman` (the power menu draws its text as fuzzel did); optional `papirus-icon-theme` for themed folder icons,
+`pixman` (the power menu draws its text as fuzzel did), `wf-recorder` (screen recording) and `ffmpeg` (a recording with
+both the system's sound and the microphone); optional `papirus-icon-theme` for themed folder icons,
 NetworkManager for the Network page, BlueZ for the Bluetooth page and a Secret Service (such as `gnome-keyring`) to save Wi-Fi and
 VPN passwords.
 
@@ -60,6 +61,7 @@ To use NeoDesk's bar instead of Waybar, run `neodesk migrate --bar` (`--bar --ro
 | `neodesk view FILE…` | Show pictures, each file in its own window (the image viewer; a second call opens its windows in the viewer already running) |
 | `neodesk settings [PAGE]` | Open or close Settings (`appearance`, `dock`, `network`, `bluetooth`, `sound`, `display`, `power`, `lock`, `notifications`, `keyboard`, `datetime`, `installed-apps`, `default-apps`, `wallpaper`, `privacy`, `about`) |
 | `neodesk osd ACTION` | A top-row key: make its change and show the rose gold card at the top right for 1.6 s. `brightness-up`/`-down` (screen, through logind), `kbd-up`/`-down` (keyboard backlight), `volume-up`/`-down` and `mute` (the default output, through WirePlumber), `media-play-pause`/`-next`/`-previous` (MPRIS), `show-brightness`/`-kbd`/`-volume`/`-media` (a card without a change). Without the resident host the change is still made, without a card |
+| `neodesk screenshot ACTION` | Screenshots and screen recording, macOS-style ([docs/native/screenshots.md](docs/native/screenshots.md)): `screen` saves the whole screen (the one under the pointer), `selection` freezes the screen for a rectangle you adjust (Space picks a window instead; Enter or Capture takes it, Esc cancels), `toolbar` shows every mode (whole screen, window, portion, freehand outline, and recording the screen, a window or a portion, with its sound) and stops a recording, `window` saves the focused window, `stop` stops a recording. Pictures go to `~/Pictures/Screenshots` and the clipboard; a thumbnail floats bottom right (click opens it, drag drops the file into an app, swipe right deletes it) |
 | `neodesk migrate [--rollback]` | Replace the desktop-menus prototypes with NeoDesk, or put them back ([docs/install.md](docs/install.md)) |
 | `neodesk migrate --bar [--rollback]` | NeoDesk's bar in place of Waybar, with Waybar's settings, or Waybar back |
 | `neodesk migrate --desktop [--rollback]` | NeoDesk's power menu, switcher, key OSD and image viewer in place of the prototypes (keys rebound, image default moved, desktop-osd and desktop-menus retired), or the prototypes back |
@@ -112,6 +114,8 @@ suggestions; turn that off with `web_suggestions = false`. Browser history and b
 while the launcher is open (`browser_history = false` turns that off). When NetworkManager detects that a Wi-Fi network wants you
 to sign in, NeoDesk opens `http://neverssl.com/` in your browser so the network can show its sign-in page
 (`[network] open_login_pages = false` turns that off). Saved Wi-Fi and VPN passwords stay in your login keyring.
+The screen is copied only when you press a screenshot key, and screenshots and recordings stay on your machine: in
+`~/Pictures/Screenshots` (owner-only files) and the clipboard.
 
 ### Keybinding (Hyprland Lua config)
 
@@ -123,7 +127,10 @@ hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("neodesk osd volume-up"), { lock
 hl.bind("XF86LaunchA", hl.dsp.exec_cmd("neodesk switcher"))  -- the Mission Control key (F3)
 ```
 
-All the top-row keys are in [docs/install.md](docs/install.md#the-top-row-keys).
+All the top-row keys are in [docs/install.md](docs/install.md#the-top-row-keys). NeoDesk binds the screenshot keys
+itself, in its generated Hyprland file, when the desktop process starts: Alt+Shift+Super+3 (`neodesk screenshot
+screen`), Alt+Shift+Super+4 (`selection`), Alt+Shift+Super+5 and Print Screen (`toolbar`); Shift+Super+N keeps moving
+windows to workspace N.
 
 ## Development
 

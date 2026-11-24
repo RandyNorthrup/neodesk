@@ -13,6 +13,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Gtk  # noqa: E402 - must follow gi.require_version
 
+READY_MS = 500  # the window is on screen by then
+
 
 def main() -> int:
     record = Path(sys.argv[1])
@@ -34,7 +36,12 @@ def main() -> int:
         label.add_controller(target)
         window.set_child(label)
         window.present()
-        GLib.timeout_add(500, lambda: print("ready", flush=True) and False)
+
+        def ready() -> bool:
+            print("ready", flush=True)  # the test reads it on standard output
+            return GLib.SOURCE_REMOVE
+
+        GLib.timeout_add(READY_MS, ready)
 
     app.connect("activate", activate)
     return app.run([])

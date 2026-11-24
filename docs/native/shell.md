@@ -192,3 +192,51 @@ full-size captures) median 14.4 / worst 60.4 ms. Keys after start: at 0.2 s 167 
 being made), at 0.5 s 4 to 58 ms but the switcher 154, at 1 s up to 104 ms (the switcher), at 2 s all at most
 45 ms. Memory: 149 MB resident after use, 171 MB after the switcher at 2560 x 1600 (370 MB before). Transition:
 16.3 ms median frame, worst 19.2.
+
+## Screenshots and screen recording (new, docs/native/screenshots.md)
+
+Built in the desktop process (`crates/neodesk-shell/src/screenshot`) to the design agreed with the owner on
+2026-11-23; there is no Python reference.
+
+* **Keys**: `neodesk screenshot screen|selection|toolbar|window|stop`, bound by NeoDesk itself among its own keys in
+  the generated `hyprland-settings.lua` (Alt+Shift+Super+3, 4, 5 and Print Screen), through the one store of
+  NeoDesk's Hyprland settings that binds the dock key (Settings' thread, or the process when Settings has none). A
+  start that finds them bound changes nothing and does not reload Hyprland.
+* **The frozen screen**: a key copies every output at once with wlr-screencopy on a connection and thread of the
+  process's own (`wayland.rs`; no `grim`), without the pointer, while the windows and the pointer are asked of
+  Hyprland beside it (`windows.rs`). One overlay layer surface per output shows its picture as a texture drawn one
+  texture pixel to one device pixel: the screen looks exactly as it did (0 pixels differ in the tests), and what is
+  saved is what was on screen at the key. A floating thumbnail is taken off the screen (and the compositor has taken
+  that in) before the copy, so it is never in a picture.
+* **Selection** (`select.rs`, plain state): every point snaps to a device pixel's edge of the output it is on, at any
+  scale; a picture is made at the highest scale of the outputs it covers (a lower-scale output's pixels are
+  repeated), each pixel the source pixel under its centre (`pixels.rs`). A rectangle stays to be moved and resized
+  (size shown in pixels, Cancel and Capture beside it, Enter or a double click takes it); Space picks a window
+  (Hyprland's frame of the window under the pointer, special workspace and floating windows on top); the lasso keeps
+  the pixels whose centres are inside the outline (non-zero winding) and makes the rest transparent.
+* **Saving**: on one worker thread, the cut, then GTK's own PNG writer (in process), written owner-only through a
+  temporary file renamed into place, named `Screenshot YYYY-MM-DD at HH.MM.SS.png` for the moment of the key (` (2)`
+  for a second in the same second). The clipboard gets the PNG through wlr-data-control from the capture thread, so
+  no focus is needed and no `wl-copy` runs; it is served until another copy replaces it, and withdrawn when the
+  capture is swiped away.
+* **Thumbnail** (`thumbnail.rs`): its own small overlay layer surface bottom right, never taking the keyboard; its
+  picture is made at the output's device pixels (sharp at 2x). Click opens the picture in NeoDesk's image viewer (a
+  video in the default player), a drag offers the file (a file list: `text/uri-list`), a two-finger swipe right
+  deletes it; it goes after 5 s, not while the pointer is on it.
+* **Toolbar** (`toolbar.rs`): macOS's layout with its icons drawn in code (the same under any icon theme), frosted
+  glass in the theme, every control named for assistive technology; it remembers its mode, region and screens choice
+  for the next opening, and the sound in `[screenshots] sound`.
+* **Recording** (`record.rs`): `wf-recorder` records (an output, or a region as `x,y WxH`), with PulseAudio's
+  `@DEFAULT_MONITOR@` or `@DEFAULT_SOURCE@`; for both sounds `ffmpeg` records the microphone beside it and mixes it in
+  when the recording stops (the video copied). Each program gets SIGINT if the process dies, so its file is
+  finished. While it runs, `$XDG_RUNTIME_DIR/neodesk-recording.json` holds its start; the bar
+  (`crates/neodesk-bar/src/recording.rs`) shows a red dot and the time recorded, first on the right, and a click asks
+  the desktop process to stop. Why programs: recording is a video encoder fed by screencopy for as long as it runs;
+  `wf-recorder` is exactly that, on the same protocol, and installed.
+* **Ahead of the first key**: the warm-up queue starts the capture thread and its connection, realizes every
+  output's surface and the thumbnail's, and draws the toolbar and a texture once offscreen. Nothing is copied ahead.
+* **Certified by** `tests/ui/test_shell_screenshot.py` (every mode against `grim`'s copy of a patterned screen at 1x,
+  2x, two outputs and mixed scales; the clipboard by `wl-paste`; the thumbnail's click, drag into a test app,
+  swipe and timeout; recording with stand-in programs and with the real `wf-recorder`), `test_bar_recording.py`,
+  `test_shell_screenshot_goldens.py` (overlay, toolbar and thumbnail in five themes at 1x and 2x), the glass audit
+  (`test_glass.py`: the toolbar and the thumbnail), unit tests in each module and red drills.

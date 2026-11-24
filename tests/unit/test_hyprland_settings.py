@@ -1,5 +1,6 @@
 """NeoDesk's Hyprland settings: Lua rendering, live apply, persistence and the one-time include."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -125,3 +126,38 @@ def test_bind_list_replaces(store: tuple[hs.Store, list[str]]) -> None:
     s.set_binds([])
     assert "hl.bind" not in s.lua_path.read_text()
     assert Path(s.state_path).exists()
+
+
+# The screenshot keys (docs/native/screenshots.md), as the native desktop process binds them among NeoDesk's own.
+SCREENSHOT_KEYS = [
+    hs.Bind("ALT + SHIFT + SUPER + 3", "neodesk screenshot screen"),
+    hs.Bind("ALT + SHIFT + SUPER + 4", "neodesk screenshot selection"),
+    hs.Bind("ALT + SHIFT + SUPER + 5", "neodesk screenshot toolbar"),
+    hs.Bind("Print", "neodesk screenshot toolbar"),
+]
+
+
+@pytest.mark.parametrize("wake_key", ["super-tap", "none"])
+def test_the_screenshot_keys_the_native_process_binds_survive_the_python_dock_key(
+    xdg_env: paths.XdgDirs, wake_key: str
+) -> None:
+    """AC-ENV-SCREENSHOT: the shared state file works both ways; the reference's dock key keeps the screenshot keys."""
+    from neodesk.settings.pages import dock_page  # noqa: PLC0415 - the page imports GTK; only this test needs it
+
+    hypr = xdg_env.config_home / "hypr" / "hyprland.lua"
+    hypr.parent.mkdir(parents=True)
+    hypr.write_text("-- the owner's\n")
+    state = xdg_env.state_dir / hs.STATE_FILE
+    state.parent.mkdir(parents=True)
+    written = [{"keys": b.keys, "command": b.command, "release": b.release} for b in SCREENSHOT_KEYS]
+    written.insert(0, {"keys": "SUPER + SUPER_L", "command": "neodesk dock toggle", "release": True})
+    state.write_text(json.dumps({"binds": written}), encoding="utf-8")
+    store = hs.Store(xdg_env, lambda _code: None)
+    assert store.settings.binds[1:] == SCREENSHOT_KEYS, "the native process's state reads back in Python"
+    dock_page.apply_wake_key(store, wake_key)
+    kept = [b for b in store.settings.binds if b.command.startswith("neodesk screenshot ")]
+    assert kept == SCREENSHOT_KEYS
+    lua = store.lua_path.read_text(encoding="utf-8")
+    for bind in SCREENSHOT_KEYS:
+        assert bind.render() in lua
+    assert ("neodesk dock toggle" in lua) == (wake_key == "super-tap")

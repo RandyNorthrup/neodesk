@@ -35,8 +35,9 @@ const LASSO_WIDTH: f32 = 2.0;
 const SCRIM_ALPHA: f32 = 0.35;
 /// A picked window's or screen's tint.
 const TINT_ALPHA: f32 = 0.22;
-/// The toolbar's distance from the bottom of the screen.
-const TOOLBAR_MARGIN: i32 = 36;
+/// The toolbar's distance from the bottom of the screen: above the resting orb and its glow (52 logical pixels), so
+/// no panel covers it.
+const TOOLBAR_MARGIN: i32 = 72;
 
 const CSS: &str = "
 window.neodesk-screenshot { background: transparent; }

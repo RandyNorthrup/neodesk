@@ -35,8 +35,8 @@ const CSS: &str = "
 .neodesk-screenshot-toolbar separator { margin: 4px 6px; min-width: 1px; background: rgba(255, 255, 255, 0.22); }
 .neodesk-screenshot-options { padding: 10px 14px; border-radius: 14px; }
 .neodesk-screenshot-options .heading { font-weight: bold; margin-top: 4px; }
-.neodesk-screenshot-options radio:checked { background-color: var(--neodesk-accent); border-color: var(--neodesk-accent);
-  color: var(--neodesk-bg); }
+.neodesk-screenshot-options radio:checked { background-image: none; background-color: var(--neodesk-accent);
+  border-color: var(--neodesk-accent); color: var(--neodesk-bg); }
 ";
 
 /// What an icon shows.

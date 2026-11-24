@@ -218,6 +218,25 @@ def _shell_states(desk: Desk) -> None:
     closed(desk, "neodesk-settings")
     park(desk)
 
+    # Screenshots (docs/native/screenshots.md). The toolbar over the frozen screen, in the lasso mode (nothing dims or
+    # tints the frozen screen there: only the toolbar may differ from the desktop); then the thumbnail of a whole-screen
+    # capture, kept by the pointer resting on it (it goes after a few seconds otherwise).
+    desk.neodesk("screenshot", "toolbar")
+    opened(desk, "neodesk-screenshot")
+    desk.click(*shell_node(desk, "toggle button", "Capture Freehand Selection", "neodesk-screenshot"))
+    park(desk)
+    judged("screenshot-toolbar", {"neodesk-screenshot"})
+    desk.key("Escape")
+    closed(desk, "neodesk-screenshot")
+    desk.neodesk("screenshot", "screen")
+    opened(desk, "neodesk-screenshot-thumbnail")
+    thumbnail = desk.layer("neodesk-screenshot-thumbnail")
+    assert thumbnail is not None
+    desk.pointer(thumbnail[0] + thumbnail[2] / 2, thumbnail[1] + thumbnail[3] / 2)
+    judged("screenshot-thumbnail", {"neodesk-screenshot-thumbnail"})
+    park(desk)
+    closed(desk, "neodesk-screenshot-thumbnail")
+
     # The agent prompt (a VPN password), as the desktop process asks it: the same prompt, asked by its test program.
     prompt = subprocess.Popen(  # noqa: S603 - the repository's own test program
         [str(PROMPT_DEMO), "show", "rose-gold"], env=desk.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True

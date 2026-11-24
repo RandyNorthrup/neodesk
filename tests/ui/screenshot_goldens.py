@@ -1,5 +1,6 @@
-"""The screenshot feature's looks, photographed: the selection overlay, the toolbar and the thumbnail, in every theme at
-scale 1 and 2.
+"""The screenshot feature's looks, photographed: the selection overlay, the toolbar and the thumbnail.
+
+Each in every theme at scale 1 and 2.
 
 There is no reference to match (the feature is new, docs/native/screenshots.md): these pictures, once looked at and
 approved, are the goldens (``tests/golden/screenshot``), and tests/ui/test_shell_screenshot_goldens.py requires the
@@ -11,6 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from neodesk import ipc
 from tests.images import save_png
 from tests.ui.harness import Session
 from tests.ui.shell_driver import Screen, Shell, extents, running, wait_for
@@ -68,7 +70,7 @@ def cut(screen: Screen, box: tuple[int, int, int, int], scale: int) -> Screen:
     return Screen(w, h, bytes(rows))
 
 
-def _status(shell: Shell) -> dict[str, object]:
+def _status(shell: Shell) -> dict[str, ipc.JsonValue]:
     answer = shell.request("screenshot", action="status")
     assert isinstance(answer, dict)
     return answer
@@ -76,9 +78,9 @@ def _status(shell: Shell) -> dict[str, object]:
 
 def _drag(shell: Shell, start: tuple[int, int], end: tuple[int, int]) -> None:
     shell.pointer(*start)
-    shell._input("press left")  # noqa: SLF001 - the driver's own device
+    shell._input("press left")
     shell.pointer(*end)
-    shell._input("release left")  # noqa: SLF001
+    shell._input("release left")
 
 
 def photograph(tmp_path: Path, theme: str, scale: int) -> dict[str, Screen]:
@@ -110,7 +112,9 @@ def photograph(tmp_path: Path, theme: str, scale: int) -> dict[str, Screen]:
         assert wait_for(lambda: bool(shell.showing(f"{name}: open")), WAIT_S)
         _, _, w, h = extents(shell.showing(f"{name}: open")[0])
         left, top = W - THUMBNAIL_MARGIN - w, H - THUMBNAIL_MARGIN - h
-        pictures["thumbnail"] = cut(settled(shell), (left - MARGIN, top - MARGIN, w + 2 * MARGIN, h + 2 * MARGIN), scale)
+        pictures["thumbnail"] = cut(
+            settled(shell), (left - MARGIN, top - MARGIN, w + 2 * MARGIN, h + 2 * MARGIN), scale
+        )
     return pictures
 
 

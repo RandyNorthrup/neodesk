@@ -1,5 +1,6 @@
-"""AC-ENV-SCREENSHOT's looks: the selection overlay, the toolbar and the thumbnail keep their approved pictures in every
-theme at scale 1 and 2 (tests/ui/screenshot_goldens.py photographs them; tests/golden/screenshot holds the goldens).
+"""AC-ENV-SCREENSHOT's looks: the overlay, the toolbar and the thumbnail keep their approved pictures.
+
+Every theme at scale 1 and 2 (tests/ui/screenshot_goldens.py photographs them; tests/golden/screenshot holds them).
 
 A pixel may differ by TOLERANCE on a channel, as the desktop process's other goldens allow, and nothing more.
 """

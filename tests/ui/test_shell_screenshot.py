@@ -9,7 +9,6 @@ The expected pictures are the screen as ``grim`` copied it at the key, cut where
 """
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -19,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from neodesk import ipc
 from tests import images
 from tests.idle import require_idle
 from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland
@@ -32,6 +32,7 @@ WL_PASTE = "/usr/bin/wl-paste"
 SWAYMSG = "/usr/bin/swaymsg"
 NAME = re.compile(r"Screenshot \d{4}-\d\d-\d\d at \d\d\.\d\d\.\d\d( \(\d+\))?\.png")
 VIDEO_NAME = re.compile(r"Screen Recording \d{4}-\d\d-\d\d at \d\d\.\d\d\.\d\d\.mp4")
+TIMES = chr(0xD7)  # the multiplication sign of the size label
 THUMBNAIL_S = 5.0  # how long the thumbnail floats
 THUMBNAIL_MARGIN = 24
 SETTLE_S = 0.4  # a frame or two for the compositor to show a change
@@ -51,19 +52,34 @@ def pattern(width: int, height: int, path: Path, salt: int = 0) -> None:
 
 def config(wallpaper: Path, extra: str = "") -> str:
     """Animations off (the resting orb stands still) and the patterned wallpaper."""
-    return f'[appearance]\nanimations = "off"\n[wallpaper]\nmode = "image"\nimage = "{wallpaper}"\nfit = "fill"\n{extra}'
+    return (
+        f'[appearance]\nanimations = "off"\n[wallpaper]\nmode = "image"\nimage = "{wallpaper}"\nfit = "fill"\n{extra}'
+    )
 
 
-def status(shell: Shell) -> dict[str, object]:
+def size(width: int, height: int) -> str:
+    """The size label's text for a picture of ``width`` by ``height`` pixels."""
+    return f"{width} {TIMES} {height}"
+
+
+def status(shell: Shell) -> dict[str, ipc.JsonValue]:
+    """What the desktop process says of its screenshots (the ``screenshot`` request's ``status``)."""
     answer = shell.request("screenshot", action="status")
     assert isinstance(answer, dict)
     return answer
 
 
+def saved_now(shell: Shell) -> list[Path]:
+    """The files saved so far."""
+    files = status(shell)["saved"]
+    assert isinstance(files, list)
+    return [Path(str(p)) for p in files]
+
+
 def saved(shell: Shell, count: int) -> list[Path]:
     """The files saved so far, once there are ``count``."""
-    assert wait_for(lambda: len(status(shell)["saved"]) >= count), f"not saved: {status(shell)}"  # type: ignore[arg-type]
-    return [Path(p) for p in status(shell)["saved"]]  # type: ignore[union-attr]
+    assert wait_for(lambda: len(saved_now(shell)) >= count), f"not saved: {status(shell)}"
+    return saved_now(shell)
 
 
 def rgba(path: Path) -> tuple[int, int, bytes]:
@@ -107,13 +123,13 @@ def pictures(shell: Shell) -> Path:
 def drag(shell: Shell, points: list[tuple[int, int]], pause_s: float = 0.0) -> None:
     """Press at the first point, move through the others, let go at the last."""
     shell.pointer(*points[0])
-    shell._input("press left")  # noqa: SLF001 - the driver's own device
+    shell._input("press left")
     for point in points[1:]:
         if pause_s:
             time.sleep(pause_s)
         shell.pointer(*point)
     time.sleep(pause_s)
-    shell._input("release left")  # noqa: SLF001
+    shell._input("release left")
 
 
 def opened(shell: Shell) -> None:
@@ -150,7 +166,7 @@ def test_nothing_is_captured_until_a_key_and_then_the_whole_screen_is_saved_and_
         assert paste(shell, "--type", "image/png").stdout == path.read_bytes()
         # and floats bottom right, as a button that opens it
         assert shell.showing(f"{path.name}: open"), "no thumbnail"
-        assert os.stat(path).st_mode & 0o777 == 0o600
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_the_selection_shows_the_frozen_screen_and_saves_what_was_on_it_at_the_key(
@@ -170,11 +186,11 @@ def test_the_selection_shows_the_frozen_screen_and_saves_what_was_on_it_at_the_k
         assert differing(before, shell.screen()) == 0
         drag(shell, [(100, 120), (300, 260)])
         time.sleep(SETTLE_S)
-        assert shell.showing("200 × 140"), "the size is not shown"
+        assert shell.showing(size(200, 140)), "the size is not shown"
         # the right edge is moved before it is taken: only that edge moves
         drag(shell, [(300, 200), (341, 200)])
         time.sleep(SETTLE_S)
-        assert shell.showing("241 × 140")
+        assert shell.showing(size(241, 140))
         shell.key("Return")
         [path] = saved(shell, 1)
         width, height, pixels = rgba(path)
@@ -223,7 +239,7 @@ def test_a_region_at_scale_two_is_its_device_pixels(tmp_path: Path) -> None:
         # the pointer's positions are logical pixels: (101, 77) to (300, 230) is 398 x 306 device pixels
         drag(shell, [(101, 77), (300, 230)])
         time.sleep(SETTLE_S)
-        assert shell.showing("398 × 306"), "the size is not given in the picture's pixels"
+        assert shell.showing(size(398, 306)), "the size is not given in the picture's pixels"
         shell.key("Return")
         [path] = saved(shell, 1)
         width, height, pixels = rgba(path)
@@ -247,7 +263,7 @@ def windows_answer(cursor: tuple[int, int]) -> object:
                  "floating": floating, "pinned": False, "focusHistoryID": order}
                 for a, ws, at, size, floating, order in WINDOWS
             ]).encode()  # fmt: skip
-        if request == "j/monitors" or request == "j/monitors all":
+        if request in {"j/monitors", "j/monitors all"}:
             return json.dumps([{
                 "name": "HEADLESS-1", "description": "", "width": W, "height": H, "refreshRate": 60.0, "x": 0, "y": 0,
                 "scale": 1.0, "transform": 0, "focused": True, "disabled": False, "availableModes": [],
@@ -341,9 +357,9 @@ def test_the_toolbar_names_every_control_takes_the_whole_screen_and_remembers_th
         opened(shell)
         names = {str(n["name"]) for n in shell.tree() if n["showing"]}
         for control in (
-            "Screenshot toolbar", "Close", "Capture Entire Screen", "Capture Selected Window", "Capture Selected Portion",
-            "Capture Freehand Selection", "Record Entire Screen", "Record Selected Window", "Record Selected Portion",
-            "Options", "Capture",
+            "Screenshot toolbar", "Close", "Capture Entire Screen", "Capture Selected Window",
+            "Capture Selected Portion", "Capture Freehand Selection", "Record Entire Screen", "Record Selected Window",
+            "Record Selected Portion", "Options", "Capture",
         ):  # fmt: skip
             assert control in names, f"{control} has no name: {sorted(names)}"
         assert shell.act("Options")
@@ -404,7 +420,7 @@ def test_a_swipe_to_the_right_discards_the_capture_and_takes_it_off_the_clipboar
         [node] = shell.showing(f"{path.name}: open")
         _, _, width, height = extents(node)
         shell.pointer(W - THUMBNAIL_MARGIN - width // 2, H - THUMBNAIL_MARGIN - height // 2)
-        shell._input("swipe 120")  # noqa: SLF001 - two fingers to the right on the touchpad
+        shell._input("swipe 120")
         assert wait_for(lambda: not path.exists()), "the swiped capture was not deleted"
         assert status(shell)["thumbnail"] is None
         assert wait_for(lambda: paste(shell, "--list-types").returncode != 0), "the clipboard still holds it"
@@ -508,8 +524,12 @@ def test_a_region_is_recorded_with_both_sounds_shown_in_the_bar_file_and_stopped
         assert wait_for(lambda: shell.showing(f"{path.name}: open")), "no thumbnail for the recording"
 
 
-@pytest.mark.parametrize(("sound", "audio"), [("none", None), ("system", "@DEFAULT_MONITOR@"), ("microphone", "@DEFAULT_SOURCE@")])
-def test_a_screen_is_recorded_with_the_sound_chosen(tmp_path: Path, wallpaper: Path, sound: str, audio: str | None) -> None:
+@pytest.mark.parametrize(
+    ("sound", "audio"), [("none", None), ("system", "@DEFAULT_MONITOR@"), ("microphone", "@DEFAULT_SOURCE@")]
+)
+def test_a_screen_is_recorded_with_the_sound_chosen(
+    tmp_path: Path, wallpaper: Path, sound: str, audio: str | None
+) -> None:
     record = tmp_path / "programs"
     programs = {"wf-recorder": RECORDER.format(record=str(record)), "ffmpeg": FFMPEG.format(record=str(record))}
     with running(tmp_path, config(wallpaper, f'[screenshots]\nsound = "{sound}"\n'), programs=programs) as shell:
@@ -539,7 +559,16 @@ def test_a_real_recording_of_the_screen_is_a_video_of_it(tmp_path: Path, wallpap
         shell.neodesk("screenshot", "stop")
         [path] = saved(shell, 1)
         probe = subprocess.run(  # noqa: S603
-            ["/usr/bin/ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height", "-of", "json", str(path)],
+            [
+                "/usr/bin/ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,width,height",
+                "-of",
+                "json",
+                str(path),
+            ],
             capture_output=True,
             text=True,
             check=True,
@@ -565,14 +594,14 @@ def test_a_region_across_two_outputs_has_each_outputs_own_pixels(tmp_path: Path)
     wallpaper = tmp_path / "pattern.png"
     pattern(W, H, wallpaper)
     with running(tmp_path, config(wallpaper), prepare=two_outputs) as shell:
-        shell._input(f"extent {2 * W} {H}")  # noqa: SLF001 - the pointer moves over both outputs
+        shell._input(f"extent {2 * W} {H}")
         time.sleep(2)
         left, right = shell.screen("HEADLESS-1"), shell.screen("HEADLESS-2")
         shell.neodesk("screenshot", "selection")
         opened(shell)
         drag(shell, [(1180, 300), (1430, 450)])  # from the first output onto the second
         time.sleep(SETTLE_S)
-        assert shell.showing("250 × 150")
+        assert shell.showing(size(250, 150))
         shell.key("Return")
         [path] = saved(shell, 1)
         width, height, pixels = rgba(path)
@@ -587,14 +616,14 @@ def test_across_outputs_of_different_scales_the_lower_one_is_enlarged(tmp_path: 
     wallpaper = tmp_path / "pattern.png"
     pattern(W, H, wallpaper)
     with running(tmp_path, config(wallpaper), prepare=lambda s: two_outputs(s, "2")) as shell:
-        shell._input(f"extent {2 * W} {H}")  # noqa: SLF001
+        shell._input(f"extent {2 * W} {H}")
         time.sleep(2)
         left, right = shell.screen("HEADLESS-1"), shell.screen("HEADLESS-2")
         shell.neodesk("screenshot", "selection")
         opened(shell)
         drag(shell, [(1230, 300), (1330, 340)])
         time.sleep(SETTLE_S)
-        assert shell.showing("200 × 80"), "the picture is made at the higher scale"
+        assert shell.showing(size(200, 80)), "the picture is made at the higher scale"
         shell.key("Return")
         [path] = saved(shell, 1)
         width, height, pixels = rgba(path)
@@ -617,9 +646,14 @@ def test_the_key_reaches_the_overlay_within_50_ms_every_time(tmp_path: Path, wal
             assert wait_for(lambda: not status(shell)["open"])
         stats = shell.request("stats")
         assert isinstance(stats, dict)
-        figures = stats["latency"]["screenshot"]  # type: ignore[index]
-        assert figures["count"] == 10  # type: ignore[index]
-        assert figures["p95_ms"] <= 50.0, figures  # type: ignore[index, operator]
+        latency = stats["latency"]
+        assert isinstance(latency, dict)
+        figures = latency["screenshot"]
+        assert isinstance(figures, dict)
+        assert figures["count"] == 10
+        p95 = figures["p95_ms"]
+        assert isinstance(p95, float)
+        assert p95 <= 50.0, figures
 
 
 def test_the_window_key_without_a_focused_window_says_so_and_saves_nothing(tmp_path: Path, wallpaper: Path) -> None:
