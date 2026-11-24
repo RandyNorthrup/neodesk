@@ -784,6 +784,60 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-ENV-OSK"
       ],
       "superseded_by": null
+    },
+    {
+      "id": "REQ-FILES",
+      "statement": "File Explorer, a native Rust + GTK 4 port of files-community/Files (commit 802ee68), is NeoDesk's only file manager: Files' features, views, settings and Windows 11 Fluent look recreated faithfully, Windows features emulated with their closest Linux meaning, named \"File Explorer\" everywhere with no Files branding or links, opening every folder, answering FileManager1, serving as the system Open/Save dialog, searching NeoDesk's shared file index, sharing thumbnails and the trash, and replacing Thunar (docs/native/files-port.md)",
+      "priority": "critical",
+      "acceptance": [
+        "AC-FILES-0-1",
+        "AC-FILES-0-2",
+        "AC-FILES-0-3",
+        "AC-FILES-0-4",
+        "AC-FILES-1-1",
+        "AC-FILES-1-2",
+        "AC-FILES-1-3",
+        "AC-FILES-1-4",
+        "AC-FILES-1-5",
+        "AC-FILES-1-6",
+        "AC-FILES-1-7",
+        "AC-FILES-1-8",
+        "AC-FILES-1-9",
+        "AC-FILES-1-10",
+        "AC-FILES-1-11",
+        "AC-FILES-1-12",
+        "AC-FILES-2-1",
+        "AC-FILES-2-2",
+        "AC-FILES-2-3",
+        "AC-FILES-2-4",
+        "AC-FILES-3-1",
+        "AC-FILES-3-2",
+        "AC-FILES-3-3",
+        "AC-FILES-3-4",
+        "AC-FILES-3-5",
+        "AC-FILES-3-6",
+        "AC-FILES-4-1",
+        "AC-FILES-4-2",
+        "AC-FILES-4-3",
+        "AC-FILES-4-4",
+        "AC-FILES-4-5",
+        "AC-FILES-4-6",
+        "AC-FILES-4-7",
+        "AC-FILES-5-1",
+        "AC-FILES-5-2",
+        "AC-FILES-5-3",
+        "AC-FILES-5-4",
+        "AC-FILES-5-5",
+        "AC-FILES-6-1",
+        "AC-FILES-6-2",
+        "AC-FILES-6-3",
+        "AC-FILES-6-4",
+        "AC-FILES-6-5",
+        "AC-FILES-7-1",
+        "AC-FILES-7-2",
+        "AC-FILES-7-3"
+      ],
+      "superseded_by": null
     }
   ],
   "acceptance": [
@@ -1896,6 +1950,555 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "red"
       ],
       "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-0-1",
+      "requirement": "REQ-FILES",
+      "given": "Files at the pinned commit and WinUI 3's theme resources",
+      "when": "the look-spec extractor runs",
+      "then": "files_look_spec.json lists every element of MainPage, TabBar, NavigationToolbar, Toolbar, Sidebar, StatusBar and DetailsLayoutPage with sizes, spacing, radii, fonts and state colours in light and dark, and a second run is byte-identical",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-0-2",
+      "requirement": "REQ-FILES",
+      "given": "a File Explorer source file translated from an MPL-2.0 Files file but marked MIT",
+      "when": "the provenance check runs",
+      "then": "it fails naming the file; with correct SPDX headers, copyright lines and source paths it passes",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-0-3",
+      "requirement": "REQ-FILES",
+      "given": "Files' platform-neutral C# helpers (natural sort, grouping, size strings, unique names)",
+      "when": "the conformance generator runs under .NET",
+      "then": "it writes tests/conformance/files_*_cases.json, the Rust core reproduces every case, and a test fails when the committed cases differ from a fresh run",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-0-4",
+      "requirement": "REQ-FILES",
+      "given": "the Phase 0 spikes (Mica from the wallpaper, GIO copy progress and cancel, xattrs across copy/move/trash, trash restore across devices, 100 000-row GtkColumnView, the FileChooser portal per toolkit, minimise to a special workspace, drive letters by UUID)",
+      "when": "each is run",
+      "then": "its result and the decision it settles are recorded in reports/",
+      "checks": [
+        "behavior"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-1",
+      "requirement": "REQ-FILES",
+      "given": "the reference machine with File Explorer installed",
+      "when": "Super+E is pressed 50 times",
+      "then": "File Explorer shows Home within 50 ms at p95 (built-in timing)",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-2",
+      "requirement": "REQ-FILES",
+      "given": "a folder of 10 000 files",
+      "when": "it is opened in Details and in Grid",
+      "then": "the first screen is drawn within 100 ms, the listing is complete within 1 s, and sorting by name, date modified, type and size matches the conformance cases",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-3",
+      "requirement": "REQ-FILES",
+      "given": "2 GB in 5 000 files",
+      "when": "they are copied to another folder and to a USB stick",
+      "then": "the status center shows progress and speed, cancelling leaves no partial file, a name clash offers new name / replace / skip with apply to all, and Ctrl+Z undoes the copy",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-4",
+      "requirement": "REQ-FILES",
+      "given": "selected files",
+      "when": "Delete, Restore and Shift+Delete are used",
+      "then": "deleted items are in the shared freedesktop trash with original path and date (gio trash --list agrees), Restore puts them back, Shift+Delete asks and deletes for good, and a drive without trash support offers permanent deletion",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-5",
+      "requirement": "REQ-FILES",
+      "given": "a name typed in the search box",
+      "when": "the folder is inside neodesk-indexer's indexed folders, and when it is not",
+      "then": "indexed results come from the launcher's index within 50 ms, unindexed places are found by a live walk, and a file created during the search appears within 1 s",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-6",
+      "requirement": "REQ-FILES",
+      "given": "every Core surface in light and dark at 1x and 2x",
+      "when": "rendered in the headless harness and compared with files_look_spec.json",
+      "then": "sizes, spacing, radii and colours match exactly and text-dependent sizes within 1 px; side by side with Files' reference images the owner accepts the look",
+      "checks": [
+        "behavior",
+        "red",
+        "manual"
+      ],
+      "manual_reason": "The owner judges the side-by-side with Files' reference screenshots"
+    },
+    {
+      "id": "AC-FILES-1-7",
+      "requirement": "REQ-FILES",
+      "given": "the launcher's Ctrl+Enter, the viewer's show-in-folder and xdg-open on a folder",
+      "when": "each is used",
+      "then": "File Explorer opens the folder, with the item selected where one was given, through org.freedesktop.FileManager1",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-8",
+      "requirement": "REQ-FILES",
+      "given": "neodesk migrate --explorer",
+      "when": "it is run and then rolled back",
+      "then": "the inode/directory default, the Super+E and Super+F binds and the FileManager1 service point to File Explorer, and afterwards every touched file is restored byte for byte",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-9",
+      "requirement": "REQ-FILES",
+      "given": "a folder pinned with Pin to Sidebar and a file added with Add to Favorites",
+      "when": "File Explorer and another GTK app's file dialog are opened",
+      "then": "both appear in File Explorer's sidebar and on Home, and the other app's dialog shows the folder but not the file",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-10",
+      "requirement": "REQ-FILES",
+      "given": "every Core surface",
+      "when": "read through AT-SPI and driven from the keyboard only",
+      "then": "every interactive element has an accessible name and every Core action can be done without a pointer",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-11",
+      "requirement": "REQ-FILES",
+      "given": "File Explorer running with copies in progress",
+      "when": "gvfsd is killed, a drive is pulled mid-copy, the disk fills up and the state file is corrupted",
+      "then": "it recovers each time with no crash, no frozen window and a clear message",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-1-12",
+      "requirement": "REQ-FILES",
+      "given": "Phase 1 passed on the reference machine and a day of use",
+      "when": "Thunar is uninstalled",
+      "then": "no folder, show-in-folder request or key reaches Thunar, and NeoDesk's Thunar-only theme parts are gone from both implementations with their tests updated",
+      "checks": [
+        "behavior",
+        "manual"
+      ],
+      "manual_reason": "Uninstalling a package on the owner's machine after a day of real use"
+    },
+    {
+      "id": "AC-FILES-2-1",
+      "requirement": "REQ-FILES",
+      "given": "Details, List, Cards, Grid, Columns and Adaptive at every size",
+      "when": "each is shown and switched with Ctrl+Shift+1..6 and Ctrl+wheel",
+      "then": "each matches the look spec and the switches work",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-2-2",
+      "requirement": "REQ-FILES",
+      "given": "folders that are 70 % and 50 % pictures",
+      "when": "opened with the Adaptive layout",
+      "then": "the first opens in Grid and the second in Details, as Files' rule decides",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-2-3",
+      "requirement": "REQ-FILES",
+      "given": "two panes",
+      "when": "files are dragged between them with Shift, Ctrl and Alt, and held over a folder for 1.3 s",
+      "then": "Shift moves, Ctrl copies, Alt links, and the folder opens",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-2-4",
+      "requirement": "REQ-FILES",
+      "given": "a picture, a video, a PDF, a Markdown, an HTML, an RTF and a source file",
+      "when": "each is selected with the preview pane open, and Space is pressed",
+      "then": "each preview appears within 200 ms without blocking scrolling, and quick look opens",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-3-1",
+      "requirement": "REQ-FILES",
+      "given": "a tagged file",
+      "when": "it is copied, moved, renamed, trashed and restored",
+      "then": "it keeps its tags (user.neodesk.tags) and the Tags section lists it within 1 s of each change",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-3-2",
+      "requirement": "REQ-FILES",
+      "given": "tag:Work OR tag:Home NOT tag:Photos, kind:picture datemodified:lastweek size:>5MB, and \"pdfs from last month over 5 mb\"",
+      "when": "each is searched",
+      "then": "the results equal Files' parser cases and the equivalent filters",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-3-3",
+      "requirement": "REQ-FILES",
+      "given": "zip, 7z, tar and gzip archives, one with a password",
+      "when": "each is created with every kept option and extracted with every extract command",
+      "then": "the extracted trees equal the originals byte for byte and a wrong password is reported",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-3-4",
+      "requirement": "REQ-FILES",
+      "given": "a library over two folders",
+      "when": "it is opened and a file is saved into it",
+      "then": "it lists both folders' items and the file lands in its default save folder",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-3-5",
+      "requirement": "REQ-FILES",
+      "given": "a file and a folder",
+      "when": "owner, group, others and ACL entries are changed on the Security page",
+      "then": "getfacl and stat agree with what the page shows, and a folder's inheritance becomes its default ACL",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-3-6",
+      "requirement": "REQ-FILES",
+      "given": "shortcuts to a folder, to a program with arguments and to a web address",
+      "when": "each is opened and edited on the Shortcut page",
+      "then": "each opens its target and the edits take effect",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-4-1",
+      "requirement": "REQ-FILES",
+      "given": "local FTP and SFTP servers started by the test",
+      "when": "their addresses are typed",
+      "then": "the login dialog appears, anonymous and password logins work, passwords can be remembered, and files copy both ways",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-4-2",
+      "requirement": "REQ-FILES",
+      "given": "an SMB share in a test container",
+      "when": "it is found under Network and mapped as a network drive",
+      "then": "it mounts with its drive letter, lists, and disconnects",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-4-3",
+      "requirement": "REQ-FILES",
+      "given": "a LUKS-encrypted USB stick and a phone",
+      "when": "plugged into the reference machine",
+      "then": "the stick asks for its password and mounts, and the phone appears under Drives",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Needs real devices on the owner's reference machine"
+    },
+    {
+      "id": "AC-FILES-4-4",
+      "requirement": "REQ-FILES",
+      "given": "a Nextcloud sync folder with a fake client socket",
+      "when": "it is opened",
+      "then": "it is listed under Cloud drives and items show the sync states the socket reports",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-4-5",
+      "requirement": "REQ-FILES",
+      "given": "a loop device and a home with cache, trash and old downloads",
+      "when": "Format and Cleanup are used",
+      "then": "the device gets the chosen file system and label, and Cleanup frees the sizes it showed",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-4-6",
+      "requirement": "REQ-FILES",
+      "given": "a word inside an indexed document",
+      "when": "it is searched in File Explorer and in the launcher",
+      "then": "both find the document from neodesk-indexer's content index",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-4-7",
+      "requirement": "REQ-FILES",
+      "given": "an open network folder",
+      "when": "the server stops answering",
+      "then": "the window stays responsive and shows the location-unavailable message",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-5-1",
+      "requirement": "REQ-FILES",
+      "given": "GTK 3, GTK 4, Qt, Chrome and Firefox test apps after neodesk migrate --explorer",
+      "when": "each opens an Open and a Save dialog",
+      "then": "File Explorer's dialog appears within 50 ms with Pinned, Favorites, Libraries and Drives, and returns the chosen paths",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-5-2",
+      "requirement": "REQ-FILES",
+      "given": "a folder, a file and an app",
+      "when": "Pin to dock and then Unpin from dock are used on each",
+      "then": "a dock tile appears and opens it, then disappears, and Settings > Dock agrees, in both dock implementations while the Python one is the reference",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-5-3",
+      "requirement": "REQ-FILES",
+      "given": "pinned and recent folders",
+      "when": "the File Explorer dock tile is right-clicked",
+      "then": "its menu lists them, New window and Unpin from dock, and each entry works",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-5-4",
+      "requirement": "REQ-FILES",
+      "given": "a script and a root-owned text file, with a polkit test agent",
+      "when": "Run as administrator and Open as administrator are used",
+      "then": "the script runs as root in kitty after the prompt, and the file is saved through admin://",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-5-5",
+      "requirement": "REQ-FILES",
+      "given": "selected files",
+      "when": "Send to > Compressed (zipped) folder, Desktop (create shortcut) and a USB stick are used",
+      "then": "each does what Windows does",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-6-1",
+      "requirement": "REQ-FILES",
+      "given": "every settings option",
+      "when": "it is changed and File Explorer restarts",
+      "then": "it takes effect at once, survives the restart, and is stored in config.toml [explorer] or the state folder",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-6-2",
+      "requirement": "REQ-FILES",
+      "given": "a settings file exported from Files on Windows",
+      "when": "it is imported",
+      "then": "every option File Explorer has takes the file's value and unknown keys are reported, not lost",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-6-3",
+      "requirement": "REQ-FILES",
+      "given": "each backdrop option over a bright and a dark wallpaper",
+      "when": "the window is shown",
+      "then": "text contrast is at least 4.5:1",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-6-4",
+      "requirement": "REQ-FILES",
+      "given": "a key binding changed in Settings > Actions",
+      "when": "the new and old keys are pressed",
+      "then": "the new key runs the command and the old one no longer does",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-6-5",
+      "requirement": "REQ-FILES",
+      "given": "every surface, string and accessible name, and the built package",
+      "when": "scanned",
+      "then": "none contains \"Files Community\", \"files.community\", a link to Files' sites or the product name \"Files\"; the name shown is File Explorer; the MIT and MPL-2.0 texts are installed in /usr/share/licenses/neodesk/ and the translated sources keep their notices",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-7-1",
+      "requirement": "REQ-FILES",
+      "given": "the reference machine",
+      "when": "File Explorer runs for 24 hours with folders open, copies running, drives plugged and pulled and dialogs opened by other apps",
+      "then": "memory, CPU and wake-ups do not grow and the journal has no File Explorer errors or warnings",
+      "checks": [
+        "behavior",
+        "manual"
+      ],
+      "manual_reason": "A 24-hour soak on the owner's reference machine"
+    },
+    {
+      "id": "AC-FILES-7-2",
+      "requirement": "REQ-FILES",
+      "given": "all phases complete",
+      "when": "the certification report is written",
+      "then": "it lists every AC-FILES result, measurement and failure-injection outcome with evidence in reports/",
+      "checks": [
+        "behavior"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-FILES-7-3",
+      "requirement": "REQ-FILES",
+      "given": "every surface and state",
+      "when": "the owner compares them side by side with Files' references",
+      "then": "the owner signs off",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Needs the owner's judgement on their own screen"
     },
     {
       "id": "AC-BAR-ICONS",
@@ -3277,6 +3880,66 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-ENV-EMOJI",
         "AC-ENV-COLOUR",
         "AC-ENV-OSK"
+      ],
+      "depends_on": [
+        "TASK-DESKTOP"
+      ],
+      "changes": [],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-FILES",
+      "purpose": "File Explorer: the native port of files-community/Files as NeoDesk's only file manager, in phases 0-7 (docs/native/files-port.md; owner decisions 2026-11-23)",
+      "acceptance": [
+        "AC-FILES-0-1",
+        "AC-FILES-0-2",
+        "AC-FILES-0-3",
+        "AC-FILES-0-4",
+        "AC-FILES-1-1",
+        "AC-FILES-1-2",
+        "AC-FILES-1-3",
+        "AC-FILES-1-4",
+        "AC-FILES-1-5",
+        "AC-FILES-1-6",
+        "AC-FILES-1-7",
+        "AC-FILES-1-8",
+        "AC-FILES-1-9",
+        "AC-FILES-1-10",
+        "AC-FILES-1-11",
+        "AC-FILES-1-12",
+        "AC-FILES-2-1",
+        "AC-FILES-2-2",
+        "AC-FILES-2-3",
+        "AC-FILES-2-4",
+        "AC-FILES-3-1",
+        "AC-FILES-3-2",
+        "AC-FILES-3-3",
+        "AC-FILES-3-4",
+        "AC-FILES-3-5",
+        "AC-FILES-3-6",
+        "AC-FILES-4-1",
+        "AC-FILES-4-2",
+        "AC-FILES-4-3",
+        "AC-FILES-4-4",
+        "AC-FILES-4-5",
+        "AC-FILES-4-6",
+        "AC-FILES-4-7",
+        "AC-FILES-5-1",
+        "AC-FILES-5-2",
+        "AC-FILES-5-3",
+        "AC-FILES-5-4",
+        "AC-FILES-5-5",
+        "AC-FILES-6-1",
+        "AC-FILES-6-2",
+        "AC-FILES-6-3",
+        "AC-FILES-6-4",
+        "AC-FILES-6-5",
+        "AC-FILES-7-1",
+        "AC-FILES-7-2",
+        "AC-FILES-7-3"
       ],
       "depends_on": [
         "TASK-DESKTOP"
