@@ -55,7 +55,7 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # File Explorer (crates/neodesk-explorer*) compares names as Files does under .NET: ICU's collation at secondary
 # strength (CompareOptions.IgnoreCase), .NET's character classes (Unicode general categories) and its invariant
 # simple case mapping. ICU4X is ICU's own Rust implementation with the same CLDR data, compiled in (Unicode-3.0).
-icu_collator = "2.4"
+icu_collator = { version = "2.4", features = ["unstable"] }  # `new_root`: the root collation (English has no tailoring), infallible
 icu_properties = "2.4"
 icu_casemap = "2.4"
 

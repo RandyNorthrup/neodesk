@@ -43,6 +43,7 @@ OWN_COPYRIGHT = "Copyright (c) 2026 Randy Northrup"
 UPSTREAMS = {
     "files-community/Files": ("802ee68", "Copyright (c) Files Community"),
     "omar/ByteSize": ("28f1bd5", "Copyright (c) 2013-2022 Omar Khudeira"),
+    "dotnet/runtime": ("6aa72da", "Copyright (c) .NET Foundation and Contributors"),
 }
 # Upstream files that are themselves derived from third-party code (Files' .github/NOTICE.md): a translation of
 # one keeps that copyright line too.

@@ -6,7 +6,85 @@ path = "crates/neodesk-explorer/src/lib.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/calendar.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/culture.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/dotnet_collation.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "dotnet/runtime"
+revision = "6aa72da"
+path = "src/native/libs/System.Globalization.Native/pal_collation.c"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/dotnet_format.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/grouping.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/Collection/GroupingHelper.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Services/DateTimeFormatter/AbstractDateTimeFormatter.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Enums/GroupByDateUnit.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/PathNormalization.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Strings/en-US/Resources.resw"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/lib.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/names.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/Operations/FilesystemHelpers.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/Operations/FilesystemOperations.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Strings/en-US/Resources.resw"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/natural.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/NaturalStringComparer.cs"
 licence = "MIT"
 
 [[file]]
@@ -27,3 +105,46 @@ upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/Data/Enums/SortDirection.cs"
 licence = "MPL-2.0"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/size.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Extensions/StringExtensions.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Models/ByteSize.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Enums/SizeUnitTypes.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Strings/en-US/Resources.resw"
+licence = "MIT"
+[[file.source]]
+upstream = "omar/ByteSize"
+revision = "28f1bd5"
+path = "src/ByteSizeLib/ByteSize.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "omar/ByteSize"
+revision = "28f1bd5"
+path = "src/ByteSizeLib/BinaryByteSize.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "omar/ByteSize"
+revision = "28f1bd5"
+path = "src/ByteSizeLib/DecimalByteSize.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/tests/conformance.rs"
+licence = "MIT"

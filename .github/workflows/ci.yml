@@ -30,6 +30,7 @@ jobs:
           pacman -Syu --noconfirm --needed git python python-gobject gtk4 gtk4-layer-shell python-tomli-w
           python-cairo python-dbus sway grim wtype dbus uv just shellcheck shfmt actionlint zizmor gitleaks osv-scanner
           libnm libsecret gnome-keyring util-linux pipewire wireplumber libwireplumber ttf-dejavu rust
+          dotnet-sdk
       - name: Let Sway start in the container
         # Sway's binary asks for CAP_SYS_NICE, which Docker's default set lacks, so exec fails; nothing here needs
         # realtime scheduling.

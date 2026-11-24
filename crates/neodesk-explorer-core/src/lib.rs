@@ -8,4 +8,12 @@
 //! Every translated file says in its header which Files source it comes from and under which licence;
 //! `crates/neodesk-explorer/PROVENANCE.toml` lists them and `tests/explorer_provenance.py` checks them.
 
+pub mod calendar;
+pub mod culture;
+pub mod dotnet_collation;
+pub mod dotnet_format;
+pub mod grouping;
+pub mod names;
+pub mod natural;
 pub mod options;
+pub mod size;

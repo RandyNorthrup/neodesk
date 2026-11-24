@@ -26,6 +26,7 @@ MAKERS = {
     "settings_window_cases.json": "make_settings_window_cases.py",
 }
 TIMEOUT_S = 120
+FILES, FILES_MAKER = "files_", "make_files_cases.py"
 
 
 @pytest.mark.parametrize(("cases", "maker"), MAKERS.items())
@@ -43,5 +44,6 @@ def test_the_cases_match_the_reference(cases: str, maker: str) -> None:
 
 
 def test_every_case_file_has_its_maker() -> None:
-    assert sorted(p.name for p in FOLDER.glob("*_cases.json")) == sorted(MAKERS)
-    assert sorted(p.name for p in FOLDER.glob("make_*_cases.py")) == sorted(MAKERS.values())
+    # File Explorer's cases come from Files under .NET: tests/integration/test_files_conformance_cases.py keeps them.
+    assert sorted(p.name for p in FOLDER.glob("*_cases.json") if not p.name.startswith(FILES)) == sorted(MAKERS)
+    assert sorted(p.name for p in FOLDER.glob("make_*_cases.py") if p.name != FILES_MAKER) == sorted(MAKERS.values())

@@ -58,7 +58,15 @@ class Upstream:
 FILES = Upstream("files", "files-community/Files", "802ee6831f6882880c5d0613ddab67bd17d3965f")
 BYTESIZE = Upstream("bytesize", "omar/ByteSize", "28f1bd5aa265c4a436e4091cf85fc7ad76bd5083")  # v2.1.2, as Files uses
 WINUI_REVISION = "1b5b1a0ccc05ce5c8b5931dc303666975b57f498"  # winui3/release/2.7.0: Files builds on WindowsAppSDK 2.7.0
-UPSTREAMS = {upstream.repository: upstream for upstream in (FILES, BYTESIZE)}
+# .NET's collation rules for case-insensitive comparison (crates/neodesk-explorer-core/src/dotnet_collation.rs), at
+# the release of the .NET 10 runtime the conformance cases are made with (v10.0.14).
+DOTNET_RUNTIME = Upstream(
+    "dotnet-runtime",
+    "dotnet/runtime",
+    "6aa72daa24f66c01c3d7b6a32519e9d21396deec",
+    ("LICENSE.TXT", "src/native/libs/System.Globalization.Native/pal_collation.c"),
+)
+UPSTREAMS = {upstream.repository: upstream for upstream in (FILES, BYTESIZE, DOTNET_RUNTIME)}
 
 
 def _download(url: str) -> bytes:

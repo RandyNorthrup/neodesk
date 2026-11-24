@@ -1,0 +1,450 @@
+{
+ "generated_by": "tests/conformance/make_files_cases.py",
+ "upstream": "files-community/Files 802ee6831f6882880c5d0613ddab67bd17d3965f",
+ "run": ".NET 10 on Linux (ICU collation), culture en-US, time zone UTC; Path separators are Linux's",
+ "sources": {
+  "src/Files.App/Data/Enums/FileSystemStatusCode.cs": "6474e4de84e301c847a046fb273171b95d4349d2e9937c0005f1f513230d0518",
+  "src/Files.App/Data/Enums/GroupByDateUnit.cs": "ac9d0223fed234c66b76859ad13e265fe222b24d5a4c462a5eaaa19b08bc30fb",
+  "src/Files.App/Data/Enums/GroupOption.cs": "27865ee8552754af78e0f5d71579d40d7d0068a9a7cb653895cd0e055e5db4dc",
+  "src/Files.App/Data/Enums/SizeUnitTypes.cs": "af4990acbab1b74dce16d6ba6853929927ee66441c1cb21a013ad87f09f35fd0",
+  "src/Files.App/Data/Models/ByteSize.cs": "a201ce7a2a94c8890f461a3ef0cbee77742e8b00ee6f2701903932951ddb4d6c",
+  "src/Files.App/Extensions/StringExtensions.cs": "cf7134e7814e1e42c2b4c237333bff3d9e10fa25046cd06c3f5da7146cce7da1",
+  "src/Files.App/Helpers/NaturalStringComparer.cs": "541ceba4134f872afafbb0885307df8cefa1838ddc0be38ab860767e9cab2c59",
+  "src/Files.App/Helpers/PathNormalization.cs": "223a9e0709c4f7f647b89b76d9192de8cd606a23362388094b9de0e5582d2c5b",
+  "src/Files.App/Services/DateTimeFormatter/AbstractDateTimeFormatter.cs": "ebb70e5676dc14b9e171b6b8e6f7094c4b516aa1ae2dafad338c02ea7e96988f",
+  "src/Files.App/Services/DateTimeFormatter/IDateTimeFormatter.cs": "9b362fd0c0c8cde4002659cf6279d60661d0e2d983c8f3b2349b93ae5e9b2f57",
+  "src/Files.App/Services/DateTimeFormatter/ITimeSpanLabel.cs": "da2f475dfcc01aef84df787b5f304dc3423468390dc6e3dced50e659e707d60a",
+  "src/Files.App/Strings/en-US/Resources.resw": "9c3bc25bb96113a072aa6f7f171fcc8c3bf2a78b3b0a1f01029f288834bd1bbd",
+  "src/Files.App/Utils/Storage/Collection/GroupingHelper.cs": "9efd159da55e0ef1b7886668e32b055a69234c72cf0e4f1922543f00de07e9c6",
+  "src/Files.App/Utils/Storage/Operations/FilesystemHelpers.cs": "ab3e80ba27abfec7ffbba296a70ad86bbd5f7ff86df4e95ac223764d31bb6190",
+  "src/Files.App/Utils/Storage/Operations/FilesystemOperations.cs": "080d5418a12a9266812154e686e16b109df918ca1074ba5191f01f3660b78e6f"
+ },
+ "sizes": [
+  {
+   "bytes": 0,
+   "binary": "0 B",
+   "decimal": "0 B",
+   "long_binary": "0 B (0 bytes)",
+   "long_decimal": "0 B (0 bytes)",
+   "model_short": "0 B",
+   "model_long": "0 B (0 B)"
+  },
+  {
+   "bytes": 1,
+   "binary": "1 B",
+   "decimal": "1 B",
+   "long_binary": "1 B (1 bytes)",
+   "long_decimal": "1 B (1 bytes)",
+   "model_short": "1 B",
+   "model_long": "1 B (1 B)"
+  },
+  {
+   "bytes": 2,
+   "binary": "2 B",
+   "decimal": "2 B",
+   "long_binary": "2 B (2 bytes)",
+   "long_decimal": "2 B (2 bytes)",
+   "model_short": "2 B",
+   "model_long": "2 B (2 B)"
+  },
+  {
+   "bytes": 100,
+   "binary": "100 B",
+   "decimal": "100 B",
+   "long_binary": "100 B (100 bytes)",
+   "long_decimal": "100 B (100 bytes)",
+   "model_short": "100 B",
+   "model_long": "100 B (100 B)"
+  },
+  {
+   "bytes": 999,
+   "binary": "999 B",
+   "decimal": "999 B",
+   "long_binary": "999 B (999 bytes)",
+   "long_decimal": "999 B (999 bytes)",
+   "model_short": "999 B",
+   "model_long": "999 B (999 B)"
+  },
+  {
+   "bytes": 1000,
+   "binary": "1000 B",
+   "decimal": "1 KB",
+   "long_binary": "1000 B (1,000 bytes)",
+   "long_decimal": "1 KB (1,000 bytes)",
+   "model_short": "1 KB",
+   "model_long": "1 KB (1,000 B)"
+  },
+  {
+   "bytes": 1001,
+   "binary": "1001 B",
+   "decimal": "1 KB",
+   "long_binary": "1001 B (1,001 bytes)",
+   "long_decimal": "1 KB (1,001 bytes)",
+   "model_short": "1 KB",
+   "model_long": "1 KB (1,001 B)"
+  },
+  {
+   "bytes": 1005,
+   "binary": "1005 B",
+   "decimal": "1.01 KB",
+   "long_binary": "1005 B (1,005 bytes)",
+   "long_decimal": "1.01 KB (1,005 bytes)",
+   "model_short": "1.01 KB",
+   "model_long": "1.01 KB (1,005 B)"
+  },
+  {
+   "bytes": 1015,
+   "binary": "1015 B",
+   "decimal": "1.02 KB",
+   "long_binary": "1015 B (1,015 bytes)",
+   "long_decimal": "1.02 KB (1,015 bytes)",
+   "model_short": "1.02 KB",
+   "model_long": "1.02 KB (1,015 B)"
+  },
+  {
+   "bytes": 1023,
+   "binary": "1023 B",
+   "decimal": "1.02 KB",
+   "long_binary": "1023 B (1,023 bytes)",
+   "long_decimal": "1.02 KB (1,023 bytes)",
+   "model_short": "1.02 KB",
+   "model_long": "1.02 KB (1,023 B)"
+  },
+  {
+   "bytes": 1024,
+   "binary": "1 KiB",
+   "decimal": "1.02 KB",
+   "long_binary": "1 KiB (1,024 bytes)",
+   "long_decimal": "1.02 KB (1,024 bytes)",
+   "model_short": "1.02 KB",
+   "model_long": "1.02 KB (1,024 B)"
+  },
+  {
+   "bytes": 1025,
+   "binary": "1 KiB",
+   "decimal": "1.03 KB",
+   "long_binary": "1 KiB (1,025 bytes)",
+   "long_decimal": "1.03 KB (1,025 bytes)",
+   "model_short": "1.03 KB",
+   "model_long": "1.03 KB (1,025 B)"
+  },
+  {
+   "bytes": 1536,
+   "binary": "1.5 KiB",
+   "decimal": "1.54 KB",
+   "long_binary": "1.5 KiB (1,536 bytes)",
+   "long_decimal": "1.54 KB (1,536 bytes)",
+   "model_short": "1.54 KB",
+   "model_long": "1.54 KB (1,536 B)"
+  },
+  {
+   "bytes": 9999,
+   "binary": "9.76 KiB",
+   "decimal": "10 KB",
+   "long_binary": "9.76 KiB (9,999 bytes)",
+   "long_decimal": "10 KB (9,999 bytes)",
+   "model_short": "10 KB",
+   "model_long": "10 KB (9,999 B)"
+  },
+  {
+   "bytes": 10235,
+   "binary": "10 KiB",
+   "decimal": "10.24 KB",
+   "long_binary": "10 KiB (10,235 bytes)",
+   "long_decimal": "10.24 KB (10,235 bytes)",
+   "model_short": "10.24 KB",
+   "model_long": "10.24 KB (10,235 B)"
+  },
+  {
+   "bytes": 16000,
+   "binary": "15.63 KiB",
+   "decimal": "16 KB",
+   "long_binary": "15.63 KiB (16,000 bytes)",
+   "long_decimal": "16 KB (16,000 bytes)",
+   "model_short": "16 KB",
+   "model_long": "16 KB (16,000 B)"
+  },
+  {
+   "bytes": 16001,
+   "binary": "15.63 KiB",
+   "decimal": "16 KB",
+   "long_binary": "15.63 KiB (16,001 bytes)",
+   "long_decimal": "16 KB (16,001 bytes)",
+   "model_short": "16 KB",
+   "model_long": "16 KB (16,001 B)"
+  },
+  {
+   "bytes": 16384,
+   "binary": "16 KiB",
+   "decimal": "16.38 KB",
+   "long_binary": "16 KiB (16,384 bytes)",
+   "long_decimal": "16.38 KB (16,384 bytes)",
+   "model_short": "16.38 KB",
+   "model_long": "16.38 KB (16,384 B)"
+  },
+  {
+   "bytes": 999995,
+   "binary": "976.56 KiB",
+   "decimal": "1000 KB",
+   "long_binary": "976.56 KiB (999,995 bytes)",
+   "long_decimal": "1000 KB (999,995 bytes)",
+   "model_short": "1000 KB",
+   "model_long": "1000 KB (999,995 B)"
+  },
+  {
+   "bytes": 999999,
+   "binary": "976.56 KiB",
+   "decimal": "1000 KB",
+   "long_binary": "976.56 KiB (999,999 bytes)",
+   "long_decimal": "1000 KB (999,999 bytes)",
+   "model_short": "1000 KB",
+   "model_long": "1000 KB (999,999 B)"
+  },
+  {
+   "bytes": 1000000,
+   "binary": "976.56 KiB",
+   "decimal": "1 MB",
+   "long_binary": "976.56 KiB (1,000,000 bytes)",
+   "long_decimal": "1 MB (1,000,000 bytes)",
+   "model_short": "1 MB",
+   "model_long": "1 MB (1,000,000 B)"
+  },
+  {
+   "bytes": 1000001,
+   "binary": "976.56 KiB",
+   "decimal": "1 MB",
+   "long_binary": "976.56 KiB (1,000,001 bytes)",
+   "long_decimal": "1 MB (1,000,001 bytes)",
+   "model_short": "1 MB",
+   "model_long": "1 MB (1,000,001 B)"
+  },
+  {
+   "bytes": 1048570,
+   "binary": "1023.99 KiB",
+   "decimal": "1.05 MB",
+   "long_binary": "1023.99 KiB (1,048,570 bytes)",
+   "long_decimal": "1.05 MB (1,048,570 bytes)",
+   "model_short": "1.05 MB",
+   "model_long": "1.05 MB (1,048,570 B)"
+  },
+  {
+   "bytes": 1048575,
+   "binary": "1024 KiB",
+   "decimal": "1.05 MB",
+   "long_binary": "1024 KiB (1,048,575 bytes)",
+   "long_decimal": "1.05 MB (1,048,575 bytes)",
+   "model_short": "1.05 MB",
+   "model_long": "1.05 MB (1,048,575 B)"
+  },
+  {
+   "bytes": 1048576,
+   "binary": "1 MiB",
+   "decimal": "1.05 MB",
+   "long_binary": "1 MiB (1,048,576 bytes)",
+   "long_decimal": "1.05 MB (1,048,576 bytes)",
+   "model_short": "1.05 MB",
+   "model_long": "1.05 MB (1,048,576 B)"
+  },
+  {
+   "bytes": 1234567,
+   "binary": "1.18 MiB",
+   "decimal": "1.23 MB",
+   "long_binary": "1.18 MiB (1,234,567 bytes)",
+   "long_decimal": "1.23 MB (1,234,567 bytes)",
+   "model_short": "1.23 MB",
+   "model_long": "1.23 MB (1,234,567 B)"
+  },
+  {
+   "bytes": 1500000,
+   "binary": "1.43 MiB",
+   "decimal": "1.5 MB",
+   "long_binary": "1.43 MiB (1,500,000 bytes)",
+   "long_decimal": "1.5 MB (1,500,000 bytes)",
+   "model_short": "1.5 MB",
+   "model_long": "1.5 MB (1,500,000 B)"
+  },
+  {
+   "bytes": 127999999,
+   "binary": "122.07 MiB",
+   "decimal": "128 MB",
+   "long_binary": "122.07 MiB (127,999,999 bytes)",
+   "long_decimal": "128 MB (127,999,999 bytes)",
+   "model_short": "128 MB",
+   "model_long": "128 MB (127,999,999 B)"
+  },
+  {
+   "bytes": 128000000,
+   "binary": "122.07 MiB",
+   "decimal": "128 MB",
+   "long_binary": "122.07 MiB (128,000,000 bytes)",
+   "long_decimal": "128 MB (128,000,000 bytes)",
+   "model_short": "128 MB",
+   "model_long": "128 MB (128,000,000 B)"
+  },
+  {
+   "bytes": 128000001,
+   "binary": "122.07 MiB",
+   "decimal": "128 MB",
+   "long_binary": "122.07 MiB (128,000,001 bytes)",
+   "long_decimal": "128 MB (128,000,001 bytes)",
+   "model_short": "128 MB",
+   "model_long": "128 MB (128,000,001 B)"
+  },
+  {
+   "bytes": 134217728,
+   "binary": "128 MiB",
+   "decimal": "134.22 MB",
+   "long_binary": "128 MiB (134,217,728 bytes)",
+   "long_decimal": "134.22 MB (134,217,728 bytes)",
+   "model_short": "134.22 MB",
+   "model_long": "134.22 MB (134,217,728 B)"
+  },
+  {
+   "bytes": 999999999,
+   "binary": "953.67 MiB",
+   "decimal": "1000 MB",
+   "long_binary": "953.67 MiB (999,999,999 bytes)",
+   "long_decimal": "1000 MB (999,999,999 bytes)",
+   "model_short": "1000 MB",
+   "model_long": "1000 MB (999,999,999 B)"
+  },
+  {
+   "bytes": 1000000000,
+   "binary": "953.67 MiB",
+   "decimal": "1 GB",
+   "long_binary": "953.67 MiB (1,000,000,000 bytes)",
+   "long_decimal": "1 GB (1,000,000,000 bytes)",
+   "model_short": "1 GB",
+   "model_long": "1 GB (1,000,000,000 B)"
+  },
+  {
+   "bytes": 1000000001,
+   "binary": "953.67 MiB",
+   "decimal": "1 GB",
+   "long_binary": "953.67 MiB (1,000,000,001 bytes)",
+   "long_decimal": "1 GB (1,000,000,001 bytes)",
+   "model_short": "1 GB",
+   "model_long": "1 GB (1,000,000,001 B)"
+  },
+  {
+   "bytes": 1073741824,
+   "binary": "1 GiB",
+   "decimal": "1.07 GB",
+   "long_binary": "1 GiB (1,073,741,824 bytes)",
+   "long_decimal": "1.07 GB (1,073,741,824 bytes)",
+   "model_short": "1.07 GB",
+   "model_long": "1.07 GB (1,073,741,824 B)"
+  },
+  {
+   "bytes": 4294967296,
+   "binary": "4 GiB",
+   "decimal": "4.29 GB",
+   "long_binary": "4 GiB (4,294,967,296 bytes)",
+   "long_decimal": "4.29 GB (4,294,967,296 bytes)",
+   "model_short": "4.29 GB",
+   "model_long": "4.29 GB (4,294,967,296 B)"
+  },
+  {
+   "bytes": 4999999999,
+   "binary": "4.66 GiB",
+   "decimal": "5 GB",
+   "long_binary": "4.66 GiB (4,999,999,999 bytes)",
+   "long_decimal": "5 GB (4,999,999,999 bytes)",
+   "model_short": "5 GB",
+   "model_long": "5 GB (4,999,999,999 B)"
+  },
+  {
+   "bytes": 5000000000,
+   "binary": "4.66 GiB",
+   "decimal": "5 GB",
+   "long_binary": "4.66 GiB (5,000,000,000 bytes)",
+   "long_decimal": "5 GB (5,000,000,000 bytes)",
+   "model_short": "5 GB",
+   "model_long": "5 GB (5,000,000,000 B)"
+  },
+  {
+   "bytes": 5000000001,
+   "binary": "4.66 GiB",
+   "decimal": "5 GB",
+   "long_binary": "4.66 GiB (5,000,000,001 bytes)",
+   "long_decimal": "5 GB (5,000,000,001 bytes)",
+   "model_short": "5 GB",
+   "model_long": "5 GB (5,000,000,001 B)"
+  },
+  {
+   "bytes": 1000000000000,
+   "binary": "931.32 GiB",
+   "decimal": "1 TB",
+   "long_binary": "931.32 GiB (1,000,000,000,000 bytes)",
+   "long_decimal": "1 TB (1,000,000,000,000 bytes)",
+   "model_short": "1 TB",
+   "model_long": "1 TB (1,000,000,000,000 B)"
+  },
+  {
+   "bytes": 1099511627776,
+   "binary": "1 TiB",
+   "decimal": "1.1 TB",
+   "long_binary": "1 TiB (1,099,511,627,776 bytes)",
+   "long_decimal": "1.1 TB (1,099,511,627,776 bytes)",
+   "model_short": "1.1 TB",
+   "model_long": "1.1 TB (1,099,511,627,776 B)"
+  },
+  {
+   "bytes": 1125899906842624,
+   "binary": "1 PiB",
+   "decimal": "1.13 PB",
+   "long_binary": "1 PiB (1,125,899,906,842,620 bytes)",
+   "long_decimal": "1.13 PB (1,125,899,906,842,620 bytes)",
+   "model_short": "1.13 PB",
+   "model_long": "1.13 PB (1,125,899,906,842,620 B)"
+  },
+  {
+   "bytes": 9007199254740993,
+   "binary": "8 PiB",
+   "decimal": "9.01 PB",
+   "long_binary": "8 PiB (9,007,199,254,740,990 bytes)",
+   "long_decimal": "9.01 PB (9,007,199,254,740,990 bytes)",
+   "model_short": "9.01 PB",
+   "model_long": "9.01 PB (9,007,199,254,740,990 B)"
+  },
+  {
+   "bytes": 1234567890123456789,
+   "binary": "1096.52 PiB",
+   "decimal": "1234.57 PB",
+   "long_binary": "1096.52 PiB (1,234,567,890,123,460,000 bytes)",
+   "long_decimal": "1234.57 PB (1,234,567,890,123,460,000 bytes)",
+   "model_short": "1234.57 PB",
+   "model_long": "1234.57 PB (1,234,567,890,123,460,000 B)"
+  },
+  {
+   "bytes": 9223372036854775807,
+   "binary": "8192 PiB",
+   "decimal": "9223.37 PB",
+   "long_binary": "8192 PiB (9,223,372,036,854,780,000 bytes)",
+   "long_decimal": "9223.37 PB (9,223,372,036,854,780,000 bytes)",
+   "model_short": "9223.37 PB",
+   "model_long": "9223.37 PB (9,223,372,036,854,780,000 B)"
+  },
+  {
+   "bytes": -1,
+   "binary": "-1 B",
+   "decimal": "-1 B",
+   "long_binary": "-1 B (-1 bytes)",
+   "long_decimal": "-1 B (-1 bytes)"
+  },
+  {
+   "bytes": -2048,
+   "binary": "-2 KiB",
+   "decimal": "-2.05 KB",
+   "long_binary": "-2 KiB (-2,048 bytes)",
+   "long_decimal": "-2.05 KB (-2,048 bytes)"
+  },
+  {
+   "bytes": -5000000001,
+   "binary": "-4.66 GiB",
+   "decimal": "-5 GB",
+   "long_binary": "-4.66 GiB (-5,000,000,001 bytes)",
+   "long_decimal": "-5 GB (-5,000,000,001 bytes)"
+  }
+ ]
+}
