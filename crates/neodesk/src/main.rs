@@ -4,14 +4,16 @@
 //! resident desktop process. It handles the surfaces' requests, `ping`, `stats`, `config` and `--version` itself,
 //! with the same arguments, output, messages and exit codes as the Python command; `indexer` runs the native file
 //! index (`neodesk-indexer`, beside this command), `warm` the native desktop process (`neodesk-shell`) and `bar` the
-//! native bar (`neodesk-bar`), both beside it too, in its place. Anything else (help, a
+//! native bar (`neodesk-bar`), both beside it too, in its place; `explorer [PATH…]` asks File Explorer's resident
+//! process (`neodesk-explorer`) to open a window, and runs it beside this command when it is not running yet. Anything
+//! else (help, a
 //! subcommand not yet native, an argument it does not recognise) is handed to the Python command unchanged, so its
 //! behaviour stays exactly as it was until that part is native too.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
@@ -55,6 +57,12 @@ const INDEXER_ACTIONS: &[&str] = &["serve", "status", "rebuild", "search"];
 const SHELL: &str = "neodesk-shell";
 /// The native bar's program, installed in the same folder as this command.
 const BAR: &str = "neodesk-bar";
+/// File Explorer's resident process, installed in the same folder as this command.
+const EXPLORER: &str = "neodesk-explorer";
+/// What File Explorer is asked to do: open a window on the paths (none: Home).
+const EXPLORER_OPEN: &str = "open";
+/// File Explorer's option to open a window as it starts (when it was not running yet).
+const EXPLORER_OPEN_OPTION: &str = "--open";
 
 /// What the command line asks for, when it is something this command does itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +81,8 @@ enum Native {
     Warm,
     /// `bar`: the native bar runs in this process's place.
     Bar,
+    /// `explorer [PATH…]`: File Explorer opens a window on the paths (as given; made absolute when sent).
+    Explorer(Vec<String>),
 }
 
 /// The command line as this command understands it, or None to hand it to the Python command.
@@ -99,6 +109,9 @@ fn parse(args: &[String]) -> Option<Native> {
         }
         ["switcher", options @ ..] => Native::Surface(switcher(options)?),
         ["bar"] => Native::Bar,
+        ["explorer", paths @ ..] if paths.iter().all(|w| !w.starts_with('-')) => {
+            Native::Explorer(paths.iter().map(|w| (*w).to_owned()).collect())
+        }
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
         {
@@ -172,6 +185,55 @@ fn surface(dirs: &XdgDirs, request: Request) -> u8 {
         Err(IpcError::Io(_)) => {
             complain("the warm host is not running (systemctl --user start neodesk-warm)");
             EXIT_NOT_RUNNING
+        }
+        Err(err) => {
+            complain(&err.to_string());
+            EXIT_FAILED
+        }
+    }
+}
+
+/// `path` as File Explorer is sent it: a URI (`scheme:…`) or an absolute path unchanged, anything else taken from
+/// `cwd`, as a shell user means it.
+fn absolute(path: &str, cwd: &Path) -> String {
+    let scheme = path.split_once(':').is_some_and(|(scheme, _)| {
+        let mut chars = scheme.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    });
+    if scheme || path.starts_with('/') { path.to_owned() } else { cwd.join(path).display().to_string() }
+}
+
+/// File Explorer's `open` request for `paths`.
+fn explorer_request(paths: &[String], cwd: &Path) -> Request {
+    let sent: Vec<Value> = paths.iter().map(|p| Value::String(absolute(p, cwd))).collect();
+    Request::new(EXPLORER_OPEN).with("paths", Value::Array(sent))
+}
+
+/// Ask the resident File Explorer to open a window; when none is running, it starts here, in this process's place,
+/// and opens the window itself.
+fn explorer(dirs: &XdgDirs, paths: &[String]) -> u8 {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let request = explorer_request(paths, &cwd);
+    let socket = match dirs.socket(ipc::EXPLORER_SOCKET) {
+        Ok(socket) => socket,
+        Err(err) => {
+            complain(&err.to_string());
+            return EXIT_FAILED;
+        }
+    };
+    match ipc::call(&socket, &with_start(request.clone()), UI_REQUEST_TIMEOUT) {
+        Ok(_) => EXIT_OK,
+        Err(IpcError::Io(err)) if not_running(&err) => {
+            let sent = request.args.get("paths").and_then(Value::as_array).cloned().unwrap_or_default();
+            let words: Vec<String> = std::iter::once(EXPLORER_OPEN_OPTION.to_owned())
+                .chain(sent.iter().filter_map(Value::as_str).map(str::to_owned))
+                .collect();
+            beside(EXPLORER, &words)
+        }
+        Err(IpcError::Io(err)) if timed_out(&err) => {
+            complain("File Explorer did not answer in time");
+            EXIT_FAILED
         }
         Err(err) => {
             complain(&err.to_string());
@@ -304,6 +366,7 @@ fn run(args: &[String]) -> u8 {
     };
     match native {
         Native::Version | Native::Indexer(_) | Native::Warm | Native::Bar => EXIT_OK,
+        Native::Explorer(paths) => explorer(&dirs, &paths),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
         Native::Config(action) => config_command(&dirs, &action),
@@ -344,6 +407,8 @@ mod tests {
         assert_eq!(parse(&words("warm")), Some(Native::Warm));
         assert_eq!(parse(&words("indexer search tax return")), Some(Native::Indexer(words("search tax return"))));
         assert_eq!(parse(&words("bar")), Some(Native::Bar));
+        assert_eq!(parse(&words("explorer")), Some(Native::Explorer(Vec::new())));
+        assert_eq!(parse(&words("explorer Documents /tmp")), Some(Native::Explorer(words("Documents /tmp"))));
         assert_eq!(
             parse(&words("switcher --view list --preview 2.5")),
             Some(Native::Surface(Request::new("switcher").with("view", "list").with("preview", 2.5)))
@@ -381,9 +446,32 @@ mod tests {
             "warm now",
             "bar --help",
             "bar now",
+            "explorer --help",
+            "explorer -n",
+            "explorer Documents --select",
+            "migrate --explorer",
         ] {
             assert_eq!(parse(&words(line)), None, "{line:?}");
         }
+    }
+
+    #[test]
+    fn explorer_paths_are_sent_absolute_and_uris_as_given() {
+        let cwd = Path::new("/home/me/work");
+        assert_eq!(absolute("Documents", cwd), "/home/me/work/Documents");
+        assert_eq!(absolute("./a b/c", cwd), "/home/me/work/./a b/c");
+        assert_eq!(absolute("/etc", cwd), "/etc");
+        assert_eq!(absolute("file:///tmp/x", cwd), "file:///tmp/x");
+        assert_eq!(absolute("trash:///", cwd), "trash:///");
+        assert_eq!(absolute("sftp://host/srv", cwd), "sftp://host/srv");
+        assert_eq!(absolute(r"C:\home\me", cwd), r"C:\home\me", "File Explorer reads drive letters itself");
+        assert_eq!(absolute("1:2", cwd), "/home/me/work/1:2", "a scheme starts with a letter");
+        assert_eq!(absolute("a b:c", cwd), "/home/me/work/a b:c", "a scheme has no spaces");
+        assert_eq!(
+            explorer_request(&words("Pictures trash:///"), cwd),
+            Request::new("open").with("paths", serde_json::json!(["/home/me/work/Pictures", "trash:///"]))
+        );
+        assert_eq!(explorer_request(&[], cwd), Request::new("open").with("paths", serde_json::json!([])));
     }
 
     #[test]

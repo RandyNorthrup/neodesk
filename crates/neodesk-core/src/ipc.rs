@@ -22,6 +22,8 @@ use crate::pyrepr;
 pub const PROTOCOL_VERSION: i64 = 1;
 /// The resident desktop process's socket name.
 pub const WARM_SOCKET: &str = "warm";
+/// File Explorer's resident process's socket name (`neodesk-explorer.sock`).
+pub const EXPLORER_SOCKET: &str = "explorer";
 /// The largest message, in bytes.
 pub const MAX_MESSAGE: usize = 64 * 1024;
 /// How long a command waits for an answer by default.
