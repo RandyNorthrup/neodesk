@@ -22,6 +22,7 @@ CASES = (
     "files_size_cases.json",
     "files_grouping_cases.json",
     "files_unique_names_cases.json",
+    "files_sort_cases.json",
 )
 TIMEOUT_S = 1800  # a first run builds the harness and fetches Files and ByteSizeLib
 

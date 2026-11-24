@@ -4838,6 +4838,56 @@
       "ok": true,
       "seconds": 1.5,
       "source_revision": "35edbbe19c0876171cbb1caefdebaf40e542882d+uncommitted"
+    },
+    "files-sort-untagged-last": {
+      "name": "files-sort-untagged-last",
+      "claim": "the sort conformance rejects untagged items moved first when tags are sorted in descending order",
+      "path": "crates/neodesk-explorer-core/src/sorting.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer-core",
+        "--locked",
+        "--test",
+        "conformance",
+        "items_are_ordered"
+      ],
+      "expected": "\\d+ of 360 orders differ",
+      "baseline_exit": 0,
+      "mutated_sha256": "3623cf6717bfe4c48b568d196ed6e59fd7e4554f4c4a9019841d293e1b1d0f29",
+      "mutated_exit": 101,
+      "observed": "16 of 360 orders differ",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 131.3,
+      "source_revision": "f46d573fc540b6caa95a64bd4597e420957e8169"
+    },
+    "files-sort-name-tie-direction": {
+      "name": "files-sort-name-tie-direction",
+      "claim": "the sort conformance rejects ties broken by name in ascending order under a descending sort",
+      "path": "crates/neodesk-explorer-core/src/sorting.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer-core",
+        "--locked",
+        "--test",
+        "conformance",
+        "items_are_ordered"
+      ],
+      "expected": "\\d+ of 360 orders differ",
+      "baseline_exit": 0,
+      "mutated_sha256": "e22f830e903d7e662e1f63b5b9f399699d53c057c4b1d152adc6d3fb37df15d9",
+      "mutated_exit": 101,
+      "observed": "136 of 360 orders differ",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.6,
+      "source_revision": "f46d573fc540b6caa95a64bd4597e420957e8169"
     }
   }
 }

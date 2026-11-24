@@ -115,5 +115,39 @@ output["unique_names"] = new JsonArray(Items(input, "unique_names").Select(n =>
 	return (JsonNode)new JsonObject { ["created"] = destination.Created, ["attempts"] = destination.Attempts };
 }).ToArray());
 
+// Sorting: each item set ordered by SortingHelper.OrderFileList under each setting; the order as input indices.
+static DateTimeOffset FromMicroseconds(JsonNode? node) => DateTimeOffset.UnixEpoch.AddTicks((long)node! * 10);
+static ListedItem SortItem(JsonNode n)
+{
+	var recycle = n["recycle"];
+	ListedItem item = recycle is null ? new ListedItem() : new RecycleBinItem
+	{
+		ItemOriginalFolder = (string)recycle["original_folder"]!,
+		ItemDateDeletedReal = FromMicroseconds(recycle["deleted"]),
+	};
+	item.Name = (string)n["name"]!;
+	item.PrimaryItemAttribute = (bool)n["folder"]! ? Windows.Storage.StorageItemTypes.Folder : Windows.Storage.StorageItemTypes.File;
+	item.IsShortcut = (bool)n["shortcut"]!;
+	item.IsArchive = (bool)n["archive"]!;
+	item.ItemDateModifiedReal = FromMicroseconds(n["modified"]);
+	item.ItemDateCreatedReal = FromMicroseconds(n["created"]);
+	item.ItemType = (string)n["type"]!;
+	item.FileSizeBytes = (long)n["size"]!;
+	item.ItemPath = (string)n["path"]!;
+	item.FileTags = n["tags"]?.AsArray().Select(t => (string)t!).ToArray();
+	return item;
+}
+var sortSets = Items(input, "sort_sets").Select(set => set["items"]!.AsArray().Select(n => SortItem(n!)).ToList()).ToList();
+output["sort_orders"] = new JsonArray(Items(input, "sort_settings").Select(s =>
+{
+	var items = sortSets[(int)s["set"]!];
+	var place = new Dictionary<ListedItem, int>(ReferenceEqualityComparer.Instance);
+	for (var i = 0; i < items.Count; i++)
+		place[items[i]] = i;
+	var ordered = SortingHelper.OrderFileList(items, Enum.Parse<SortOption>((string)s["option"]!),
+		Enum.Parse<SortDirection>((string)s["direction"]!), (bool)s["alongside"]!, (bool)s["files_first"]!);
+	return (JsonNode)new JsonArray(ordered.Select(item => (JsonNode)JsonValue.Create(place[item])).ToArray());
+}).ToArray());
+
 var options = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 Console.Out.Write(output.ToJsonString(options));

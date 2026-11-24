@@ -3,8 +3,9 @@
 File Explorer translates files-community/Files (docs/native/files-port.md); its platform-neutral helpers are the
 specification, so they are run, not re-derived: natural name order (``NaturalStringComparer``), size strings
 (``StringExtensions.ToSizeString`` over ByteSizeLib 2.1.2, Files' ``ByteSize``), grouping (``GroupingHelper``'s
-size groups and keys, ``AbstractDateTimeFormatter``'s date groups) and names (``FilesystemHelpers``' checks and
-shortcut names, the unique-name loop of ``FilesystemOperations``). Each is taken from Files at the pinned commit,
+size groups and keys, ``AbstractDateTimeFormatter``'s date groups), the order of a folder's items
+(``SortingHelper.OrderFileList``) and names (``FilesystemHelpers``' checks and shortcut names, the unique-name loop
+of ``FilesystemOperations``). Each is taken from Files at the pinned commit,
 verbatim (whole files, or members and blocks cut out by ``tests/conformance/csharp_extract.py`` with the
 substitutions listed below), compiled with the harness in ``tests/conformance/files_harness/`` (stand-ins for the
 Windows and UI types they name) and run on .NET in en-US with the time zone UTC. The cases they give are written to
@@ -20,6 +21,7 @@ Run: ``python -m tests.conformance.make_files_cases`` from the repository root.
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -174,6 +176,13 @@ TAKEN = (
         },
         why="the rest of the file drives Windows' shell; the registry is the case's template",
     ),
+)
+# Sorting: SortingHelper whole, with the two enumerations it switches on. Their cases get their own provenance, so
+# the four earlier case files stay as they were written.
+SORT_TAKEN = (
+    Take("src/Files.App/Utils/Storage/Collection/SortingHelper.cs"),
+    Take("src/Files.App/Data/Enums/SortOption.cs"),
+    Take("src/Files.App/Data/Enums/SortDirection.cs"),
 )
 # The unique-name loop FilesystemOperations runs when GenerateUniqueName cannot (a file without a path), cut out of
 # CopyAsync with its copy call replaced by an attempt to create the name in the case's folder.
@@ -489,6 +498,158 @@ UNIQUE_NAMES: list[dict[str, object]] = [
     {"name": "x.txt", "existing": ["x.txt", *(f"x ({i}).txt" for i in range(1, 1100))]},
 ]
 
+# Sorting. Dates are microseconds since the Unix epoch (File Explorer's unit: GIO's file times); a folder's size is
+# 0, as Files' enumerators list it while folder sizes are not calculated.
+SORT_OPTIONS = (
+    "Name",
+    "DateModified",
+    "DateCreated",
+    "FileType",
+    "Size",
+    "Path",
+    "OriginalFolder",
+    "DateDeleted",
+    "FileTag",
+)
+SORT_DIRECTIONS = ("Ascending", "Descending")
+_T = 1_795_000_000_000_000  # 2026-11-18, in microseconds
+_HOUR = 3_600_000_000
+_BOOLS = (False, True)
+
+
+def _sort_item(  # noqa: PLR0913 - one listed item's fields, by keyword
+    name: str,
+    *,
+    folder: bool = False,
+    shortcut: bool = False,
+    archive: bool = False,
+    modified: int = _T,
+    created: int = _T,
+    item_type: str = "File",
+    size: int = 0,
+    path: str | None = None,
+    tags: list[str] | None = None,
+    recycle: tuple[str, int] | None = None,
+) -> dict[str, object]:
+    return {
+        "name": name,
+        "folder": folder,
+        "shortcut": shortcut,
+        "archive": archive,
+        "modified": modified,
+        "created": created,
+        "type": item_type,
+        "size": size,
+        "path": path if path is not None else f"/home/user/{name}",
+        "tags": tags,
+        "recycle": None if recycle is None else {"original_folder": recycle[0], "deleted": recycle[1]},
+    }
+
+
+_TEXT, _FOLDER = "Text Document", "File folder"
+SORT_FOLDER = [
+    _sort_item("Documents", folder=True, item_type=_FOLDER, modified=_T, created=_T - 9 * _HOUR, tags=["Work"]),
+    _sort_item("downloads", folder=True, item_type=_FOLDER, modified=_T + _HOUR, created=_T - 9 * _HOUR),
+    _sort_item("report10.txt", item_type=_TEXT, size=2048, modified=_T, created=_T - _HOUR, tags=[]),
+    _sort_item("report2.txt", item_type=_TEXT, size=512, modified=_T - _HOUR, created=_T - _HOUR, tags=[""]),
+    _sort_item("Report2.TXT", item_type=_TEXT, size=512, modified=_T - _HOUR, created=_T - 2 * _HOUR),
+    _sort_item("photo.png", item_type="PNG File", size=1_000_000, modified=_T + 5, created=_T, tags=["Photos"]),
+    _sort_item("Projects - Shortcut", folder=True, shortcut=True, item_type="Shortcut", size=1, modified=_T),
+    _sort_item("notes - Shortcut.lnk", shortcut=True, item_type="Shortcut", size=900, modified=_T + 2 * _HOUR),
+    _sort_item("backup.zip", folder=True, archive=True, item_type="Compressed (zipped) Folder", size=4096),
+    _sort_item(".bashrc", item_type="BASHRC File", size=100, modified=_T - 3 * _HOUR, tags=["home", "Work"]),
+    _sort_item("archive.tar.gz", item_type="GZ File", size=4096, modified=_T - 3 * _HOUR),
+    _sort_item("zeta", size=0, modified=_T + 3 * _HOUR, created=_T + 3 * _HOUR),
+    _sort_item("Ärger.md", item_type="MD File", size=10, modified=_T + _HOUR, tags=["Important"]),
+    _sort_item("Music", folder=True, item_type=_FOLDER, modified=_T + _HOUR, created=_T - 9 * _HOUR, tags=["Home"]),
+    _sort_item("file 1.txt", item_type=_TEXT, size=2048, modified=_T),
+    _sort_item("file-1.txt", item_type=_TEXT, size=2047, modified=_T),
+    _sort_item("a", item_type="", size=0, modified=_T - 100 * _HOUR, created=_T - 100 * _HOUR),
+    _sort_item("Desktop", folder=True, item_type=_FOLDER, modified=_T, created=_T - 9 * _HOUR, tags=["work"]),
+]
+SORT_RECYCLE = [
+    _sort_item("old.txt", item_type=_TEXT, size=5, recycle=("/home/user/Documents", _T)),
+    _sort_item("Old.txt", item_type=_TEXT, size=5, recycle=("/home/user/documents", _T)),
+    _sort_item("draft2.md", item_type="MD File", size=50, recycle=("/home/user/Documents", _T + _HOUR)),
+    _sort_item("draft10.md", item_type="MD File", size=60, recycle=("/home/user/Desktop", _T - _HOUR)),
+    _sort_item("Pictures", folder=True, item_type=_FOLDER, recycle=("/home/user", _T + _HOUR)),
+    _sort_item("stick.txt", item_type=_TEXT, size=7, recycle=("/run/media/user/USB/docs", _T + 2 * _HOUR)),
+    _sort_item("nowhere", recycle=("", _T)),
+    _sort_item("Ébauche.txt", item_type=_TEXT, size=8, recycle=("/home/user/Écrits", _T - 2 * _HOUR)),
+    _sort_item("ecrits.txt", item_type=_TEXT, size=8, recycle=("/home/user/ecrits", _T - 2 * _HOUR)),
+]
+SORT_MIXED = [  # Recycle Bin items among ordinary ones: what an ordinary item has for the bin's columns is null
+    SORT_RECYCLE[0],
+    SORT_FOLDER[2],
+    SORT_RECYCLE[4],
+    SORT_FOLDER[0],
+    SORT_RECYCLE[6],
+    SORT_FOLDER[11],
+]
+# Types, paths and tags in .NET's culture order (case, accents, symbols, scripts, kana, width).
+_CULTURE_TEXTS = (
+    "file", "File", "FILE", "a", "B", "Ä", "ab", "a-b", "a b", "a_b", "", "Zebra", "zebra", "émile", "Emile",
+    "co-op", "coop", "日本", "ｱ", "あ", "ア", "Ω", "ω", "1", "10", "2", "#tag", "ß", "ss",
+)  # fmt: skip
+SORT_CULTURE = [
+    _sort_item(
+        f"item{index}",
+        item_type=text,
+        path=f"/data/{text}",
+        tags=[text] if index % 3 else None,
+        modified=_T + (index % 4) * _HOUR,
+        size=index % 5,
+        folder=index % 7 == 0,
+    )
+    for index, text in enumerate(_CULTURE_TEXTS)
+]
+
+
+def _generated_set(seed: int, count: int) -> list[dict[str, object]]:
+    """A folder of many items with repeated names, dates, sizes and types (a fixed seed: the same every run)."""
+    chance = random.Random(seed)  # noqa: S311 - test data, not security
+    stems = ("IMG_", "report", "Report", "notes", "a", "b-", "file_", "Ω", "zeta", "Data")
+    types = ("JPG File", "Text Document", "text document", "File", "PDF File", "File folder")
+    items = []
+    for _ in range(count):
+        stem = chance.choice(stems)
+        number = chance.choice(("", str(chance.randint(0, 120)), f"{chance.randint(0, 9):03d}"))
+        extension = chance.choice(("", ".txt", ".jpg", ".JPG", ".tar.gz"))
+        kind = chance.choice(types)
+        is_folder = kind == "File folder"
+        items.append(
+            _sort_item(
+                f"{stem}{number}{extension}",
+                folder=is_folder,
+                shortcut=not is_folder and chance.random() < 0.1,
+                archive=is_folder and chance.random() < 0.1,
+                modified=_T + chance.randint(0, 5) * _HOUR,
+                created=_T - chance.randint(0, 5) * _HOUR,
+                item_type=kind,
+                size=0 if is_folder else chance.choice((0, 1, 512, 512, 1_048_576, chance.randint(0, 10**9))),
+                path=f"/home/user/{chance.choice(('a', 'B', 'b', 'c'))}/{stem}{number}{extension}",
+                tags=chance.choice((None, [], ["Work"], ["home"], ["Home", "x"], [""])),
+            )
+        )
+    return items
+
+
+SORT_SETS = {
+    "folder": SORT_FOLDER,
+    "recycle": SORT_RECYCLE,
+    "mixed": SORT_MIXED,
+    "culture": SORT_CULTURE,
+    "generated": _generated_set(2026, 80),
+}
+SORT_SETTINGS = [
+    {"set": index, "option": option, "direction": direction, "alongside": alongside, "files_first": files_first}
+    for index in range(len(SORT_SETS))
+    for option in SORT_OPTIONS
+    for direction in SORT_DIRECTIONS
+    for alongside in _BOOLS
+    for files_first in _BOOLS
+]
+
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -506,7 +667,7 @@ def _reduced(take: Take, text: str) -> str:
 def _files_sources(files: Path) -> dict[str, str]:
     """Each generated C# file (by name) from Files at the pinned commit."""
     out: dict[str, str] = {}
-    for take in TAKEN:
+    for take in (*TAKEN, *SORT_TAKEN):
         text = (files / take.path).read_text(encoding="utf-8-sig")
         text = _reduced(take, text) if take.members else text
         text = csharp_extract.substitute(text, take.substitutions)
@@ -613,6 +774,8 @@ def _inputs() -> dict[str, object]:
         "valid_names": VALID_NAMES,
         "shortcut_names": SHORTCUT_NAMES,
         "unique_names": UNIQUE_NAMES,
+        "sort_sets": [{"items": items} for items in SORT_SETS.values()],
+        "sort_settings": SORT_SETTINGS,
     }
 
 
@@ -697,11 +860,17 @@ def cases(files: Path) -> dict[str, dict[str, object]]:
     }
     used = [take.path for take in TAKEN] + [UNIQUE_FILE, RESOURCES]
     provenance = _provenance(files, used)
+    sort_used = [take.path for take in SORT_TAKEN] + ["src/Files.App/Helpers/NaturalStringComparer.cs"]
+    sorting = {
+        "sets": [{"name": name, "items": items} for name, items in SORT_SETS.items()],
+        "orders": _joined(SORT_SETTINGS, [{"order": order} for order in _list(out["sort_orders"])]),
+    }
     return {
         "files_natural_sort_cases.json": provenance | natural,
         "files_size_cases.json": provenance | {"sizes": _sizes(out)},
         "files_grouping_cases.json": provenance | grouping,
         "files_unique_names_cases.json": provenance | names,
+        "files_sort_cases.json": _provenance(files, sort_used) | sorting,
     }
 
 

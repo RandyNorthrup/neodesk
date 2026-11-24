@@ -31,6 +31,10 @@ path = "crates/neodesk-explorer/src/views.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/examples/sort_timing.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/examples/spike_copy.rs"
 licence = "MIT"
 
@@ -227,6 +231,20 @@ licence = "MIT"
 upstream = "omar/ByteSize"
 revision = "28f1bd5"
 path = "src/ByteSizeLib/DecimalByteSize.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/sorting.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/Collection/SortingHelper.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/NaturalStringComparer.cs"
 licence = "MIT"
 
 [[file]]
