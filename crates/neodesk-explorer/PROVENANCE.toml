@@ -1,0 +1,29 @@
+# File Explorer's provenance: each Rust file, its licence and the upstream files it translates.
+# Generated from the files' headers by tests/explorer_provenance.py (run it with --write); do not edit.
+
+[[file]]
+path = "crates/neodesk-explorer/src/lib.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/lib.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/options.rs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Enums/SortOption.cs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Enums/GroupOption.cs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Enums/SortDirection.cs"
+licence = "MPL-2.0"

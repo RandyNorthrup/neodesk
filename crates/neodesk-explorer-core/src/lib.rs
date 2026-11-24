@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! File Explorer's core, without GTK: the parts of files-community/Files (commit 802ee68) that do not draw,
+//! translated file by file, and the Linux back ends that stand in for Files' Windows ones
+//! (docs/native/files-port.md, "Architecture and crate layout").
+//!
+//! Every translated file says in its header which Files source it comes from and under which licence;
+//! `crates/neodesk-explorer/PROVENANCE.toml` lists them and `tests/explorer_provenance.py` checks them.
+
+pub mod options;

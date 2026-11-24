@@ -1,0 +1,25 @@
+[package]
+name = "neodesk-explorer"
+description = "File Explorer, NeoDesk's file manager: the GTK 4 program over neodesk-explorer-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# NeoDesk's own files are MIT; a file translated from an MPL-2.0 Files file stays MPL-2.0 (PROVENANCE.toml), and
+# the crate's licence then becomes "MIT AND MPL-2.0" (the provenance check holds it to that).
+license = "MIT"
+repository.workspace = true
+
+[dependencies]
+neodesk-core = { path = "../neodesk-core" }
+neodesk-services = { path = "../neodesk-services" }
+neodesk-explorer-core = { path = "../neodesk-explorer-core" }
+gtk.workspace = true
+gio.workspace = true
+glib.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

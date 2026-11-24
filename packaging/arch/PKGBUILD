@@ -59,5 +59,16 @@ package() {
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"
 	install -Dm644 data/applications/org.neodesk.ImageViewer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"
-	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+	_install_licences "$pkgdir"
+}
+
+# NeoDesk's licence, and the texts the licences of File Explorer's translated code require with it: Files' MIT and
+# MPL-2.0 licences and the third-party notices (docs/native/files-port.md, "Licensing and attribution"). Nothing about
+# them appears in the UI; they are installed here, as both licences ask (tests/unit/test_explorer_provenance.py).
+_install_licences() {
+	local into="$1/usr/share/licenses/$pkgname"
+	install -Dm644 LICENSE "$into/LICENSE"
+	install -Dm644 crates/neodesk-explorer/LICENSE-MIT "$into/LICENSE-MIT"
+	install -Dm644 crates/neodesk-explorer/LICENSE-MPL "$into/LICENSE-MPL"
+	install -Dm644 crates/neodesk-explorer/NOTICE.md "$into/NOTICE.md"
 }
