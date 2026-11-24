@@ -5052,6 +5052,78 @@
       "ok": true,
       "seconds": 0.4,
       "source_revision": "678dd8781646e0ecb5f437c560faa5ff453dbb70+uncommitted"
+    },
+    "explorer-copy-cancel-leaves-no-part": {
+      "name": "explorer-copy-cancel-leaves-no-part",
+      "claim": "a cancelled or failed file copy removes its temporary part, so no half file is ever left",
+      "path": "crates/neodesk-explorer-core/src/copy.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer-core",
+        "--locked",
+        "--lib",
+        "copy"
+      ],
+      "expected": "copy::tests::a_cancelled_copy_leaves_nothing_and_keeps_the_replaced_file \\.\\.\\. FAILED",
+      "baseline_exit": 0,
+      "mutated_sha256": "a69a12344d1e40e208994c30343896979943dd9df82038929231d7bcd05b4524",
+      "mutated_exit": 101,
+      "observed": "copy::tests::a_cancelled_copy_leaves_nothing_and_keeps_the_replaced_file ... FAILED",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 88.8,
+      "source_revision": "de1e96f41e14c1ada1f0582cbf774818299775ef"
+    },
+    "explorer-keep-both-uses-files-names": {
+      "name": "explorer-keep-both-uses-files-names",
+      "claim": "Keep both gives a pasted copy Files' free name (\"report (1).txt\"), not another rule's",
+      "path": "crates/neodesk-explorer-core/src/operations.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer-core",
+        "--locked",
+        "--test",
+        "operations"
+      ],
+      "expected": "clashes_are_answered_replace_skip_or_keep_both \\.\\.\\. FAILED",
+      "baseline_exit": 0,
+      "mutated_sha256": "c24708d936e021e1a1083665494ba7a796536ea24534f5c40416561102045b70",
+      "mutated_exit": 101,
+      "observed": "clashes_are_answered_replace_skip_or_keep_both ... FAILED",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 6.3,
+      "source_revision": "de1e96f41e14c1ada1f0582cbf774818299775ef"
+    },
+    "explorer-full-drive-message": {
+      "name": "explorer-full-drive-message",
+      "claim": "a full destination stops the job with Windows' \"There is not enough space\" message",
+      "path": "crates/neodesk-explorer-core/src/operations.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer-core",
+        "--locked",
+        "--lib",
+        "operations"
+      ],
+      "expected": "operations::tests::errors_say_what_windows_says \\.\\.\\. FAILED",
+      "baseline_exit": 0,
+      "mutated_sha256": "c907b5b439e382fac1647e482085b6527daa390efe43443afa4e7da5fd86334d",
+      "mutated_exit": 101,
+      "observed": "operations::tests::errors_say_what_windows_says ... FAILED",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.4,
+      "source_revision": "de1e96f41e14c1ada1f0582cbf774818299775ef"
     }
   }
 }

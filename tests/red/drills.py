@@ -3365,6 +3365,35 @@ DRILLS = [
         _pytest("tests/unit/test_migrate_explorer.py", "-k", "keys_that_ran_thunar"),
         r"FAILED .*test_the_keys_that_ran_thunar_run_file_explorer_and_super_e_is_bound",
     ),
+    # File Explorer's operations engine (OPS-02, crates/neodesk-explorer-core/src/{copy,operations}.rs). The copy builds
+    # the crate from scratch: run with CARGO_BUILD_JOBS=1 on the owner's machine.
+    Drill(
+        "explorer-copy-cancel-leaves-no-part",
+        "a cancelled or failed file copy removes its temporary part, so no half file is ever left",
+        "crates/neodesk-explorer-core/src/copy.rs",
+        "        let _ = fs::remove_file(&temporary); // it is ours; it may already be gone with a pulled drive",
+        "        let _ = &temporary;",
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--lib", "copy"),
+        r"copy::tests::a_cancelled_copy_leaves_nothing_and_keeps_the_replaced_file \.\.\. FAILED",
+    ),
+    Drill(
+        "explorer-keep-both-uses-files-names",
+        "Keep both gives a pasted copy Files' free name (\"report (1).txt\"), not another rule's",
+        "crates/neodesk-explorer-core/src/operations.rs",
+        "    let (made, _tries) = names::unique_copy_name(name, |candidate|",
+        '    let (made, _tries) = names::unique_copy_name(&format!("Copy of {name}"), |candidate|',
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--test", "operations"),
+        r"clashes_are_answered_replace_skip_or_keep_both \.\.\. FAILED",
+    ),
+    Drill(
+        "explorer-full-drive-message",
+        'a full destination stops the job with Windows\' "There is not enough space" message',
+        "crates/neodesk-explorer-core/src/operations.rs",
+        "            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {",
+        "            io::ErrorKind::QuotaExceeded => {",
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--lib", "operations"),
+        r"operations::tests::errors_say_what_windows_says \.\.\. FAILED",
+    ),
 ]
 
 

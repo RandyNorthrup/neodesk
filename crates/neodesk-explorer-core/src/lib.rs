@@ -10,6 +10,7 @@
 
 pub mod address;
 pub mod calendar;
+pub mod copy;
 pub mod culture;
 pub mod dates;
 pub mod dotnet_collation;
@@ -17,13 +18,17 @@ pub mod dotnet_format;
 pub mod drive_letters;
 pub mod drives;
 pub mod grouping;
+pub mod history;
 pub mod item;
 pub mod listing;
+pub mod location;
 pub mod names;
 pub mod natural;
+pub mod operations;
 pub mod options;
 pub mod pins;
 pub mod properties;
 pub mod search;
 pub mod size;
 pub mod sorting;
+pub mod trash;
