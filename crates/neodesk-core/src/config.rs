@@ -35,6 +35,8 @@ pub const NOTIFICATION_POSITIONS: &[&str] =
     &["", "top-right", "top-center", "top-left", "bottom-right", "bottom-center", "bottom-left"];
 /// How the bar's thumbnail wallpaper fills a thumbnail (waybar-workspace-preview's "wallpaper-fit").
 pub const PREVIEW_FITS: &[&str] = &["fill", "fit", "center", "stretch"];
+/// `[screenshots] sound`: what a screen recording hears (`neodesk.config.SCREENSHOT_SOUNDS`).
+pub const SCREENSHOT_SOUNDS: &[&str] = &["none", "system", "microphone", "both"];
 
 const FILE_HEADER: &str = "# NeoDesk configuration. NeoDesk Settings rewrites this file; values you edit are kept.";
 
@@ -424,6 +426,13 @@ section! {
     }
 }
 
+section! {
+    /// `[screenshots]`: screenshots and screen recording (the toolbar remembers its choices here).
+    ScreenshotsConfig = "screenshots" {
+        sound: String = s("none"), Kind::Str(Some(SCREENSHOT_SOUNDS)), "Sound a screen recording takes";
+    }
+}
+
 /// The whole config file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Config {
@@ -441,10 +450,13 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     /// `[bar]`.
     pub bar: BarConfig,
+    /// `[screenshots]`.
+    pub screenshots: ScreenshotsConfig,
 }
 
 /// The tables in file order.
-pub const SECTIONS: &[&str] = &["appearance", "search", "dock", "wallpaper", "network", "notifications", "bar"];
+pub const SECTIONS: &[&str] =
+    &["appearance", "search", "dock", "wallpaper", "network", "notifications", "bar", "screenshots"];
 
 impl Config {
     fn fields_of(section: &str) -> Option<&'static [Field]> {
@@ -456,6 +468,7 @@ impl Config {
             "network" => NetworkConfig::fields(),
             "notifications" => NotificationsConfig::fields(),
             "bar" => BarConfig::fields(),
+            "screenshots" => ScreenshotsConfig::fields(),
             _ => return None,
         })
     }
@@ -471,6 +484,7 @@ impl Config {
             "network" => self.network.get(key),
             "notifications" => self.notifications.get(key),
             "bar" => self.bar.get(key),
+            "screenshots" => self.screenshots.get(key),
             _ => None,
         }
     }
@@ -484,6 +498,7 @@ impl Config {
             "network" => self.network.set(key, value),
             "notifications" => self.notifications.set(key, value),
             "bar" => self.bar.set(key, value),
+            "screenshots" => self.screenshots.set(key, value),
             _ => false,
         }
     }

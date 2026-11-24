@@ -1,11 +1,11 @@
 usage: neodesk [-h] [--version]
-               {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,osd,view,warm,bar,ping,stats,migrate} ...
+               {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,osd,screenshot,view,warm,bar,ping,stats,migrate} ...
 
 NeoDesk desktop components for Hyprland: launcher, window switcher, dock, power menu, key OSD, All
 applications, Settings and the image viewer.
 
 positional arguments:
-  {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,osd,view,warm,bar,ping,stats,migrate}
+  {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,osd,screenshot,view,warm,bar,ping,stats,migrate}
     config              create, check or show the config file
     theme               list, apply or restore desktop themes
     indexer             run, query or rebuild the file index
@@ -16,6 +16,7 @@ positional arguments:
     apps                open or close All applications
     settings            open or close Settings (optionally on a page)
     osd                 a top-row key: make its change and show the card (bind the keys to it)
+    screenshot          take a screenshot or a screen recording (bind the keys to it)
     view                show pictures, each file in its own window (the image viewer)
     warm                run the resident host (started by neodesk-warm.service)
     bar                 run the bar, in place of Waybar (started by neodesk-bar.service)
@@ -113,6 +114,15 @@ positional arguments:
   action      brightness-up, brightness-down, kbd-up, kbd-down, volume-up, volume-down, mute,
               media-play-pause, media-next, media-previous, show-brightness, show-kbd, show-
               volume, show-media
+
+options:
+  -h, --help  show this help message and exit
+
+== screenshot
+usage: neodesk screenshot [-h] action
+
+positional arguments:
+  action      screen, selection, toolbar, window, stop
 
 options:
   -h, --help  show this help message and exit

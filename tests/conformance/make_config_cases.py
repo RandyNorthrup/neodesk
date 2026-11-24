@@ -43,6 +43,10 @@ TEXTS = [
     "  [ dock ]  \n  wake_distance = 39  \n",
     '[dock]\nwake_key = "\\u0001"\n',
     "[network]\nopen_login_pages = false\n",
+    '[screenshots]\nsound = "both"\n',
+    '[screenshots]\nsound = "loud"\n',
+    "[screenshots]\nsound = 1\n",
+    '[screenshots]\nvolume = "none"\n',
 ]
 
 
@@ -66,6 +70,8 @@ def main() -> int:
         ("dock", "nope", 1),
         ("bar", "enabled", True),
         ("wallpaper", "slideshow_minutes", 0),
+        ("screenshots", "sound", "microphone"),
+        ("screenshots", "sound", "quiet"),
     ]
     edited = []
     for section, key, value in edits:

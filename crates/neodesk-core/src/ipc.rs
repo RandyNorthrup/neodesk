@@ -22,6 +22,9 @@ use crate::pyrepr;
 pub const PROTOCOL_VERSION: i64 = 1;
 /// The resident desktop process's socket name.
 pub const WARM_SOCKET: &str = "warm";
+/// The file in `$XDG_RUNTIME_DIR` that says a screen recording is under way (`{"started": unix seconds}`): the
+/// desktop process writes it when a recording starts and removes it when it stops; the bar follows it.
+pub const RECORDING_FILE: &str = "neodesk-recording.json";
 /// The largest message, in bytes.
 pub const MAX_MESSAGE: usize = 64 * 1024;
 /// How long a command waits for an answer by default.

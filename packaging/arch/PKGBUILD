@@ -20,7 +20,8 @@ optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard
             'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)'
             'pipewire-pulse: the Sound page (with wireplumber)' 'hyprsunset: night light'
             'power-profiles-daemon: power modes' 'upower: battery status' 'hypridle: idle, lock and sleep timers'
-            'fprintd: fingerprints' 'mako: the Notifications page' 'gimp: Edit in GIMP in the image viewer')
+            'fprintd: fingerprints' 'mako: the Notifications page' 'gimp: Edit in GIMP in the image viewer'
+            'wf-recorder: screen recording' 'ffmpeg: recording the system sound and the microphone together')
 makedepends=('python-build' 'python-installer' 'python-hatchling' 'rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).

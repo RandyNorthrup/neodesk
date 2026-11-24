@@ -72,6 +72,12 @@ impl ThumbPicture {
         thumb
     }
 
+    /// Make it `width` by `height` logical pixels (the screenshot thumbnail's size follows its picture's shape).
+    pub fn set_size(&self, width: i32, height: i32) {
+        self.imp().size.set((width, height));
+        self.queue_resize();
+    }
+
     /// Show `paintable` in it, scaled to fit.
     pub fn set_paintable(&self, paintable: Option<&impl IsA<gtk::gdk::Paintable>>) {
         self.imp().picture.set_paintable(paintable);

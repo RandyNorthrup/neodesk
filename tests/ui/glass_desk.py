@@ -138,6 +138,9 @@ def pattern(path: Path) -> None:
     surface.write_to_png(str(path))
 
 
+type Reopen = tuple[Callable[[], None], Callable[[], None]]  # close a state, and open it again
+
+
 @dataclass
 class Audit:
     """One state's verdict and the layer surfaces mapped while it was photographed."""
@@ -267,19 +270,35 @@ class Desk:
                 return
             last = now
 
-    def capture(self, name: str, keep: Callable[[], None] | None = None) -> tuple[Path, Path, Path]:
-        """The screen over the pattern, white and black; ``keep`` runs before each (an OSD that would time out)."""
+    def capture(
+        self, name: str, keep: Callable[[], None] | None = None, reopen: Reopen | None = None
+    ) -> tuple[Path, Path, Path]:
+        """The screen over the pattern, white and black; ``keep`` runs before each (an OSD that would time out).
+
+        A state that shows the screen frozen at its key (the screenshot overlay) never shows another wallpaper: with
+        ``reopen`` (close, open) it is closed while each wallpaper is put on screen and opened again over it.
+        """
         paths = []
         for kind in ("pattern", "white", "black"):
             if keep is not None:
                 keep()
-            self.wallpaper(kind)
+            self._over(kind, reopen)
             self.settled()
             path = self.work / f"{name}-{kind}.ppm"
             path.write_bytes(self.nest.screenshot())
             paths.append(path)
-        self.wallpaper("pattern")
+        self._over("pattern", reopen)
         return paths[0], paths[1], paths[2]
+
+    def _over(self, kind: str, reopen: Reopen | None) -> None:
+        """The ``kind`` wallpaper on screen (under a reopened state, with ``reopen``)."""
+        if reopen is None or kind == self.shown:
+            self.wallpaper(kind)
+            return
+        close, open_again = reopen
+        close()
+        self.wallpaper(kind)
+        open_again()
 
     def exempt(self, grid: glass.Grid) -> set[tuple[int, int]]:
         """The bar's blocks and the resting orb's place: what they show is theirs."""
@@ -289,12 +308,14 @@ class Desk:
             found |= glass.blocks_in(grid, bar, SCALE)
         return found
 
-    def audit(self, name: str, *, dimmed: bool = False, keep: Callable[[], None] | None = None) -> Audit:
+    def audit(
+        self, name: str, *, dimmed: bool = False, keep: Callable[[], None] | None = None, reopen: Reopen | None = None
+    ) -> Audit:
         """Photograph and judge the state on screen."""
         assert self.rest is not None, "the resting desktop is photographed first"
         self.settled()
         layers = self.layers()
-        shots = self.capture(name, keep)
+        shots = self.capture(name, keep, reopen)
         grid = glass.measure(tool(), self.rest, shots)
         if dimmed:  # measured again, pixels counted as drawn on only above the dimming
             grid = glass.measure(tool(), self.rest, shots, glass.dimming_of(grid, self.exempt(grid)))

@@ -1,7 +1,7 @@
 //! Every resident surface, created once, and the requests that drive them.
 //!
 //! The warm socket answers every request here: `ping`, `stats`, `theme`, `dock`, `launcher`, `all-apps`, `settings`,
-//! `osd`, `power-menu` and `switcher`.
+//! `osd`, `power-menu`, `switcher` and `screenshot`.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -33,6 +33,7 @@ use crate::osd::card::Osd;
 use crate::packages;
 use crate::power_menu::actions as power_actions;
 use crate::power_menu::window::PowerMenu;
+use crate::screenshot::{self, Screenshots};
 use crate::settings::window::{Hooks, Settings};
 use crate::switcher::model::{VIEWS, View};
 use crate::switcher::window::{self as switcher_window, Switcher};
@@ -67,21 +68,26 @@ pub fn apply_wake_key(hypr: &mut Store, key: &str) -> Result<bool, String> {
     if key == "super-tap" {
         wanted.push(wake);
     }
-    if wanted == hypr.settings.binds {
-        return Ok(false);
+    if screenshot::keys::same(&wanted, &hypr.settings.binds) {
+        return Ok(false); // the same bindings (the screenshot keys may come first): nothing to reload
     }
     hypr.set_binds(wanted).map_err(|err| err.to_string())?;
     hypr.reload().map_err(|err| err.to_string())?;
     Ok(true)
 }
 
-/// Bind the dock key as `key` asks ([`apply_wake_key`]); a failure is logged, and tapping Super opens nothing.
-pub fn bind_wake_key(hypr: &mut Store, key: &str) {
+/// Bind NeoDesk's own keys through `hypr` (the one store of NeoDesk's Hyprland settings): the dock key as `key`
+/// asks ([`apply_wake_key`]) and the screenshot keys ([`screenshot::keys`]); a failure is logged, and that key does
+/// nothing.
+pub fn bind_own_keys(hypr: &mut Store, key: &str) {
     if let Err(err) = apply_wake_key(hypr, key) {
         glib::g_warning!(
             "neodesk-shell",
             "could not bind the dock key in Hyprland; tapping Super will not open the dock: {err}"
         );
+    }
+    if let Err(err) = screenshot::keys::apply(hypr) {
+        glib::g_warning!("neodesk-shell", "could not bind the screenshot keys in Hyprland: {err}");
     }
 }
 
@@ -102,6 +108,8 @@ struct Surfaces {
     osd: Option<Osd>,
     power_menu: PowerMenu,
     switcher: Switcher,
+    /// Screenshots and recording (None, with a warning, when its worker could not start).
+    screenshots: Option<Screenshots>,
     dock: Dock,
     apps: Apps,
     applied: RefCell<Config>,
@@ -187,6 +195,9 @@ impl Shell {
         crate::trace::startup("power menu made");
         let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir(), apps.clone());
         crate::trace::startup("switcher made");
+        let screenshots = Screenshots::new(dirs, latency.clone(), &cfg.screenshots.sound)
+            .map_err(|err| glib::g_warning!("neodesk-shell", "screenshots are not available: {err}"))
+            .ok();
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
         crate::trace::startup("wallpaper made");
@@ -210,6 +221,9 @@ impl Shell {
         dock_cell.replace(Some(dock.clone()));
         crate::trace::startup("dock made");
         Self::warm_up(osd.as_ref(), &launcher, &sheet, &dock, &switcher, display);
+        if let Some(screenshots) = &screenshots {
+            warmup::add(screenshots.prepare_steps()); // after the surfaces of the keys pressed most
+        }
         warmup::after_all(crate::memory::settle); // start-up's burst (shaders, the icon theme) frees most of its peak
         crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
@@ -225,6 +239,7 @@ impl Shell {
             osd,
             power_menu,
             switcher,
+            screenshots,
             dock,
             apps,
             applied: RefCell::new(cfg.clone()),
@@ -242,13 +257,13 @@ impl Shell {
         .map_err(|err| glib::g_warning!("neodesk-shell", "the config file is not followed: {err}"))
         .ok();
         if surfaces.settings_thread.is_none() {
-            // Without Settings' thread nothing else changes Hyprland's settings: the key is bound from here.
+            // Without Settings' thread nothing else changes Hyprland's settings: the keys are bound from here.
             let mut hypr = Store::new(
                 dirs.clone(),
                 Box::new(|code| Hyprland::default().eval_lua(code)),
                 Box::new(|| Hyprland::default().reload()),
             );
-            bind_wake_key(&mut hypr, &cfg.dock.wake_key);
+            bind_own_keys(&mut hypr, &cfg.dock.wake_key);
             crate::trace::startup("dock key bound");
         }
         let handlers = surfaces.handlers();
@@ -375,6 +390,9 @@ impl Surfaces {
         self.dock.set_reduced_motion(changed.appearance.animations != "full"); // All applications reads it on opening
         self.launcher.set_settings(changed.search.clone());
         self.wallpaper.update(changed.wallpaper.clone());
+        if let Some(screenshots) = &self.screenshots {
+            screenshots.set_sound(&changed.screenshots.sound);
+        }
     }
 
     /// Settings, started on first use (None, with a message, when its thread could not start).
@@ -471,6 +489,7 @@ impl Surfaces {
                 Ok(json!({"open": settings.toggle((!page.is_empty()).then_some(page.as_str()), watch)?}))
             }),
         );
+        handlers.extend(self.screenshot_handler());
         let surfaces = Rc::clone(self);
         handlers.insert(
             "power-menu".to_owned(),
@@ -518,6 +537,17 @@ impl Surfaces {
             ),
         );
         handlers
+    }
+
+    /// The `screenshot` request (None without screenshots). It times itself: its surfaces show once the screen is
+    /// copied, after the request is answered.
+    fn screenshot_handler(self: &Rc<Self>) -> Option<(String, Handler)> {
+        self.screenshots.as_ref()?;
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| {
+            surfaces.screenshots.as_ref().map_or_else(|| Err("no screenshots".to_owned()), |s| s.request(args))
+        });
+        Some(("screenshot".to_owned(), handler))
     }
 
     /// `handler`, and the time from the key press to the frame that shows what it opened.

@@ -117,3 +117,20 @@ def test_list_values_are_checked_against_their_choices() -> None:
 def test_themed_surfaces_default_to_all_and_render_as_a_list() -> None:
     assert config.DEFAULT.appearance.themed_surfaces == config.THEMED_SURFACES
     assert 'themed_surfaces = [\n    "waybar",' in config.render(config.DEFAULT)
+
+
+def test_a_recordings_sound_defaults_to_none_and_takes_only_the_four_choices(tmp_path: Path) -> None:
+    """AC-ENV-SCREENSHOT: the toolbar's sound choice is remembered in ``[screenshots] sound``, none by default."""
+    assert config.DEFAULT.screenshots.sound == "none"
+    assert '# Sound a screen recording takes (none | system | microphone | both)\nsound = "none"' in config.render(
+        config.DEFAULT
+    )
+    for sound in ("none", "system", "microphone", "both"):
+        chosen = config.with_value(config.DEFAULT, "screenshots", "sound", sound)
+        path = tmp_path / f"{sound}.toml"
+        path.write_text(config.render(chosen), encoding="utf-8")
+        assert config.load(path).screenshots.sound == sound
+    with pytest.raises(config.ConfigError, match=r"screenshots\.sound: expected one of 'none'.*got 'loud'"):
+        config.parse('[screenshots]\nsound = "loud"\n', tmp_path / "loud.toml")
+    with pytest.raises(config.ConfigError, match=r"expected a string, got True"):
+        config.parse("[screenshots]\nsound = true\n", tmp_path / "bool.toml")
