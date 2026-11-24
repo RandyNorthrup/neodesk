@@ -1,0 +1,39 @@
+{
+  "what": "neodesk-shell at rest on the headless test compositor on this machine's GPU (python -m tests.ui.idle_probe): CPU and wakeups (context switches) over 20 s after start-up, 2560x1600 at scale 1 (one output) plus 1920x1080 at scale 1 (two)",
+  "date": "2026-11-23/24",
+  "load": "the 1-minute load average when each run started, all at most 1.5 (tests/idle.py)",
+  "baseline_release": [
+    {"outputs": 1, "load": 1.43, "cpu_percent": 5.75, "wakeups_per_s": 51.4},
+    {"outputs": 1, "load": 1.22, "cpu_percent": 4.5, "wakeups_per_s": 46.8},
+    {"outputs": 1, "load": 1.5, "cpu_percent": 1.75, "wakeups_per_s": 40.8, "kernel_ms": 90},
+    {"outputs": 2, "load": 1.32, "cpu_percent": 4.3, "wakeups_per_s": 43.5}
+  ],
+  "baseline_debug": [
+    {"outputs": 1, "load": 1.38, "cpu_percent": 1.9, "wakeups_per_s": 40.1},
+    {"outputs": 2, "load": 1.14, "cpu_percent": 1.87, "wakeups_per_s": 39.7}
+  ],
+  "orb_still": {
+    "how": "[appearance] animations = \"off\": the same process with the orb not moving",
+    "release": {"outputs": 1, "load": 1.49, "cpu_percent": 0.05, "wakeups_per_s": 0.7},
+    "debug": {"outputs": 1, "load": 1.48, "cpu_percent": 0.05}
+  },
+  "frames": "only the dock surface commits at rest, 20 a second; its damage each frame is the orb's 41 x 40 pixels (WAYLAND_DEBUG)",
+  "profile": "perf, the debug build at rest, user time: gsk_renderer_render 49 % (the frame GTK draws), the dock's snapshot 28 % (the GLArea's pass, its context switch 5.5 %), Mesa's libgallium 36 % of all samples",
+  "tried": {
+    "graphics_offload": {"how": "the orb's GLArea inside a GtkGraphicsOffload (a subsurface)", "debug": {"cpu_percent": 3.25, "wakeups_per_s": 46.1, "kernel_ms": 190}, "baseline_debug_cpu_percent": 1.9, "outcome": "dearer: reverted"},
+    "own_texture": {
+      "how": "the orb's shader drawn into a texture of the pictures' GL context, handed to GTK as a GL texture (no GtkGLArea, no dmabuf)",
+      "pairs": [
+        {"round": 1, "outputs": 1, "glarea": [20.2, 31.3], "texture": [1.55, 36.8]},
+        {"round": 1, "outputs": 2, "glarea": [2.5, 33.8], "texture": [3.75, 43.2]},
+        {"round": 2, "outputs": 1, "glarea": [3.25, 41.9], "texture": [4.5, 43.4]},
+        {"round": 2, "outputs": 2, "glarea": [5.0, 42.5], "texture": [1.55, 40.1]},
+        {"round": 3, "outputs": 1, "glarea": [1.4, 39.7], "texture": [1.55, 40.7]},
+        {"round": 3, "outputs": 2, "glarea": [1.55, 41.0], "texture": [1.6, 40.2]}
+      ],
+      "units": "[cpu_percent, wakeups_per_s], release builds, loads 1.10 to 1.47",
+      "outcome": "no difference beyond the run-to-run spread: reverted"
+    }
+  },
+  "outcome": "All of the resting process's CPU and wakeups are the resting orb's 20 frames a second; every other candidate (wallpaper, timers, the start-up queue, Settings' thread, compositor events) costs 0.05 % and under one wakeup a second together. A frame costs 0.7 to 2.5 ms of CPU depending on the run (the same binary measured 1.4 to 5 %, once 20 %); a second output adds nothing measurable. No change that keeps the orb's look and 20 fps was found cheaper; reducing further needs the owner's decision (a lower resting rate, or no frames while the screen is off or locked)."
+}

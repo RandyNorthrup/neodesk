@@ -210,3 +210,9 @@ being made), at 0.5 s 4 to 58 ms but the switcher 154, at 1 s up to 104 ms (the 
   two processes on a stand-in systemd user manager (`tests/systemd_user_template.py`).
 * **Checked checks and radios** on NeoDesk's glass take the theme accent: GTK 4.24 paints them with a gradient image
   over the colour, which the theme now clears (`tests/ui/test_check_colours.py`).
+* **Idle CPU is the resting orb.** With the orb still (`animations = "off"`) the resting process uses 0.05 % CPU and
+  under one wakeup a second; with it breathing at its 20 frames a second, 1.4 to 5 % and about 40 to 50 wakeups,
+  the same binary varying from run to run on an idle machine, one output or two alike
+  (`reports/idle-cpu-2026-11-23.json`, `python -m tests.ui.idle_probe`). Each frame is one GTK frame of the dock
+  surface (only the orb's 40 x 40 pixels damaged) and the GLArea's own pass; neither a graphics offload nor drawing
+  the orb into a texture of its own was cheaper.
