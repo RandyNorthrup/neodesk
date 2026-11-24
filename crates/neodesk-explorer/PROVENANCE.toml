@@ -14,6 +14,23 @@ path = "crates/neodesk-explorer/src/lib.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/model.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/strings.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Strings/en-US/Resources.resw"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/views.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/examples/spike_copy.rs"
 licence = "MIT"
 
@@ -22,11 +39,29 @@ path = "crates/neodesk-explorer-core/examples/spike_drives.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/address.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/calendar.rs"
 licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/culture.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/dates.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Services/DateTimeFormatter/ApplicationDateTimeFormatter.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Strings/en-US/Resources.resw"
 licence = "MIT"
 
 [[file]]
@@ -44,6 +79,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/drive_letters.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/drives.rs"
 licence = "MIT"
 
 [[file]]
@@ -76,7 +115,15 @@ path = "src/Files.App/Strings/en-US/Resources.resw"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/item.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/lib.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/listing.rs"
 licence = "MIT"
 
 [[file]]
@@ -125,6 +172,23 @@ upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/Data/Enums/SortDirection.cs"
 licence = "MPL-2.0"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/pins.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/properties.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/search.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/Search/FolderSearch.cs"
+licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/size.rs"

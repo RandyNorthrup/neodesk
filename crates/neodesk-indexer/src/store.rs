@@ -365,6 +365,51 @@ pub fn search(db: &Path, query: &str, limit: usize, now: f64) -> Result<Vec<Hit>
     Ok(hits)
 }
 
+/// One entry found under a folder by name pattern ([`entries_under`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    /// Its full path.
+    pub path: String,
+    /// Its name.
+    pub name: String,
+    /// Whether it is a folder.
+    pub is_dir: bool,
+}
+
+/// Every entry below `folder` (not `folder` itself) whose lowercased name matches the SQL `LIKE` pattern `like`
+/// (`%` any run, `_` one character, `\` escapes), at most `limit`, in index order. File Explorer's search reads
+/// the index this way (SRCH-01): the launcher's ranking is not used, File Explorer sorts its own results.
+///
+/// # Errors
+/// [`IndexUnavailable`] when the index is missing, unreadable or still being built.
+pub fn entries_under(db: &Path, folder: &str, like: &str, limit: usize) -> Result<Vec<Found>, IndexUnavailable> {
+    let missing = |_| IndexUnavailable(IndexState::Missing);
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(format!("file:{}?mode=ro", db.display()), flags).map_err(missing)?;
+    conn.busy_timeout(READ_TIMEOUT).map_err(missing)?;
+    let state: Option<String> = match conn.query_row("SELECT value FROM meta WHERE key = 'state'", [], |r| r.get(0)) {
+        Ok(value) => Some(value),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(err) => return Err(missing(err)),
+    };
+    if state.as_deref() != Some(IndexState::Ready.as_str()) {
+        return Err(IndexUnavailable(IndexState::Building));
+    }
+    let base = folder.trim_end_matches('/');
+    let prefix = format!("{}/%", base.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    let sql = r"SELECT path, name, is_dir FROM entries WHERE path LIKE ? ESCAPE '\' AND lname LIKE ? ESCAPE '\' LIMIT ?";
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    conn.prepare(sql)
+        .and_then(|mut statement| {
+            statement
+                .query_map(rusqlite::params![prefix, like, limit], |r| {
+                    Ok(Found { path: r.get(0)?, name: r.get(1)?, is_dir: r.get::<_, i64>(2)? != 0 })
+                })?
+                .collect()
+        })
+        .map_err(missing)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +419,21 @@ mod tests {
     fn entry(path: &str, is_dir: bool, age_days: f64, depth: i64) -> Entry {
         let name = path.rsplit('/').next().unwrap().to_owned();
         Entry { path: path.to_owned(), name, is_dir, mtime: NOW - age_days * SECONDS_PER_DAY, depth }
+    }
+
+    #[test]
+    fn entries_under_a_folder_match_a_name_pattern() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = sample(dir.path());
+        let found = entries_under(&db, "/h/a", "%report%", 100).unwrap();
+        assert_eq!(found, [Found { path: "/h/a/b/c/report.txt".to_owned(), name: "report.txt".to_owned(), is_dir: false }]);
+        let mut names: Vec<String> = entries_under(&db, "/h/", "%report%", 100).unwrap().into_iter().map(|f| f.name).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Reports", "myreport.txt", "new_report.md", "old report final.docx", "report.pdf", "report.txt"]);
+        assert_eq!(entries_under(&db, "/h", "a\\_b%", 100).unwrap().len(), 1, "an escaped _ is a literal underscore");
+        assert_eq!(entries_under(&db, "/h", "%report%", 1).unwrap().len(), 1);
+        assert!(entries_under(&db, "/h/report.pdf", "%", 10).unwrap().is_empty(), "nothing below a file");
+        assert!(entries_under(&dir.path().join("none.db"), "/", "%", 1).is_err());
     }
 
     fn sample(dir: &Path) -> PathBuf {

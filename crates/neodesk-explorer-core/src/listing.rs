@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Listing a folder: GIO's enumeration read in chunks, so the first screen shows before a large folder is complete
+//! (AC-FILES-1-2; reports/files-spike-columnview.md). It runs on whatever thread calls it (File Explorer calls it on
+//! a worker) and stops at the next chunk once cancelled.
+
+use gio::prelude::*;
+
+use crate::item::{Item, LIST_ATTRIBUTES};
+
+/// Items per chunk: the first chunk fills a window many times over, and a 10 000-item folder arrives in a handful.
+pub const CHUNK: i32 = 2000;
+
+/// Why a folder could not be listed, in the words File Explorer shows (VIEW-11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListError {
+    /// It does not exist (any more).
+    NotFound(String),
+    /// Not allowed (`AccessDeniedToFolder`).
+    Denied(String),
+    /// It is not a folder.
+    NotAFolder(String),
+    /// Anything else, with GIO's message: an unreachable location, a back end that went away.
+    Unavailable(String),
+    /// The listing was cancelled.
+    Cancelled,
+}
+
+impl std::fmt::Display for ListError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(what) => write!(f, "{what} is no longer there."),
+            Self::Denied(_) => f.write_str("You don't have permission to access this folder."),
+            Self::NotAFolder(what) => write!(f, "{what} is not a folder."),
+            Self::Unavailable(why) => write!(f, "This location is unavailable: {why}"),
+            Self::Cancelled => f.write_str("Cancelled"),
+        }
+    }
+}
+
+impl std::error::Error for ListError {}
+
+fn list_error(folder: &gio::File, err: &glib::Error) -> ListError {
+    let what = folder.parse_name().to_string();
+    match err.kind::<gio::IOErrorEnum>() {
+        Some(gio::IOErrorEnum::NotFound) => ListError::NotFound(what),
+        Some(gio::IOErrorEnum::PermissionDenied) => ListError::Denied(what),
+        Some(gio::IOErrorEnum::NotDirectory) => ListError::NotAFolder(what),
+        Some(gio::IOErrorEnum::Cancelled) => ListError::Cancelled,
+        _ => ListError::Unavailable(err.message().to_owned()),
+    }
+}
+
+/// List `folder`, handing each chunk of items to `chunk` as it is read; returns how many were listed.
+///
+/// # Errors
+/// The folder could not be opened or read ([`ListError`]); items already handed over stay handed over.
+pub fn list(
+    folder: &gio::File,
+    cancellable: &gio::Cancellable,
+    mut chunk: impl FnMut(Vec<Item>),
+) -> Result<usize, ListError> {
+    let enumerator = folder
+        .enumerate_children(LIST_ATTRIBUTES, gio::FileQueryInfoFlags::NONE, Some(cancellable))
+        .map_err(|err| list_error(folder, &err))?;
+    let mut total = 0;
+    let size = usize::try_from(CHUNK).unwrap_or(1);
+    let mut batch = Vec::with_capacity(size);
+    while let Some(info) = enumerator.next_file(Some(cancellable)).map_err(|err| list_error(folder, &err))? {
+        batch.push(Item::from_info(folder, &info));
+        if batch.len() == size {
+            total += batch.len();
+            chunk(std::mem::replace(&mut batch, Vec::with_capacity(size)));
+        }
+    }
+    if !batch.is_empty() {
+        total += batch.len();
+        chunk(batch);
+    }
+    let _ = enumerator.close(gio::Cancellable::NONE); // closing a finished enumeration has nothing to report
+    Ok(total)
+}
+
+/// One item's information, as a listing would give it (a monitor's "created" event).
+///
+/// # Errors
+/// It could not be read ([`ListError`]).
+pub fn item_at(file: &gio::File) -> Result<Item, ListError> {
+    let info = file
+        .query_info(LIST_ATTRIBUTES, gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
+        .map_err(|err| list_error(file, &err))?;
+    let parent = file.parent().unwrap_or_else(|| file.clone());
+    let mut item = Item::from_info(&parent, &info);
+    item.uri = file.uri().to_string();
+    item.path = file.path();
+    Ok(item)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_folder_arrives_in_chunks_and_completely() {
+        let dir = tempfile::tempdir().unwrap();
+        let count = usize::try_from(CHUNK).unwrap() * 2 + 7;
+        for i in 0..count {
+            std::fs::write(dir.path().join(format!("f{i}.txt")), b"").unwrap();
+        }
+        let mut chunks = Vec::new();
+        let listed = list(&gio::File::for_path(dir.path()), &gio::Cancellable::new(), |c| chunks.push(c.len())).unwrap();
+        assert_eq!(listed, count);
+        assert_eq!(chunks.iter().sum::<usize>(), count);
+        assert!(chunks.len() >= 3, "{chunks:?}");
+    }
+
+    #[test]
+    fn failures_are_told_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = gio::File::for_path(dir.path().join("gone"));
+        assert!(matches!(list(&missing, &gio::Cancellable::new(), |_| {}), Err(ListError::NotFound(_))));
+        std::fs::write(dir.path().join("a.txt"), b"").unwrap();
+        let file = gio::File::for_path(dir.path().join("a.txt"));
+        assert!(matches!(list(&file, &gio::Cancellable::new(), |_| {}), Err(ListError::NotAFolder(_))));
+        let cancelled = gio::Cancellable::new();
+        cancelled.cancel();
+        assert_eq!(list(&gio::File::for_path(dir.path()), &cancelled, |_| {}), Err(ListError::Cancelled));
+        assert_eq!(
+            ListError::Denied(String::new()).to_string(),
+            "You don't have permission to access this folder.",
+            "Files' AccessDeniedToFolder"
+        );
+    }
+
+    #[test]
+    fn one_item_is_read_as_a_listing_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("new.txt"), b"abc").unwrap();
+        let item = item_at(&gio::File::for_path(dir.path().join("new.txt"))).unwrap();
+        assert_eq!((item.name.as_str(), item.size), ("new.txt", 3));
+    }
+}
