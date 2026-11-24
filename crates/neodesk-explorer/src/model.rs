@@ -150,6 +150,20 @@ impl ItemModel {
         to_u32(at)
     }
 
+    /// Apply a batch of a monitor's changes at once (one sort, however many: a paste of thousands of files):
+    /// `upserts` added or replaced by URI, the items at `removals` taken out.
+    pub fn apply(&self, upserts: Vec<Rc<Item>>, removals: &[String]) {
+        if upserts.is_empty() && removals.is_empty() {
+            return;
+        }
+        let replaced: std::collections::HashSet<&str> =
+            upserts.iter().map(|i| i.uri.as_str()).chain(removals.iter().map(String::as_str)).collect();
+        let mut all: Vec<Rc<Item>> =
+            self.imp().items.borrow().iter().filter(|i| !replaced.contains(i.uri.as_str())).cloned().collect();
+        all.extend(upserts);
+        self.set(all);
+    }
+
     /// Remove the item at `uri` (a monitor's event).
     pub fn remove_uri(&self, uri: &str) {
         if let Some(at) = self.position_of(uri) {

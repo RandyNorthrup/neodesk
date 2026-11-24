@@ -20,10 +20,12 @@ pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
 
 SMALL_FILES = 300
-BIG_MIB = 1536  # big enough that a cancel lands while it is being copied
+LOAD_FILES = 5000
+HUGE_BYTES = 20 * 1024**3  # copied at disk speed it takes seconds; a cancel lands well within
+LOAD_FILE_BYTES = 400 * 1024  # 5 000 of them: AC-FILES-1-3's 2 GB
 MIB = 1024 * 1024
 STICK_MIB = 4
-TEMPORARY_PREFIX = ".neodesk-copy-"
+TEMPORARY_PREFIX = ".explorer-part-"  # copy.rs: a file being copied
 UNSHARE = shutil.which("unshare") or "/usr/bin/unshare"
 DIALOG_TIMEOUT_S = 30.0
 COPY_TIMEOUT_S = 120.0
@@ -71,29 +73,61 @@ def test_a_copy_asks_about_clashes_shows_in_the_status_center_and_is_undone(tmp_
         assert explorer.wait(lambda: sorted(p.name for p in dest.iterdir()) == ["file-001.txt"], COPY_TIMEOUT_S)
 
 
-def big(home: Path) -> None:
+def load(home: Path) -> None:
+    """AC-FILES-1-3's load: 2 GB in 5 000 files."""
+    folder = home / "Documents" / "load"
+    folder.mkdir(parents=True)
     (home / "Documents" / "dest").mkdir(parents=True, exist_ok=True)
-    with (home / "Documents" / "big.bin").open("wb") as out:
-        chunk = bytes(range(256)) * (MIB // 256)
-        for _ in range(BIG_MIB):
-            out.write(chunk)
+    data = bytes(range(256)) * (LOAD_FILE_BYTES // 256)
+    for i in range(LOAD_FILES):
+        (folder / f"part-{i:04}.bin").write_bytes(data)
 
 
-def test_a_cancelled_copy_leaves_no_part_of_a_file(tmp_path: Path) -> None:
-    with running(tmp_path, prepare=big) as explorer:
+def test_two_gigabytes_in_five_thousand_files_are_copied_with_progress_and_speed(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=load) as explorer:
         documents = explorer.home / "Documents"
-        explorer.go(documents)
-        wait_title(explorer, "Documents")
-        select(explorer, "big")
+        explorer.go(documents / "load")
+        wait_title(explorer, "load")
+        assert explorer.wait(lambda: explorer.has(f"{LOAD_FILES:,} items", "label"), COPY_TIMEOUT_S)
+        explorer.key("a", "ctrl")
         explorer.key("c", "ctrl")
         explorer.go(documents / "dest")
         wait_title(explorer, "dest")
         explorer.key("v", "ctrl")
-        assert explorer.wait(lambda: status_center_says(explorer, "Copying 1 item"), COPY_TIMEOUT_S)
-        assert explorer.wait(lambda: status_center_says(explorer, "processed")), "progress is shown"
-        assert explorer.act("Cancel")
-        assert explorer.wait(lambda: status_center_says(explorer, 'Canceled copying 1 item to "dest"'), COPY_TIMEOUT_S)
-        assert list((documents / "dest").iterdir()) == [], "neither the file nor its temporary part is left"
+        dest = documents / "dest"
+        assert explorer.wait(lambda: len(list(dest.iterdir())) == LOAD_FILES, COPY_TIMEOUT_S)
+        assert explorer.wait(lambda: status_center_says(explorer, f'Copied {LOAD_FILES:,} items to "dest"'))
+        assert status_center_says(explorer, "1.91 GiB of 1.91 GiB processed"), "all 2 GB (1.91 GiB) were processed"
+        assert all(p.stat().st_size == LOAD_FILE_BYTES for p in dest.iterdir())
+
+
+def huge(home: Path) -> None:
+    """A file too large to copy before a cancel lands: sparse, so making it costs nothing."""
+    (home / "Documents" / "dest").mkdir(parents=True, exist_ok=True)
+    with (home / "Documents" / "huge.bin").open("wb") as out:
+        out.truncate(HUGE_BYTES)
+
+
+def test_a_cancelled_copy_leaves_no_part_of_a_file(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=huge) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        select(explorer, "huge")
+        explorer.key("c", "ctrl")
+        explorer.go(documents / "dest")
+        wait_title(explorer, "dest")
+        explorer.key("v", "ctrl")
+        try:
+            assert explorer.wait(lambda: status_center_says(explorer, 'Copying 1 item to "dest"'), COPY_TIMEOUT_S)
+            assert explorer.wait(lambda: status_center_says(explorer, "processed")), "progress is shown"
+            assert explorer.act("Cancel")
+            canceled = 'Canceled copying 1 item to "dest"'
+            assert explorer.wait(lambda: status_center_says(explorer, canceled), COPY_TIMEOUT_S)
+            assert list((documents / "dest").iterdir()) == [], "neither the file nor its temporary part is left"
+        finally:
+            for left in (documents / "dest").iterdir():  # a failed cancel must not leave gigabytes behind
+                left.unlink()
 
 
 # ── AC-FILES-1-11: failures ───────────────────────────────────────────────────────────────────────────────────────

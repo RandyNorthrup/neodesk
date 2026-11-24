@@ -30,6 +30,9 @@ const SEARCH_SETTLE: Duration = Duration::from_millis(250);
 /// The index's write-ahead log: SQLite writes every change here first.
 const INDEX_LOG_SUFFIX: &str = "-wal";
 
+/// Changes a folder's monitor reports within this are applied together.
+const FOLLOW_SETTLE: Duration = Duration::from_millis(50);
+
 /// How long typed letters add up to one name to jump to (VIEW-16), as Windows' type-ahead.
 const TYPE_AHEAD: Duration = Duration::from_secs(1);
 
@@ -90,6 +93,8 @@ pub struct Tab {
     started: Cell<Option<Instant>>,
     first_drawn: Cell<bool>,
     refollow: RefCell<Vec<gio::FileMonitor>>,
+    changes: RefCell<Vec<(String, bool)>>,
+    settling: RefCell<Option<glib::SourceId>>,
     rerun: RefCell<Option<glib::SourceId>>,
     services: Rc<Services>,
     events: RefCell<Option<EventHandler>>,
@@ -169,6 +174,8 @@ impl Tab {
             started: Cell::default(),
             first_drawn: Cell::new(false),
             refollow: RefCell::default(),
+            changes: RefCell::default(),
+            settling: RefCell::default(),
             rerun: RefCell::default(),
             services: Rc::clone(services),
             events: RefCell::default(),
@@ -297,6 +304,10 @@ impl Tab {
         }
         self.monitor.replace(None);
         self.refollow.borrow_mut().clear();
+        self.changes.replace(Vec::new());
+        if let Some(id) = self.settling.take() {
+            id.remove();
+        }
         if let Some(id) = self.rerun.take() {
             id.remove();
         }
@@ -658,26 +669,58 @@ impl Tab {
         self.monitor.replace(Some(monitor));
     }
 
+    /// A monitor's change: kept, and applied with the others that come within [`FOLLOW_SETTLE`] (a paste of
+    /// thousands of files is thousands of changes, applied as one).
     fn followed(&self, file: &gio::File, other: Option<&gio::File>, event: gio::FileMonitorEvent) {
-        let was_empty = self.model.len() == 0;
+        let mut changes = self.changes.borrow_mut();
         match event {
             gio::FileMonitorEvent::Created
             | gio::FileMonitorEvent::MovedIn
             | gio::FileMonitorEvent::ChangesDoneHint
-            | gio::FileMonitorEvent::AttributeChanged => {
-                self.upsert(file);
-            }
+            | gio::FileMonitorEvent::AttributeChanged => changes.push((file.uri().to_string(), true)),
             gio::FileMonitorEvent::Deleted | gio::FileMonitorEvent::MovedOut | gio::FileMonitorEvent::Unmounted => {
-                self.model.remove_uri(&file.uri());
+                changes.push((file.uri().to_string(), false));
             }
             gio::FileMonitorEvent::Renamed => {
-                self.model.remove_uri(&file.uri());
+                changes.push((file.uri().to_string(), false));
                 if let Some(other) = other {
-                    self.upsert(other);
+                    changes.push((other.uri().to_string(), true));
                 }
             }
-            _ => {}
+            _ => return,
         }
+        drop(changes);
+        if self.settling.borrow().is_none() {
+            let weak = self.me.borrow().clone();
+            let id = glib::timeout_add_local_once(FOLLOW_SETTLE, move || {
+                if let Some(tab) = weak.upgrade() {
+                    tab.settling.replace(None);
+                    tab.apply_changes();
+                }
+            });
+            self.settling.replace(Some(id));
+        }
+    }
+
+    fn apply_changes(&self) {
+        let changes = self.changes.take();
+        // the last change of each item decides
+        let mut last: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        for (uri, present) in changes {
+            last.insert(uri, present);
+        }
+        let was_empty = self.model.len() == 0;
+        let selected: Vec<String> = self.selected().iter().map(|i| i.uri.clone()).collect();
+        let mut upserts = Vec::new();
+        let mut removals = Vec::new();
+        for (uri, present) in last {
+            match present.then(|| listing::item_at(&gio::File::for_uri(&uri))) {
+                Some(Ok(item)) if self.visible(&item) => upserts.push(Rc::new(item)),
+                _ => removals.push(uri), // gone (again), or hidden
+            }
+        }
+        self.model.apply(upserts, &removals);
+        self.select_uris(&selected);
         if was_empty && self.model.len() > 0 {
             self.page.set_visible_child_name("folder");
         } else if self.model.len() == 0 && self.complete.get() {
