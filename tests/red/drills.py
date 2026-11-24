@@ -3464,12 +3464,12 @@ DRILLS = [
     ),
     Drill(
         "explorer-buttons-are-named",
-        "every icon button has a name a screen reader says",
+        "every icon button has a name a screen reader says (its label, also shown as its tooltip)",
         "crates/neodesk-explorer/src/chrome.rs",
         "    button.set_tooltip_text(Some(label));\n"
         "    button.update_property(&[gtk::accessible::Property::Label(label)]);\n"
         "    if let Some(action) = action {",
-        "    button.set_tooltip_text(Some(label));\n    if let Some(action) = action {",
+        "    if let Some(action) = action {",  # GTK names an icon button from its tooltip, so both go
         _pytest("tests/ui/test_explorer.py", "-k", "named"),
         r"controls a screen reader cannot name",
     ),
