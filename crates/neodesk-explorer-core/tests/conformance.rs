@@ -11,7 +11,9 @@ use std::path::Path;
 
 use neodesk_explorer_core::calendar::{Date, LocalTime};
 use neodesk_explorer_core::grouping::{self, GroupByDateUnit};
+use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::size::{self, ByteSize, SizeUnit};
+use neodesk_explorer_core::sorting::{self, SortSettings, Sortable};
 use neodesk_explorer_core::{names, natural};
 use serde_json::Value;
 
@@ -177,4 +179,135 @@ fn names_are_checked_and_made_as_files_does() {
         assert_eq!(created.as_deref(), case["created"].as_str(), "{}", case["name"]);
         assert_eq!(Some(u64::from(attempts)), case["attempts"].as_u64(), "{}", case["name"]);
     }
+}
+
+/// One item of a sort case, as `SortingHelper` reads Files' `ListedItem` (and `RecycleBinItem`).
+struct Listed {
+    name: String,
+    file_like: bool,
+    modified: i64,
+    created: i64,
+    item_type: String,
+    size: i64,
+    path: String,
+    tag: Option<String>,
+    recycle: Option<(String, i64)>,
+}
+
+impl Listed {
+    fn from_case(item: &Value) -> Self {
+        let flag = |key: &str| item[key].as_bool().unwrap();
+        let recycle = &item["recycle"];
+        Self {
+            name: text(&item["name"]).to_owned(),
+            // PrioritizeFilesOrFolders: a File, a shortcut or an archive
+            file_like: !flag("folder") || flag("shortcut") || flag("archive"),
+            modified: item["modified"].as_i64().unwrap(),
+            created: item["created"].as_i64().unwrap(),
+            item_type: text(&item["type"]).to_owned(),
+            size: item["size"].as_i64().unwrap(),
+            path: text(&item["path"]).to_owned(),
+            tag: item["tags"].as_array().and_then(|tags| tags.first()).map(|tag| text(tag).to_owned()),
+            recycle: (!recycle.is_null())
+                .then(|| (text(&recycle["original_folder"]).to_owned(), recycle["deleted"].as_i64().unwrap())),
+        }
+    }
+}
+
+impl Sortable for Listed {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn is_file_like(&self) -> bool {
+        self.file_like
+    }
+    fn date_modified(&self) -> i64 {
+        self.modified
+    }
+    fn date_created(&self) -> i64 {
+        self.created
+    }
+    fn item_type(&self) -> &str {
+        &self.item_type
+    }
+    fn size(&self) -> i64 {
+        self.size
+    }
+    fn path(&self) -> &str {
+        &self.path
+    }
+    fn original_folder(&self) -> Option<&str> {
+        self.recycle.as_ref().map(|(folder, _)| folder.as_str())
+    }
+    fn date_deleted(&self) -> Option<i64> {
+        self.recycle.as_ref().map(|(_, deleted)| *deleted)
+    }
+    fn first_tag(&self) -> Option<&str> {
+        self.tag.as_deref()
+    }
+}
+
+fn sort_option(name: &str) -> SortOption {
+    (0..=u8::MAX)
+        .filter_map(SortOption::from_number)
+        .find(|option| format!("{option:?}") == name)
+        .unwrap_or_else(|| panic!("sort option {name}"))
+}
+
+#[test]
+fn items_are_ordered_as_files_orders_them() {
+    let all = cases("files_sort_cases.json");
+    let sets: Vec<(String, Vec<Listed>)> = all["sets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|set| {
+            let items = set["items"].as_array().unwrap().iter().map(Listed::from_case).collect();
+            (text(&set["name"]).to_owned(), items)
+        })
+        .collect();
+    let orders = all["orders"].as_array().unwrap();
+    assert!(orders.len() >= 300, "there are cases");
+    let mut wrong = Vec::new();
+    for case in orders {
+        let (set_name, items) = &sets[usize::try_from(case["set"].as_u64().unwrap()).unwrap()];
+        let direction =
+            if text(&case["direction"]) == "Ascending" { SortDirection::Ascending } else { SortDirection::Descending };
+        let settings = SortSettings {
+            option: sort_option(text(&case["option"])),
+            direction,
+            alongside: case["alongside"].as_bool().unwrap(),
+            files_first: case["files_first"].as_bool().unwrap(),
+        };
+        let expected: Vec<usize> =
+            case["order"].as_array().unwrap().iter().map(|i| usize::try_from(i.as_u64().unwrap()).unwrap()).collect();
+        let got = sorting::order(items, settings);
+        if got != expected {
+            let names = |order: &[usize]| order.iter().map(|&i| items[i].name.clone()).collect::<Vec<_>>();
+            wrong.push(format!(
+                "{set_name} {settings:?}:\n  Files  {:?}\n  native {:?}",
+                names(&expected),
+                names(&got)
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} orders differ:\n{}", wrong.len(), orders.len(), wrong.join("\n"));
+}
+
+#[test]
+fn prepared_names_compare_as_files_compares_every_pair() {
+    let all = cases("files_natural_sort_cases.json");
+    let names = texts(&all["names"]);
+    let keys = sorting::NameKeys::new(names.iter().map(String::as_str));
+    let mut wrong = Vec::new();
+    for (a, row) in all["compare"].as_array().unwrap().iter().enumerate() {
+        for (b, expected) in row.as_array().unwrap().iter().enumerate() {
+            let got = sign(keys.compare(a, b));
+            if Some(got) != expected.as_i64() {
+                wrong.push(format!("{:?} vs {:?}: Files {expected}, native {got}", names[a], names[b]));
+            }
+        }
+    }
+    assert!(names.len() * names.len() > 1000, "there are cases");
+    assert!(wrong.is_empty(), "{} of {} pairs differ:\n{}", wrong.len(), names.len().pow(2), wrong.join("\n"));
 }

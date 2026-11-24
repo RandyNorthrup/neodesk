@@ -62,6 +62,16 @@ namespace Files.App.Helpers
 	}
 }
 
+namespace Files.App.Utils.Storage
+{
+	/// <summary>Sorts by a shell property column (SortOption.Property), which File Explorer does not sort by in
+	/// Phase 1: SortingHelper names it, no case reaches it.</summary>
+	public sealed class ColumnValueComparer(IComparer<object?> textComparer) : IComparer<object?>
+	{
+		public int Compare(object? x, object? y) => throw new NotSupportedException("shell properties");
+	}
+}
+
 namespace Files.App.Extensions
 {
 	/// <summary>Files' English strings (App/Strings/en-US/Resources.resw), as its resource lookups return them.</summary>

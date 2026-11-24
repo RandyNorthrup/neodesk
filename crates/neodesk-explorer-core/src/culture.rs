@@ -26,6 +26,7 @@ const DOTLESS_SMALL_I: char = '\u{131}';
 
 /// English sorts with the root collation (CLDR tailors nothing for it), compiled into the binary.
 static SECONDARY: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| collator(Strength::Secondary));
+static TERTIARY: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| collator(Strength::Tertiary));
 static PRIMARY: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| collator(Strength::Primary));
 static TAILORING: LazyLock<Tailoring> = LazyLock::new(Tailoring::new);
 
@@ -163,6 +164,24 @@ pub fn compare_ignore_case(a: &[u16], b: &[u16]) -> Ordering {
         .then_with(|| SECONDARY.compare_utf16(&tailoring.folded(a), &tailoring.folded(b)))
 }
 
+/// `a` against `b` as .NET's `string.CompareTo` (`StringComparison.CurrentCulture`, `CompareOptions.None`) orders
+/// them in English, which `Comparer<object>.Default` uses for strings: ICU's root collation at tertiary strength,
+/// with no tailoring (.NET adds its kana and width rules only when case or width is ignored). Unpaired surrogates
+/// (no Linux file name has one) are read as ICU4X reads them, U+FFFD, where ICU4C gives them weights of their own.
+#[must_use]
+pub fn compare(a: &[u16], b: &[u16]) -> Ordering {
+    TERTIARY.compare_utf16(a, b)
+}
+
+/// The text's sort key for [`compare`]: two keys compared byte by byte order their texts as [`compare`] does, so a
+/// list can be sorted with each key computed once.
+#[must_use]
+pub fn sort_key(text: &[u16]) -> Vec<u8> {
+    let mut key = Vec::new();
+    let Ok(()) = TERTIARY.write_sort_key_utf16_to(text, &mut key);
+    key
+}
+
 fn category(unit: u16) -> GeneralCategory {
     CodePointMapData::<GeneralCategory>::new().get32(u32::from(unit))
 }
@@ -216,7 +235,9 @@ pub fn upper_invariant(text: &str) -> String {
 mod tests {
     use std::cmp::Ordering;
 
-    use super::{compare_ignore_case, is_digit, is_letter_or_digit, lower_invariant, upper_invariant};
+    use super::{
+        compare, compare_ignore_case, is_digit, is_letter_or_digit, lower_invariant, sort_key, upper_invariant,
+    };
 
     fn utf16(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
@@ -228,6 +249,22 @@ mod tests {
         assert_eq!(compare_ignore_case(&utf16("resume"), &utf16("résumé")), Ordering::Less);
         assert_eq!(compare_ignore_case(&utf16("Zebra"), &utf16("apple")), Ordering::Greater);
         assert_eq!(compare_ignore_case(&utf16("_"), &utf16("a")), Ordering::Less);
+    }
+
+    #[test]
+    fn case_counts_after_accents_and_keys_agree_with_comparing() {
+        assert_eq!(compare(&utf16("file"), &utf16("File")), Ordering::Less);
+        assert_eq!(compare(&utf16("File"), &utf16("files")), Ordering::Less);
+        assert_eq!(compare(&utf16("resume"), &utf16("Résumé")), Ordering::Less);
+        assert_eq!(compare(&utf16("same"), &utf16("same")), Ordering::Equal);
+        let texts =
+            ["", "a", "A", "ä", "Ä", "ab", "a-b", "a b", "co-op", "coop", "ß", "ss", "あ", "ア", "ｱ", "10", "2"];
+        for x in texts {
+            for y in texts {
+                let (x16, y16) = (utf16(x), utf16(y));
+                assert_eq!(sort_key(&x16).cmp(&sort_key(&y16)), compare(&x16, &y16), "{x:?} vs {y:?}");
+            }
+        }
     }
 
     #[test]

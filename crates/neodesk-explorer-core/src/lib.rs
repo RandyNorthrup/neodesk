@@ -18,3 +18,4 @@ pub mod names;
 pub mod natural;
 pub mod options;
 pub mod size;
+pub mod sorting;
