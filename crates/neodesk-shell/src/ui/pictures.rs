@@ -152,12 +152,8 @@ fn release(context: glib::thread_guard::ThreadGuard<gdk::GLContext>, id: u32, fe
     });
 }
 
-/// The pictures' context for `display` (the orb draws with it too): made and realized once; an error when the
-/// display has no GL (or too old).
-///
-/// # Errors
-/// The display has no GL, its context cannot be made, or its GL is older than 3.0.
-pub fn context(display: &gdk::Display) -> Result<gdk::GLContext, &'static str> {
+/// The pictures' context for `display`: made and realized once; an error when the display has no GL (or too old).
+fn context(display: &gdk::Display) -> Result<gdk::GLContext, &'static str> {
     if let Some(context) = CONTEXT.with(|cell| cell.borrow().clone())
         && GLContextExt::display(&context).as_ref() == Some(display)
     {
