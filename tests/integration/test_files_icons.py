@@ -31,6 +31,7 @@ PATH_DATA = re.compile(r' d="([^"]*)"')
 def snapshot() -> dict[str, bytes]:
     found = {p.name: p.read_bytes() for p in sorted(icons.ACTIONS.glob("*"))}
     found["index.json"] = icons.INDEX.read_bytes()
+    found["palette.css"] = icons.PALETTE.read_bytes()
     return found
 
 

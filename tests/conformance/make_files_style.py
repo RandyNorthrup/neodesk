@@ -110,6 +110,8 @@ NOT_CSS_TYPES = {
     "BackgroundSizing": "WinUI's background sizing has no GTK CSS property",
     "TextCommandBarFlyout": "a flyout definition, not a look value",
 }
+ICON_RESOURCES = "files:src/Files.App.Controls/ThemedIcon/ThemedIcon.ThemeResources.xaml"
+LIGHT_THEME, DEFAULT_THEME = "/theme[Light]::", "/theme[Default]::"  # WinUI's dark theme falls back to Default
 ACRYLIC_FIELDS = ("TintColor", "TintOpacity", "TintLuminosityOpacity")
 UNIFORM, PAIR, FOUR = 1, 2, 4
 ALPHA_MAX = 255
@@ -687,8 +689,10 @@ class Generator:
     def _scopes(self) -> dict[str, dict[tuple[str | None, str | None], dict[str, str]]]:
         """Every referenced key → its (dark id, light id) pairs → CSS per theme (keys with no CSS are skipped)."""
         found: dict[str, dict[tuple[str | None, str | None], dict[str, str]]] = {}
-        # the surfaces, their styles, and the type ramp and radii the plan quotes (the spec's plan checks)
-        for ref in (*_refs(self.spec["surfaces"]), *_refs(self.styles), *_refs(self.spec["plan_checks"])):
+        # the surfaces, their styles, the type ramp and radii the plan quotes (the spec's plan checks), and the
+        # ThemedIcon brushes File Explorer's icons are coloured with (through -gtk-icon-palette)
+        refs = (*_refs(self.spec["surfaces"]), *_refs(self.styles), *_refs(self.spec["plan_checks"]))
+        for ref in (*refs, *self._icon_brushes()):
             key = str(ref["ref"])
             ids = (ref.get("dark"), ref.get("light"))
             if key.startswith(ACCENT):  # set at run time (Q3): used as var(--SystemAccentColor…) directly
@@ -702,6 +706,14 @@ class Generator:
                 continue
             found.setdefault(key, {})[ids] = css
         return found
+
+    def _icon_brushes(self) -> Iterator[Json]:
+        """ThemedIcon's own theme resources as references (dark: its Default dictionary, light: its Light one)."""
+        for ident in sorted(self.resolver.resources):
+            if ident.startswith(ICON_RESOURCES) and LIGHT_THEME in ident:
+                dark = ident.replace(LIGHT_THEME, DEFAULT_THEME)
+                if dark in self.resolver.resources:
+                    yield {"ref": ident.rsplit("::", 1)[-1], "kind": "ThemeResource", "dark": dark, "light": ident}
 
     def _resource_tokens(self) -> dict[str, Token]:
         tokens: dict[str, Token] = {}

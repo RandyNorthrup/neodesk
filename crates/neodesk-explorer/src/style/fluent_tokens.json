@@ -6500,6 +6500,18 @@
     }
    ]
   },
+  "ThemedIconBaseColor": {
+   "dark": "rgba(240, 240, 240, 0.8588)",
+   "key": "ThemedIconBaseColor",
+   "kind": "resource",
+   "light": "rgba(22, 22, 22, 0.8588)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App.Controls/ThemedIcon/ThemedIcon.ThemeResources.xaml/theme[Default]::ThemedIconBaseColor",
+     "light": "files:src/Files.App.Controls/ThemedIcon/ThemedIcon.ThemeResources.xaml/theme[Light]::ThemedIconBaseColor"
+    }
+   ]
+  },
   "ThemedIconCautionBrush": {
    "dark": "#FCE100",
    "key": "ThemedIconCautionBrush",

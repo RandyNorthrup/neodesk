@@ -4854,14 +4854,14 @@
       ],
       "expected": "assert '4px 0 4px 0' == '0 4px 0 4px'",
       "baseline_exit": 0,
-      "mutated_sha256": "08929fc4eba71621733f2deb042bc0c43d47252337919c763e7d1aac3814f743",
+      "mutated_sha256": "61592d99a89a8b5e6530d43816cd4df335a7fc826350bf31bc10abac0a0d6e98",
       "mutated_exit": 1,
       "observed": "assert '4px 0 4px 0' == '0 4px 0 4px'",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 4.5,
-      "source_revision": "53515ae3e9bba5a44a72fa98b4bd7814676adc5d+uncommitted"
+      "seconds": 3.6,
+      "source_revision": "678dd8781646e0ecb5f437c560faa5ff453dbb70+uncommitted"
     },
     "files-style-current": {
       "name": "files-style-current",
@@ -4878,14 +4878,14 @@
       ],
       "expected": "run python -m tests\\.conformance\\.make_files_style and commit fluent\\.css",
       "baseline_exit": 0,
-      "mutated_sha256": "419b49fa287bd88dce75cff2f8ac6c7a2f44258c137ae8e186079a09e53af833",
+      "mutated_sha256": "8ba7c415196b72a4c602ae5b3b233382f423e79d1c1ab566b512ff0d0e10d87d",
       "mutated_exit": 1,
       "observed": "run python -m tests.conformance.make_files_style and commit fluent.css",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 6.2,
-      "source_revision": "53515ae3e9bba5a44a72fa98b4bd7814676adc5d+uncommitted"
+      "seconds": 4.9,
+      "source_revision": "678dd8781646e0ecb5f437c560faa5ff453dbb70+uncommitted"
     },
     "files-icons-fill-rule": {
       "name": "files-icons-fill-rule",
@@ -4902,14 +4902,14 @@
       ],
       "expected": "assert 'fill-rule=\"evenodd\"' in",
       "baseline_exit": 0,
-      "mutated_sha256": "de307f1864147f0c47601367a4400137a073981cacc06c10980e75ef9a37924c",
+      "mutated_sha256": "d70170a21f3504bf9808de646bb1799e77a6ac98c4f199dbeed2fe775f0aa992",
       "mutated_exit": 1,
       "observed": "assert 'fill-rule=\"evenodd\"' in",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 4.4,
-      "source_revision": "59985dff07e1cb4056b18814d4599e9e92d5c7f6+uncommitted"
+      "seconds": 3.4,
+      "source_revision": "678dd8781646e0ecb5f437c560faa5ff453dbb70+uncommitted"
     },
     "files-icons-current": {
       "name": "files-icons-current",
@@ -4932,8 +4932,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 9.7,
-      "source_revision": "59985dff07e1cb4056b18814d4599e9e92d5c7f6+uncommitted"
+      "seconds": 8.9,
+      "source_revision": "678dd8781646e0ecb5f437c560faa5ff453dbb70+uncommitted"
     },
     "explorer-branding-about-files": {
       "name": "explorer-branding-about-files",
@@ -4953,7 +4953,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 0.4,
-      "source_revision": "c806c889ba0cb7ce50da11dc84ea46173f2b31e4+uncommitted"
+      "source_revision": "678dd8781646e0ecb5f437c560faa5ff453dbb70+uncommitted"
     }
   }
 }

@@ -544,6 +544,7 @@
   --ThemedIconAccentBrush: var(--SystemAccentColorLight2);
   --ThemedIconAccentContrastBrush: #000000;
   --ThemedIconBaseBrush: rgba(240, 240, 240, 0.8588);
+  --ThemedIconBaseColor: rgba(240, 240, 240, 0.8588);
   --ThemedIconCautionBrush: #FCE100;
   --ThemedIconCriticalBrush: #FF99A4;
   --ThemedIconDisabledBrush: rgba(255, 255, 255, 0.3647);
@@ -1414,6 +1415,7 @@
   --ThemedIconAccentBrush: var(--SystemAccentColorDark1);
   --ThemedIconAccentContrastBrush: #FFFFFF;
   --ThemedIconBaseBrush: rgba(22, 22, 22, 0.8588);
+  --ThemedIconBaseColor: rgba(22, 22, 22, 0.8588);
   --ThemedIconCautionBrush: #9D5D00;
   --ThemedIconCriticalBrush: #C42B1C;
   --ThemedIconDisabledBrush: rgba(0, 0, 0, 0.3608);

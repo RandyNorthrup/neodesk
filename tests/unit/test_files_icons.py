@@ -130,3 +130,28 @@ def test_xaml_with_a_dtd_is_refused(files: Path) -> None:
     (files / icons.STYLES / "Icons.Sample.xaml").write_text('<!DOCTYPE x [<!ENTITY a "b">]>' + STYLE, encoding="utf-8")
     with pytest.raises(icons.IconError, match="DTD"):
         icons.themed_icons(files)
+
+
+THEME_RESOURCES = """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Default"><Color x:Key="ThemedIconAltColor">#66161616</Color></ResourceDictionary>
+    <ResourceDictionary x:Key="Light"><Color x:Key="ThemedIconAltColor">#66F0F0F0</Color></ResourceDictionary>
+    <ResourceDictionary x:Key="HighContrast"><Color x:Key="ThemedIconAltColor">#00000000</Color></ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>
+"""
+
+
+def test_the_alt_layer_colour_comes_from_themed_icon_s_dictionaries(files: Path) -> None:
+    (files / icons.THEME_RESOURCES).write_text(THEME_RESOURCES, encoding="utf-8")
+    palette = icons.alt_palette(files)
+    assert ".fluent-dark {\n  --ThemedIconAltBrush: rgba(22, 22, 22, 0.4);\n}" in palette
+    assert ".fluent-light {\n  --ThemedIconAltBrush: rgba(240, 240, 240, 0.4);\n}" in palette
+    assert "rgba(0, 0, 0, 0)" not in palette  # high contrast is not one of File Explorer's palettes
+
+
+def test_a_missing_alt_colour_is_refused(files: Path) -> None:
+    (files / icons.THEME_RESOURCES).write_text(THEME_RESOURCES.replace('x:Key="Light"', 'x:Key="Other"'), "utf-8")
+    with pytest.raises(icons.IconError, match="fluent-light"):
+        icons.alt_palette(files)
