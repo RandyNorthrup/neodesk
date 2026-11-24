@@ -66,6 +66,7 @@ const MSG_RESTRICTED_NAME: &str = "Using this name is not allowed!";
 const MSG_ACCESS_DENIED: &str = "You don't have permission to access this folder.";
 const MSG_CREATE_DENIED: &str = "We weren't able to create this item";
 const MSG_DELETE_DENIED: &str = "We weren't able to delete this item";
+const MSG_PARTLY_MOVED: &str = "some of its items could not be copied, so it was copied and left where it was";
 const MSG_CANCELLED: &str = "The operation was cancelled";
 
 /// What kind of failure an [`OpError`] is.
@@ -631,6 +632,8 @@ struct Job<'a> {
     drive: String,
     /// The folder the current item goes into: when it is gone, the drive was pulled.
     into: Option<PathBuf>,
+    /// Whether deletions count as items done (not while a moved tree's source is removed: it was counted copied).
+    counting_deletes: bool,
 }
 
 impl Job<'_> {
@@ -801,7 +804,9 @@ impl Job<'_> {
         } else {
             fs::remove_file(path).map_err(|e| self.fault_io(&e, path))?;
         }
-        self.reporter.item();
+        if self.counting_deletes {
+            self.reporter.item();
+        }
         Ok(())
     }
 
@@ -820,7 +825,9 @@ impl Job<'_> {
             }
         }
         file.delete(Some(self.cancel.cancellable())).map_err(|e| self.fault_gio(&e, file))?;
-        self.reporter.item();
+        if self.counting_deletes {
+            self.reporter.item();
+        }
         Ok(())
     }
 }
@@ -899,6 +906,7 @@ pub fn execute(
         failures: Vec::new(),
         drive,
         into: None,
+        counting_deletes: true,
     };
     let mut done = Vec::new();
     let mut not_trashable = Vec::new();
@@ -958,11 +966,20 @@ fn transfer(
     let result = if moving && entry.rename {
         rename_into_place(job, &entry.source, &target, merge)
     } else {
+        let failed_before = job.failures.len();
         job.copy_tree(&entry.source, &target, merge).and_then(|()| {
-            if moving {
-                job.delete_tree(&entry.source)?;
+            if !moving {
+                return Ok(());
             }
-            Ok(())
+            // The source goes only once all of it is safely at the destination.
+            if job.failures.len() > failed_before {
+                let message = format!("{}: {MSG_PARTLY_MOVED}", entry.source.name());
+                return Err(Fault::Item(OpError::new(ErrorKind::Other, message)));
+            }
+            job.counting_deletes = false;
+            let deleted = job.delete_tree(&entry.source);
+            job.counting_deletes = true;
+            deleted
         })
     };
     if result.is_err()

@@ -160,7 +160,27 @@ def _system_mount(work: Path) -> Event:
     return {"code": code, "outcome": last(found, "outcome"), "still_there": item.exists(), "uri": item.as_uri()}
 
 
-SCENARIOS = {"full": _full, "pulled": _pulled, "no-attributes": _no_attributes, "system-mount": _system_mount}
+def _cross_move(work: Path) -> Event:
+    """A move to another filesystem: copied, then the source removed, each item counted once."""
+    source, other = work / "album", work / "other"
+    (source / "inner").mkdir(parents=True)
+    for name in ("a.jpg", "inner/b.jpg"):
+        (source / name).write_text(name, encoding="utf-8")
+    other.mkdir()
+    _run(MOUNT, "-t", "tmpfs", "none", str(other))
+    code, found = run_ops("move", str(source), "--to", str(other))
+    copied = sorted(str(p.relative_to(other)) for p in other.rglob("*"))
+    return {
+        "code": code,
+        "outcome": last(found, "outcome"),
+        "progress": last(found, "progress"),
+        "source_left": source.exists(),
+        "copied": copied,
+    }
+
+
+SCENARIOS = {"full": _full, "pulled": _pulled, "no-attributes": _no_attributes, "system-mount": _system_mount,
+             "cross-move": _cross_move}  # fmt: skip
 
 
 def in_namespace(scenario: str, work: Path) -> Event:

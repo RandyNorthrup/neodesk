@@ -358,3 +358,31 @@ fn a_request_without_a_destination_is_refused() {
     uneven.targets.push(at(dir.path()));
     assert_eq!(operations::plan(uneven, &Cancel::new()).unwrap_err().kind, ErrorKind::InvalidRequest);
 }
+
+#[test]
+fn a_move_to_another_filesystem_keeps_a_source_it_could_not_copy_whole() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let shm = Path::new("/dev/shm");
+    let dir = tempfile::tempdir().unwrap();
+    let Ok(other) = tempfile::tempdir_in(shm) else { return }; // no second filesystem to move to
+    if fs::metadata(dir.path()).unwrap().dev() == fs::metadata(other.path()).unwrap().dev() {
+        return; // one filesystem: a move is a rename (tested above)
+    }
+    let source = dir.path().join("album");
+    fs::create_dir_all(source.join("inner")).unwrap();
+    fs::write(source.join("a.jpg"), b"a").unwrap();
+    fs::write(source.join("inner/locked.jpg"), b"x").unwrap();
+    fs::set_permissions(source.join("inner/locked.jpg"), fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(source.join("inner/locked.jpg")).is_ok() {
+        return; // privileges that ignore modes: nothing is unreadable
+    }
+    let request = Request::new(Operation::Move, vec![at(&source)], Some(at(other.path())));
+    let plan = operations::plan(request, &Cancel::new()).unwrap();
+    assert_eq!(plan.total_items, 4, "across filesystems the tree is walked to be copied");
+    let outcome = operations::execute(&plan, &[], &Cancel::new(), &quiet);
+    assert!(source.join("inner/locked.jpg").exists() && source.join("a.jpg").exists(), "the source is kept whole");
+    assert_eq!(outcome.failures.len(), 2, "the unreadable file, and the folder left in place: {:?}", outcome.failures);
+    assert!(outcome.failures[1].1.contains("was copied and left where it was"), "{:?}", outcome.failures);
+    assert!(outcome.done.is_empty() && outcome.undo.is_none());
+    fs::set_permissions(source.join("inner/locked.jpg"), fs::Permissions::from_mode(0o600)).unwrap();
+}

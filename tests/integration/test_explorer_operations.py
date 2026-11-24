@@ -154,6 +154,16 @@ def test_a_destination_without_tags_is_announced(tmp_path: Path) -> None:
     assert (found["tmp"]["outcome"]["status"], found["tmp"]["kept"]) == ("finished", True)
 
 
+def test_a_move_to_another_drive_copies_then_removes(tmp_path: Path) -> None:
+    found = explorer_ops.in_namespace("cross-move", tmp_path / "ns")
+    assert (found["code"], found["outcome"]["status"], found["outcome"]["failures"]) == (0, "finished", [])
+    assert found["copied"] == ["album", "album/a.jpg", "album/inner", "album/inner/b.jpg"]
+    assert found["source_left"] is False
+    progress = found["progress"]
+    assert (progress["done_items"], progress["total_items"]) == (4, 4), "each item counted once"
+    assert found["outcome"]["undo"] == "move"
+
+
 def test_a_system_mount_offers_permanent_deletion(tmp_path: Path) -> None:
     found = explorer_ops.in_namespace("system-mount", tmp_path / "ns")
     outcome = found["outcome"]
