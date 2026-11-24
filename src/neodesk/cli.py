@@ -142,11 +142,18 @@ def _installed(app_id: str) -> bool:
     return Gio.DesktopAppInfo.new(app_id) is not None
 
 
-def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool, bar: bool, desktop: bool) -> int:
+def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool, bar: bool, desktop: bool, explorer: bool) -> int:
     from neodesk import launching, migrate  # noqa: PLC0415 - keeps other commands light
 
-    work: migrate.Migration | migrate.BarSwitch | migrate.DesktopSwitch
-    if desktop:
+    work: migrate.Migration | migrate.BarSwitch | migrate.DesktopSwitch | migrate.ExplorerSwitch
+    if explorer:
+        work = migrate.ExplorerSwitch(migrate.ExplorerLayout.of(dirs), _systemctl, _installed)
+        finished = (
+            "Thunar opens folders again (it was never removed)."
+            if rollback
+            else "File Explorer opens folders now (Super+E, Super+F, the folder default, show in folder)."
+        )
+    elif desktop:
         work = migrate.DesktopSwitch(migrate.DesktopLayout.of(dirs), _systemctl, _installed)
         finished = (
             "The prototypes are back." if rollback else "NeoDesk's power menu, switcher, key OSD and viewer are in use."
@@ -399,6 +406,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="NeoDesk's power menu, switcher, key OSD and viewer in place of the prototypes (after --bar)",
     )
+    which.add_argument(
+        "--explorer",
+        action="store_true",
+        help="File Explorer in place of Thunar: folders, show in folder, Super+E and Super+F (Thunar stays installed)",
+    )
     return parser
 
 
@@ -422,7 +434,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "view": lambda: _view_command(args.files),
         "warm": lambda: _warm_command(dirs),
         "bar": lambda: _bar_command(dirs),
-        "migrate": lambda: _migrate_command(dirs, rollback=args.rollback, bar=args.bar, desktop=args.desktop),
+        "migrate": lambda: _migrate_command(
+            dirs, rollback=args.rollback, bar=args.bar, desktop=args.desktop, explorer=args.explorer
+        ),
     }
     return commands[args.command]()
 

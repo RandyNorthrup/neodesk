@@ -179,6 +179,27 @@ def test_migrate_desktop_retires_the_prototypes_and_brings_them_back(
         cli.main(["migrate", "--bar", "--desktop"])  # one switch at a time
 
 
+def test_migrate_explorer_takes_folders_from_thunar_and_gives_them_back(
+    xdg_env: paths.XdgDirs, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mimeapps = xdg_env.config_home / "mimeapps.list"
+    mimeapps.parent.mkdir(parents=True)
+    mimeapps.write_text("[Default Applications]\ninode/directory=thunar.desktop\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "SYSTEMCTL", "/usr/bin/false")  # File Explorer's unit is not installed
+    monkeypatch.setattr(cli, "_installed", lambda app_id: app_id == "org.neodesk.FileExplorer.desktop")
+    assert cli.main(["migrate", "--explorer"]) == cli.EXIT_FAILED
+    assert "File Explorer is not installed" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "SYSTEMCTL", "/usr/bin/true")  # now it is (and nothing is changed by systemctl)
+    assert cli.main(["migrate", "--explorer"]) == cli.EXIT_OK
+    assert "File Explorer opens folders now" in capsys.readouterr().out
+    assert mimeapps.read_text(encoding="utf-8").endswith("inode/directory=org.neodesk.FileExplorer.desktop\n")
+    assert cli.main(["migrate", "--explorer", "--rollback"]) == cli.EXIT_OK
+    assert "Thunar opens folders again" in capsys.readouterr().out
+    assert mimeapps.read_text(encoding="utf-8") == "[Default Applications]\ninode/directory=thunar.desktop\n"
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", "--desktop", "--explorer"])  # one switch at a time
+
+
 HELP = Path(__file__).parents[1] / "golden" / "cli" / "help.txt"
 
 

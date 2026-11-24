@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use super::{Backend, CompositorError, Mode, Monitor, Window};
+use super::{Backend, CompositorError, MINIMISED_WORKSPACE, Mode, Monitor, Window};
 use crate::process::{self, RunError};
 use crate::{pyrepr, pyvalue};
 
@@ -288,6 +288,125 @@ impl Hyprland {
     }
 }
 
+/// A Lua string literal for `text` (Hyprland's dispatchers are Lua).
+fn lua_string(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('"');
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => {
+                quoted.push('\\');
+                quoted.push(c);
+            }
+            '\n' => quoted.push_str("\\n"),
+            _ => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// How Hyprland's dispatchers name a workspace as `-j` reports it: a numbered workspace by its number, a special
+/// one by its `special:` name, a named one as `name:…`.
+fn workspace_selector(workspace: &Map<String, Value>) -> Option<String> {
+    let name = workspace.get("name").and_then(Value::as_str)?;
+    if name.starts_with("special:") {
+        return Some(name.to_owned());
+    }
+    match workspace.get("id").and_then(Value::as_i64) {
+        Some(id) if id > 0 && name == id.to_string() => Some(id.to_string()),
+        _ => Some(format!("name:{name}")),
+    }
+}
+
+const WORKSPACE_DATA: &str = "unexpected workspace data from Hyprland";
+
+impl Hyprland {
+    /// The client at `address` as `-j clients` lists it (None when no such window is open).
+    fn client(&self, address: &str) -> Result<Option<Map<String, Value>>, CompositorError> {
+        let listed: Value = serde_json::from_str(&self.call(&["-j", "clients"])?)
+            .map_err(|err| CompositorError(format!("{WINDOW_DATA}: {err}")))?;
+        let Value::Array(clients) = listed else {
+            return Err(CompositorError(format!("{WINDOW_DATA}: not a list of clients")));
+        };
+        Ok(clients
+            .into_iter()
+            .filter_map(|client| match client {
+                Value::Object(map) => Some(map),
+                _ => None,
+            })
+            .find(|client| client.get("address").and_then(Value::as_str) == Some(address)))
+    }
+
+    fn checked(address: &str) -> Result<(), CompositorError> {
+        if is_address(address) {
+            Ok(())
+        } else {
+            Err(CompositorError(format!("not a Hyprland window address: {}", pyrepr::string(address))))
+        }
+    }
+
+    fn move_window(&self, address: &str, selector: &str) -> Result<(), CompositorError> {
+        let dispatch = format!(
+            "hl.dsp.window.move({{ workspace = {}, follow = false, window = \"address:{address}\" }})",
+            lua_string(selector)
+        );
+        self.expect_ok(&["dispatch", &dispatch], "Hyprland did not move the window")
+    }
+
+    fn query(&self, what: &str) -> Result<Value, CompositorError> {
+        serde_json::from_str(&self.call(&["-j", what])?)
+            .map_err(|err| CompositorError(format!("{WORKSPACE_DATA}: {err}")))
+    }
+
+    /// Minimise the window at `address`: it moves to the hidden [`MINIMISED_WORKSPACE`] without the view following
+    /// it, and stops drawing. Returns the workspace it was on, as [`Hyprland::restore`] takes it back there.
+    ///
+    /// # Errors
+    /// Not a window address, no such window, already minimised, or Hyprland refused.
+    pub fn minimise(&self, address: &str) -> Result<String, CompositorError> {
+        Self::checked(address)?;
+        let client = self.client(address)?.ok_or_else(|| CompositorError(format!("no window {address} is open")))?;
+        let Some(workspace) = client.get("workspace").and_then(Value::as_object).and_then(workspace_selector) else {
+            return Err(CompositorError(format!("{WINDOW_DATA}: window {address} has no workspace")));
+        };
+        if workspace == MINIMISED_WORKSPACE {
+            return Err(CompositorError(format!("window {address} is already minimised")));
+        }
+        self.move_window(address, MINIMISED_WORKSPACE)?;
+        Ok(workspace)
+    }
+
+    /// Bring the minimised window at `address` back to `workspace` (as [`Hyprland::minimise`] returned it) and give
+    /// it the keyboard. A numbered workspace is always the one it goes back to (Hyprland makes it again when it
+    /// emptied); a named or special one that no longer exists gives way to the active workspace.
+    ///
+    /// # Errors
+    /// Not a window address, no such window, or Hyprland refused.
+    pub fn restore(&self, address: &str, workspace: &str) -> Result<(), CompositorError> {
+        Self::checked(address)?;
+        if self.client(address)?.is_none() {
+            return Err(CompositorError(format!("no window {address} is open")));
+        }
+        let numbered = workspace.parse::<i64>().is_ok_and(|id| id > 0);
+        let exists = |selector: &str| -> Result<bool, CompositorError> {
+            let listed = self.query("workspaces")?;
+            Ok(listed.as_array().is_some_and(|all| {
+                all.iter().filter_map(Value::as_object).any(|w| workspace_selector(w).as_deref() == Some(selector))
+            }))
+        };
+        let target = if numbered || exists(workspace)? {
+            workspace.to_owned()
+        } else {
+            let active = self.query("activeworkspace")?;
+            active.as_object().and_then(workspace_selector).ok_or_else(|| CompositorError(WORKSPACE_DATA.to_owned()))?
+        };
+        self.move_window(address, &target)?;
+        let focus = format!("hl.dsp.focus({{ window = \"address:{address}\" }})");
+        self.expect_ok(&["dispatch", &focus], "Hyprland did not focus the window")
+    }
+}
+
 impl Backend for Hyprland {
     fn monitors(&self) -> Result<Vec<Monitor>, CompositorError> {
         parse_monitors(&self.call(&["-j", "monitors", "all"])?)
@@ -316,6 +435,132 @@ mod tests {
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    use std::sync::{Arc, Mutex};
+
+    const ADDRESS: &str = "0x55d1c0a0";
+    const CLIENTS: &str = r#"[
+        {"address": "0x11", "mapped": true, "workspace": {"id": 1, "name": "1"}},
+        {"address": "0x55d1c0a0", "mapped": true, "workspace": {"id": 3, "name": "3"}},
+        {"address": "0x22", "mapped": true, "workspace": {"id": -1337, "name": "notes"}},
+        {"address": "0x33", "mapped": true, "workspace": {"id": -98, "name": "special:minimized"}}
+    ]"#;
+
+    type Calls = Arc<Mutex<Vec<Vec<String>>>>;
+
+    /// A Hyprland whose hyprctl answers queries from `answers` (by their last word) and records every call.
+    fn recording(answers: Vec<(&'static str, &'static str)>) -> (Hyprland, Calls) {
+        let calls: Calls = Arc::default();
+        let seen = Arc::clone(&calls);
+        let backend = Hyprland::new(Box::new(move |args: &[String]| {
+            seen.lock().unwrap().push(args.to_vec());
+            if args.first().map(String::as_str) == Some("dispatch") {
+                return Ok("ok".to_owned());
+            }
+            let asked = args.last().cloned().unwrap_or_default();
+            answers
+                .iter()
+                .find(|(query, _)| *query == asked)
+                .map(|(_, answer)| (*answer).to_owned())
+                .ok_or_else(|| CompositorError(format!("unexpected query {asked}")))
+        }));
+        (backend, calls)
+    }
+
+    fn dispatched(calls: &Calls) -> Vec<String> {
+        calls.lock().unwrap().iter().filter(|c| c[0] == "dispatch").map(|c| c[1].clone()).collect()
+    }
+
+    #[test]
+    fn minimising_moves_the_window_to_the_hidden_workspace_and_says_where_it_was() {
+        let (hyprland, calls) = recording(vec![("clients", CLIENTS)]);
+        assert_eq!(hyprland.minimise(ADDRESS), Ok("3".to_owned()));
+        assert_eq!(
+            dispatched(&calls),
+            vec![
+                r#"hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:0x55d1c0a0" })"#
+            ]
+        );
+        assert_eq!(hyprland.minimise("0x22"), Ok("name:notes".to_owned()), "a named workspace by its name");
+    }
+
+    #[test]
+    fn minimising_refuses_what_it_cannot_do_without_dispatching() {
+        let (hyprland, calls) = recording(vec![("clients", CLIENTS)]);
+        assert_eq!(hyprland.minimise("0x33"), Err(CompositorError("window 0x33 is already minimised".to_owned())));
+        assert_eq!(hyprland.minimise("0x99"), Err(CompositorError("no window 0x99 is open".to_owned())));
+        let hostile = r#"0x1" }) hl.dsp.exit() --"#;
+        assert_eq!(
+            hyprland.minimise(hostile),
+            Err(CompositorError(format!("not a Hyprland window address: '{hostile}'")))
+        );
+        assert_eq!(dispatched(&calls), Vec::<String>::new());
+    }
+
+    #[test]
+    fn restoring_moves_back_and_focuses() {
+        let (hyprland, calls) = recording(vec![("clients", CLIENTS), ("workspaces", "[]")]);
+        assert_eq!(hyprland.restore(ADDRESS, "3"), Ok(()));
+        assert_eq!(
+            dispatched(&calls),
+            vec![
+                r#"hl.dsp.window.move({ workspace = "3", follow = false, window = "address:0x55d1c0a0" })"#.to_owned(),
+                r#"hl.dsp.focus({ window = "address:0x55d1c0a0" })"#.to_owned(),
+            ],
+            "a numbered workspace that emptied is made again"
+        );
+    }
+
+    #[test]
+    fn a_named_workspace_that_is_gone_gives_way_to_the_active_one() {
+        let workspaces = r#"[{"id": 1, "name": "1"}, {"id": -1337, "name": "notes"}]"#;
+        let active = r#"{"id": 2, "name": "2"}"#;
+        let (hyprland, calls) =
+            recording(vec![("clients", CLIENTS), ("workspaces", workspaces), ("activeworkspace", active)]);
+        assert_eq!(hyprland.restore(ADDRESS, "name:notes"), Ok(()));
+        assert_eq!(hyprland.restore(ADDRESS, "name:gone"), Ok(()));
+        let moves: Vec<String> = dispatched(&calls).into_iter().filter(|d| d.contains("window.move")).collect();
+        assert_eq!(
+            moves,
+            vec![
+                r#"hl.dsp.window.move({ workspace = "name:notes", follow = false, window = "address:0x55d1c0a0" })"#,
+                r#"hl.dsp.window.move({ workspace = "2", follow = false, window = "address:0x55d1c0a0" })"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_window_that_vanished_is_not_restored() {
+        let (hyprland, calls) = recording(vec![("clients", "[]")]);
+        assert_eq!(hyprland.restore(ADDRESS, "3"), Err(CompositorError("no window 0x55d1c0a0 is open".to_owned())));
+        assert_eq!(dispatched(&calls), Vec::<String>::new());
+        let (broken, _) = recording(vec![("clients", "{}")]);
+        assert_eq!(
+            broken.restore(ADDRESS, "3"),
+            Err(CompositorError("unexpected window data from Hyprland: not a list of clients".to_owned()))
+        );
+    }
+
+    #[test]
+    fn lua_strings_are_quoted() {
+        assert_eq!(lua_string(r#"a"b\c"#), r#""a\"b\\c""#);
+        assert_eq!(lua_string("x\ny"), r#""x\ny""#);
+    }
+
+    #[test]
+    fn minimised_windows_are_known_by_their_workspace() {
+        let window = |workspace: &str| Window {
+            address: ADDRESS.to_owned(),
+            stable_id: String::new(),
+            wm_class: String::new(),
+            initial_class: String::new(),
+            title: String::new(),
+            workspace: workspace.to_owned(),
+        };
+        assert!(crate::compositor::is_minimised(&window("special:minimized")));
+        assert!(!crate::compositor::is_minimised(&window("special:scratch")));
+        assert!(!crate::compositor::is_minimised(&window("3")));
     }
 
     #[test]

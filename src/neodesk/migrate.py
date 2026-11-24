@@ -777,3 +777,255 @@ class DesktopSwitch:
             done.append(f"started {unit}")
         self.layout.manifest.unlink()
         return done
+
+
+# ── File Explorer: NeoDesk's file manager takes over from Thunar ────────────────────────────────────────────────────
+
+EXPLORER_BACKUP = ".before-neodesk-explorer"
+EXPLORER_MANIFEST = "explorer-migration.json"
+EXPLORER_UNIT = "neodesk-explorer"
+EXPLORER_ENTRY = "org.neodesk.FileExplorer.desktop"
+EXPLORER_COMMAND = "neodesk explorer"
+THUNAR_ENTRIES = ("thunar.desktop", "Thunar.desktop")
+FILE_MANAGER_NAME = "org.freedesktop.FileManager1"
+# A per-user activation file: the session bus reads $XDG_DATA_HOME's services before /usr/share's (Thunar's).
+FILE_MANAGER_SERVICE = (
+    "[D-BUS Service]\n"
+    f"Name={FILE_MANAGER_NAME}\n"
+    "Exec=/usr/bin/neodesk-explorer\n"
+    f"SystemdService={EXPLORER_UNIT}.service\n"
+)
+EXPLORER_KEY = "SUPER + E"  # Windows' File Explorer key (Super+Shift+E, Hyprland's exit, is a different bind)
+FOLDERS_KEY = "SUPER + F"  # where NeoDesk's desktop has bound the file manager
+EXPLORER_BIND = f'hl.bind("{EXPLORER_KEY}", hl.dsp.exec_cmd("{EXPLORER_COMMAND}"))  -- File Explorer\n'
+DEFAULT_SECTION = "[Default Applications]"
+MIME_SECTIONS = (DEFAULT_SECTION, "[Added Associations]")
+FOLDER_TYPE = "inode/directory"
+# A key bound to Thunar: `hl.dsp.exec_cmd("thunar")`, by any path, with or without folders to open.
+_THUNAR_COMMAND = re.compile(r'hl\.dsp\.exec_cmd\("(?:[^"\s]*/)?[Tt]hunar((?: [^"]*)?)"\)')
+_BIND_KEY = re.compile(r'^\s*hl\.bind\(\s*"([^"]*)"')
+
+
+def _key(text: str) -> str:
+    """A bind's key as Hyprland reads it: modifiers and key, without spaces, in capitals (``SUPER+E``)."""
+    return re.sub(r"\s+", "", text).upper()
+
+
+def _insert_line(lines: list[str], after: int | None, line: str) -> None:
+    """Put ``line`` after line ``after`` (at the end when None), keeping every line ended."""
+    if after is None:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(line)
+        return
+    if not lines[after].endswith("\n"):
+        lines[after] += "\n"
+    lines.insert(after + 1, line)
+
+
+def edit_explorer_keys(text: str) -> str:
+    """hyprland.lua with every key that ran Thunar running File Explorer, and Super+E bound to it.
+
+    MigrationError (nothing changed) when Super+E is bound to something else, or a key runs Thunar with options
+    File Explorer does not take. Super+E goes after the Super+F bind (else after the last bind, else at the end).
+    """
+    lines = text.splitlines(keepends=True)
+    folders_bind: int | None = None
+    last_bind: int | None = None
+    has_explorer_key = False
+    for i, line in enumerate(lines):
+        bound = _BIND_KEY.match(line)
+        if bound is None:
+            continue
+        last_bind, key = i, _key(bound.group(1))
+        if key == _key(EXPLORER_KEY):
+            if f'exec_cmd("{EXPLORER_COMMAND}' not in line:
+                msg = f"{EXPLORER_KEY} is already bound ({line.strip()}); unbind it first (nothing was changed)"
+                raise MigrationError(msg)
+            has_explorer_key = True
+        if key == _key(FOLDERS_KEY) and folders_bind is None:
+            folders_bind = i
+        if (match := _THUNAR_COMMAND.search(line)) is None:
+            continue
+        folders = match.group(1).split()
+        if any(word.startswith("-") for word in folders):
+            msg = f"a key runs Thunar with options File Explorer does not take ({line.strip()}); nothing was changed"
+            raise MigrationError(msg)
+        command = " ".join([EXPLORER_COMMAND, *folders])
+        lines[i] = f'{line[: match.start()]}hl.dsp.exec_cmd("{command}"){line[match.end() :]}'
+    if not has_explorer_key:
+        _insert_line(lines, folders_bind if folders_bind is not None else last_bind, EXPLORER_BIND)
+    return "".join(lines)
+
+
+def _folder_handlers(value: str, *, default: bool) -> str:
+    """An ``inode/directory`` list with File Explorer in Thunar's place; as the default it also goes first."""
+    entries = [e for e in value.split(";") if e]
+    if not default and not any(e in THUNAR_ENTRIES for e in entries):
+        return value
+    if default:
+        found = [EXPLORER_ENTRY, *(e for e in entries if e not in THUNAR_ENTRIES and e != EXPLORER_ENTRY)]
+    else:
+        found = []
+        for entry in entries:
+            named = EXPLORER_ENTRY if entry in THUNAR_ENTRIES else entry
+            if named not in found:
+                found.append(named)
+    return ";".join(found) + (";" if value.endswith(";") else "")
+
+
+def edit_folder_default(text: str) -> str:
+    """mimeapps.list with File Explorer as the folder default, and in Thunar's place among the added associations."""
+    lines = text.splitlines(keepends=True)
+    section, defaults_at, has_default = "", None, False
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            section = stripped
+            if section == DEFAULT_SECTION and defaults_at is None:
+                defaults_at = i
+            continue
+        if section not in MIME_SECTIONS or not stripped.startswith(f"{FOLDER_TYPE}="):
+            continue
+        content = line.rstrip("\r\n")
+        key, value = content.split("=", 1)
+        is_default = section == DEFAULT_SECTION
+        has_default = has_default or is_default
+        lines[i] = f"{key}={_folder_handlers(value, default=is_default)}{line[len(content) :]}"
+    if not has_default:
+        entry = f"{FOLDER_TYPE}={EXPLORER_ENTRY}\n"
+        if defaults_at is None:
+            _insert_line(lines, None, ("\n" if lines else "") + f"{DEFAULT_SECTION}\n{entry}")
+        else:
+            _insert_line(lines, defaults_at, entry)
+    return "".join(lines)
+
+
+@dataclass(frozen=True)
+class ExplorerLayout:
+    """Where the key binds, the default apps and the user's D-Bus services live (tests use a temporary home)."""
+
+    config_home: Path
+    data_home: Path
+    state_dir: Path
+
+    @classmethod
+    def of(cls, dirs: paths.XdgDirs) -> ExplorerLayout:
+        """The user's real layout."""
+        return cls(dirs.config_home, dirs.data_home, dirs.state_dir)
+
+    @property
+    def hyprland_lua(self) -> Path:
+        """Hyprland's configuration (the key binds)."""
+        return self.config_home / "hypr" / "hyprland.lua"
+
+    @property
+    def mimeapps(self) -> Path:
+        """The user's default apps (the folder handler)."""
+        return self.config_home / "mimeapps.list"
+
+    @property
+    def file_manager_service(self) -> Path:
+        """The per-user D-Bus activation file for ``org.freedesktop.FileManager1`` ("show in folder")."""
+        return self.data_home / "dbus-1" / "services" / f"{FILE_MANAGER_NAME}.service"
+
+    @property
+    def manifest(self) -> Path:
+        """What the switch did."""
+        return self.state_dir / EXPLORER_MANIFEST
+
+
+class ExplorerSwitch:
+    """File Explorer in place of Thunar, and back (``neodesk migrate --explorer [--rollback]``).
+
+    Folders (the ``inode/directory`` default), "show in folder" (FileManager1) and the keys (Super+E, Super+F) go to
+    File Explorer, which runs resident (``neodesk-explorer.service``). Thunar stays installed; Hyprland reloads its
+    configuration by itself when the file changes, as for the other switches.
+    """
+
+    def __init__(self, layout: ExplorerLayout, systemctl: Systemctl, installed: Callable[[str], bool]) -> None:
+        """``systemctl`` runs ``systemctl --user``; ``installed`` says whether a desktop entry id is installed."""
+        self.layout, self.systemctl, self.installed = layout, systemctl, installed
+
+    def done(self) -> bool:
+        """Whether File Explorer has taken over (and not been rolled back)."""
+        return self.layout.manifest.is_file()
+
+    def _edits(self) -> list[tuple[Path, str]]:
+        edits = []
+        for path, edit in ((self.layout.hyprland_lua, edit_explorer_keys), (self.layout.mimeapps, edit_folder_default)):
+            if path.is_file():
+                before = path.read_text(encoding="utf-8")
+                if (after := edit(before)) != before:
+                    edits.append((path, after))
+        return edits
+
+    def _creates(self) -> list[tuple[Path, str]]:
+        creates = []
+        if not self.layout.mimeapps.exists():
+            creates.append((self.layout.mimeapps, edit_folder_default("")))
+        service = self.layout.file_manager_service
+        if not service.exists():
+            creates.append((service, FILE_MANAGER_SERVICE))
+        elif not service.is_file() or service.read_text(encoding="utf-8") != FILE_MANAGER_SERVICE:
+            msg = f"{service} exists and is not File Explorer's; move it away first (nothing was changed)"
+            raise MigrationError(msg)
+        return creates
+
+    def run(self) -> list[str]:
+        """Make File Explorer the file manager; returns what was done. Refuses twice, over a backup, or uninstalled."""
+        if self.done():
+            msg = f"File Explorer has already taken over (see {self.layout.manifest}); use --explorer --rollback first"
+            raise MigrationError(msg)
+        unit = f"{EXPLORER_UNIT}.service"
+        if self.systemctl(["cat", unit]) != 0 or not self.installed(EXPLORER_ENTRY):
+            msg = "File Explorer is not installed (its unit or desktop entry is missing): install the neodesk package"
+            raise MigrationError(msg + " first (nothing was changed)")
+        edits, creates = self._edits(), self._creates()  # each refusal here comes before any change
+        for path, _after in edits:
+            if path.with_name(path.name + EXPLORER_BACKUP).exists():
+                msg = f"{path.name}{EXPLORER_BACKUP} already exists; move it away first so nothing is overwritten"
+                raise MigrationError(msg)
+        enabled = self.systemctl(["is-enabled", "--quiet", unit]) == 0
+        active = self.systemctl(["is-active", "--quiet", unit]) == 0
+        done: list[str] = []
+        changes: dict[str, list[dict[str, list[str]]]] = {}
+        created: dict[str, str] = {}
+        for path, after in edits:
+            backup = path.with_name(path.name + EXPLORER_BACKUP)
+            backup.write_bytes(path.read_bytes())
+            changes[str(path)] = _record(hunks(path.read_text(encoding="utf-8"), after))
+            path.write_text(after, encoding="utf-8")
+            done.append(f"edited {path.name} (kept {backup.name})")
+        for path, text in creates:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            created[str(path)] = _sha(path)
+            done.append(f"created {path.name}")
+        record = {"changes": changes, "created": created, "enabled": enabled, "active": active}
+        self.layout.manifest.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.manifest.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        self.systemctl(["daemon-reload"])
+        self.systemctl(["enable", "--now", unit])
+        done.append(f"started {EXPLORER_UNIT}")
+        return done
+
+    def rollback(self) -> list[str]:
+        """Give folders, "show in folder" and the keys back to Thunar: the switch's lines undone, its files removed."""
+        if not self.done():
+            msg = "nothing to roll back: File Explorer has not taken over"
+            raise MigrationError(msg)
+        record = json.loads(self.layout.manifest.read_text(encoding="utf-8"))
+        undo = plan_undo(record, EXPLORER_BACKUP)  # everything is checked before anything is touched
+        unit = f"{EXPLORER_UNIT}.service"
+        done: list[str] = []
+        if not record.get("active"):
+            self.systemctl(["stop", unit])
+            done.append(f"stopped {EXPLORER_UNIT}")
+        if not record.get("enabled"):
+            self.systemctl(["disable", unit])
+        done += apply_undo(undo, EXPLORER_BACKUP)
+        done += _remove_created(record.get("created", {}))
+        self.systemctl(["daemon-reload"])
+        self.layout.manifest.unlink()
+        return done

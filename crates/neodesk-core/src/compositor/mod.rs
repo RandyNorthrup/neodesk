@@ -86,6 +86,16 @@ pub struct Window {
     pub workspace: String,
 }
 
+/// The hidden workspace a minimised window waits on (Hyprland has no minimise: NeoDesk emulates it, and the dock, the
+/// switcher and File Explorer find minimised windows by this workspace's name).
+pub const MINIMISED_WORKSPACE: &str = "special:minimized";
+
+/// Whether `window` is minimised (on [`MINIMISED_WORKSPACE`]).
+#[must_use]
+pub fn is_minimised(window: &Window) -> bool {
+    window.workspace == MINIMISED_WORKSPACE
+}
+
 /// Compositor operations used by the dock, overlays and Settings.
 pub trait Backend {
     /// Every output, enabled or not.

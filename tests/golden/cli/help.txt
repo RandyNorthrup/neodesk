@@ -151,7 +151,7 @@ options:
   -h, --help  show this help message and exit
 
 == migrate
-usage: neodesk migrate [-h] [--rollback] [--bar | --desktop]
+usage: neodesk migrate [-h] [--rollback] [--bar | --desktop | --explorer]
 
 options:
   -h, --help  show this help message and exit
@@ -159,3 +159,5 @@ options:
   --bar       NeoDesk's bar in place of Waybar (with --rollback: back)
   --desktop   NeoDesk's power menu, switcher, key OSD and viewer in place of the prototypes (after
               --bar)
+  --explorer  File Explorer in place of Thunar: folders, show in folder, Super+E and Super+F
+              (Thunar stays installed)
