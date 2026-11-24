@@ -290,14 +290,6 @@ def _refs(node: object) -> Iterator[Json]:
             yield from _refs(value)
 
 
-@dataclass(frozen=True)
-class Resolved:
-    """One theme's CSS value and the resource it came from."""
-
-    css: str
-    source: str
-
-
 class Resolver:
     """Resource ids followed to CSS values, per theme."""
 
@@ -409,7 +401,6 @@ TAB_ITEM = "TabBarStyles.xaml::TabBarItemStyle @"
 TAB_VIEW_ITEM = "winui:generic::type:TabViewItem @"
 TOOLBAR_APPBAR = "ToolbarButtonStyle.xaml::ToolBarAppBarButtonFlyoutStyle @"
 TOOLBAR_BUTTON = "ToolbarButton.xaml::DefaultToolbarButtonStyle"
-OMNIBAR = "Omnibar.xaml::DefaultOmnibarStyle @"
 OMNIBAR_MODE = "Omnibar.xaml::DefaultOmnibarModeStyle @"
 BREADCRUMB_ITEM = "BreadcrumbBar.xaml::DefaultBreadcrumbBarItemStyle @"
 NAV_BUTTON = "themeresources::DefaultButtonStyle @ files:src/Files.App/UserControls/NavigationToolbar.xaml"
