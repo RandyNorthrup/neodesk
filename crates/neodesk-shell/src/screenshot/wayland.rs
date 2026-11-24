@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -52,6 +51,8 @@ pub struct Shot {
     pub output: String,
     /// Its pixels.
     pub pixels: Pixels,
+    /// They are red first (RGBX) as the compositor wrote them, not BGRX.
+    pub red_first: bool,
 }
 
 type Reply = oneshot::Sender<Result<Vec<Shot>, String>>;
@@ -154,7 +155,9 @@ struct Copying {
     offered: Option<(Layout, u32, u32, u32)>,
     memory: Option<(File, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer)>,
     y_invert: bool,
-    result: Option<Result<Pixels, String>>,
+    result: Option<Result<(Pixels, bool), String>>,
+    /// When it was asked for (`NEODESK_TRACE` logs how long each step took).
+    asked: std::time::Instant,
 }
 
 struct Capture {
@@ -214,6 +217,14 @@ fn refuse(problem: &str, commands: &mpsc::Receiver<Command>) {
         if let Command::Capture(reply) = command {
             drop(reply.send(Err(problem.to_owned())));
         }
+    }
+}
+
+/// With `NEODESK_TRACE`, log how long after it was asked for `copying` reached `step` (this thread has no key).
+fn trace_step(copying: &Copying, step: &str) {
+    if crate::trace::enabled() {
+        let ms = copying.asked.elapsed().as_secs_f64() * 1000.0;
+        glib::g_message!("neodesk-shell", "trace screenshot {}: {step} after {ms:.1} ms", copying.output);
     }
 }
 
@@ -313,6 +324,7 @@ impl State {
             self.copying.insert(
                 key,
                 Copying {
+                    asked: std::time::Instant::now(),
                     output: output.name.clone(),
                     transform: output.transform,
                     frame,
@@ -370,6 +382,7 @@ impl State {
         match made {
             Ok(memory) => {
                 copying.frame.copy(&memory.2);
+                trace_step(copying, &format!("buffer offered ({layout:?} {width}x{height}), copy asked"));
                 copying.memory = Some(memory);
             }
             Err(problem) => self.finish(key, Err(format!("cannot copy the screen: {problem}"))),
@@ -381,19 +394,24 @@ impl State {
         let (Some((layout, width, height, stride)), Some((file, _, _))) = (copying.offered, &copying.memory) else {
             return self.finish(key, Err("the compositor copied without a buffer".to_owned()));
         };
-        let mut raw = vec![0; usize::try_from(u64::from(stride) * u64::from(height)).unwrap_or(0)];
-        let result = file
-            .read_exact_at(&mut raw, 0)
+        trace_step(copying, "copied by the compositor");
+        let size = u64::from(stride) * u64::from(height);
+        // read into memory not filled first (filling 16 MB with zeros only to overwrite it cost the key time)
+        let mut raw = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+        let read = file.take(size).read_to_end(&mut raw).map_err(|err| err.to_string());
+        let result = read
+            .and_then(|got| if u64::try_from(got) == Ok(size) { Ok(()) } else { Err(format!("{got} of {size} bytes")) })
             .map_err(|err| format!("cannot read the copied screen: {err}"))
             .and_then(|()| {
                 let buffer =
                     Buffer { width, height, stride, layout, y_invert: copying.y_invert, transform: copying.transform };
                 pixels::shown(raw, buffer)
             });
+        trace_step(copying, "read and put upright");
         self.finish(key, result);
     }
 
-    fn finish(&mut self, key: u64, result: Result<Pixels, String>) {
+    fn finish(&mut self, key: u64, result: Result<(Pixels, bool), String>) {
         if let Some(copying) = self.copying.get_mut(&key) {
             if copying.result.is_none() {
                 copying.result = Some(result);
@@ -418,7 +436,7 @@ impl State {
             let mut problem = None;
             for key in capture.frames {
                 match self.copying.remove(&key).and_then(|c| c.result.map(|r| (c.output, r))) {
-                    Some((output, Ok(pixels))) => shots.push(Shot { output, pixels }),
+                    Some((output, Ok((pixels, red_first)))) => shots.push(Shot { output, pixels, red_first }),
                     Some((output, Err(err))) => problem = Some(format!("{output}: {err}")),
                     None => {}
                 }

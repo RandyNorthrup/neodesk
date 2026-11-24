@@ -52,7 +52,7 @@ impl Pixels {
     /// The picture as a [`Frame`] to compose from.
     #[must_use]
     pub fn frame(&self) -> Frame<'_> {
-        Frame { width: self.width, height: self.height, data: &self.data }
+        Frame { width: self.width, height: self.height, data: &self.data, red_first: false }
     }
 
     fn row_len(&self) -> usize {
@@ -70,6 +70,8 @@ pub struct Frame<'a> {
     pub height: u32,
     /// `width * height * 4` bytes.
     pub data: &'a [u8],
+    /// The pixels are red first (RGBX), not BGRX.
+    pub red_first: bool,
 }
 
 fn px(value: u32) -> usize {
@@ -151,22 +153,26 @@ pub struct Buffer {
     pub transform: Transform,
 }
 
-/// The picture the output showed, from the buffer's bytes: rows top to bottom as shown, BGRA.
+/// The picture the output showed, from the buffer's bytes: rows top to bottom as shown; and whether its pixels are
+/// red first (RGBX, the compositor's XBGR8888) rather than BGRX.
 ///
-/// The common case (BGRX rows top to bottom, no padding, not turned) is the buffer itself, not copied.
+/// The common cases (8-bit rows top to bottom, no padding, not turned, in either order) are the buffer itself, not
+/// copied or converted: a key waits for none of it (converting 2560 x 1600 pixels took 81 ms). GTK shows either order,
+/// and [`compose`] puts red-first pixels in order as it cuts, off the key's path.
 ///
 /// # Errors
 /// The bytes are fewer than the buffer's rows need, or the sizes are nonsense.
-pub fn shown(raw: Vec<u8>, buffer: Buffer) -> Result<Pixels, String> {
+pub fn shown(raw: Vec<u8>, buffer: Buffer) -> Result<(Pixels, bool), String> {
     let Buffer { width, height, stride, layout, y_invert, transform } = buffer;
     let row = px(width) * BYTES;
     if width == 0 || height == 0 || px(stride) < row || raw.len() < px(stride) * (px(height) - 1) + row {
         return Err(format!("the compositor's picture is not {width}x{height} with rows of {stride} bytes"));
     }
-    if layout == Layout::Bgrx && !y_invert && transform.is_identity() && px(stride) == row {
+    let eight_bit = matches!(layout, Layout::Bgrx | Layout::Rgbx);
+    if eight_bit && !y_invert && transform.is_identity() && px(stride) == row {
         let mut data = raw;
         data.truncate(row * px(height));
-        return Ok(Pixels { width, height, data });
+        return Ok((Pixels { width, height, data }, layout == Layout::Rgbx));
     }
     let (shown_w, shown_h) = transform.shown_size(width, height);
     let mut out = Pixels::transparent(shown_w, shown_h);
@@ -180,7 +186,7 @@ pub fn shown(raw: Vec<u8>, buffer: Buffer) -> Result<Pixels, String> {
             out.data[at..at + BYTES].copy_from_slice(&pixel);
         }
     }
-    Ok(out)
+    Ok((out, false))
 }
 
 /// One pixel of `layout` as BGRX.
@@ -389,7 +395,11 @@ fn copy_from(out: &mut Pixels, area: &Area, scale: f64, screen: &Screen, frame: 
             }
         }
         for x in x0..x1 {
-            out.data[target + px(x) * BYTES + ALPHA] = OPAQUE;
+            let at = target + px(x) * BYTES;
+            if frame.red_first {
+                out.data.swap(at + BLUE, at + RED);
+            }
+            out.data[at + ALPHA] = OPAQUE;
         }
     }
 }
@@ -492,6 +502,28 @@ mod tests {
 
     fn buffer(width: u32, height: u32, layout: Layout) -> Buffer {
         Buffer { width, height, stride: width * 4, layout, y_invert: false, transform: Transform::default() }
+    }
+
+    /// The picture only (the cases below are blue first, or converted to it).
+    fn shown(raw: Vec<u8>, buffer: Buffer) -> Result<Pixels, String> {
+        super::shown(raw, buffer).map(|(picture, _red_first)| picture)
+    }
+
+    #[test]
+    fn an_upright_red_first_buffer_is_kept_as_it_is_and_put_in_order_when_cut() {
+        let mut raw = numbered(3, 2).data;
+        for pixel in raw.chunks_mut(4) {
+            pixel.swap(0, 2); // as the compositor wrote it: red (7) first, blue (x) third
+        }
+        let pointer = raw.as_ptr();
+        let (picture, red_first) = super::shown(raw, buffer(3, 2, Layout::Rgbx)).unwrap();
+        assert!(red_first);
+        assert_eq!(picture.data.as_ptr(), pointer, "not copied or converted on the key's path");
+        let screens = [screen("A", 0.0, 0.0, 3.0, 2.0, 1.0)];
+        let frame = Frame { red_first, ..picture.frame() };
+        let cut = compose(&screens, &[frame], &Area { x: 1.0, y: 0.0, width: 2.0, height: 2.0 }, None).unwrap();
+        assert_eq!(cut.at(0, 0), [1, 0, 7, 255], "blue first again in the picture saved");
+        assert_eq!(cut.at(1, 1), [2, 1, 7, 255]);
     }
 
     #[test]

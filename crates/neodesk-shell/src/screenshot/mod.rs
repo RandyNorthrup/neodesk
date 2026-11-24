@@ -73,14 +73,22 @@ enum Then {
 #[derive(Clone)]
 struct Frozen {
     screens: Vec<Screen>,
-    frames: Vec<(u32, u32, glib::Bytes)>,
+    frames: Vec<(u32, u32, glib::Bytes, bool)>,
     scene: Scene,
     when: glib::DateTime,
 }
 
 impl Frozen {
     fn frames(&self) -> Vec<Frame<'_>> {
-        self.frames.iter().map(|(width, height, data)| Frame { width: *width, height: *height, data }).collect()
+        self.frames
+            .iter()
+            .map(|(width, height, data, red_first)| Frame {
+                width: *width,
+                height: *height,
+                data,
+                red_first: *red_first,
+            })
+            .collect()
     }
 
     /// The picture of `taken` (None: it is on no output).
@@ -348,6 +356,7 @@ impl Screenshots {
                     display.sync();
                 }
             }
+            crate::trace::mark("screenshot: copy asked");
             client.capture()
         };
         self.0.freezing.set(true);
@@ -358,7 +367,9 @@ impl Screenshots {
         let this = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let shots = capture.await;
+            crate::trace::mark("screenshot: the screen copied");
             let scene = scene.await.unwrap_or_default();
+            crate::trace::mark("screenshot: the windows known");
             this.0.freezing.set(false);
             match shots {
                 Ok(shots) => this.frozen(shots, screens, scene, when, then, started),
@@ -385,21 +396,25 @@ impl Screenshots {
         let mut kept = Vec::new();
         let mut frames = Vec::new();
         let mut pictures = Vec::new();
+        let mut shots = shots;
         for screen in screens {
             let Some(shot) = shots.iter().position(|s| s.output == screen.name) else { continue };
-            let pixels = &shots[shot].pixels;
+            // the copied pixels themselves become the texture's and the cut's (shared, not copied)
+            let wayland::Shot { pixels, red_first, .. } = shots.swap_remove(shot);
             let (width, height) = (pixels.width, pixels.height);
-            let bytes = glib::Bytes::from_owned(pixels.data.clone());
+            let bytes = glib::Bytes::from_owned(pixels.data);
             if let (Ok(w), Ok(h)) = (i32::try_from(width), i32::try_from(height)) {
                 let stride = usize::try_from(width).unwrap_or(0) * pixels::BYTES;
-                let texture: gdk::Texture =
-                    gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::B8g8r8x8, &bytes, stride).upcast();
+                // in the compositor's own order: GTK shows either
+                let format = if red_first { gdk::MemoryFormat::R8g8b8x8 } else { gdk::MemoryFormat::B8g8r8x8 };
+                let texture: gdk::Texture = gdk::MemoryTexture::new(w, h, format, &bytes, stride).upcast();
                 pictures.push((screen.clone(), texture));
             }
-            frames.push((width, height, bytes));
+            frames.push((width, height, bytes, red_first));
             kept.push(screen);
         }
         drop(shots);
+        crate::trace::mark("screenshot: textures made");
         let Some(when) = when else { return self.fail("the time of the capture is not known") };
         if kept.is_empty() {
             return self.fail("no output GTK knows was copied");
@@ -443,7 +458,9 @@ impl Screenshots {
     }
 
     fn show(&self, pictures: &[(Screen, gdk::Texture)], selection: Selection, toolbar: bool, started: Option<f64>) {
-        if let Some(window) = self.0.overlay.open(pictures, selection, toolbar) {
+        let opened = self.0.overlay.open(pictures, selection, toolbar);
+        crate::trace::mark("screenshot: the overlay presented");
+        if let Some(window) = opened {
             self.0.latency.watch(LATENCY_KIND, &window, started);
         }
     }
