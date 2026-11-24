@@ -373,7 +373,7 @@ def test_glass_below_the_lowest_blur_is_read_as_it_and_frosts(tmp_path: Path, se
         print(f"glass_blur = 0 read as {lowest}; sharp share behind each panel: {sharp}")
         assert {a.name: a.verdict.defects for a in desk.audits if a.verdict.defects} == {}, f"screenshots in {tmp_path}"
         assert all(a.verdict.panels for a in desk.audits), "every state shows a panel"
-    warned = f"config.toml:2: appearance.glass_blur: 0 is below the minimum; {lowest} is used"
+    warned = f"config.toml:3: appearance.glass_blur: 0 is below the minimum; {lowest} is used"  # after animations
     for log in ("shell.log", "bar.log"):
         assert warned in (tmp_path / log).read_text(encoding="utf-8"), f"{log} names the file, line and key"
 
