@@ -25,7 +25,8 @@ Alt brush, which the look spec does not reach (only the layer template names it)
 
 **Caption buttons.** Windows 11 draws minimise, maximise, restore and close with Segoe Fluent Icons, which only
 Windows may use; Fluent UI System Icons (MIT, the same family, decision Q5) has the same glyphs:
-``explorer-caption-{minimise,maximise,restore,close}-symbolic.svg``.
+``explorer-caption-{minimise,maximise,restore,close}-symbolic.svg``; and the two Segoe glyphs Files' breadcrumb bar
+draws, ``explorer-glyph-{chevron,more}-symbolic.svg``.
 
 Each SVG carries its licence notice and source in a comment. ``icons/index.json`` lists every icon with its source.
 The output is deterministic; ``tests/integration/test_files_icons.py`` regenerates it and requires the committed
@@ -75,6 +76,11 @@ CAPTIONS = {
     "maximise": "assets/Square/SVG/ic_fluent_square_16_regular.svg",
     "restore": "assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg",
     "close": "assets/Dismiss/SVG/ic_fluent_dismiss_16_regular.svg",
+}
+# Segoe glyphs Files' controls draw beside the caption buttons: the breadcrumb chevron (E76C) and ellipsis (E712).
+GLYPHS = {
+    "chevron": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg",
+    "more": "assets/More Horizontal/SVG/ic_fluent_more_horizontal_16_regular.svg",
 }
 SVG = "http://www.w3.org/2000/svg"
 DECLARATIONS = re.compile(rb"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
@@ -337,7 +343,9 @@ def themed_icon_files(icon: ThemedIcon) -> dict[str, tuple[str, dict[str, str]]]
 def caption_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
     """Windows 11's caption glyphs from Fluent UI System Icons, as symbolic SVGs."""
     files: dict[str, tuple[str, dict[str, str]]] = {}
-    for role, source in CAPTIONS.items():
+    roles = [("caption", role, source) for role, source in CAPTIONS.items()]
+    roles += [("glyph", role, source) for role, source in GLYPHS.items()]
+    for kind, role, source in roles:
         root = _parse((fluent / source).read_bytes())
         size = root.get("width", "")
         if not size or root.get("height") != size or root.get("viewBox") != f"0 0 {size} {size}":
@@ -345,7 +353,7 @@ def caption_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
             raise IconError(msg)
         paths = [path_element(p.get("d", ""), None, xaml=False) for p in root.iter(f"{{{SVG}}}path")]
         origin = f"Converted by {MADE_BY} from microsoft/fluentui-system-icons {reference.FLUENT_ICONS.short}: {source}"
-        name = NAME.format(key=f"caption-{role}", variant="")
+        name = NAME.format(key=f"{kind}-{role}", variant="")
         files[name] = (svg(size, FLUENT_NOTICE, origin, paths), {"source": source, "role": role, "size": size})
     return files
 

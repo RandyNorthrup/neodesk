@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! The Details and Grid layouts (VIEW-01, VIEW-02, VIEW-05, COL-01, COL-04, COL-05): how a row or a tile shows an
+//! item. Files' `DetailsLayoutPage.xaml` and `GridLayoutPage.xaml` are the structure: Details is a column view with
+//! Name (icon and name), Date modified, Type and Size, plus Original path and Date deleted in the Recycle Bin and
+//! Path in search results; Grid is tiles with a large icon (or the cached thumbnail) over the name.
+
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{gio, glib};
+use neodesk_explorer_core::dates::{self, Moment};
+use neodesk_explorer_core::item::Item;
+use neodesk_explorer_core::options::SortOption;
+use neodesk_explorer_core::size::{self, SizeUnit};
+
+use crate::model::item_of;
+use crate::strings;
+
+/// Files' dimmed opacity for hidden items (`Constants.UI.DimItemOpacity`, VIEW-14).
+pub const DIM_OPACITY: f64 = 0.4;
+/// The Details icon size at Files' default "Medium" size (`LayoutSizeKindHelper`: 16/16/20/24/32).
+pub const DETAILS_ICON: i32 = 20;
+/// The Grid icon size at Files' default grid size.
+pub const GRID_ICON: i32 = 96;
+const GRID_LABEL_CHARS: i32 = 14;
+const GRID_LABEL_LINES: i32 = 2;
+/// The size unit Files shows by default (Settings › Files & folders: binary).
+pub const SIZE_UNIT: SizeUnit = SizeUnit::Binary;
+
+/// Which columns a folder shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Columns {
+    /// An ordinary folder.
+    Folder,
+    /// The Recycle Bin.
+    RecycleBin,
+    /// Search results.
+    Search,
+}
+
+/// A Details column: its title, what it sorts by, and the text it shows.
+#[derive(Clone, Copy)]
+pub struct Column {
+    /// The header.
+    pub title: &'static str,
+    /// The sort option its header sets.
+    pub sort: SortOption,
+    /// The text of a cell.
+    pub text: fn(&Item, Moment) -> String,
+    /// Whether it takes the spare width.
+    pub expand: bool,
+    /// Its width at first.
+    pub width: i32,
+}
+
+fn date(value: Option<i64>, now: Moment) -> String {
+    value.map(|v| dates::short_label(now, Moment::local(v))).unwrap_or_default()
+}
+
+/// Files' Size column: empty for folders.
+#[must_use]
+pub fn size_text(item: &Item) -> String {
+    if item.is_dir { String::new() } else { size::size_string(i64::try_from(item.size).unwrap_or(i64::MAX), SIZE_UNIT) }
+}
+
+const NAME_WIDTH: i32 = 280;
+const DATE_WIDTH: i32 = 200;
+const TYPE_WIDTH: i32 = 160;
+const SIZE_WIDTH: i32 = 100;
+const PATH_WIDTH: i32 = 280;
+
+/// The columns of `kind`, in Files' order.
+#[must_use]
+pub fn columns(kind: Columns) -> Vec<Column> {
+    let name = Column {
+        title: strings::NAME,
+        sort: SortOption::Name,
+        text: |i, _| i.name.clone(),
+        expand: true,
+        width: NAME_WIDTH,
+    };
+    let modified = Column {
+        title: strings::DATE_MODIFIED,
+        sort: SortOption::DateModified,
+        text: |i, now| date(i.modified, now),
+        expand: false,
+        width: DATE_WIDTH,
+    };
+    let kind_column = Column {
+        title: strings::TYPE,
+        sort: SortOption::FileType,
+        text: |i, _| i.type_name.clone(),
+        expand: false,
+        width: TYPE_WIDTH,
+    };
+    let size_column = Column {
+        title: strings::SIZE,
+        sort: SortOption::Size,
+        text: |i, _| size_text(i),
+        expand: false,
+        width: SIZE_WIDTH,
+    };
+    match kind {
+        Columns::Folder => vec![name, modified, kind_column, size_column],
+        Columns::RecycleBin => vec![
+            name,
+            Column {
+                title: strings::ORIGINAL_PATH,
+                sort: SortOption::OriginalFolder,
+                text: |i, _| i.trash.as_ref().map(|t| parent_of(&t.original_path)).unwrap_or_default(),
+                expand: false,
+                width: PATH_WIDTH,
+            },
+            Column {
+                title: strings::DATE_DELETED,
+                sort: SortOption::DateDeleted,
+                text: |i, now| date(i.trash.as_ref().and_then(|t| t.deleted), now),
+                expand: false,
+                width: DATE_WIDTH,
+            },
+            kind_column,
+            size_column,
+        ],
+        Columns::Search => vec![
+            name,
+            Column {
+                title: strings::PATH,
+                sort: SortOption::Path,
+                text: |i, _| i.location.clone(),
+                expand: false,
+                width: PATH_WIDTH,
+            },
+            modified,
+            kind_column,
+            size_column,
+        ],
+    }
+}
+
+fn parent_of(path: &str) -> String {
+    std::path::Path::new(path).parent().map(|p| p.display().to_string()).unwrap_or_default()
+}
+
+/// The icon to show for `item`: its cached thumbnail when asked for one (Grid), else its theme icon.
+#[must_use]
+pub fn icon_for(item: &Item) -> gio::Icon {
+    let mut names: Vec<&str> = item.icon_names.iter().map(String::as_str).collect();
+    names.push(if item.is_dir { "folder" } else { "text-x-generic" });
+    gio::ThemedIcon::from_names(&names).upcast()
+}
+
+/// What a bound row needs from its owner.
+pub trait RowHost: 'static {
+    /// The URI being renamed in place, if any.
+    fn renaming(&self) -> Option<String>;
+    /// The new name typed for `item` (None: renaming was cancelled).
+    fn rename_done(&self, item: &Rc<Item>, name: Option<String>);
+    /// A secondary click (or Menu key) on the row at `position`; `x`, `y` in `widget`'s coordinates.
+    fn row_menu(&self, position: u32, widget: &gtk::Widget, x: f64, y: f64);
+    /// A middle click on the row at `position`.
+    fn row_middle(&self, position: u32);
+}
+
+fn bound_item(list_item: &gtk::ListItem) -> Option<Rc<Item>> {
+    list_item.item().as_ref().and_then(item_of)
+}
+
+fn row_gestures<H: RowHost>(widget: &gtk::Widget, list_item: &gtk::ListItem, host: &std::rc::Weak<H>) {
+    let secondary = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+    let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
+    let target = widget.downgrade();
+    secondary.connect_pressed(move |gesture, _, x, y| {
+        if let (Some(item), Some(host), Some(target)) = (weak_item.upgrade(), weak_host.upgrade(), target.upgrade()) {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            host.row_menu(item.position(), &target, x, y);
+        }
+    });
+    widget.add_controller(secondary);
+    let middle = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_MIDDLE).build();
+    let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
+    middle.connect_pressed(move |gesture, _, _, _| {
+        if let (Some(item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade()) {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            host.row_middle(item.position());
+        }
+    });
+    widget.add_controller(middle);
+}
+
+/// The Name cell: icon and name, or an entry while renaming in place (VIEW-18).
+fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    let weak = Rc::downgrade(host);
+    factory.connect_setup(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
+        let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        cell.add_css_class("explorer-name-cell");
+        let image = gtk::Image::new();
+        image.set_pixel_size(icon_size);
+        image.add_css_class("explorer-item-icon");
+        let stack = gtk::Stack::new();
+        stack.set_hexpand(true);
+        let label = gtk::Label::new(None);
+        label.set_xalign(0.0);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let entry = gtk::Entry::new();
+        entry.add_css_class("explorer-rename");
+        stack.add_named(&label, Some("label"));
+        stack.add_named(&entry, Some("entry"));
+        cell.append(&image);
+        cell.append(&stack);
+        row_gestures(cell.upcast_ref(), list_item, &weak);
+        // renaming: Enter commits, Escape cancels, leaving the entry commits (as Files' rename box does)
+        let (weak_item, weak_host) = (list_item.downgrade(), weak.clone());
+        entry.connect_activate(move |entry| {
+            if let (Some(list_item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
+                && let Some(item) = bound_item(&list_item)
+            {
+                host.rename_done(&item, Some(entry.text().to_string()));
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        let (weak_item, weak_host) = (list_item.downgrade(), weak.clone());
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape
+                && let (Some(list_item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
+                && let Some(item) = bound_item(&list_item)
+            {
+                host.rename_done(&item, None);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        entry.add_controller(keys);
+        let focus = gtk::EventControllerFocus::new();
+        let (weak_item, weak_host, weak_entry) = (list_item.downgrade(), weak.clone(), entry.downgrade());
+        focus.connect_leave(move |_| {
+            if let (Some(list_item), Some(host), Some(entry)) =
+                (weak_item.upgrade(), weak_host.upgrade(), weak_entry.upgrade())
+                && let Some(item) = bound_item(&list_item)
+                && host.renaming().as_deref() == Some(item.uri.as_str())
+            {
+                host.rename_done(&item, Some(entry.text().to_string()));
+            }
+        });
+        entry.add_controller(focus);
+        list_item.set_child(Some(&cell));
+    });
+    let weak = Rc::downgrade(host);
+    factory.connect_bind(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
+        let (Some(item), Some(cell)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Box>()) else {
+            return;
+        };
+        let Some(image) = cell.first_child().and_downcast::<gtk::Image>() else { return };
+        let Some(stack) = image.next_sibling().and_downcast::<gtk::Stack>() else { return };
+        image.set_from_gicon(&icon_for(&item));
+        if item.is_symlink {
+            image.add_css_class("explorer-shortcut");
+        } else {
+            image.remove_css_class("explorer-shortcut");
+        }
+        if let Some(label) = stack.child_by_name("label").and_downcast::<gtk::Label>() {
+            label.set_text(&item.name);
+        }
+        cell.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
+        list_item.set_accessible_label(&item.name);
+        let renaming = weak.upgrade().and_then(|h| h.renaming()).is_some_and(|uri| uri == item.uri);
+        if renaming && let Some(entry) = stack.child_by_name("entry").and_downcast::<gtk::Entry>() {
+            entry.set_text(&item.edit_name);
+            stack.set_visible_child_name("entry");
+            let stem = item.edit_name.len() - item.extension().len() - usize::from(!item.extension().is_empty());
+            let stem = i32::try_from(item.edit_name[..stem].chars().count()).unwrap_or(-1);
+            glib::idle_add_local_once(move || {
+                entry.grab_focus();
+                entry.select_region(0, stem);
+            });
+        } else {
+            stack.set_visible_child_name("label");
+        }
+    });
+    factory
+}
+
+fn text_factory<H: RowHost>(
+    host: &Rc<H>,
+    text: fn(&Item, Moment) -> String,
+    numeric: bool,
+) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    let weak = Rc::downgrade(host);
+    factory.connect_setup(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
+        let label = gtk::Label::new(None);
+        label.set_xalign(if numeric { 1.0 } else { 0.0 });
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.add_css_class("explorer-detail-cell");
+        row_gestures(label.upcast_ref(), list_item, &weak);
+        list_item.set_child(Some(&label));
+    });
+    factory.connect_bind(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
+        let (Some(item), Some(label)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Label>()) else {
+            return;
+        };
+        label.set_text(&text(&item, Moment::now()));
+        label.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
+    });
+    factory
+}
+
+/// A Details view over `selection` with the columns of `kind`; header clicks only report (the model sorts).
+pub fn details<H: RowHost>(
+    host: &Rc<H>,
+    selection: &gtk::MultiSelection,
+    kind: Columns,
+) -> (gtk::ColumnView, Vec<(gtk::ColumnViewColumn, SortOption)>) {
+    let view = gtk::ColumnView::new(Some(selection.clone()));
+    view.add_css_class("explorer-details");
+    view.set_reorderable(true);
+    view.set_show_column_separators(false);
+    view.set_show_row_separators(false);
+    view.update_property(&[gtk::accessible::Property::Label(strings::DETAILS)]);
+    let mut made = Vec::new();
+    for (index, column) in columns(kind).into_iter().enumerate() {
+        let factory = if index == 0 {
+            name_factory(host, DETAILS_ICON)
+        } else {
+            text_factory(host, column.text, column.sort == SortOption::Size)
+        };
+        let made_column = gtk::ColumnViewColumn::new(Some(column.title), Some(factory));
+        made_column.set_resizable(true);
+        made_column.set_expand(column.expand);
+        made_column.set_fixed_width(column.width);
+        // A sorter makes the header clickable; the order itself is Files' and comes from the model.
+        made_column.set_sorter(Some(&gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal)));
+        view.append_column(&made_column);
+        made.push((made_column, column.sort));
+    }
+    (view, made)
+}
+
+/// A Grid view over `selection`.
+pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::GridView {
+    let factory = gtk::SignalListItemFactory::new();
+    let weak = Rc::downgrade(host);
+    factory.connect_setup(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
+        let tile = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        tile.add_css_class("explorer-grid-tile");
+        let image = gtk::Image::new();
+        image.set_pixel_size(GRID_ICON);
+        let label = gtk::Label::new(None);
+        label.set_wrap(true);
+        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        label.set_lines(GRID_LABEL_LINES);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_max_width_chars(GRID_LABEL_CHARS);
+        label.set_justify(gtk::Justification::Center);
+        tile.append(&image);
+        tile.append(&label);
+        row_gestures(tile.upcast_ref(), list_item, &weak);
+        list_item.set_child(Some(&tile));
+    });
+    factory.connect_bind(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
+        let (Some(item), Some(tile)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Box>()) else {
+            return;
+        };
+        let Some(image) = tile.first_child().and_downcast::<gtk::Image>() else { return };
+        let Some(label) = image.next_sibling().and_downcast::<gtk::Label>() else { return };
+        match item.thumbnail.as_ref() {
+            Some(thumbnail) => image.set_from_file(Some(thumbnail)),
+            None => image.set_from_gicon(&icon_for(&item)),
+        }
+        label.set_text(&item.name);
+        tile.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
+        list_item.set_accessible_label(&item.name);
+    });
+    let view = gtk::GridView::new(Some(selection.clone()), Some(factory));
+    view.add_css_class("explorer-grid");
+    view.set_max_columns(u32::MAX >> 16);
+    view.update_property(&[gtk::accessible::Property::Label(strings::GRID)]);
+    view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_follow_files_layout_pages() {
+        let titles = |k| columns(k).iter().map(|c| c.title).collect::<Vec<_>>();
+        assert_eq!(titles(Columns::Folder), ["Name", "Date modified", "Type", "Size"]);
+        assert_eq!(titles(Columns::RecycleBin), ["Name", "Original path", "Date deleted", "Type", "Size"]);
+        assert_eq!(titles(Columns::Search), ["Name", "Path", "Date modified", "Type", "Size"]);
+        assert_eq!(parent_of("/home/u/a.txt"), "/home/u");
+    }
+}

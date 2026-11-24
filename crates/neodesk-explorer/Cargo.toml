@@ -13,10 +13,16 @@ repository.workspace = true
 neodesk-core = { path = "../neodesk-core" }
 neodesk-services = { path = "../neodesk-services" }
 neodesk-explorer-core = { path = "../neodesk-explorer-core" }
+neodesk-indexer = { path = "../neodesk-indexer" }
 gtk.workspace = true
 gio.workspace = true
+gio-unix.workspace = true
 glib.workspace = true
+glib-unix.workspace = true
+nix = { workspace = true, features = ["signal"] }
 serde_json.workspace = true
+futures-channel.workspace = true
+futures-util.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -116,7 +116,7 @@ pub fn long_label(now: Moment, offset: Moment) -> String {
     }
     let elapsed = now.unix_micros - offset.unix_micros;
     let text = format!("{} {}", date.long_date(), short_time(offset));
-    if elapsed >= 0 && elapsed < DAYS_PER_WEEK * SECONDS_PER_DAY * MICROS_PER_SECOND {
+    if (0..DAYS_PER_WEEK * SECONDS_PER_DAY * MICROS_PER_SECOND).contains(&elapsed) {
         format!("{text} {}", short_label(now, offset))
     } else {
         text

@@ -168,9 +168,11 @@ impl Search {
             if cancellable.is_cancelled() {
                 break;
             }
-            let Ok(children) =
-                folder.enumerate_children(WALK_ATTRIBUTES, gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS, Some(cancellable))
-            else {
+            let Ok(children) = folder.enumerate_children(
+                WALK_ATTRIBUTES,
+                gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+                Some(cancellable),
+            ) else {
                 continue; // unreadable: skipped, as Files skips a folder FindFirstFile cannot open
             };
             let mut batch = Vec::new();

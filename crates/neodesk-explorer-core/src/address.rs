@@ -127,11 +127,7 @@ pub fn steps(place: &Place, drives: &[DriveInfo]) -> Vec<Step> {
         chain.push(parent.clone());
         at = parent;
     }
-    chain
-        .into_iter()
-        .rev()
-        .map(|f| Step { name: last_name(&f), place: Place::Folder(f.uri().to_string()) })
-        .collect()
+    chain.into_iter().rev().map(|f| Step { name: last_name(&f), place: Place::Folder(f.uri().to_string()) }).collect()
 }
 
 /// The text the address bar shows for `place` when edited: the Windows form on a lettered drive, else the

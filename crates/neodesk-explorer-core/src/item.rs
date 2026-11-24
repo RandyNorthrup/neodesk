@@ -26,6 +26,10 @@ access::can-delete,access::can-trash";
 
 /// Files' word for a folder in the Type column (`Strings.Folder`).
 pub const FOLDER_TYPE: &str = "Folder";
+/// Files' word for a file of no known type (`Strings.File`).
+pub const FILE_TYPE: &str = "File";
+/// Files' word for a link (`Strings.Shortcut`).
+pub const SHORTCUT_TYPE: &str = "Shortcut";
 const MICROS_PER_SECOND: i64 = 1_000_000;
 
 /// Recycle Bin facts of an item listed from `trash:///` (COL-04).
@@ -40,6 +44,7 @@ pub struct TrashFacts {
 
 /// A listed item.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // independent facts GIO reports per item, as Files' ListedItem keeps them
 pub struct Item {
     /// The name shown (`standard::display-name`).
     pub name: String,
@@ -124,7 +129,7 @@ impl Item {
             modified: time(info, "time::modified", "time::modified-usec"),
             created: time(info, "time::created", "time::created-usec"),
             accessed: time(info, "time::access", "time::access-usec"),
-            type_name: type_name(is_dir, &content_type),
+            type_name: type_name(is_dir, info.is_symlink(), &content_type, &raw_name),
             location: file.parse_name().to_string(),
             content_type,
             icon_names: icon_names(info.icon().as_ref()),
@@ -154,15 +159,108 @@ impl Item {
     }
 }
 
-/// The Type column's text: Files' "Folder" for folders; for files the content type's description with each word
-/// capitalised as Windows writes types ("Plain Text Document", "PNG Image").
+impl crate::sorting::Sortable for Item {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn is_file_like(&self) -> bool {
+        // Files: a file, a shortcut or an archive. A link to a folder opens as the folder and sorts with them.
+        !self.is_dir
+    }
+
+    fn date_modified(&self) -> i64 {
+        self.modified.unwrap_or(0)
+    }
+
+    fn date_created(&self) -> i64 {
+        self.created.unwrap_or(0)
+    }
+
+    fn item_type(&self) -> &str {
+        &self.type_name
+    }
+
+    fn size(&self) -> i64 {
+        if self.is_dir { 0 } else { i64::try_from(self.size).unwrap_or(i64::MAX) }
+    }
+
+    fn path(&self) -> &str {
+        &self.location
+    }
+
+    fn original_folder(&self) -> Option<&str> {
+        self.trash.as_ref().map(|t| t.original_path.rsplit_once('/').map_or("", |(folder, _)| folder))
+    }
+
+    fn date_deleted(&self) -> Option<i64> {
+        self.trash.as_ref().map(|t| t.deleted.unwrap_or(0))
+    }
+
+    fn first_tag(&self) -> Option<&str> {
+        None // tags are Phase 3 (TAG-03)
+    }
+}
+
+impl<T: crate::sorting::Sortable> crate::sorting::Sortable for std::rc::Rc<T> {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+
+    fn is_file_like(&self) -> bool {
+        (**self).is_file_like()
+    }
+
+    fn date_modified(&self) -> i64 {
+        (**self).date_modified()
+    }
+
+    fn date_created(&self) -> i64 {
+        (**self).date_created()
+    }
+
+    fn item_type(&self) -> &str {
+        (**self).item_type()
+    }
+
+    fn size(&self) -> i64 {
+        (**self).size()
+    }
+
+    fn path(&self) -> &str {
+        (**self).path()
+    }
+
+    fn original_folder(&self) -> Option<&str> {
+        (**self).original_folder()
+    }
+
+    fn date_deleted(&self) -> Option<i64> {
+        (**self).date_deleted()
+    }
+
+    fn first_tag(&self) -> Option<&str> {
+        (**self).first_tag()
+    }
+}
+
+/// The Type column's text, as Files' `Win32StorageEnumerator` makes it: "Folder" for folders, "Shortcut" for links;
+/// for a file with a dot in its name the type's own name (Windows' registry there, the content type's description
+/// in Windows' capitals here: "Plain Text Document"), or else the extension and "File" ("xyz File"); without a dot,
+/// "File".
 #[must_use]
-pub fn type_name(is_dir: bool, content_type: &str) -> String {
+pub fn type_name(is_dir: bool, is_symlink: bool, content_type: &str, name: &str) -> String {
     if is_dir {
         return FOLDER_TYPE.to_owned();
     }
-    let description = gio::content_type_get_description(content_type);
-    description
+    if is_symlink {
+        return SHORTCUT_TYPE.to_owned();
+    }
+    let Some(dot) = name.rfind('.') else { return FILE_TYPE.to_owned() };
+    if gio::content_type_is_unknown(content_type) {
+        return format!("{} {FILE_TYPE}", &name[dot + 1..]);
+    }
+    gio::content_type_get_description(content_type)
         .split(' ')
         .map(|word| {
             let mut chars = word.chars();
@@ -258,6 +356,10 @@ mod tests {
         assert_eq!(folder.extension(), "");
         assert_eq!(folder.content_type, "inode/directory");
         assert_eq!(folder.type_name, "Folder");
+        assert_eq!(listed(dir.path(), "link").type_name, "Folder", "a link to a folder opens as the folder");
+        assert_eq!(type_name(false, true, "text/plain", "a.txt"), "Shortcut");
+        assert_eq!(type_name(false, false, "application/octet-stream", "data.xyz"), "xyz File");
+        assert_eq!(type_name(false, false, "application/octet-stream", "README"), "File");
         assert!(listed(dir.path(), "link").is_symlink);
     }
 }

@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! What every File Explorer window shares in the one resident process: the pins and Favorites, the drives and
+//! their letters, the undo history, the view settings and the file index's location. Windows subscribe to changes
+//! (a pin added in one window shows in every sidebar; a drive plugged in shows everywhere, DRV-04).
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gtk::gio;
+use gtk::prelude::*;
+use neodesk_core::config;
+use neodesk_core::paths::XdgDirs;
+use neodesk_explorer_core::drives::{self, DriveInfo, LetterBook};
+use neodesk_explorer_core::pins::Pins;
+
+/// Something shared changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// Pinned folders or Favorites.
+    Pins,
+    /// Drives came or went.
+    Drives,
+    /// A view setting (hidden items, dot files).
+    View,
+    /// The palette (Ctrl+Alt+T, THEME-02).
+    Theme,
+    /// The undo history.
+    History,
+}
+
+/// Light or dark (Q2: dark by default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Palette {
+    /// Fluent's dark palette.
+    Dark,
+    /// Fluent's light palette.
+    Light,
+}
+
+impl Palette {
+    /// The CSS class that selects it (`fluent.css`).
+    #[must_use]
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Dark => "fluent-dark",
+            Self::Light => "fluent-light",
+        }
+    }
+}
+
+type Listener = Box<dyn Fn(Change)>;
+
+/// The shared state.
+pub struct Services {
+    /// The user's folders.
+    pub dirs: XdgDirs,
+    /// Pinned folders and Favorites.
+    pub pins: Pins,
+    /// The drives present now.
+    pub drives: RefCell<Vec<DriveInfo>>,
+    letters: RefCell<LetterBook>,
+    monitor: gio::VolumeMonitor,
+    /// "Show hidden items" (Files' default: off).
+    pub show_hidden: Cell<bool>,
+    /// "Show dot files" (Q12: off).
+    pub show_dot_files: Cell<bool>,
+    /// The palette.
+    pub palette: Cell<Palette>,
+    /// The undo history (OPS-05).
+    pub history: RefCell<neodesk_explorer_core::history::History>,
+    /// The file index (`neodesk-indexer`'s database) and its rules, when the config can be read.
+    pub index: Option<(PathBuf, neodesk_indexer::walker::Rules)>,
+    /// NeoDesk's config (accent, wallpaper).
+    pub config: RefCell<config::Config>,
+    /// A problem found while starting (a garbled state file): shown once, never fatal.
+    pub problems: RefCell<Vec<String>>,
+    listeners: RefCell<Vec<Listener>>,
+    watches: RefCell<Vec<gio::FileMonitor>>,
+}
+
+impl Services {
+    /// Read everything shared; nothing here is fatal (a missing or garbled file is reported and replaced).
+    #[must_use]
+    pub fn new(dirs: XdgDirs) -> Rc<Self> {
+        let mut problems = Vec::new();
+        let cfg = match config::load(&dirs.config_file()) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                problems.push(err.to_string());
+                config::Config::default()
+            }
+        };
+        let letters = LetterBook::open(&dirs).unwrap_or_else(|err| {
+            problems.push(format!("drive letters: {err}"));
+            LetterBook::empty(dirs.state_home.join("neodesk/explorer/drive-letters"))
+        });
+        if let Some(problem) = &letters.problem {
+            problems.push(format!("{problem}; the drive letters start afresh"));
+        }
+        let index = neodesk_indexer::walker::rules_from(&cfg, &dirs.home)
+            .ok()
+            .map(|rules| (dirs.cache_dir().join(neodesk_indexer::store::DB_NAME), rules));
+        let services = Rc::new(Self {
+            pins: Pins::of(&dirs),
+            drives: RefCell::default(),
+            letters: RefCell::new(letters),
+            monitor: gio::VolumeMonitor::get(),
+            show_hidden: Cell::new(false),
+            show_dot_files: Cell::new(false),
+            palette: Cell::new(Palette::Dark),
+            history: RefCell::default(),
+            index,
+            config: RefCell::new(cfg),
+            problems: RefCell::new(problems),
+            listeners: RefCell::default(),
+            watches: RefCell::default(),
+            dirs,
+        });
+        services.refresh_drives();
+        Self::follow(&services);
+        services
+    }
+
+    fn follow(this: &Rc<Self>) {
+        for signal in
+            ["mount-added", "mount-removed", "mount-changed", "volume-added", "volume-removed", "volume-changed"]
+        {
+            let weak = Rc::downgrade(this);
+            this.monitor.connect_local(signal, false, move |_| {
+                if let Some(services) = weak.upgrade() {
+                    services.refresh_drives();
+                    services.notify(Change::Drives);
+                }
+                None
+            });
+        }
+        for path in [this.pins.bookmarks.clone(), this.pins.favorites.clone()] {
+            let Ok(watch) =
+                gio::File::for_path(&path).monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+            else {
+                continue;
+            };
+            let weak = Rc::downgrade(this);
+            watch.connect_changed(move |_, _, _, event| {
+                if matches!(
+                    event,
+                    gio::FileMonitorEvent::ChangesDoneHint
+                        | gio::FileMonitorEvent::Deleted
+                        | gio::FileMonitorEvent::Created
+                ) && let Some(services) = weak.upgrade()
+                {
+                    services.notify(Change::Pins);
+                }
+            });
+            this.watches.borrow_mut().push(watch);
+        }
+    }
+
+    /// List the drives again (and keep their letters).
+    pub fn refresh_drives(&self) {
+        let mut book = self.letters.borrow_mut();
+        let found = drives::discover(&self.monitor, &mut book);
+        if let Err(err) = book.save() {
+            self.problems.borrow_mut().push(format!("drive letters could not be saved: {err}"));
+        }
+        self.drives.replace(found);
+    }
+
+    /// Be told about changes.
+    pub fn listen(&self, listener: impl Fn(Change) + 'static) {
+        self.listeners.borrow_mut().push(Box::new(listener));
+    }
+
+    /// Tell everyone about a change.
+    pub fn notify(&self, change: Change) {
+        // listeners may register more (a new window): call a snapshot
+        let count = self.listeners.borrow().len();
+        for index in 0..count {
+            let listeners = self.listeners.borrow();
+            if let Some(listener) = listeners.get(index) {
+                listener(change);
+            }
+        }
+    }
+
+    /// The accent (Q3: the NeoDesk theme's accent).
+    #[must_use]
+    pub fn accent(&self) -> String {
+        neodesk_core::theme::model::builtin(&self.config.borrow().appearance.theme)
+            .or_else(|_| neodesk_core::theme::model::builtin("rose-gold"))
+            .map_or_else(|_| "#0078D4".to_owned(), |theme| theme.accent.hex())
+    }
+
+    /// The file index to ask for a search under `folder`, when the index covers it.
+    #[must_use]
+    pub fn index_for(&self, folder: &std::path::Path) -> Option<PathBuf> {
+        let (db, rules) = self.index.as_ref()?;
+        neodesk_explorer_core::search::indexed(folder, rules).then(|| db.clone())
+    }
+}

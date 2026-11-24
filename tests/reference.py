@@ -274,6 +274,8 @@ FLUENT_ICONS = Upstream(
         "assets/Square/SVG/ic_fluent_square_16_regular.svg",
         "assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg",
         "assets/Dismiss/SVG/ic_fluent_dismiss_16_regular.svg",
+        "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg",
+        "assets/More Horizontal/SVG/ic_fluent_more_horizontal_16_regular.svg",
     ),
 )
 

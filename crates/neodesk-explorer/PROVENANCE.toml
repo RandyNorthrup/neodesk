@@ -10,7 +10,15 @@ path = "crates/neodesk-explorer/examples/spike_mica.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/app.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/chrome.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/dialogs.rs"
 licence = "MIT"
 
 [[file]]
@@ -22,11 +30,27 @@ path = "crates/neodesk-explorer/src/icons.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/jobs.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/lib.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/main.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/mica.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/model.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/properties.rs"
 licence = "MIT"
 
 [[file]]
@@ -47,11 +71,19 @@ path = "src/Files.App/Strings/en-US/Resources.resw"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/style.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/tab.rs"
 licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/views.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/window.rs"
 licence = "MIT"
 
 [[file]]

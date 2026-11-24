@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Randy Northrup
 
 //! The Drives section and widget (SB-07, HOME-03, DRV-01, DRV-04): the system drive and every drive GIO's volume
-//! monitor shows (udisks2 sticks and disks, GVfs phones, cameras and network mounts), each with its Windows letter
+//! monitor shows (`udisks2` sticks and disks, `GVfs` phones, cameras and network mounts), each with its Windows letter
 //! (NAV-13, [`crate::drive_letters`]) and how full it is.
 //!
 //! Which mounts are drives follows reports/files-spike-drive-letters.md: the root filesystem is C:; GIO's
@@ -41,7 +41,7 @@ pub enum DriveKind {
     Removable,
     /// A network share.
     Network,
-    /// A phone or camera (GVfs MTP/PTP).
+    /// A phone or camera (`GVfs`' MTP and PTP back ends).
     Device,
 }
 
@@ -118,7 +118,10 @@ fn mount_table(text: &str) -> Vec<Mounted> {
             let (before, _) = line.split_once(" - ")?;
             let fields: Vec<&str> = before.split(' ').collect();
             let (major, minor) = fields.get(2)?.split_once(':')?;
-            Some(Mounted { device: (major.parse().ok()?, minor.parse().ok()?), point: PathBuf::from(unescape(fields.get(4)?)) })
+            Some(Mounted {
+                device: (major.parse().ok()?, minor.parse().ok()?),
+                point: PathBuf::from(unescape(fields.get(4)?)),
+            })
         })
         .collect()
 }
@@ -183,6 +186,12 @@ impl LetterBook {
         }
     }
 
+    /// No letters yet, kept at `path` (used when the state file could not be read at all).
+    #[must_use]
+    pub fn empty(path: PathBuf) -> Self {
+        Self { path, letters: Letters::default(), problem: None }
+    }
+
     /// Write the letters back.
     ///
     /// # Errors
@@ -203,7 +212,11 @@ fn kind_of(drive: Option<&gio::Drive>, root: Option<&gio::File>) -> DriveKind {
             _ => {}
         }
     }
-    if drive.is_some_and(|d| d.is_removable() || d.is_media_removable()) { DriveKind::Removable } else { DriveKind::Fixed }
+    if drive.is_some_and(|d| d.is_removable() || d.is_media_removable()) {
+        DriveKind::Removable
+    } else {
+        DriveKind::Fixed
+    }
 }
 
 /// Every drive present now, in Files' order (C: first, then by letter), each given its letter (the book is
@@ -304,7 +317,7 @@ mod tests {
         assert_eq!(table.len(), 2);
         assert_eq!(table[0].device, (8, 2));
         assert_eq!(table[1].point, PathBuf::from("/run/media/u/USB DISK"));
-        assert_eq!(split((8 << 8) | 17), (8, 17));
+        assert_eq!(split(0x811), (8, 17));
     }
 
     #[test]

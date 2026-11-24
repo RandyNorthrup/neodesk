@@ -1,0 +1,472 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 Randy Northrup */
+/* File Explorer's structure: which widget takes which of Files' values. Every size, spacing, radius, font and colour
+   is a token from fluent.css (generated from tests/conformance/files_look_spec.json, never retyped here); this file
+   only says where each goes. Literal 0 and 100% are the only numbers. */
+
+window.explorer {
+  background: transparent;
+  color: var(--TextFillColorPrimaryBrush);
+  font-family: var(--ContentControlThemeFontFamily);
+  font-size: var(--ControlContentThemeFontSize);
+  -gtk-icon-palette: success var(--ThemedIconAccentBrush), warning var(--ThemedIconAltBrush), error var(--ThemedIconAccentContrastBrush);
+}
+
+window.explorer.csd {
+  border-radius: var(--OverlayCornerRadius);
+}
+
+/* Reset: File Explorer is drawn from Files' values alone, never from the desktop's GTK theme (THEME-01: "not
+   restyled as NeoDesk"), so the theme's frames, fills and backdrop dimming are taken off first. */
+window.explorer button,
+window.explorer menubutton > button,
+window.explorer entry,
+window.explorer dropdown > button {
+  background: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  color: inherit;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}
+
+window.explorer listview,
+window.explorer columnview,
+window.explorer gridview,
+window.explorer list,
+window.explorer scrolledwindow,
+window.explorer viewport,
+window.explorer stack,
+window.explorer paned > separator,
+window.explorer expander-widget {
+  background: none;
+  color: inherit;
+  box-shadow: none;
+}
+
+window.explorer label:backdrop,
+window.explorer image:backdrop,
+window.explorer button:backdrop,
+window.explorer row:backdrop {
+  color: inherit;
+}
+
+window.explorer button:focus-visible,
+window.explorer row:focus-visible {
+  outline: 2px solid var(--TextFillColorPrimaryBrush);
+  outline-offset: -2px;
+}
+
+.explorer-root {
+  background: var(--window-background);
+}
+
+/* ── Title bar and tabs (TabBar.xaml, WinUI TabView) ───────────────────────────────────────────────────────────── */
+.explorer-titlebar {
+  background: var(--tabbar-strip-background);
+  padding: var(--tabbar-strip-margin);
+}
+
+.explorer-tab {
+  min-height: var(--tab-min-height);
+  padding: var(--tab-padding);
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
+  background: var(--tab-background);
+  color: var(--TabViewItemHeaderForeground);
+  border-style: solid;
+  border-width: var(--tab-border-width);
+  border-color: var(--tab-border-colour);
+}
+
+.explorer-tab:hover {
+  background: var(--tab-background-hover);
+  color: var(--tab-foreground-hover);
+}
+
+.explorer-tab:active {
+  background: var(--tab-background-pressed);
+  color: var(--tab-foreground-pressed);
+}
+
+.explorer-tab.selected {
+  background: var(--tab-background-selected);
+  color: var(--tab-foreground-selected);
+  font-weight: var(--tab-font-weight-selected);
+  border-width: var(--tab-border-width-selected);
+  border-color: var(--tab-border-colour-selected);
+  padding: var(--tab-padding-selected);
+}
+
+.explorer-tab:focus-visible {
+  outline: 2px solid var(--TextFillColorPrimaryBrush);
+  outline-offset: -2px;
+}
+
+.explorer-tab-icon {
+  min-width: var(--tab-icon-width);
+  min-height: var(--tab-icon-height);
+  -gtk-icon-size: var(--tab-icon-width);
+  margin: var(--tab-icon-margin);
+}
+
+.explorer-tab-close {
+  margin: var(--tab-close-button-margin);
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: var(--ControlCornerRadius);
+}
+
+.explorer-tab-close:hover {
+  background: var(--tab-close-button-hover);
+}
+
+.explorer-tab.selected .explorer-tab-close {
+  background: var(--tab-close-background-selected);
+  color: var(--tab-close-foreground-selected);
+}
+
+.explorer-tab-add,
+.explorer-caption {
+  min-width: var(--tabbar-add-button-width);
+  min-height: var(--tabbar-add-button-height);
+  padding: 0;
+  border-radius: var(--tabbar-add-button-radius);
+  background: transparent;
+  color: var(--nav-button-foreground);
+}
+
+.explorer-tab-add:hover,
+.explorer-caption:hover {
+  background: var(--nav-button-background-hover);
+}
+
+.explorer-caption-close:hover {
+  background: var(--SystemFillColorCriticalBrush);
+}
+
+/* ── Navigation toolbar and Omnibar (NavigationToolbar.xaml, Omnibar.xaml, BreadcrumbBar.xaml) ─────────────────── */
+.explorer-navbar {
+  min-height: var(--nav-bar-height);
+  padding: var(--nav-bar-padding);
+  background: var(--nav-bar-background);
+  border-spacing: var(--nav-bar-spacing);
+}
+
+.explorer-nav-button {
+  min-width: var(--nav-button-width);
+  min-height: var(--nav-button-height);
+  padding: 0;
+  border-radius: var(--nav-button-radius);
+  background: transparent;
+  color: var(--nav-button-foreground);
+}
+
+.explorer-nav-button:hover {
+  background: var(--nav-button-background-hover);
+  color: var(--nav-button-foreground-hover);
+}
+
+.explorer-nav-button:active {
+  background: var(--nav-button-background-pressed);
+  color: var(--nav-button-foreground-pressed);
+}
+
+.explorer-nav-button:disabled {
+  color: var(--nav-button-foreground-disabled);
+}
+
+.explorer-omnibar {
+  min-height: var(--omnibar-height);
+  border-radius: var(--omnibar-radius);
+  background: var(--omnibar-background);
+  color: var(--omnibar-foreground);
+  border-style: solid;
+  border-width: var(--omnibar-border-width);
+  border-image-source: var(--omnibar-border-colour);
+  border-image-slice: 1;
+}
+
+.explorer-omnibar entry {
+  min-height: var(--omnibar-mode-height);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  outline: none;
+}
+
+.explorer-omnibar-mode {
+  min-width: var(--omnibar-mode-button-width);
+  min-height: var(--omnibar-mode-height);
+  margin: var(--omnibar-mode-button-margin);
+  border-radius: var(--omnibar-mode-radius);
+  padding: 0;
+  background: transparent;
+}
+
+.explorer-crumb {
+  min-height: var(--breadcrumb-item-height);
+  padding: var(--breadcrumb-item-padding);
+  border-radius: var(--breadcrumb-item-radius);
+  background: var(--breadcrumb-item-background);
+  color: var(--breadcrumb-item-foreground);
+  font-size: var(--breadcrumb-item-font-size);
+  font-weight: var(--breadcrumb-item-font-weight);
+}
+
+.explorer-crumb:hover,
+.explorer-crumb-chevron:hover,
+.explorer-crumb-ellipsis:hover {
+  background: var(--nav-button-background-hover);
+}
+
+.explorer-crumb-chevron,
+.explorer-crumb-ellipsis {
+  padding: var(--breadcrumb-chevron-padding);
+  margin: var(--breadcrumb-chevron-margin);
+  border-radius: var(--breadcrumb-chevron-radius);
+  min-height: var(--breadcrumb-item-height);
+  min-width: 0;
+  background: transparent;
+  -gtk-icon-size: var(--breadcrumb-chevron-size);
+}
+
+/* ── Command toolbar (Toolbar.xaml, WinUI AppBarButton) ─────────────────────────────────────────────────────────── */
+.explorer-toolbar {
+  margin: var(--main-toolbar-margin);
+  padding: var(--toolbar-commandbar-padding);
+  border-radius: var(--toolbar-radius);
+  background: var(--toolbar-background);
+  border-style: solid;
+  border-width: var(--toolbar-border-width);
+  border-color: var(--toolbar-border-colour);
+  color: var(--toolbar-commandbar-foreground);
+  min-height: var(--appbar-button-compact-min-height);
+}
+
+.explorer-appbar,
+.explorer-appbar-labelled > button,
+button.explorer-appbar-labelled {
+  min-height: var(--appbar-button-compact-min-height);
+  padding: var(--toolbar-button-padding);
+  border-radius: var(--appbar-button-radius);
+  background: var(--appbar-button-background);
+  color: var(--appbar-button-foreground);
+}
+
+.explorer-appbar:hover,
+.explorer-appbar-labelled > button:hover,
+button.explorer-appbar-labelled:hover {
+  background: var(--toolbar-button-background-hover);
+  color: var(--appbar-button-foreground-hover);
+}
+
+.explorer-appbar:active,
+.explorer-appbar-labelled > button:active,
+button.explorer-appbar-labelled:active {
+  background: var(--toolbar-button-background-pressed);
+  color: var(--appbar-button-foreground-pressed);
+}
+
+.explorer-appbar:disabled,
+button.explorer-appbar-labelled:disabled {
+  color: var(--appbar-button-foreground-disabled);
+}
+
+.explorer-appbar-content > label {
+  font-size: var(--appbar-button-label-size);
+  margin: var(--appbar-button-label-right-margin);
+}
+
+.explorer-appbar-separator {
+  background: var(--sidebar-footer-divider-colour);
+  margin: var(--sidebar-footer-divider-margin);
+}
+
+/* ── Sidebar (SidebarStyles.xaml) ──────────────────────────────────────────────────────────────────────────────── */
+.explorer-sidebar-pane {
+  min-width: var(--sidebar-width);
+  padding: var(--sidebar-scroller-padding);
+}
+
+.explorer-sidebar,
+.explorer-sidebar > row {
+  background: transparent;
+}
+
+.explorer-sidebar {
+  margin: var(--sidebar-items-margin);
+}
+
+.explorer-sidebar > row {
+  min-height: var(--sidebar-item-height);
+  margin: var(--sidebar-item-margin);
+  padding: var(--sidebar-item-padding);
+  border-radius: var(--sidebar-item-radius);
+  border-style: solid;
+  border-width: var(--sidebar-item-border-width);
+  border-color: transparent;
+  background: var(--sidebar-item-background);
+}
+
+.explorer-sidebar > row:hover {
+  background: var(--sidebar-item-background-hover);
+  border-color: var(--sidebar-item-border-hover);
+}
+
+.explorer-sidebar > row:active {
+  background: var(--sidebar-item-background-pressed);
+}
+
+.explorer-sidebar > row:selected {
+  background: var(--sidebar-item-background-selected);
+  border-color: var(--sidebar-item-border-selected);
+  box-shadow: inset var(--sidebar-item-indicator-width) 0 0 0 var(--sidebar-item-indicator-colour);
+}
+
+.explorer-sidebar > row:selected:hover {
+  background: var(--sidebar-item-background-selected-hover);
+}
+
+.explorer-sidebar-item > image {
+  -gtk-icon-size: var(--sidebar-item-icon-size);
+  margin: var(--sidebar-item-icon-margin);
+}
+
+.explorer-sidebar-item > label {
+  margin: var(--sidebar-item-label-margin);
+  font-size: var(--BodyTextBlockFontSize);
+}
+
+.explorer-sidebar-header > label {
+  margin: var(--sidebar-section-label-margin);
+  font-weight: var(--sidebar-section-label-weight);
+}
+
+.explorer-sidebar-header > image {
+  -gtk-icon-size: var(--sidebar-item-chevron-size);
+  color: var(--sidebar-item-chevron-foreground);
+}
+
+/* ── Details and Grid (DetailsLayoutPage.xaml, GridLayoutPage.xaml) ─────────────────────────────────────────────── */
+.explorer-content {
+  padding: var(--main-content-padding);
+  min-width: var(--main-content-min-width);
+}
+
+.explorer-layout,
+.explorer-details,
+.explorer-grid {
+  background: transparent;
+}
+
+.explorer-details {
+  padding: var(--details-list-padding);
+}
+
+.explorer-details > header > button {
+  min-height: var(--details-header-height);
+  padding: var(--details-header-padding);
+  background: transparent;
+  border-style: solid;
+  border-width: var(--details-header-border-width);
+  border-color: var(--details-header-border-colour);
+  font-size: var(--details-column-font-size);
+}
+
+.explorer-details > listview > row,
+.explorer-grid > child {
+  border-radius: var(--ControlCornerRadius);
+  background: transparent;
+}
+
+.explorer-details > listview > row:hover,
+.explorer-grid > child:hover {
+  background: var(--SubtleFillColorSecondaryBrush);
+}
+
+.explorer-details > listview > row:selected,
+.explorer-grid > child:selected {
+  background: var(--SubtleFillColorSecondaryBrush);
+  box-shadow: inset var(--sidebar-item-indicator-width) 0 0 0 var(--sidebar-item-indicator-colour);
+}
+
+.explorer-name-cell > stack > label {
+  margin: var(--details-name-padding);
+  font-size: var(--details-name-font-size);
+}
+
+.explorer-detail-cell {
+  margin: var(--details-size-padding);
+  font-size: var(--details-name-font-size);
+  opacity: var(--details-column-opacity);
+}
+
+.explorer-message {
+  margin: var(--details-empty-margin);
+  color: var(--TextFillColorSecondaryBrush);
+}
+
+/* ── Status bar (StatusBar.xaml) ───────────────────────────────────────────────────────────────────────────────── */
+.explorer-statusbar {
+  min-height: var(--statusbar-min-height);
+  padding: var(--statusbar-padding);
+  border-spacing: var(--statusbar-info-spacing);
+  color: var(--statusbar-text-foreground);
+  font-size: var(--statusbar-text-size);
+}
+
+/* ── Menus and flyouts (WinUI MenuFlyout over Acrylic) ─────────────────────────────────────────────────────────── */
+window.explorer popover > contents,
+window.explorer-dialog {
+  background: var(--AcrylicBackgroundFillColorDefaultBrush-TintColor);
+  border-radius: var(--OverlayCornerRadius);
+  color: var(--MenuFlyoutItemForeground);
+}
+
+window.explorer popover modelbutton {
+  padding: var(--MenuFlyoutItemThemePadding);
+  border-radius: var(--ControlCornerRadius);
+  background: var(--MenuFlyoutItemBackground);
+}
+
+window.explorer popover modelbutton:hover {
+  background: var(--MenuFlyoutItemBackgroundPointerOver);
+  color: var(--MenuFlyoutItemForegroundPointerOver);
+}
+
+/* ── Home (HomePage.xaml and its widgets) ──────────────────────────────────────────────────────────────────────── */
+.explorer-home-header {
+  font-weight: var(--sidebar-section-label-weight);
+}
+
+.explorer-card-button {
+  background: var(--CardBackgroundFillColorDefaultBrush);
+  border-radius: var(--OverlayCornerRadius);
+}
+
+.explorer-card-button:hover {
+  background: var(--ControlFillColorSecondaryBrush);
+}
+
+.explorer-card-detail {
+  color: var(--TextFillColorSecondaryBrush);
+  font-size: var(--CaptionTextBlockFontSize);
+}
+
+.explorer-drive-bar > trough,
+.explorer-drive-full > trough {
+  background: var(--ControlStrokeColorDefaultBrush);
+  border: none;
+  box-shadow: none;
+}
+
+.explorer-drive-bar > trough > block.filled {
+  background: var(--AccentFillColorDefaultBrush);
+}
+
+.explorer-drive-full > trough > block.filled {
+  background: var(--SystemFillColorCriticalBrush);
+}

@@ -16,7 +16,8 @@ use std::path::Path;
 use gio::prelude::*;
 
 const HIDDEN_LIST: &str = ".hidden";
-const MEASURE_ATTRIBUTES: &str = "standard::name,standard::type,standard::size,standard::allocated-size,standard::is-symlink";
+const MEASURE_ATTRIBUTES: &str =
+    "standard::name,standard::type,standard::size,standard::allocated-size,standard::is-symlink";
 const WRITE_BITS: u32 = 0o222;
 const OWNER_WRITE: u32 = 0o200;
 /// Report progress after this many items (and at the end).
@@ -44,7 +45,8 @@ pub fn measure(items: &[gio::File], cancellable: &gio::Cancellable, mut progress
         if cancellable.is_cancelled() {
             break;
         }
-        let Ok(info) = file.query_info(MEASURE_ATTRIBUTES, gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS, Some(cancellable))
+        let Ok(info) =
+            file.query_info(MEASURE_ATTRIBUTES, gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS, Some(cancellable))
         else {
             continue;
         };
@@ -52,9 +54,11 @@ pub fn measure(items: &[gio::File], cancellable: &gio::Cancellable, mut progress
             if !selected {
                 totals.folders += 1;
             }
-            if let Ok(children) =
-                file.enumerate_children(MEASURE_ATTRIBUTES, gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS, Some(cancellable))
-            {
+            if let Ok(children) = file.enumerate_children(
+                MEASURE_ATTRIBUTES,
+                gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+                Some(cancellable),
+            ) {
                 while let Ok(Some(child)) = children.next_file(Some(cancellable)) {
                     if child.file_type() == gio::FileType::Directory && !child.is_symlink() {
                         pending.push((file.child(child.name()), false));
@@ -128,7 +132,7 @@ pub fn set_hidden(path: &Path, hidden: bool) -> io::Result<()> {
     };
     let name = name.to_string_lossy().into_owned();
     let mut names = hidden_names(folder)?;
-    let had = names.iter().any(|n| *n == name);
+    let had = names.contains(&name);
     if had == hidden {
         return Ok(());
     }

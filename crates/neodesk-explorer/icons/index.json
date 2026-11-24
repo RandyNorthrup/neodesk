@@ -617,6 +617,16 @@
    "size": "16",
    "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
   },
+  "explorer-glyph-chevron-symbolic.svg": {
+   "role": "chevron",
+   "size": "12",
+   "source": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg"
+  },
+  "explorer-glyph-more-symbolic.svg": {
+   "role": "more",
+   "size": "16",
+   "source": "assets/More Horizontal/SVG/ic_fluent_more_horizontal_16_regular.svg"
+  },
   "explorer-grouping-filled-symbolic.svg": {
    "drawing": "FilledIconData",
    "key": "App.ThemedIcons.Grouping",

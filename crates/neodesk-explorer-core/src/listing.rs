@@ -109,7 +109,8 @@ mod tests {
             std::fs::write(dir.path().join(format!("f{i}.txt")), b"").unwrap();
         }
         let mut chunks = Vec::new();
-        let listed = list(&gio::File::for_path(dir.path()), &gio::Cancellable::new(), |c| chunks.push(c.len())).unwrap();
+        let listed =
+            list(&gio::File::for_path(dir.path()), &gio::Cancellable::new(), |c| chunks.push(c.len())).unwrap();
         assert_eq!(listed, count);
         assert_eq!(chunks.iter().sum::<usize>(), count);
         assert!(chunks.len() >= 3, "{chunks:?}");

@@ -1,0 +1,1589 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! A File Explorer window (WIN-01, WIN-02, Files' `MainPage.xaml`): tabs in the title bar, the navigation toolbar,
+//! the sidebar beside the command toolbar and the tab's page, and the status bar. Everything the user can do is a
+//! window action (`win.*`), shared by the toolbar, the menus and the keys (KEY-01…41), so each works from the
+//! keyboard (AC-FILES-1-10).
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+use neodesk_core::compositor::hyprland::Hyprland;
+use neodesk_core::launching;
+use neodesk_explorer_core::address::{self, Place};
+use neodesk_explorer_core::item::Item;
+use neodesk_explorer_core::location::Location;
+use neodesk_explorer_core::operations::{self, Operation, Request};
+use neodesk_explorer_core::options::{SortDirection, SortOption};
+use neodesk_explorer_core::size;
+use neodesk_explorer_core::sorting::SortSettings;
+
+use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
+use crate::dialogs;
+use crate::home::HomePage;
+use crate::jobs::{self, Purpose, StatusCenter};
+use crate::mica::Mica;
+use crate::properties;
+use crate::services::{Change, Palette, Services};
+use crate::sidebar::{self, Entry, Sidebar};
+use crate::strings;
+use crate::tab::{self, Layout, Tab};
+use crate::views::SIZE_UNIT;
+
+/// Kitty: the terminal OPS-22 opens ("Open in Terminal").
+const TERMINAL: &str = "kitty";
+const COPIED_FILES: &str = "x-special/gnome-copied-files";
+const URI_LIST: &str = "text/uri-list";
+const CLIPBOARD_LIMIT: usize = 4 * 1024 * 1024;
+const TAB_KEYS: u32 = 9;
+const DEFAULT_WIDTH: i32 = 1100;
+const DEFAULT_HEIGHT: i32 = 700;
+/// Files' `Constants.UI` sidebar limits: 180 px to the XAML's 480 px (Phase 0 chose the XAML's maximum).
+const SIDEBAR_MIN: i32 = 180;
+const SIDEBAR_MAX: i32 = 480;
+const SIDEBAR_WIDTH: i32 = 240;
+
+/// One tab of the window and what draws it.
+struct Open {
+    tab: Rc<Tab>,
+    button: TabButton,
+    home: HomePage,
+}
+
+/// What a window asks the resident process for.
+pub trait Owner: 'static {
+    /// A new window showing `places` (Ctrl+N, "Open in new window").
+    fn new_window(&self, places: Vec<Place>);
+}
+
+/// A File Explorer window.
+#[allow(clippy::struct_field_names)] // `window.window`: the GTK window of a File Explorer window
+pub struct Window {
+    /// The GTK window.
+    pub window: gtk::ApplicationWindow,
+    services: Rc<Services>,
+    titlebar: TitleBar,
+    nav: NavBar,
+    command: CommandBar,
+    status: StatusBar,
+    sidebar: RefCell<Option<Rc<Sidebar>>>,
+    paned: gtk::Paned,
+    center: Rc<StatusCenter>,
+    pages: gtk::Stack,
+    tabs: RefCell<Vec<Open>>,
+    current: Cell<usize>,
+    closed: RefCell<Vec<Place>>,
+    owner: Weak<dyn Owner>,
+    minimised: RefCell<Option<(String, String)>>,
+    actions: gio::SimpleActionGroup,
+    steps: RefCell<Vec<Place>>,
+    mica: Rc<Mica>,
+    me: RefCell<Weak<Window>>,
+}
+
+impl Window {
+    /// A window showing `places` (Home when empty), each in its own tab.
+    pub fn new(
+        app: &gtk::Application,
+        services: &Rc<Services>,
+        owner: Weak<dyn Owner>,
+        places: Vec<Place>,
+    ) -> Rc<Self> {
+        let window = gtk::ApplicationWindow::builder()
+            .application(app)
+            .title(strings::APP_NAME)
+            .default_width(DEFAULT_WIDTH)
+            .default_height(DEFAULT_HEIGHT)
+            .build();
+        window.add_css_class("explorer");
+        window.add_css_class(services.palette.get().class());
+        // GTK draws the frame (rounded corners, resize edges); File Explorer draws the title bar itself.
+        let no_titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        no_titlebar.set_visible(false);
+        window.set_titlebar(Some(&no_titlebar));
+        let titlebar = TitleBar::new();
+        let nav = NavBar::new();
+        let command = CommandBar::new();
+        let status = StatusBar::new();
+        let pages = gtk::Stack::new();
+        pages.set_vexpand(true);
+        pages.set_hexpand(true);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.add_css_class("explorer-content");
+        content.append(&command.widget);
+        content.append(&pages);
+        content.append(&status.widget);
+        let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+        paned.set_end_child(Some(&content));
+        paned.set_position(SIDEBAR_WIDTH);
+        paned.set_shrink_start_child(false);
+        paned.set_resize_start_child(false);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.add_css_class("explorer-root");
+        root.append(&titlebar.widget);
+        root.append(&nav.widget);
+        root.append(&paned);
+        let mica = Mica::new(services);
+        let overlay = gtk::Overlay::builder().child(&mica.widget).build();
+        overlay.add_overlay(&root);
+        overlay.set_measure_overlay(&root, true);
+        window.set_child(Some(&overlay));
+        let center = StatusCenter::new(&nav.status, &nav.progress);
+        let this = Rc::new(Self {
+            window,
+            services: Rc::clone(services),
+            titlebar,
+            nav,
+            command,
+            status,
+            sidebar: RefCell::default(),
+            paned,
+            center,
+            pages,
+            tabs: RefCell::default(),
+            current: Cell::new(0),
+            closed: RefCell::default(),
+            owner,
+            minimised: RefCell::default(),
+            actions: gio::SimpleActionGroup::new(),
+            steps: RefCell::default(),
+            mica,
+            me: RefCell::default(),
+        });
+        this.me.replace(Rc::downgrade(&this));
+        this.mica.follow(&this.window);
+        let sidebar = Sidebar::new(services, &this);
+        sidebar.widget.set_size_request(SIDEBAR_MIN, -1);
+        this.paned.set_start_child(Some(&sidebar.widget));
+        this.paned.connect_position_notify(|paned| {
+            if paned.position() > SIDEBAR_MAX {
+                paned.set_position(SIDEBAR_MAX); // SB-01: 180 to 480 px
+            }
+        });
+        this.history_menus();
+        this.sidebar.replace(Some(sidebar));
+        this.install_actions();
+        this.install_keys();
+        this.connect_omnibar();
+        let weak = Rc::downgrade(&this);
+        services.listen(move |change| {
+            if let Some(window) = weak.upgrade() {
+                window.shared_changed(change);
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        this.window.connect_maximized_notify(move |w| {
+            if let Some(window) = weak.upgrade() {
+                window.titlebar.set_maximised(w.is_maximized());
+            }
+        });
+        if places.is_empty() {
+            this.add_tab(Place::Home, true);
+        }
+        for (index, place) in places.into_iter().enumerate() {
+            this.add_tab(place, index == 0);
+        }
+        this
+    }
+
+    fn me(&self) -> Option<Rc<Self>> {
+        self.me.borrow().upgrade()
+    }
+
+    // ── Tabs ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// The open tab.
+    #[must_use]
+    pub fn tab(&self) -> Option<Rc<Tab>> {
+        self.tabs.borrow().get(self.current.get()).map(|o| Rc::clone(&o.tab))
+    }
+
+    /// Open `place` in a new tab (selected when `select`).
+    pub fn add_tab(&self, place: Place, select: bool) {
+        let Some(me) = self.me() else { return };
+        let home = HomePage::new();
+        home.rebuild(&self.services, &me);
+        let tab = Tab::new(&self.services, home.widget.upcast_ref());
+        let button = TabButton::new(strings::HOME);
+        let weak = Rc::downgrade(&me);
+        tab.on_event(move |tab, event| {
+            if let Some(window) = weak.upgrade() {
+                window.tab_event(tab, event);
+            }
+        });
+        let click = gtk::GestureClick::builder().button(0).build();
+        let (weak, key) = (Rc::downgrade(&me), Rc::downgrade(&tab));
+        click.connect_pressed(move |gesture, _, _, _| {
+            let (Some(window), Some(tab)) = (weak.upgrade(), key.upgrade()) else { return };
+            match gesture.current_button() {
+                gdk::BUTTON_MIDDLE => window.close_tab_of(&tab),
+                gdk::BUTTON_PRIMARY => window.select_tab_of(&tab),
+                _ => {}
+            }
+        });
+        button.widget.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        let (weak, key) = (Rc::downgrade(&me), Rc::downgrade(&tab));
+        keys.connect_key_pressed(move |_, pressed, _, _| {
+            if matches!(pressed, gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space)
+                && let (Some(window), Some(tab)) = (weak.upgrade(), key.upgrade())
+            {
+                window.select_tab_of(&tab);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        button.widget.add_controller(keys);
+        let (weak, key) = (Rc::downgrade(&me), Rc::downgrade(&tab));
+        button.close.connect_clicked(move |_| {
+            if let (Some(window), Some(tab)) = (weak.upgrade(), key.upgrade()) {
+                window.close_tab_of(&tab);
+            }
+        });
+        self.titlebar.tabs.append(&button.widget);
+        self.pages.add_child(&tab.page);
+        self.tabs.borrow_mut().push(Open { tab: Rc::clone(&tab), button, home });
+        tab.navigate(place);
+        if select || self.tabs.borrow().len() == 1 {
+            self.select_tab(self.tabs.borrow().len() - 1);
+        }
+    }
+
+    fn index_of(&self, tab: &Rc<Tab>) -> Option<usize> {
+        self.tabs.borrow().iter().position(|o| Rc::ptr_eq(&o.tab, tab))
+    }
+
+    fn select_tab_of(&self, tab: &Rc<Tab>) {
+        if let Some(index) = self.index_of(tab) {
+            self.select_tab(index);
+        }
+    }
+
+    fn select_tab(&self, index: usize) {
+        let tabs = self.tabs.borrow();
+        let Some(open) = tabs.get(index) else { return };
+        self.current.set(index);
+        for (i, other) in tabs.iter().enumerate() {
+            other.button.set_selected(i == index);
+        }
+        self.pages.set_visible_child(&open.tab.page);
+        drop(tabs);
+        self.moved();
+        if let Some(tab) = self.tab() {
+            tab.focus_view();
+        }
+    }
+
+    fn close_tab_of(&self, tab: &Rc<Tab>) {
+        let Some(index) = self.index_of(tab) else { return };
+        let open = self.tabs.borrow_mut().remove(index);
+        self.closed.borrow_mut().push(open.tab.place());
+        self.titlebar.tabs.remove(&open.button.widget);
+        self.pages.remove(&open.tab.page);
+        let count = self.tabs.borrow().len();
+        if count == 0 {
+            self.window.close();
+            return;
+        }
+        let current = self.current.get();
+        self.select_tab(if current >= index { current.saturating_sub(1).min(count - 1) } else { current });
+    }
+
+    // ── What tabs report ───────────────────────────────────────────────────────────────────────────────────────
+
+    fn tab_event(&self, tab: &Rc<Tab>, event: tab::Event) {
+        let is_current = self.tab().is_some_and(|t| Rc::ptr_eq(&t, tab));
+        match event {
+            tab::Event::Moved => {
+                if let Some(index) = self.index_of(tab) {
+                    let tabs = self.tabs.borrow();
+                    tabs[index].button.set_title(&tab.title());
+                    tabs[index].button.icon.set_icon_name(Some(tab_icon(&tab.place())));
+                }
+                if is_current {
+                    self.moved();
+                }
+            }
+            tab::Event::Selection => {
+                if is_current {
+                    self.selection_changed();
+                }
+            }
+            tab::Event::Activated(item) => self.open_items(&[item]),
+            tab::Event::NewTab(place) => self.add_tab(place, false),
+            tab::Event::Menu(item, widget, x, y) => self.item_menu(item.as_deref(), &widget, x, y),
+            tab::Event::Rename(item, name) => self.rename(&item, &name),
+        }
+    }
+
+    /// The current tab moved: title, breadcrumbs, buttons, sidebar.
+    fn moved(&self) {
+        let Some(tab) = self.tab() else { return };
+        let place = tab.place();
+        self.window.set_title(Some(&format!("{} - {}", tab.title(), strings::APP_NAME)));
+        let (back, forward) = tab.can_go();
+        self.enable("back", back);
+        self.enable("forward", forward);
+        self.enable("up", tab.can_go_up());
+        self.command.in_recycle_bin(place.is_trash());
+        self.show_breadcrumbs(&place);
+        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+            sidebar.select(&place);
+        }
+        if !matches!(self.nav.omnibar.mode.visible_child_name().as_deref(), Some("search")) {
+            self.nav.omnibar.mode.set_visible_child_name("crumbs");
+        }
+        self.selection_changed();
+        self.sync_sort_state();
+    }
+
+    fn selection_changed(&self) {
+        let Some(tab) = self.tab() else { return };
+        let selected = tab.selected();
+        let size = (!selected.is_empty() && selected.iter().all(|i| !i.is_dir)).then(|| {
+            size::size_string(
+                i64::try_from(selected.iter().map(|i| i.size).sum::<u64>()).unwrap_or(i64::MAX),
+                SIZE_UNIT,
+            )
+        });
+        let place = tab.place();
+        let on_items = !matches!(place, Place::Home);
+        self.status.widget.set_visible(on_items);
+        self.status.show(tab.model.len(), selected.len(), size);
+        let any = !selected.is_empty();
+        for name in ["cut", "copy", "delete", "delete-permanently", "copy-path", "open"] {
+            self.enable(name, on_items && any);
+        }
+        self.enable("rename", on_items && selected.len() == 1 && !place.is_trash());
+        self.enable("properties", any || matches!(place, Place::Folder(_)));
+        self.enable("restore", place.is_trash() && any);
+        for name in ["paste", "new-folder", "new-file"] {
+            self.enable(name, matches!(place, Place::Folder(_)) && !place.is_trash());
+        }
+        let history = self.services.history.borrow();
+        let (undo, redo) = (history.can_undo(), history.can_redo());
+        drop(history);
+        self.enable("undo", undo);
+        self.enable("redo", redo);
+    }
+
+    fn show_breadcrumbs(&self, place: &Place) {
+        let steps = address::steps(place, &self.services.drives.borrow());
+        let names: Vec<String> = steps.iter().map(|s| s.name.clone()).collect();
+        let places: Rc<Vec<Place>> = Rc::new(steps.into_iter().map(|s| s.place).collect());
+        let (weak, targets) = (self.me.borrow().clone(), Rc::clone(&places));
+        let on_step: Rc<dyn Fn(usize)> = Rc::new(move |index| {
+            if let (Some(window), Some(place)) = (weak.upgrade(), targets.get(index))
+                && let Some(tab) = window.tab()
+            {
+                tab.navigate(place.clone());
+            }
+        });
+        let (weak, targets) = (self.me.borrow().clone(), Rc::clone(&places));
+        let on_chevron: crate::chrome::ChevronClick = Rc::new(move |index, widget| {
+            if let (Some(window), Some(place)) = (weak.upgrade(), targets.get(index)) {
+                window.subfolder_menu(place, widget);
+            }
+        });
+        self.nav.omnibar.show_steps(&names, &on_step, &on_chevron);
+        self.steps.replace(places.to_vec());
+    }
+
+    /// A breadcrumb's chevron: its subfolders (NAV-04).
+    fn subfolder_menu(&self, place: &Place, widget: &gtk::Widget) {
+        let Some(folder) = place.file() else { return };
+        let menu = gio::Menu::new();
+        if let Ok(children) = folder.enumerate_children(
+            "standard::name,standard::display-name,standard::type,standard::is-hidden",
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        ) {
+            let mut found: Vec<(String, String)> = Vec::new();
+            while let Ok(Some(info)) = children.next_file(gio::Cancellable::NONE) {
+                if info.file_type() == gio::FileType::Directory
+                    && (!info.is_hidden() || self.services.show_hidden.get())
+                {
+                    found.push((info.display_name().to_string(), folder.child(info.name()).uri().to_string()));
+                }
+            }
+            found.sort_by(|a, b| neodesk_explorer_core::natural::compare(&a.0, &b.0));
+            for (name, uri) in found {
+                let item = gio::MenuItem::new(Some(&name), None);
+                item.set_action_and_target_value(Some("win.go-uri"), Some(&uri.to_variant()));
+                menu.append_item(&item);
+            }
+        }
+        popup(&menu, widget, None);
+    }
+
+    /// Back's and Forward's history on a right click (NAV-01).
+    fn history_menus(&self) {
+        for (button, back) in [(&self.nav.back, true), (&self.nav.forward, false)] {
+            let secondary = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+            let weak = self.me.borrow().clone();
+            secondary.connect_pressed(move |gesture, _, _, _| {
+                let (Some(window), Some(widget)) = (weak.upgrade(), gesture.widget()) else { return };
+                let Some(tab) = window.tab() else { return };
+                let menu = gio::Menu::new();
+                for (steps, place) in tab.history(back).into_iter().enumerate() {
+                    let name = address::steps(&place, &window.services.drives.borrow())
+                        .last()
+                        .map(|s| s.name.clone())
+                        .unwrap_or_default();
+                    let item = gio::MenuItem::new(Some(&name), None);
+                    let action = if back { "win.back-steps" } else { "win.forward-steps" };
+                    item.set_action_and_target_value(
+                        Some(action),
+                        Some(&i32::try_from(steps + 1).unwrap_or(1).to_variant()),
+                    );
+                    menu.append_item(&item);
+                }
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                popup(&menu, &widget, None);
+            });
+            button.add_controller(secondary);
+        }
+    }
+
+    fn sync_sort_state(&self) {
+        let Some(tab) = self.tab() else { return };
+        let settings = tab.model.sort_settings();
+        let by = match settings.option {
+            SortOption::DateModified => "modified",
+            SortOption::DateCreated => "created",
+            SortOption::FileType => "type",
+            SortOption::Size => "size",
+            _ => "name",
+        };
+        self.set_state("sort-by", by);
+        self.set_state(
+            "sort-direction",
+            if settings.direction == SortDirection::Ascending { "ascending" } else { "descending" },
+        );
+        let folders = if settings.alongside {
+            "together"
+        } else if settings.files_first {
+            "files"
+        } else {
+            "folders"
+        };
+        self.set_state("sort-folders", folders);
+        self.set_state("layout", if tab.layout.get() == Layout::Grid { "grid" } else { "details" });
+    }
+
+    fn set_state(&self, name: &str, value: &str) {
+        if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_state(&value.to_variant());
+        }
+    }
+
+    fn enable(&self, name: &str, enabled: bool) {
+        if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(enabled);
+        }
+    }
+
+    fn shared_changed(&self, change: Change) {
+        match change {
+            Change::Pins | Change::Drives => {
+                if let (Some(me), Some(sidebar)) = (self.me(), self.sidebar.borrow().as_ref()) {
+                    sidebar.rebuild(&self.services);
+                    for open in self.tabs.borrow().iter() {
+                        open.home.rebuild(&self.services, &me);
+                    }
+                }
+                if let Some(tab) = self.tab() {
+                    self.show_breadcrumbs(&tab.place());
+                }
+            }
+            Change::View => {
+                for open in self.tabs.borrow().iter() {
+                    open.tab.view_settings_changed();
+                }
+            }
+            Change::Theme => {
+                let palette = self.services.palette.get();
+                self.window.remove_css_class(Palette::Dark.class());
+                self.window.remove_css_class(Palette::Light.class());
+                self.window.add_css_class(palette.class());
+            }
+            Change::History => self.selection_changed(),
+        }
+    }
+
+    // ── Opening ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// Open items as Enter does (OPS-18): folders in this tab, files with their default app.
+    fn open_items(&self, items: &[Rc<Item>]) {
+        let Some(tab) = self.tab() else { return };
+        let folders: Vec<&Rc<Item>> = items.iter().filter(|i| i.is_dir).collect();
+        if let [folder] = folders.as_slice()
+            && items.len() == 1
+        {
+            tab.navigate(Place::Folder(folder.target_uri.clone().unwrap_or_else(|| folder.uri.clone())));
+            return;
+        }
+        for (index, folder) in folders.iter().enumerate() {
+            let place = Place::Folder(folder.target_uri.clone().unwrap_or_else(|| folder.uri.clone()));
+            if index == 0 && items.len() == folders.len() {
+                tab.navigate(place);
+            } else {
+                self.add_tab(place, false);
+            }
+        }
+        for file in items.iter().filter(|i| !i.is_dir) {
+            self.open_file(&file.uri);
+        }
+    }
+
+    fn open_file(&self, uri: &str) {
+        if let Err(err) = launching::open_target(uri, &mut launching::spawn_here) {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string());
+        }
+    }
+
+    fn open_with(&self, app: &gio::AppInfo, items: &[Rc<Item>]) {
+        let files: Vec<String> = items.iter().map(|i| i.uri.clone()).collect();
+        let desktop_file = app.id().and_then(|id| gio_unix::DesktopAppInfo::new(&id)).and_then(|d| d.filename());
+        let result = if let Some(path) = desktop_file {
+            launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &files)
+                .map_err(|e| e.to_string())
+        } else {
+            let uris: Vec<&str> = files.iter().map(String::as_str).collect();
+            app.launch_uris(&uris, None::<&gio::AppLaunchContext>).map_err(|e| e.to_string())
+        };
+        if let Err(err) = result {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN_WITH, &err);
+        }
+    }
+
+    // ── File operations ────────────────────────────────────────────────────────────────────────────────────────
+
+    fn locations(items: &[Rc<Item>]) -> Vec<Location> {
+        items.iter().map(|i| Location::from_uri(&i.uri)).collect()
+    }
+
+    fn run(&self, request: Request) {
+        jobs::run(self.window.upcast_ref(), &self.center, &self.services, request, Purpose::New);
+    }
+
+    fn delete(&self, permanently: bool) {
+        let Some(tab) = self.tab() else { return };
+        let items = tab.selected();
+        if items.is_empty() {
+            return;
+        }
+        let in_bin = tab.place().is_trash();
+        let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+        let sources = Self::locations(&items);
+        let weak = self.me.borrow().clone();
+        dialogs::confirm_delete(self.window.upcast_ref(), &names, permanently || in_bin, move |answer| {
+            let (Some(window), Some(permanently)) = (weak.upgrade(), answer) else { return };
+            let operation = if permanently { Operation::DeletePermanently } else { Operation::Trash };
+            window.run(Request::new(operation, sources.clone(), None));
+        });
+    }
+
+    fn rename(&self, item: &Rc<Item>, name: &str) {
+        let old_extension = item.extension().to_owned();
+        let new_extension = name.rfind('.').filter(|at| *at > 0).map_or("", |at| &name[at + 1..]).to_owned();
+        let weak = self.me.borrow().clone();
+        let is_dir = item.is_dir;
+        let (item, name) = (Rc::clone(item), name.to_owned());
+        let go = move || {
+            let Some(window) = weak.upgrade() else { return };
+            match operations::rename(&Location::from_uri(&item.uri), &name) {
+                Ok((renamed, record)) => {
+                    jobs::record(&window.services, record);
+                    if let Some(tab) = window.tab() {
+                        tab.select_uris(&[renamed.uri().to_owned()]);
+                    }
+                }
+                Err(err) => dialogs::tell(window.window.upcast_ref(), strings::RENAME_FAILED, &err.message),
+            }
+        };
+        // SET-FLD-11: Files asks before an extension changes
+        if !is_dir && !old_extension.eq_ignore_ascii_case(&new_extension) {
+            dialogs::ask(self.window.upcast_ref(), strings::RENAME, strings::EXTENSION_CHANGE, move |yes| {
+                if yes {
+                    go();
+                }
+            });
+        } else {
+            go();
+        }
+    }
+
+    fn new_folder(&self) {
+        let Some(tab) = self.tab() else { return };
+        let Place::Folder(uri) = tab.place() else { return };
+        match operations::new_folder(&Location::from_uri(&uri)) {
+            Ok((made, record)) => {
+                jobs::record(&self.services, record);
+                // the monitor adds it; rename it in place once it is listed (Files starts renaming a new folder)
+                let (weak, target) = (Rc::downgrade(&tab), made.uri().to_owned());
+                glib::idle_add_local_once(move || {
+                    if let Some(tab) = weak.upgrade() {
+                        tab.begin_rename(&target);
+                    }
+                });
+            }
+            Err(err) => dialogs::tell(self.window.upcast_ref(), strings::NEW_FOLDER, &err.message),
+        }
+    }
+
+    fn new_file(&self) {
+        let Some(tab) = self.tab() else { return };
+        let Place::Folder(uri) = tab.place() else { return };
+        match operations::new_file(&Location::from_uri(&uri), strings::NEW_FILE) {
+            Ok((made, record)) => {
+                jobs::record(&self.services, record);
+                let (weak, target) = (Rc::downgrade(&tab), made.uri().to_owned());
+                glib::idle_add_local_once(move || {
+                    if let Some(tab) = weak.upgrade() {
+                        tab.begin_rename(&target);
+                    }
+                });
+            }
+            Err(err) => dialogs::tell(self.window.upcast_ref(), strings::NEW_FILE, &err.message),
+        }
+    }
+
+    fn to_clipboard(&self, cut: bool) {
+        let Some(tab) = self.tab() else { return };
+        let items = tab.selected();
+        if items.is_empty() {
+            return;
+        }
+        let uris: Vec<String> = items.iter().map(|i| i.uri.clone()).collect();
+        let copied = format!("{}\n{}", if cut { "cut" } else { "copy" }, uris.join("\n"));
+        let list: String = uris.iter().flat_map(|u| [u.as_str(), "\r\n"]).collect();
+        let text = items.iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n");
+        let provider = gdk::ContentProvider::new_union(&[
+            gdk::ContentProvider::for_bytes(COPIED_FILES, &glib::Bytes::from_owned(copied.into_bytes())),
+            gdk::ContentProvider::for_bytes(URI_LIST, &glib::Bytes::from_owned(list.into_bytes())),
+            gdk::ContentProvider::for_value(&text.to_value()),
+        ]);
+        let _ = self.window.clipboard().set_content(Some(&provider)); // a refused clipboard keeps what it had
+    }
+
+    fn paste(&self) {
+        let Some(tab) = self.tab() else { return };
+        let Place::Folder(destination) = tab.place() else { return };
+        let clipboard = self.window.clipboard();
+        let weak = self.me.borrow().clone();
+        glib::spawn_future_local(async move {
+            let Ok((stream, mime)) = clipboard.read_future(&[COPIED_FILES, URI_LIST], glib::Priority::DEFAULT).await
+            else {
+                return;
+            };
+            let mut bytes = Vec::new();
+            loop {
+                let Ok(chunk) = stream.read_bytes_future(CLIPBOARD_LIMIT, glib::Priority::DEFAULT).await else {
+                    return;
+                };
+                if chunk.is_empty() || bytes.len() > CLIPBOARD_LIMIT {
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let (cut, uris) = parse_clipboard(&text, mime.as_str() == COPIED_FILES);
+            if uris.is_empty() {
+                return;
+            }
+            let Some(window) = weak.upgrade() else { return };
+            let operation = if cut { Operation::Move } else { Operation::Copy };
+            let sources = uris.iter().map(|u| Location::from_uri(u)).collect();
+            window.run(Request::new(operation, sources, Some(Location::from_uri(&destination))));
+            if cut {
+                let _ = clipboard.set_content(None::<&gdk::ContentProvider>); // a cut is pasted once, as in Windows
+            }
+        });
+    }
+
+    fn copy_path(&self) {
+        let Some(tab) = self.tab() else { return };
+        let text = tab.selected().iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n");
+        self.window.clipboard().set_text(&text);
+    }
+
+    // ── Menus ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// The context menu for the selection (or the folder itself) (CTX-01, CTX-02).
+    fn item_menu(&self, item: Option<&Item>, widget: &gtk::Widget, x: f64, y: f64) {
+        let Some(tab) = self.tab() else { return };
+        let place = tab.place();
+        let menu = gio::Menu::new();
+        let section = |items: &[(&str, &str)]| {
+            let part = gio::Menu::new();
+            for (label, action) in items {
+                part.append(Some(label), Some(action));
+            }
+            part
+        };
+        match item {
+            Some(_) if place.is_trash() => {
+                menu.append_section(
+                    None,
+                    &section(&[(strings::RESTORE, "win.restore"), (strings::DELETE, "win.delete")]),
+                );
+                menu.append_section(None, &section(&[(strings::PROPERTIES, "win.properties")]));
+            }
+            Some(item) => {
+                menu.append_section(None, &open_section(item, &place));
+                menu.append_section(
+                    None,
+                    &section(&[
+                        (strings::CUT, "win.cut"),
+                        (strings::COPY, "win.copy"),
+                        (strings::COPY_PATH, "win.copy-path"),
+                    ]),
+                );
+                let pinned = self.services.pins.is_pinned(&item.uri).unwrap_or(false);
+                let favorite = self.services.pins.is_favorite(&item.uri).unwrap_or(false);
+                let pin = match (item.is_dir, pinned, favorite) {
+                    (true, true, _) => (strings::UNPIN_FROM_SIDEBAR, "win.unpin"),
+                    (true, false, _) => (strings::PIN_TO_SIDEBAR, "win.pin"),
+                    (false, _, true) => (strings::REMOVE_FROM_FAVORITES, "win.remove-favorite"),
+                    (false, _, false) => (strings::ADD_TO_FAVORITES, "win.add-favorite"),
+                };
+                menu.append_section(None, &section(&[pin]));
+                menu.append_section(
+                    None,
+                    &section(&[(strings::RENAME, "win.rename"), (strings::DELETE, "win.delete")]),
+                );
+                menu.append_section(None, &section(&[(strings::PROPERTIES, "win.properties")]));
+            }
+            None if place.is_trash() => {
+                menu.append_section(
+                    None,
+                    &section(&[
+                        (strings::EMPTY_RECYCLE_BIN, "win.empty-bin"),
+                        (strings::RESTORE_ALL, "win.restore-all"),
+                    ]),
+                );
+                menu.append_section(None, &section(&[(strings::REFRESH, "win.refresh")]));
+            }
+            None => {
+                let layout = section(&[(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]);
+                let sort = section(&[
+                    (strings::NAME, "win.sort-by::name"),
+                    (strings::DATE_MODIFIED, "win.sort-by::modified"),
+                    (strings::TYPE, "win.sort-by::type"),
+                    (strings::SIZE, "win.sort-by::size"),
+                ]);
+                let view = gio::Menu::new();
+                view.append_submenu(Some(strings::LAYOUT), &layout);
+                view.append_submenu(Some(strings::SORT), &sort);
+                view.append(Some(strings::REFRESH), Some("win.refresh"));
+                menu.append_section(None, &view);
+                let new = section(&[(strings::FOLDER, "win.new-folder"), (strings::NEW_FILE, "win.new-file")]);
+                let edit = gio::Menu::new();
+                edit.append(Some(strings::PASTE), Some("win.paste"));
+                edit.append(Some(strings::UNDO), Some("win.undo"));
+                edit.append(Some(strings::REDO), Some("win.redo"));
+                edit.append_submenu(Some(strings::NEW), &new);
+                menu.append_section(None, &edit);
+                menu.append_section(
+                    None,
+                    &section(&[
+                        (strings::OPEN_IN_TERMINAL, "win.open-terminal"),
+                        (strings::PROPERTIES, "win.properties"),
+                    ]),
+                );
+            }
+        }
+        popup(&menu, widget, Some((x, y)));
+    }
+
+    // ── Actions and keys ───────────────────────────────────────────────────────────────────────────────────────
+
+    fn add_action(&self, name: &str, run: impl Fn(&Rc<Self>) + 'static) {
+        let action = gio::SimpleAction::new(name, None);
+        let weak = self.me.borrow().clone();
+        action.connect_activate(move |_, _| {
+            if let Some(window) = weak.upgrade() {
+                run(&window);
+            }
+        });
+        self.actions.add_action(&action);
+    }
+
+    fn add_choice(&self, name: &str, initial: &str, run: impl Fn(&Rc<Self>, &str) + 'static) {
+        let action = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::STRING), &initial.to_variant());
+        let weak = self.me.borrow().clone();
+        action.connect_activate(move |action, value| {
+            if let (Some(window), Some(value)) = (weak.upgrade(), value.and_then(|v| v.str().map(str::to_owned))) {
+                action.set_state(&value.to_variant());
+                run(&window, &value);
+            }
+        });
+        self.actions.add_action(&action);
+    }
+
+    fn add_toggle(&self, name: &str, initial: bool, run: impl Fn(&Rc<Self>, bool) + 'static) {
+        let action = gio::SimpleAction::new_stateful(name, None, &initial.to_variant());
+        let weak = self.me.borrow().clone();
+        action.connect_activate(move |action, _| {
+            let now = !action.state().and_then(|s| s.get::<bool>()).unwrap_or(false);
+            action.set_state(&now.to_variant());
+            if let Some(window) = weak.upgrade() {
+                run(&window, now);
+            }
+        });
+        self.actions.add_action(&action);
+    }
+
+    fn add_with_text(&self, name: &str, run: impl Fn(&Rc<Self>, String) + 'static) {
+        let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+        let weak = self.me.borrow().clone();
+        action.connect_activate(move |_, value| {
+            if let (Some(window), Some(value)) = (weak.upgrade(), value.and_then(|v| v.str().map(str::to_owned))) {
+                run(&window, value);
+            }
+        });
+        self.actions.add_action(&action);
+    }
+
+    #[allow(clippy::too_many_lines)] // the window's command table, one entry per command
+    fn install_actions(&self) {
+        let tab_do = |f: fn(&Tab)| {
+            move |w: &Rc<Self>| {
+                if let Some(tab) = w.tab() {
+                    f(&tab);
+                }
+            }
+        };
+        self.add_action("back", tab_do(|t| t.go_back(1)));
+        self.add_action("forward", tab_do(|t| t.go_forward(1)));
+        self.add_action("up", tab_do(Tab::go_up));
+        self.add_action("refresh", tab_do(Tab::refresh));
+        self.add_action("new-tab", |w| w.add_tab(Place::Home, true));
+        self.add_action("close-tab", |w| {
+            if let Some(tab) = w.tab() {
+                w.close_tab_of(&tab);
+            }
+        });
+        self.add_action("reopen-tab", |w| {
+            let last = w.closed.borrow_mut().pop();
+            if let Some(place) = last {
+                w.add_tab(place, true);
+            }
+        });
+        self.add_action("next-tab", |w| {
+            let count = w.tabs.borrow().len();
+            if count > 0 {
+                w.select_tab((w.current.get() + 1) % count);
+            }
+        });
+        self.add_action("previous-tab", |w| {
+            let count = w.tabs.borrow().len();
+            if count > 0 {
+                w.select_tab((w.current.get() + count - 1) % count);
+            }
+        });
+        let go_tab = gio::SimpleAction::new("go-tab", Some(glib::VariantTy::INT32));
+        let weak = self.me.borrow().clone();
+        go_tab.connect_activate(move |_, value| {
+            if let (Some(window), Some(n)) = (weak.upgrade(), value.and_then(glib::Variant::get::<i32>)) {
+                let count = window.tabs.borrow().len();
+                // Ctrl+9 is the last tab, as in browsers and Files
+                let index = if n == 9 { count.saturating_sub(1) } else { usize::try_from(n - 1).unwrap_or(0) };
+                if index < count {
+                    window.select_tab(index);
+                }
+            }
+        });
+        self.actions.add_action(&go_tab);
+        let go_step = gio::SimpleAction::new("go-step", Some(glib::VariantTy::INT32));
+        let weak = self.me.borrow().clone();
+        go_step.connect_activate(move |_, value| {
+            if let (Some(window), Some(n)) = (weak.upgrade(), value.and_then(glib::Variant::get::<i32>)) {
+                let place = window.steps.borrow().get(usize::try_from(n).unwrap_or(usize::MAX)).cloned();
+                if let (Some(place), Some(tab)) = (place, window.tab()) {
+                    tab.navigate(place);
+                }
+            }
+        });
+        self.actions.add_action(&go_step);
+        for (name, back) in [("back-steps", true), ("forward-steps", false)] {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::INT32));
+            let weak = self.me.borrow().clone();
+            action.connect_activate(move |_, value| {
+                if let (Some(window), Some(n)) = (weak.upgrade(), value.and_then(glib::Variant::get::<i32>))
+                    && let Some(tab) = window.tab()
+                {
+                    let steps = usize::try_from(n).unwrap_or(1);
+                    if back { tab.go_back(steps) } else { tab.go_forward(steps) }
+                }
+            });
+            self.actions.add_action(&action);
+        }
+        self.add_with_text("go-uri", |w, uri| {
+            if let Some(tab) = w.tab() {
+                tab.navigate(Place::Folder(uri));
+            }
+        });
+        self.add_action("new-window", |w| {
+            if let Some(owner) = w.owner.upgrade() {
+                owner.new_window(Vec::new());
+            }
+        });
+        self.add_action("edit-path", |w| w.edit_path());
+        self.add_action("search", |w| w.start_search());
+        self.add_action("escape", |w| {
+            w.nav.omnibar.mode.set_visible_child_name("crumbs");
+            if let Some(tab) = w.tab() {
+                tab.focus_view();
+            }
+        });
+        self.add_action("new-folder", |w| w.new_folder());
+        self.add_action("new-file", |w| w.new_file());
+        self.add_action("cut", |w| w.to_clipboard(true));
+        self.add_action("copy", |w| w.to_clipboard(false));
+        self.add_action("paste", |w| w.paste());
+        self.add_action("copy-path", |w| w.copy_path());
+        self.add_action("rename", |w| {
+            if let Some(tab) = w.tab()
+                && let [item] = tab.selected().as_slice()
+            {
+                tab.begin_rename(&item.uri);
+            }
+        });
+        self.add_action("delete", |w| w.delete(false));
+        self.add_action("delete-permanently", |w| w.delete(true));
+        self.add_action("properties", |w| {
+            let Some(tab) = w.tab() else { return };
+            let mut items = tab.selected();
+            if items.is_empty()
+                && let Place::Folder(uri) = tab.place()
+                && let Ok(item) = neodesk_explorer_core::listing::item_at(&gio::File::for_uri(&uri))
+            {
+                items.push(Rc::new(item));
+            }
+            properties::show_items(w.window.upcast_ref(), &items);
+        });
+        self.add_action("open", |w| {
+            if let Some(tab) = w.tab() {
+                w.open_items(&tab.selected());
+            }
+        });
+        self.add_action("open-new-tab", |w| {
+            if let Some(tab) = w.tab() {
+                for item in tab.selected().iter().filter(|i| i.is_dir) {
+                    w.add_tab(Place::Folder(item.uri.clone()), false);
+                }
+            }
+        });
+        self.add_action("open-new-window", |w| {
+            if let (Some(tab), Some(owner)) = (w.tab(), w.owner.upgrade()) {
+                let places: Vec<Place> =
+                    tab.selected().iter().filter(|i| i.is_dir).map(|i| Place::Folder(i.uri.clone())).collect();
+                owner.new_window(places);
+            }
+        });
+        self.add_action("open-location", |w| {
+            if let Some(tab) = w.tab()
+                && let [item] = tab.selected().as_slice()
+                && let Some(parent) = gio::File::for_uri(&item.uri).parent()
+            {
+                tab.navigate_selecting(Place::Folder(parent.uri().to_string()), vec![item.uri.clone()]);
+            }
+        });
+        self.add_with_text("open-with", |w, id| {
+            if let (Some(tab), Some(app)) = (w.tab(), gio_unix::DesktopAppInfo::new(&id)) {
+                w.open_with(app.upcast_ref(), &tab.selected());
+            }
+        });
+        self.add_action("choose-app", |w| {
+            let Some(tab) = w.tab() else { return };
+            let items = tab.selected();
+            let Some(first) = items.first() else { return };
+            let (weak, content_type) = (Rc::downgrade(w), first.content_type.clone());
+            dialogs::choose_app(w.window.upcast_ref(), &first.content_type.clone(), move |app, always| {
+                if always {
+                    let _ = app.set_as_default_for_type(&content_type); // mimeapps.list: Windows' "Always use this app"
+                }
+                if let Some(window) = weak.upgrade() {
+                    window.open_with(&app, &items);
+                }
+            });
+        });
+        self.add_action("pin", |w| w.each_selected(|s, i| s.pins.pin(&i.uri)));
+        self.add_action("unpin", |w| w.each_selected(|s, i| s.pins.unpin(&i.uri)));
+        self.add_action("add-favorite", |w| w.each_selected(|s, i| s.pins.add_favorite(&i.uri)));
+        self.add_action("remove-favorite", |w| w.each_selected(|s, i| s.pins.remove_favorite(&i.uri)));
+        self.add_action("undo", |w| jobs::step(w.window.upcast_ref(), &w.center, &w.services, Purpose::Undo));
+        self.add_action("redo", |w| jobs::step(w.window.upcast_ref(), &w.center, &w.services, Purpose::Redo));
+        self.add_action("select-all", |w| {
+            if let Some(tab) = w.tab() {
+                tab.selection.select_all();
+            }
+        });
+        self.add_action("clear-selection", |w| {
+            if let Some(tab) = w.tab() {
+                tab.selection.unselect_all();
+            }
+        });
+        self.add_action("invert-selection", |w| {
+            if let Some(tab) = w.tab() {
+                let count = u32::try_from(tab.model.len()).unwrap_or(u32::MAX);
+                let selected = tab.selection.selection();
+                let inverted = gtk::Bitset::new_range(0, count);
+                inverted.subtract(&selected);
+                tab.selection.set_selection(&inverted, &gtk::Bitset::new_range(0, count));
+            }
+        });
+        self.add_choice("sort-by", "name", |w, by| {
+            let option = match by {
+                "modified" => SortOption::DateModified,
+                "created" => SortOption::DateCreated,
+                "type" => SortOption::FileType,
+                "size" => SortOption::Size,
+                _ => SortOption::Name,
+            };
+            w.resort(|s| SortSettings { option, ..s });
+        });
+        self.add_choice("sort-direction", "ascending", |w, d| {
+            let direction = if d == "descending" { SortDirection::Descending } else { SortDirection::Ascending };
+            w.resort(|s| SortSettings { direction, ..s });
+        });
+        self.add_choice("sort-folders", "folders", |w, f| {
+            w.resort(|s| SortSettings { alongside: f == "together", files_first: f == "files", ..s });
+        });
+        self.add_choice("layout", "details", |w, l| {
+            if let Some(tab) = w.tab() {
+                tab.set_layout(if l == "grid" { Layout::Grid } else { Layout::Details });
+            }
+        });
+        self.add_toggle("show-hidden", self.services.show_hidden.get(), |w, on| {
+            w.services.show_hidden.set(on);
+            w.services.notify(Change::View);
+        });
+        self.add_toggle("show-dot-files", self.services.show_dot_files.get(), |w, on| {
+            w.services.show_dot_files.set(on);
+            w.services.notify(Change::View);
+        });
+        self.add_action("empty-bin", |w| {
+            let weak = Rc::downgrade(w);
+            dialogs::ask(w.window.upcast_ref(), strings::EMPTY_BIN_TITLE, strings::EMPTY_BIN_CONTENT, move |yes| {
+                let Some(window) = weak.upgrade() else { return };
+                if yes {
+                    let items: Vec<Location> = neodesk_explorer_core::trash::list(&operations::Cancel::new())
+                        .map(|l| l.into_iter().map(|t| t.location).collect())
+                        .unwrap_or_default();
+                    if !items.is_empty() {
+                        window.run(Request::new(Operation::DeletePermanently, items, None));
+                    }
+                }
+            });
+        });
+        self.add_action("restore", |w| {
+            if let Some(tab) = w.tab() {
+                let sources = Self::locations(&tab.selected());
+                if !sources.is_empty() {
+                    w.run(Request::new(Operation::Restore, sources, None));
+                }
+            }
+        });
+        self.add_action("restore-all", |w| {
+            let items: Vec<Location> = neodesk_explorer_core::trash::list(&operations::Cancel::new())
+                .map(|l| l.into_iter().map(|t| t.location).collect())
+                .unwrap_or_default();
+            if !items.is_empty() {
+                w.run(Request::new(Operation::Restore, items, None));
+            }
+        });
+        self.add_action("toggle-theme", |w| {
+            let next = if w.services.palette.get() == Palette::Dark { Palette::Light } else { Palette::Dark };
+            w.services.palette.set(next);
+            w.services.notify(Change::Theme);
+        });
+        self.add_action("toggle-sidebar", |w| {
+            if let Some(sidebar) = w.sidebar.borrow().as_ref() {
+                sidebar.widget.set_visible(!sidebar.widget.is_visible());
+            }
+        });
+        self.add_action("open-terminal", |w| {
+            let folder = w.tab().and_then(|t| t.place().file()).and_then(|f| f.path());
+            if let Some(folder) = folder {
+                let argv = vec![TERMINAL.to_owned(), "--directory".to_owned(), folder.to_string_lossy().into_owned()];
+                if let Err(err) = launching::spawn_here(&argv) {
+                    dialogs::tell(w.window.upcast_ref(), strings::OPEN_IN_TERMINAL, &err.to_string());
+                }
+            }
+        });
+        self.add_action("context-menu", |w| {
+            if let Some(tab) = w.tab() {
+                let item = tab.selected().into_iter().next();
+                w.item_menu(item.as_deref(), tab.page.upcast_ref(), 0.0, 0.0);
+            }
+        });
+        self.add_action("minimise", |w| w.minimise());
+        self.add_action("toggle-maximised", |w| {
+            if w.window.is_maximized() {
+                w.window.unmaximize();
+            } else {
+                w.window.maximize();
+            }
+        });
+        self.window.insert_action_group("win", Some(&self.actions));
+    }
+
+    fn each_selected(&self, change: impl Fn(&Services, &Item) -> std::io::Result<()>) {
+        let Some(tab) = self.tab() else { return };
+        for item in tab.selected() {
+            if let Err(err) = change(&self.services, &item) {
+                dialogs::tell(self.window.upcast_ref(), strings::PINNED, &err.to_string());
+            }
+        }
+        self.services.notify(Change::Pins);
+    }
+
+    fn resort(&self, change: impl Fn(SortSettings) -> SortSettings) {
+        if let Some(tab) = self.tab() {
+            tab.sort(change(tab.model.sort_settings()));
+            self.sync_sort_state();
+        }
+    }
+
+    fn install_keys(&self) {
+        let controller = gtk::ShortcutController::new();
+        controller.set_propagation_phase(gtk::PropagationPhase::Bubble);
+        let bind = |keys: &str, action: &str| {
+            if let (Some(trigger), Some(name)) = (gtk::ShortcutTrigger::parse_string(keys), Some(action)) {
+                let (name, target) = name.split_once("::").map_or((name, None), |(n, t)| (n, Some(t.to_owned())));
+                let shortcut = gtk::Shortcut::new(Some(trigger), Some(gtk::NamedAction::new(&format!("win.{name}"))));
+                if let Some(target) = target {
+                    let value = target.parse::<i32>().map_or_else(|_| target.to_variant(), |n| n.to_variant());
+                    shortcut.set_arguments(Some(&value));
+                }
+                controller.add_shortcut(shortcut);
+            }
+        };
+        for (keys, action) in KEYS {
+            bind(keys, action);
+        }
+        for n in 1..=TAB_KEYS {
+            bind(&format!("<Control>{n}"), &format!("go-tab::{n}"));
+        }
+        self.window.add_controller(controller);
+        // the mouse's back and forward buttons (NAV-03)
+        let buttons = gtk::GestureClick::builder().button(0).build();
+        let weak = self.me.borrow().clone();
+        buttons.connect_pressed(move |gesture, _, _, _| {
+            let Some(window) = weak.upgrade() else { return };
+            let action = match gesture.current_button() {
+                MOUSE_BACK => "back",
+                MOUSE_FORWARD => "forward",
+                _ => return,
+            };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            window.actions.activate_action(action, None);
+        });
+        self.window.add_controller(buttons);
+    }
+
+    fn connect_omnibar(&self) {
+        let omnibar = &self.nav.omnibar;
+        let weak = self.me.borrow().clone();
+        omnibar.path.connect_activate(move |entry| {
+            let Some(window) = weak.upgrade() else { return };
+            let Some(tab) = window.tab() else { return };
+            let typed = entry.text().to_string();
+            match address::resolve(&typed, &tab.place(), &window.services.drives.borrow(), &window.services.dirs.home) {
+                Some(place) => {
+                    window.nav.omnibar.mode.set_visible_child_name("crumbs");
+                    tab.navigate(place);
+                    tab.focus_view();
+                }
+                None => dialogs::tell(window.window.upcast_ref(), strings::INVALID_LOCATION, &typed),
+            }
+        });
+        let weak = self.me.borrow().clone();
+        omnibar.search.connect_activate(move |entry| {
+            let Some(window) = weak.upgrade() else { return };
+            let Some(tab) = window.tab() else { return };
+            let query = entry.text().trim().to_owned();
+            if query.is_empty() {
+                return;
+            }
+            let root = match tab.place() {
+                Place::Search { root, .. } => root,
+                Place::Folder(uri) => uri,
+                Place::Home => gio::File::for_path(&window.services.dirs.home).uri().to_string(),
+            };
+            tab.navigate(Place::Search { root, query });
+        });
+        for entry in [&omnibar.path, &omnibar.search] {
+            let keys = gtk::EventControllerKey::new();
+            let weak = self.me.borrow().clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gdk::Key::Escape
+                    && let Some(window) = weak.upgrade()
+                {
+                    window.actions.activate_action("escape", None);
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            entry.add_controller(keys);
+        }
+    }
+
+    fn edit_path(&self) {
+        let Some(tab) = self.tab() else { return };
+        let omnibar = &self.nav.omnibar;
+        omnibar.path.set_text(&address::text(&tab.place(), &self.services.drives.borrow()));
+        omnibar.mode.set_visible_child_name("edit");
+        omnibar.path.grab_focus();
+        omnibar.path.select_region(0, -1);
+    }
+
+    fn start_search(&self) {
+        let omnibar = &self.nav.omnibar;
+        omnibar.mode.set_visible_child_name("search");
+        omnibar.search.grab_focus();
+        omnibar.search.select_region(0, -1);
+    }
+
+    /// Minimise (WIN-02, Q17): the window goes to the hidden special workspace through the shared helper.
+    fn minimise(&self) {
+        let hyprland = Hyprland::default();
+        let Some(address) = own_address() else {
+            self.window.minimize(); // not under Hyprland: the compositor's own minimise, if it has one
+            return;
+        };
+        match hyprland.minimise(&address) {
+            Ok(workspace) => {
+                self.minimised.replace(Some((address, workspace)));
+            }
+            Err(err) => dialogs::tell(self.window.upcast_ref(), strings::MINIMIZE, &err.to_string()),
+        }
+    }
+
+    /// Whether the window is minimised.
+    #[must_use]
+    pub fn is_minimised(&self) -> bool {
+        self.minimised.borrow().is_some()
+    }
+
+    /// Bring a minimised window back where it was (the taskbar button's click, emulated).
+    pub fn restore(&self) {
+        let Some((address, workspace)) = self.minimised.take() else {
+            self.window.present();
+            return;
+        };
+        if let Err(err) = Hyprland::default().restore(&address, &workspace) {
+            dialogs::tell(self.window.upcast_ref(), strings::RESTORE_DOWN, &err.to_string());
+        }
+        self.window.present();
+    }
+
+    /// Show `place` with the items at `select` selected, in a new tab (`FileManager1`'s `ShowItems`, AC-FILES-1-7).
+    pub fn show_place(&self, place: Place, select: Vec<String>) {
+        self.add_tab(Place::Home, true);
+        if let Some(tab) = self.tab() {
+            tab.navigate_selecting(place, select);
+        }
+    }
+}
+
+/// Mouse buttons 8 and 9 (back and forward).
+const MOUSE_BACK: u32 = 8;
+const MOUSE_FORWARD: u32 = 9;
+
+/// The Core keys (KEY-01…41) and their commands.
+const KEYS: &[(&str, &str)] = &[
+    ("<Control><Alt>Return", "open-new-window"),
+    ("F2", "rename"),
+    ("<Control>x", "cut"),
+    ("<Control>c", "copy"),
+    ("<Control>v", "paste"),
+    ("<Control><Shift>c", "copy-path"),
+    ("Delete", "delete"),
+    ("<Control>d", "delete"),
+    ("<Shift>Delete", "delete-permanently"),
+    ("<Control>z", "undo"),
+    ("<Control>y", "redo"),
+    ("<Control>a", "select-all"),
+    ("<Control><Shift>n", "new-folder"),
+    ("<Alt>Return", "properties"),
+    ("<Control>f", "search"),
+    ("F3", "search"),
+    ("<Control>l", "edit-path"),
+    ("<Alt>d", "edit-path"),
+    ("<Alt>Left", "back"),
+    ("BackSpace", "back"),
+    ("<Alt>Right", "forward"),
+    ("<Alt>Up", "up"),
+    ("F5", "refresh"),
+    ("<Control>r", "refresh"),
+    ("<Control>t", "new-tab"),
+    ("<Control>w", "close-tab"),
+    ("<Control>F4", "close-tab"),
+    ("<Control>Tab", "next-tab"),
+    ("<Control><Shift>Tab", "previous-tab"),
+    ("<Control><Shift>ISO_Left_Tab", "previous-tab"),
+    ("<Control><Shift>t", "reopen-tab"),
+    ("<Control>n", "new-window"),
+    ("<Control><Shift>exclam", "layout::details"),
+    ("<Control><Shift>1", "layout::details"),
+    ("<Control><Shift>dollar", "layout::grid"),
+    ("<Control><Shift>4", "layout::grid"),
+    ("<Control>h", "show-hidden"),
+    ("<Control>b", "toggle-sidebar"),
+    ("<Control>grave", "open-terminal"),
+    ("<Control><Alt>t", "toggle-theme"),
+    ("Menu", "context-menu"),
+    ("<Shift>F10", "context-menu"),
+];
+
+impl sidebar::Host for Window {
+    fn open(&self, place: Place, new_tab: bool) {
+        if new_tab {
+            self.add_tab(place, false);
+        } else if let Some(tab) = self.tab() {
+            tab.navigate(place);
+        }
+    }
+
+    fn open_file(&self, uri: &str) {
+        Window::open_file(self, uri);
+    }
+
+    fn mount_drive(&self, index: usize, new_tab: bool) {
+        let drive = self.services.drives.borrow().get(index).cloned();
+        let Some(drive) = drive else { return };
+        if let Some(root) = drive.root {
+            self.open(Place::Folder(root), new_tab);
+            return;
+        }
+        // DRV-02: a drive not mounted yet is mounted, then opened
+        let monitor = gio::VolumeMonitor::get();
+        let volume = monitor.volumes().into_iter().find(|v| v.name() == drive.label.as_str());
+        let Some(volume) = volume else { return };
+        let weak = self.me.borrow().clone();
+        volume.mount(gio::MountMountFlags::NONE, None::<&gio::MountOperation>, gio::Cancellable::NONE, move |result| {
+            let Some(window) = weak.upgrade() else { return };
+            match result {
+                Ok(()) => {
+                    window.services.refresh_drives();
+                    window.services.notify(Change::Drives);
+                    let root = window
+                        .services
+                        .drives
+                        .borrow()
+                        .iter()
+                        .find(|d| d.label == drive.label)
+                        .and_then(|d| d.root.clone());
+                    if let Some(root) = root {
+                        sidebar::Host::open(&*window, Place::Folder(root), new_tab);
+                    }
+                }
+                Err(err) => dialogs::tell(window.window.upcast_ref(), &drive.display_name(), err.message()),
+            }
+        });
+    }
+
+    fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64) {
+        let menu = gio::Menu::new();
+        let target = |label: &str, action: &str, value: &str| {
+            let item = gio::MenuItem::new(Some(label), None);
+            item.set_action_and_target_value(Some(action), Some(&value.to_variant()));
+            item
+        };
+        match entry {
+            Entry::Home => return,
+            Entry::Pinned(uri) => {
+                menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", uri));
+                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", uri));
+                menu.append_item(&target(strings::PROPERTIES, "win.entry-properties", uri));
+            }
+            Entry::RecycleBin => {
+                menu.append(Some(strings::EMPTY_RECYCLE_BIN), Some("win.empty-bin"));
+                menu.append(Some(strings::RESTORE_ALL), Some("win.restore-all"));
+            }
+            Entry::Favorite(uri) => {
+                menu.append_item(&target(strings::OPEN_FILE_LOCATION, "win.entry-location", uri));
+                menu.append_item(&target(strings::REMOVE_FROM_FAVORITES, "win.entry-unfavorite", uri));
+                menu.append_item(&target(strings::PROPERTIES, "win.entry-properties", uri));
+            }
+            Entry::Drive(index) => {
+                let drive = self.services.drives.borrow().get(*index).cloned();
+                let Some(drive) = drive else { return };
+                if let Some(root) = &drive.root {
+                    menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", root));
+                }
+                if drive.can_eject {
+                    menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));
+                }
+                menu.append_item(&target(strings::PROPERTIES, "win.entry-drive-properties", &index.to_string()));
+            }
+        }
+        self.ensure_entry_actions();
+        popup(&menu, widget, Some((x, y)));
+    }
+}
+
+impl Window {
+    fn ensure_entry_actions(&self) {
+        if self.actions.lookup_action("entry-new-tab").is_some() {
+            return;
+        }
+        self.add_with_text("entry-new-tab", |w, uri| w.add_tab(Place::Folder(uri), false));
+        self.add_with_text("entry-unpin", |w, uri| {
+            if let Err(err) = w.services.pins.unpin(&uri) {
+                dialogs::tell(w.window.upcast_ref(), strings::UNPIN_FROM_SIDEBAR, &err.to_string());
+            }
+            w.services.notify(Change::Pins);
+        });
+        self.add_with_text("entry-unfavorite", |w, uri| {
+            if let Err(err) = w.services.pins.remove_favorite(&uri) {
+                dialogs::tell(w.window.upcast_ref(), strings::REMOVE_FROM_FAVORITES, &err.to_string());
+            }
+            w.services.notify(Change::Pins);
+        });
+        self.add_with_text("entry-location", |w, uri| {
+            if let (Some(tab), Some(parent)) = (w.tab(), gio::File::for_uri(&uri).parent()) {
+                tab.navigate_selecting(Place::Folder(parent.uri().to_string()), vec![uri]);
+            }
+        });
+        self.add_with_text("entry-properties", |w, uri| {
+            if let Ok(item) = neodesk_explorer_core::listing::item_at(&gio::File::for_uri(&uri)) {
+                properties::show_items(w.window.upcast_ref(), &[Rc::new(item)]);
+            }
+        });
+        self.add_with_text("entry-drive-properties", |w, index| {
+            let drive = index.parse::<usize>().ok().and_then(|i| w.services.drives.borrow().get(i).cloned());
+            if let Some(drive) = drive {
+                properties::show_drive(w.window.upcast_ref(), &drive);
+            }
+        });
+        self.add_with_text("entry-eject", |w, index| {
+            let drive = index.parse::<usize>().ok().and_then(|i| w.services.drives.borrow().get(i).cloned());
+            let Some(root) = drive.as_ref().and_then(|d| d.root.clone()) else { return };
+            let Ok(mount) = gio::File::for_uri(&root).find_enclosing_mount(gio::Cancellable::NONE) else { return };
+            let weak = Rc::downgrade(w);
+            let finish = move |result: Result<(), glib::Error>| {
+                if let (Some(window), Err(err)) = (weak.upgrade(), result) {
+                    dialogs::tell(window.window.upcast_ref(), strings::EJECT, err.message());
+                }
+            };
+            if mount.can_eject() {
+                mount.eject_with_operation(
+                    gio::MountUnmountFlags::NONE,
+                    None::<&gio::MountOperation>,
+                    gio::Cancellable::NONE,
+                    finish,
+                );
+            } else {
+                mount.unmount_with_operation(
+                    gio::MountUnmountFlags::NONE,
+                    None::<&gio::MountOperation>,
+                    gio::Cancellable::NONE,
+                    finish,
+                );
+            }
+        });
+    }
+}
+
+/// The "Open" part of an item's menu: Open, Open with (OPS-19), and the folder and search entries.
+fn open_section(item: &Item, place: &Place) -> gio::Menu {
+    let open = gio::Menu::new();
+    open.append(Some(strings::OPEN), Some("win.open"));
+    if !item.is_dir {
+        let with = gio::Menu::new();
+        for app in gio::AppInfo::recommended_for_type(&item.content_type) {
+            if let Some(id) = app.id() {
+                let entry = gio::MenuItem::new(Some(&app.display_name()), None);
+                entry.set_action_and_target_value(Some("win.open-with"), Some(&id.to_variant()));
+                with.append_item(&entry);
+            }
+        }
+        with.append(Some(strings::CHOOSE_ANOTHER_APP), Some("win.choose-app"));
+        open.append_submenu(Some(strings::OPEN_WITH), &with);
+    }
+    if item.is_dir {
+        open.append(Some(strings::OPEN_IN_NEW_TAB), Some("win.open-new-tab"));
+        open.append(Some(strings::OPEN_IN_NEW_WINDOW), Some("win.open-new-window"));
+    }
+    if matches!(place, Place::Search { .. }) {
+        open.append(Some(strings::OPEN_FILE_LOCATION), Some("win.open-location"));
+    }
+    open
+}
+
+/// Read the clipboard's text: GNOME's copied-files form ("copy" or "cut", then URIs) or a URI list (a copy).
+#[must_use]
+pub fn parse_clipboard(text: &str, gnome_form: bool) -> (bool, Vec<String>) {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let cut = if gnome_form { lines.next() == Some("cut") } else { false };
+    (cut, lines.map(str::to_owned).collect())
+}
+
+fn tab_icon(place: &Place) -> &'static str {
+    match place {
+        Place::Home => "user-home",
+        Place::Search { .. } => "system-search",
+        p if p.is_trash() => "user-trash",
+        Place::Folder(_) => "folder",
+    }
+}
+
+/// This process's focused window's Hyprland address (the minimise button is pressed in it).
+fn own_address() -> Option<String> {
+    let text = neodesk_core::compositor::hyprland::run_hyprctl(&["-j".to_owned(), "activewindow".to_owned()]).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let pid = value.get("pid").and_then(serde_json::Value::as_u64)?;
+    (pid == u64::from(std::process::id()))
+        .then(|| value.get("address").and_then(serde_json::Value::as_str).map(str::to_owned))
+        .flatten()
+}
+
+/// Show `menu` from `widget`, at a point of it (or below it).
+fn popup(menu: &gio::Menu, widget: &gtk::Widget, at: Option<(f64, f64)>) {
+    let popover = gtk::PopoverMenu::from_model(Some(menu));
+    popover.set_parent(widget);
+    popover.set_has_arrow(false);
+    if let Some((x, y)) = at {
+        #[allow(clippy::cast_possible_truncation)] // widget coordinates
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.set_halign(gtk::Align::Start);
+    }
+    popover.connect_closed(|popover| {
+        let popover = popover.clone();
+        glib::idle_add_local_once(move || popover.unparent()); // after its action has run
+    });
+    popover.popup();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clipboard_is_read_in_both_forms() {
+        assert_eq!(
+            parse_clipboard("cut\nfile:///a\nfile:///b\n", true),
+            (true, vec!["file:///a".to_owned(), "file:///b".to_owned()])
+        );
+        assert_eq!(parse_clipboard("copy\nfile:///a", true), (false, vec!["file:///a".to_owned()]));
+        assert_eq!(parse_clipboard("# comment\r\nfile:///a\r\n", false), (false, vec!["file:///a".to_owned()]));
+    }
+
+    #[test]
+    fn no_key_is_bound_twice() {
+        // the keys themselves are pressed in tests/ui/test_explorer.py (GTK cannot read a key without a display)
+        let mut keys: Vec<&str> = KEYS.iter().map(|(k, _)| *k).collect();
+        keys.sort_unstable();
+        let count = keys.len();
+        keys.dedup();
+        assert_eq!(keys.len(), count, "a key bound to two commands");
+    }
+}

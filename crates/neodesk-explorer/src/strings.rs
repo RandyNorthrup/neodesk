@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) Files Community
+// Copyright (c) 2026 Randy Northrup
+//
+// Translated from files-community/Files 802ee68: src/Files.App/Strings/en-US/Resources.resw (MIT)
+
+//! The words File Explorer shows, from Files' English string table. Each line names the resource it comes from
+//! (`resw: Key`), and `tests/integration/test_explorer_strings.py` checks every one against Files' table at the
+//! pinned commit. Lines marked `explorer:` are File Explorer's own: a feature Files lacks (Favorites, OPS-36 dock
+//! pins, decision Q9) or a Files string that names the product and is reworded by the branding rule.
+
+pub const APP_NAME: &str = "File Explorer"; // explorer: the branding rule
+pub const HOME: &str = "Home"; // resw: Home
+pub const PINNED: &str = "Pinned"; // resw: Pinned
+pub const QUICK_ACCESS: &str = "Quick access"; // resw: QuickAccess
+pub const FAVORITES: &str = "Favorites"; // resw: Key.BrowserFavorites
+pub const DRIVES: &str = "Drives"; // resw: Drives
+pub const RECYCLE_BIN: &str = "Recycle Bin"; // resw: RecycleBin
+pub const BACK: &str = "Back"; // resw: Back
+pub const FORWARD: &str = "Forward"; // resw: Forward
+pub const UP: &str = "Up"; // resw: Up
+pub const REFRESH: &str = "Refresh"; // resw: Refresh
+pub const SEARCH: &str = "Search"; // resw: Search
+pub const SEARCH_PLACEHOLDER: &str = "Search for files and folders..."; // resw: OmnibarSearchModeTextPlaceholder
+pub const PATH_PLACEHOLDER: &str = "Enter a path to navigate to..."; // resw: OmnibarPathModeTextPlaceholder
+pub const EDIT_PATH: &str = "Edit path"; // resw: EditPath
+pub const STATUS_CENTER: &str = "Status center"; // resw: StatusCenter
+pub const NEW_TAB: &str = "New tab"; // resw: NewTab
+pub const CLOSE_TAB: &str = "Close tab"; // resw: CloseTab
+pub const NEW_FOLDER: &str = "New folder"; // resw: NewFolder
+pub const NEW_FILE: &str = "New file"; // resw: NewFile
+pub const FOLDER: &str = "Folder"; // resw: Folder
+pub const NEW: &str = "New"; // explorer: Files' "New" group label comes from CommandGroups (no resw key)
+pub const CUT: &str = "Cut"; // resw: Cut
+pub const COPY: &str = "Copy"; // resw: Copy
+pub const PASTE: &str = "Paste"; // resw: Paste
+pub const RENAME: &str = "Rename"; // resw: Rename
+pub const DELETE: &str = "Delete"; // resw: Delete
+pub const PROPERTIES: &str = "Properties"; // resw: Properties
+pub const OPEN: &str = "Open"; // resw: Open
+pub const OPEN_WITH: &str = "Open with"; // resw: OpenWith
+pub const CHOOSE_ANOTHER_APP: &str = "Choose another app"; // resw: ChooseAnotherApp
+pub const OPEN_IN_NEW_TAB: &str = "Open in new tab"; // resw: OpenInNewTab
+pub const OPEN_IN_NEW_WINDOW: &str = "Open in new window"; // resw: OpenInNewWindow
+pub const OPEN_FILE_LOCATION: &str = "Open file location"; // resw: OpenFileLocation
+pub const COPY_PATH: &str = "Copy path"; // resw: CopyPath
+pub const PIN_TO_SIDEBAR: &str = "Pin to Sidebar"; // resw: PinFolderToSidebar
+pub const UNPIN_FROM_SIDEBAR: &str = "Unpin from Sidebar"; // resw: UnpinFolderFromSidebar
+pub const ADD_TO_FAVORITES: &str = "Add to Favorites"; // explorer: SB-17, Files pins folders only
+pub const REMOVE_FROM_FAVORITES: &str = "Remove from Favorites"; // explorer: SB-17, the undo of Add to Favorites
+pub const UNDO: &str = "Undo"; // resw: Undo
+pub const REDO: &str = "Redo"; // resw: Redo
+pub const SELECTION: &str = "Selection"; // resw: Selection
+pub const SELECT_ALL: &str = "Select all"; // resw: SelectAll
+pub const INVERT_SELECTION: &str = "Invert selection"; // resw: InvertSelection
+pub const CLEAR_SELECTION: &str = "Clear selection"; // resw: ClearSelection
+pub const SORT: &str = "Sort"; // resw: Sort
+pub const ASCENDING: &str = "Ascending"; // resw: Ascending
+pub const DESCENDING: &str = "Descending"; // resw: Descending
+pub const SORT_FOLDERS_FIRST: &str = "Sort folders first"; // resw: SortFoldersFirst
+pub const SORT_FILES_FIRST: &str = "Sort files first"; // resw: SortFilesFirst
+pub const SORT_TOGETHER: &str = "Sort files and folders together"; // resw: SortFilesAndFoldersTogether
+pub const LAYOUT: &str = "Layout"; // resw: Layout
+pub const DETAILS: &str = "Details"; // resw: Details
+pub const GRID: &str = "Grid"; // resw: Grid
+pub const HIDDEN_ITEMS: &str = "Hidden items"; // resw: HiddenItems
+pub const SHOW_DOT_FILES: &str = "Show dot files"; // resw: ShowDotFiles
+pub const NAME: &str = "Name"; // resw: Name
+pub const DATE_MODIFIED: &str = "Date modified"; // resw: DateModifiedLowerCase
+pub const DATE_CREATED: &str = "Date created"; // resw: DateCreated
+pub const TYPE: &str = "Type"; // resw: Type
+pub const SIZE: &str = "Size"; // resw: Size
+pub const PATH: &str = "Path"; // resw: Path
+pub const ORIGINAL_PATH: &str = "Original path"; // resw: OriginalPath
+pub const DATE_DELETED: &str = "Date deleted"; // resw: DateDeleted
+pub const EMPTY_FOLDER: &str = "This folder is empty."; // resw: EmptyFolder.Text
+pub const NO_SEARCH_RESULTS: &str = "No items found"; // resw: NoSearchResultsFound
+pub const SEARCH_RESULTS_FOR: &str = "Search results for `{0}`"; // resw: SearchResultsFor
+pub const INVALID_LOCATION: &str = "Invalid location"; // resw: InvalidLocation
+pub const EMPTY_RECYCLE_BIN: &str = "Empty Recycle Bin"; // resw: EmptyRecycleBin
+pub const EMPTY_BIN_TITLE: &str = "Empty recycle bin"; // resw: ConfirmEmptyBinDialogTitle
+pub const EMPTY_BIN_CONTENT: &str = "Are you sure you want to permanently delete all these items?"; // resw: ConfirmEmptyBinDialogContent
+pub const RESTORE: &str = "Restore"; // resw: Restore
+pub const RESTORE_ALL: &str = "Restore All Items"; // resw: RestoreAllItems
+pub const DELETE_PERMANENTLY: &str = "Delete permanently"; // resw: DeletePermanently
+pub const PERMANENTLY_DELETE: &str = "Permanently delete"; // resw: DeleteItemsDialogPermanentlyDeleteCheckBox.Content
+pub const DELETE_ITEMS_TITLE: &str = "Delete {0, plural, one {item} other {items}}"; // resw: DeleteItemsDialogTitle
+pub const CONFLICTS_TITLE: &str = "Conflicting {0, plural, one {file name} other {file names}}"; // resw: ConflictingItemsDialogTitle
+pub const CONFLICTS_SUBTITLE: &str =
+    "{0, plural, one {There is one conflicting file name} other {There are # conflicting file names}}"; // resw: ConflictingItemsDialogSubtitleConflicts
+pub const GENERATE_NEW_NAME: &str = "Generate new name"; // resw: GenerateNewName
+pub const REPLACE_EXISTING: &str = "Replace existing"; // resw: ReplaceExisting
+pub const SKIP: &str = "Skip"; // resw: Skip
+pub const APPLY_TO_ALL: &str = "Apply this action to all conflicting items"; // resw: ApplyToAllConflictingItems
+pub const CONTINUE: &str = "Continue"; // resw: ConflictingItemsDialogPrimaryButtonText
+pub const CANCEL: &str = "Cancel"; // resw: Cancel
+pub const OK: &str = "OK"; // resw: OK
+pub const SELECTED_ITEMS: &str = "{0, plural, one {# item selected} other {# items selected}}"; // resw: SelectedItems
+pub const ITEMS: &str = "{0, plural, one {item} other {items}}"; // resw: Items
+pub const CLEAR_COMPLETED: &str = "Clear completed"; // resw: ClearCompleted
+pub const SPEED: &str = "Speed:"; // resw: SpeedWithColon
+pub const PROCESSED_SIZE: &str = "{0} of {1} processed"; // resw: StatusCenter_ProcessedSize_Header
+pub const PREPARING: &str = "Preparing the operation..."; // resw: StatusCenter_Prepare_Header
+pub const COPY_IN_PROGRESS: &str = "Copying {0, plural, one {# item} other {# items}} to \"{1}\""; // resw: StatusCenter_CopyInProgress_Header
+pub const COPY_COMPLETE: &str = "Copied {0, plural, one {# item} other {# items}} to \"{1}\""; // resw: StatusCenter_CopyComplete_Header
+pub const COPY_CANCELED: &str = "Canceled copying {0, plural, one {# item} other {# items}} to \"{1}\""; // resw: StatusCenter_CopyCanceled_Header
+pub const COPY_FAILED: &str = "Error copying {0, plural, one {# item} other {# items}} to \"{1}\""; // resw: StatusCenter_CopyFailed_Header
+pub const MOVE_IN_PROGRESS: &str = "Moving {0, plural, one {# item} other {# items}} to \"{1}\""; // resw: StatusCenter_MoveInProgress_Header
+pub const MOVE_COMPLETE: &str = "Moved {0, plural, one {# item} other {# items}} to \"{1}\""; // resw: StatusCenter_MoveComplete_Header
+pub const MOVE_CANCELED: &str = "Canceled moving {0, plural, one {# item} other {# items}} to \"{1}\""; // resw: StatusCenter_MoveCanceled_Header
+pub const MOVE_FAILED: &str = "Error moving {0, plural, one {# item} other {# items}} to \"{1}\""; // resw: StatusCenter_MoveFailed_Header
+pub const DELETE_IN_PROGRESS: &str = "Deleting {0, plural, one {# item} other {# items}} from \"{1}\""; // resw: StatusCenter_DeleteInProgress_Header
+pub const DELETE_COMPLETE: &str = "Deleted {0, plural, one {# item} other {# items}} from \"{1}\""; // resw: StatusCenter_DeleteComplete_Header
+pub const DELETE_CANCELED: &str = "Canceled deleting {0, plural, one {# item} other {# items}} from \"{1}\""; // resw: StatusCenter_DeleteCanceled_Header
+pub const DELETE_FAILED: &str = "Error deleting {0, plural, one {# item} other {# items}} from \"{1}\""; // resw: StatusCenter_DeleteFailed_Header
+pub const GENERAL: &str = "General"; // resw: General
+pub const LOCATION: &str = "Location:"; // resw: Location
+pub const SIZE_ON_DISK: &str = "Size on disk:"; // resw: SizeOnDiskLabel
+pub const ACCESSED: &str = "Accessed:"; // resw: Accessed
+pub const CREATED: &str = "Created:"; // resw: PropertiesCreated.Text
+pub const MODIFIED: &str = "Modified:"; // resw: PropertiesModified.Text
+pub const SIZE_LABEL: &str = "Size:"; // resw: SizeLabel
+pub const CONTAINS: &str = "Contains:"; // explorer: Windows' General page label (Files shows the count without one)
+pub const ITEM_TYPE: &str = "Type:"; // resw: ItemType
+pub const ATTRIBUTES: &str = "Attributes"; // resw: Attributes
+pub const READ_ONLY: &str = "Read-only"; // resw: PropertiesDialogReadOnly.Text
+pub const HIDDEN: &str = "Hidden"; // resw: Hidden
+pub const FILES_AND_FOLDERS: &str =
+    "{0, number} {0, plural, one {file} other {files}}, {1, number} {1, plural, one {folder} other {folders}}"; // resw: PropertiesFilesAndFoldersCountString
+pub const ALL_IN: &str = "All in {0}"; // resw: PropertiesCombinedItemLocation
+pub const USED_SPACE: &str = "Used space:"; // resw: PropertiesDriveUsedSpace.Text
+pub const FREE_SPACE: &str = "Free space:"; // resw: PropertiesDriveFreeSpace.Text
+pub const CAPACITY: &str = "Capacity:"; // resw: PropertiesDriveCapacity.Text
+pub const FILE_SYSTEM: &str = "File system"; // resw: FileSystem
+pub const FREE_OF: &str = "{0} free of {1}"; // resw: DriveFreeSpaceAndCapacity
+pub const EJECT: &str = "Eject"; // resw: Eject
+pub const RENAME_FAILED: &str = "Failed to rename item"; // resw: ItemRenameFailed
+pub const EXTENSION_CHANGE: &str =
+    "If you change a file extension, the file might become unusable. Are you sure you want to change it?"; // resw: RenameFileDialogText
+pub const YES: &str = "Yes"; // resw: Yes
+pub const NO: &str = "No"; // resw: No
+pub const MINIMIZE: &str = "Minimize"; // explorer: Windows' caption button tooltip (WinUI draws it, no resw key)
+pub const MAXIMIZE: &str = "Maximize"; // explorer: Windows' caption button tooltip (WinUI)
+pub const RESTORE_DOWN: &str = "Restore Down"; // explorer: Windows' caption button tooltip (WinUI)
+pub const CLOSE_WINDOW: &str = "Close"; // explorer: Windows' caption button tooltip (WinUI)
+pub const CANNOT_RECYCLE: &str = "These items can't be moved to the Recycle Bin. Delete them permanently?"; // explorer: TRASH-06, Windows' wording (no resw key)
+pub const OPEN_IN_TERMINAL: &str = "Open in Terminal"; // explorer: resw OpenTerminal says "Open in Windows Terminal"; OPS-22 opens kitty
+pub const ALWAYS_USE: &str = "Always use this app"; // explorer: OPS-19, Windows' "Open with" picker wording
+
+/// One ICU `MessageFormat` argument (`{0}`, `{0, number}` or `{0, plural, one {…} other {…}}`) filled in, as Files'
+/// `GetLocalizedFormatResource` does for English: "one" for exactly 1, "other" otherwise, `#` the count.
+#[must_use]
+pub fn format(template: &str, values: &[i64]) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let Some((argument, after)) = balanced(&rest[open..]) else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        out.push_str(&fill(argument, values));
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `template` with `{0}`, `{1}` … replaced by the texts (for arguments that are names, not counts).
+#[must_use]
+pub fn with_texts(template: &str, texts: &[&str]) -> String {
+    texts.iter().enumerate().fold(template.to_owned(), |t, (i, text)| t.replace(&format!("{{{i}}}"), text))
+}
+
+/// The `{…}` at the start of `text` (without its braces) and what follows it.
+fn balanced(text: &str) -> Option<(&str, &str)> {
+    let mut depth = 0usize;
+    for (at, c) in text.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&text[1..at], &text[at + 1..]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn fill(argument: &str, values: &[i64]) -> String {
+    let mut parts = argument.splitn(3, ',').map(str::trim);
+    let index: Option<usize> = parts.next().and_then(|i| i.parse().ok());
+    let Some(value) = index.and_then(|i| values.get(i)).copied() else {
+        return format!("{{{argument}}}"); // a text argument: left for `with_texts`
+    };
+    match (parts.next(), parts.next()) {
+        (Some("plural"), Some(cases)) => {
+            let wanted = if value == 1 { "one" } else { "other" };
+            plural_case(cases, wanted)
+                .or_else(|| plural_case(cases, "other"))
+                .unwrap_or_default()
+                .replace('#', &grouped(value))
+        }
+        (Some("number"), _) => grouped(value),
+        _ => value.to_string(),
+    }
+}
+
+fn plural_case(cases: &str, wanted: &str) -> Option<String> {
+    let mut rest = cases.trim();
+    while !rest.is_empty() {
+        let open = rest.find('{')?;
+        let name = rest[..open].trim();
+        let (body, after) = balanced(&rest[open..])?;
+        if name == wanted {
+            return Some(body.to_owned());
+        }
+        rest = after.trim_start();
+    }
+    None
+}
+
+/// "1,234": .NET's `{0:N0}` for English.
+#[must_use]
+pub fn grouped(value: i64) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    if value < 0 { format!("-{out}") } else { out }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plurals_and_numbers_are_filled_as_files_fills_them() {
+        assert_eq!(format(SELECTED_ITEMS, &[1]), "1 item selected");
+        assert_eq!(format(SELECTED_ITEMS, &[12]), "12 items selected");
+        assert_eq!(format(FILES_AND_FOLDERS, &[1234, 1]), "1,234 files, 1 folder");
+        assert_eq!(format(DELETE_ITEMS_TITLE, &[2]), "Delete items");
+        assert_eq!(format(CONFLICTS_SUBTITLE, &[1]), "There is one conflicting file name");
+        assert_eq!(format(CONFLICTS_SUBTITLE, &[3]), "There are 3 conflicting file names");
+        let copying = with_texts(&format(COPY_IN_PROGRESS, &[5]), &["", "Documents"]);
+        assert_eq!(copying, "Copying 5 items to \"Documents\"");
+        assert_eq!(with_texts(SEARCH_RESULTS_FOR, &["cat"]), "Search results for `cat`");
+        assert_eq!(grouped(-1_000_000), "-1,000,000");
+        assert_eq!(format("unbalanced {0", &[1]), "unbalanced {0");
+    }
+}

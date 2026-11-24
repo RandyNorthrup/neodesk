@@ -1189,12 +1189,18 @@ dependencies = [
 name = "neodesk-explorer"
 version = "0.1.0-dev.0"
 dependencies = [
+ "futures-channel",
+ "futures-util",
  "gio",
+ "gio-unix",
  "glib",
+ "glib-unix",
  "gtk4",
  "neodesk-core",
  "neodesk-explorer-core",
+ "neodesk-indexer",
  "neodesk-services",
+ "nix",
  "serde_json",
  "tempfile",
 ]

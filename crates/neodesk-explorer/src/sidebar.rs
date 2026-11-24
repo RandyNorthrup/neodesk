@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! The sidebar (SB-01, SB-03, SB-04, SB-05, SB-07, SB-12, SB-13, SB-16, SB-17), after Files' `SidebarView` and
+//! `SidebarViewModel`: Home, then the Pinned section (pinned folders, then the Recycle Bin, as Files pins it on
+//! first run), Favorites (pinned files), and Drives with their letters. Section headers fold their section.
+//!
+//! Files pins the Recycle Bin into Quick access on first run; here it is shown at the end of Pinned without being
+//! written into GTK's bookmarks, which other apps' dialogs share (a `trash:///` bookmark there would be a surprise).
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use gtk::gio;
+use gtk::prelude::*;
+use neodesk_explorer_core::address::{Place, TRASH_URI};
+
+use crate::services::Services;
+use crate::strings;
+use crate::views;
+
+/// What a sidebar item is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// Home.
+    Home,
+    /// A pinned folder (its URI).
+    Pinned(String),
+    /// The Recycle Bin.
+    RecycleBin,
+    /// A Favorite (a pinned file's URI).
+    Favorite(String),
+    /// A drive: its root URI, or None for a volume not mounted yet (index into the drive list).
+    Drive(usize),
+}
+
+/// What the sidebar asks its window to do.
+pub trait Host: 'static {
+    /// Open `place` (in a new tab when asked: middle click, Ctrl+click).
+    fn open(&self, place: Place, new_tab: bool);
+    /// Open a Favorite (a file) with its app.
+    fn open_file(&self, uri: &str);
+    /// Mount the drive at `index` and open it (DRV-02).
+    fn mount_drive(&self, index: usize, new_tab: bool);
+    /// The menu of `entry` at a point of `widget`.
+    fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64);
+}
+
+/// The sidebar.
+pub struct Sidebar {
+    /// The scrolled list.
+    pub widget: gtk::ScrolledWindow,
+    list: gtk::ListBox,
+    entries: RefCell<Vec<Option<Entry>>>,
+    folded: RefCell<HashSet<&'static str>>,
+    services: RefCell<Option<Rc<Services>>>,
+}
+
+/// A pointer position as a widget coordinate.
+#[allow(clippy::cast_possible_truncation)] // widget coordinates are far inside i32
+fn px(value: f64) -> i32 {
+    value.round() as i32
+}
+
+fn row(icon: &gio::Icon, name: &str, tooltip: Option<&str>) -> gtk::ListBoxRow {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    content.add_css_class("explorer-sidebar-item");
+    let image = gtk::Image::from_gicon(icon);
+    image.set_pixel_size(views::DETAILS_ICON - 4);
+    let label = gtk::Label::new(Some(name));
+    label.set_xalign(0.0);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    content.append(&image);
+    content.append(&label);
+    let row = gtk::ListBoxRow::builder().child(&content).build();
+    row.set_tooltip_text(Some(tooltip.unwrap_or(name)));
+    row.update_property(&[gtk::accessible::Property::Label(name)]);
+    row
+}
+
+fn themed(names: &[&str]) -> gio::Icon {
+    gio::ThemedIcon::from_names(names).upcast()
+}
+
+fn header(name: &'static str, folded: bool) -> gtk::ListBoxRow {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    content.add_css_class("explorer-sidebar-header");
+    let label = gtk::Label::new(Some(name));
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+    let chevron = gtk::Image::from_icon_name(if folded { "pan-end-symbolic" } else { "pan-down-symbolic" });
+    content.append(&label);
+    content.append(&chevron);
+    let row = gtk::ListBoxRow::builder().child(&content).selectable(false).build();
+    row.update_property(&[gtk::accessible::Property::Label(name)]);
+    row.update_state(&[gtk::accessible::State::Expanded(Some(!folded))]);
+    row
+}
+
+impl Sidebar {
+    /// The sidebar for `host`, following `services`' pins and drives.
+    pub fn new<H: Host>(services: &Rc<Services>, host: &Rc<H>) -> Rc<Self> {
+        let list = gtk::ListBox::new();
+        list.add_css_class("explorer-sidebar");
+        list.update_property(&[gtk::accessible::Property::Label("Sidebar")]);
+        let widget = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list).build();
+        widget.add_css_class("explorer-sidebar-pane");
+        let sidebar = Rc::new(Self {
+            widget,
+            list,
+            entries: RefCell::default(),
+            folded: RefCell::default(),
+            services: RefCell::default(),
+        });
+        let (weak, host_weak) = (Rc::downgrade(&sidebar), Rc::downgrade(host));
+        sidebar.list.connect_row_activated(move |_, row| {
+            if let (Some(sidebar), Some(host)) = (weak.upgrade(), host_weak.upgrade()) {
+                sidebar.activated(row, &*host, false);
+            }
+        });
+        let middle = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_MIDDLE).build();
+        let (weak, host_weak) = (Rc::downgrade(&sidebar), Rc::downgrade(host));
+        middle.connect_pressed(move |gesture, _, _, y| {
+            if let (Some(sidebar), Some(host)) = (weak.upgrade(), host_weak.upgrade())
+                && let Some(row) = sidebar.list.row_at_y(px(y))
+            {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                sidebar.activated(&row, &*host, true);
+            }
+        });
+        sidebar.list.add_controller(middle);
+        let secondary = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+        let (weak, host_weak) = (Rc::downgrade(&sidebar), Rc::downgrade(host));
+        secondary.connect_pressed(move |gesture, _, x, y| {
+            let (Some(sidebar), Some(host)) = (weak.upgrade(), host_weak.upgrade()) else { return };
+            let Some(row) = sidebar.list.row_at_y(px(y)) else { return };
+            let entry = sidebar.entry_at(&row);
+            if let Some(entry) = entry {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                host.entry_menu(&entry, sidebar.list.upcast_ref(), x, y);
+            }
+        });
+        sidebar.list.add_controller(secondary);
+        sidebar.rebuild(services);
+        sidebar
+    }
+
+    fn entry_at(&self, row: &gtk::ListBoxRow) -> Option<Entry> {
+        let index = usize::try_from(row.index()).ok()?;
+        self.entries.borrow().get(index).cloned().flatten()
+    }
+
+    fn activated(&self, row: &gtk::ListBoxRow, host: &dyn Host, new_tab: bool) {
+        let index = usize::try_from(row.index()).unwrap_or(usize::MAX);
+        let Some(entry) = self.entries.borrow().get(index).cloned() else { return };
+        let Some(entry) = entry else {
+            // a section header: fold or unfold it
+            let name =
+                row.child().and_then(|c| c.first_child()).and_downcast::<gtk::Label>().map(|l| l.text().to_string());
+            if let Some(name) = name {
+                let key: &'static str = [strings::PINNED, strings::FAVORITES, strings::DRIVES]
+                    .into_iter()
+                    .find(|k| *k == name)
+                    .unwrap_or("");
+                let mut folded = self.folded.borrow_mut();
+                if !folded.remove(key) {
+                    folded.insert(key);
+                }
+            }
+            if let Some(services) = self.services.borrow().as_ref() {
+                self.rebuild(services);
+            }
+            return;
+        };
+        let new_tab = new_tab || self.ctrl_held();
+        match entry {
+            Entry::Home => host.open(Place::Home, new_tab),
+            Entry::Pinned(uri) => host.open(Place::Folder(uri), new_tab),
+            Entry::RecycleBin => host.open(Place::Folder(TRASH_URI.to_owned()), new_tab),
+            Entry::Favorite(uri) => host.open_file(&uri),
+            Entry::Drive(index) => host.mount_drive(index, new_tab),
+        }
+    }
+
+    fn ctrl_held(&self) -> bool {
+        self.list
+            .display()
+            .default_seat()
+            .and_then(|seat| seat.keyboard())
+            .is_some_and(|keyboard| keyboard.modifier_state().contains(gtk::gdk::ModifierType::CONTROL_MASK))
+    }
+
+    /// Fill it again from the pins, Favorites and drives.
+    pub fn rebuild(&self, services: &Rc<Services>) {
+        self.services.replace(Some(Rc::clone(services)));
+        while let Some(child) = self.list.first_child() {
+            self.list.remove(&child);
+        }
+        let mut entries: Vec<Option<Entry>> = Vec::new();
+        let mut add = |row: gtk::ListBoxRow, entry: Option<Entry>| {
+            self.list.append(&row);
+            entries.push(entry);
+        };
+        add(row(&themed(&["user-home", "go-home"]), strings::HOME, None), Some(Entry::Home));
+        let folded = self.folded.borrow().clone();
+        add(header(strings::PINNED, folded.contains(strings::PINNED)), None);
+        if !folded.contains(strings::PINNED) {
+            for pin in services.pins.folders().unwrap_or_default() {
+                let file = gio::File::for_uri(&pin.uri);
+                let name = pin.label.clone().unwrap_or_else(|| {
+                    file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned())
+                });
+                add(row(&themed(&["folder"]), &name, Some(&file.parse_name())), Some(Entry::Pinned(pin.uri)));
+            }
+            add(row(&themed(&["user-trash", "user-trash-full"]), strings::RECYCLE_BIN, None), Some(Entry::RecycleBin));
+        }
+        let favorites = services.pins.favorites().unwrap_or_default();
+        if !favorites.is_empty() {
+            add(header(strings::FAVORITES, folded.contains(strings::FAVORITES)), None);
+            if !folded.contains(strings::FAVORITES) {
+                for uri in favorites {
+                    let file = gio::File::for_uri(&uri);
+                    let name = file.basename().map_or_else(|| uri.clone(), |b| b.to_string_lossy().into_owned());
+                    let icon = file
+                        .query_info("standard::icon", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
+                        .ok()
+                        .and_then(|i| i.icon())
+                        .unwrap_or_else(|| themed(&["text-x-generic"]));
+                    add(row(&icon, &name, Some(&file.parse_name())), Some(Entry::Favorite(uri)));
+                }
+            }
+        }
+        add(header(strings::DRIVES, folded.contains(strings::DRIVES)), None);
+        if !folded.contains(strings::DRIVES) {
+            for (index, drive) in services.drives.borrow().iter().enumerate() {
+                let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
+                names.push("drive-harddisk");
+                add(row(&themed(&names), &drive.display_name(), None), Some(Entry::Drive(index)));
+            }
+        }
+        self.entries.replace(entries);
+    }
+
+    /// Show `place` as the current item.
+    pub fn select(&self, place: &Place) {
+        let wanted = match place {
+            Place::Home => Some(Entry::Home),
+            p if p.is_trash() => Some(Entry::RecycleBin),
+            Place::Folder(uri) => Some(Entry::Pinned(uri.clone())),
+            Place::Search { .. } => None,
+        };
+        let index = wanted.and_then(|w| self.entries.borrow().iter().position(|e| e.as_ref() == Some(&w)));
+        match index.and_then(|i| self.list.row_at_index(i32::try_from(i).unwrap_or(-1))) {
+            Some(row) => self.list.select_row(Some(&row)),
+            None => self.list.unselect_all(),
+        }
+    }
+}
