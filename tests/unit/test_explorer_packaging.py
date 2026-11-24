@@ -55,6 +55,10 @@ def test_the_package_installs_the_program_unit_and_entry() -> None:
     assert 'install -Dm755 target/release/neodesk-explorer "$pkgdir/usr/bin/neodesk-explorer"' in text
     assert '"$pkgdir/usr/lib/systemd/user/neodesk-explorer.service"' in text
     assert '"$pkgdir/usr/share/applications/org.neodesk.FileExplorer.desktop"' in text
+    # the icons go where the program looks for them: ../share/neodesk/explorer/icons from /usr/bin
+    icons = (ROOT / "crates" / "neodesk-explorer" / "src" / "icons.rs").read_text(encoding="utf-8")
+    assert 'const INSTALLED: &str = "../share/neodesk/explorer/icons";' in icons
+    assert '"$pkgdir/usr/share/neodesk/explorer/icons/hicolor/scalable/actions"' in text
 
 
 def test_the_package_claims_no_file_manager_service() -> None:

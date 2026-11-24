@@ -77,6 +77,9 @@ impl TabButton {
             .focusable(true)
             .build();
         widget.add_css_class("explorer-tab");
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        content.add_css_class("explorer-tab-content");
+        content.set_hexpand(true);
         let icon = gtk::Image::from_icon_name("folder");
         icon.add_css_class("explorer-tab-icon");
         let label = gtk::Label::new(Some(title));
@@ -88,9 +91,10 @@ impl TabButton {
         close.add_css_class("explorer-tab-close");
         close.set_tooltip_text(Some(strings::CLOSE_TAB));
         close.update_property(&[gtk::accessible::Property::Label(strings::CLOSE_TAB)]);
-        widget.append(&icon);
-        widget.append(&label);
-        widget.append(&close);
+        content.append(&icon);
+        content.append(&label);
+        content.append(&close);
+        widget.append(&content);
         let tab = Self { widget, icon, label, close };
         tab.set_title(title);
         tab

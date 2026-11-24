@@ -8,8 +8,9 @@
 //! lose the keyboard (the launcher, All applications); a real keyboard never does that.
 //!
 //! It reads lines from standard input and answers each with `ok` once the compositor has taken it:
-//! `key NAME` (`Escape`, `Return`, arrows, `Tab`, `BackSpace`, `Home`, `End`, `Page_Up`, `Page_Down`, `Delete`, `F10`,
-//! `Menu`, `LaunchA`, `1`-`3`), `ctrl NAME`, `shift NAME`,
+//! `key NAME` (`Escape`, `Return`, arrows, `Tab`, `BackSpace`, `Home`, `End`, `Page_Up`, `Page_Down`, `Delete`, `F1`-`F12`,
+//! `Menu`, `LaunchA`, `1`-`3`, or one character of the US layout), the same with modifiers held: `ctrl NAME`,
+//! `shift NAME`, `alt NAME`, `ctrl-shift NAME`, `ctrl-alt NAME`, `shift-alt NAME`,
 //! `type TEXT`, `move X Y` (screen pixels), `press left|right`, `release left|right`, `scroll N` (N wheel notches, down
 //! when positive). The keymap is the US layout,
 //! compiled by `xkbcli`; the screen is taken to be `WIDTH`x`HEIGHT` (the harness's output).
@@ -31,6 +32,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 const XKB_V1: u32 = 1;
 const SHIFT: u32 = 1;
 const CTRL: u32 = 4;
+const ALT: u32 = 8; // Mod1
 const PRESSED: u32 = 1;
 const RELEASED: u32 = 0;
 const WIDTH: u32 = 1280;
@@ -98,7 +100,18 @@ fn named(name: &str) -> Option<u32> {
         "Tab" => 15,
         "Return" => 28,
         "space" => 57,
+        "F1" => 59,
+        "F2" => 60,
+        "F3" => 61,
+        "F4" => 62,
+        "F5" => 63,
+        "F6" => 64,
+        "F7" => 65,
+        "F8" => 66,
+        "F9" => 67,
         "F10" => 68,
+        "F11" => 87,
+        "F12" => 88,
         "Home" => 102,
         "Up" => 103,
         "Page_Up" => 104,
@@ -186,17 +199,28 @@ fn main() {
         let Ok(line) = line else { break };
         let words: Vec<&str> = line.splitn(3, ' ').collect();
         let done = match words.as_slice() {
-            ["key" | "ctrl" | "shift", name] => named(name).is_some_and(|code| {
-                press(
-                    code,
-                    match words[0] {
-                        "ctrl" => CTRL,
-                        "shift" => SHIFT,
-                        _ => 0,
-                    },
-                );
-                true
-            }),
+            ["key" | "ctrl" | "shift" | "alt" | "ctrl-shift" | "ctrl-alt" | "shift-alt", name] => {
+                // a named key, or one character (a letter with Ctrl: the code, the modifiers as asked)
+                let single = || {
+                    let mut chars = name.chars();
+                    chars.next().filter(|_| chars.next().is_none()).and_then(character).map(|(code, _)| code)
+                };
+                named(name).or_else(single).is_some_and(|code| {
+                    press(
+                        code,
+                        match words[0] {
+                            "ctrl" => CTRL,
+                            "shift" => SHIFT,
+                            "alt" => ALT,
+                            "ctrl-shift" => CTRL | SHIFT,
+                            "ctrl-alt" => CTRL | ALT,
+                            "shift-alt" => SHIFT | ALT,
+                            _ => 0,
+                        },
+                    );
+                    true
+                })
+            }
             ["type", rest @ ..] => rest.join(" ").chars().all(|c| {
                 character(c).is_some_and(|(code, shift)| {
                     press(code, if shift { SHIFT } else { 0 });

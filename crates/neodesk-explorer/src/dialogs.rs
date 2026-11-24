@@ -74,6 +74,7 @@ fn dialog(
         row.append(&button);
         if *default {
             window.set_default_widget(Some(&button));
+            GtkWindowExt::set_focus(&window, Some(&button)); // Enter answers with the default, as in Windows
         }
     }
     content.append(&row);

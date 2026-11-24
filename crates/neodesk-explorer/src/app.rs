@@ -100,6 +100,11 @@ impl Explorer {
         self.windows.borrow_mut().push(Rc::clone(&window));
         self.time_first_frame(&window.window, started);
         window.window.present();
+        // a problem met while starting (a garbled state file) is told once, never fatal (AC-FILES-1-11)
+        let problems: Vec<String> = self.services.problems.borrow_mut().drain(..).collect();
+        if !problems.is_empty() {
+            crate::dialogs::tell(window.window.upcast_ref(), crate::strings::APP_NAME, &problems.join("\n"));
+        }
         window
     }
 
@@ -190,17 +195,22 @@ impl Explorer {
     #[must_use]
     pub fn stats(&self) -> Value {
         let mut ordered: Vec<f64> = self.openings.borrow().iter().copied().collect();
-        if ordered.is_empty() {
-            return json!({"openings": {"count": 0}});
-        }
         ordered.sort_by(f64::total_cmp);
         let n = ordered.len();
-        json!({"openings": {
-            "count": n,
-            "median_ms": ordered[n / 2],
-            "p95_ms": ordered[(n - 1).min(n * P95 / PERCENT)],
-            "worst_ms": ordered[n - 1],
-        }})
+        let openings = if n == 0 {
+            json!({"count": 0})
+        } else {
+            json!({
+                "count": n,
+                "median_ms": ordered[n / 2],
+                "p95_ms": ordered[(n - 1).min(n * P95 / PERCENT)],
+                "worst_ms": ordered[n - 1],
+            })
+        };
+        let timings = self.services.timings.get();
+        let shown =
+            |s: crate::services::Shown| json!({"first_ms": s.first_ms, "complete_ms": s.complete_ms, "items": s.items});
+        json!({"openings": openings, "listing": shown(timings.listing), "search": shown(timings.search)})
     }
 
     /// The socket's requests.

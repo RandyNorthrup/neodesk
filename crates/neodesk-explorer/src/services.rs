@@ -53,6 +53,27 @@ impl Palette {
 
 type Listener = Box<dyn Fn(Change)>;
 
+/// How long the last listing or search took to show, from its start: its first items on screen and all of them
+/// (AC-FILES-1-2, AC-FILES-1-5), in milliseconds.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Shown {
+    /// The first items drawn.
+    pub first_ms: Option<f64>,
+    /// Everything listed and drawn.
+    pub complete_ms: Option<f64>,
+    /// How many items.
+    pub items: usize,
+}
+
+/// The built-in timings `neodesk-explorer`'s `stats` reports.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Timings {
+    /// The last folder listed.
+    pub listing: Shown,
+    /// The last search.
+    pub search: Shown,
+}
+
 /// The shared state.
 pub struct Services {
     /// The user's folders.
@@ -75,6 +96,8 @@ pub struct Services {
     pub index: Option<(PathBuf, neodesk_indexer::walker::Rules)>,
     /// NeoDesk's config (accent, wallpaper).
     pub config: RefCell<config::Config>,
+    /// The last listing's and search's timings.
+    pub timings: Cell<Timings>,
     /// A problem found while starting (a garbled state file): shown once, never fatal.
     pub problems: RefCell<Vec<String>>,
     listeners: RefCell<Vec<Listener>>,
@@ -114,6 +137,7 @@ impl Services {
             history: RefCell::default(),
             index,
             config: RefCell::new(cfg),
+            timings: Cell::default(),
             problems: RefCell::new(problems),
             listeners: RefCell::default(),
             watches: RefCell::default(),

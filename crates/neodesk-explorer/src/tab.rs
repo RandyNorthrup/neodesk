@@ -7,7 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use gtk::prelude::*;
@@ -23,6 +23,12 @@ use crate::model::ItemModel;
 use crate::services::Services;
 use crate::strings;
 use crate::views::{self, Columns, RowHost};
+
+/// A search is run again this long after the index or the searched folder last changed (a file created
+/// meanwhile appears in well under a second, AC-FILES-1-5).
+const SEARCH_SETTLE: Duration = Duration::from_millis(250);
+/// The index's write-ahead log: SQLite writes every change here first.
+const INDEX_LOG_SUFFIX: &str = "-wal";
 
 /// How long typed letters add up to one name to jump to (VIEW-16), as Windows' type-ahead.
 const TYPE_AHEAD: Duration = Duration::from_secs(1);
@@ -78,9 +84,13 @@ pub struct Tab {
     monitor: RefCell<Option<gio::FileMonitor>>,
     renaming: RefCell<Option<String>>,
     select_after: RefCell<Vec<String>>,
-    typed: RefCell<(String, Option<std::time::Instant>)>,
+    typed: RefCell<(String, Option<Instant>)>,
     /// Whether the listing is complete.
     pub complete: Cell<bool>,
+    started: Cell<Option<Instant>>,
+    first_drawn: Cell<bool>,
+    refollow: RefCell<Vec<gio::FileMonitor>>,
+    rerun: RefCell<Option<glib::SourceId>>,
     services: Rc<Services>,
     events: RefCell<Option<EventHandler>>,
     me: RefCell<Weak<Tab>>,
@@ -156,6 +166,10 @@ impl Tab {
             select_after: RefCell::default(),
             typed: RefCell::default(),
             complete: Cell::new(true),
+            started: Cell::default(),
+            first_drawn: Cell::new(false),
+            refollow: RefCell::default(),
+            rerun: RefCell::default(),
             services: Rc::clone(services),
             events: RefCell::default(),
             me: RefCell::default(),
@@ -282,6 +296,10 @@ impl Tab {
             cancel.cancel();
         }
         self.monitor.replace(None);
+        self.refollow.borrow_mut().clear();
+        if let Some(id) = self.rerun.take() {
+            id.remove();
+        }
         self.renaming.replace(None);
         self.place.replace(place);
         self.select_after.replace(select);
@@ -448,16 +466,71 @@ impl Tab {
         }
     }
 
-    /// Rename the item at `uri` in place (F2, VIEW-18).
+    /// Rename the item at `uri` in place (F2, VIEW-18); an item just made is listed first (the monitor may not have
+    /// told yet), as Files starts renaming a new folder at once.
     pub fn begin_rename(&self, uri: &str) {
+        if self.model.position_of(uri).is_none() {
+            self.upsert(&gio::File::for_uri(uri));
+        }
         let Some(position) = self.model.position_of(uri) else { return };
         self.renaming.replace(Some(uri.to_owned()));
         self.select_uris(&[uri.to_owned()]);
         self.model.refresh(position);
     }
 
+    /// Start timing a listing or search.
+    fn start_timing(&self) {
+        self.started.set(Some(Instant::now()));
+        self.first_drawn.set(false);
+    }
+
+    /// Record when the next frame is drawn: the first items (`complete` false) or everything.
+    fn time_frame(&self, complete: bool) {
+        let Some(started) = self.started.get() else { return };
+        let search = matches!(self.place(), Place::Search { .. });
+        let services = Rc::clone(&self.services);
+        let items = self.model.len();
+        let record = move || {
+            #[allow(clippy::cast_precision_loss)] // milliseconds of a listing
+            let ms = started.elapsed().as_micros() as f64 / 1000.0;
+            let mut timings = services.timings.get();
+            let shown = if search { &mut timings.search } else { &mut timings.listing };
+            if complete {
+                shown.complete_ms = Some(ms);
+                shown.items = items;
+            } else {
+                *shown = crate::services::Shown { first_ms: Some(ms), complete_ms: None, items };
+            }
+            services.timings.set(timings);
+        };
+        let Some(clock) = self.page.frame_clock() else {
+            record(); // not on screen: nothing to wait for
+            return;
+        };
+        let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+        let once = Rc::clone(&handler);
+        let record = RefCell::new(Some(record));
+        let id = clock.connect_after_paint(move |clock| {
+            if let Some(id) = once.borrow_mut().take() {
+                clock.disconnect(id);
+            }
+            if let Some(record) = record.borrow_mut().take() {
+                record();
+            }
+        });
+        handler.replace(Some(id));
+        self.page.queue_draw();
+    }
+
+    fn items_arrived(&self) {
+        if !self.first_drawn.replace(true) {
+            self.time_frame(false);
+        }
+    }
+
     fn finished_listing(&self) {
         self.complete.set(true);
+        self.time_frame(true);
         let wanted = self.select_after.take();
         if !wanted.is_empty() {
             self.select_uris(&wanted);
@@ -483,6 +556,7 @@ impl Tab {
     }
 
     fn list(&self, folder: gio::File) {
+        self.start_timing();
         let cancellable = gio::Cancellable::new();
         self.loading.replace(Some(cancellable.clone()));
         self.complete.set(false);
@@ -511,6 +585,7 @@ impl Tab {
                     Ok(chunk) => {
                         let shown: Vec<Rc<Item>> = chunk.into_iter().filter(|i| tab.visible(i)).map(Rc::new).collect();
                         tab.model.extend(shown);
+                        tab.items_arrived();
                     }
                     Err(ListError::Cancelled) => return,
                     Err(err) => {
@@ -581,6 +656,7 @@ impl Tab {
     }
 
     fn search(&self, root: &str, query: &str) {
+        self.start_timing();
         let cancellable = gio::Cancellable::new();
         self.loading.replace(Some(cancellable.clone()));
         self.complete.set(false);
@@ -613,12 +689,93 @@ impl Tab {
                 }
                 tab.model.extend(batch.into_iter().map(Rc::new).collect());
                 tab.page.set_visible_child_name("folder");
+                tab.items_arrived();
             }
             if let Some(tab) = weak.upgrade()
                 && !cancellable.is_cancelled()
             {
                 tab.finished_listing();
+                tab.follow_search();
             }
+        });
+    }
+
+    /// Search results follow changes (SRCH-01, "updating live"): when the index or the searched folder changes,
+    /// the search runs again a moment later and the results are replaced.
+    fn follow_search(&self) {
+        let Place::Search { root, query } = self.place() else { return };
+        let mut watched = Vec::new();
+        if let Some(path) = gio::File::for_uri(&root).path()
+            && let Some(db) = self.services.index_for(&path)
+        {
+            let mut log = db.clone().into_os_string();
+            log.push(INDEX_LOG_SUFFIX);
+            watched.push(gio::File::for_path(log));
+            watched.push(gio::File::for_path(db));
+        }
+        let mut monitors = Vec::new();
+        for file in watched {
+            if let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+                monitors.push(monitor);
+            }
+        }
+        if let Ok(monitor) =
+            gio::File::for_uri(&root).monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        {
+            monitors.push(monitor);
+        }
+        for monitor in &monitors {
+            let (weak, root, query) = (self.me.borrow().clone(), root.clone(), query.clone());
+            monitor.connect_changed(move |_, _, _, _| {
+                let Some(tab) = weak.upgrade() else { return };
+                if let Some(id) = tab.rerun.take() {
+                    id.remove();
+                }
+                let (again, root, query) = (Rc::downgrade(&tab), root.clone(), query.clone());
+                let id = glib::timeout_add_local_once(SEARCH_SETTLE, move || {
+                    if let Some(tab) = again.upgrade() {
+                        tab.rerun.replace(None);
+                        tab.search_again(&root, &query);
+                    }
+                });
+                tab.rerun.replace(Some(id));
+            });
+        }
+        self.refollow.replace(monitors);
+    }
+
+    /// Run the search again, replacing the results once complete (the selection stays where it was).
+    fn search_again(&self, root: &str, query: &str) {
+        let Some(path) = gio::File::for_uri(root).path() else { return };
+        let search = Search {
+            index: self.services.index_for(&path),
+            root: path,
+            query: query.to_owned(),
+            show_hidden: self.services.show_hidden.get(),
+            show_dot_files: self.services.show_dot_files.get(),
+        };
+        let (sender, receiver) = futures_channel::oneshot::channel::<Vec<Item>>();
+        let cancellable = gio::Cancellable::new();
+        if let Some(previous) = self.loading.replace(Some(cancellable.clone())) {
+            previous.cancel();
+        }
+        let worker_cancel = cancellable.clone();
+        std::thread::spawn(move || {
+            let mut all = Vec::new();
+            search.run(&worker_cancel, |batch, _| all.extend(batch));
+            let _ = sender.send(all); // the tab moved on
+        });
+        let weak = self.me.borrow().clone();
+        glib::spawn_future_local(async move {
+            let (Ok(all), Some(tab)) = (receiver.await, weak.upgrade()) else { return };
+            if cancellable.is_cancelled() {
+                return;
+            }
+            let selected: Vec<String> = tab.selected().iter().map(|i| i.uri.clone()).collect();
+            tab.model.set(all.into_iter().map(Rc::new).collect());
+            tab.select_uris(&selected);
+            tab.page.set_visible_child_name(if tab.model.len() == 0 { "message" } else { "folder" });
+            tab.emit(Event::Selection);
         });
     }
 
@@ -650,7 +807,7 @@ impl Tab {
             else {
                 return glib::Propagation::Proceed;
             };
-            let now = std::time::Instant::now();
+            let now = Instant::now();
             let prefix = {
                 let mut typed = tab.typed.borrow_mut();
                 if typed.1.is_none_or(|at| now.duration_since(at) > TYPE_AHEAD) {

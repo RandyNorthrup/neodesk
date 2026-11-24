@@ -397,7 +397,8 @@ pub fn entries_under(db: &Path, folder: &str, like: &str, limit: usize) -> Resul
     }
     let base = folder.trim_end_matches('/');
     let prefix = format!("{}/%", base.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-    let sql = r"SELECT path, name, is_dir FROM entries WHERE path LIKE ? ESCAPE '\' AND lname LIKE ? ESCAPE '\' LIMIT ?";
+    let sql =
+        r"SELECT path, name, is_dir FROM entries WHERE path LIKE ? ESCAPE '\' AND lname LIKE ? ESCAPE '\' LIMIT ?";
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     conn.prepare(sql)
         .and_then(|mut statement| {
@@ -426,10 +427,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = sample(dir.path());
         let found = entries_under(&db, "/h/a", "%report%", 100).unwrap();
-        assert_eq!(found, [Found { path: "/h/a/b/c/report.txt".to_owned(), name: "report.txt".to_owned(), is_dir: false }]);
-        let mut names: Vec<String> = entries_under(&db, "/h/", "%report%", 100).unwrap().into_iter().map(|f| f.name).collect();
+        assert_eq!(
+            found,
+            [Found { path: "/h/a/b/c/report.txt".to_owned(), name: "report.txt".to_owned(), is_dir: false }]
+        );
+        let mut names: Vec<String> =
+            entries_under(&db, "/h/", "%report%", 100).unwrap().into_iter().map(|f| f.name).collect();
         names.sort_unstable();
-        assert_eq!(names, ["Reports", "myreport.txt", "new_report.md", "old report final.docx", "report.pdf", "report.txt"]);
+        assert_eq!(
+            names,
+            ["Reports", "myreport.txt", "new_report.md", "old report final.docx", "report.pdf", "report.txt"]
+        );
         assert_eq!(entries_under(&db, "/h", "a\\_b%", 100).unwrap().len(), 1, "an escaped _ is a literal underscore");
         assert_eq!(entries_under(&db, "/h", "%report%", 1).unwrap().len(), 1);
         assert!(entries_under(&db, "/h/report.pdf", "%", 10).unwrap().is_empty(), "nothing below a file");

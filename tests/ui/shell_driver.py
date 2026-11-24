@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from neodesk import ipc
 from tests import cargo_target
-from tests.ui.harness import Session, headless_sway
+from tests.ui.harness import SWAY_CONFIG, Session, headless_sway
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -355,6 +355,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     programs: dict[str, str] | None = None,
     wait: bool = True,
     prepare: Callable[[Session], None] | None = None,
+    sway_config: str = SWAY_CONFIG,
 ) -> Iterator[Shell]:
     """Start the native desktop process (or ``command``, the reference) in a headless Sway; stop it all on exit.
 
@@ -364,9 +365,10 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     it prints ``ready_line``; ``Shell.tell`` writes a line to its input. ``programs`` puts scripts (name: text) first
     on the process's PATH, in place of the system's programs of those names (a fake grim). Without ``wait`` it is
     yielded as soon as it is started, not once it answers. ``prepare`` sets up what
-    must be in the session before the process starts (a stand-in Hyprland socket in its runtime folder).
+    must be in the session before the process starts (a stand-in Hyprland socket in its runtime folder). ``sway_config``
+    is the test compositor's configuration (its output's size and scale).
     """
-    with headless_sway(tmp_path, gpu=gpu) as session:
+    with headless_sway(tmp_path, gpu=gpu, config=sway_config) as session:
         home, data, tools = tmp_path / "home", tmp_path / "data", tmp_path / "bin"
         launched = tmp_path / "systemd-run.record"
         _lay_out(home, data, tools, launched, apps=apps, programs=programs, run_launched=run_launched)

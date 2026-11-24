@@ -3394,6 +3394,82 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--lib", "operations"),
         r"operations::tests::errors_say_what_windows_says \.\.\. FAILED",
     ),
+    # File Explorer's program (AC-FILES-1-4, 1-5, 1-6, 1-7, 1-9, 1-10). The UI scenarios build File Explorer in the
+    # copy: run with CARGO_TARGET_DIR pointing at the working tree's target/ so the copy reuses its dependencies.
+    Drill(
+        "explorer-pin-goes-to-bookmarks",
+        "Pin to Sidebar writes GTK's bookmarks (other apps' dialogs read them), not File Explorer's own list",
+        "crates/neodesk-explorer-core/src/pins.rs",
+        "        lines.push(uri.to_owned());\n        write_lines(&self.bookmarks, &lines)",
+        "        lines.push(uri.to_owned());\n        write_lines(&self.favorites, &lines)",
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--lib", "pins"),
+        r"pins::tests::pins_keep_other_apps_bookmarks_and_labels \.\.\. FAILED",
+    ),
+    Drill(
+        "explorer-type-name-fallback",
+        'a file of no known type is typed as Files types it ("xyz File")',
+        "crates/neodesk-explorer-core/src/item.rs",
+        '        return format!("{} {FILE_TYPE}", &name[dot + 1..]);',
+        '        return format!("{} {FILE_TYPE}", &name[dot..]);',
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--lib", "item"),
+        r"item::tests::folders_and_links_are_marked \.\.\. FAILED",
+    ),
+    Drill(
+        "explorer-strings-are-files-own",
+        "every word File Explorer shows is Files' own string (or says why not)",
+        "crates/neodesk-explorer/src/strings.rs",
+        'pub const RECYCLE_BIN: &str = "Recycle Bin"; // resw: RecycleBin',
+        'pub const RECYCLE_BIN: &str = "Trash"; // resw: RecycleBin',
+        _pytest("tests/integration/test_explorer_strings.py"),
+        r"FAILED .*test_every_string_is_files_own_or_says_why_not",
+    ),
+    Drill(
+        "explorer-show-items-selects",
+        "FileManager1's ShowItems opens the folder with the item selected (show in folder)",
+        "crates/neodesk-explorer/src/tab.rs",
+        "        self.show(place, uris);",
+        "        self.show(place, Vec::new());",
+        _pytest("tests/ui/test_explorer.py", "-k", "file_manager1"),
+        r"ShowItems selects the item",
+    ),
+    Drill(
+        "explorer-delete-recycles",
+        "Delete moves items to the shared Recycle Bin, where other apps see them",
+        "crates/neodesk-explorer/src/window.rs",
+        "} else { Operation::Trash };",
+        "} else { Operation::DeletePermanently };",
+        _pytest("tests/ui/test_explorer.py", "-k", "shared_trash"),
+        r"gio trash --list \(other apps\) sees it",
+    ),
+    Drill(
+        "explorer-search-asks-the-index",
+        "an indexed folder's search is answered by NeoDesk's file index, not only the walk",
+        "crates/neodesk-explorer-core/src/search.rs",
+        "        if let Some(db) = &self.index",
+        "        if let Some(db) = self.index.as_ref().filter(|_| false)",
+        _pytest("tests/ui/test_explorer_search.py", "-k", "answer_from_the_index"),
+        r"a file only the index knows was found",
+    ),
+    Drill(
+        "explorer-look-nav-button-width",
+        "the navigation buttons take Files' width from the look spec",
+        "crates/neodesk-explorer/src/style/explorer.css",
+        "  min-width: var(--nav-button-width);",
+        "  min-width: var(--nav-button-height);",
+        _pytest("tests/ui/test_explorer_look.py", "-k", "1"),
+        r"Back: \d+x32, spec 36x32",
+    ),
+    Drill(
+        "explorer-buttons-are-named",
+        "every icon button has a name a screen reader says",
+        "crates/neodesk-explorer/src/chrome.rs",
+        "    button.set_tooltip_text(Some(label));\n"
+        "    button.update_property(&[gtk::accessible::Property::Label(label)]);\n"
+        "    if let Some(action) = action {",
+        "    button.set_tooltip_text(Some(label));\n    if let Some(action) = action {",
+        _pytest("tests/ui/test_explorer.py", "-k", "named"),
+        r"controls a screen reader cannot name",
+    ),
 ]
 
 
