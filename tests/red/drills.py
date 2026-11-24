@@ -3545,6 +3545,15 @@ DRILLS = [
         r"a_step_names_itself_and_the_next_starts_unnamed",
     ),
     Drill(
+        "warm-up-parts-cover-pixels",
+        "a drawing's parts drawn ahead each cover a pixel (GTK renders no texture for an empty one)",
+        "crates/neodesk-shell/src/ui/rehearse.rs",
+        "        bounds.width() > 0.0 && bounds.height() > 0.0\n",
+        "        bounds.width() >= 0.0\n",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "rehearse"),
+        r"a_drawing_is_drawn_first_in_parts_each_under_its_scale",
+    ),
+    Drill(
         "shell-start-icon-theme-once",
         "GTK's start-up does not index the icon theme again on the main thread (the resource base path is unset)",
         "crates/neodesk-shell/src/main.rs",
