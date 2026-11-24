@@ -4625,6 +4625,54 @@
       "ok": true,
       "seconds": 52.5,
       "source_revision": "970dfb056f9a6f1a868cb4a7173e7dd5aef919b9"
+    },
+    "files-look-spec-current": {
+      "name": "files-look-spec-current",
+      "claim": "the look-spec test rejects a committed spec that is not what the extractor writes from the pinned sources",
+      "path": "tests/conformance/files_look_spec.json",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_files_look_spec.py",
+        "-k",
+        "committed_spec"
+      ],
+      "expected": "run python -m tests\\.conformance\\.make_files_look_spec and commit",
+      "baseline_exit": 0,
+      "mutated_sha256": "59c44796812fecf78704c35448d03183c69b671ab1e53b22b4f72da987a082fe",
+      "mutated_exit": 1,
+      "observed": "run python -m tests.conformance.make_files_look_spec and commit",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 21.7,
+      "source_revision": "c3efc96cd9d5b52836a4ad053013525e52985121+uncommitted"
+    },
+    "files-look-merge-order": {
+      "name": "files-look-merge-order",
+      "claim": "the resolver's tests reject a lookup where an earlier merged dictionary beats a later one (WinUI: last wins)",
+      "path": "tests/conformance/files_look.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_files_look_spec.py",
+        "-k",
+        "overrides"
+      ],
+      "expected": "assert '14' == '15'",
+      "baseline_exit": 0,
+      "mutated_sha256": "382e034199d42a133981bafac26cd78beeb02d63ad737930e8dcd6e308b5f6a0",
+      "mutated_exit": 1,
+      "observed": "assert '14' == '15'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.5,
+      "source_revision": "c3efc96cd9d5b52836a4ad053013525e52985121+uncommitted"
     }
   }
 }
