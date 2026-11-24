@@ -1221,27 +1221,6 @@
       "ok": true,
       "seconds": 10.5
     },
-    "test-keep-awake-released": {
-      "name": "test-keep-awake-released",
-      "claim": "AC-POWER-1: switching keep awake off releases logind's lock",
-      "path": "src/neodesk/settings/backends/power.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/integration/test_backend_power.py"
-      ],
-      "expected": "switching it off releases the lock: False",
-      "baseline_exit": 0,
-      "mutated_sha256": "da984130ee42cff3211b209e94ffa268902773433905272621588fa8bd1b9cc1",
-      "mutated_exit": 1,
-      "observed": "switching it off releases the lock: False",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 13.6
-    },
     "test-mako-precedence": {
       "name": "test-mako-precedence",
       "claim": "AC-NOTIFY-1: NeoDesk's notification position wins over the user's own global setting",
@@ -2380,7 +2359,7 @@
     "keep-awake-follows": {
       "name": "keep-awake-follows",
       "claim": "the power test rejects keep awake that is only read when asked (the flyout opened showing a stale state)",
-      "path": "src/neodesk/bar/power.py",
+      "path": "src/neodesk/keep_awake.py",
       "command": [
         ".venv/bin/pytest",
         "-p",
@@ -2390,13 +2369,14 @@
       ],
       "expected": "FAILED .*test_keep_awake_follows_its_unit_and_starts_and_stops_it",
       "baseline_exit": 0,
-      "mutated_sha256": "e2ff283c61de2b928a247863e682ccac7765bbecf899f9344c4b79897d5fe22b",
+      "mutated_sha256": "167429e0e819cebe099fcdbc22f5bc7953d9f62e948dfea8e0a0a331657b1637",
       "mutated_exit": 1,
       "observed": "FAILED tests/integration/test_bar_power.py::test_keep_awake_follows_its_unit_and_starts_and_stops_it",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 13.4
+      "seconds": 20.5,
+      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
     },
     "battery-charge-rounding": {
       "name": "battery-charge-rounding",
@@ -4289,31 +4269,6 @@
       "seconds": 7.7,
       "source_revision": "9d98715a5e78aaebe51fc7b38c9a5d8135b467c4+uncommitted"
     },
-    "settings-keep-awake-releases-the-lock": {
-      "name": "settings-keep-awake-releases-the-lock",
-      "claim": "switching Keep awake off closes logind's idle lock (a lock kept would keep the machine awake)",
-      "path": "crates/neodesk-shell/src/settings/system/backends/power.rs",
-      "command": [
-        "/usr/bin/cargo",
-        "test",
-        "-p",
-        "neodesk-shell",
-        "--locked",
-        "--test",
-        "settings_system_services",
-        "power_reads"
-      ],
-      "expected": "switching it off closes the lock",
-      "baseline_exit": 0,
-      "mutated_sha256": "3fe9fa3194bd1adfdf8323c813edc744887ebd16615e0d6c084e249d75ebbcb7",
-      "mutated_exit": 101,
-      "observed": "switching it off closes the lock",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 66.0,
-      "source_revision": "736d3fef8203cb79175904ab0aaecc9a5b13a789+uncommitted"
-    },
     "settings-agents-at-start": {
       "name": "settings-agents-at-start",
       "claim": "Settings' agents register as the process starts, not when the start-up queue reaches its overlay",
@@ -4625,6 +4580,198 @@
       "ok": true,
       "seconds": 52.5,
       "source_revision": "970dfb056f9a6f1a868cb4a7173e7dd5aef919b9"
+    },
+    "settings-keep-awake-is-the-units": {
+      "name": "settings-keep-awake-is-the-units",
+      "claim": "AC-POWER-1: Settings' Keep awake shows the one state, the user unit's (it showed off while the bar's was on)",
+      "path": "src/neodesk/settings/backends/power.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_keep_awake.py",
+        "-k",
+        "python"
+      ],
+      "expected": "an open page follows the unit",
+      "baseline_exit": 0,
+      "mutated_sha256": "7a863cec69e320ef203e32f65636376f505ff346935f715ab5e435ef2167ff4f",
+      "mutated_exit": 1,
+      "observed": "an open page follows the unit",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 402.9,
+      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
+    },
+    "settings-keep-awake-is-the-units-native": {
+      "name": "settings-keep-awake-is-the-units-native",
+      "claim": "Settings' Keep awake shows the one state, the user unit's, as the bar's flyout does (14 days apart live)",
+      "path": "crates/neodesk-shell/src/settings/system/backends/power.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_keep_awake.py",
+        "-k",
+        "native"
+      ],
+      "expected": "an open page follows the unit",
+      "baseline_exit": 0,
+      "mutated_sha256": "3fc32ba177abd29de59b64078f37b5eed1fa621605234ae3a893f83fd721e72a",
+      "mutated_exit": 1,
+      "observed": "an open page follows the unit",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 134.2,
+      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
+    },
+    "glass-blur-minimum": {
+      "name": "glass-blur-minimum",
+      "claim": "glass_blur's minimum is the lowest blur that frosts (10), in the native schema as in the reference's",
+      "path": "crates/neodesk-core/src/config.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-core",
+        "--locked",
+        "--test",
+        "conformance"
+      ],
+      "expected": "failed: rendering",
+      "baseline_exit": 0,
+      "mutated_sha256": "e81fb9db35254de57733e6d54710a172e8f189d0ef6409fe657afe9b48e6a573",
+      "mutated_exit": 101,
+      "observed": "failed: rendering",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 75.9,
+      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
+    },
+    "glass-blur-read-as-minimum": {
+      "name": "glass-blur-read-as-minimum",
+      "claim": "a file with glass_blur below the minimum starts the bar and the desktop, every glass panel frosted",
+      "path": "crates/neodesk-core/src/config.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_glass.py",
+        "-k",
+        "lowest"
+      ],
+      "expected": "FAILED tests/ui/test_glass\\.py::test_glass_below_the_lowest_blur_is_read_as_it_and_frosts",
+      "baseline_exit": 0,
+      "mutated_sha256": "61cc0869d852586de78199488205ce88d7f68cd1d41c4c51be0cfeee5f99ea59",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/ui/test_glass.py::test_glass_below_the_lowest_blur_is_read_as_it_and_frosts",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 237.9,
+      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
+    },
+    "glass-blur-read-as-minimum-python": {
+      "name": "glass-blur-read-as-minimum-python",
+      "claim": "the reference reads glass_blur below the minimum as the minimum, with the native command's warning",
+      "path": "src/neodesk/config.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_native_cli.py",
+        "-k",
+        "blur"
+      ],
+      "expected": "FAILED tests/integration/test_native_cli\\.py::test_a_blur_below_the_minimum",
+      "baseline_exit": 0,
+      "mutated_sha256": "64775d716d9c49533a5793fda753ac438e274d358821de94fa40d8cabb6b69ea",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/integration/test_native_cli.py::test_a_blur_below_the_minimum",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 55.8,
+      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
+    },
+    "brightness-only-its-screen": {
+      "name": "brightness-only-its-screen",
+      "claim": "Display's Brightness row is not shown under an external screen (it read as the Acer's, lit the laptop)",
+      "path": "crates/neodesk-shell/src/settings/system/pages/display.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_settings.py",
+        "-k",
+        "brightness"
+      ],
+      "expected": "no Brightness row for the Acer",
+      "baseline_exit": 0,
+      "mutated_sha256": "c92ef664d72b16fd41940574cdf9aa14fbbd1365eb4f3b30bff8c6074e498d58",
+      "mutated_exit": 1,
+      "observed": "no Brightness row for the Acer",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 81.2,
+      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
+    },
+    "brightness-only-its-screen-python": {
+      "name": "brightness-only-its-screen-python",
+      "claim": "the reference's Brightness row is not shown under an external screen",
+      "path": "src/neodesk/settings/pages/display.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_display.py",
+        "-k",
+        "brightness_shows_only"
+      ],
+      "expected": "assert brightness\\.shown is not None",
+      "baseline_exit": 0,
+      "mutated_sha256": "babd0ab6e4941a2baafa772db8ca442695f30c9b9e098d81f39e9bcd7e9bf93a",
+      "mutated_exit": 1,
+      "observed": "assert brightness.shown is not None",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 5.0,
+      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
+    },
+    "settings-row-hides": {
+      "name": "settings-row-hides",
+      "claim": "a Settings row shown only for some state hides, and is not read while hidden (the reference's page)",
+      "path": "src/neodesk/settings/page.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_settings.py",
+        "-k",
+        "behaviour"
+      ],
+      "expected": "a row shown only for some screens hides, unread, and comes back: False",
+      "baseline_exit": 0,
+      "mutated_sha256": "a07e691b9c7d0a843d7f4b8d29914de0823138fd19ba2b25a645dce7a59a4fd5",
+      "mutated_exit": 1,
+      "observed": "a row shown only for some screens hides, unread, and comes back: False",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 56.0,
+      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
     }
   }
 }
