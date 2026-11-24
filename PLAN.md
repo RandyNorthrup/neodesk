@@ -275,6 +275,17 @@ Progress:
   every opening (127–308 ms of a core during the first frame), now only when a browser's files change and after the
   first frame; the key's start time had 10 ms resolution, now stamped in `main`. GTK 4.24.1's AT-SPI root crash
   (fixed upstream in 21d3eb76, after 4.24.1) is guarded; `tests/ui/test_gtk_atspi_crash.py` says when to drop it.
+- **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
+  with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
+  `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,
+  deterministic). AC-FILES-0-2: an MPL translation marked MIT is named (drills). AC-FILES-0-3: Files' own C# under
+  .NET 10 writes `files_*_cases.json` (8 281 name pairs, sizes, 312 date groups, names) and the Rust core reproduces
+  every case (ICU4X plus .NET's kana and width rules), with a staleness test. AC-FILES-0-4: eight spike reports
+  (`reports/files-spike-*.md`, `reports/files-phase0.md`) settling the copy engine (own chunked copy for local
+  files, GIO for remote), tags across copy/trash, trash restore, a light list model for 100 000 rows, the portal
+  per toolkit (`GDK_DEBUG=portals` for GTK 4), minimise to a hidden workspace, Mica baked from the wallpaper, and
+  drive letters by filesystem UUID. Sidebar maximum follows Files' XAML (480 px). Open: idle-machine timings, Mica
+  opacities (owner's judgement), Qt and the portal, real FAT hardware.
 - **Step 4, wave 3: Settings** (2026-11-23): native Settings in `neodesk-shell` (all 16 pages, backends, the
   NetworkManager password agent and BlueZ pairing agent on Settings' own thread, started with the process); the
   Python helper and hand-over are gone. Verified live: the password agent registers with the real NetworkManager
