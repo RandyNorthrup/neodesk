@@ -192,3 +192,21 @@ full-size captures) median 14.4 / worst 60.4 ms. Keys after start: at 0.2 s 167 
 being made), at 0.5 s 4 to 58 ms but the switcher 154, at 1 s up to 104 ms (the switcher), at 2 s all at most
 45 ms. Memory: 149 MB resident after use, 171 MB after the switcher at 2560 x 1600 (370 MB before). Transition:
 16.3 ms median frame, worst 19.2.
+
+## Wave 3 follow-up: four defects and the resting orb (2026-11-23)
+
+* **Glass is always frosted.** GTK hands a glass panel's `backdrop-filter: blur()` to the compositor only from a
+  radius of 10 px: on the owner's Hyprland 0.57.1 with GTK 4.24.1 the glass audit (`tests/ui/test_glass.py`) found
+  0 to 9 px clear (sharp share 1.01) and 10 px and above frosted alike (0.01 to 0.04), whatever Hyprland's own blur
+  size. `[appearance] glass_blur` therefore starts at 10; a file holding less is read as 10 with a warning naming
+  the file, line and key (the bar and the desktop still start), and `neodesk config check` reports it.
+* **Brightness belongs to one screen.** Display's Brightness row changes the backlight, which lights one screen: the
+  connector a raw backlight sits in, else (ACPI, firmware, platform backlights, as the owner's `acpi_video0`) the
+  built-in eDP/LVDS/DSI screen. The row shows only while that screen is the one chosen under "Screen".
+* **One keep awake.** The bar's power flyout and Settings' Power page use one implementation
+  (`neodesk_services::keep_awake`, `neodesk.keep_awake`) whose state is the user unit keep-awake.service: either shows
+  and changes it, an open page follows it at once, and it outlives the desktop process. Settings' switch is the
+  flyout's "Until I turn it off" with its lid choice. `tests/ui/test_keep_awake.py` drives the bar and Settings as
+  two processes on a stand-in systemd user manager (`tests/systemd_user_template.py`).
+* **Checked checks and radios** on NeoDesk's glass take the theme accent: GTK 4.24 paints them with a gradient image
+  over the colour, which the theme now clears (`tests/ui/test_check_colours.py`).
