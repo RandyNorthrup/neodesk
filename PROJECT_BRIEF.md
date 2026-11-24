@@ -55,7 +55,8 @@
   - every quality gate passes in CI on the release tag.
 - **Non-goals:** writing a compositor (Hyprland stays); redesigning any existing component: NeoDesk recreates what
   the owner built, same look and behaviour, and changes it only when he asks; Firefox support in v0.1.0; non-Arch distributions and non-Hyprland compositors being tested or
-  promised in v0.1.0; light themes; Shift+click quick-action menus on dock
+  promised in v0.1.0; light themes (except File Explorer's own light palette, owner 2026-11-23); Shift+click
+  quick-action menus on dock
   icons (rejected in design review); telemetry of any kind.
 - **Failure conditions:** slower or less reliable than the prototype it replaces; Super+Space left without a
   working launcher; installation that only works on the owner's machine; browser data or typed queries leaving
@@ -187,7 +188,7 @@
   Powder Blue `#92bfe3 #cfe4f6 #eef6fd #172636 #111c28 #091019`; Forest Green `#6fab83 #bcdac5 #e9f5ec #172a1f #101d16
   #08100c`; Sand `#cdab7e #ecdcc3 #f8f1e6 #2c2419 #1e1912 #110e0a`. Selection is champagne glass, not the accent
   (rose selection washed out rose folders). A theme is one token file; NeoDesk renders it to every themed surface:
-  NeoDesk's own UI, Waybar CSS, the GTK 3 theme and Thunar's glass variant, the folder colours of the icon theme,
+  NeoDesk's own UI, Waybar CSS, the GTK 3 theme and Thunar's glass variant (until File Explorer replaces Thunar), the folder colours of the icon theme,
   Hyprland borders/glow, mako, kitty, hyprlock, and SDDM (the login screen needs one administrator prompt per
   change). No light themes in v0.1.0. High-contrast: a theme variant meeting AAA for text is a later capability;
   v0.1.0 meets AA.
@@ -387,6 +388,7 @@
 | Wake key | Confirmed | Super tap by default, configurable; a tap opens or closes the dock (Super used in a shortcut, such as Super+F, does not) | Owner said "a wake key"; tap behaviour confirmed 2026-11-20 | Owner | — | none |
 | Uninstall | Confirmed | polkit-gated helper, admin prompt each time | Least privilege | Owner | — | none |
 | Telemetry | Confirmed | None, no update checks | Consistent with local, private tool | Owner | — | none |
+| File manager | Confirmed | File Explorer: a native port of files-community/Files (Windows 11 File Explorer look and behaviour; Windows features emulated with their nearest Linux meaning) is NeoDesk's only file manager, replacing Thunar; named "File Explorer" with no Files branding, links or About page in the UI (licence notices only in source and `/usr/share/licenses/`); its look reference is Files/Explorer, not the NeoDesk themes, with Files' light and dark palettes (dark by default) and the theme's accent; English only, no telemetry, no update checks, no review or sponsor prompts; plan `docs/native/files-port.md` | Owner, 2026-11-23 (decisions Q1-Q28 and the checklist) | Owner | — | v0.1.0 is larger |
 | Data locations | Confirmed | XDG config/cache/state/runtime dirs under `neodesk/` | Portability; no home paths | Owner | — | none |
 | Exact dependency versions | Open (non-blocking) | Verified and pinned in PLAN.md before install | Compatibility check step | Agent | before scaffold | Blocks install only |
 
@@ -409,4 +411,5 @@
 **Confirmation:** Randy Northrup (owner), 2026-11-19 — scope: all of Settings in v0.1.0; defaults (Super-tap wake key,
 admin prompt per uninstall, no telemetry, XDG data dirs) confirmed. Amended 2026-11-20: the bar replaces Waybar; the
 power menu, window switcher, key OSD and image viewer move into v0.1.0 (the last three were planned for v0.2.0); the
-Super tap opens the dock.
+Super tap opens the dock. Amended 2026-11-23: File Explorer, a native port of
+files-community/Files, becomes the only file manager, replacing Thunar (see the decision ledger).
