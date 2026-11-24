@@ -54,6 +54,13 @@ package() {
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"
+	# File Explorer, resident (neodesk-explorer.service); `neodesk explorer` opens its windows, and runs it from the
+	# command's folder when it is not running. No system-wide org.freedesktop.FileManager1.service: Thunar's is in
+	# /usr/share/dbus-1/services until it is removed, so `neodesk migrate --explorer` writes a per-user one instead.
+	install -Dm755 target/release/neodesk-explorer "$pkgdir/usr/bin/neodesk-explorer"
+	install -Dm644 data/systemd/neodesk-explorer.service "$pkgdir/usr/lib/systemd/user/neodesk-explorer.service"
+	install -Dm644 data/applications/org.neodesk.FileExplorer.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.FileExplorer.desktop"
 	install -Dm755 data/bin/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"

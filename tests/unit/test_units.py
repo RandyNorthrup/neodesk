@@ -15,6 +15,8 @@ from neodesk import cli
 
 UNITS = Path(__file__).parents[2] / "data" / "systemd"
 INSTALLED_EXEC = "/usr/bin/neodesk"
+# File Explorer's resident process is a program of its own, run without arguments (`neodesk explorer` opens windows).
+EXPLORER_EXEC = "/usr/bin/neodesk-explorer"
 SOCKET_ROOT = "/tmp"  # noqa: S108 - a private 0700 folder from mkdtemp
 
 
@@ -36,7 +38,17 @@ EXPECTED = {
 
 
 def test_every_packaged_unit_is_described() -> None:
-    assert sorted(EXPECTED) == sorted(p.name for p in UNITS.glob("*.service"))
+    assert sorted([*EXPECTED, "neodesk-explorer.service"]) == sorted(p.name for p in UNITS.glob("*.service"))
+
+
+def test_file_explorer_stays_resident_for_the_session() -> None:
+    """Resident like explorer.exe: started with the session, stopped with it, back after a crash (not a clean end)."""
+    service = unit("neodesk-explorer.service")
+    assert shlex.split(service["Service"]["ExecStart"]) == [EXPLORER_EXEC]
+    assert service["Service"]["Restart"] == "on-failure"
+    assert service["Install"]["WantedBy"] == "graphical-session.target"
+    assert service["Unit"]["PartOf"] == "graphical-session.target"
+    assert service["Unit"]["After"] == "graphical-session.target"
 
 
 @pytest.mark.parametrize(("name", "expected"), EXPECTED.items())
@@ -64,7 +76,7 @@ def test_systemd_accepts_each_unit(name: str, tmp_path: Path) -> None:
     if analyze is None:
         pytest.skip("systemd-analyze is not installed")
     # Checked with this checkout's command in place of the installed one (systemd checks the program exists).
-    text = (UNITS / name).read_text(encoding="utf-8")
+    text = (UNITS / name).read_text(encoding="utf-8").replace(EXPLORER_EXEC, shutil.which("true") or "/usr/bin/true")
     (tmp_path / name).write_text(text.replace(INSTALLED_EXEC, f"{sys.executable} -m neodesk"), encoding="utf-8")
     # Short, in /tmp: systemd's own user sockets live in it and socket paths are limited to 108 bytes.
     runtime = tempfile.mkdtemp(prefix="nd-sd-", dir=SOCKET_ROOT)

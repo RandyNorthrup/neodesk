@@ -1,0 +1,14 @@
+[Unit]
+Description=NeoDesk File Explorer (resident, as explorer.exe; opens folders and answers "show in folder")
+Documentation=https://github.com/RandyNorthrup/neodesk
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/neodesk-explorer
+# Exits cleanly when the compositor goes away (the session's end stops it); come back only after a failure.
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

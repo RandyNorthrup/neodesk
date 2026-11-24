@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=File Explorer
+GenericName=File Manager
+Comment=Browse and manage your files and folders
+Exec=neodesk explorer %U
+Icon=system-file-manager
+Terminal=false
+StartupNotify=false
+StartupWMClass=org.neodesk.FileExplorer
+Categories=System;FileTools;FileManager;GTK;
+Keywords=files;folders;explorer;browser;manager;
+MimeType=inode/directory;
