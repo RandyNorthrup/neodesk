@@ -12,6 +12,7 @@ use std::f64::consts::PI;
 use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
+use gtk::subclass::prelude::*;
 use neodesk_core::theme::model::{Rgb, Theme};
 
 use super::gl;
@@ -69,7 +70,7 @@ vec3 screen(vec3 below, vec3 top, float alpha) {
 }
 
 void main() {
-    vec2 p = vec2(gl_FragCoord.x, buffer_size.y - gl_FragCoord.y) * size / buffer_size;  // y down, like GTK
+    vec2 p = gl_FragCoord.xy * size / buffer_size;  // the texture's first row is its top, as GTK draws a GL texture
     vec2 centre = size / 2.0;
     float radius = min(size.x, size.y) / 2.0;
     float drop = radius * 0.1;
@@ -208,18 +209,76 @@ struct State {
     last_frame_us: Cell<i64>,
     tick: RefCell<Option<gtk::TickCallbackId>>,
     timer: RefCell<Option<glib::SourceId>>,
-    program: Cell<u32>,
-    vertices: Cell<u32>,
-    uniforms: Cell<[i32; 7]>,
+    gpu: RefCell<Option<Gpu>>,
+    /// Drawn textures GTK has let go of, kept to draw into again: (name, width, height).
+    spare: Rc<Spare>,
+}
+
+/// Drawn textures GTK has let go of, kept to draw into again: (name, width, height).
+type Spare = RefCell<Vec<(u32, i32, i32)>>;
+
+/// What the orb draws with, made once in the pictures' GL context (`ui/pictures.rs`).
+struct Gpu {
+    context: gtk::gdk::GLContext,
+    program: u32,
+    vertices: u32,
+    framebuffer: u32,
+    uniforms: [i32; 7],
+}
+
+/// The widget the orb is drawn in: each frame its snapshot draws the orb into a texture and shows it.
+mod imp {
+    use std::cell::RefCell;
+    use std::rc::Weak;
+
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct OrbArea {
+        pub(super) state: RefCell<Weak<super::State>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for OrbArea {
+        const NAME: &'static str = "NeoDeskOrb";
+        type Type = super::OrbArea;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for OrbArea {}
+
+    impl WidgetImpl for OrbArea {
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let widget = self.obj();
+            if let Some(state) = self.state.borrow().upgrade()
+                && let Some(texture) = super::render(widget.upcast_ref(), &state)
+            {
+                let (width, height) = (widget.width(), widget.height());
+                #[allow(clippy::cast_precision_loss)] // the orb's size in pixels
+                let bounds = gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+                snapshot.append_texture(&texture, &bounds);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// The widget the orb is drawn in.
+    pub struct OrbArea(ObjectSubclass<imp::OrbArea>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 /// The orb widget; [`Orb::set_awake`] switches between the dim resting and the full awake look.
 ///
 /// At rest a plain timer asks for [`REST_FPS`] frames, which lets GTK's frame clock sleep in between; awake, a tick
-/// callback follows the display.
+/// callback follows the display. Each frame the shader draws into a texture of the pictures' GL context, which GTK
+/// draws as it draws any GL texture: a `GtkGLArea` drew into a texture of its own context and handed it over as a
+/// dmabuf, which made the resting orb's frame cost about twice as much CPU (idle, 2026-11-23).
 #[derive(Clone)]
 pub struct Orb {
-    area: gtk::GLArea,
+    area: OrbArea,
     state: Rc<State>,
 }
 
@@ -227,13 +286,7 @@ impl Orb {
     /// An orb in `theme`'s colours (an image to assistive technology; the dock wraps it in a button).
     #[must_use]
     pub fn new(theme: Theme) -> Self {
-        let area = gtk::GLArea::builder()
-            .accessible_role(gtk::AccessibleRole::Img)
-            .has_depth_buffer(false)
-            .has_stencil_buffer(false)
-            .allowed_apis(gtk::gdk::GLAPI::GLES)
-            .build();
-        area.set_required_version(3, 0);
+        let area: OrbArea = glib::Object::builder().property("accessible-role", gtk::AccessibleRole::Img).build();
         let state = Rc::new(State {
             theme: RefCell::new(theme),
             awake: Cell::new(false),
@@ -242,10 +295,10 @@ impl Orb {
             last_frame_us: Cell::new(0),
             tick: RefCell::new(None),
             timer: RefCell::new(None),
-            program: Cell::new(0),
-            vertices: Cell::new(0),
-            uniforms: Cell::new([-1; 7]),
+            gpu: RefCell::new(None),
+            spare: Rc::new(Spare::default()),
         });
+        area.imp().state.replace(Rc::downgrade(&state));
         let orb = Self { area, state };
         orb.connect();
         orb
@@ -253,41 +306,19 @@ impl Orb {
 
     fn connect(&self) {
         let weak = Rc::downgrade(&self.state);
-        self.area.connect_realize(move |area| {
-            if let Some(state) = weak.upgrade() {
-                realize(area, &state);
-            }
-        });
-        let weak = Rc::downgrade(&self.state);
-        self.area.connect_unrealize(move |area| {
-            if let Some(state) = weak.upgrade() {
-                area.make_current();
-                if state.program.get() != 0 {
-                    gl::delete_program(state.program.get());
-                    gl::delete_vertex_array(state.vertices.get());
-                }
-                state.program.set(0);
-                state.vertices.set(0);
-            }
-        });
-        let weak = Rc::downgrade(&self.state);
-        self.area.connect_render(move |area, _context| {
-            weak.upgrade().map_or(glib::Propagation::Proceed, |state| render(area, &state))
-        });
-        let weak = Rc::downgrade(&self.state);
         let area = self.area.downgrade();
         self.area.connect_map(move |_| schedule(&weak, &area));
         let weak = Rc::downgrade(&self.state);
-        self.area.connect_unmap(move |area| {
+        self.area.connect_unmap(move |_| {
             if let Some(state) = weak.upgrade() {
-                stop(area, &state);
+                stop(&state);
             }
         });
     }
 
     /// The widget.
     #[must_use]
-    pub fn widget(&self) -> &gtk::GLArea {
+    pub fn widget(&self) -> &OrbArea {
         &self.area
     }
 
@@ -318,7 +349,7 @@ impl Orb {
     /// Recolour.
     pub fn set_theme(&self, theme: Theme) {
         self.state.theme.replace(theme);
-        self.area.queue_render();
+        self.area.queue_draw();
     }
 
     /// Full brightness and frame rate when awake.
@@ -326,13 +357,12 @@ impl Orb {
         if awake != self.state.awake.get() {
             self.state.awake.set(awake);
             schedule(&Rc::downgrade(&self.state), &self.area.downgrade());
-            self.area.queue_render();
+            self.area.queue_draw();
         }
     }
 }
 
-fn stop(area: &gtk::GLArea, state: &State) {
-    let _ = area;
+fn stop(state: &State) {
     if let Some(tick) = state.tick.take() {
         tick.remove();
     }
@@ -341,9 +371,9 @@ fn stop(area: &gtk::GLArea, state: &State) {
     }
 }
 
-fn schedule(weak: &Weak<State>, area: &glib::WeakRef<gtk::GLArea>) {
+fn schedule(weak: &Weak<State>, area: &glib::WeakRef<OrbArea>) {
     let (Some(state), Some(widget)) = (weak.upgrade(), area.upgrade()) else { return };
-    stop(&widget, &state);
+    stop(&state);
     if state.reduced_motion.get() || !widget.is_mapped() {
         return;
     }
@@ -356,7 +386,7 @@ fn schedule(weak: &Weak<State>, area: &glib::WeakRef<gtk::GLArea>) {
             if frame_due(now, state.last_frame_us.get()) {
                 state.t.set(now as f64 / US_PER_S);
                 state.last_frame_us.set(now);
-                area.queue_render();
+                area.queue_draw();
             }
             glib::ControlFlow::Continue
         });
@@ -369,41 +399,66 @@ fn schedule(weak: &Weak<State>, area: &glib::WeakRef<gtk::GLArea>) {
             let (Some(state), Some(area)) = (weak.upgrade(), area.upgrade()) else { return glib::ControlFlow::Break };
             #[allow(clippy::cast_precision_loss)] // microseconds since boot
             state.t.set(glib::monotonic_time() as f64 / US_PER_S);
-            area.queue_render();
+            area.queue_draw();
             glib::ControlFlow::Continue
         });
         state.timer.replace(Some(id));
     }
 }
 
-fn realize(area: &gtk::GLArea, state: &State) {
-    area.make_current();
-    if let Some(error) = area.error() {
-        glib::g_critical!("neodesk-shell", "no OpenGL ES 3.0 context for the orb: {error}");
-        return; // GTK shows the error in place of the orb
-    }
-    let program = match gl::program(VERTEX_SHADER, FRAGMENT_SHADER) {
-        Ok(program) => program,
-        Err(error) => {
-            glib::g_critical!("neodesk-shell", "the orb's shader was rejected by the driver: {error}");
-            area.set_error(Some(&glib::Error::new(
-                gtk::gdk::GLError::CompilationFailed,
-                &format!("orb shader: {error}"),
-            )));
-            return;
-        }
-    };
-    state.program.set(program);
-    state.vertices.set(gl::vertex_array());
+/// The program, vertex array and framebuffer in the pictures' context (made current by the caller), once.
+fn gpu(display: &gtk::gdk::Display) -> Result<Gpu, String> {
+    let context = super::pictures::context(display).map_err(str::to_owned)?;
+    context.make_current();
+    let program = gl::program(VERTEX_SHADER, FRAGMENT_SHADER).map_err(|err| err.to_string())?;
     let names = ["size", "buffer_size", "deep", "edge", "where", "turn", "look"];
-    state.uniforms.set(names.map(|name| gl::uniform_location(program, name)));
+    Ok(Gpu {
+        program,
+        vertices: gl::vertex_array(),
+        framebuffer: gl::framebuffer(),
+        uniforms: names.map(|name| gl::uniform_location(program, name)),
+        context,
+    })
 }
 
-fn render(area: &gtk::GLArea, state: &State) -> glib::Propagation {
-    if state.program.get() == 0 {
-        return glib::Propagation::Proceed;
+/// The orb at `state`'s time, drawn at `widget`'s size in device pixels (None: there is no GL to draw it with).
+fn render(widget: &gtk::Widget, state: &State) -> Option<gtk::gdk::Texture> {
+    let (width, height) = (widget.width(), widget.height());
+    let scale = widget.native().and_then(|native| native.surface()).map_or(1.0, |surface| surface.scale());
+    #[allow(clippy::cast_possible_truncation)] // pixel sizes
+    let buffer = ((f64::from(width) * scale).ceil() as i32, (f64::from(height) * scale).ceil() as i32);
+    if width <= 0 || height <= 0 || buffer.0 <= 0 || buffer.1 <= 0 {
+        return None;
     }
-    let (width, height) = (area.width(), area.height());
+    let previous = gtk::gdk::GLContext::current();
+    if state.gpu.borrow().is_none() {
+        match gpu(&widget.display()) {
+            Ok(made) => {
+                state.gpu.replace(Some(made));
+            }
+            Err(error) => {
+                glib::g_critical!("neodesk-shell", "the orb cannot be drawn: {error}");
+                restore(previous.as_ref());
+                return None;
+            }
+        }
+    }
+    let gpu = state.gpu.borrow();
+    let gpu = gpu.as_ref()?;
+    gpu.context.make_current();
+    let reused = {
+        let mut spare = state.spare.borrow_mut();
+        let found = spare.iter().position(|(_, w, h)| (*w, *h) == buffer);
+        let reused = found.map(|index| spare.swap_remove(index).0);
+        for (stale, _, _) in spare.drain(..) {
+            gl::delete_target(stale); // drawn at a size the orb no longer has
+        }
+        reused
+    };
+    let Some(texture) = reused.or_else(|| gl::target(buffer.0, buffer.1)) else {
+        restore(previous.as_ref());
+        return None;
+    };
     let theme = state.theme.borrow();
     let found = spots(state.t.get(), &theme, f64::from(width), f64::from(height), state.awake.get());
     let spots_where: Vec<f32> = found.iter().flat_map(|s| [s.x, s.y, s.rx, s.ry]).map(f32_of).collect();
@@ -415,21 +470,68 @@ fn render(area: &gtk::GLArea, state: &State) -> glib::Propagation {
             [r, g, b, f32_of(s.alpha)]
         })
         .collect();
-    let (buffer_width, buffer_height) = gl::viewport_size();
     #[allow(clippy::cast_precision_loss)] // pixel sizes
-    gl::draw(&gl::Draw {
-        program: state.program.get(),
-        vertices: state.vertices.get(),
-        uniforms: state.uniforms.get(),
+    let draw = gl::Draw {
+        program: gpu.program,
+        vertices: gpu.vertices,
+        uniforms: gpu.uniforms,
         size: [width as f32, height as f32],
-        buffer_size: [buffer_width as f32, buffer_height as f32],
+        buffer_size: [buffer.0 as f32, buffer.1 as f32],
         deep: rgb(theme.deep),
         edge: rgb(DISC_EDGE),
         spots_where: &spots_where,
         spots_turn: &spots_turn,
         spots_look: &spots_look,
+    };
+    let fence = gl::draw_into(gpu.framebuffer, texture, buffer, &draw);
+    restore(previous.as_ref());
+    let Some(fence) = fence else {
+        state.spare.borrow_mut().push((texture, buffer.0, buffer.1));
+        return None;
+    };
+    let builder = gtk::gdk::GLTextureBuilder::new()
+        .set_context(Some(&gpu.context))
+        .set_id(texture)
+        .set_width(buffer.0)
+        .set_height(buffer.1)
+        .set_format(gtk::gdk::MemoryFormat::R8g8b8a8Premultiplied)
+        .set_sync(Some(fence as *const std::ffi::c_void));
+    let spare = glib::thread_guard::ThreadGuard::new(Rc::downgrade(&state.spare));
+    let context = glib::thread_guard::ThreadGuard::new(gpu.context.clone());
+    // SAFETY (of the builder's contract): the texture is a complete 2D texture of the context, in the format and
+    // size given, which nothing writes to until GTK lets it go; GTK waits on the fence before reading it, and calls
+    // the release function once it no longer reads it.
+    #[allow(unsafe_code)]
+    let made = unsafe { builder.build_with_release_func(move || released(context, spare, texture, buffer, fence)) };
+    Some(made)
+}
+
+/// GTK let go of a drawn texture: its fence goes, and the texture is kept to draw into again (on the main loop,
+/// with the context it was made in current; GTK may let go while it draws with its own context).
+fn released(
+    context: glib::thread_guard::ThreadGuard<gtk::gdk::GLContext>,
+    spare: glib::thread_guard::ThreadGuard<Weak<Spare>>,
+    texture: u32,
+    size: (i32, i32),
+    fence: usize,
+) {
+    glib::idle_add_once(move || {
+        let previous = gtk::gdk::GLContext::current();
+        context.get_ref().make_current();
+        gl::delete_fence(fence);
+        match spare.get_ref().upgrade() {
+            Some(spare) => spare.borrow_mut().push((texture, size.0, size.1)),
+            None => gl::delete_target(texture),
+        }
+        restore(previous.as_ref());
     });
-    glib::Propagation::Stop
+}
+
+fn restore(previous: Option<&gtk::gdk::GLContext>) {
+    match previous {
+        Some(previous) => previous.make_current(),
+        None => gtk::gdk::GLContext::clear_current(),
+    }
 }
 
 #[cfg(test)]

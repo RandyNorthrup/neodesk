@@ -12,6 +12,7 @@ kernel stacks with ``perf record`` for the same seconds. Prints one JSON object.
 import argparse
 import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -125,6 +126,7 @@ def measure(outputs: int, seconds: float, perf: Path | None, *, commits: bool, s
 def _session(*, commits: bool, still: bool) -> Iterator[tuple[shell_driver.Shell, Path]]:
     with tempfile.TemporaryDirectory() as scratch:
         extra = {"WAYLAND_DEBUG": "client"} if commits else {}
+        extra |= dict(item.split("=", 1) for item in os.environ.get("PROBE_ENV", "").split() if "=" in item)
         config = CONFIG + (STILL if still else "")
         with running(Path(scratch), config, gpu=True, extra_env=extra) as shell:
             yield shell, shell.log
@@ -136,11 +138,14 @@ def main() -> int:
     parser.add_argument("--seconds", type=float, default=20.0)
     parser.add_argument("--perf", type=Path)
     parser.add_argument("--build", choices=("debug", "release"), default="release")
+    parser.add_argument("--binary", type=Path, help="this desktop process instead of the build's")
     parser.add_argument("--still", action="store_true", help="animations off: the orb does not move")
     parser.add_argument("--commits", action="store_true", help="count each surface's commits (costs CPU)")
     args = parser.parse_args()
     if args.build == "release":
         shell_driver.BINARY = cargo_target.release() / "neodesk-shell"
+    if args.binary is not None:
+        shell_driver.BINARY = args.binary
     print(json.dumps(measure(args.outputs, args.seconds, args.perf, commits=args.commits, still=args.still), indent=1))
     return 0
 

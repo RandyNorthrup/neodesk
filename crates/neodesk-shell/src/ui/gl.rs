@@ -1,9 +1,9 @@
 //! The few OpenGL ES 3 calls the orb and the pictures kept on the GPU need, through libglvnd's `libGLESv2`.
 //!
-//! Foreign calls into the GL library, the typed boundary the Python implementation had in `ui/gl.py`. `Gtk.GLArea`
-//! makes its context current before emitting `realize`, `render` and `unrealize`, and the orb's functions are only
-//! called inside those handlers; [`upload`] and [`delete_texture`] are called with the pictures' own context
-//! current (`ui/pictures.rs`). libglvnd dispatches each call to the driver behind the current context.
+//! Foreign calls into the GL library, the typed boundary the Python implementation had in `ui/gl.py`. Every function
+//! is called with the pictures' own context current (`ui/pictures.rs`): [`upload`] and [`delete_texture`] for the
+//! pictures, the program, the targets and [`draw_into`] for the orb (`ui/orb.rs`). libglvnd dispatches each call to
+//! the driver behind the current context.
 #![allow(unsafe_code)] // foreign calls into libGLESv2; every call site states why it is sound
 
 use std::ffi::{CString, c_char, c_float, c_int, c_uint};
@@ -15,7 +15,6 @@ const LINK_STATUS: c_uint = 0x8B82;
 const INFO_LOG_LENGTH: c_uint = 0x8B84;
 const TRIANGLES: c_uint = 0x0004;
 const BLEND: c_uint = 0x0BE2;
-const VIEWPORT: c_uint = 0x0BA2;
 
 #[link(name = "GLESv2")]
 unsafe extern "C" {
@@ -41,7 +40,6 @@ unsafe extern "C" {
     fn glBindVertexArray(array: c_uint);
     fn glDeleteVertexArrays(count: c_int, arrays: *const c_uint);
     fn glDisable(capability: c_uint);
-    fn glGetIntegerv(name: c_uint, values: *mut c_int);
     fn glDrawArrays(mode: c_uint, first: c_int, count: c_int);
     fn glGenTextures(count: c_int, textures: *mut c_uint);
     fn glBindTexture(target: c_uint, texture: c_uint);
@@ -64,7 +62,24 @@ unsafe extern "C" {
     fn glDeleteSync(sync: *const std::ffi::c_void);
     fn glFlush();
     fn glGetError() -> c_uint;
+    fn glGenFramebuffers(count: c_int, framebuffers: *mut c_uint);
+    fn glBindFramebuffer(target: c_uint, framebuffer: c_uint);
+    fn glFramebufferTexture2D(
+        target: c_uint,
+        attachment: c_uint,
+        texture_target: c_uint,
+        texture: c_uint,
+        level: c_int,
+    );
+    fn glCheckFramebufferStatus(target: c_uint) -> c_uint;
+    fn glViewport(x: c_int, y: c_int, width: c_int, height: c_int);
 }
+
+const FRAMEBUFFER: c_uint = 0x8D40;
+const COLOR_ATTACHMENT0: c_uint = 0x8CE0;
+const FRAMEBUFFER_COMPLETE: c_uint = 0x8CD5;
+const RGBA: c_uint = 0x1908;
+const RGBA8: c_int = 0x8058;
 
 const TEXTURE_2D: c_uint = 0x0DE1;
 const TEXTURE_MIN_FILTER: c_uint = 0x2801;
@@ -163,6 +178,78 @@ pub fn delete_texture(texture: c_uint, fence: usize) {
         glDeleteSync(fence as *const std::ffi::c_void);
         glDeleteTextures(1, &raw const texture);
     }
+}
+
+/// An empty texture of `width` x `height` RGBA bytes for [`draw_into`] (None: GL refused it).
+#[must_use]
+pub fn target(width: c_int, height: c_int) -> Option<c_uint> {
+    let mut texture: c_uint = 0;
+    // SAFETY: a context is current (see the module docs); a null pointer asks GL for storage without contents.
+    unsafe {
+        while glGetError() != NO_ERROR {} // earlier errors are not this one's
+        glGenTextures(1, &raw mut texture);
+        glBindTexture(TEXTURE_2D, texture);
+        glTexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, LINEAR);
+        glTexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, LINEAR);
+        glTexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE);
+        glTexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE);
+        glTexImage2D(TEXTURE_2D, 0, RGBA8, width, height, 0, RGBA, UNSIGNED_BYTE, std::ptr::null());
+        glBindTexture(TEXTURE_2D, 0);
+        if glGetError() != NO_ERROR {
+            glDeleteTextures(1, &raw const texture);
+            return None;
+        }
+    }
+    Some(texture)
+}
+
+/// A framebuffer to draw into textures with ([`draw_into`]).
+#[must_use]
+pub fn framebuffer() -> c_uint {
+    let mut handle: c_uint = 0;
+    // SAFETY: a context is current; one name is written to `handle`.
+    unsafe { glGenFramebuffers(1, &raw mut handle) };
+    handle
+}
+
+/// Draw `draw` into `texture` (a [`target`] of `size`) through `framebuffer`, and fence it: the fence, or None when
+/// the texture cannot be drawn into.
+#[must_use]
+pub fn draw_into(framebuffer: c_uint, texture: c_uint, size: (c_int, c_int), draw: &Draw<'_>) -> Option<usize> {
+    // SAFETY: a context is current; the framebuffer and texture are this context's.
+    let complete = unsafe {
+        glBindFramebuffer(FRAMEBUFFER, framebuffer);
+        glFramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, texture, 0);
+        glCheckFramebufferStatus(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE
+    };
+    if complete {
+        // SAFETY: as above; the viewport is the texture's size.
+        unsafe { glViewport(0, 0, size.0, size.1) };
+        self::draw(draw);
+    }
+    // SAFETY: as above; the fence is flushed, so it signals.
+    unsafe {
+        glFramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, 0, 0);
+        glBindFramebuffer(FRAMEBUFFER, 0);
+        if !complete {
+            return None;
+        }
+        let fence = glFenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
+        glFlush();
+        (!fence.is_null()).then_some(fence as usize)
+    }
+}
+
+/// Free a fence from [`draw_into`].
+pub fn delete_fence(fence: usize) {
+    // SAFETY: a context sharing the fence is current; it was made by glFenceSync.
+    unsafe { glDeleteSync(fence as *const std::ffi::c_void) };
+}
+
+/// Free a texture from [`target`].
+pub fn delete_target(texture: c_uint) {
+    // SAFETY: a context sharing the texture is current; one name is read from `texture`.
+    unsafe { glDeleteTextures(1, &raw const texture) };
 }
 
 /// A shader did not compile or link (the message has the driver's log).
@@ -280,15 +367,6 @@ pub fn uniform_location(program: c_uint, name: &str) -> c_int {
     let Ok(text) = CString::new(name) else { return -1 };
     // SAFETY: a context is current; `text` is NUL-terminated and outlives the call.
     unsafe { glGetUniformLocation(program, text.as_ptr()) }
-}
-
-/// The framebuffer size in device pixels (`GLArea` sets the viewport to it before `render`).
-#[must_use]
-pub fn viewport_size() -> (c_int, c_int) {
-    let mut fields: [c_int; 4] = [0; 4];
-    // SAFETY: a context is current; GL writes the viewport's four values into `fields`.
-    unsafe { glGetIntegerv(VIEWPORT, fields.as_mut_ptr()) };
-    (fields[2], fields[3])
 }
 
 /// The values one draw of the orb hands to its program.
