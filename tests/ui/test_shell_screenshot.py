@@ -807,7 +807,7 @@ def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path
 
 
 GSK_COMPILED = re.compile(r"Gsk-Message: [0-9:.]+: (vertex|fragment) \d+, (\w+):")
-PAUSE_S = 20.0  # longer than GTK's renderer keeps what it has not used by default (15 s)
+PAUSE_S = 35.0  # GTK collects what it has not used for 15 s at a check every 15 s: gone after 30 s at most
 
 
 def test_a_key_long_after_start_makes_no_gl_program_in_its_first_frame(tmp_path: Path, wallpaper: Path) -> None:

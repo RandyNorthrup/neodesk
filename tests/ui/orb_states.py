@@ -63,7 +63,12 @@ def locked(shell: Shell, work: Path) -> Iterator[None]:
     """The session locked by hyprlock while inside; unlocked after."""
     config = work / "hyprlock.conf"
     config.write_text(LOCK_CONFIG, encoding="utf-8")
-    lock = subprocess.Popen([HYPRLOCK, "--config", str(config), "--no-fade-in"], env=shell.env)  # noqa: S603
+    lock = subprocess.Popen(  # noqa: S603 - the system's hyprlock, on the test's own Hyprland
+        [HYPRLOCK, "--config", str(config), "--no-fade-in"],
+        env=shell.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
         yield
     finally:
