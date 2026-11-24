@@ -2,11 +2,16 @@
 // Copyright (c) 2026 Randy Northrup
 
 //! The light list model behind Details and Grid (VIEW-01, VIEW-05; reports/files-spike-columnview.md): the items in
-//! a Rust `Vec`, sorted in Rust with Files' order, a `GObject` made only for a row GTK asks for. A folder's items
-//! arrive in chunks; each chunk is merged in and the view told what changed, so the first screen shows before a
-//! large folder is complete.
+//! a Rust `Vec`, sorted in Rust with Files' order, a `GObject` made only for a row GTK asks for and then kept while
+//! the item is listed. A folder's items arrive in chunks; each chunk is merged in and the view told what changed, so
+//! the first screen shows before a large folder is complete.
+//!
+//! Keeping each item's object matters: when items move (a chunk merged in, a sort), GTK finds the rows it already
+//! made by their objects and moves them. With a new object on each ask it made every row again, each one announced
+//! to screen readers, and a 10 000-item folder in Grid took minutes.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gtk::subclass::prelude::*;
@@ -15,13 +20,16 @@ use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::sorting::{self, SortSettings};
 
 mod imp {
-    use super::{Item, Rc, RefCell, SortSettings};
+    use super::{HashMap, Item, Rc, RefCell, SortSettings};
     use gtk::subclass::prelude::*;
     use gtk::{gio, glib, prelude::*};
     use neodesk_explorer_core::options::{SortDirection, SortOption};
 
     pub struct ItemModel {
         pub(super) items: RefCell<Vec<Rc<Item>>>,
+        /// The object given to GTK for each listed item, by the item's address (the object holds the item, so the
+        /// address is not reused while it is here).
+        pub(super) objects: RefCell<HashMap<*const Item, glib::Object>>,
         pub(super) sort: RefCell<SortSettings>,
     }
 
@@ -29,6 +37,7 @@ mod imp {
         fn default() -> Self {
             Self {
                 items: RefCell::default(),
+                objects: RefCell::default(),
                 sort: RefCell::new(SortSettings {
                     option: SortOption::Name,
                     direction: SortDirection::Ascending,
@@ -60,7 +69,10 @@ mod imp {
         fn item(&self, position: u32) -> Option<glib::Object> {
             let items = self.items.borrow();
             let item = items.get(usize::try_from(position).ok()?)?;
-            Some(glib::BoxedAnyObject::new(Rc::clone(item)).upcast())
+            let mut objects = self.objects.borrow_mut();
+            let object =
+                objects.entry(Rc::as_ptr(item)).or_insert_with(|| glib::BoxedAnyObject::new(Rc::clone(item)).upcast());
+            Some(object.clone())
         }
     }
 }
@@ -104,9 +116,24 @@ impl ItemModel {
     /// Replace everything.
     pub fn set(&self, items: Vec<Rc<Item>>) {
         let sorted = self.sorted(items);
-        let removed = self.imp().items.replace(sorted).len();
-        let added = self.imp().items.borrow().len();
-        self.items_changed(0, to_u32(removed), to_u32(added));
+        self.replace(sorted);
+    }
+
+    /// Put `new` in place of the items, announcing only the span between what stayed at the start and at the end,
+    /// and forgetting the objects of items no longer listed.
+    fn replace(&self, new: Vec<Rc<Item>>) {
+        let old = self.imp().items.replace(new);
+        let new = self.imp().items.borrow();
+        let prefix = old.iter().zip(new.iter()).take_while(|(a, b)| Rc::ptr_eq(a, b)).count();
+        let suffix =
+            old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| Rc::ptr_eq(a, b)).count();
+        let (removed, added) = (old.len() - prefix - suffix, new.len() - prefix - suffix);
+        let listed: HashSet<*const Item> = new.iter().map(Rc::as_ptr).collect();
+        drop(new);
+        self.imp().objects.borrow_mut().retain(|item, _| listed.contains(item));
+        if removed > 0 || added > 0 {
+            self.items_changed(to_u32(prefix), to_u32(removed), to_u32(added));
+        }
     }
 
     /// Add a chunk of a listing (the whole is sorted again: keys are computed once per item, so it is cheap).
@@ -130,7 +157,8 @@ impl ItemModel {
     pub fn upsert(&self, item: Rc<Item>) -> u32 {
         if let Some(at) = self.position_of(&item.uri) {
             let uri = item.uri.clone();
-            self.imp().items.borrow_mut()[usize::try_from(at).unwrap_or(0)] = item;
+            let old = std::mem::replace(&mut self.imp().items.borrow_mut()[usize::try_from(at).unwrap_or(0)], item);
+            self.imp().objects.borrow_mut().remove(&Rc::as_ptr(&old));
             self.items_changed(at, 1, 1);
             // a changed name or date may move it: sort again only if it is out of place
             let all = self.imp().items.borrow().clone();
@@ -146,7 +174,7 @@ impl ItemModel {
         let sorted = self.sorted(all);
         let at = sorted.iter().position(|i| i.uri == uri).unwrap_or(0);
         self.imp().items.replace(sorted);
-        self.items_changed(to_u32(at), 0, 1);
+        self.items_changed(to_u32(at), 0, 1); // the others kept their places and objects
         to_u32(at)
     }
 
@@ -156,30 +184,25 @@ impl ItemModel {
     /// being edited in place is not ended by another item's change).
     pub fn apply(&self, upserts: Vec<Rc<Item>>, removals: &[String]) {
         let old: Vec<Rc<Item>> = self.imp().items.borrow().clone();
-        let at: std::collections::HashMap<&str, &Rc<Item>> = old.iter().map(|i| (i.uri.as_str(), i)).collect();
+        let at: HashMap<&str, &Rc<Item>> = old.iter().map(|i| (i.uri.as_str(), i)).collect();
         let upserts: Vec<Rc<Item>> =
             upserts.into_iter().filter(|i| at.get(i.uri.as_str()).is_none_or(|o| ***o != **i)).collect();
         let removals: Vec<&str> = removals.iter().map(String::as_str).filter(|u| at.contains_key(u)).collect();
         if upserts.is_empty() && removals.is_empty() {
             return;
         }
-        let replaced: std::collections::HashSet<&str> =
-            upserts.iter().map(|i| i.uri.as_str()).chain(removals.iter().copied()).collect();
+        let replaced: HashSet<&str> = upserts.iter().map(|i| i.uri.as_str()).chain(removals.iter().copied()).collect();
         let mut all: Vec<Rc<Item>> = old.iter().filter(|i| !replaced.contains(i.uri.as_str())).cloned().collect();
         all.extend(upserts);
         let new = self.sorted(all);
-        let same = |a: &Rc<Item>, b: &Rc<Item>| Rc::ptr_eq(a, b);
-        let prefix = old.iter().zip(&new).take_while(|(a, b)| same(a, b)).count();
-        let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| same(a, b)).count();
-        let (removed, added) = (old.len() - prefix - suffix, new.len() - prefix - suffix);
-        self.imp().items.replace(new);
-        self.items_changed(to_u32(prefix), to_u32(removed), to_u32(added));
+        self.replace(new);
     }
 
     /// Remove the item at `uri` (a monitor's event).
     pub fn remove_uri(&self, uri: &str) {
         if let Some(at) = self.position_of(uri) {
-            self.imp().items.borrow_mut().remove(usize::try_from(at).unwrap_or(0));
+            let old = self.imp().items.borrow_mut().remove(usize::try_from(at).unwrap_or(0));
+            self.imp().objects.borrow_mut().remove(&Rc::as_ptr(&old));
             self.items_changed(at, 1, 0);
         }
     }
@@ -210,7 +233,9 @@ impl ItemModel {
 
     /// Tell the view to draw the row at `position` again (to show or end renaming in place).
     pub fn refresh(&self, position: u32) {
-        if self.get(position).is_some() {
+        if let Some(item) = self.get(position) {
+            // a new object: with the same one GTK would keep the row as it is
+            self.imp().objects.borrow_mut().remove(&Rc::as_ptr(&item));
             self.items_changed(position, 1, 1);
         }
     }
@@ -256,8 +281,17 @@ mod tests {
         assert_eq!(*changes.borrow(), [(2, 1, 1)]);
         assert!(Rc::ptr_eq(&b, &model.get(1).expect("b")), "the unchanged item is the same one");
 
+        // a row's object is kept while its item is listed, a refreshed row's is new
+        let object = model.item(3).expect("d's object");
+        assert_eq!(model.item(3).expect("d's object again"), object);
+        model.extend(vec![listed(folder.path(), "0")]);
+        assert_eq!(model.item(4).expect("d moved down"), object, "a moved row keeps its object");
+        model.refresh(4);
+        assert_ne!(model.item(4).expect("d"), object);
+        changes.borrow_mut().clear();
+
         // nothing new: nothing announced
         model.apply(vec![listed(folder.path(), "d")], &["file:///not/listed".to_owned()]);
-        assert_eq!(changes.borrow().len(), 1);
+        assert!(changes.borrow().is_empty());
     }
 }

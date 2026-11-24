@@ -26,6 +26,10 @@ pub const DETAILS_ICON: i32 = 20;
 pub const GRID_ICON: i32 = 96;
 const GRID_LABEL_CHARS: i32 = 14;
 const GRID_LABEL_LINES: i32 = 2;
+/// A Grid tile's width: the icon and room around it (its name wraps inside, ellipsised after two lines).
+pub const GRID_TILE_WIDTH: i32 = 112;
+/// The widest a window is taken to be when no monitor is known yet.
+const WIDEST_ASSUMED: i32 = 3840;
 /// The size unit Files shows by default (Settings › Files & folders: binary).
 pub const SIZE_UNIT: SizeUnit = SizeUnit::Binary;
 
@@ -342,6 +346,21 @@ pub fn details<H: RowHost>(
     (view, made)
 }
 
+/// The most Grid columns any monitor's width holds. GTK keeps 30 rows of `max_columns` tiles made around the
+/// visible place whatever the real number of columns, so this must be a real bound: unbounded, the Grid made a
+/// tile for every item of a 10 000-item folder (each announced to screen readers, which took minutes).
+fn columns_that_fit() -> u32 {
+    let widest = gtk::gdk::Display::default().map_or(WIDEST_ASSUMED, |display| {
+        let monitors = display.monitors();
+        (0..monitors.n_items())
+            .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
+            .map(|m| m.geometry().width())
+            .max()
+            .unwrap_or(WIDEST_ASSUMED)
+    });
+    u32::try_from(widest / GRID_TILE_WIDTH).unwrap_or(1).max(1)
+}
+
 /// A Grid view over `selection`.
 pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::GridView {
     let factory = gtk::SignalListItemFactory::new();
@@ -350,6 +369,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let tile = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tile.add_css_class("explorer-grid-tile");
+        tile.set_size_request(GRID_TILE_WIDTH, -1);
         let image = gtk::Image::new();
         image.set_pixel_size(GRID_ICON);
         let label = gtk::Label::new(None);
@@ -381,7 +401,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
     });
     let view = gtk::GridView::new(Some(selection.clone()), Some(factory));
     view.add_css_class("explorer-grid");
-    view.set_max_columns(u32::MAX >> 16);
+    view.set_max_columns(columns_that_fit());
     view.update_property(&[gtk::accessible::Property::Label(strings::GRID)]);
     view
 }

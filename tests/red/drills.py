@@ -3473,6 +3473,28 @@ DRILLS = [
         _pytest("tests/ui/test_explorer.py", "-k", "named"),
         r"controls a screen reader cannot name",
     ),
+    Drill(
+        "explorer-grid-columns-bounded",
+        "the Grid's most columns is what a monitor holds (GTK keeps 30 rows of that many tiles made)",
+        "crates/neodesk-explorer/src/views.rs",
+        "    view.set_max_columns(columns_that_fit());",
+        "    view.set_max_columns(u32::MAX >> 16);",
+        _pytest("tests/ui/test_explorer.py", "-k", "large_folder_in_grid"),
+        r"tiles made for 2000 items",
+    ),
+    Drill(
+        "explorer-row-objects-kept",
+        "a listed item's row object is kept, so GTK moves its row instead of making it again",
+        "crates/neodesk-explorer/src/model.rs",
+        "            let mut objects = self.objects.borrow_mut();\n"
+        "            let object =\n"
+        "                objects.entry(Rc::as_ptr(item))"
+        ".or_insert_with(|| glib::BoxedAnyObject::new(Rc::clone(item)).upcast());\n"
+        "            Some(object.clone())",
+        "            Some(glib::BoxedAnyObject::new(Rc::clone(item)).upcast())",
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "model::"),
+        r"model::tests::a_batch_announces_only_what_changed_and_keeps_items_reported_again_unchanged \.\.\. FAILED",
+    ),
     # Screenshots and screen recording (AC-ENV-SCREENSHOT, docs/native/screenshots.md)
     Drill(
         "screenshot-region-pixel-exact",

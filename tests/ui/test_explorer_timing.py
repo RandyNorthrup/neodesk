@@ -1,7 +1,8 @@
 """File Explorer's budgets, by its built-in timing (AC-FILES-1-1, AC-FILES-1-2).
 
 Judged only on an idle machine (``tests/idle.py``): on a busy one each test fails with "machine busy", never with a
-false timing. The budgets are for the installed (release) program: run with
+false timing. Drawn on the machine's GPU, as on the reference machine (and as Settings' timings are). The budgets are
+for the installed (release) program: run with
 ``NEODESK_EXPLORER=target/release/neodesk-explorer`` for the certification figures.
 """
 
@@ -47,7 +48,7 @@ def press_super_e(explorer: Explorer) -> subprocess.CompletedProcess[str]:
 
 
 def test_super_e_draws_a_window_within_50_ms_at_p95(tmp_path: Path) -> None:
-    with running(tmp_path, open_window=False) as explorer:
+    with running(tmp_path, open_window=False, gpu=True) as explorer:
         idle.require_idle("Super+E to a drawn window")
         for _ in range(PRESSES):
             before = len(explorer.titles())
@@ -87,7 +88,7 @@ def open_many(explorer: Explorer) -> tuple[float, float]:
 
 @pytest.mark.parametrize("layout", ["Details", "Grid"])
 def test_ten_thousand_files_show_within_100_ms_and_complete_within_a_second(tmp_path: Path, layout: str) -> None:
-    with running(tmp_path, prepare=many) as explorer:
+    with running(tmp_path, prepare=many, gpu=True) as explorer:
         idle.require_idle(f"a 10 000-item folder's first screen in {layout}")
         if layout == "Grid":
             explorer.key("4", "ctrl-shift")  # Files' Ctrl+Shift+4: Grid; the tab keeps it for the next folder

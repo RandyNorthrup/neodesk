@@ -6313,6 +6313,55 @@
       "ok": true,
       "seconds": 31.5,
       "source_revision": "42dd4b02551be873aee3c256de482df043f40cca+uncommitted"
+    },
+    "explorer-grid-columns-bounded": {
+      "name": "explorer-grid-columns-bounded",
+      "claim": "the Grid's most columns is what a monitor holds (GTK keeps 30 rows of that many tiles made)",
+      "path": "crates/neodesk-explorer/src/views.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer.py",
+        "-k",
+        "large_folder_in_grid"
+      ],
+      "expected": "tiles made for 2000 items",
+      "baseline_exit": 0,
+      "mutated_sha256": "c5c81c6cb03ef27f9c6f4e905f4fcb54db816fea588bfbc1e8352fa51603630a",
+      "mutated_exit": 1,
+      "observed": "tiles made for 2000 items",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 69.9,
+      "source_revision": "472a55742dbb1711922f10b8e098ba1fc2807151+uncommitted"
+    },
+    "explorer-row-objects-kept": {
+      "name": "explorer-row-objects-kept",
+      "claim": "a listed item's row object is kept, so GTK moves its row instead of making it again",
+      "path": "crates/neodesk-explorer/src/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer",
+        "--locked",
+        "--bin",
+        "neodesk-explorer",
+        "model::"
+      ],
+      "expected": "model::tests::a_batch_announces_only_what_changed_and_keeps_items_reported_again_unchanged \\.\\.\\. FAILED",
+      "baseline_exit": 0,
+      "mutated_sha256": "1d2dc18d0da6ce55f9abe398912d47a375526b04e3e8382db28305cadabbdd7c",
+      "mutated_exit": 101,
+      "observed": "model::tests::a_batch_announces_only_what_changed_and_keeps_items_reported_again_unchanged ... FAILED",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 12.1,
+      "source_revision": "472a55742dbb1711922f10b8e098ba1fc2807151+uncommitted"
     }
   }
 }

@@ -150,6 +150,30 @@ def test_core_actions_work_from_the_keyboard(tmp_path: Path) -> None:
         assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
 
 
+# ── AC-FILES-1-2: a large folder in Grid ──────────────────────────────────────────────────────────────────────────
+LARGE = 2000
+
+
+def large(home: Path) -> None:
+    folder = home / "large"
+    folder.mkdir()
+    for i in range(LARGE):
+        (folder / f"item {i:04}.txt").touch()
+
+
+def test_a_large_folder_in_grid_makes_tiles_only_around_what_is_shown(tmp_path: Path) -> None:
+    """GTK keeps 30 rows of the Grid's most columns made; unbounded, that was a tile for every item (minutes)."""
+    with running(tmp_path, prepare=large) as explorer:
+        explorer.key("4", "ctrl-shift")  # Grid
+        explorer.go(explorer.home / "large")
+        wait_title(explorer, "large")
+        assert explorer.wait(lambda: explorer.has(f"{LARGE:,} items", "label"), DIALOG_TIMEOUT_S)
+        assert explorer.has("item 0000.txt"), "the Grid shows the folder's items"
+        tiles = explorer.stats()["grid_tiles"]
+        assert isinstance(tiles, int)
+        assert 0 < tiles < LARGE // 2, f"{tiles} tiles made for {LARGE} items"
+
+
 # ── AC-FILES-1-7: FileManager1, the command and xdg-open ─────────────────────────────────────────────────────────
 
 

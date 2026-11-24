@@ -191,7 +191,8 @@ impl Explorer {
         }
     }
 
-    /// The figures `stats` reports: how long Super+E took to draw a window.
+    /// The figures `stats` reports: how long Super+E took to draw a window, a listing and a search took to show, and
+    /// how many tiles the shown Grids have made.
     #[must_use]
     pub fn stats(&self) -> Value {
         let mut ordered: Vec<f64> = self.openings.borrow().iter().copied().collect();
@@ -210,7 +211,13 @@ impl Explorer {
         let timings = self.services.timings.get();
         let shown =
             |s: crate::services::Shown| json!({"first_ms": s.first_ms, "complete_ms": s.complete_ms, "items": s.items});
-        json!({"openings": openings, "listing": shown(timings.listing), "search": shown(timings.search)})
+        let grid_tiles: usize = self.windows.borrow().iter().filter_map(|w| w.tab()).map(|t| t.grid_tiles()).sum();
+        json!({
+            "openings": openings,
+            "listing": shown(timings.listing),
+            "search": shown(timings.search),
+            "grid_tiles": grid_tiles,
+        })
     }
 
     /// The socket's requests.

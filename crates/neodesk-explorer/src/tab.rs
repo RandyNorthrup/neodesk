@@ -407,6 +407,17 @@ impl Tab {
         self.scroller.set_child(self.view_widget().as_ref());
     }
 
+    /// How many tiles the Grid has made when it is shown (0 in Details): GTK makes tiles only around what is shown,
+    /// so a large folder's count stays far below its items (`stats` reports it).
+    #[must_use]
+    pub fn grid_tiles(&self) -> usize {
+        if self.layout.get() != Layout::Grid {
+            return 0;
+        }
+        let Some(grid) = self.grid.borrow().clone() else { return 0 };
+        std::iter::successors(grid.first_child(), gtk::Widget::next_sibling).count()
+    }
+
     /// Show the items as Details or Grid (Ctrl+Shift+1 / Ctrl+Shift+4).
     pub fn set_layout(&self, layout: Layout) {
         self.layout.set(layout);
