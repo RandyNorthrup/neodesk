@@ -4673,6 +4673,123 @@
       "ok": true,
       "seconds": 3.5,
       "source_revision": "c3efc96cd9d5b52836a4ad053013525e52985121+uncommitted"
+    },
+    "explorer-provenance-mpl-marked-mit": {
+      "name": "explorer-provenance-mpl-marked-mit",
+      "claim": "the provenance check rejects a translation of an MPL-2.0 Files file marked MIT, naming the file",
+      "path": "crates/neodesk-explorer-core/src/options.rs",
+      "command": [
+        ".venv/bin/python",
+        "tests/explorer_provenance.py"
+      ],
+      "expected": "crates/neodesk-explorer-core/src/options\\.rs: translates the MPL-2\\.0 file src/Files\\.App/Data/Enums/SortOption\\.cs but is marked MIT",
+      "baseline_exit": 0,
+      "mutated_sha256": "354d3ee5c81d0b8ea6ee2737be453b1183c7f08c218d9ac0cba630975ea22f69",
+      "mutated_exit": 1,
+      "observed": "crates/neodesk-explorer-core/src/options.rs: translates the MPL-2.0 file src/Files.App/Data/Enums/SortOption.cs but is marked MIT",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 0.5,
+      "source_revision": "e24820a1e45bcc5fb4448b427810c478a904a190+uncommitted"
+    },
+    "explorer-provenance-source-licence": {
+      "name": "explorer-provenance-source-licence",
+      "claim": "the upstream check rejects a header that names an MPL-2.0 Files source as MIT",
+      "path": "crates/neodesk-explorer-core/src/grouping.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_explorer_provenance.py",
+        "-k",
+        "every_source"
+      ],
+      "expected": "grouping\\.rs: src/Files\\.App/Data/Enums/GroupOption\\.cs is MPL-2\\.0, not MIT",
+      "baseline_exit": 0,
+      "mutated_sha256": "69b6fe25c24a831387bef066d91f0e38c29fd002397c0b46149e4a538bd7b289",
+      "mutated_exit": 1,
+      "observed": "grouping.rs: src/Files.App/Data/Enums/GroupOption.cs is MPL-2.0, not MIT",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.9,
+      "source_revision": "e24820a1e45bcc5fb4448b427810c478a904a190+uncommitted"
+    },
+    "files-natural-leading-zeros": {
+      "name": "files-natural-leading-zeros",
+      "claim": "the natural-sort conformance rejects equal numbers ordered without Files' leading-zeros rule",
+      "path": "crates/neodesk-explorer-core/src/natural.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer-core",
+        "--locked",
+        "--test",
+        "conformance",
+        "every_pair"
+      ],
+      "expected": "\\d+ of 8281 pairs differ",
+      "baseline_exit": 0,
+      "mutated_sha256": "87b94b3ad4d3acc3ee98f6cae99741a0348ed2349bb8c919c19bd43e57a05efd",
+      "mutated_exit": 101,
+      "observed": "14 of 8281 pairs differ",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 123.1,
+      "source_revision": "e24820a1e45bcc5fb4448b427810c478a904a190+uncommitted"
+    },
+    "files-natural-dotnet-tailoring": {
+      "name": "files-natural-dotnet-tailoring",
+      "claim": "the natural-sort conformance rejects ICU's order without .NET's kana and width rules",
+      "path": "crates/neodesk-explorer-core/src/culture.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer-core",
+        "--locked",
+        "--test",
+        "conformance",
+        "every_pair"
+      ],
+      "expected": "\\\"\u3042\u3044\u3046\\\" vs \\\"\u30a2\u30a4\u30a6\\\": Files -1, native 0",
+      "baseline_exit": 0,
+      "mutated_sha256": "acf692a770a4ad3e427d2c2794366c2d24dd0f41d737c36ca3b21f8a7800e4bc",
+      "mutated_exit": 101,
+      "observed": "\"\u3042\u3044\u3046\" vs \"\u30a2\u30a4\u30a6\": Files -1, native 0",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.3,
+      "source_revision": "e24820a1e45bcc5fb4448b427810c478a904a190+uncommitted"
+    },
+    "files-cases-current": {
+      "name": "files-cases-current",
+      "claim": "the Files conformance test rejects committed cases that a fresh run of Files under .NET does not write",
+      "path": "tests/conformance/files_size_cases.json",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_files_conformance_cases.py",
+        "-k",
+        "fresh_run"
+      ],
+      "expected": "run python -m tests\\.conformance\\.make_files_cases and commit: \\['files_size_cases\\.json'\\] changed",
+      "baseline_exit": 0,
+      "mutated_sha256": "0d3a1a027665a88a1fc3d62e65a457278911165169f64709f7cd0f5de3e7cac6",
+      "mutated_exit": 1,
+      "observed": "run python -m tests.conformance.make_files_cases and commit: ['files_size_cases.json'] changed",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 27.6,
+      "source_revision": "e24820a1e45bcc5fb4448b427810c478a904a190+uncommitted"
     }
   }
 }

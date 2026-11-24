@@ -3207,6 +3207,56 @@ DRILLS = [
         _pytest("tests/unit/test_files_look_spec.py", "-k", "overrides"),
         r"assert '14' == '15'",
     ),
+    # File Explorer provenance (AC-FILES-0-2): a translation of an MPL-2.0 Files file marked MIT is named, and a
+    # header naming the wrong licence for its source is caught against Files itself.
+    Drill(
+        "explorer-provenance-mpl-marked-mit",
+        "the provenance check rejects a translation of an MPL-2.0 Files file marked MIT, naming the file",
+        "crates/neodesk-explorer-core/src/options.rs",
+        "// SPDX-License-Identifier: MPL-2.0",
+        "// SPDX-License-Identifier: MIT",
+        (".venv/bin/python", "tests/explorer_provenance.py"),
+        r"crates/neodesk-explorer-core/src/options\.rs: translates the MPL-2\.0 file"
+        r" src/Files\.App/Data/Enums/SortOption\.cs but is marked MIT",
+    ),
+    Drill(
+        "explorer-provenance-source-licence",
+        "the upstream check rejects a header that names an MPL-2.0 Files source as MIT",
+        "crates/neodesk-explorer-core/src/grouping.rs",
+        "src/Files.App/Data/Enums/GroupByDateUnit.cs (MIT)",
+        "src/Files.App/Data/Enums/GroupOption.cs (MIT)",
+        _pytest("tests/integration/test_explorer_provenance.py", "-k", "every_source"),
+        r"grouping\.rs: src/Files\.App/Data/Enums/GroupOption\.cs is MPL-2\.0, not MIT",
+    ),
+    # File Explorer conformance (AC-FILES-0-3): the Rust core is held to Files run under .NET, and the committed
+    # cases to a fresh run.
+    Drill(
+        "files-natural-leading-zeros",
+        "the natural-sort conformance rejects equal numbers ordered without Files' leading-zeros rule",
+        "crates/neodesk-explorer-core/src/natural.rs",
+        "if second.len() < first.len() { Ordering::Less } else { Ordering::Greater }",
+        "if second.len() < first.len() { Ordering::Greater } else { Ordering::Less }",
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--test", "conformance", "every_pair"),
+        r"\d+ of 8281 pairs differ",
+    ),
+    Drill(
+        "files-natural-dotnet-tailoring",
+        "the natural-sort conformance rejects ICU's order without .NET's kana and width rules",
+        "crates/neodesk-explorer-core/src/culture.rs",
+        "text.iter().any(|unit| self.places.contains_key(unit) || is_surrogate(*unit))",
+        "text.is_empty() && text.iter().any(|unit| self.places.contains_key(unit) || is_surrogate(*unit))",
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--test", "conformance", "every_pair"),
+        r"\"あいう\" vs \"アイウ\": Files -1, native 0",
+    ),
+    Drill(
+        "files-cases-current",
+        "the Files conformance test rejects committed cases that a fresh run of Files under .NET does not write",
+        "tests/conformance/files_size_cases.json",
+        '"binary": "1.5 KiB"',
+        '"binary": "1.50 KiB"',
+        _pytest("tests/integration/test_files_conformance_cases.py", "-k", "fresh_run"),
+        r"run python -m tests\.conformance\.make_files_cases and commit: \['files_size_cases\.json'\] changed",
+    ),
 ]
 
 
