@@ -14,6 +14,10 @@ path = "crates/neodesk-explorer/src/lib.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/examples/ops.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/examples/spike_copy.rs"
 licence = "MIT"
 
@@ -23,6 +27,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/calendar.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/copy.rs"
 licence = "MIT"
 
 [[file]]
@@ -76,7 +84,35 @@ path = "src/Files.App/Strings/en-US/Resources.resw"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/history.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/History/StorageHistory.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/History/StorageHistoryWrapper.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/History/StorageHistoryHelpers.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/History/StorageHistoryOperations.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/lib.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/location.rs"
 licence = "MIT"
 
 [[file]]
@@ -105,6 +141,30 @@ licence = "MIT"
 upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/Helpers/NaturalStringComparer.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/operations.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/Operations/FilesystemHelpers.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/Operations/FilesystemOperations.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/UI/UIFilesystemHelpers.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Strings/en-US/Resources.resw"
 licence = "MIT"
 
 [[file]]
@@ -166,5 +226,13 @@ path = "src/ByteSizeLib/DecimalByteSize.cs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/trash.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/tests/conformance.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/tests/operations.rs"
 licence = "MIT"

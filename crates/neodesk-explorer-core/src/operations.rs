@@ -1065,20 +1065,29 @@ fn trash_one(job: &mut Job, entry: &Planned, not_trashable: &mut Vec<Location>) 
 }
 
 /// The history record of a job; for a trash, `done` is completed with each item's place in the Recycle Bin.
-fn record_of(operation: Operation, done: &mut Vec<(Location, Location)>, cancel: &Cancel) -> Option<Record> {
+fn record_of(operation: Operation, done: &mut [(Location, Location)], cancel: &Cancel) -> Option<Record> {
     if done.is_empty() {
         return None;
     }
-    let pairs = done.clone();
+    let pairs = done.to_vec();
     Some(match operation {
         Operation::Copy => Record::Copy(pairs),
         Operation::Move => Record::Move(pairs),
         Operation::Restore => Record::Restore(pairs),
         Operation::DeletePermanently => Record::Delete(pairs.into_iter().map(|(source, _)| source).collect()),
         Operation::Trash => {
+            // Each item's place in the bin, where the bin can say (an item it cannot find keeps its own location
+            // in `done` and has no undo).
             let originals: Vec<Location> = pairs.into_iter().map(|(source, _)| source).collect();
-            let found = trash::find_items(&originals, cancel).ok()?;
-            done.clone_from(&found);
+            let found = trash::find_items(&originals, cancel).unwrap_or_default();
+            for (original, place) in done.iter_mut() {
+                if let Some((_, item)) = found.iter().find(|(o, _)| o == original) {
+                    place.clone_from(item);
+                }
+            }
+            if found.is_empty() {
+                return None;
+            }
             Record::Trash(found)
         }
     })
