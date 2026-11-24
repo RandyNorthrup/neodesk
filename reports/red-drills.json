@@ -4838,6 +4838,54 @@
       "ok": true,
       "seconds": 1.5,
       "source_revision": "35edbbe19c0876171cbb1caefdebaf40e542882d+uncommitted"
+    },
+    "files-style-thickness-order": {
+      "name": "files-style-thickness-order",
+      "claim": "the style generator's tests reject a Thickness left in XAML's left,top,right,bottom order",
+      "path": "tests/conformance/make_files_style.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_files_style.py",
+        "-k",
+        "thickness"
+      ],
+      "expected": "assert '4px 0 4px 0' == '0 4px 0 4px'",
+      "baseline_exit": 0,
+      "mutated_sha256": "08929fc4eba71621733f2deb042bc0c43d47252337919c763e7d1aac3814f743",
+      "mutated_exit": 1,
+      "observed": "assert '4px 0 4px 0' == '0 4px 0 4px'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.5,
+      "source_revision": "53515ae3e9bba5a44a72fa98b4bd7814676adc5d+uncommitted"
+    },
+    "files-style-current": {
+      "name": "files-style-current",
+      "claim": "the stylesheet test rejects a committed token that is not what the generator writes from the look spec",
+      "path": "crates/neodesk-explorer/src/style/fluent.css",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_files_style.py",
+        "-k",
+        "committed"
+      ],
+      "expected": "run python -m tests\\.conformance\\.make_files_style and commit fluent\\.css",
+      "baseline_exit": 0,
+      "mutated_sha256": "419b49fa287bd88dce75cff2f8ac6c7a2f44258c137ae8e186079a09e53af833",
+      "mutated_exit": 1,
+      "observed": "run python -m tests.conformance.make_files_style and commit fluent.css",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 6.2,
+      "source_revision": "53515ae3e9bba5a44a72fa98b4bd7814676adc5d+uncommitted"
     }
   }
 }

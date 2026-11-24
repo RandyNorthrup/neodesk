@@ -3207,6 +3207,26 @@ DRILLS = [
         _pytest("tests/unit/test_files_look_spec.py", "-k", "overrides"),
         r"assert '14' == '15'",
     ),
+    # File Explorer's stylesheet (THEME-01): XAML Thickness order is converted, and the committed tokens are the
+    # generator's output.
+    Drill(
+        "files-style-thickness-order",
+        "the style generator's tests reject a Thickness left in XAML's left,top,right,bottom order",
+        "tests/conformance/make_files_style.py",
+        '    return " ".join(px(v) for v in (top, right, bottom, left))',
+        '    return " ".join(px(v) for v in (left, top, right, bottom))',
+        _pytest("tests/unit/test_files_style.py", "-k", "thickness"),
+        r"assert '4px 0 4px 0' == '0 4px 0 4px'",
+    ),
+    Drill(
+        "files-style-current",
+        "the stylesheet test rejects a committed token that is not what the generator writes from the look spec",
+        "crates/neodesk-explorer/src/style/fluent.css",
+        "  --App-Theme-AddressBar-BackgroundBrush: rgba(58, 58, 58, 0.451);",
+        "  --App-Theme-AddressBar-BackgroundBrush: rgba(58, 58, 58, 0.5);",
+        _pytest("tests/integration/test_files_style.py", "-k", "committed"),
+        r"run python -m tests\.conformance\.make_files_style and commit fluent\.css",
+    ),
     # File Explorer provenance (AC-FILES-0-2): a translation of an MPL-2.0 Files file marked MIT is named, and a
     # header naming the wrong licence for its source is caught against Files itself.
     Drill(
