@@ -4934,6 +4934,26 @@
       "ok": true,
       "seconds": 9.7,
       "source_revision": "59985dff07e1cb4056b18814d4599e9e92d5c7f6+uncommitted"
+    },
+    "explorer-branding-about-files": {
+      "name": "explorer-branding-about-files",
+      "claim": "the branding scan rejects a File Explorer string that names the product Files",
+      "path": "crates/neodesk-explorer/src/lib.rs",
+      "command": [
+        ".venv/bin/python",
+        "-m",
+        "tests.explorer_branding"
+      ],
+      "expected": "crates/neodesk-explorer/src/lib\\.rs: names the product Files: 'About Files'",
+      "baseline_exit": 0,
+      "mutated_sha256": "c6f32fe8dd9839d6e1d324aedeb8f39b25e9300875a32031acbab84698700748",
+      "mutated_exit": 1,
+      "observed": "crates/neodesk-explorer/src/lib.rs: names the product Files: 'About Files'",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 0.4,
+      "source_revision": "c806c889ba0cb7ce50da11dc84ea46173f2b31e4+uncommitted"
     }
   }
 }

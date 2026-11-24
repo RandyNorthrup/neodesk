@@ -3247,6 +3247,16 @@ DRILLS = [
         _pytest("tests/integration/test_files_icons.py", "-k", "committed"),
         r"run python -m tests\.conformance\.make_files_icons and commit: \['explorer-navback-symbolic\.svg'\]",
     ),
+    # File Explorer's branding rule (AC-FILES-6-5's scan): a label naming Files is caught.
+    Drill(
+        "explorer-branding-about-files",
+        "the branding scan rejects a File Explorer string that names the product Files",
+        "crates/neodesk-explorer/src/lib.rs",
+        "// SPDX-License-Identifier: MIT",
+        '// SPDX-License-Identifier: MIT\npub const ABOUT: &str = "About Files";',
+        (".venv/bin/python", "-m", "tests.explorer_branding"),
+        r"crates/neodesk-explorer/src/lib\.rs: names the product Files: 'About Files'",
+    ),
     # File Explorer provenance (AC-FILES-0-2): a translation of an MPL-2.0 Files file marked MIT is named, and a
     # header naming the wrong licence for its source is caught against Files itself.
     Drill(
