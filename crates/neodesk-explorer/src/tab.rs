@@ -30,6 +30,9 @@ const SEARCH_SETTLE: Duration = Duration::from_millis(250);
 /// The index's write-ahead log: SQLite writes every change here first.
 const INDEX_LOG_SUFFIX: &str = "-wal";
 
+/// A listing's first chunk when the items' area has no size yet (a new window): a typical window's worth.
+const SCREENFUL_UNSIZED: usize = 64;
+
 /// Changes a folder's monitor reports within this are applied together.
 const FOLLOW_SETTLE: Duration = Duration::from_millis(50);
 
@@ -405,6 +408,10 @@ impl Tab {
             view.set_model((shown == Layout::Grid).then_some(&self.selection));
         }
         self.scroller.set_child(self.view_widget().as_ref());
+        // the view taking the items starts at their top: the selection is brought into view, as Files keeps it
+        if let Some(first) = self.selected().first().and_then(|i| self.model.position_of(&i.uri)) {
+            self.scroll_to(first, gtk::ListScrollFlags::NONE);
+        }
     }
 
     /// How many tiles the Grid has made when it is shown (0 in Details): GTK makes tiles only around what is shown,
@@ -486,27 +493,41 @@ impl Tab {
 
     /// Select the items at `uris` (and scroll to the first).
     pub fn select_uris(&self, uris: &[String]) {
-        let positions: Vec<u32> = uris.iter().filter_map(|u| self.model.position_of(u)).collect();
-        if positions.is_empty() {
-            return;
+        if let Some(first) = self.reselect(uris) {
+            self.scroll_to(first, gtk::ListScrollFlags::FOCUS);
         }
+    }
+
+    /// Select the items at `uris` where they are now, without scrolling; the first one's place.
+    fn reselect(&self, uris: &[String]) -> Option<u32> {
+        let positions: Vec<u32> = uris.iter().filter_map(|u| self.model.position_of(u)).collect();
+        let first = *positions.first()?;
         self.selection.unselect_all();
         for position in &positions {
             self.selection.select_item(*position, false);
         }
-        let first = positions[0];
+        Some(first)
+    }
+
+    /// Bring the item at `position` into view in the shown layout.
+    fn scroll_to(&self, position: u32, flags: gtk::ListScrollFlags) {
         match self.layout.get() {
             Layout::Details => {
                 if let Some((view, _, _)) = self.details.borrow().as_ref() {
-                    view.scroll_to(first, None, gtk::ListScrollFlags::FOCUS, None);
+                    view.scroll_to(position, None, flags, None);
                 }
             }
             Layout::Grid => {
                 if let Some(view) = self.grid.borrow().as_ref() {
-                    view.scroll_to(first, gtk::ListScrollFlags::FOCUS, None);
+                    view.scroll_to(position, flags, None);
                 }
             }
         }
+    }
+
+    /// Whether the items are shown from the top (nobody has scrolled them).
+    fn at_top(&self) -> bool {
+        self.scroller.vadjustment().value() <= 0.0
     }
 
     /// Rename the item at `uri` in place (F2, VIEW-18); an item just made is listed first (the monitor may not have
@@ -624,6 +645,22 @@ impl Tab {
         item.visible(self.services.show_hidden.get(), self.services.show_dot_files.get())
     }
 
+    /// How many items fill the items' area as it is now: a listing's first chunk, so its first screen is drawn
+    /// without making the rows it does not show yet (GTK styles every row it makes before drawing; with a
+    /// 2 000-item first chunk it made 200 rows, and a large folder's first screen took 0.4 s).
+    fn screenful(&self) -> usize {
+        // the page the items are shown on: allocated even while Home or a message is showing in it
+        let (width, height) = (self.page.width(), self.page.height());
+        if width <= 0 || height <= 0 {
+            return SCREENFUL_UNSIZED; // a new window, not laid out yet
+        }
+        let fit = |length: i32, step: i32| usize::try_from(length / step + 1).unwrap_or(1);
+        match self.layout.get() {
+            Layout::Details => fit(height, views::SMALLEST_ROW),
+            Layout::Grid => fit(width, views::GRID_TILE_WIDTH) * fit(height, views::GRID_ICON),
+        }
+    }
+
     fn list(&self, folder: gio::File) {
         self.start_timing();
         let cancellable = gio::Cancellable::new();
@@ -632,11 +669,12 @@ impl Tab {
         self.emit(Event::Moved);
         let (sender, mut receiver) = futures_channel::mpsc::unbounded::<Result<Vec<Item>, ListError>>();
         let worker_folder = folder.uri().to_string();
+        let first = self.screenful();
         let worker_cancel = cancellable.clone();
         std::thread::spawn(move || {
             let folder = gio::File::for_uri(&worker_folder);
             let chunks = sender.clone();
-            let result = listing::list(&folder, &worker_cancel, |chunk| {
+            let result = listing::list(&folder, &worker_cancel, first, |chunk| {
                 let _ = chunks.unbounded_send(Ok(chunk)); // the tab moved on: nobody is listening
             });
             if let Err(err) = result {
@@ -653,7 +691,13 @@ impl Tab {
                 match message {
                     Ok(chunk) => {
                         let shown: Vec<Rc<Item>> = chunk.into_iter().filter(|i| tab.visible(i)).map(Rc::new).collect();
+                        // items sorted in above the first shown would scroll a folder opened at its top away from
+                        // it (GTK keeps the row it anchors on in place): it stays at the top unless scrolled
+                        let at_top = tab.at_top();
                         tab.model.extend(shown);
+                        if at_top && tab.model.len() > 0 {
+                            tab.scroll_to(0, gtk::ListScrollFlags::NONE);
+                        }
                         if tab.items_arrived() {
                             // the first screen is drawn before the rest of a large folder is merged in
                             let drawn = tab.next_frame();
@@ -745,7 +789,7 @@ impl Tab {
             }
         }
         self.model.apply(upserts, &removals);
-        self.select_uris(&selected);
+        self.reselect(&selected);
         if was_empty && self.model.len() > 0 {
             self.page.set_visible_child_name("folder");
         } else if self.model.len() == 0 && self.complete.get() {

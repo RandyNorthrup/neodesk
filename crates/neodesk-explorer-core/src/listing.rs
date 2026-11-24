@@ -9,7 +9,7 @@ use gio::prelude::*;
 
 use crate::item::{Item, LIST_ATTRIBUTES};
 
-/// Items per chunk: the first chunk fills a window many times over, and a 10 000-item folder arrives in a handful.
+/// Items per later chunk: a 10 000-item folder arrives in a handful.
 pub const CHUNK: i32 = 2000;
 
 /// Why a folder could not be listed, in the words File Explorer shows (VIEW-11).
@@ -59,6 +59,7 @@ fn list_error(folder: &gio::File, err: &glib::Error) -> ListError {
 pub fn list(
     folder: &gio::File,
     cancellable: &gio::Cancellable,
+    first: usize,
     mut chunk: impl FnMut(Vec<Item>),
 ) -> Result<usize, ListError> {
     let enumerator = folder
@@ -66,10 +67,11 @@ pub fn list(
         .map_err(|err| list_error(folder, &err))?;
     let mut total = 0;
     let size = usize::try_from(CHUNK).unwrap_or(1);
-    let mut batch = Vec::with_capacity(size);
+    let first = first.max(1);
+    let mut batch = Vec::with_capacity(first);
     while let Some(info) = enumerator.next_file(Some(cancellable)).map_err(|err| list_error(folder, &err))? {
         batch.push(Item::from_info(&enumerator.child(&info), &info));
-        if batch.len() == size {
+        if batch.len() == if total == 0 { first } else { size } {
             total += batch.len();
             chunk(std::mem::replace(&mut batch, Vec::with_capacity(size)));
         }
@@ -99,6 +101,7 @@ mod tests {
 
     #[test]
     fn a_large_folder_arrives_in_chunks_and_completely() {
+        const FIRST: usize = 40;
         let dir = tempfile::tempdir().unwrap();
         let count = usize::try_from(CHUNK).unwrap() * 2 + 7;
         for i in 0..count {
@@ -106,23 +109,25 @@ mod tests {
         }
         let mut chunks = Vec::new();
         let listed =
-            list(&gio::File::for_path(dir.path()), &gio::Cancellable::new(), |c| chunks.push(c.len())).unwrap();
+            list(&gio::File::for_path(dir.path()), &gio::Cancellable::new(), FIRST, |c| chunks.push(c.len())).unwrap();
         assert_eq!(listed, count);
         assert_eq!(chunks.iter().sum::<usize>(), count);
         assert!(chunks.len() >= 3, "{chunks:?}");
+        assert_eq!(chunks[0], FIRST, "the first chunk is the size asked for (a screenful)");
+        assert_eq!(chunks[1], usize::try_from(CHUNK).unwrap());
     }
 
     #[test]
     fn failures_are_told_apart() {
         let dir = tempfile::tempdir().unwrap();
         let missing = gio::File::for_path(dir.path().join("gone"));
-        assert!(matches!(list(&missing, &gio::Cancellable::new(), |_| {}), Err(ListError::NotFound(_))));
+        assert!(matches!(list(&missing, &gio::Cancellable::new(), 1, |_| {}), Err(ListError::NotFound(_))));
         std::fs::write(dir.path().join("a.txt"), b"").unwrap();
         let file = gio::File::for_path(dir.path().join("a.txt"));
-        assert!(matches!(list(&file, &gio::Cancellable::new(), |_| {}), Err(ListError::NotAFolder(_))));
+        assert!(matches!(list(&file, &gio::Cancellable::new(), 1, |_| {}), Err(ListError::NotAFolder(_))));
         let cancelled = gio::Cancellable::new();
         cancelled.cancel();
-        assert_eq!(list(&gio::File::for_path(dir.path()), &cancelled, |_| {}), Err(ListError::Cancelled));
+        assert_eq!(list(&gio::File::for_path(dir.path()), &cancelled, 1, |_| {}), Err(ListError::Cancelled));
         assert_eq!(
             ListError::Denied(String::new()).to_string(),
             "You don't have permission to access this folder.",

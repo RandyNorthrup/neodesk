@@ -26,6 +26,8 @@ pub const DETAILS_ICON: i32 = 20;
 pub const GRID_ICON: i32 = 96;
 const GRID_LABEL_CHARS: i32 = 14;
 const GRID_LABEL_LINES: i32 = 2;
+/// The least height a Details row has (a row is 32 px at the compact spacing, more at the others).
+pub const SMALLEST_ROW: i32 = 32;
 /// A Grid tile's width: the icon and room around it (its name wraps inside, ellipsised after two lines).
 pub const GRID_TILE_WIDTH: i32 = 112;
 /// The widest a window is taken to be when no monitor is known yet.
@@ -193,7 +195,8 @@ fn row_gestures<H: RowHost>(widget: &gtk::Widget, list_item: &gtk::ListItem, hos
     widget.add_controller(middle);
 }
 
-/// The Name cell: icon and name, or an entry while renaming in place (VIEW-18).
+/// The Name cell: icon and name, or an entry while renaming in place (VIEW-18). The entry is made the first time its
+/// row is renamed: GTK keeps 200 Details rows made, and an entry in each made a large folder's first screen wait.
 fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(host);
@@ -209,47 +212,10 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
         let label = gtk::Label::new(None);
         label.set_xalign(0.0);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        let entry = gtk::Entry::new();
-        entry.add_css_class("explorer-rename");
         stack.add_named(&label, Some("label"));
-        stack.add_named(&entry, Some("entry"));
         cell.append(&image);
         cell.append(&stack);
         row_gestures(cell.upcast_ref(), list_item, &weak);
-        // renaming: Enter commits, Escape cancels, leaving the entry commits (as Files' rename box does)
-        let (weak_item, weak_host) = (list_item.downgrade(), weak.clone());
-        entry.connect_activate(move |entry| {
-            if let (Some(list_item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
-                && let Some(item) = bound_item(&list_item)
-            {
-                host.rename_done(&item, Some(entry.text().to_string()));
-            }
-        });
-        let keys = gtk::EventControllerKey::new();
-        let (weak_item, weak_host) = (list_item.downgrade(), weak.clone());
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gtk::gdk::Key::Escape
-                && let (Some(list_item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
-                && let Some(item) = bound_item(&list_item)
-            {
-                host.rename_done(&item, None);
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        entry.add_controller(keys);
-        let focus = gtk::EventControllerFocus::new();
-        let (weak_item, weak_host, weak_entry) = (list_item.downgrade(), weak.clone(), entry.downgrade());
-        focus.connect_leave(move |_| {
-            if let (Some(list_item), Some(host), Some(entry)) =
-                (weak_item.upgrade(), weak_host.upgrade(), weak_entry.upgrade())
-                && let Some(item) = bound_item(&list_item)
-                && host.renaming().as_deref() == Some(item.uri.as_str())
-            {
-                host.rename_done(&item, Some(entry.text().to_string()));
-            }
-        });
-        entry.add_controller(focus);
         list_item.set_child(Some(&cell));
     });
     let weak = Rc::downgrade(host);
@@ -272,7 +238,11 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
         cell.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
         list_item.set_accessible_label(&item.name);
         let renaming = weak.upgrade().and_then(|h| h.renaming()).is_some_and(|uri| uri == item.uri);
-        if renaming && let Some(entry) = stack.child_by_name("entry").and_downcast::<gtk::Entry>() {
+        if renaming {
+            let entry = stack
+                .child_by_name("entry")
+                .and_downcast::<gtk::Entry>()
+                .unwrap_or_else(|| rename_entry(&stack, list_item, &weak));
             entry.set_text(&item.edit_name);
             stack.set_visible_child_name("entry");
             let stem = item.edit_name.len() - item.extension().len() - usize::from(!item.extension().is_empty());
@@ -286,6 +256,48 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
         }
     });
     factory
+}
+
+/// The rename box of a Name cell, added to its `stack`: Enter commits, Escape cancels, leaving the entry commits (as
+/// Files' rename box does).
+fn rename_entry<H: RowHost>(stack: &gtk::Stack, list_item: &gtk::ListItem, host: &std::rc::Weak<H>) -> gtk::Entry {
+    let entry = gtk::Entry::new();
+    entry.add_css_class("explorer-rename");
+    stack.add_named(&entry, Some("entry"));
+    let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
+    entry.connect_activate(move |entry| {
+        if let (Some(list_item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
+            && let Some(item) = bound_item(&list_item)
+        {
+            host.rename_done(&item, Some(entry.text().to_string()));
+        }
+    });
+    let keys = gtk::EventControllerKey::new();
+    let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk::gdk::Key::Escape
+            && let (Some(list_item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
+            && let Some(item) = bound_item(&list_item)
+        {
+            host.rename_done(&item, None);
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    entry.add_controller(keys);
+    let focus = gtk::EventControllerFocus::new();
+    let (weak_item, weak_host, weak_entry) = (list_item.downgrade(), host.clone(), entry.downgrade());
+    focus.connect_leave(move |_| {
+        if let (Some(list_item), Some(host), Some(entry)) =
+            (weak_item.upgrade(), weak_host.upgrade(), weak_entry.upgrade())
+            && let Some(item) = bound_item(&list_item)
+            && host.renaming().as_deref() == Some(item.uri.as_str())
+        {
+            host.rename_done(&item, Some(entry.text().to_string()));
+        }
+    });
+    entry.add_controller(focus);
+    entry
 }
 
 fn text_factory<H: RowHost>(
