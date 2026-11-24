@@ -529,10 +529,36 @@ impl Tab {
         self.page.queue_draw();
     }
 
-    fn items_arrived(&self) {
-        if !self.first_drawn.replace(true) {
+    /// Items were added; true for the first of a listing (its first screen is then timed).
+    fn items_arrived(&self) -> bool {
+        let first = !self.first_drawn.replace(true);
+        if first {
             self.time_frame(false);
         }
+        first
+    }
+
+    /// When the next frame has been drawn (at once when the page is not on screen).
+    fn next_frame(&self) -> futures_channel::oneshot::Receiver<()> {
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        let Some(clock) = self.page.frame_clock() else {
+            let _ = sender.send(()); // nothing to wait for
+            return receiver;
+        };
+        let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+        let once = Rc::clone(&handler);
+        let sender = RefCell::new(Some(sender));
+        let id = clock.connect_after_paint(move |clock| {
+            if let Some(id) = once.borrow_mut().take() {
+                clock.disconnect(id);
+            }
+            if let Some(sender) = sender.borrow_mut().take() {
+                let _ = sender.send(()); // the listing moved on
+            }
+        });
+        handler.replace(Some(id));
+        self.page.queue_draw();
+        receiver
     }
 
     fn finished_listing(&self) {
@@ -592,7 +618,12 @@ impl Tab {
                     Ok(chunk) => {
                         let shown: Vec<Rc<Item>> = chunk.into_iter().filter(|i| tab.visible(i)).map(Rc::new).collect();
                         tab.model.extend(shown);
-                        tab.items_arrived();
+                        if tab.items_arrived() {
+                            // the first screen is drawn before the rest of a large folder is merged in
+                            let drawn = tab.next_frame();
+                            drop(tab);
+                            let _ = drawn.await; // a cancelled wait only means the tab went
+                        }
                     }
                     Err(ListError::Cancelled) => return,
                     Err(err) => {

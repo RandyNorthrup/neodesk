@@ -19,6 +19,7 @@ use crate::window;
 #[must_use]
 pub fn icon_button(icon_key: &str, label: &str, action: Option<&str>) -> gtk::Button {
     let button = gtk::Button::from_icon_name(&icons::name(icon_key));
+    button.set_valign(gtk::Align::Center); // its own height, centred in its bar, as XAML places it
     button.set_tooltip_text(Some(label));
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     if let Some(action) = action {
