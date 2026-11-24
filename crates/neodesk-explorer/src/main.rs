@@ -14,6 +14,7 @@ mod dialogs;
 mod home;
 mod icons;
 mod jobs;
+mod menu;
 mod mica;
 mod model;
 mod properties;

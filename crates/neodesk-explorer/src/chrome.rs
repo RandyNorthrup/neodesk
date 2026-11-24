@@ -11,7 +11,9 @@ use gtk::gio;
 use gtk::prelude::*;
 
 use crate::icons;
+use crate::menu;
 use crate::strings;
+use crate::window;
 
 /// A button showing an icon only, with its name for screen readers and as its tooltip.
 #[must_use]
@@ -46,7 +48,7 @@ pub fn menu_button(icon_key: &str, label: &str, menu: &gio::Menu, show_label: bo
     if show_label {
         content.append(&gtk::Label::new(Some(label)));
     }
-    let button = gtk::MenuButton::builder().child(&content).menu_model(menu).build();
+    let button = gtk::MenuButton::builder().child(&content).popover(&menu::popover(menu, window::menu_keys)).build();
     button.set_tooltip_text(Some(label));
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     button
@@ -241,8 +243,14 @@ impl Omnibar {
             for (index, name) in names.iter().enumerate().take(shown_from) {
                 menu.append(Some(name), Some(&format!("win.go-step({index})")));
             }
-            let popover = gtk::PopoverMenu::from_model(Some(&menu));
+            let popover = menu::popover(&menu, menu::no_keys);
             popover.set_parent(&more);
+            let child = popover.downgrade();
+            more.connect_destroy(move |_| {
+                if let Some(popover) = child.upgrade() {
+                    popover.unparent(); // a popover is not a child GTK takes down with its parent
+                }
+            });
             more.connect_clicked(move |_| popover.popup());
             self.crumbs.append(&more);
         }

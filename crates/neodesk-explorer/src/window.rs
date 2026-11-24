@@ -80,6 +80,7 @@ pub struct Window {
     minimised: RefCell<Option<(String, String)>>,
     actions: gio::SimpleActionGroup,
     steps: RefCell<Vec<Place>>,
+    shown: RefCell<Option<Place>>,
     mica: Rc<Mica>,
     me: RefCell<Weak<Window>>,
 }
@@ -150,6 +151,7 @@ impl Window {
             minimised: RefCell::default(),
             actions: gio::SimpleActionGroup::new(),
             steps: RefCell::default(),
+            shown: RefCell::default(),
             mica,
             me: RefCell::default(),
         });
@@ -333,7 +335,10 @@ impl Window {
         if let Some(sidebar) = self.sidebar.borrow().as_ref() {
             sidebar.select(&place);
         }
-        if !matches!(self.nav.omnibar.mode.visible_child_name().as_deref(), Some("search")) {
+        // Only a move somewhere else ends typing a path: a listing that finishes (or fails) later must not take the
+        // address bar away from the user who just pressed Ctrl+L.
+        let elsewhere = self.shown.replace(Some(place.clone())).as_ref() != Some(&place);
+        if elsewhere && !matches!(self.nav.omnibar.mode.visible_child_name().as_deref(), Some("search")) {
             self.nav.omnibar.mode.set_visible_child_name("crumbs");
         }
         self.selection_changed();
@@ -1120,7 +1125,7 @@ impl Window {
         self.add_action("context-menu", |w| {
             if let Some(tab) = w.tab() {
                 let item = tab.selected().into_iter().next();
-                w.item_menu(item.as_deref(), tab.page.upcast_ref(), 0.0, 0.0);
+                w.item_menu(item.as_deref(), &tab.anchor(), 0.0, 0.0);
             }
         });
         self.add_action("minimise", |w| w.minimise());
@@ -1548,19 +1553,20 @@ fn own_address() -> Option<String> {
 
 /// Show `menu` from `widget`, at a point of it (or below it).
 fn popup(menu: &gio::Menu, widget: &gtk::Widget, at: Option<(f64, f64)>) {
-    let popover = gtk::PopoverMenu::from_model(Some(menu));
-    popover.set_parent(widget);
-    popover.set_has_arrow(false);
-    if let Some((x, y)) = at {
-        #[allow(clippy::cast_possible_truncation)] // widget coordinates
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        popover.set_halign(gtk::Align::Start);
-    }
-    popover.connect_closed(|popover| {
-        let popover = popover.clone();
-        glib::idle_add_local_once(move || popover.unparent()); // after its action has run
-    });
-    popover.popup();
+    crate::menu::popup(menu, menu_keys, widget, at);
+}
+
+/// The keys of window action `action` (with `target`), as a menu shows them ("Ctrl+C").
+#[must_use]
+pub fn menu_keys(action: &str, target: Option<&glib::Variant>) -> Option<String> {
+    let name = action.strip_prefix("win.")?;
+    let wanted = match target.and_then(|t| t.str().map(str::to_owned)) {
+        Some(value) => format!("{name}::{value}"),
+        None => name.to_owned(),
+    };
+    let (keys, _) = KEYS.iter().find(|(_, a)| *a == wanted)?;
+    let (key, modifiers) = gtk::accelerator_parse(*keys)?;
+    Some(gtk::accelerator_get_label(key, modifiers).to_string())
 }
 
 #[cfg(test)]

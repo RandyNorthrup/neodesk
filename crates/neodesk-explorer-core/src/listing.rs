@@ -68,7 +68,7 @@ pub fn list(
     let size = usize::try_from(CHUNK).unwrap_or(1);
     let mut batch = Vec::with_capacity(size);
     while let Some(info) = enumerator.next_file(Some(cancellable)).map_err(|err| list_error(folder, &err))? {
-        batch.push(Item::from_info(folder, &info));
+        batch.push(Item::from_info(&enumerator.child(&info), &info));
         if batch.len() == size {
             total += batch.len();
             chunk(std::mem::replace(&mut batch, Vec::with_capacity(size)));
@@ -90,11 +90,7 @@ pub fn item_at(file: &gio::File) -> Result<Item, ListError> {
     let info = file
         .query_info(LIST_ATTRIBUTES, gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
         .map_err(|err| list_error(file, &err))?;
-    let parent = file.parent().unwrap_or_else(|| file.clone());
-    let mut item = Item::from_info(&parent, &info);
-    item.uri = file.uri().to_string();
-    item.path = file.path();
-    Ok(item)
+    Ok(Item::from_info(file, &info))
 }
 
 #[cfg(test)]

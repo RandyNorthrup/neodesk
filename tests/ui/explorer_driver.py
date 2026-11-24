@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 BINARY = Path(os.environ.get("NEODESK_EXPLORER", cargo_target.debug() / "neodesk-explorer"))
 SOCKET = "neodesk-explorer.sock"
 SYSTEM_DATA = "/usr/share"
+EDIT_PATH = "Edit path"  # the address bar's accessible name
 ROOT = Path(__file__).resolve().parents[2]
 BUILD_TIMEOUT_S = 1800
 ROW_ROLES = {"list item", "table row", "row", "table cell", "tree item"}
@@ -148,6 +149,10 @@ class Explorer:
     def go(self, path: Path | str) -> None:
         """Ctrl+L, type ``path``, Enter: as a user goes somewhere by its address."""
         self.key("l", "ctrl")
+        # the keys go on once the address bar has them (a window that just took the keyboard back may be a moment)
+        if not self.wait(lambda: any(n["focused"] and n["name"] == EDIT_PATH for n in self.shell.tree())):
+            msg = "Ctrl+L did not give the address bar the keyboard"
+            raise AssertionError(msg)
         self.type(str(path))
         self.key("Return")
 
@@ -248,6 +253,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     gvfs: bool = False,
     command: list[str] | None = None,
     sway_config: str = SWAY_CONFIG,
+    apps: dict[str, str] | None = None,
 ) -> Iterator[Explorer]:
     """Start File Explorer in a headless Sway with the fixture tree in its home (and a window, unless not asked).
 
@@ -279,10 +285,15 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
             gpu=gpu,
             prepare=with_gvfs,
             sway_config=sway_config,
+            apps=apps,
         ) as shell:
             explorer = Explorer(shell, daemons)
             if not wait_for(explorer.answers, shell_driver.READY_TIMEOUT_S):
                 msg = f"File Explorer did not start: {shell.output()[-3000:]}"
+                raise RuntimeError(msg)
+            # keys go to the window once it is there (and has the keyboard, as a new window does)
+            if open_window and not wait_for(explorer.titles, shell_driver.READY_TIMEOUT_S):
+                msg = f"File Explorer showed no window: {shell.output()[-3000:]}"
                 raise RuntimeError(msg)
             try:
                 yield explorer

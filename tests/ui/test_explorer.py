@@ -24,7 +24,17 @@ ROOT = Path(__file__).resolve().parents[2]
 GIO_TIMEOUT_S = 10.0
 DIALOG_TIMEOUT_S = 30.0
 # Roles a user acts on: each needs a name a screen reader can say (AC-FILES-1-10).
-INTERACTIVE = {"push button", "toggle button", "check box", "radio button", "menu item", "page tab", "text", "entry"}
+INTERACTIVE = {
+    "button",
+    "push button",
+    "toggle button",
+    "check box",
+    "radio button",
+    "menu item",
+    "page tab",
+    "text",
+    "entry",
+}
 TRASH_NOTE = "notes.md"
 
 
@@ -167,20 +177,17 @@ def test_other_apps_show_folders_and_items_through_file_manager1(tmp_path: Path)
 
 
 def test_the_command_and_xdg_open_reach_file_explorer(tmp_path: Path) -> None:
+    entry = (ROOT / "data" / "applications" / "org.neodesk.FileExplorer.desktop").read_text(encoding="utf-8")
+    command = explorer_driver.BINARY.with_name("neodesk")
+    apps = {"org.neodesk.FileExplorer.desktop": entry.replace("Exec=neodesk explorer", f"Exec={command} explorer")}
+
     def default_folder_app(home: Path) -> None:
-        applications = tmp_path / "data" / "applications"
-        applications.mkdir(parents=True, exist_ok=True)
-        entry = (ROOT / "data" / "applications" / "org.neodesk.FileExplorer.desktop").read_text(encoding="utf-8")
-        command = explorer_driver.BINARY.with_name("neodesk")
-        (applications / "org.neodesk.FileExplorer.desktop").write_text(
-            entry.replace("Exec=neodesk explorer", f"Exec={command} explorer"), encoding="utf-8"
-        )
         (home / ".config").mkdir(exist_ok=True)
         (home / ".config" / "mimeapps.list").write_text(
             "[Default Applications]\ninode/directory=org.neodesk.FileExplorer.desktop\n", encoding="utf-8"
         )
 
-    with running(tmp_path, open_window=False, prepare=default_folder_app) as explorer:
+    with running(tmp_path, open_window=False, prepare=default_folder_app, apps=apps) as explorer:
         neodesk = explorer.shell.neodesk("explorer", str(explorer.home / "Documents"))
         assert neodesk.returncode == 0, neodesk.stderr
         wait_title(explorer, "Documents")
@@ -239,8 +246,8 @@ def test_a_pinned_folder_reaches_other_apps_dialogs_and_a_favorite_does_not(tmp_
         assert explorer.wait(lambda: explorer.has("report.txt", "list item")), "Favorites in the sidebar"
         explorer.key("t", "ctrl")
         wait_title(explorer, "Home")
-        assert explorer.wait(lambda: explorer.has("Projects", "push button")), "Quick access on Home"
-        assert explorer.wait(lambda: explorer.has("report.txt", "push button")), "Favorites on Home"
+        assert explorer.wait(lambda: explorer.has("Projects", "button")), "Quick access on Home"
+        assert explorer.wait(lambda: explorer.has("report.txt", "button")), "Favorites on Home"
         # another GTK app's file dialog
         with subprocess.Popen(  # noqa: S603 - our interpreter and a fixed script
             [sys.executable, "-c", DIALOG, str(home / "Music")],
@@ -283,7 +290,7 @@ def test_delete_goes_to_the_shared_trash_and_restore_brings_it_back(tmp_path: Pa
         assert explorer.wait(lambda: row(explorer, TRASH_NOTE) is not None)
         assert explorer.has("Original path")
         select(explorer, "notes")
-        assert explorer.act("Restore", "push button")
+        assert explorer.act("Restore", "button")
         assert explorer.wait((documents / TRASH_NOTE).exists)
         assert str(documents / TRASH_NOTE) not in gio(explorer, "trash", "--list")
         # Shift+Delete asks, with Permanently delete ticked, and deletes for good

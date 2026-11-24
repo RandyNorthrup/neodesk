@@ -51,6 +51,25 @@ impl Palette {
     }
 }
 
+/// Follow `monitor`'s changes. GIO may report a change without a file (the Recycle Bin's monitor does, when the
+/// bin changes as a whole), which gio-rs' typed `connect_changed` takes as never happening and aborts on; the signal
+/// is read here with the file optional.
+pub fn on_change(
+    monitor: &gio::FileMonitor,
+    changed: impl Fn(Option<gio::File>, Option<gio::File>, gio::FileMonitorEvent) + 'static,
+) -> glib::SignalHandlerId {
+    monitor.connect_closure(
+        "changed",
+        false,
+        glib::closure_local!(move |_: gio::FileMonitor,
+                                   file: Option<gio::File>,
+                                   other: Option<gio::File>,
+                                   event: gio::FileMonitorEvent| {
+            changed(file, other, event);
+        }),
+    )
+}
+
 type Listener = Box<dyn Fn(Change)>;
 
 /// How long the last listing or search took to show, from its start: its first items on screen and all of them
@@ -168,7 +187,7 @@ impl Services {
                 continue;
             };
             let weak = Rc::downgrade(this);
-            watch.connect_changed(move |_, _, _, event| {
+            on_change(&watch, move |_, _, event| {
                 if matches!(
                     event,
                     gio::FileMonitorEvent::ChangesDoneHint

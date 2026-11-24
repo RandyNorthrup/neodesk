@@ -91,10 +91,10 @@ pub struct Item {
 }
 
 impl Item {
-    /// The item an enumeration's `info` describes, in the folder at `parent`.
+    /// The item at `file` that `info` describes. (Its location is given, not made from the folder and the name: a
+    /// Recycle Bin item's name is a path of its own, which GIO will not take as a child's name.)
     #[must_use]
-    pub fn from_info(parent: &gio::File, info: &gio::FileInfo) -> Self {
-        let file = parent.child(info.name());
+    pub fn from_info(file: &gio::File, info: &gio::FileInfo) -> Self {
         let display = info.display_name().to_string();
         let edit = attribute_string(info, "standard::edit-name").unwrap_or_else(|| display.clone());
         let raw_name = info.name().to_string_lossy().into_owned();
@@ -300,12 +300,11 @@ mod tests {
     use super::*;
 
     fn listed(dir: &std::path::Path, name: &str) -> Item {
-        let parent = gio::File::for_path(dir);
-        let info = parent
-            .child(name)
+        let file = gio::File::for_path(dir).child(name);
+        let info = file
             .query_info(LIST_ATTRIBUTES, gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS, gio::Cancellable::NONE)
             .unwrap();
-        Item::from_info(&parent, &info)
+        Item::from_info(&file, &info)
     }
 
     #[test]
@@ -356,7 +355,11 @@ mod tests {
         assert_eq!(folder.extension(), "");
         assert_eq!(folder.content_type, "inode/directory");
         assert_eq!(folder.type_name, "Folder");
-        assert_eq!(listed(dir.path(), "link").type_name, "Folder", "a link to a folder opens as the folder");
+        let link = crate::listing::item_at(&gio::File::for_path(dir.path().join("link"))).unwrap();
+        assert_eq!(
+            link.type_name, "Folder",
+            "a link to a folder, listed as File Explorer lists it, opens as the folder"
+        );
         assert_eq!(type_name(false, true, "text/plain", "a.txt"), "Shortcut");
         assert_eq!(type_name(false, false, "application/octet-stream", "data.xyz"), "xyz File");
         assert_eq!(type_name(false, false, "application/octet-stream", "README"), "File");

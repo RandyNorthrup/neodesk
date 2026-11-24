@@ -20,7 +20,7 @@ use neodesk_explorer_core::search::Search;
 use neodesk_explorer_core::sorting::SortSettings;
 
 use crate::model::ItemModel;
-use crate::services::Services;
+use crate::services::{Services, on_change};
 use crate::strings;
 use crate::views::{self, Columns, RowHost};
 
@@ -333,6 +333,13 @@ impl Tab {
         }
     }
 
+    /// What a menu opened from the keyboard (Menu, Shift+F10) hangs from: the items' scrolled area (a widget whose
+    /// accessible children include the menu, so screen readers find it).
+    #[must_use]
+    pub fn anchor(&self) -> gtk::Widget {
+        self.scroller.clone().upcast()
+    }
+
     /// Give the keyboard to the items.
     pub fn focus_view(&self) {
         if let Some(view) = self.view_widget() {
@@ -610,9 +617,12 @@ impl Tab {
             return; // some locations cannot be followed; F5 still lists them again
         };
         let weak = self.me.borrow().clone();
-        monitor.connect_changed(move |_, file, other, event| {
+        on_change(&monitor, move |file, other, event| {
             let Some(tab) = weak.upgrade() else { return };
-            tab.followed(file, other, event);
+            match file {
+                Some(file) => tab.followed(&file, other.as_ref(), event),
+                None => tab.refresh(), // the location changed as a whole: list it again
+            }
         });
         self.monitor.replace(Some(monitor));
     }
@@ -726,7 +736,7 @@ impl Tab {
         }
         for monitor in &monitors {
             let (weak, root, query) = (self.me.borrow().clone(), root.clone(), query.clone());
-            monitor.connect_changed(move |_, _, _, _| {
+            on_change(monitor, move |_, _, _| {
                 let Some(tab) = weak.upgrade() else { return };
                 if let Some(id) = tab.rerun.take() {
                     id.remove();

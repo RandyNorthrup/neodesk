@@ -5,6 +5,7 @@ false timing. The budgets are for the installed (release) program: run with
 ``NEODESK_EXPLORER=target/release/neodesk-explorer`` for the certification figures.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,10 @@ def figure(stats: dict[str, object], part: str, name: str) -> float:
     return value
 
 
+def windows_are(explorer: Explorer, count: int) -> Callable[[], bool]:
+    return lambda: len(explorer.titles()) == count
+
+
 def test_super_e_draws_a_window_within_50_ms_at_p95(tmp_path: Path) -> None:
     with running(tmp_path, open_window=False) as explorer:
         idle.require_idle("Super+E to a drawn window")
@@ -38,9 +43,9 @@ def test_super_e_draws_a_window_within_50_ms_at_p95(tmp_path: Path) -> None:
             before = len(explorer.titles())
             done = explorer.shell.neodesk("explorer")  # what Super+E runs
             assert done.returncode == 0, done.stderr
-            assert explorer.wait(lambda count=before + 1: len(explorer.titles()) == count)
+            assert explorer.wait(windows_are(explorer, before + 1))
             explorer.key("w", "ctrl")
-            assert explorer.wait(lambda count=before: len(explorer.titles()) == count)
+            assert explorer.wait(windows_are(explorer, before))
         stats = explorer.stats()
         p95 = figure(stats, "openings", "p95_ms")
         assert p95 <= KEY_TO_WINDOW_MS, f"p95 {p95:.1f} ms over {PRESSES} presses (load {idle.load():.2f})"

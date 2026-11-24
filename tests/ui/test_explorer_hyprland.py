@@ -110,6 +110,7 @@ def test_minimise_hides_the_window_and_mica_follows_it(tmp_path: Path) -> None:
         for place, red_side in ((LEFT, True), (RIGHT, False)):
             dispatch(nest, f"hl.dsp.window.move({{ x = {place[0]}, y = {place[1]}, {target} }})")
             dispatch(nest, f"hl.dsp.focus({{ {target} }})")  # activation: File Explorer asks where it is now
+
             def shows(*, side: bool = red_side, at: tuple[int, int] = place) -> bool:
                 return (hue_lead(nest, at) > HUE_MARGIN) == side
 

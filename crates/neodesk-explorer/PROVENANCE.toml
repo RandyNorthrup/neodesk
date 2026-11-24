@@ -42,6 +42,10 @@ path = "crates/neodesk-explorer/src/main.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/menu.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/mica.rs"
 licence = "MIT"
 

@@ -49,7 +49,7 @@ def test_a_copy_asks_about_clashes_shows_in_the_status_center_and_is_undone(tmp_
         documents = explorer.home / "Documents"
         explorer.go(documents / "batch")
         wait_title(explorer, "batch")
-        assert explorer.wait(lambda: row(explorer, "file-299.txt") is not None)
+        assert explorer.wait(lambda: explorer.has(f"{SMALL_FILES} items", "label")), "the whole folder is listed"
         explorer.key("a", "ctrl")
         explorer.key("c", "ctrl")
         explorer.go(documents / "dest")
@@ -109,6 +109,7 @@ def test_a_garbled_state_file_is_told_and_replaced(tmp_path: Path) -> None:
     with running(tmp_path, prepare=garbled_letters) as explorer:
         assert explorer.wait(lambda: any("drive letters" in str(n["name"]) for n in explorer.shell.tree()))
         explorer.key("Return")  # the message's OK
+        assert explorer.wait(lambda: explorer.titles() == ["Home - File Explorer"]), "the message closed"
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         letters = explorer.home / ".local" / "state" / "neodesk" / "explorer" / "drive-letters"
@@ -153,5 +154,6 @@ def test_a_full_drive_stops_the_copy_with_windows_message(tmp_path: Path) -> Non
         explorer.key("v", "ctrl")
         assert explorer.wait(lambda: status_center_says(explorer, "There is not enough space"), COPY_TIMEOUT_S)
         assert explorer.request("ping") == {"ok": True}
+        explorer.key("Escape")  # the status center closes
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")

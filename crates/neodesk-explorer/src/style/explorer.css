@@ -70,11 +70,14 @@ window.explorer row:focus-visible {
 
 /* XAML counts borders and padding inside an element's height; GTK adds them outside min-height. So each element
    whose height Files fixes takes that height itself, its padding goes on an inner box (as XAML's TabContainer holds
-   the TabViewItem's padding) and its border is drawn as an inset shadow, which takes no room. */
+   the TabViewItem's padding) and its border is drawn as an inset shadow, which takes no room. WinUI's elevation
+   strokes (the selected tab's and item's border) are gradients, which a shadow cannot draw: they are left out. */
 .explorer-tab {
   min-height: var(--tab-min-height);
   padding: 0;
-  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
+  border-radius: var(--tab-radius);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
   background: var(--tab-background);
   color: var(--TabViewItemHeaderForeground);
 }
@@ -97,8 +100,6 @@ window.explorer row:focus-visible {
   background: var(--tab-background-selected);
   color: var(--tab-foreground-selected);
   font-weight: var(--tab-font-weight-selected);
-  box-shadow: inset 1px 0 var(--tab-border-colour-selected), inset -1px 0 var(--tab-border-colour-selected),
-    inset 0 1px var(--tab-border-colour-selected);
 }
 
 .explorer-tab.selected > .explorer-tab-content {
@@ -327,8 +328,7 @@ button.explorer-appbar-labelled:disabled {
 
 .explorer-sidebar > row:selected {
   background: var(--sidebar-item-background-selected);
-  box-shadow: inset var(--sidebar-item-indicator-width) 0 0 0 var(--sidebar-item-indicator-colour),
-    inset 0 0 0 1px var(--sidebar-item-border-selected);
+  box-shadow: inset var(--sidebar-item-indicator-width) 0 0 0 var(--sidebar-item-indicator-colour);
 }
 
 .explorer-sidebar > row:selected:hover {
@@ -430,15 +430,31 @@ window.explorer-dialog {
   color: var(--MenuFlyoutItemForeground);
 }
 
-window.explorer popover modelbutton {
+window.explorer button.explorer-menu-item {
   padding: var(--MenuFlyoutItemThemePadding);
+  margin: var(--MenuFlyoutItemMargin);
   border-radius: var(--ControlCornerRadius);
   background: var(--MenuFlyoutItemBackground);
+  color: var(--MenuFlyoutItemForeground);
 }
 
-window.explorer popover modelbutton:hover {
+window.explorer button.explorer-menu-item:hover,
+window.explorer button.explorer-menu-item:focus-visible {
   background: var(--MenuFlyoutItemBackgroundPointerOver);
   color: var(--MenuFlyoutItemForegroundPointerOver);
+}
+
+window.explorer button.explorer-menu-item:disabled {
+  color: var(--MenuFlyoutItemForegroundDisabled);
+}
+
+.explorer-menu-keys {
+  color: var(--MenuFlyoutItemKeyboardAcceleratorTextForeground);
+}
+
+.explorer-menu-separator {
+  background: var(--MenuFlyoutSeparatorBackground);
+  margin: var(--MenuFlyoutSeparatorThemePadding);
 }
 
 /* ── Home (HomePage.xaml and its widgets) ──────────────────────────────────────────────────────────────────────── */

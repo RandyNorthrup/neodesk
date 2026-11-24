@@ -108,8 +108,8 @@ def check(explorer: Explorer, theme: str, scale: int) -> list[str]:
     table = tokens(theme)
     wrong = []
     sizes = {
-        ("Back", "push button"): ("nav-button-width", "nav-button-height"),
-        ("New tab", "push button"): ("tabbar-add-button-width", "tabbar-add-button-height"),
+        ("Back", "button"): ("nav-button-width", "nav-button-height"),
+        ("New tab", "button"): ("tabbar-add-button-width", "tabbar-add-button-height"),
     }
     for (name, role), (width, height) in sizes.items():
         _, _, w, h = box(explorer, name, role)
@@ -137,7 +137,7 @@ def check(explorer: Explorer, theme: str, scale: int) -> list[str]:
 
 def details_header(explorer: Explorer, theme: str) -> list[str]:
     table = tokens(theme)
-    _, _, _, h = box(explorer, "Name", "push button")
+    _, _, _, h = box(explorer, "Name", "button")
     wanted = length(table, "details-header-height")
     return [] if h == wanted else [f"Details header: height {h}, spec {wanted}"]
 

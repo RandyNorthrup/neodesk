@@ -74,7 +74,13 @@ fn dialog(
         row.append(&button);
         if *default {
             window.set_default_widget(Some(&button));
-            GtkWindowExt::set_focus(&window, Some(&button)); // Enter answers with the default, as in Windows
+            // Enter answers with the default, as in Windows: the default button has the keyboard once shown
+            let focus = button.downgrade();
+            window.connect_map(move |_| {
+                if let Some(button) = focus.upgrade() {
+                    button.grab_focus();
+                }
+            });
         }
     }
     content.append(&row);
