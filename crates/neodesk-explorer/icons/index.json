@@ -1,0 +1,3915 @@
+{
+ "about": {
+  "drawing_classes": {
+   "FilledIconData": "success",
+   "OutlineIconData": "foreground"
+  },
+  "folder": "hicolor/scalable/actions",
+  "layer_classes": {
+   "Accent": "success",
+   "AccentContrast": "error",
+   "Alt": "warning",
+   "Base": "foreground"
+  },
+  "made_by": "tests/conformance/make_files_icons.py",
+  "skipped": {
+   "Icons.Git.xaml": "git is dropped (owner, 2026-11-23)"
+  },
+  "upstreams": {
+   "files-community/Files": "802ee6831f6882880c5d0613ddab67bd17d3965f",
+   "microsoft/fluentui-system-icons": "a347af95478f989038cccbf085978865264c048a"
+  }
+ },
+ "icons": {
+  "explorer-actions-copying-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Copying",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-copying-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Copying",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-copying-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Copying",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-delete-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Delete",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-delete-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Delete",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-delete-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Delete",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-eject-12-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Eject.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-eject-12-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Eject.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-eject-12-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Eject.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-eject-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Eject",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-eject-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Eject",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-eject-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Eject",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-errorinfo-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.ErrorInfo",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-errorinfo-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.ErrorInfo",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-errorinfo-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.ErrorInfo",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-extracting-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Extracting",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-extracting-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Extracting",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-extracting-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Extracting",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-fontinstall-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.FontInstall",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-fontinstall-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.FontInstall",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-fontinstall-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.FontInstall",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-moving-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Moving",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-moving-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Moving",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-moving-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Moving",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-paused-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Paused",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-paused-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Paused",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-paused-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Paused",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-pinned-12-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Pinned.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-pinned-12-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Pinned.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-pinned-12-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Pinned.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-pinned-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Pinned",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-pinned-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Pinned",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-pinned-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Pinned",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-recycle-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Recycle",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-recycle-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Recycle",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-recycle-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Recycle",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-success-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Success",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-success-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Success",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-success-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Success",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-sync-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Actions.Sync",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-sync-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Actions.Sync",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-actions-sync-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Actions.Sync",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Action.xaml"
+  },
+  "explorer-altdatastream-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.AltDataStream",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-altdatastream-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.AltDataStream",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-altdatastream-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.AltDataStream",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-appupdateavailable-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.AppUpdateAvailable",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-appupdateavailable-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.AppUpdateAvailable",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-appupdateavailable-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.AppUpdateAvailable",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-appupdated-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.AppUpdated",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-appupdated-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.AppUpdated",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-appupdated-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.AppUpdated",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-appupdatedbox-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.AppUpdatedBox",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-appupdatedbox-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.AppUpdatedBox",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-appupdatedbox-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.AppUpdatedBox",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-caption-close-symbolic.svg": {
+   "role": "close",
+   "size": "16",
+   "source": "assets/Dismiss/SVG/ic_fluent_dismiss_16_regular.svg"
+  },
+  "explorer-caption-maximise-symbolic.svg": {
+   "role": "maximise",
+   "size": "16",
+   "source": "assets/Square/SVG/ic_fluent_square_16_regular.svg"
+  },
+  "explorer-caption-minimise-symbolic.svg": {
+   "role": "minimise",
+   "size": "16",
+   "source": "assets/Subtract/SVG/ic_fluent_subtract_16_regular.svg"
+  },
+  "explorer-caption-restore-symbolic.svg": {
+   "role": "restore",
+   "size": "16",
+   "source": "assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg"
+  },
+  "explorer-compactoverlay-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.CompactOverlay",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-compactoverlay-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.CompactOverlay",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-compactoverlay-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.CompactOverlay",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-compactoverlayexit-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.CompactOverlayExit",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-compactoverlayexit-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.CompactOverlayExit",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-compactoverlayexit-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.CompactOverlayExit",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-copy-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Copy",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-copy-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Copy",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-copy-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Copy",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-copyaspath-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.CopyAsPath",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-copyaspath-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.CopyAsPath",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-copyaspath-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.CopyAsPath",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-copyto-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.CopyTo",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-copyto-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.CopyTo",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-copyto-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.CopyTo",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-cut-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Cut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-cut-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Cut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-cut-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Cut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-delete-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Delete",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-delete-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Delete",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-delete-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Delete",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-favorite-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Favorite",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favorite-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Favorite",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favorite-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Favorite",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favoriteadd-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.FavoriteAdd",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favoriteadd-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.FavoriteAdd",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favoriteadd-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.FavoriteAdd",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favoritepin-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.FavoritePin",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favoritepin-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.FavoritePin",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favoritepin-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.FavoritePin",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favoritepinremove-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.FavoritePinRemove",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favoritepinremove-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.FavoritePinRemove",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-favoritepinremove-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.FavoritePinRemove",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Favorite.xaml"
+  },
+  "explorer-file-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.File",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-file-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.File",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-file-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.File",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-filter-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Filter",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-filter-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Filter",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-filter-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Filter",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-folder-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Folder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-folder-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Folder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-folder-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Folder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-grouping-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Grouping",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-grouping-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Grouping",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-grouping-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Grouping",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-iconlayout-auto-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Auto",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-auto-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Auto",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-auto-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Auto",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-cards-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Cards.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-cards-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Cards.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-cards-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Cards.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-cards-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Cards",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-cards-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Cards",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-cards-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Cards",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-columns-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Columns.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-columns-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Columns.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-columns-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Columns.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-columns-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Columns",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-columns-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Columns",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-columns-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Columns",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-content-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Content.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-content-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Content.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-content-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Content.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-content-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Content",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-content-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Content",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-content-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Content",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-details-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Details.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-details-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Details.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-details-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Details.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-details-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Details",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-details-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Details",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-details-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Details",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-filmstrip-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Filmstrip.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-filmstrip-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Filmstrip.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-filmstrip-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Filmstrip.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-filmstrip-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Filmstrip",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-filmstrip-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Filmstrip",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-filmstrip-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Filmstrip",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-gallery-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Gallery.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-gallery-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Gallery.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-gallery-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Gallery.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-gallery-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Gallery",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-gallery-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Gallery",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-gallery-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Gallery",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-grid-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Grid.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-grid-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Grid.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-grid-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Grid.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-grid-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.Grid",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-grid-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.Grid",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-grid-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.Grid",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-list-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.List.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-list-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.List.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-list-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.List.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconlayout-list-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconLayout.List",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-list-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconLayout.List",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconlayout-list-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconLayout.List",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-compact-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.Compact.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-compact-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.Compact.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-compact-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.Compact.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-compact-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.Compact",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-compact-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.Compact",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-compact-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.Compact",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-extralarge-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.ExtraLarge.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-extralarge-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.ExtraLarge.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-extralarge-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.ExtraLarge.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-extralarge-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.ExtraLarge",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-extralarge-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.ExtraLarge",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-extralarge-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.ExtraLarge",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-large-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.Large.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-large-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.Large.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-large-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.Large.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-large-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.Large",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-large-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.Large",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-large-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.Large",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-medium-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.Medium.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-medium-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.Medium.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-medium-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.Medium.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-medium-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.Medium",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-medium-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.Medium",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-medium-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.Medium",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-small-28-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.Small.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-small-28-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.Small.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-small-28-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.Small.28",
+   "size": "28",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml"
+  },
+  "explorer-iconsize-small-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.IconSize.Small",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-small-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.IconSize.Small",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-iconsize-small-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.IconSize.Small",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml"
+  },
+  "explorer-imagerotate-acw-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.ImageRotate.ACW",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-imagerotate-acw-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.ImageRotate.ACW",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-imagerotate-acw-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.ImageRotate.ACW",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-imagerotate-cw-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.ImageRotate.CW",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-imagerotate-cw-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.ImageRotate.CW",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-imagerotate-cw-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.ImageRotate.CW",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-info-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Info",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-info-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Info",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-info-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Info",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-more-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.More",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-more-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.More",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-more-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.More",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-moveto-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.MoveTo",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-moveto-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.MoveTo",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-moveto-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.MoveTo",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navback-12-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.NavBack.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navback-12-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.NavBack.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navback-12-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.NavBack.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navback-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.NavBack",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navback-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.NavBack",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navback-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.NavBack",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navforward-12-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.NavForward.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navforward-12-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.NavForward.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navforward-12-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.NavForward.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navforward-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.NavForward",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navforward-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.NavForward",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navforward-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.NavForward",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navup-12-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.NavUp.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navup-12-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.NavUp.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navup-12-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.NavUp.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navup-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.NavUp",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navup-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.NavUp",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-navup-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.NavUp",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-new-file-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.New.File",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-file-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.New.File",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-file-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.New.File",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-folder-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.New.Folder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-folder-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.New.Folder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-folder-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.New.Folder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-item-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.New.Item",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-item-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.New.Item",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-item-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.New.Item",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-tab-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.New.Tab",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-tab-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.New.Tab",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-tab-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.New.Tab",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-window-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.New.Window",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-window-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.New.Window",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-new-window-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.New.Window",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-newpane-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.NewPane",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-newpane-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.NewPane",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-newpane-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.NewPane",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-newterminalpane-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.NewTerminalPane",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-newterminalpane-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.NewTerminalPane",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-newterminalpane-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.NewTerminalPane",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.New.xaml"
+  },
+  "explorer-omnibar-commands-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Omnibar.Commands",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-commands-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Omnibar.Commands",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-commands-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Omnibar.Commands",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-path-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Omnibar.Path",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-path-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Omnibar.Path",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-path-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Omnibar.Path",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-search-advanced-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Omnibar.Search.Advanced",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-search-advanced-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Omnibar.Search.Advanced",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-search-advanced-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Omnibar.Search.Advanced",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-search-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Omnibar.Search",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-search-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Omnibar.Search",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-omnibar-search-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Omnibar.Search",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-open-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Open",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-open-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Open",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-open-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Open",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openfile-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.OpenFile",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openfile-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.OpenFile",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openfile-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.OpenFile",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinpanehorizontal-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.OpenInPaneHorizontal",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinpanehorizontal-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.OpenInPaneHorizontal",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinpanehorizontal-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.OpenInPaneHorizontal",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinpanevertical-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.OpenInPaneVertical",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinpanevertical-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.OpenInPaneVertical",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinpanevertical-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.OpenInPaneVertical",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openintab-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.OpenInTab",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openintab-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.OpenInTab",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openintab-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.OpenInTab",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinterminal-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.OpenInTerminal",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinterminal-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.OpenInTerminal",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinterminal-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.OpenInTerminal",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinwindow-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.OpenInWindow",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinwindow-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.OpenInWindow",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openinwindow-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.OpenInWindow",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openwith-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.OpenWith",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openwith-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.OpenWith",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-openwith-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.OpenWith",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-panelbottom-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.PanelBottom",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelbottom-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.PanelBottom",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelbottom-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.PanelBottom",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelbottomclose-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.PanelBottomClose",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelbottomclose-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.PanelBottomClose",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelbottomclose-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.PanelBottomClose",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelleft-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.PanelLeft",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelleft-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.PanelLeft",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelleft-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.PanelLeft",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelleftclose-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.PanelLeftClose",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelleftclose-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.PanelLeftClose",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelleftclose-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.PanelLeftClose",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelright-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.PanelRight",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelright-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.PanelRight",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelright-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.PanelRight",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelrightclose-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.PanelRightClose",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelrightclose-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.PanelRightClose",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panelrightclose-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.PanelRightClose",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Panel.xaml"
+  },
+  "explorer-panes-bottom-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Panes.Bottom",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-bottom-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Panes.Bottom",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-bottom-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Panes.Bottom",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-horizontal-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Panes.Horizontal",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-horizontal-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Panes.Horizontal",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-horizontal-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Panes.Horizontal",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-left-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Panes.Left",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-left-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Panes.Left",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-left-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Panes.Left",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-right-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Panes.Right",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-right-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Panes.Right",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-right-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Panes.Right",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-single-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Panes.Single",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-single-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Panes.Single",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-single-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Panes.Single",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-top-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Panes.Top",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-top-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Panes.Top",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-top-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Panes.Top",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-vertical-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Panes.Vertical",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-vertical-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Panes.Vertical",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-panes-vertical-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Panes.Vertical",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml"
+  },
+  "explorer-paste-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Paste",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-paste-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Paste",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-paste-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Paste",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-pasteshortcut-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.PasteShortcut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-pasteshortcut-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.PasteShortcut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-pasteshortcut-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.PasteShortcut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-properties-certificates-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.Certificates",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-certificates-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.Certificates",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-certificates-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.Certificates",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-compatability-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.Compatability",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-compatability-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.Compatability",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-compatability-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.Compatability",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-customizefile-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.CustomizeFile",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-customizefile-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.CustomizeFile",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-customizefile-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.CustomizeFile",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-customizefolder-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.CustomizeFolder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-customizefolder-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.CustomizeFolder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-customizefolder-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.CustomizeFolder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-properties-general-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.General",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-general-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.General",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-general-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.General",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-hashes-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.Hashes",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-hashes-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.Hashes",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-hashes-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.Hashes",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-info-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.Info",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-info-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.Info",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-info-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.Info",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-properties-library-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.Library",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-library-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.Library",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-library-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.Library",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-security-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.Security",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-security-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.Security",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-security-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.Security",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-shortcut-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.Shortcut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-shortcut-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.Shortcut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-shortcut-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.Shortcut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-signatures-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Properties.Signatures",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-signatures-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Properties.Signatures",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-signatures-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties.Signatures",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Properties.Dialog.xaml"
+  },
+  "explorer-properties-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Properties",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-refresh-12-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Refresh.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-refresh-12-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Refresh.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-refresh-12-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Refresh.12",
+   "size": "12",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-refresh-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Refresh",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-refresh-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Refresh",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-refresh-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Refresh",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-rename-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Rename",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-rename-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Rename",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-rename-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Rename",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-restoredeleted-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.RestoreDeleted",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-restoredeleted-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.RestoreDeleted",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-restoredeleted-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.RestoreDeleted",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-runas-elevated-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.RunAs.Elevated",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-runas-elevated-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.RunAs.Elevated",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-runas-elevated-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.RunAs.Elevated",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-runas-user-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.RunAs.User",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-runas-user-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.RunAs.User",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-runas-user-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.RunAs.User",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
+  },
+  "explorer-selectall-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.SelectAll",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectall-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.SelectAll",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectall-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.SelectAll",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectinvert-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.SelectInvert",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectinvert-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.SelectInvert",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectinvert-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.SelectInvert",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectmode-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.SelectMode",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectmode-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.SelectMode",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectmode-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.SelectMode",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectmultiple-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.SelectMultiple",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectmultiple-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.SelectMultiple",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectmultiple-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.SelectMultiple",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectnone-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.SelectNone",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectnone-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.SelectNone",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-selectnone-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.SelectNone",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-setslideshow-16-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.SetSlideshow.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-setslideshow-16-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.SetSlideshow.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-setslideshow-16-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.SetSlideshow.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-settings-about-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.About",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-about-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.About",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-about-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.About",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-advanced-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.Advanced",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-advanced-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.Advanced",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-advanced-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.Advanced",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-appearance-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.Appearance",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-appearance-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.Appearance",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-appearance-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.Appearance",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-devtools-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.DevTools",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-devtools-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.DevTools",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-devtools-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.DevTools",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-experimental-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.Experimental",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-experimental-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.Experimental",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-experimental-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.Experimental",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-filesfolders-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.FilesFolders",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-filesfolders-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.FilesFolders",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-filesfolders-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.FilesFolders",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-settings-general-backdropmaterial-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.BackdropMaterial",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-backdropmaterial-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.BackdropMaterial",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-backdropmaterial-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.BackdropMaterial",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-backgroundfolder-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.BackgroundFolder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-backgroundfolder-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.BackgroundFolder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-backgroundfolder-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.BackgroundFolder",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-bgcolor-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.BGColor",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-bgcolor-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.BGColor",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-bgcolor-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.BGColor",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-checkmarks-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Checkmarks",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-checkmarks-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Checkmarks",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-checkmarks-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Checkmarks",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-click-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Click",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-click-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Click",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-click-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Click",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-connections-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Connections",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-connections-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Connections",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-connections-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Connections",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-contextmenu-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.ContextMenu",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-contextmenu-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.ContextMenu",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-contextmenu-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.ContextMenu",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-deleteconfirm-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.DeleteConfirm",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-deleteconfirm-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.DeleteConfirm",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-deleteconfirm-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.DeleteConfirm",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-docs-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Docs",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-docs-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Docs",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-docs-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Docs",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-dualpane-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.DualPane",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-dualpane-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.DualPane",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-dualpane-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.DualPane",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-edit-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Edit",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-edit-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Edit",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-edit-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Edit",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-editcolumns-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.EditColumns",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-editcolumns-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.EditColumns",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-editcolumns-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.EditColumns",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-export-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Export",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-export-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Export",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-export-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Export",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-fileext-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.FileExt",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-fileext-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.FileExt",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-fileext-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.FileExt",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-fileextwarning-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.FileExtWarning",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-fileextwarning-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.FileExtWarning",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-fileextwarning-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.FileExtWarning",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-fileopen-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.FileOpen",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-fileopen-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.FileOpen",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-fileopen-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.FileOpen",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-filesdefault-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.FilesDefault",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-filesdefault-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.FilesDefault",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-filesdefault-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.FilesDefault",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-general-foldersize-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.FolderSize",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-foldersize-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.FolderSize",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-foldersize-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.FolderSize",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-git-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Git",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-git-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Git",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-git-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Git",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-github-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.GitHub",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-github-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.GitHub",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-github-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.GitHub",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-import-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Import",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-import-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Import",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-import-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Import",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-language-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Language",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-language-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Language",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-language-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Language",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-general-layoutsync-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.LayoutSync",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-layoutsync-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.LayoutSync",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-layoutsync-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.LayoutSync",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-libraries-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Libraries",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-libraries-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Libraries",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-libraries-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Libraries",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-openitems-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.OpenItems",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-openitems-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.OpenItems",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-openitems-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.OpenItems",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-openwith-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.OpenWith",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-openwith-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.OpenWith",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-openwith-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.OpenWith",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-overflowmore-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.OverflowMore",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-overflowmore-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.OverflowMore",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-overflowmore-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.OverflowMore",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-privacy-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Privacy",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-privacy-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Privacy",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-privacy-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Privacy",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-questions-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Questions",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-questions-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Questions",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-questions-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Questions",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-runinbackground-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.RunInBackground",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-runinbackground-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.RunInBackground",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-runinbackground-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.RunInBackground",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-scroll-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Scroll",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-scroll-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Scroll",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-scroll-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Scroll",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-selecthover-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.SelectHover",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-selecthover-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.SelectHover",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-selecthover-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.SelectHover",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-setlayout-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.SetLayout",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-setlayout-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.SetLayout",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-setlayout-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.SetLayout",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-settingsfile-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.SettingsFile",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-settingsfile-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.SettingsFile",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-settingsfile-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.SettingsFile",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-startup-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Startup",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-startup-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Startup",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-startup-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Startup",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-statusbar-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Statusbar",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-statusbar-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Statusbar",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-statusbar-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Statusbar",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-general-theme-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Theme",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-theme-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Theme",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-theme-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Theme",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-thumbnails-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Thumbnails",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-thumbnails-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Thumbnails",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-thumbnails-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Thumbnails",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-timedate-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.TimeDate",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-timedate-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.TimeDate",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-timedate-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.TimeDate",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-toolbar-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Toolbar",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-toolbar-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Toolbar",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-toolbar-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Toolbar",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-translate-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Translate",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-translate-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Translate",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-translate-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Translate",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-widgets-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.General.Widgets",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-widgets-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.General.Widgets",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-general-widgets-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.General.Widgets",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml"
+  },
+  "explorer-settings-keyboardactions-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.KeyboardActions",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-keyboardactions-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.KeyboardActions",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-keyboardactions-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.KeyboardActions",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-settings-layout-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.Layout",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-layout-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.Layout",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-layout-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.Layout",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-settings-tags-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Settings.Tags",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-tags-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Settings.Tags",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-settings-tags-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Settings.Tags",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.Sidebar.xaml"
+  },
+  "explorer-setwallpaper-16-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.SetWallpaper.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-setwallpaper-16-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.SetWallpaper.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-setwallpaper-16-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.SetWallpaper.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-share-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Share",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-share-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Share",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-share-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Share",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-shelf-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Shelf",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-shelf-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Shelf",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-shelf-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Shelf",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-shortcut-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Shortcut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-shortcut-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Shortcut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-shortcut-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Shortcut",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-sorting-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Sorting",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-sorting-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Sorting",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-sorting-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Sorting",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-status-added-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Added",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-added-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Added",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-added-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Added",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-available-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Available",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-available-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Available",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-available-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Available",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-cloud-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Cloud",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-cloud-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Cloud",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-cloud-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Cloud",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-deleted-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Deleted",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-deleted-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Deleted",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-deleted-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Deleted",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-hidden-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Hidden",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-hidden-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Hidden",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-hidden-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Hidden",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-ignored-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Ignored",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-ignored-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Ignored",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-ignored-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Ignored",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-keepoffline-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.KeepOffline",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-keepoffline-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.KeepOffline",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-keepoffline-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.KeepOffline",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-locked-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Locked",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-locked-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Locked",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-locked-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Locked",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-modified-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Modified",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-modified-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Modified",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-modified-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Modified",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-protected-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Protected",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-protected-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Protected",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-protected-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Protected",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-removed-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Removed",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-removed-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Removed",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-removed-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Removed",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-renamed-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Renamed",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-renamed-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Renamed",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-renamed-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Renamed",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-spacer-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Spacer",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-spacer-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Spacer",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-spacer-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Spacer",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-syncing-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Syncing",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-syncing-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Syncing",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-syncing-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Syncing",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag-12-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Tag.12",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag-12-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Tag.12",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag-12-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Tag.12",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag-16-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Tag.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag-16-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Tag.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag-16-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Tag.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag_partial-12-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Tag_Partial.12",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag_partial-12-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Tag_Partial.12",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag_partial-12-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Tag_Partial.12",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag_partial-16-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Tag_Partial.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag_partial-16-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Tag_Partial.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-tag_partial-16-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Tag_Partial.16",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-unavailable-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Unavailable",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-unavailable-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Unavailable",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-unavailable-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Unavailable",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-warning-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Status.Warning",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-warning-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Status.Warning",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-status-warning-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Status.Warning",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml"
+  },
+  "explorer-statuscenter-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.StatusCenter",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-statuscenter-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.StatusCenter",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-statuscenter-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.StatusCenter",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml"
+  },
+  "explorer-tag-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Tag",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-tag-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Tag",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-tag-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Tag",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-tagedit-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.TagEdit",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-tagedit-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.TagEdit",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-tagedit-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.TagEdit",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-tagmultiple-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.TagMultiple",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-tagmultiple-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.TagMultiple",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-tagmultiple-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.TagMultiple",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-url-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.URL",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-url-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.URL",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-url-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.URL",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-v4-appupdateavailable-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.v4.AppUpdateAvailable",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-v4-appupdateavailable-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.v4.AppUpdateAvailable",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-v4-appupdateavailable-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.v4.AppUpdateAvailable",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-v4-appupdated-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.v4.AppUpdated",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-v4-appupdated-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.v4.AppUpdated",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-v4-appupdated-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.v4.AppUpdated",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-zip-filled-symbolic.svg": {
+   "drawing": "FilledIconData",
+   "key": "App.ThemedIcons.Zip",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-zip-layered-symbolic.svg": {
+   "drawing": "Layers",
+   "key": "App.ThemedIcons.Zip",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-zip-symbolic.svg": {
+   "drawing": "OutlineIconData",
+   "key": "App.ThemedIcons.Zip",
+   "size": "16",
+   "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  }
+ }
+}

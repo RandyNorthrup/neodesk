@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml, App.ThemedIcons.Filter (OutlineIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="m14.5,3H1.41c-.23.05-.41.25-.41.5,0,.28.22.5.5.5h13.09c.23-.05.41-.25.41-.5,0-.28-.22-.5-.5-.5Zm-2,4H3.41c-.23.05-.41.25-.41.5,0,.28.22.5.5.5h9.09c.23-.05.41-.25.41-.5,0-.28-.22-.5-.5-.5Zm-2,4h-5.09c-.23.05-.41.25-.41.5,0,.28.22.5.5.5h5.09c.23-.05.41-.25.41-.5,0-.28-.22-.5-.5-.5Z" fill-rule="evenodd"/>
+</svg>

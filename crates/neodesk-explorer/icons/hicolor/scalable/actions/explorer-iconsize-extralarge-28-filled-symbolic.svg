@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml, App.ThemedIcons.IconSize.ExtraLarge.28 (FilledIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <path d="m19.5,2h-11c-2.49,0-4.5,2.01-4.5,4.5v11c0,1.06.37,2.04.98,2.81l7.81-7.81c.66-.66,1.74-.66,2.4,0l7.81,7.81c.62-.77.98-1.75.98-2.81V6.5c0-2.49-2.01-4.5-4.5-4.5Zm-1,7c-.83,0-1.5-.67-1.5-1.5s.67-1.5,1.5-1.5,1.5.67,1.5,1.5-.67,1.5-1.5,1.5Zm-4.99,4.2l-7.81,7.81c.77.62,1.75.98,2.81.98h11c1.06,0,2.04-.37,2.81-.98l-7.81-7.81c-.27-.27-.72-.27-.99,0Zm7.74,11.3H6.75c-.41,0-.75.34-.75.75s.34.75.75.75h14.5c.41,0,.75-.34.75-.75s-.34-.75-.75-.75Z" fill-rule="evenodd" class="success"/>
+</svg>

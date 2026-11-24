@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.TabPane.xaml, App.ThemedIcons.Panes.Vertical (FilledIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="m0,3v9c0,1.66,1.34,3,3,3h4V0H3C1.34,0,0,1.34,0,3ZM12,0h-4v15h4c1.66,0,3-1.34,3-3V3c0-1.66-1.34-3-3-3Z" fill-rule="evenodd" class="success"/>
+</svg>

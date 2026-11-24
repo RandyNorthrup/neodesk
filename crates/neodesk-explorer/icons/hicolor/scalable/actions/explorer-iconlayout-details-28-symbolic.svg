@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout28.xaml, App.ThemedIcons.IconLayout.Details.28 (OutlineIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <path d="m11.5,6H3.5c-.28,0-.5.22-.5.5s.22.5.5.5h8c.28,0,.5-.22.5-.5s-.22-.5-.5-.5Zm5,1h8c.28,0,.5-.22.5-.5s-.22-.5-.5-.5h-8c-.28,0-.5.22-.5.5s.22.5.5.5Zm-5,4H3.5c-.28,0-.5.22-.5.5s.22.5.5.5h8c.28,0,.5-.22.5-.5s-.22-.5-.5-.5Zm13,0h-8c-.28,0-.5.22-.5.5s.22.5.5.5h8c.28,0,.5-.22.5-.5s-.22-.5-.5-.5Zm-13,5H3.5c-.28,0-.5.22-.5.5s.22.5.5.5h8c.28,0,.5-.22.5-.5s-.22-.5-.5-.5Zm13,0h-8c-.28,0-.5.22-.5.5s.22.5.5.5h8c.28,0,.5-.22.5-.5s-.22-.5-.5-.5Zm-13,5H3.5c-.28,0-.5.22-.5.5s.22.5.5.5h8c.28,0,.5-.22.5-.5s-.22-.5-.5-.5Zm13,0h-8c-.28,0-.5.22-.5.5s.22.5.5.5h8c.28,0,.5-.22.5-.5s-.22-.5-.5-.5Z" fill-rule="evenodd"/>
+</svg>
