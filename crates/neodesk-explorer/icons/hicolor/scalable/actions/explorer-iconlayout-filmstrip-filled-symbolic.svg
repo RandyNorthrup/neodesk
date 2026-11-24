@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.SizeLayout.xaml, App.ThemedIcons.IconLayout.Filmstrip (FilledIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="m2.75,10h-1.5c-.69,0-1.25.56-1.25,1.25v1.5c0,.69.56,1.25,1.25,1.25h1.5c.69,0,1.25-.56,1.25-1.25v-1.5c0-.69-.56-1.25-1.25-1.25Zm5,0h-1.5c-.69,0-1.25.56-1.25,1.25v1.5c0,.69.56,1.25,1.25,1.25h1.5c.69,0,1.25-.56,1.25-1.25v-1.5c0-.69-.56-1.25-1.25-1.25Zm5,0h-1.5c-.69,0-1.25.56-1.25,1.25v1.5c0,.69.56,1.25,1.25,1.25h1.5c.69,0,1.25-.56,1.25-1.25v-1.5c0-.69-.56-1.25-1.25-1.25Zm-5.04-4.59c-.39-.39-1.02-.39-1.41,0l-3.17,3.17c.4.26.87.41,1.38.41h5c.51,0,.98-.15,1.38-.41l-3.17-3.17Zm-2.12-.71c.78-.78,2.05-.78,2.83,0l3.17,3.17c.26-.4.41-.87.41-1.38V2.5c0-1.38-1.12-2.5-2.5-2.5h-5c-1.38,0-2.5,1.12-2.5,2.5v4c0,.51.15.98.41,1.38l3.17-3.17Z" fill-rule="evenodd" class="success"/>
+</svg>

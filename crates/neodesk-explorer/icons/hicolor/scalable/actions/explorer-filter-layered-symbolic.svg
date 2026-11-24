@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml, App.ThemedIcons.Filter (Layers) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="m3.5,7h9c.28,0,.5.22.5.5,0,.25-.18.45-.41.49h-.09s-9,0-9,0c-.28,0-.5-.22-.5-.5,0-.25.18-.45.41-.49h.09s9,0,9,0H3.5ZM1.5,3h13c.28,0,.5.22.5.5,0,.25-.18.45-.41.49h-.09s-13,0-13,0c-.28,0-.5-.22-.5-.5,0-.25.18-.45.41-.49h.09s13,0,13,0H1.5Z" fill-rule="evenodd"/>
+  <path d="m5.5,11h5c.28,0,.5.22.5.5,0,.25-.18.45-.41.49h-.09s-5,0-5,0c-.28,0-.5-.22-.5-.5,0-.25.18-.45.41-.49h.09s5,0,5,0h-5Z" fill-rule="evenodd" class="success"/>
+</svg>

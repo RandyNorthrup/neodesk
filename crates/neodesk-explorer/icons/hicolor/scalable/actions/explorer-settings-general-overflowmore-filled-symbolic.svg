@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml, App.ThemedIcons.Settings.General.OverflowMore (FilledIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="m4.75,8c0,.97-.78,1.75-1.75,1.75s-1.75-.78-1.75-1.75.78-1.75,1.75-1.75,1.75.78,1.75,1.75Zm5,0c0,.97-.78,1.75-1.75,1.75s-1.75-.78-1.75-1.75.78-1.75,1.75-1.75,1.75.78,1.75,1.75Zm3.25,1.75c.97,0,1.75-.78,1.75-1.75s-.78-1.75-1.75-1.75-1.75.78-1.75,1.75.78,1.75,1.75,1.75Z" fill-rule="evenodd" class="success"/>
+</svg>

@@ -1,8 +1,8 @@
 # Third-party notices
 
 File Explorer translates files-community/Files (`LICENSE-MIT` and `LICENSE-MPL` beside this file: each translated
-source file says which applies). Parts of Files are themselves derived from the code below, and File Explorer links
-ICU4X; their licences require these notices.
+source file says which applies). Parts of Files are themselves derived from the code below, File Explorer links
+ICU4X, and its title-bar glyphs come from Fluent UI System Icons; their licences require these notices.
 
 ## NaturalStringComparer
 
@@ -147,4 +147,35 @@ SPDX-License-Identifier: Unicode-3.0
 
 Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
+```
+
+## Fluent UI System Icons
+
+File Explorer's caption-button glyphs (minimise, maximise, restore, close:
+`crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-caption-*-symbolic.svg`) are converted from
+https://github.com/microsoft/fluentui-system-icons at commit a347af95478f989038cccbf085978865264c048a (release
+1.1.344) by `tests/conformance/make_files_icons.py`.
+
+```
+MIT License
+
+Copyright (c) 2020 Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

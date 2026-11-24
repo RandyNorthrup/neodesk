@@ -3227,6 +3227,26 @@ DRILLS = [
         _pytest("tests/integration/test_files_style.py", "-k", "committed"),
         r"run python -m tests\.conformance\.make_files_style and commit fluent\.css",
     ),
+    # File Explorer's icons (THEME-05): XAML path data fills even-odd unless it says F1, and the committed icons are
+    # the converter's output.
+    Drill(
+        "files-icons-fill-rule",
+        "the icon converter's tests reject XAML path data drawn with SVG's nonzero rule instead of XAML's even-odd",
+        "tests/conformance/make_files_icons.py",
+        '    return "nonzero" if NONZERO_PREFIX.match(data) else "evenodd"',
+        '    return "nonzero"',
+        _pytest("tests/unit/test_files_icons.py", "-k", "fill_rule"),
+        r"""assert 'fill-rule="evenodd"' in""",
+    ),
+    Drill(
+        "files-icons-current",
+        "the icon test rejects a committed icon that is not what the converter writes from Files' ThemedIcon data",
+        "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-navback-symbolic.svg",
+        'fill-rule="evenodd"',
+        'fill-rule="nonzero"',
+        _pytest("tests/integration/test_files_icons.py", "-k", "committed"),
+        r"run python -m tests\.conformance\.make_files_icons and commit: \['explorer-navback-symbolic\.svg'\]",
+    ),
     # File Explorer provenance (AC-FILES-0-2): a translation of an MPL-2.0 Files file marked MIT is named, and a
     # header naming the wrong licence for its source is caught against Files itself.
     Drill(

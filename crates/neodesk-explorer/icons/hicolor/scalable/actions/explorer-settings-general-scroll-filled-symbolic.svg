@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.Settings.xaml, App.ThemedIcons.Settings.General.Scroll (FilledIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="m5.28,4.03l2.22-2.22,2.22,2.22c.29.29.77.29,1.06,0,.29-.29.29-.77,0-1.06L8.03.22c-.29-.29-.77-.29-1.06,0l-2.75,2.75c-.29.29-.29.77,0,1.06s.77.29,1.06,0Zm4.44,7.94l-2.22,2.22-2.22-2.22c-.29-.29-.77-.29-1.06,0s-.29.77,0,1.06l2.75,2.75c.29.29.77.29,1.06,0l2.75-2.75c.29-.29.29-.77,0-1.06-.29-.29-.77-.29-1.06,0Zm-4.22-3.97c0,1.1.9,2,2,2s2-.9,2-2-.9-2-2-2-2,.9-2,2Z" fill-rule="evenodd" class="success"/>
+</svg>

@@ -4886,6 +4886,54 @@
       "ok": true,
       "seconds": 6.2,
       "source_revision": "53515ae3e9bba5a44a72fa98b4bd7814676adc5d+uncommitted"
+    },
+    "files-icons-fill-rule": {
+      "name": "files-icons-fill-rule",
+      "claim": "the icon converter's tests reject XAML path data drawn with SVG's nonzero rule instead of XAML's even-odd",
+      "path": "tests/conformance/make_files_icons.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_files_icons.py",
+        "-k",
+        "fill_rule"
+      ],
+      "expected": "assert 'fill-rule=\"evenodd\"' in",
+      "baseline_exit": 0,
+      "mutated_sha256": "de307f1864147f0c47601367a4400137a073981cacc06c10980e75ef9a37924c",
+      "mutated_exit": 1,
+      "observed": "assert 'fill-rule=\"evenodd\"' in",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.4,
+      "source_revision": "59985dff07e1cb4056b18814d4599e9e92d5c7f6+uncommitted"
+    },
+    "files-icons-current": {
+      "name": "files-icons-current",
+      "claim": "the icon test rejects a committed icon that is not what the converter writes from Files' ThemedIcon data",
+      "path": "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-navback-symbolic.svg",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_files_icons.py",
+        "-k",
+        "committed"
+      ],
+      "expected": "run python -m tests\\.conformance\\.make_files_icons and commit: \\['explorer-navback-symbolic\\.svg'\\]",
+      "baseline_exit": 0,
+      "mutated_sha256": "32600299301d1022675898910c7e6d0c2a362990b946b5875d4ed8a515578cbb",
+      "mutated_exit": 1,
+      "observed": "run python -m tests.conformance.make_files_icons and commit: ['explorer-navback-symbolic.svg']",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 9.7,
+      "source_revision": "59985dff07e1cb4056b18814d4599e9e92d5c7f6+uncommitted"
     }
   }
 }

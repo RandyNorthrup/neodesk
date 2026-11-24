@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml, App.ThemedIcons.NavBack.12 (FilledIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">
+  <path d="m12,5.5c0,.41-.34.75-.75.75H2.71s3.29,2.94,3.29,2.94c.31.28.34.75.06,1.06-.28.31-.75.34-1.06.06L.25,6.06C.09,5.92,0,5.71,0,5.5s.09-.42.25-.56L5,.69c.31-.28.78-.25,1.06.06.28.31.25.78-.06,1.06l-3.29,2.94h8.54c.41,0,.75.34.75.75Z" fill-rule="evenodd" class="success"/>
+</svg>

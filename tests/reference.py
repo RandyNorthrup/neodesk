@@ -18,6 +18,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -261,6 +262,20 @@ WINUI_PATHS = (
     "src/dxaml/xcp/dxaml/themes/generic.xaml",
 )
 WINUI = Upstream("winui", "microsoft/microsoft-ui-xaml", WINUI_REVISION, WINUI_PATHS)
+# Fluent UI System Icons (MIT), the Segoe Fluent Icons family's open set (decision Q5): Windows 11's caption-button
+# glyphs (minimise, maximise, restore, close) for File Explorer's title bar. Release 1.1.344.
+FLUENT_ICONS = Upstream(
+    "fluent-icons",
+    "microsoft/fluentui-system-icons",
+    "a347af95478f989038cccbf085978865264c048a",
+    (
+        "LICENSE",
+        "assets/Subtract/SVG/ic_fluent_subtract_16_regular.svg",
+        "assets/Square/SVG/ic_fluent_square_16_regular.svg",
+        "assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg",
+        "assets/Dismiss/SVG/ic_fluent_dismiss_16_regular.svg",
+    ),
+)
 
 
 def _download(url: str) -> bytes:
@@ -295,7 +310,8 @@ def _fetch_paths(upstream: Upstream, into: Path) -> None:
             msg = f"reference path leaves its folder: {path}"
             raise UpstreamUnavailableError(msg)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(_download(RAW.format(repository=upstream.repository, revision=upstream.revision, path=path)))
+        url = RAW.format(repository=upstream.repository, revision=upstream.revision, path=urllib.parse.quote(path))
+        target.write_bytes(_download(url))
 
 
 def _mark(upstream: Upstream) -> str:
@@ -325,7 +341,7 @@ def ensure(upstream: Upstream) -> Path:
 
 def remove() -> None:
     """Delete every fetched copy (they are fetched again when next needed)."""
-    for upstream in (*UPSTREAMS.values(), WINUI):
+    for upstream in (*UPSTREAMS.values(), WINUI, FLUENT_ICONS):
         shutil.rmtree(upstream.folder, ignore_errors=True)
 
 
@@ -337,7 +353,7 @@ def main(argv: list[str]) -> int:
     if args.remove:
         remove()
         return 0
-    for upstream in (*UPSTREAMS.values(), WINUI):
+    for upstream in (*UPSTREAMS.values(), WINUI, FLUENT_ICONS):
         print(ensure(upstream))  # noqa: T201 - the command's output
     return 0
 

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.Status.xaml, App.ThemedIcons.Status.Cloud (FilledIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="m8,2.5c2.82,0,4.41,1.92,4.65,4.25h.07c1.81,0,3.28,1.51,3.28,3.38s-1.47,3.38-3.28,3.38H3.28c-1.81,0-3.28-1.51-3.28-3.38s1.47-3.38,3.28-3.38h.07c.23-2.34,1.83-4.25,4.65-4.25Z" fill-rule="evenodd" class="success"/>
+</svg>

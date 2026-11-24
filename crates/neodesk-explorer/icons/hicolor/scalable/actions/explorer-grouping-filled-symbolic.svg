@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml, App.ThemedIcons.Grouping (FilledIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="m.75,0c-.41,0-.75.34-.75.75v6c0,.41.34.75.75.75h2.5c.41,0,.75-.34.75-.75s-.34-.75-.75-.75h-1.75V1.5h1.75c.41,0,.75-.34.75-.75s-.34-.75-.75-.75H.75Zm0,8.5c-.41,0-.75.34-.75.75v6c0,.41.34.75.75.75h2.5c.41,0,.75-.34.75-.75s-.34-.75-.75-.75h-1.75v-4.5h1.75c.41,0,.75-.34.75-.75s-.34-.75-.75-.75H.75Zm5,1.5c-.41,0-.75.34-.75.75s.34.75.75.75h9.5c.41,0,.75-.34.75-.75s-.34-.75-.75-.75H5.75Zm-.75,3.75c0-.41.34-.75.75-.75h9.5c.41,0,.75.34.75.75s-.34.75-.75.75H5.75c-.41,0-.75-.34-.75-.75Zm0-11.5c0-.41.34-.75.75-.75h9.5c.41,0,.75.34.75.75s-.34.75-.75.75H5.75c-.41,0-.75-.34-.75-.75Zm.75,2.25c-.41,0-.75.34-.75.75s.34.75.75.75h9.5c.41,0,.75-.34.75-.75s-.34-.75-.75-.75H5.75Z" fill-rule="evenodd" class="success"/>
+</svg>

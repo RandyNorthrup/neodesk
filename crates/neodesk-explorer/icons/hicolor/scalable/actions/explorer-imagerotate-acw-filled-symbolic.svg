@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App.Controls/ThemedIcon/Styles/Icons.Misc16.xaml, App.ThemedIcons.ImageRotate.ACW (FilledIconData) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="m6.78,4.22c-.29-.29-.77-.29-1.06,0l-1.47,1.47v-1.44c0-1.52,1.23-2.75,2.75-2.75h2.5c.41,0,.75-.34.75-.75s-.34-.75-.75-.75h-2.5C4.65,0,2.75,1.9,2.75,4.25v1.44l-1.47-1.47c-.29-.29-.77-.29-1.06,0-.29.29-.29.77,0,1.06l2.75,2.75c.29.29.77.29,1.06,0l2.75-2.75c.29-.29.29-.77,0-1.06Zm4.72,5.57l3.38-3.38c-.4-.26-.87-.41-1.38-.41h-5c-1.38,0-2.5,1.12-2.5,2.5v5c0,1.38,1.12,2.5,2.5,2.5h5c.51,0,.98-.15,1.38-.41l-3.38-3.38c-.67-.67-.67-1.75,0-2.42Zm-2.5.21c-.55,0-1-.45-1-1s.45-1,1-1,1,.45,1,1-.45,1-1,1Zm6.59-2.88l-3.38,3.38c-.28.28-.28.73,0,1l3.38,3.38c.26-.4.41-.87.41-1.38v-5c0-.51-.15-.98-.41-1.38Z" fill-rule="evenodd" class="success"/>
+</svg>
