@@ -4772,6 +4772,55 @@
       "ok": true,
       "seconds": 56.0,
       "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
+    },
+    "checks-take-the-accent": {
+      "name": "checks-take-the-accent",
+      "claim": "a checked check box or radio on NeoDesk's glass takes the theme accent (GTK's gradient covered it in blue)",
+      "path": "src/neodesk/theme/render/neodesk_css.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_check_colours.py",
+        "-k",
+        "rose"
+      ],
+      "expected": "a checked check is \\(\\d+, \\d+, \\d+\\), the rose-gold accent is \\(183, 110, 121\\)",
+      "baseline_exit": 0,
+      "mutated_sha256": "fa8a1049270d4524e40722a1d4a0429191a91e1c8f43be2157952ccb5ad90ccc",
+      "mutated_exit": 1,
+      "observed": "a checked check is (24, 95, 180), the rose-gold accent is (183, 110, 121)",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 9.2,
+      "source_revision": "d94aa904be5f6e37fadd0e63121d93a91210d924"
+    },
+    "checks-take-the-accent-native": {
+      "name": "checks-take-the-accent-native",
+      "claim": "the native stylesheet keeps the reference's accent on checked checks and radios",
+      "path": "crates/neodesk-core/src/theme/render/neodesk_css.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-core",
+        "--locked",
+        "--test",
+        "theme_conformance",
+        "every_renderer_writes"
+      ],
+      "expected": "neodesk\\.css for rose-gold",
+      "baseline_exit": 0,
+      "mutated_sha256": "860049a816cf52f7e516cac7e995f715cb33b4b23c9ebef5e0adcebccbf2d91f",
+      "mutated_exit": 101,
+      "observed": "neodesk.css for rose-gold",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 51.3,
+      "source_revision": "d94aa904be5f6e37fadd0e63121d93a91210d924"
     }
   }
 }
