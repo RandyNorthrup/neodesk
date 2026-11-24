@@ -1,0 +1,859 @@
+{
+  "copy_progress_cancel": {
+    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.explorer_file_ops copy",
+    "decision": "the operations engine copies local files itself in bounded copy_file_range chunks (progress and cancel between chunks, kernel copy kept) into a temporary name renamed into place, removed on cancel or error; GIO copies only non-local (GVfs) locations; conflicts are decided before copying, never by GIO flags",
+    "result": {
+      "cancel": {
+        "chunked_8mib_same_fs_50ms": {
+          "after_ms": 50,
+          "cancel_latency_ms": 12.612798,
+          "cancelled": true,
+          "chunk_mib": 8,
+          "chunks": 3,
+          "copied": 25165824,
+          "destination_exists": false,
+          "idle": false,
+          "load": 4.81,
+          "longest_gap_ms": 24.592986,
+          "seconds": 0.063679147
+        },
+        "chunked_8mib_same_fs_whole": {
+          "after_ms": 0,
+          "cancel_latency_ms": null,
+          "cancelled": false,
+          "chunk_mib": 8,
+          "chunks": 128,
+          "copied": 1073741824,
+          "destination_exists": true,
+          "idle": false,
+          "load": 4.81,
+          "longest_gap_ms": 117.01334200000001,
+          "seconds": 2.7446416019999997
+        },
+        "gio_cross_fs_100ms": {
+          "after_ms": 100,
+          "callbacks": 51,
+          "cancel_latency_ms": 5.702681999999999,
+          "error": "Operation was cancelled",
+          "finished_before_cancel": false,
+          "idle": false,
+          "last_reported": 52428800,
+          "load": 4.81,
+          "partial_file_bytes": 52428800,
+          "returned_after_ms": 109.489005
+        },
+        "gio_same_fs_400ms": {
+          "after_ms": 400,
+          "callbacks": 1,
+          "cancel_latency_ms": 2792.308134,
+          "error": "Operation was cancelled",
+          "finished_before_cancel": false,
+          "idle": false,
+          "last_reported": 1073741824,
+          "load": 4.97,
+          "partial_file_bytes": 1073741824,
+          "returned_after_ms": 3199.127
+        },
+        "gio_same_fs_50ms": {
+          "after_ms": 50,
+          "callbacks": 1,
+          "cancel_latency_ms": 2477.091413,
+          "error": "Operation was cancelled",
+          "finished_before_cancel": false,
+          "idle": false,
+          "last_reported": 1073741824,
+          "load": 4.97,
+          "partial_file_bytes": 1073741824,
+          "returned_after_ms": 2527.393448
+        },
+        "gio_same_fs_whole": {
+          "after_ms": 60000,
+          "callbacks": 1,
+          "cancel_latency_ms": 0.0,
+          "error": null,
+          "finished_before_cancel": true,
+          "idle": false,
+          "last_reported": 1073741824,
+          "load": 5.31,
+          "partial_file_bytes": 1073741824,
+          "returned_after_ms": 2778.204429
+        }
+      },
+      "clash": {
+        "copy_a_folder": {
+          "code": "Some(WouldRecurse)",
+          "error": "Can\u2019t recursively copy directory",
+          "ok": false
+        },
+        "existing_target": {
+          "result": {
+            "code": "Some(Exists)",
+            "error": "Error opening file \u201c/tmp/nd-test-5ranp8pc/spikes/clash/b.txt\u201d: File exists",
+            "ok": false
+          },
+          "target_after": "old"
+        },
+        "file_over_a_folder_with_overwrite": {
+          "code": "Some(IsDirectory)",
+          "error": "Error opening file \u201c/tmp/nd-test-5ranp8pc/spikes/clash/folder\u201d: Is a directory",
+          "ok": false
+        },
+        "overwrite": {
+          "result": {
+            "ok": true
+          },
+          "target_after": "new"
+        },
+        "overwrite_with_backup": {
+          "backup_contents": "old",
+          "result": {
+            "ok": true
+          }
+        }
+      },
+      "cross_device_copy": {
+        "bytes": 538918912,
+        "callbacks": 1513,
+        "files": 501,
+        "folders": 3,
+        "idle": false,
+        "large_files": [
+          {
+            "bytes": 536870912,
+            "callbacks": 513
+          }
+        ],
+        "load": 4.15,
+        "longest_gap_ms": 17.976176,
+        "metadata": false,
+        "reported_bytes": 538918912,
+        "seconds": 0.903171834,
+        "walk_ms": 31.474099
+      },
+      "median_seconds": {
+        "cp_r": 0.4170207369606942,
+        "gio": 1.8287222829999998,
+        "gio_all_metadata": 1.0687604099999999
+      },
+      "rounds": [
+        {
+          "cp_seconds": 0.3656879710033536,
+          "gio_metadata_0": {
+            "bytes": 557350912,
+            "callbacks": 5002,
+            "files": 5002,
+            "folders": 21,
+            "large_files": [
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              },
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              }
+            ],
+            "longest_gap_ms": 436.956107,
+            "metadata": false,
+            "reported_bytes": 557350912,
+            "seconds": 1.8287222829999998,
+            "walk_ms": 97.266464
+          },
+          "gio_metadata_1": {
+            "bytes": 557350912,
+            "callbacks": 5002,
+            "files": 5002,
+            "folders": 21,
+            "large_files": [
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              },
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              }
+            ],
+            "longest_gap_ms": 108.812024,
+            "metadata": true,
+            "reported_bytes": 557350912,
+            "seconds": 1.0687604099999999,
+            "walk_ms": 55.451361
+          },
+          "idle": true,
+          "load": 1.49
+        },
+        {
+          "cp_seconds": 0.4170207369606942,
+          "gio_metadata_0": {
+            "bytes": 557350912,
+            "callbacks": 5002,
+            "files": 5002,
+            "folders": 21,
+            "large_files": [
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              },
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              }
+            ],
+            "longest_gap_ms": 91.898345,
+            "metadata": false,
+            "reported_bytes": 557350912,
+            "seconds": 0.576148485,
+            "walk_ms": 55.170502000000006
+          },
+          "gio_metadata_1": {
+            "bytes": 557350912,
+            "callbacks": 5002,
+            "files": 5002,
+            "folders": 21,
+            "large_files": [
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              },
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              }
+            ],
+            "longest_gap_ms": 120.32980599999999,
+            "metadata": true,
+            "reported_bytes": 557350912,
+            "seconds": 0.643653791,
+            "walk_ms": 55.005393
+          },
+          "idle": true,
+          "load": 1.49
+        },
+        {
+          "cp_seconds": 1.8690046910196543,
+          "gio_metadata_0": {
+            "bytes": 557350912,
+            "callbacks": 5002,
+            "files": 5002,
+            "folders": 21,
+            "large_files": [
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              },
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              }
+            ],
+            "longest_gap_ms": 779.765635,
+            "metadata": false,
+            "reported_bytes": 557350912,
+            "seconds": 2.675893785,
+            "walk_ms": 215.022624
+          },
+          "gio_metadata_1": {
+            "bytes": 557350912,
+            "callbacks": 5002,
+            "files": 5002,
+            "folders": 21,
+            "large_files": [
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              },
+              {
+                "bytes": 268435456,
+                "callbacks": 1
+              }
+            ],
+            "longest_gap_ms": 763.1497889999999,
+            "metadata": true,
+            "reported_bytes": 557350912,
+            "seconds": 2.183355793,
+            "walk_ms": 64.94386
+          },
+          "idle": false,
+          "load": 4.7
+        }
+      ],
+      "tree": {
+        "large_bytes": 268435456,
+        "large_files": 2,
+        "small_bytes": 4096,
+        "small_files": 5000
+      }
+    },
+    "summary": "tree copy rounds: idle (load 1.49): GIO 1.83 s, GIO all metadata 1.07 s, cp -r 0.37 s; idle (load 1.49): GIO 0.58 s, GIO all metadata 0.64 s, cp -r 0.42 s; NOT idle (load 4.70): GIO 2.68 s, GIO all metadata 2.18 s, cp -r 1.87 s. Same-filesystem GIO copy gives one progress callback per file and cancels only after the whole file (2477 ms after a cancel at 50 ms on 1 GiB), leaving a 1073741824-byte file; cross-device GIO reports every 1 MiB and cancels in 6 ms, leaving a partial file; 8 MiB copy_file_range chunks cancel in 13 ms (cancel timings at load 4.8, 5.0, 5.3, NOT idle)"
+  },
+  "drive_letters": {
+    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.explorer_file_ops drives",
+    "decision": "drives are known by filesystem UUID, else by the location they are mounted from; C: is the root, others keep the letter of first sight in $XDG_STATE_HOME/neodesk/explorer/drive-letters; when all are held the absent drive seen longest ago gives its letter up (crates/neodesk-explorer-core/src/drive_letters.rs)",
+    "result": {
+      "first_run": {
+        "drives": [
+          {
+            "id": "uuid-1",
+            "letter": "C",
+            "system": true
+          }
+        ],
+        "gio_drives": 0,
+        "gio_volumes": [],
+        "mounts": [
+          {
+            "drive": true,
+            "gio_mount": null,
+            "mount_point": "/",
+            "source": "a block device",
+            "system": true,
+            "type": "ext4",
+            "uuid": "uuid-1"
+          },
+          {
+            "drive": false,
+            "gio_mount": null,
+            "mount_point": "/boot/efi",
+            "source": "a block device",
+            "system": false,
+            "type": "vfat",
+            "uuid": "uuid-2"
+          }
+        ]
+      },
+      "letters_stable_across_runs": true,
+      "state_lines": 2
+    },
+    "summary": "drives and letters: C: uuid-1 (system); the same on a second run: True"
+  },
+  "trash_restore": {
+    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.explorer_file_ops xattrs-trash",
+    "decision": "restore is g_file_move from the trash:/// item to trash::orig-path; a missing folder is created first; a taken name goes to the paste conflict dialog (Replace = OVERWRITE); where GIO refuses to trash, Delete asks to delete permanently; tests run a private gvfsd and stop its whole tree",
+    "result": {
+      "after_restore": {
+        "ext4_trashinfo_left": [],
+        "home_trashinfo_left": [
+          "report.2.txt.trashinfo"
+        ],
+        "item_count": 1
+      },
+      "gio_trash_list_lines": 5,
+      "item_count": 5,
+      "listed_through_gvfs": [
+        {
+          "deletion_date": "2026-11-23T22:04:53",
+          "display_name": "same.txt",
+          "name": "\\tmp\\nd-test-5ranp8pc\\spikes\\ns\\ext4\\.Trash-1000\\files\\same.txt",
+          "orig_path": "$WORK/ext4/docs/same.txt",
+          "target_uri_is_physical": true
+        },
+        {
+          "deletion_date": "2026-11-23T22:04:53",
+          "display_name": "report.txt",
+          "name": "report.txt",
+          "orig_path": "$HOME/docs/report.txt",
+          "target_uri_is_physical": true
+        },
+        {
+          "deletion_date": "2026-11-23T22:04:53",
+          "display_name": "report.txt",
+          "name": "\\tmp\\nd-test-5ranp8pc\\spikes\\ns\\ext4\\.Trash-1000\\files\\report.txt",
+          "orig_path": "$WORK/ext4/docs/report.txt",
+          "target_uri_is_physical": true
+        },
+        {
+          "deletion_date": "2026-11-23T22:04:53",
+          "display_name": "report.txt",
+          "name": "report.2.txt",
+          "orig_path": "$HOME/other/report.txt",
+          "target_uri_is_physical": true
+        },
+        {
+          "deletion_date": "2026-11-23T22:04:53",
+          "display_name": "same.txt",
+          "name": "same.txt",
+          "orig_path": "$HOME/docs/same.txt",
+          "target_uri_is_physical": true
+        }
+      ],
+      "physical": {
+        "ext4 $topdir/.Trash-UID": {
+          "files": [
+            "report.txt",
+            "same.txt"
+          ],
+          "trashinfo": {
+            "report.txt.trashinfo": "[Trash Info]\nPath=docs/report.txt\nDeletionDate=2026-11-23T22:04:53\n",
+            "same.txt.trashinfo": "[Trash Info]\nPath=docs/same.txt\nDeletionDate=2026-11-23T22:04:53\n"
+          },
+          "xattrs_of_trashed": {
+            "report.txt": {
+              "user.example.note": "kept?",
+              "user.neodesk.tags": "1,4"
+            },
+            "same.txt": {
+              "user.example.note": "kept?",
+              "user.neodesk.tags": "1,4"
+            }
+          }
+        },
+        "home trash": {
+          "files": [
+            "report.2.txt",
+            "report.txt",
+            "same.txt"
+          ],
+          "trashinfo": {
+            "report.2.txt.trashinfo": "[Trash Info]\nPath=$HOME/other/report.txt\nDeletionDate=2026-11-23T22:04:53\n",
+            "report.txt.trashinfo": "[Trash Info]\nPath=$HOME/docs/report.txt\nDeletionDate=2026-11-23T22:04:53\n",
+            "same.txt.trashinfo": "[Trash Info]\nPath=$HOME/docs/same.txt\nDeletionDate=2026-11-23T22:04:53\n"
+          },
+          "xattrs_of_trashed": {
+            "report.2.txt": {},
+            "report.txt": {
+              "user.example.note": "kept?",
+              "user.neodesk.tags": "1,4"
+            },
+            "same.txt": {
+              "user.example.note": "kept?",
+              "user.neodesk.tags": "1,4"
+            }
+          }
+        }
+      },
+      "restore": {
+        "ext4 file to its folder (other device)": {
+          "ok": true,
+          "restored": "ext4 report.txt",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        "home file to its folder": {
+          "ok": true,
+          "restored": "home report.txt",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        "name taken at the original place": {
+          "error": "Error moving file /tmp/nd-test-5ranp8pc/spikes/ns/ext4/.Trash-1000/files/same.txt: File exists",
+          "ok": false
+        },
+        "name taken, with OVERWRITE": {
+          "ok": true,
+          "restored": "ext4 same.txt",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        "original folder gone": {
+          "error": "Error moving file /tmp/nd-test-5ranp8pc/home/.local/share/Trash/files/same.txt: No such file or directory",
+          "ok": false
+        },
+        "original folder recreated first": {
+          "ok": true,
+          "restored": "home same.txt",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        }
+      },
+      "trash": {
+        "ext4/report.txt": {
+          "ok": true
+        },
+        "ext4/same.txt": {
+          "ok": true
+        },
+        "home/report.txt": {
+          "ok": true
+        },
+        "home/same.txt": {
+          "ok": true
+        },
+        "ramfs/report.txt": {
+          "error": "Trashing on system internal mounts is not supported",
+          "ok": false
+        },
+        "ramfs/same.txt": {
+          "error": "Trashing on system internal mounts is not supported",
+          "ok": false
+        },
+        "tmpfs/report.txt": {
+          "error": "Trashing on system internal mounts is not supported",
+          "ok": false
+        },
+        "tmpfs/same.txt": {
+          "error": "Trashing on system internal mounts is not supported",
+          "ok": false
+        }
+      }
+    },
+    "summary": "trashed 4/8 (home and the second device; tmpfs and ramfs refused as system mounts); trash:/// listed 5 items; restored by moving out of trash:///: ext4 file to its folder (other device), home file to its folder, name taken, with OVERWRITE, original folder recreated first; failed: name taken at the original place, original folder gone"
+  },
+  "xattrs": {
+    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.explorer_file_ops xattrs-trash",
+    "decision": "GIO carries file xattrs; File Explorer copies folder xattrs as xattr::* with set_attributes_from_info and, before copying tagged items, probes the destination with a set-and-remove of user.neodesk.probe to warn (FIRST-04), since GIO drops them silently",
+    "result": {
+      "filesystems": {
+        "ext4 (other device)": {
+          "device": "other",
+          "type": "ext3/ext4",
+          "user_xattrs": "yes"
+        },
+        "home (tmpfs)": {
+          "device": "home's",
+          "type": "tmpfs",
+          "user_xattrs": "yes"
+        },
+        "ramfs (no xattrs)": {
+          "device": "other",
+          "type": "ramfs",
+          "user_xattrs": "no (Operation not supported)"
+        }
+      },
+      "folder_attributes": {
+        "ext4 (other device), all_metadata": {
+          "error": "Setting attribute standard::size not supported",
+          "ok": false,
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        "ext4 (other device), none": {
+          "error": "Setting attribute standard::size not supported",
+          "ok": false,
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        "ext4 (other device), xattr:: only": {
+          "ok": true,
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        "home (tmpfs), all_metadata": {
+          "error": "Setting attribute standard::size not supported",
+          "ok": false,
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        "home (tmpfs), none": {
+          "error": "Setting attribute standard::size not supported",
+          "ok": false,
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        "home (tmpfs), xattr:: only": {
+          "ok": true,
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        "ramfs (no xattrs), all_metadata": {
+          "error": "Setting attribute standard::size not supported",
+          "ok": false,
+          "xattrs": {}
+        },
+        "ramfs (no xattrs), none": {
+          "error": "Setting attribute standard::size not supported",
+          "ok": false,
+          "xattrs": {}
+        },
+        "ramfs (no xattrs), xattr:: only": {
+          "error": "Error setting extended attribute \u201cneodesk.tags\u201d: Operation not supported",
+          "ok": false,
+          "xattrs": {}
+        }
+      },
+      "gio_xattr_namespace": {
+        "queried_through_gio": "1,4",
+        "set_through_gio_reads_as": {
+          "user.neodesk.tags": "1,4"
+        }
+      },
+      "matrix": [
+        {
+          "action": "copy",
+          "flags": "none",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": true,
+          "target": "home (tmpfs)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "copy",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": true,
+          "target": "home (tmpfs)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "move",
+          "flags": "none",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": false,
+          "target": "home (tmpfs)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "move",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": false,
+          "target": "home (tmpfs)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "copy",
+          "flags": "none",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": true,
+          "target": "ext4 (other device)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "copy",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": true,
+          "target": "ext4 (other device)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "move",
+          "flags": "none",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": false,
+          "target": "ext4 (other device)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "move",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": false,
+          "target": "ext4 (other device)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "copy",
+          "flags": "none",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": true,
+          "target": "ramfs (no xattrs)",
+          "xattrs": {}
+        },
+        {
+          "action": "copy",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": true,
+          "target": "ramfs (no xattrs)",
+          "xattrs": {}
+        },
+        {
+          "action": "move",
+          "flags": "none",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": false,
+          "target": "ramfs (no xattrs)",
+          "xattrs": {}
+        },
+        {
+          "action": "move",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "home (tmpfs)",
+          "source_left": false,
+          "target": "ramfs (no xattrs)",
+          "xattrs": {}
+        },
+        {
+          "action": "copy",
+          "flags": "none",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": true,
+          "target": "home (tmpfs)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "copy",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": true,
+          "target": "home (tmpfs)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "move",
+          "flags": "none",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": false,
+          "target": "home (tmpfs)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "move",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": false,
+          "target": "home (tmpfs)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "copy",
+          "flags": "none",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": true,
+          "target": "ext4 (other device)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "copy",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": true,
+          "target": "ext4 (other device)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "move",
+          "flags": "none",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": false,
+          "target": "ext4 (other device)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "move",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": false,
+          "target": "ext4 (other device)",
+          "xattrs": {
+            "user.example.note": "kept?",
+            "user.neodesk.tags": "1,4"
+          }
+        },
+        {
+          "action": "copy",
+          "flags": "none",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": true,
+          "target": "ramfs (no xattrs)",
+          "xattrs": {}
+        },
+        {
+          "action": "copy",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": true,
+          "target": "ramfs (no xattrs)",
+          "xattrs": {}
+        },
+        {
+          "action": "move",
+          "flags": "none",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": false,
+          "target": "ramfs (no xattrs)",
+          "xattrs": {}
+        },
+        {
+          "action": "move",
+          "flags": "all_metadata",
+          "ok": true,
+          "source": "ext4 (other device)",
+          "source_left": false,
+          "target": "ramfs (no xattrs)",
+          "xattrs": {}
+        }
+      ]
+    },
+    "summary": "user xattrs kept by 16/16 GIO copies and moves to filesystems with them (with and without ALL_METADATA); dropped silently by 8/8 to ramfs, which all succeeded (moves deleted the source); folders: g_file_copy_attributes fails (standard::size), xattr:: alone works"
+  }
+}

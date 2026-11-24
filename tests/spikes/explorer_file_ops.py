@@ -545,14 +545,21 @@ def _summary_trash(result: Result) -> str:
 
 
 def _summary_copy(result: Result) -> str:
-    median, cancel = result["median_seconds"], result["cancel"]
+    cancel = result["cancel"]
+    rounds = "; ".join(
+        f"{'idle' if r['idle'] else 'NOT idle'} (load {r['load']:.2f}): GIO {r['gio_metadata_0']['seconds']:.2f} s, "
+        f"GIO all metadata {r['gio_metadata_1']['seconds']:.2f} s, cp -r {r['cp_seconds']:.2f} s"
+        for r in result["rounds"]
+    )
+    loads = sorted({f"{c['load']:.1f}" for c in cancel.values() if not c["idle"]})
+    measured = f"at load {', '.join(loads)}, NOT idle" if loads else "idle"
     return (
-        f"tree copy median {median['gio']:.2f} s (GIO), {median['gio_all_metadata']:.2f} s (GIO, all metadata), "
-        f"{median['cp_r']:.2f} s (cp -r); same-filesystem GIO copy reports one progress callback per file and "
-        f"cancels only after the file (latency {cancel['gio_same_fs_50ms']['cancel_latency_ms']:.0f} ms on 1 GiB), "
-        f"leaving a {cancel['gio_same_fs_50ms']['partial_file_bytes']}-byte file; cross-device GIO reports every "
-        f"1 MiB and cancels in {cancel['gio_cross_fs_100ms']['cancel_latency_ms']:.0f} ms, leaving a partial file; "
-        f"8 MiB copy_file_range chunks cancel in {cancel['chunked_8mib_same_fs_50ms']['cancel_latency_ms']:.0f} ms"
+        f"tree copy rounds: {rounds}. Same-filesystem GIO copy gives one progress callback per file and cancels only "
+        f"after the whole file ({cancel['gio_same_fs_50ms']['cancel_latency_ms']:.0f} ms after a cancel at 50 ms on "
+        f"1 GiB), leaving a {cancel['gio_same_fs_50ms']['partial_file_bytes']}-byte file; cross-device GIO reports "
+        f"every 1 MiB and cancels in {cancel['gio_cross_fs_100ms']['cancel_latency_ms']:.0f} ms, leaving a partial "
+        f"file; 8 MiB copy_file_range chunks cancel in "
+        f"{cancel['chunked_8mib_same_fs_50ms']['cancel_latency_ms']:.0f} ms (cancel timings {measured})"
     )
 
 
