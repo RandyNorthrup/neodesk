@@ -5597,14 +5597,13 @@
       "expected": "the first frames after a pause compiled \\[",
       "baseline_exit": 0,
       "mutated_sha256": "52fb92b566538f9e04ac42796276f8a3fa3722aed89d713531f18164587e9df7",
-      "mutated_exit": 0,
-      "observed": null,
+      "mutated_exit": 1,
+      "observed": "the first frames after a pause compiled [",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": ".                                                                        [100%]\n1 passed, 26 deselected in 25.42s\n",
-      "seconds": 76.2,
-      "source_revision": "997c75be39945a4e94d56cd52b222f0b01cc27cd"
+      "ok": true,
+      "seconds": 272.6,
+      "source_revision": "0aac69477d0e31b5dfdb219576b25fef1bf3cdc9"
     },
     "orb-draws-nothing-unseen": {
       "name": "orb-draws-nothing-unseen",
@@ -5624,12 +5623,11 @@
       "mutated_sha256": "2432309dd96ab8bccf7c9566dc8d669f54a5c4fc4d9d68bf3d68e735563fb1fd",
       "mutated_exit": 1,
       "observed": "the screen off: the orb drew frames no one could see",
-      "restored_exit": 1,
+      "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": "yprland_toplevel_mapping_manager_v1 v1\nDEBUG ]:   | got iface: hyprland_global_shortcuts_manager_v1 v1\nDEBUG ]:   | got iface: xdg_wm_dialog_v1 v1\nDEBUG ]:   | got iface: wp_single_pixel_buffer_manager_v1 v1\nDEBUG ]:   | got iface: wp_security_context_manager_v1 v1\nDEBUG ]:   | got iface: hyprland_ctm_control_manager_v1 v2\nDEBUG ]:   | got iface: hyprland_input_capture_manager_v1 v2\nDEBUG ]:   | got iface: hyprland_surface_manager_v1 v2\nDEBUG ]:   | got iface: wp_content_type_manager_v1 v1\nDEBUG ]:   | got iface: xdg_toplevel_tag_manager_v1 v1\nDEBUG ]:   | got iface: xdg_system_bell_v1 v1\nDEBUG ]:   | got iface: vicinae_hotkey_manager_v1 v1\nDEBUG ]:   | got iface: xx_hotkey_manager_v1 v1\nDEBUG ]:   | got iface: ext_workspace_manager_v1 v1\nDEBUG ]:   | got iface: ext_data_control_manager_v1 v1\nDEBUG ]:   | got iface: wp_pointer_warp_v1 v1\nDEBUG ]:   | got iface: wp_fifo_manager_v1 v1\nDEBUG ]:   | got iface: zxdg_exporter_v2 v1\nDEBUG ]:   | got iface: zxdg_importer_v2 v1\nDEBUG ]:   | got iface: ext_background_effect_manager_v1 v1\nDEBUG ]:   | got iface: wp_commit_timing_manager_v1 v1\nDEBUG ]:   | got iface: zwlr_screencopy_manager_v1 v3\nDEBUG ]:    > Bound to zwlr_screencopy_manager_v1 v3\nDEBUG ]:   | got iface: hyprland_toplevel_export_manager_v1 v2\nDEBUG ]:   | got iface: ext_output_image_capture_source_manager_v1 v1\nDEBUG ]:   | got iface: ext_foreign_toplevel_image_capture_source_manager_v1 v1\nDEBUG ]:   | got iface: hyprland_workspace_image_capture_source_manager_v1 v1\nDEBUG ]:   | got iface: ext_image_copy_capture_manager_v1 v1\nDEBUG ]:   | got iface: wp_color_manager_v1 v3\nDEBUG ]:   | got iface: wl_drm v2\nDEBUG ]:   | got iface: zwp_linux_dmabuf_v1 v5\nDEBUG ]:    > Bound to zwp_linux_dmabuf_v1 v5\nDEBUG ]:   | got iface: wl_output v4\nDEBUG ]:    > Bound to wl_output v4\nDEBUG ]: Exposed seat name: Hyprland\nDEBUG ]: [core] dmabufFeedbackMainDevice\nDEBUG ]: output WAYLAND-1 name WAYLAND-1\nDEBUG ]: output 71 description \nDEBUG ]: output 71 make  model \nDEBUG ]: output 71 done\nDEBUG ]: Running on Hyprland\nDEBUG ]: Locking session\nDEBUG ]: eglQueryDmaBufModifiersEXT found 4 mods\nDEBUG ]: [bo] has 2 plane(s)\nDEBUG ]: [bo] chose modifier 100000000000004\nDEBUG ]: Starting fade in\nDEBUG ]: Got fractional scale: 200.0%\nDEBUG ]: configure with serial 5\nDEBUG ]: Configuring surface for logical [Vector2D: x: 1280, y: 800] and pixel [Vector2D: x: 2560, y: 1600]\nDEBUG ]: PAMPROMPT: Password: \nDEBUG ]: Got dma frame with size [Vector2D: x: 2560, y: 1600]\nDEBUG ]: Gathered all screencopy frames - removing dmabuf listeners\nDEBUG ]: onLockLocked called\nDEBUG ]: Unlocking with a SIGUSR1\nDEBUG ]: Unlocking session\nDEBUG ]: Unlocked, exiting!\nERR ]: auth: pam_authenticate failed for hyprlock\nDEBUG ]: Reached the end, exiting\n=========================== short test summary info ============================\nFAILED tests/ui/test_shell_orb_unseen.py::test_the_orb_draws_nothing_while_its_screen_is_off_locked_or_under_a_fullscreen_window\n1 failed, 1 deselected in 22.73s\n",
-      "seconds": 56.0,
-      "source_revision": "997c75be39945a4e94d56cd52b222f0b01cc27cd"
+      "ok": true,
+      "seconds": 57.8,
+      "source_revision": "0aac69477d0e31b5dfdb219576b25fef1bf3cdc9"
     },
     "orb-follows-the-lock": {
       "name": "orb-follows-the-lock",
