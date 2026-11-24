@@ -3234,7 +3234,7 @@ DRILLS = [
         "    a.len() == b.len() && a.iter().all(|bind| b.contains(bind)) && b.iter().all(|bind| a.contains(bind))",
         "    a == b",
         SCREENSHOT_UNIT,
-        r"bound already: Hyprland is not reloaded at every start",
+        r"the_keys_are_bound_once_beside_the_dock_key_and_survive_a_restart",
     ),
     Drill(
         "screenshot-macos-name",
@@ -3297,7 +3297,7 @@ DRILLS = [
         "                self.0.thumbnail.hide();",
         "",
         _pytest("tests/ui/test_shell_screenshot.py", "-k", "thumbnail_opens"),
-        r"assert \(1280, 800, b'",
+        r"the floating thumbnail is in the next capture",
     ),
     Drill(
         "screenshot-swipe-deletes",

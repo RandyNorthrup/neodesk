@@ -393,7 +393,7 @@ def test_the_thumbnail_opens_the_picture_goes_by_itself_and_never_gets_into_the_
         # the next capture while it floats: it is not in the picture
         shell.neodesk("screenshot", "screen")
         second = saved(shell, 2)[1]
-        assert rgba(second) == (W, H, crop(before, (0, 0, W, H)))
+        assert rgba(second) == (W, H, crop(before, (0, 0, W, H))), "the floating thumbnail is in the next capture"
         [node] = shell.showing(f"{second.name}: open")
         _, _, width, height = extents(node)
         shell.click(W - THUMBNAIL_MARGIN - width // 2, H - THUMBNAIL_MARGIN - height // 2)
