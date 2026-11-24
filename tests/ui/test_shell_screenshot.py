@@ -151,13 +151,14 @@ def wallpaper(tmp_path: Path) -> Path:
     return path
 
 
-ON = [pytest.param(False, id="memory"), pytest.param(True, id="gpu")]  # where the screen is copied to
+ON = ["memory", "gpu"]  # where the screen is copied to
 
 
-@pytest.mark.parametrize("gpu", ON)
+@pytest.mark.parametrize("copied_to", ON)
 def test_nothing_is_captured_until_a_key_and_then_the_whole_screen_is_saved_and_copied(
-    tmp_path: Path, wallpaper: Path, gpu: bool
+    tmp_path: Path, wallpaper: Path, copied_to: str
 ) -> None:
+    gpu = copied_to == "gpu"
     with running(tmp_path, config(wallpaper), gpu=gpu) as shell:
         time.sleep(3)  # the start-up work (the screenshot surfaces are made ahead) is done
         assert status(shell)["captures"] == 0, "the screen was copied without a key"
@@ -239,8 +240,9 @@ def scale_two(session: Session) -> None:
     )
 
 
-@pytest.mark.parametrize("gpu", ON)
-def test_a_region_at_scale_two_is_its_device_pixels(tmp_path: Path, gpu: bool) -> None:
+@pytest.mark.parametrize("copied_to", ON)
+def test_a_region_at_scale_two_is_its_device_pixels(tmp_path: Path, copied_to: str) -> None:
+    gpu = copied_to == "gpu"
     wallpaper = tmp_path / "pattern2.png"
     pattern(2 * W, 2 * H, wallpaper)
     with running(tmp_path, config(wallpaper), prepare=scale_two, gpu=gpu) as shell:
@@ -712,8 +714,9 @@ def output_x(shell: Shell, name: str) -> int:
     return int(output["rect"]["x"])
 
 
-@pytest.mark.parametrize("gpu", ON)
-def test_a_region_across_two_outputs_has_each_outputs_own_pixels(tmp_path: Path, gpu: bool) -> None:
+@pytest.mark.parametrize("copied_to", ON)
+def test_a_region_across_two_outputs_has_each_outputs_own_pixels(tmp_path: Path, copied_to: str) -> None:
+    gpu = copied_to == "gpu"
     wallpaper = tmp_path / "pattern.png"
     pattern(W, H, wallpaper)
     with running(tmp_path, config(wallpaper), prepare=two_outputs, gpu=gpu) as shell:
@@ -736,8 +739,9 @@ def test_a_region_across_two_outputs_has_each_outputs_own_pixels(tmp_path: Path,
         assert status(shell)["on_gpu"] is gpu
 
 
-@pytest.mark.parametrize("gpu", ON)
-def test_across_outputs_of_different_scales_the_lower_one_is_enlarged(tmp_path: Path, gpu: bool) -> None:
+@pytest.mark.parametrize("copied_to", ON)
+def test_across_outputs_of_different_scales_the_lower_one_is_enlarged(tmp_path: Path, copied_to: str) -> None:
+    gpu = copied_to == "gpu"
     wallpaper = tmp_path / "pattern.png"
     pattern(W, H, wallpaper)
     with running(tmp_path, config(wallpaper), prepare=lambda s: two_outputs(s, "2"), gpu=gpu) as shell:
@@ -761,9 +765,10 @@ def test_across_outputs_of_different_scales_the_lower_one_is_enlarged(tmp_path: 
         assert status(shell)["on_gpu"] is gpu
 
 
-@pytest.mark.parametrize("gpu", ON)
-def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path: Path, gpu: bool) -> None:
+@pytest.mark.parametrize("copied_to", ON)
+def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path: Path, copied_to: str) -> None:
     """As macOS does with several displays: one file per screen, numbered (1), (2)… left to right."""
+    gpu = copied_to == "gpu"
     wallpaper = tmp_path / "pattern.png"
     pattern(W, H, wallpaper)
     with running(tmp_path, config(wallpaper), prepare=lambda s: two_outputs(s, "2"), gpu=gpu) as shell:
@@ -787,9 +792,11 @@ def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path
         paths = saved(shell, 2)
         assert len(paths) == 2, paths
         first, second = sorted(paths, key=lambda p: p.name)
-        assert first.name.endswith(" (1).png") and second.name.endswith(" (2).png"), (first.name, second.name)
+        assert first.name.endswith(" (1).png"), first.name
+        assert second.name.endswith(" (2).png"), second.name
         assert first.name.removesuffix(" (1).png") == second.name.removesuffix(" (2).png"), "named for one key"
-        assert NAME.fullmatch(first.name) and NAME.fullmatch(second.name)
+        assert NAME.fullmatch(first.name)
+        assert NAME.fullmatch(second.name)
         for path, name in zip((first, second), order, strict=True):
             screen = pictures_of[name]
             expected = (screen.width, screen.height, crop(screen, (0, 0, screen.width, screen.height)))

@@ -44,7 +44,7 @@ def _window(klass: str, width: int, height: int, salt: int) -> Gtk.Window:
     area = Gtk.DrawingArea()
     pictures: dict[int, cairo.ImageSurface] = {}
 
-    def draw(_area: Gtk.DrawingArea, context: cairo.Context, w: int, h: int) -> None:
+    def draw(_area: Gtk.DrawingArea, context: cairo.Context[cairo.ImageSurface], w: int, h: int) -> None:
         surface = window.get_surface()
         scale = surface.get_scale_factor() if surface is not None else 1
         if scale not in pictures:
@@ -77,8 +77,9 @@ def _fullscreen(klass: str, rgb: tuple[int, ...]) -> Gtk.Window:
 def _panel(x: int, y: int, width: int, height: int) -> Gtk.Window:
     window = Gtk.Window(decorated=False)
     layer_shell.init(window, "neodesk-test-panel", layer_shell.Layer.TOP, layer_shell.Keyboard.NONE)
-    layer_shell.anchor(window, {layer_shell.Edge.LEFT, layer_shell.Edge.TOP}, {layer_shell.Edge.LEFT: x,
-                                                                               layer_shell.Edge.TOP: y})
+    layer_shell.anchor(
+        window, {layer_shell.Edge.LEFT, layer_shell.Edge.TOP}, {layer_shell.Edge.LEFT: x, layer_shell.Edge.TOP: y}
+    )
     window.set_default_size(width, height)
     _solid(window)
     return window
@@ -103,7 +104,9 @@ def main() -> int:
         loop.quit()
         return False
 
-    GLib.io_add_watch(GLib.IOChannel.unix_new(0), GLib.PRIORITY_DEFAULT, GLib.IOCondition.HUP | GLib.IOCondition.IN, closed)
+    GLib.io_add_watch(
+        GLib.IOChannel.unix_new(0), GLib.PRIORITY_DEFAULT, GLib.IOCondition.HUP | GLib.IOCondition.IN, closed
+    )
     window.present()
     loop.run()
     return 0

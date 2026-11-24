@@ -656,6 +656,32 @@ impl State {
         self.allocate_shared(key, handle);
     }
 
+    /// The compositor could not copy: into a GPU buffer, the output is copied again into shared memory (and every
+    /// later copy goes there); otherwise the capture fails.
+    fn failed(&mut self, key: u64, handle: &QueueHandle<Self>) {
+        let again = self.copying.get(&key).and_then(|copying| match (&copying.memory, &copying.frame) {
+            (Some(Target::Gpu(..)), Source::Output(_)) => {
+                self.outputs.iter().find(|o| o.name == copying.output).map(|o| o.proxy.clone())
+            }
+            _ => None,
+        });
+        let (Some(output), Some(manager)) = (again, self.screencopy.clone()) else {
+            return self.finish(key, Err("the compositor could not copy it".to_owned()));
+        };
+        warn_gpu("the compositor could not copy into the GPU's buffer");
+        self.gpu = None;
+        if let Some(copying) = self.copying.get_mut(&key) {
+            copying.frame.destroy();
+            if let Some(memory) = copying.memory.take() {
+                memory.destroy();
+            }
+            copying.frame = Source::Output(manager.capture_output(0, &output, handle, key));
+            copying.offered = None;
+            copying.offered_gpu = None;
+            copying.y_invert = false;
+        }
+    }
+
     /// The GPU buffer was taken by the compositor as `buffer`: copy into it.
     fn gpu_buffer_made(&mut self, key: u64, buffer: wl_buffer::WlBuffer) {
         let Some(copying) = self.copying.get_mut(&key) else {
@@ -945,7 +971,7 @@ impl State {
                 }
             }
             Said::Ready => self.ready(key),
-            Said::Failed => self.finish(key, Err("the compositor could not copy it".to_owned())),
+            Said::Failed => self.failed(key, handle),
         }
     }
 }

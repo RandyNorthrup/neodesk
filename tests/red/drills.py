@@ -3474,8 +3474,10 @@ DRILLS = [
         "screenshot-memory-fallback",
         "without GPU buffers (a compositor rendering in software) the screen is copied into shared memory",
         "crates/neodesk-shell/src/screenshot/wayland.rs",
-        "                Err(problem) => warn_gpu(&problem),\n            }\n        }\n        self.allocate_shared(key, handle);",
-        '                Err(problem) => warn_gpu(&problem),\n            }\n        }\n        self.finish(key, Err("no GPU buffer".to_owned()));',
+        "                Err(problem) => warn_gpu(&problem),\n            }\n        }\n"
+        "        self.allocate_shared(key, handle);",
+        "                Err(problem) => warn_gpu(&problem),\n            }\n        }\n"
+        '        self.finish(key, Err("no GPU buffer".to_owned()));',
         _pytest("tests/ui/test_shell_screenshot.py", "-k", "nothing_is_captured and memory"),
         r"no GPU buffer",
     ),
@@ -3517,7 +3519,7 @@ DRILLS = [
     ),
     Drill(
         "orb-no-frame-for-a-look-change-unseen",
-        "a change of the orb's look while it cannot be seen draws no frame (the dock folding under a fullscreen window)",
+        "a change of the orb's look while it cannot be seen draws no frame (the dock folding under fullscreen)",
         "crates/neodesk-shell/src/ui/orb.rs",
         "        if self.state.seen.get() {",
         "        if self.state.seen.get() || !self.state.seen.get() {",

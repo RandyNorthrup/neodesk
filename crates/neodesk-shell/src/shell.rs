@@ -201,7 +201,10 @@ impl Shell {
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
         crate::trace::startup("wallpaper made");
-        let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), Outputs::follow(), apps.clone());
+        // one connection to Hyprland's events for the launcher's outputs and what the dock's orb can be seen on
+        let hyprland = neodesk_services::compositor::Hyprland::of_session("outputs and fullscreen windows are missed");
+        let outputs = hyprland.as_ref().map_or_else(Outputs::follow, |h| Some(Outputs::hyprland(h)));
+        let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), outputs, apps.clone());
         crate::trace::startup("launcher made");
         let reduced = cfg.appearance.animations != "full";
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
@@ -228,7 +231,7 @@ impl Shell {
         crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
         dock.follow_installed_apps(&apps);
-        dock.follow_sight(neodesk_services::compositor::sight::Sight::follow());
+        dock.follow_sight(neodesk_services::compositor::sight::Sight::follow(hyprland));
         crate::trace::startup_frame(dock.window(), "the dock");
         dock.show();
         crate::trace::startup("dock shown");

@@ -204,16 +204,28 @@ Built in the desktop process (`crates/neodesk-shell/src/screenshot`) to the desi
   start that finds them bound changes nothing and does not reload Hyprland.
 * **The frozen screen**: a key copies every output at once with wlr-screencopy on a connection and thread of the
   process's own (`wayland.rs`; no `grim`), without the pointer, while the windows and the pointer are asked of
-  Hyprland beside it (`windows.rs`). One overlay layer surface per output shows its picture as a texture drawn one
-  texture pixel to one device pixel: the screen looks exactly as it did (0 pixels differ in the tests), and what is
-  saved is what was on screen at the key. A floating thumbnail is taken off the screen (and the compositor has taken
-  that in) before the copy, so it is never in a picture.
+  Hyprland beside it (`windows.rs`). The copy goes into a buffer on the GPU (`gpu.rs`: libgbm allocates a linear
+  buffer, exported as a DMA-BUF and handed to the compositor through linux-dmabuf) and GTK shows that buffer as it is
+  (`GdkDmabufTextureBuilder`): the compositor blits instead of reading the screen back, nothing is read or uploaded
+  on the key's path, and the pixels are read back (a mapping of the DMA-BUF) only on the save worker. Where there is
+  no GPU buffer (no linux-dmabuf, no render node, a compositor rendering in software, a turned output, a buffer the
+  compositor or GTK will not take) the copy goes into shared memory as before. One overlay layer surface per output
+  shows its picture as a texture drawn one texture pixel to one device pixel: the screen looks exactly as it did (0
+  pixels differ in the tests, both ways), and what is saved is what was on screen at the key. A floating thumbnail is
+  taken off the screen (and the compositor has taken that in) before the copy, so it is never in a picture.
 * **Selection** (`select.rs`, plain state): every point snaps to a device pixel's edge of the output it is on, at any
   scale; a picture is made at the highest scale of the outputs it covers (a lower-scale output's pixels are
   repeated), each pixel the source pixel under its centre (`pixels.rs`). A rectangle stays to be moved and resized
   (size shown in pixels, Cancel and Capture beside it, Enter or a double click takes it); Space picks a window
   (Hyprland's frame of the window under the pointer, special workspace and floating windows on top); the lasso keeps
   the pixels whose centres are inside the outline (non-zero winding) and makes the rest transparent.
+* **A window alone** (owner, 2026-11-24): a window picked with Space, in the toolbar's window mode or by
+  `neodesk screenshot window` is copied by itself with Hyprland's toplevel export (`protocols.rs`, generated from
+  `protocols/hyprland-toplevel-export-v1.xml`), at its output's scale: another window or a panel over it is not in
+  its picture, as on macOS. Where the compositor has no such protocol (Sway, the test compositor) the window is its
+  frame cut from the frozen screen.
+* **All screens** (owner, 2026-11-24): one file per screen, as macOS saves them, `… (1).png`, `… (2).png` left to
+  right, each at its own scale; the clipboard and the thumbnail have the pointer's screen's.
 * **Saving**: on one worker thread, the cut, then GTK's own PNG writer (in process), written owner-only through a
   temporary file renamed into place, named `Screenshot YYYY-MM-DD at HH.MM.SS.png` for the moment of the key (` (2)`
   for a second in the same second). The clipboard gets the PNG through wlr-data-control from the capture thread, so

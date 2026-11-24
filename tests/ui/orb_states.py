@@ -1,6 +1,7 @@
-"""The states in which the dock's orb cannot be seen, made on the nested Hyprland (``running(hyprland=…)``), and what
-the desktop process says of the orb: for its test (``test_shell_orb_unseen.py``) and its measurement
-(``orb_unseen_measure.py``).
+"""The states in which the dock's orb cannot be seen, on the nested Hyprland, and what the process says of the orb.
+
+For its test (``test_shell_orb_unseen.py``) and its measurement (``orb_unseen_measure.py``), with the desktop process
+started by ``running(hyprland=…)``.
 
 The screen goes off through Hyprland's ``dpms`` dispatcher, the session is locked by ``hyprlock`` (unlocked again with
 SIGUSR1, as hyprlock offers) and a window is made fullscreen by a test client (``pictured_windows.py``).
@@ -11,7 +12,7 @@ import json
 import signal
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from tests.ui.shell_driver import Shell, wait_for
@@ -26,7 +27,7 @@ ANSWER_S = 10.0
 DOCK = "neodesk-dock"
 
 
-def orb(shell: Shell) -> dict[str, object]:
+def orb(shell: Shell) -> Mapping[str, object]:
     """What the desktop process says of the orb (``stats``): whether it can be seen, and its frames so far."""
     stats = shell.request("stats")
     assert isinstance(stats, dict)

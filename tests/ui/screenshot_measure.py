@@ -1,7 +1,7 @@
 """Measure screenshots on the headless test compositor rendering on the machine's GPU, as the owner's screen is set up.
 
-``python -m tests.ui.screenshot_measure [--rounds N] [--build debug|release]`` writes
-reports/screenshot-measurements.json:
+``python -m tests.ui.screenshot_measure [--rounds N] [--outputs 1|2] [--build debug|release]`` writes
+reports/screenshot-measurements.json (with two outputs, reports/screenshot-measurements-2.json):
 
 * key to overlay: the native ``neodesk screenshot selection`` (what Alt+Shift+Super+4 runs) and ``toolbar`` (Print
   Screen), from the command's start to the end of the overlay's first frame (``neodesk stats``, kind ``screenshot``),
@@ -11,9 +11,10 @@ reports/screenshot-measurements.json:
 * memory: the process's anonymous memory before any capture, after ``rounds`` whole-screen captures (saved, copied,
   thumbnail gone) once freed memory has been handed back, and the difference.
 
-The output is 2560 x 1600 at scale 2 (the owner's). Each part starts only on an idle machine (tests/idle.py); the
-1-minute load average as each starts and ends is in the report. The release build is measured (``--build debug``: the
-debug one).
+The output is 2560 x 1600 at scale 2 (the owner's MacBook); with ``--outputs 2`` a second one is 1920 x 1080 at scale 1
+beside it (the owner's Acer), and every key copies both. Whether the copies were kept on the GPU is in the report
+(``on_gpu``). Each part starts only on an idle machine (tests/idle.py); the 1-minute load average as each starts and
+ends is in the report. The release build is measured (``--build debug``: the debug one).
 """
 
 import argparse
@@ -44,11 +45,22 @@ LOOK_S = 0.5
 THUMBNAIL_GONE_S = 6.0  # the thumbnail goes 5 s after its capture
 HANDED_BACK_S = 3.0  # freed memory is handed back 2 s after the last window hides
 BUDGET_MS = 50.0
+SECOND_OUTPUT = ("HEADLESS-2", "1920x1080", "1", "1280")  # name, mode, scale, x: the owner's Acer V226HQL
 
 
 def _scale_two(session: Session) -> None:
     sock = next(session.runtime_dir.glob("sway-ipc.*.sock"))
     command = [SWAYMSG, "-s", str(sock), "output", "HEADLESS-1", "mode", "2560x1600", "scale", "2"]
+    subprocess.run(command, env=session.env, check=True, capture_output=True)  # noqa: S603
+
+
+def _owners_two(session: Session) -> None:
+    _scale_two(session)
+    sock = next(session.runtime_dir.glob("sway-ipc.*.sock"))
+    sway = [SWAYMSG, "-s", str(sock)]
+    name, mode, scale, x = SECOND_OUTPUT
+    subprocess.run([*sway, "create_output"], env=session.env, check=True, capture_output=True)  # noqa: S603
+    command = [*sway, "output", name, "mode", mode, "scale", scale, "position", x, "0"]
     subprocess.run(command, env=session.env, check=True, capture_output=True)  # noqa: S603
 
 
@@ -121,13 +133,14 @@ def _open_and_cancel(shell: Shell, action: str, done: int) -> None:
     assert wait_for(lambda: not _status(shell)["open"])
 
 
-def measure(tmp_path: Path, rounds: int) -> dict[str, object]:
+def measure(tmp_path: Path, rounds: int, outputs: int = 1) -> dict[str, object]:
     """The whole measurement in one process."""
     wallpaper = tmp_path / "backdrop.png"
     backdrop(2560, 1600, wallpaper)
     config = f'[wallpaper]\nmode = "image"\nimage = "{wallpaper}"\n'
     report: dict[str, object] = {}
-    with running(tmp_path, config, gpu=True, prepare=_scale_two, a11y=False) as shell:
+    prepare = _scale_two if outputs == 1 else _owners_two
+    with running(tmp_path, config, gpu=True, prepare=prepare, a11y=False) as shell:
         time.sleep(WARM_S)
         report["load_at_start"] = idle.wait_idle()
         report["idle_before"] = _idle(shell)
@@ -139,6 +152,7 @@ def measure(tmp_path: Path, rounds: int) -> dict[str, object]:
             _open_and_cancel(shell, "selection" if done % 2 else "toolbar", done)
         report["key_to_overlay"] = _figures(shell)
         report["load_after_keys"] = idle.load()
+        report["on_gpu"] = _status(shell)["on_gpu"]
         for _ in range(rounds):
             before = _last_saved(shell)
             assert shell.neodesk("screenshot", "screen").returncode == 0
@@ -159,14 +173,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--build", choices=("debug", "release"), default="release")
+    parser.add_argument("--outputs", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
     if args.build == "release":  # built first: cargo build --release -p neodesk -p neodesk-shell --bins --examples
         release = cargo_target.release()
         shell_driver.BINARY, shell_driver.INPUT = release / "neodesk-shell", release / "examples" / "test_input"
     with tempfile.TemporaryDirectory(prefix="nd-shot-measure-") as folder:
-        report = {"build": args.build, "rounds": args.rounds, **measure(Path(folder), args.rounds)}
-    REPORT.parent.mkdir(exist_ok=True)
-    REPORT.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        found = measure(Path(folder), args.rounds, args.outputs)
+        report = {"build": args.build, "rounds": args.rounds, "outputs": args.outputs, **found}
+    path = REPORT if args.outputs == 1 else REPORT.with_name(f"{REPORT.stem}-{args.outputs}.json")
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
     p95 = report["key_to_overlay"].get("p95_ms") if isinstance(report["key_to_overlay"], dict) else None
     return 0 if isinstance(p95, (int, float)) and p95 <= BUDGET_MS else 1

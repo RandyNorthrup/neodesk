@@ -25,7 +25,9 @@ from tests.ui.shell_measure import cpu_and_switches
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "reports" / "orb-unseen-measurements.json"
-CONFIG = '[search]\nweb_suggestions = false\nbrowser_history = false\n[wallpaper]\nmode = "colour"\ncolour = "#808080"\n'
+CONFIG = (
+    '[search]\nweb_suggestions = false\nbrowser_history = false\n[wallpaper]\nmode = "colour"\ncolour = "#808080"\n'
+)
 WARM_S = 6.0  # the start-up work is done
 SETTLE_S = 1.0  # after a state is reached, before it is measured
 

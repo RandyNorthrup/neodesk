@@ -54,6 +54,15 @@ struct HyprlandInner {
 }
 
 impl Hyprland {
+    /// The Hyprland this session runs in (`HYPRLAND_INSTANCE_SIGNATURE`), or None outside Hyprland; `unfollowed` as
+    /// for [`Hyprland::new`].
+    #[must_use]
+    pub fn of_session(unfollowed: &str) -> Option<Self> {
+        let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+        let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
+        hyprland_dir(runtime.as_deref(), signature.as_deref()).map(|folder| Self::new(folder, unfollowed))
+    }
+
     /// Talk to the Hyprland whose sockets are in `folder`; `unfollowed` says in the journal what is missed if its
     /// events cannot be followed.
     #[must_use]

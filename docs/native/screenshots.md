@@ -19,6 +19,12 @@ Shift+Super+3/4/5 are therefore not used.
 - **Full screen**, **active window** (the focused window, its exact frame), **region** (a rectangle; resize and move
   it before confirming, the size shown while dragging), **freehand lasso** ("fuzzy select": draw any outline with the
   pointer; the image is cut to that outline and transparent outside it, saved as PNG).
+- **A window is the window alone** (owner, 2026-11-24), as on macOS: just that window's own contents, even where
+  another window or a panel overlaps it on screen (Hyprland's toplevel export copies the window by itself). This is
+  Space in selection mode, the toolbar's window mode and `neodesk screenshot window`; everything else is the frozen
+  screen.
+- **All screens saves one file per screen** (owner, 2026-11-24), as macOS does: `… (1).png`, `… (2).png`, numbered
+  left to right, each at its own scale.
 - Selection is pixel-exact at every output scale and across monitors.
 - The overlay appears within 50 ms of the key; the screen under it is frozen at the moment of the key, so what is
   captured is what was on screen when the key was pressed.

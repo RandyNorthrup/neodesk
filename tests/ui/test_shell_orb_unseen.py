@@ -1,5 +1,7 @@
-"""The dock's orb draws no frame while it cannot be seen (owner, 2026-11-24: "stop when not seen"), and moves on at once
-when it can again: its screen off (DPMS), the session locked, a fullscreen window over the resting dock.
+"""The dock's orb draws no frame while it cannot be seen, and moves on at once when it can again.
+
+Owner, 2026-11-24: "stop when not seen": its screen off (DPMS), the session locked, a fullscreen window over the
+resting dock.
 
 These states are the compositor's, so the scenarios run on the real Hyprland nested in the headless Sway
 (``tests/ui/hyprland_nest.py``, ``tests/ui/orb_states.py``). The frames are the orb's own count (``stats``); the
@@ -18,7 +20,9 @@ from tests.ui.shell_driver import Shell, running, wait_for
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
-CONFIG = '[search]\nweb_suggestions = false\nbrowser_history = false\n[wallpaper]\nmode = "colour"\ncolour = "#808080"\n'
+CONFIG = (
+    '[search]\nweb_suggestions = false\nbrowser_history = false\n[wallpaper]\nmode = "colour"\ncolour = "#808080"\n'
+)
 STILL_S = 2.0  # a moving orb draws about 40 frames in this time
 MOVING_S = 1.0
 PIXEL_STEP = 7  # every seventh device pixel of the dock's box is looked at
@@ -77,7 +81,7 @@ def test_only_the_docks_own_screen_going_off_stops_the_orb(tmp_path: Path) -> No
     """With two outputs, the other one's screen off leaves the orb moving; its own stops it."""
     with running(tmp_path, CONFIG, hyprland="") as shell:
         assert shell.hyprctl("output", "create", "headless", OTHER).strip() == "ok"
-        assert wait_for(lambda: len(powered(shell)) == 2)  # noqa: PLR2004 - two outputs
+        assert wait_for(lambda: len(powered(shell)) == 2)  # two outputs
         assert wait_for(lambda: frames(shell) > 0)
         assert wait_for(lambda: len(docked_on(shell)) == 1), layers(shell)
         [docked] = docked_on(shell)

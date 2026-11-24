@@ -123,13 +123,10 @@ impl State {
 }
 
 impl Sight {
-    /// Follow the compositor of this session (`WAYLAND_DISPLAY`, and Hyprland's sockets when it is Hyprland).
+    /// Follow the compositor of this session (`WAYLAND_DISPLAY`), and its windows through `hyprland` when it is
+    /// Hyprland (its event connection is shared with whoever else follows it).
     #[must_use]
-    pub fn follow() -> Self {
-        let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
-        let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
-        let hyprland = super::hyprland_dir(runtime.as_deref(), signature.as_deref())
-            .map(|folder| Hyprland::new(folder, "the dock's orb is drawn under fullscreen windows"));
+    pub fn follow(hyprland: Option<Hyprland>) -> Self {
         let sight = Self(Rc::new(Inner {
             wayland: RefCell::new(None),
             state: RefCell::new(State::default()),
