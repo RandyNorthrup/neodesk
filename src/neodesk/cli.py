@@ -25,6 +25,9 @@ SYSTEMCTL = "/usr/bin/systemctl"
 SYSTEMCTL_TIMEOUT_S = 30
 EXIT_NOT_RUNNING = 3
 UI_REQUEST_TIMEOUT_S = 10.0  # opening a surface may read app lists and browser history first
+# The screenshot keys' actions (docs/native/screenshots.md): the whole screen, a selection, the toolbar, the focused
+# window, and stopping a recording.
+SCREENSHOT_ACTIONS = ("screen", "selection", "toolbar", "window", "stop")
 
 
 def _config_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
@@ -33,7 +36,7 @@ def _config_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
         print(path)
         return EXIT_OK
     try:
-        loaded = config.load(path)
+        loaded = config.load(path, strict=args.action == "check")  # check: every value as the schema has it
     except config.ConfigError as err:
         print(f"neodesk: {err}", file=sys.stderr)
         return EXIT_FAILED
@@ -391,6 +394,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     osd = sub.add_parser("osd", help="a top-row key: make its change and show the card (bind the keys to it)")
     osd.add_argument("action", choices=keys.ACTIONS, metavar="action", help=", ".join(keys.ACTIONS))
+    screenshot = sub.add_parser("screenshot", help="take a screenshot or a screen recording (bind the keys to it)")
+    screenshot.add_argument("action", choices=SCREENSHOT_ACTIONS, metavar="action", help=", ".join(SCREENSHOT_ACTIONS))
     view = sub.add_parser("view", help="show pictures, each file in its own window (the image viewer)")
     view.add_argument("files", nargs="*", metavar="FILE", help="images to open")
     sub.add_parser("warm", help="run the resident host (started by neodesk-warm.service)")
@@ -429,6 +434,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "apps": lambda: _warm_request(dirs, ipc.Request("all-apps")),
         "settings": lambda: _warm_request(dirs, ipc.Request("settings", {"page": args.page})),
         "osd": lambda: _osd_command(dirs, args.action),
+        "screenshot": lambda: _warm_request(dirs, ipc.Request("screenshot", {"action": args.action})),
         "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
         "view": lambda: _view_command(args.files),

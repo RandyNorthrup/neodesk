@@ -19,7 +19,7 @@ colour or image is ignored, and a relative search folder stops the file index. C
 | `theme` | `"rose-gold"` | `rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand` | Desktop theme |
 | `animations` | `"full"` | `full`, `reduced`, `off` | Animation level: `reduced` and `off` (the same today) turn NeoDesk's animations off, and Settings also turns them off in GTK apps |
 | `glass_opacity` | `0.88` | 0.88 to 1.0 | Glass opacity; the minimum keeps text readable over a white wallpaper |
-| `glass_blur` | `22` | 0 to 48 | Blur behind glass panels (px) |
+| `glass_blur` | `22` | 10 to 48 | Blur behind glass panels (px). Glass is always frosted: below 10 px it shows clear, so a lower value is read as 10, with a warning naming the file, line and key; `neodesk config check` reports it as out of range |
 | `corner_radius` | `24` | 6 to 36 | Corner radius of NeoDesk panels (px) |
 | `themed_surfaces` | all | any of `waybar`, `gtk`, `icons`, `hyprland`, `mako`, `kitty`, `hyprlock`, `hyprtoolkit`, `sddm` | Programs NeoDesk themes; `sddm` asks for the administrator password |
 
@@ -130,6 +130,19 @@ NetworkManager asks for every other secret.
 
 Click commands run through `sh -c`, as Waybar ran them. Each one gets `DROPDOWN_ANCHOR="x,width,bar_width"`, the
 clicked item's place on the bar in logical pixels, so a flyout can hang from the item it belongs to.
+
+## `[screenshots]`
+
+Screenshots and screen recording (docs/native/screenshots.md). The toolbar (Alt+Shift+Super+5 or Print Screen)
+writes the sound you choose here, so the next recording takes the same.
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `sound` | `"none"` | `none`, `system`, `microphone`, `both` | What a screen recording hears: nothing, the sound the computer plays, the microphone, or both mixed |
+
+Screenshots and recordings are saved to `Screenshots` in your Pictures folder (`XDG_PICTURES_DIR`, else
+`~/Pictures`); a screenshot is also put on the clipboard. The keys are NeoDesk's own bindings in the generated
+Hyprland file below, bound when the desktop process starts.
 
 The keyboard shortcut editor never changes the bindings in `hyprland.lua`: a changed or removed shortcut is taken away with
 `hl.unbind` in NeoDesk's generated file (which loads last) and Reset gives it back. The date format is

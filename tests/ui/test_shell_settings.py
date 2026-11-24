@@ -23,6 +23,8 @@ from tests.ui.settings_scenery import (
     BLUEZ,
     HOSTNAMED,
     HOSTNAMED_PATH,
+    LAPTOP_AND_ACER,
+    MONITORS,
     NM_BUS,
     NM_PATH,
     RECORDING_S,
@@ -75,18 +77,18 @@ class Session:
 
 
 @contextlib.contextmanager
-def session(tmp_path: Path, command: list[str] | None) -> Iterator[Session]:
+def session(tmp_path: Path, command: list[str] | None, monitors: Path = MONITORS) -> Iterator[Session]:
     """``command`` (the reference) or the native process, started in the scenery with Settings' files at hand."""
     home = tmp_path / "home"
     prepare_home(home)
     with (
-        scenery(tmp_path) as world,
+        scenery(tmp_path, monitors) as world,
         running(
             tmp_path,
             CONFIG,
             command=command,
             extra_env=world.env(),
-            programs=programs(),
+            programs=programs(monitors),
             prepare=world.prepare,
         ) as shell,
     ):
@@ -413,3 +415,58 @@ def test_the_keyboard_follows_to_the_page_shown(implementation: str, tmp_path: P
             return [(n["role"], n["name"]) for n in shell.tree() if n["focused"] and n["showing"]]
 
         assert wait_for(lambda: focused() == [("list item", "About")]), focused()
+
+
+SYSFS_BACKLIGHTS = Path("/sys/class/backlight")  # read only: which screen this computer's backlight lights
+DRM_CONNECTOR = re.compile(r"card\d+-(.+)")  # a connector's sysfs folder; a raw backlight sits inside it
+
+
+def lit_by_this_computer() -> str | None:
+    """The connector this computer's screen backlight lights, by the kernel's layout (None: it has none).
+
+    A raw backlight is inside its connector's folder; an ACPI, firmware or platform one lights the built-in screen,
+    which in the scenery is eDP-1.
+    """
+    lights = sorted(path.parent for path in SYSFS_BACKLIGHTS.glob("*/max_brightness"))
+    if not lights:
+        return None
+    owner = DRM_CONNECTOR.fullmatch(lights[0].resolve().parent.name)
+    return owner[1] if owner is not None else "eDP-1"
+
+
+MENU = ("combo box", "toggle button")
+BUILT_IN, ACER = "Apple Computer Inc Color LCD", "Acer Technologies V226HQL"  # the Screen menu's choices
+
+
+def choose(shell: Shell, menu: str, key: str) -> None:
+    """In the menu showing ``menu``, move to the next choice ``key`` (Down or Up) from it and take it."""
+    tab_to(shell, menu, ("toggle button",))
+    shell.key("Return")  # the menu opens on its choice
+    shell.key(key)
+    shell.key("Return")
+
+
+def test_brightness_shows_only_for_the_screen_it_lights(tmp_path: Path) -> None:
+    """The Screen section changes the screen chosen in it; Brightness is the backlight's (the owner's Acer has none).
+
+    With the Acer V226HQL on DP-1 chosen, a Brightness row read as the Acer's brightness and changed the laptop's.
+    The native process only: once a menu of the Python reference's has been used from the keyboard, its accessibility
+    tree no longer answers and the host stops serving requests (GTK 4.24.1's accessibility root, docs/native/shell.md);
+    the reference's row is proven in-process (settings_behaviour.py, "a row shown only for some screens").
+    """
+    lit = lit_by_this_computer()
+    with session(tmp_path, None, LAPTOP_AND_ACER) as run:
+        shell = run.shell
+        open_page(shell, "display", "Resolution")
+
+        def brightness() -> bool:
+            return node(shell, "Brightness", ("slider",)) is not None
+
+        assert wait_for(lambda: brightness() == (lit == "eDP-1")), "the built-in screen is chosen first"
+        choose(shell, BUILT_IN, "Down")  # a menu names itself after its choice
+        assert wait_for(lambda: node(shell, "1920 x 1080", MENU) is not None), "the Acer is chosen"
+        time.sleep(SETTLE_S)
+        assert not brightness(), "no Brightness row for the Acer"
+        choose(shell, ACER, "Up")
+        assert wait_for(lambda: node(shell, "2560 x 1600", MENU) is not None), "the built-in screen again"
+        assert wait_for(lambda: brightness() == (lit == "eDP-1")), "its Brightness row is back"

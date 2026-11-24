@@ -33,7 +33,7 @@ BINARY = Path(os.environ.get("NEODESK_SHELL", cargo_target.debug() / "neodesk-sh
 NO_SYSTEM_BUS = "unix:path=/nonexistent/neodesk-test-system-bus"
 BUS_LAUNCHER = "/usr/lib/at-spi-bus-launcher"
 REGISTRY = "/usr/lib/at-spi2-registryd"
-GRIM, SWAYMSG = "/usr/bin/grim", "/usr/bin/swaymsg"
+GRIM, SWAYMSG, HYPRCTL = "/usr/bin/grim", "/usr/bin/swaymsg", "/usr/bin/hyprctl"
 INPUT = BINARY.parent / "examples" / "test_input"  # one virtual keyboard and pointer for the whole session
 READY_TIMEOUT_S = 15.0
 REQUEST_TIMEOUT_S = 10.0
@@ -204,6 +204,13 @@ class Shell:
         sock = next(self.session.runtime_dir.glob("sway-ipc.*.sock"))
         subprocess.run([SWAYMSG, "-s", str(sock), *command], env=self._plain(), check=True, capture_output=True)  # noqa: S603
 
+    def hyprctl(self, *words: str) -> str:
+        """``hyprctl`` against the session's Hyprland (``running(hyprland=…)``): its answer."""
+        done = subprocess.run(  # noqa: S603 - the system's hyprctl, on the test's own Hyprland
+            [HYPRCTL, *words], env=self._plain(), capture_output=True, text=True, check=True, timeout=REQUEST_TIMEOUT_S
+        )
+        return done.stdout
+
     def pointer(self, x: float, y: float) -> None:
         """Move the pointer to (x, y) on the screen."""
         self._input(f"move {round(x)} {round(y)}")
@@ -355,6 +362,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     programs: dict[str, str] | None = None,
     wait: bool = True,
     prepare: Callable[[Session], None] | None = None,
+    hyprland: str | None = None,
     sway_config: str = SWAY_CONFIG,
 ) -> Iterator[Shell]:
     """Start the native desktop process (or ``command``, the reference) in a headless Sway; stop it all on exit.
@@ -365,10 +373,17 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     it prints ``ready_line``; ``Shell.tell`` writes a line to its input. ``programs`` puts scripts (name: text) first
     on the process's PATH, in place of the system's programs of those names (a fake grim). Without ``wait`` it is
     yielded as soon as it is started, not once it answers. ``prepare`` sets up what
-    must be in the session before the process starts (a stand-in Hyprland socket in its runtime folder). ``sway_config``
-    is the test compositor's configuration (its output's size and scale).
+    must be in the session before the process starts (a stand-in Hyprland socket in its runtime folder).
+    ``sway_config`` is the test compositor's configuration (its output's size and scale). With ``hyprland`` (more of
+    its configuration, or ""), the process runs on the real Hyprland nested in the headless Sway
+    (``tests/ui/hyprland_nest.py``: 1280 x 800 at scale 2, on the GPU) for what only Hyprland has; ``Shell.hyprctl``
+    asks it.
     """
-    with headless_sway(tmp_path, gpu=gpu, config=sway_config) as session:
+    if hyprland is None:
+        compositor = headless_sway(tmp_path, gpu=gpu, config=sway_config)
+    else:
+        compositor = _nest(tmp_path, hyprland)
+    with compositor as session:
         home, data, tools = tmp_path / "home", tmp_path / "data", tmp_path / "bin"
         launched = tmp_path / "systemd-run.record"
         _lay_out(home, data, tools, launched, apps=apps, programs=programs, run_launched=run_launched)
@@ -432,6 +447,15 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
             for helper in helpers:
                 helper.terminate()
                 helper.wait(timeout=READY_TIMEOUT_S)
+
+
+@contextlib.contextmanager
+def _nest(tmp_path: Path, extra: str) -> Iterator[Session]:
+    """A nested Hyprland, as the session the process runs in."""
+    from tests.ui.hyprland_nest import nested_hyprland  # noqa: PLC0415 - only the Hyprland scenarios need it
+
+    with nested_hyprland(tmp_path, extra) as nest:
+        yield Session(nest.env, nest.runtime_dir)
 
 
 def binary_built() -> bool:

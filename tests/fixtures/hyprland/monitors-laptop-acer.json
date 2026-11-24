@@ -1,0 +1,147 @@
+[
+    {
+        "id": 0,
+        "name": "eDP-1",
+        "description": "Apple Computer Inc Color LCD",
+        "make": "Apple Computer Inc",
+        "model": "Color LCD",
+        "serial": "",
+        "width": 2560,
+        "height": 1600,
+        "physicalWidth": 290,
+        "physicalHeight": 180,
+        "refreshRate": 60.001,
+        "x": 0,
+        "y": 0,
+        "activeWorkspace": {
+            "address": "2",
+            "id": 2,
+            "type": "normal",
+            "name": "2"
+        },
+        "specialWorkspace": {
+            "address": "",
+            "type": "",
+            "name": ""
+        },
+        "reserved": [
+            0,
+            30,
+            0,
+            0
+        ],
+        "scale": 2,
+        "transform": 0,
+        "focused": true,
+        "dpmsStatus": true,
+        "vrr": false,
+        "solitary": "0",
+        "solitaryBlockedBy": [
+            "WINDOWED",
+            "CANDIDATE"
+        ],
+        "activelyTearing": false,
+        "tearingBlockedBy": [
+            "NOT_TORN",
+            "USER",
+            "CANDIDATE"
+        ],
+        "directScanoutTo": "0",
+        "directScanoutBlockedBy": [
+            "USER",
+            "CANDIDATE"
+        ],
+        "disabled": false,
+        "currentFormat": "XRGB8888",
+        "mirrorOf": "none",
+        "availableModes": [
+            "2560x1600@60.00Hz"
+        ],
+        "colorManagementPreset": "srgb",
+        "sdrBrightness": 1,
+        "sdrSaturation": 1,
+        "sdrMinLuminance": 0.2,
+        "sdrMaxLuminance": 80,
+        "hardwareCursorsInUse": true,
+        "hardwareDetails": {
+            "backend": "drm",
+            "hdr": false,
+            "chroma": true,
+            "bt2020": false,
+            "vrrCapable": false
+        }
+    },
+    {
+        "id": 1,
+        "name": "DP-1",
+        "description": "Acer Technologies V226HQL",
+        "make": "Acer Technologies",
+        "model": "V226HQL",
+        "serial": "",
+        "width": 1920,
+        "height": 1080,
+        "physicalWidth": 480,
+        "physicalHeight": 270,
+        "refreshRate": 60.0,
+        "x": 1280,
+        "y": 0,
+        "activeWorkspace": {
+            "address": "3",
+            "id": 3,
+            "type": "normal",
+            "name": "3"
+        },
+        "specialWorkspace": {
+            "address": "",
+            "type": "",
+            "name": ""
+        },
+        "reserved": [
+            0,
+            30,
+            0,
+            0
+        ],
+        "scale": 1,
+        "transform": 0,
+        "focused": false,
+        "dpmsStatus": true,
+        "vrr": false,
+        "solitary": "0",
+        "solitaryBlockedBy": [
+            "WINDOWED",
+            "CANDIDATE"
+        ],
+        "activelyTearing": false,
+        "tearingBlockedBy": [
+            "NOT_TORN",
+            "USER",
+            "CANDIDATE"
+        ],
+        "directScanoutTo": "0",
+        "directScanoutBlockedBy": [
+            "USER",
+            "CANDIDATE"
+        ],
+        "disabled": false,
+        "currentFormat": "XRGB8888",
+        "mirrorOf": "none",
+        "availableModes": [
+            "1920x1080@60.00Hz",
+            "1280x720@60.00Hz"
+        ],
+        "colorManagementPreset": "srgb",
+        "sdrBrightness": 1,
+        "sdrSaturation": 1,
+        "sdrMinLuminance": 0.2,
+        "sdrMaxLuminance": 80,
+        "hardwareCursorsInUse": true,
+        "hardwareDetails": {
+            "backend": "drm",
+            "hdr": false,
+            "chroma": true,
+            "bt2020": false,
+            "vrrCapable": false
+        }
+    }
+]

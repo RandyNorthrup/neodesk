@@ -28,6 +28,11 @@ MIN_KELVIN, MAX_KELVIN = 1_500, 6_500
 SUNSET_FILE = "hyprsunset.conf"
 SUNSET_BACKUP = ".before-neodesk"
 _TIME = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
+# The kernel's connectors of a screen built into the computer: a backlight that is not a connector's own (ACPI,
+# firmware or platform: acpi_video0, apple-panel-bl) lights the built-in screen.
+BUILT_IN_CONNECTORS = ("eDP", "LVDS", "DSI")
+# A connector's folder in sysfs (/sys/class/drm/card1-eDP-1): a raw backlight (intel_backlight) sits inside it.
+_CONNECTOR = re.compile(r"card\d+-(.+)")
 
 type Apply = Callable[[str, Mapping[str, LuaValue]], None]
 
@@ -142,6 +147,21 @@ class Display:
     def set_brightness(self, percent: float) -> None:
         """Set the screen brightness (1 to 100 %: 0 would turn the panel off)."""
         self.screen_light.set_percent(percent)
+
+    def backlit_screen(self) -> str | None:
+        """The output whose backlight Brightness changes (None: no output has one NeoDesk can change).
+
+        A raw backlight belongs to the connector whose sysfs folder holds it; any other kind (ACPI, firmware,
+        platform) to the built-in screen. An external screen's brightness is its own (its buttons, DDC/CI).
+        """
+        device = self.screen_light.device()
+        if device is None:
+            return None
+        names = [m.name for m in self.monitors()]
+        owner = _CONNECTOR.fullmatch(device.resolve().parent.name)
+        if owner is not None:
+            return owner[1] if owner[1] in names else None
+        return next((name for name in names if name.startswith(BUILT_IN_CONNECTORS)), None)
 
 
 @dataclass(frozen=True)

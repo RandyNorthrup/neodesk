@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from neodesk import keep_awake
 from neodesk.bar import audio, power
 from neodesk.bar.flyouts import battery, frame, sound
 
@@ -92,8 +93,8 @@ def power_with(profile: str | None) -> power.Power:
     return source
 
 
-def keep_awake(tmp_path: Path, state: power.Awake | None, *, lid_preference: bool = False) -> power.KeepAwake:
-    awake = power.KeepAwake(None, tmp_path / "state.json", tmp_path / "lid")
+def awake_with(tmp_path: Path, state: keep_awake.Awake | None, *, lid_preference: bool = False) -> keep_awake.KeepAwake:
+    awake = keep_awake.KeepAwake(None, tmp_path / "state.json", tmp_path / "lid")
     awake.state = state
     if lid_preference:
         (tmp_path / "lid").write_text("on", encoding="utf-8")
@@ -109,7 +110,7 @@ def rows_of(sections: list[frame.Section]) -> list[tuple[str, str, bool]]:
 
 
 def test_power_modes_and_keep_awake_off(tmp_path: Path) -> None:
-    sections = battery.build(power_with("balanced"), keep_awake(tmp_path, None))
+    sections = battery.build(power_with("balanced"), awake_with(tmp_path, None))
     assert [s.title for s in sections] == ["POWER MODE", "KEEP AWAKE"]
     assert rows_of(sections) == [
         ("Power saver", "", False),
@@ -124,7 +125,7 @@ def test_power_modes_and_keep_awake_off(tmp_path: Path) -> None:
 
 
 def test_without_power_profiles_the_menu_says_so(tmp_path: Path) -> None:
-    modes = battery.build(power_with(None), keep_awake(tmp_path, None))[0]
+    modes = battery.build(power_with(None), awake_with(tmp_path, None))[0]
     assert [item.cells for item in modes.items] == [
         {"label": "Power modes unavailable (power-profiles-daemon is not running)"}
     ]
@@ -133,7 +134,9 @@ def test_without_power_profiles_the_menu_says_so(tmp_path: Path) -> None:
 def test_a_timed_keep_awake_shows_when_it_ends(tmp_path: Path) -> None:
     until = dt.datetime(2026, 11, 20, 15, 25, tzinfo=dt.UTC).timestamp()
     ends = time.strftime("%-I:%M %p", time.localtime(until))  # in this machine's time zone, as the flyout shows it
-    sections = battery.build(power_with("balanced"), keep_awake(tmp_path, power.Awake(until, lid=True, choice=3600)))
+    sections = battery.build(
+        power_with("balanced"), awake_with(tmp_path, keep_awake.Awake(until, lid=True, choice=3600))
+    )
     awake_rows = rows_of(sections)[3:]
     assert awake_rows[0] == ("Off", "", False)
     assert awake_rows[1] == ("For 1 hour", f"until {ends}", True)
@@ -141,7 +144,7 @@ def test_a_timed_keep_awake_shows_when_it_ends(tmp_path: Path) -> None:
 
 
 def test_the_lid_option_shows_the_saved_preference_while_off(tmp_path: Path) -> None:
-    sections = battery.build(power_with("balanced"), keep_awake(tmp_path, None, lid_preference=True))
+    sections = battery.build(power_with("balanced"), awake_with(tmp_path, None, lid_preference=True))
     assert rows_of(sections)[-1] == ("Also with the lid closed", "on", True)
 
 

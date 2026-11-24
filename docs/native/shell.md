@@ -113,11 +113,16 @@ power menu).
 * **One list of installed apps** (`src/apps.rs`): read once as the process starts, again on a worker thread when GIO
   says they changed; the launcher, All applications, the dock's pins and the switcher take it. The switcher read the
   desktop files on every opening (13 to 35 ms live).
-* **Start-up work in steps** (`src/ui/warmup.rs`): the surfaces' preparation (the key OSD's looks first, then the
+* **Start-up work in steps** (`src/ui/warmup.rs`; each step names itself in its `NEODESK_TRACE` line): the surfaces'
+  preparation (the key OSD's looks first, then the
   launcher, All applications and the switcher) is a queue of steps of one drawing or one layout each, one step per
   turn of the main loop at a priority below the socket, input and drawing. As whole pieces they held the main loop
   for up to 3.2 s and keys right after a restart waited 253 ms to 1.9 s. The drawings made ahead are parts of a
-  surface (quarters, the middle, a band), never all of it at once (`src/ui/rehearse.rs`).
+  surface (quarters, the middle, a band), never all of it at once (`src/ui/rehearse.rs`); before a drawing's first
+  view its parts are drawn one per step, since the renderer makes each kind of node's GL programs (3 to 8 ms each)
+  the first time it draws one. Measured 2026-11-24 at idle (release, load 1.3 to 1.5): the longest steps went from
+  43, 41 and 35 ms to 35, 29 and 26 ms (a part that still meets several new programs, the switcher's preparation,
+  the dock's quarters of All applications); steps over 10 ms are each a first drawing's programs.
 * **Start-up beside the main thread** (`src/preload.rs`): with the owner's icon theme, GTK's first icon lookup
   indexes Papirus-Dark and every theme it inherits (Papirus, breeze-dark, breeze, Adwaita, hicolor), about 470 ms
   of CPU (perf, the main thread before its first key); GTK's application start-up made that lookup on the main
@@ -192,3 +197,123 @@ full-size captures) median 14.4 / worst 60.4 ms. Keys after start: at 0.2 s 167 
 being made), at 0.5 s 4 to 58 ms but the switcher 154, at 1 s up to 104 ms (the switcher), at 2 s all at most
 45 ms. Memory: 149 MB resident after use, 171 MB after the switcher at 2560 x 1600 (370 MB before). Transition:
 16.3 ms median frame, worst 19.2.
+
+## Screenshots and screen recording (new, docs/native/screenshots.md)
+
+Built in the desktop process (`crates/neodesk-shell/src/screenshot`) to the design agreed with the owner on
+2026-11-23; there is no Python reference.
+
+* **Keys**: `neodesk screenshot screen|selection|toolbar|window|stop`, bound by NeoDesk itself among its own keys in
+  the generated `hyprland-settings.lua` (Alt+Shift+Super+3, 4, 5 and Print Screen), through the one store of
+  NeoDesk's Hyprland settings that binds the dock key (Settings' thread, or the process when Settings has none). A
+  start that finds them bound changes nothing and does not reload Hyprland.
+* **The frozen screen**: a key copies every output at once with wlr-screencopy on a connection and thread of the
+  process's own (`wayland.rs`; no `grim`), without the pointer, while the windows and the pointer are asked of
+  Hyprland beside it (`windows.rs`). The copy goes into a buffer on the GPU (`gpu.rs`: libgbm allocates a linear
+  buffer, exported as a DMA-BUF and handed to the compositor through linux-dmabuf) and GTK shows that buffer as it is
+  (`GdkDmabufTextureBuilder`): the compositor blits instead of reading the screen back, nothing is read or uploaded
+  on the key's path, and the pixels are read back (a mapping of the DMA-BUF) only on the save worker. Where there is
+  no GPU buffer (no linux-dmabuf, no render node, a compositor rendering in software, a turned output, a buffer the
+  compositor or GTK will not take) the copy goes into shared memory as before. One overlay layer surface per output
+  shows its picture as a texture drawn one texture pixel to one device pixel: the screen looks exactly as it did (0
+  pixels differ in the tests, both ways), and what is saved is what was on screen at the key. A floating thumbnail is
+  taken off the screen (and the compositor has taken that in) before the copy, so it is never in a picture.
+* **Selection** (`select.rs`, plain state): every point snaps to a device pixel's edge of the output it is on, at any
+  scale; a picture is made at the highest scale of the outputs it covers (a lower-scale output's pixels are
+  repeated), each pixel the source pixel under its centre (`pixels.rs`). A rectangle stays to be moved and resized
+  (size shown in pixels, Cancel and Capture beside it, Enter or a double click takes it); Space picks a window
+  (Hyprland's frame of the window under the pointer, special workspace and floating windows on top); the lasso keeps
+  the pixels whose centres are inside the outline (non-zero winding) and makes the rest transparent.
+* **A window alone** (owner, 2026-11-24): a window picked with Space, in the toolbar's window mode or by
+  `neodesk screenshot window` is copied by itself with Hyprland's toplevel export (`protocols.rs`, generated from
+  `protocols/hyprland-toplevel-export-v1.xml`), at its output's scale: another window or a panel over it is not in
+  its picture, as on macOS. Where the compositor has no such protocol (Sway, the test compositor) the window is its
+  frame cut from the frozen screen.
+* **All screens** (owner, 2026-11-24): one file per screen, as macOS saves them, `… (1).png`, `… (2).png` left to
+  right, each at its own scale; the clipboard and the thumbnail have the pointer's screen's.
+* **Saving**: on one worker thread, the cut, then GTK's own PNG writer (in process), written owner-only through a
+  temporary file renamed into place, named `Screenshot YYYY-MM-DD at HH.MM.SS.png` for the moment of the key (` (2)`
+  for a second in the same second). The clipboard gets the PNG through wlr-data-control from the capture thread, so
+  no focus is needed and no `wl-copy` runs; it is served until another copy replaces it, and withdrawn when the
+  capture is swiped away.
+* **Thumbnail** (`thumbnail.rs`): its own small overlay layer surface bottom right, never taking the keyboard; its
+  picture is made at the output's device pixels (sharp at 2x). Click opens the picture in NeoDesk's image viewer (a
+  video in the default player), a drag offers the file (a file list: `text/uri-list`), a two-finger swipe right
+  deletes it; it goes after 5 s, not while the pointer is on it.
+* **Toolbar** (`toolbar.rs`): macOS's layout with its icons drawn in code (the same under any icon theme), frosted
+  glass in the theme, every control named for assistive technology; it remembers its mode, region and screens choice
+  for the next opening, and the sound in `[screenshots] sound`.
+* **Recording** (`record.rs`): `wf-recorder` records (an output, or a region as `x,y WxH`), with PulseAudio's
+  `@DEFAULT_MONITOR@` or `@DEFAULT_SOURCE@`; for both sounds `ffmpeg` records the microphone beside it and mixes it in
+  when the recording stops (the video copied). Each program gets SIGINT if the process dies, so its file is
+  finished. While it runs, `$XDG_RUNTIME_DIR/neodesk-recording.json` holds its start; the bar
+  (`crates/neodesk-bar/src/recording.rs`) shows a red dot and the time recorded, first on the right, and a click asks
+  the desktop process to stop. Why programs: recording is a video encoder fed by screencopy for as long as it runs;
+  `wf-recorder` is exactly that, on the same protocol, and installed.
+* **Ahead of the first key**: the warm-up queue starts the capture thread and its connection, realizes every
+  output's surface and the thumbnail's, and draws the toolbar and a texture once offscreen. Nothing is copied ahead.
+* **Certified by** `tests/ui/test_shell_screenshot.py` (every mode against `grim`'s copy of a patterned screen at 1x,
+  2x, two outputs and mixed scales; the clipboard by `wl-paste`; the thumbnail's click, drag into a test app,
+  swipe and timeout; recording with stand-in programs and with the real `wf-recorder`), `test_bar_recording.py`,
+  `test_shell_screenshot_goldens.py` (overlay, toolbar and thumbnail in five themes at 1x and 2x), the glass audit
+  (`test_glass.py`: the toolbar and the thumbnail), unit tests in each module and red drills.
+
+Measured 2026-11-23, before the copy was kept on the GPU: key to the overlay's first frame median 76.7, p95 126.8 ms,
+over the 50 ms budget; one opening was the compositor copying the output into shared memory (42 ms: its read back
+from the GPU), reading that copy (13 ms) and GTK's first frame uploading the 16 MB picture (19 ms).
+
+Measured 2026-11-24 (`python -m tests.ui.screenshot_measure [--outputs 2]`, release build, the headless compositor on
+this machine's GPU, 20 openings alternating selection and toolbar, then the toolbar once more after 20 s without a
+key; reports/screenshot-measurements.json and screenshot-measurements-2.json), every copy kept on the GPU:
+
+| Outputs | Load | First key | Median | p95 | Worst (the key after the pause included) |
+|---|---|---|---|---|---|
+| 2560 x 1600 at 2 | 1.36 to 1.49 | 7.6 ms | 17.6 ms | 22.7 ms | 29.2 ms |
+| that and 1920 x 1080 at 1 (the owner's) | 1.33 to 1.47 | 7.3 ms | 25.0 ms | 32.0 ms | 34.0 ms |
+
+Traced, an opening is now: the compositor's offer (0.1 to 0.8 ms), the GPU buffer allocated (1.6 to 2 ms, up to 8 ms
+under load), the compositor's blit at its next frame (up to a refresh, 16.7 ms at 60 Hz), the overlay presented
+(1 to 2 ms, the toolbar 4 to 6) and its first frame (0.5 to 3 ms, the toolbar 2 to 8 in the test compositor, which
+blurs the glass in GTK; Hyprland blurs it itself). A key more than 15 s after the last had been 60 to 100 ms: GTK's
+renderer drops what it made and has not used for 15 s, its GL programs too, so the toolbar's first frame made seven
+again (`GSK_DEBUG=shaders`); the process now has it keep them an hour (`memory.rs`, `GSK_CACHE_TIMEOUT`; textures
+whose `GdkTexture` is gone are still collected before the next frame). At rest the capture thread made 0 wakeups in
+10 s before and after 41 captures. Memory: 41 captures leave the anonymous memory within 3 MB of where it was (58.2 MB
+before, 61.0 after; the pictures are on the GPU and freed with their textures).
+
+## Wave 3 follow-up: four defects and the resting orb (2026-11-23)
+
+* **Glass is always frosted.** GTK hands a glass panel's `backdrop-filter: blur()` to the compositor only from a
+  radius of 10 px: on the owner's Hyprland 0.57.1 with GTK 4.24.1 the glass audit (`tests/ui/test_glass.py`) found
+  0 to 9 px clear (sharp share 1.01) and 10 px and above frosted alike (0.01 to 0.04), whatever Hyprland's own blur
+  size. `[appearance] glass_blur` therefore starts at 10; a file holding less is read as 10 with a warning naming
+  the file, line and key (the bar and the desktop still start), and `neodesk config check` reports it.
+* **Brightness belongs to one screen.** Display's Brightness row changes the backlight, which lights one screen: the
+  connector a raw backlight sits in, else (ACPI, firmware, platform backlights, as the owner's `acpi_video0`) the
+  built-in eDP/LVDS/DSI screen. The row shows only while that screen is the one chosen under "Screen".
+* **One keep awake.** The bar's power flyout and Settings' Power page use one implementation
+  (`neodesk_services::keep_awake`, `neodesk.keep_awake`) whose state is the user unit keep-awake.service: either shows
+  and changes it, an open page follows it at once, and it outlives the desktop process. Settings' switch is the
+  flyout's "Until I turn it off" with its lid choice. `tests/ui/test_keep_awake.py` drives the bar and Settings as
+  two processes on a stand-in systemd user manager (`tests/systemd_user_template.py`).
+* **Checked checks and radios** on NeoDesk's glass take the theme accent: GTK 4.24 paints them with a gradient image
+  over the colour, which the theme now clears (`tests/ui/test_check_colours.py`).
+* **Idle CPU is the resting orb.** With the orb still (`animations = "off"`) the resting process uses 0.05 % CPU and
+  under one wakeup a second; with it breathing at its 20 frames a second, 1.4 to 5 % and about 40 to 50 wakeups,
+  the same binary varying from run to run on an idle machine, one output or two alike
+  (`reports/idle-cpu-2026-11-23.json`, `python -m tests.ui.idle_probe`). Each frame is one GTK frame of the dock
+  surface (only the orb's 40 x 40 pixels damaged) and the GLArea's own pass; neither a graphics offload nor drawing
+  the orb into a texture of its own was cheaper.
+* **The orb stops when it cannot be seen** (owner, 2026-11-24: "stop when not seen"). It keeps its look and 20 frames
+  a second whenever it can be seen, and draws no frame at all while its output is off (DPMS, idle blanking), the
+  session is locked, or a fullscreen window covers the resting dock on its output (the open dock is on the overlay
+  layer, over it); it moves on at once when it can be seen again. What can be seen is followed from the compositor's
+  events, never asked again and again (`neodesk_services::compositor::sight`): each output's power from
+  wlr-output-power-management's `mode` events (Hyprland's event socket says nothing of DPMS), the lock from Hyprland's
+  lock notifier (hyprlock tells logind nothing: its `LockedHint` stays false), fullscreen windows from Hyprland's
+  events (a window made fullscreen, a workspace shown, a window opened, closed or moved: its windows and outputs
+  read once after each). Only the dock's own output counts. On the nested Hyprland (`tests/ui/test_shell_orb_unseen.py`,
+  `python -m tests.ui.orb_unseen_measure`, release, load 1.36 to 1.48, 15 s each; reports/orb-unseen-measurements.json):
+  seen 3.2 % CPU, 98 wakeups a second, 20 frames a second; screen off 0.27 %, 0.7 wakeups, no frame; locked 0.07 %,
+  0.7, none; under a fullscreen window 0.07 %, 1.1, none; seen again 2.1 %, 102, 19.9 frames a second. The Python dock
+  (the reference) keeps drawing: following these states needs Wayland protocols PyGObject does not reach.

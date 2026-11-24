@@ -1,0 +1,466 @@
+//! Whether anything on an output can be seen: the output's power (DPMS, idle blanking), the session lock, and a
+//! fullscreen window covering the output's panels. Followed from the compositor's own events, never asked again
+//! and again, so following costs nothing while nothing changes.
+//!
+//! * Power: wlr-output-power-management's `mode` event for each output (Hyprland sends it whenever an output's DPMS
+//!   changes, through its `dpms` dispatcher or another client). Hyprland's event socket says nothing of DPMS.
+//! * The lock: Hyprland's lock notifier (`protocols/hyprland-lock-notify-v1.xml`, the protocol hypridle follows),
+//!   `locked` once the lock screen is shown on every output, `unlocked` once it is gone. Neither hyprlock nor
+//!   Hyprland tells logind (its `LockedHint` stays false), so logind is not asked.
+//! * Fullscreen: Hyprland's events that can change which windows are shown where (a window made fullscreen, a
+//!   workspace shown, a window opened, closed or moved), after which its windows and outputs are read once.
+//!
+//! The two Wayland protocols are read on a connection of this process's own, its socket watched by the main loop
+//! (no thread, no timer): a compositor without them (Sway, the test compositor, has power management but no lock
+//! notifier) simply never reports that state.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::fd::{AsFd, AsRawFd};
+use std::rc::{Rc, Weak};
+
+use serde_json::Value;
+use wayland_client::backend::WaylandError;
+use wayland_client::protocol::{wl_output, wl_registry};
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
+use wayland_protocols_wlr::output_power_management::v1::client::{
+    zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1,
+    zwlr_output_power_v1::{self, ZwlrOutputPowerV1},
+};
+
+use self::protocol::{
+    hyprland_lock_notification_v1::{self, HyprlandLockNotificationV1},
+    hyprland_lock_notifier_v1::HyprlandLockNotifierV1,
+};
+use super::Hyprland;
+use crate::listeners::{Changed, Coalesce, Listeners};
+use crate::log;
+
+#[allow(missing_docs, clippy::all, clippy::pedantic, unused_qualifications, unused_imports)] // generated code
+mod protocol {
+    //! Hyprland's lock notifier (hyprwm/hyprland-protocols, BSD-3-Clause, its notice kept in the file).
+    use wayland_client;
+    use wayland_client::protocol::*;
+
+    pub mod __interfaces {
+        use wayland_client::backend as wayland_backend;
+        use wayland_client::protocol::__interfaces::*;
+        wayland_scanner::generate_interfaces!("protocols/hyprland-lock-notify-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_client_code!("protocols/hyprland-lock-notify-v1.xml");
+}
+
+const OUTPUT_VERSION: u32 = 4; // `name`
+const POWER_VERSION: u32 = 1;
+const LOCK_VERSION: u32 = 1;
+/// Hyprland's events after which the fullscreen windows are read again (each matched as part of the event's name,
+/// so the v2 forms count too).
+pub const FULLSCREEN_EVENTS: [&str; 9] = [
+    "fullscreen",
+    "workspace",
+    "focusedmon",
+    "activespecial",
+    "openwindow",
+    "closewindow",
+    "movewindow",
+    "monitoradded",
+    "monitorremoved",
+];
+/// Hyprland's fullscreen mode that covers the panels (1 is "maximised", which leaves them shown).
+const FULLSCREEN_MODE: i64 = 2;
+
+/// What can be seen, followed from the compositor.
+#[derive(Clone)]
+pub struct Sight(Rc<Inner>);
+
+struct Inner {
+    wayland: RefCell<Option<(Connection, EventQueue<State>)>>,
+    state: RefCell<State>,
+    fullscreen: RefCell<BTreeSet<String>>,
+    hyprland: Option<Hyprland>,
+    listeners: Listeners,
+    watch: RefCell<Option<glib::SourceId>>,
+}
+
+#[derive(Default)]
+struct State {
+    power: Option<ZwlrOutputPowerManagerV1>,
+    outputs: Vec<Output>,
+    lock: Option<HyprlandLockNotificationV1>,
+    locked: bool,
+}
+
+struct Output {
+    global: u32,
+    proxy: wl_output::WlOutput,
+    name: String,
+    power: Option<ZwlrOutputPowerV1>,
+    off: bool,
+}
+
+/// What the state says, to tell whether an event changed it.
+#[derive(PartialEq, Eq)]
+struct Seen {
+    locked: bool,
+    off: BTreeMap<String, bool>,
+}
+
+impl State {
+    fn seen(&self) -> Seen {
+        Seen { locked: self.locked, off: self.outputs.iter().map(|o| (o.name.clone(), o.off)).collect() }
+    }
+
+    fn follow_power(&mut self, handle: &QueueHandle<Self>) {
+        let Some(manager) = &self.power else { return };
+        for output in &mut self.outputs {
+            if output.power.is_none() {
+                output.power = Some(manager.get_output_power(&output.proxy, handle, output.global));
+            }
+        }
+    }
+}
+
+impl Sight {
+    /// Follow the compositor of this session (`WAYLAND_DISPLAY`), and its windows through `hyprland` when it is
+    /// Hyprland (its event connection is shared with whoever else follows it).
+    #[must_use]
+    pub fn follow(hyprland: Option<Hyprland>) -> Self {
+        let sight = Self(Rc::new(Inner {
+            wayland: RefCell::new(None),
+            state: RefCell::new(State::default()),
+            fullscreen: RefCell::new(BTreeSet::new()),
+            hyprland,
+            listeners: Listeners::default(),
+            watch: RefCell::new(None),
+        }));
+        sight.connect();
+        sight.follow_hyprland();
+        sight
+    }
+
+    /// Call `changed` whenever what can be seen changes.
+    pub fn connect_changed(&self, changed: Changed) {
+        self.0.listeners.add(changed);
+    }
+
+    /// Whether the session is locked (the lock screen covers every output).
+    #[must_use]
+    pub fn locked(&self) -> bool {
+        self.0.state.borrow().locked
+    }
+
+    /// Whether the output called `name` is powered off (DPMS).
+    #[must_use]
+    pub fn powered_off(&self, name: &str) -> bool {
+        self.0.state.borrow().outputs.iter().any(|o| o.name == name && o.off)
+    }
+
+    /// Whether a fullscreen window covers the panels of the output called `name`.
+    #[must_use]
+    pub fn fullscreen(&self, name: &str) -> bool {
+        self.0.fullscreen.borrow().contains(name)
+    }
+
+    fn connect(&self) {
+        let made = Connection::connect_to_env().map_err(|err| err.to_string()).and_then(|connection| {
+            let mut queue = connection.new_event_queue::<State>();
+            connection.display().get_registry(&queue.handle(), ());
+            let mut state = self.0.state.borrow_mut();
+            // the globals, then the outputs' names and power and the lock's state
+            for _ in 0..2 {
+                queue.roundtrip(&mut *state).map_err(|err| err.to_string())?;
+            }
+            Ok((connection, queue))
+        });
+        let (connection, queue) = match made {
+            Ok(made) => made,
+            Err(problem) => return log::warn(&format!("cannot follow the screens' power and the lock: {problem}")),
+        };
+        let fd = connection.as_fd().as_raw_fd();
+        self.0.wayland.replace(Some((connection, queue)));
+        let weak = Rc::downgrade(&self.0);
+        let condition = glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR;
+        let source = glib_unix::unix_fd_add_local(fd, condition, move |_, condition| {
+            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            Self(inner).read(condition)
+        });
+        self.0.watch.replace(Some(source));
+    }
+
+    /// The connection has something to read (or ended).
+    fn read(&self, condition: glib::IOCondition) -> glib::ControlFlow {
+        let before = self.0.state.borrow().seen();
+        let going = {
+            let mut wayland = self.0.wayland.borrow_mut();
+            let Some((connection, queue)) = wayland.as_mut() else { return glib::ControlFlow::Break };
+            let mut state = self.0.state.borrow_mut();
+            let read = queue.prepare_read().map_or(Ok(0), wayland_client::backend::ReadEventsGuard::read);
+            let read = match read {
+                Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => Ok(0),
+                other => other,
+            };
+            let dispatched = read.and_then(|_| {
+                queue.dispatch_pending(&mut *state).map_err(|err| match err {
+                    wayland_client::DispatchError::Backend(backend) => backend,
+                    wayland_client::DispatchError::BadMessage { .. } => {
+                        WaylandError::Io(std::io::Error::other(err.to_string()))
+                    }
+                })
+            });
+            let flushed = dispatched.and_then(|_| match connection.flush() {
+                Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
+                other => other,
+            });
+            match flushed {
+                Ok(()) if !condition.intersects(glib::IOCondition::HUP | glib::IOCondition::ERR) => true,
+                Ok(()) => false,
+                Err(problem) => {
+                    log::warn(&format!("stopped following the screens' power and the lock: {problem}"));
+                    false
+                }
+            }
+        };
+        if !going {
+            self.0.wayland.replace(None);
+            self.0.watch.replace(None);
+        }
+        if self.0.state.borrow().seen() != before {
+            self.0.listeners.notify();
+        }
+        if going { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+    }
+
+    fn follow_hyprland(&self) {
+        let Some(hyprland) = self.0.hyprland.clone() else { return };
+        self.read_fullscreen(&hyprland);
+        let weak: Weak<Inner> = Rc::downgrade(&self.0);
+        let again = Coalesce::new(Rc::new(move || {
+            if let Some(inner) = weak.upgrade()
+                && let Some(hyprland) = inner.hyprland.clone()
+            {
+                Self(inner).read_fullscreen(&hyprland);
+            }
+        }));
+        hyprland.listen(Rc::new(move |event, _data| {
+            if FULLSCREEN_EVENTS.iter().any(|e| event.contains(e)) {
+                again.poke();
+            }
+        }));
+    }
+
+    fn read_fullscreen(&self, hyprland: &Hyprland) {
+        let ask = |request: &str| hyprland.request(request).map_err(|err| err.to_string());
+        let found = ask("j/clients").and_then(|clients| ask("j/monitors").map(|monitors| covered(&clients, &monitors)));
+        let found = match found {
+            Ok(found) => found,
+            Err(problem) => {
+                log::warn(&format!("cannot read Hyprland's fullscreen windows: {problem}"));
+                return;
+            }
+        };
+        if *self.0.fullscreen.borrow() != found {
+            self.0.fullscreen.replace(found);
+            self.0.listeners.notify();
+        }
+    }
+}
+
+/// The outputs whose panels a fullscreen window covers, from Hyprland's `j/clients` and `j/monitors`: an output
+/// shows its active workspace and its special workspace (over it); a window there in fullscreen mode covers the
+/// panels under the overlay layer (maximised windows leave them shown). Nonsense reads as no window.
+#[must_use]
+pub fn covered(clients: &str, monitors: &str) -> BTreeSet<String> {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
+    let id = |value: &Value, key: &str| value.get(key).and_then(|w| w.get("id")).and_then(Value::as_i64);
+    let clients = parse(clients);
+    let fullscreen: Vec<i64> = clients
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c.get("mapped").and_then(Value::as_bool).unwrap_or(false))
+        .filter(|c| c.get("fullscreen").and_then(Value::as_i64) == Some(FULLSCREEN_MODE))
+        .filter_map(|c| id(c, "workspace"))
+        .collect();
+    parse(monitors)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            [id(m, "activeWorkspace"), id(m, "specialWorkspace")]
+                .into_iter()
+                .flatten()
+                .any(|shown| shown != 0 && fullscreen.contains(&shown))
+        })
+        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_owned))
+        .collect()
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for State {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_registry::Event::Global { name, interface, version } => match interface.as_str() {
+                "wl_output" if version >= OUTPUT_VERSION => {
+                    let proxy = registry.bind(name, OUTPUT_VERSION, handle, ());
+                    state.outputs.push(Output { global: name, proxy, name: String::new(), power: None, off: false });
+                    state.follow_power(handle);
+                }
+                "zwlr_output_power_manager_v1" => {
+                    state.power = Some(registry.bind(name, POWER_VERSION, handle, ()));
+                    state.follow_power(handle);
+                }
+                "hyprland_lock_notifier_v1" => {
+                    let notifier: HyprlandLockNotifierV1 = registry.bind(name, LOCK_VERSION, handle, ());
+                    state.lock = Some(notifier.get_lock_notification(handle, ()));
+                }
+                _ => {}
+            },
+            wl_registry::Event::GlobalRemove { name } => {
+                if let Some(index) = state.outputs.iter().position(|o| o.global == name) {
+                    let output = state.outputs.remove(index);
+                    if let Some(power) = output.power {
+                        power.destroy();
+                    }
+                    output.proxy.release();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for State {
+    fn event(
+        state: &mut Self,
+        proxy: &wl_output::WlOutput,
+        event: wl_output::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event
+            && let Some(output) = state.outputs.iter_mut().find(|o| o.proxy == *proxy)
+        {
+            output.name = name;
+        }
+    }
+}
+
+impl Dispatch<ZwlrOutputPowerV1, u32> for State {
+    fn event(
+        state: &mut Self,
+        power: &ZwlrOutputPowerV1,
+        event: zwlr_output_power_v1::Event,
+        global: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(output) = state.outputs.iter_mut().find(|o| o.global == *global) else { return };
+        match event {
+            zwlr_output_power_v1::Event::Mode { mode } => {
+                output.off = matches!(mode, WEnum::Value(zwlr_output_power_v1::Mode::Off));
+            }
+            zwlr_output_power_v1::Event::Failed => {
+                // the compositor will not tell this output's power (another client controls it): it counts as on
+                log::warn(&format!("the power of {} cannot be followed", output.name));
+                output.off = false;
+                power.destroy();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<HyprlandLockNotificationV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &HyprlandLockNotificationV1,
+        event: hyprland_lock_notification_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            hyprland_lock_notification_v1::Event::Locked => state.locked = true,
+            hyprland_lock_notification_v1::Event::Unlocked => state.locked = false,
+        }
+    }
+}
+
+impl Dispatch<ZwlrOutputPowerManagerV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrOutputPowerManagerV1,
+        _: <ZwlrOutputPowerManagerV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<HyprlandLockNotifierV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &HyprlandLockNotifierV1,
+        _: <HyprlandLockNotifierV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn monitor(name: &str, active: i64, special: i64) -> Value {
+        json!({"name": name, "activeWorkspace": {"id": active}, "specialWorkspace": {"id": special}})
+    }
+
+    fn client(workspace: i64, fullscreen: i64, mapped: bool) -> Value {
+        json!({"workspace": {"id": workspace}, "fullscreen": fullscreen, "mapped": mapped})
+    }
+
+    #[test]
+    fn a_fullscreen_window_covers_the_output_whose_workspace_it_is_on() {
+        let monitors = json!([monitor("eDP-1", 1, 0), monitor("DP-1", 2, 0)]).to_string();
+        let clients = json!([client(1, 0, true), client(2, 2, true)]).to_string();
+        assert_eq!(covered(&clients, &monitors), BTreeSet::from(["DP-1".to_owned()]));
+    }
+
+    #[test]
+    fn a_maximised_or_hidden_or_unmapped_window_covers_nothing() {
+        let monitors = json!([monitor("eDP-1", 1, 0)]).to_string();
+        let maximised = json!([client(1, 1, true)]).to_string();
+        assert!(covered(&maximised, &monitors).is_empty(), "maximised leaves the panels shown");
+        let elsewhere = json!([client(3, 2, true)]).to_string();
+        assert!(covered(&elsewhere, &monitors).is_empty(), "on a workspace not shown");
+        let unmapped = json!([client(1, 2, false)]).to_string();
+        assert!(covered(&unmapped, &monitors).is_empty());
+    }
+
+    #[test]
+    fn a_fullscreen_window_on_the_shown_special_workspace_covers_its_output() {
+        let monitors = json!([monitor("eDP-1", 1, -98)]).to_string();
+        let clients = json!([client(-98, 2, true)]).to_string();
+        assert_eq!(covered(&clients, &monitors), BTreeSet::from(["eDP-1".to_owned()]));
+    }
+
+    #[test]
+    fn nonsense_answers_cover_nothing() {
+        assert!(covered("Hyprland is not answering", "[]").is_empty());
+        assert!(covered("[]", "{").is_empty());
+    }
+}

@@ -13,10 +13,35 @@ use std::collections::VecDeque;
 /// One step of start-up work.
 pub type Step = Box<dyn FnOnce()>;
 
+/// What a step that does not name itself is called in its trace line.
+pub const UNNAMED: &str = "unnamed";
+
 thread_local! {
     static QUEUE: RefCell<VecDeque<Step>> = RefCell::default();
     static RUNNING: Cell<bool> = const { Cell::new(false) };
     static AFTER: RefCell<Vec<Step>> = RefCell::default();
+    /// The name of the step under way (its trace line says how long that step took).
+    static NAME: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Name the step under way: its trace line (`NEODESK_TRACE`) says what it did.
+pub fn name(what: impl Into<String>) {
+    NAME.with(|name| *name.borrow_mut() = what.into());
+}
+
+/// `step`, named `what` in its trace line.
+pub fn named(what: impl Into<String>, step: impl FnOnce() + 'static) -> Step {
+    let what = what.into();
+    Box::new(move || {
+        name(what);
+        step();
+    })
+}
+
+/// The name the step that just ran gave itself ([`UNNAMED`] when it gave none); cleared for the next.
+fn take_name() -> String {
+    let taken = NAME.with(|name| std::mem::take(&mut *name.borrow_mut()));
+    if taken.is_empty() { UNNAMED.to_owned() } else { taken }
 }
 
 /// Queue `steps` after the steps already queued.
@@ -66,8 +91,10 @@ fn schedule() {
         if let Some(step) = step {
             let begun = std::time::Instant::now();
             step();
+            let what = take_name();
             if crate::trace::enabled() {
-                crate::trace::startup(&format!("warm-up step: {:.1} ms", begun.elapsed().as_secs_f64() * 1000.0));
+                let ms = begun.elapsed().as_secs_f64() * 1000.0;
+                crate::trace::startup(&format!("warm-up step: {ms:.1} ms: {what}"));
             }
         }
         if pending() {
@@ -90,7 +117,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use super::{Step, add, after_all, next, pending, then};
+    use super::{Step, UNNAMED, add, after_all, name, named, next, pending, take_name, then};
 
     type Seen = Rc<RefCell<Vec<&'static str>>>;
 
@@ -155,6 +182,16 @@ mod tests {
             let seen = Rc::clone(seen);
             after_all(move || seen.borrow_mut().push("alone"));
         })
+    }
+
+    #[test]
+    fn a_step_names_itself_and_the_next_starts_unnamed() {
+        named("the launcher: prepared", || {})();
+        assert_eq!(take_name(), "the launcher: prepared");
+        assert_eq!(take_name(), UNNAMED, "a name is the one step's");
+        name("a view drawn ahead");
+        name("its second part"); // the last name given is the step's
+        assert_eq!(take_name(), "its second part");
     }
 
     #[test]

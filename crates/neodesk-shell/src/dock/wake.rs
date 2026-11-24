@@ -24,6 +24,23 @@ pub const REST: Look = Look { scale: REST_SCALE, opacity: REST_OPACITY };
 /// Fully awake.
 pub const AWAKE: Look = Look { scale: 1.0, opacity: 1.0 };
 
+/// The layer the dock's surface is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockLayer {
+    /// At rest: the top layer, under a fullscreen window.
+    Top,
+    /// Open, or with All applications: the overlay layer, over a fullscreen window.
+    Overlay,
+}
+
+/// Whether the orb can be seen, and so is drawn (owner, 2026-11-24: "stop when not seen"): not while the session is
+/// locked, nor while its output is powered off, nor while a fullscreen window there covers the dock, which it does
+/// only on the top layer.
+#[must_use]
+pub fn orb_seen(locked: bool, output_off: bool, fullscreen_on_output: bool, layer: DockLayer) -> bool {
+    !(locked || output_off || (fullscreen_on_output && layer == DockLayer::Top))
+}
+
 /// The orb's look with the pointer `distance` px from its centre (None: the pointer is elsewhere).
 #[must_use]
 pub fn look(distance: Option<f64>, wake_distance: f64, orb_radius: f64) -> Look {
@@ -37,6 +54,17 @@ pub fn look(distance: Option<f64>, wake_distance: f64, orb_radius: f64) -> Look 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_orb_is_seen_unless_locked_off_or_under_a_fullscreen_window() {
+        assert!(orb_seen(false, false, false, DockLayer::Top), "at rest on a lit, unlocked screen");
+        assert!(!orb_seen(true, false, false, DockLayer::Top), "the lock screen covers it");
+        assert!(!orb_seen(false, true, false, DockLayer::Top), "its screen is off");
+        assert!(!orb_seen(false, true, false, DockLayer::Overlay), "its screen is off, open or not");
+        assert!(!orb_seen(false, false, true, DockLayer::Top), "a fullscreen window covers the resting dock");
+        assert!(orb_seen(false, false, true, DockLayer::Overlay), "the open dock is over the fullscreen window");
+        assert!(!orb_seen(true, false, true, DockLayer::Overlay), "but not over the lock screen");
+    }
 
     #[test]
     fn far_away_rests_and_at_the_edge_is_awake() {

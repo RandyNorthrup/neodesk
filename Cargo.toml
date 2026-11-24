@@ -52,6 +52,11 @@ zbus = { version = "5", default-features = false, features = ["async-io"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 futures-channel = "0.3"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# Screenshots on Hyprland: its own protocols (one window alone; the session lock) generated from their XML as the
+# wayland-protocols crates generate theirs, and linux-dmabuf for buffers on the GPU.
+wayland-scanner = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+bitflags = "2"
 # File Explorer (crates/neodesk-explorer*) compares names as Files does under .NET: ICU's collation at secondary
 # strength (CompareOptions.IgnoreCase), .NET's character classes (Unicode general categories) and its invariant
 # simple case mapping. ICU4X is ICU's own Rust implementation with the same CLDR data, compiled in (Unicode-3.0).

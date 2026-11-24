@@ -54,6 +54,8 @@ struct Inner {
     message: gtk::Label,
     send: Send,
     widgets: RefCell<HashMap<ControlId, Widget>>,
+    /// The sliders' rows, shown or hidden by what each reads ([`Value::Hidden`]).
+    slider_rows: RefCell<HashMap<ControlId, gtk::Box>>,
     /// The text fields, to tell Settings' thread which are being typed in.
     entries: RefCell<Vec<(ControlId, gtk::Entry)>>,
     /// Changes sent and not yet answered, by control.
@@ -88,6 +90,7 @@ impl Page {
                 message,
                 send,
                 widgets: RefCell::new(HashMap::new()),
+                slider_rows: RefCell::new(HashMap::new()),
                 entries: RefCell::new(Vec::new()),
                 in_flight: RefCell::new(HashMap::new()),
                 expected: RefCell::new(VecDeque::new()),
@@ -244,6 +247,9 @@ impl Page {
             problems.extend(problem);
             return;
         }
+        if let Some(row) = self.inner.slider_rows.borrow().get(&id) {
+            row.set_visible(!matches!(value, Value::Hidden));
+        }
         let changing = self.changing(id);
         let widgets = self.inner.widgets.borrow();
         let Some(widget) = widgets.get(&id) else { return };
@@ -326,6 +332,9 @@ impl Page {
         let description = (!control.description.is_empty()).then_some(control.description.as_str());
         a11y::name(&widget, &control.label, description);
         row.append(&widget);
+        if matches!(control.kind, Kind::Slider { .. }) {
+            self.inner.slider_rows.borrow_mut().insert(control.id, row.clone());
+        }
         row
     }
 

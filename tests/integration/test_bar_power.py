@@ -13,6 +13,7 @@ import pytest
 from dbusmock import DBusTestCase
 from gi.repository import Gio
 
+from neodesk import keep_awake
 from neodesk.bar import power
 from neodesk.bar.flyouts import battery
 from tests.integration import bar_native
@@ -133,7 +134,7 @@ def test_without_upower_the_kernel_is_read(tmp_path: Path) -> None:
 @pytest.mark.parametrize("implementation", ["python", "native"])
 def test_keep_awake_follows_its_unit_and_starts_and_stops_it(buses: Buses, tmp_path: Path, implementation: str) -> None:
     systemd = buses.mock(SYSTEMD_MOCK, "/org/freedesktop/systemd1", system=False)
-    systemd.AddMockUnit(power.KEEP_AWAKE_UNIT)
+    systemd.AddMockUnit(keep_awake.KEEP_AWAKE_UNIT)
     state_file, lid_file = tmp_path / "keep-awake.json", tmp_path / "keep-awake-lid"
     state_file.write_text(json.dumps({"until": None, "lid": True, "choice": None}), encoding="utf-8")
     if implementation == "native":
@@ -143,7 +144,7 @@ def test_keep_awake_follows_its_unit_and_starts_and_stops_it(buses: Buses, tmp_p
         finally:
             native.close()
         return
-    keep_awake_scenario(power.KeepAwake(buses.session, state_file, lid_file), systemd, buses, state_file, lid_file)
+    keep_awake_scenario(keep_awake.KeepAwake(buses.session, state_file, lid_file), systemd, buses, state_file, lid_file)
 
 
 def keep_awake_scenario(awake: Any, systemd: Any, buses: Buses, state_file: Path, lid_file: Path) -> None:  # noqa: ANN401 - either implementation; dbus-python is untyped
@@ -153,12 +154,12 @@ def keep_awake_scenario(awake: Any, systemd: Any, buses: Buses, state_file: Path
         dbus.bus.BusConnection(buses.session_address).get_object(SYSTEMD_MOCK, "/org/freedesktop/systemd1"),
         "org.freedesktop.systemd1.Manager",
     )
-    manager.StartUnit(power.KEEP_AWAKE_UNIT, "replace")  # started elsewhere (the old menu, a terminal)
-    assert spin(lambda: awake.state == power.Awake(None, lid=True, choice=None))  # heard, not asked
+    manager.StartUnit(keep_awake.KEEP_AWAKE_UNIT, "replace")  # started elsewhere (the old menu, a terminal)
+    assert spin(lambda: awake.state == keep_awake.Awake(None, lid=True, choice=None))  # heard, not asked
     awake.start(None, lid=False, choice=HOUR)
     assert spin(lambda: any(call[1] == "StartTransientUnit" for call in systemd.GetCalls()))
     name, _mode, unit_properties, _aux = next(c[2] for c in systemd.GetCalls() if c[1] == "StartTransientUnit")
-    assert name == power.KEEP_AWAKE_UNIT
+    assert name == keep_awake.KEEP_AWAKE_UNIT
     ((_path, argv, _ignore),) = dict(unit_properties)["ExecStart"]
     assert [str(a) for a in argv[1:]] == [
         "--what=idle:sleep",
@@ -177,4 +178,4 @@ def keep_awake_scenario(awake: Any, systemd: Any, buses: Buses, state_file: Path
 
 
 def test_the_unit_path_is_systemds() -> None:
-    assert power.unit_path("keep-awake.service") == "/org/freedesktop/systemd1/unit/keep_2dawake_2eservice"
+    assert keep_awake.unit_path("keep-awake.service") == "/org/freedesktop/systemd1/unit/keep_2dawake_2eservice"

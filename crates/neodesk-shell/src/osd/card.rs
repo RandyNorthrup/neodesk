@@ -304,6 +304,7 @@ impl Osd {
         // the work (it makes most of what every card needs), the others after the other surfaces: all of the card's
         // looks first (some 860 steps) kept the switcher unprepared for 1.7 s after start.
         let step = Box::new(move || {
+            warmup::name("the key OSD: a card laid out");
             Self::with(&weak, |osd| {
                 if osd.inner.window.is_visible() {
                     return; // a card is up: the rest go on once it has gone
@@ -341,7 +342,7 @@ impl Osd {
             }
             hidden
         });
-        let mut steps = crate::ui::rehearse::steps(&renderer, &panel, &wanted);
+        let mut steps = crate::ui::rehearse::steps(&renderer, &panel, &wanted, "a key OSD card");
         let weak = Rc::downgrade(inner);
         steps.push(Box::new(move || {
             Self::with(&weak, |osd| {

@@ -10,6 +10,7 @@ layer_shell.ensure_preloaded()
 
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+from neodesk import keep_awake  # noqa: E402
 from neodesk.bar import power  # noqa: E402
 from neodesk.bar.flyouts import battery, frame  # noqa: E402
 
@@ -31,7 +32,7 @@ def main() -> int:
     source = power.Power(None)
     source.profile, source.on_battery = "balanced", True
     source.battery = {"Percentage": 80.0, "State": 2, "TimeToEmpty": 3600}
-    awake = power.KeepAwake(None, scratch / "state.json", scratch / "lid")
+    awake = keep_awake.KeepAwake(None, scratch / "state.json", scratch / "lid")
     flyout = battery.BatteryFlyout(source, awake, frame.Anchor(monitor, 900, 30, 1280))
     flyout.open()
     loop = GLib.MainLoop()
@@ -44,7 +45,7 @@ def main() -> int:
         after = dict(flyout.menu.spec.info or [])
         print(f"the power mode follows while open: {active(flyout.menu, 'POWER MODE') == ['Performance']}", flush=True)
         print(f"and so does the battery: {before != after and '42%' in ' '.join(after.values())}", flush=True)
-        awake.state = power.Awake(None, lid=False, choice=None)
+        awake.state = keep_awake.Awake(None, lid=False, choice=None)
         for listener in list(awake.listeners):
             listener()
         print(f"and keep awake: {active(flyout.menu, 'KEEP AWAKE') == ['Until I turn it off']}", flush=True)

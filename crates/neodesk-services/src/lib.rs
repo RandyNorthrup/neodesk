@@ -10,6 +10,7 @@ pub mod backlight;
 pub mod capture;
 pub mod compositor;
 pub mod dbus;
+pub mod keep_awake;
 pub mod listeners;
 mod log;
 pub mod nm;

@@ -234,6 +234,7 @@ impl AllApps {
         let display = display.clone();
         vec![
             Box::new(move || {
+                crate::ui::warmup::name("All applications: apps read, front face built");
                 if let Some(inner) = front.upgrade() {
                     let sheet = Self { inner };
                     sheet.read_apps();
@@ -241,6 +242,7 @@ impl AllApps {
                 }
             }),
             Box::new(move || {
+                crate::ui::warmup::name("All applications: back face built, rows fitted");
                 if let Some(inner) = back.upgrade() {
                     let sheet = Self { inner };
                     sheet.sync(BACK);
@@ -248,6 +250,7 @@ impl AllApps {
                 }
             }),
             Box::new(move || {
+                crate::ui::warmup::name("All applications: icons looked up");
                 let Some(inner) = looked_up.upgrade() else { return };
                 let icons = gtk::IconTheme::for_display(&display);
                 let scale = scale();
@@ -264,6 +267,7 @@ impl AllApps {
                 }
             }),
             Box::new(move || {
+                crate::ui::warmup::name("All applications: card measured");
                 if let Some(inner) = measured.upgrade() {
                     let _ = inner.card.measure(gtk::Orientation::Horizontal, -1);
                 }

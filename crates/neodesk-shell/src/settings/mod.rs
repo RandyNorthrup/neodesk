@@ -143,7 +143,7 @@ impl Thread {
         let wake_key = wake_key.to_owned();
         let pages = Box::new(move |desktop: &Rc<Desktop>| {
             let shared = Shared::new(desktop);
-            crate::shell::bind_wake_key(&mut shared.hypr.borrow_mut(), &wake_key);
+            crate::shell::bind_own_keys(&mut shared.hypr.borrow_mut(), &wake_key);
             specs_of(&shared)
         });
         let service = service::Service::start(dirs.clone(), effects, pages)?;

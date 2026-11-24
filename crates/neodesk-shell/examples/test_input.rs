@@ -10,7 +10,9 @@
 //! It reads lines from standard input and answers each with `ok` once the compositor has taken it:
 //! `key NAME` (`Escape`, `Return`, arrows, `Tab`, `BackSpace`, `Home`, `End`, `Page_Up`, `Page_Down`, `Delete`, `F1`-`F12`,
 //! `Menu`, `LaunchA`, `1`-`3`, or one character of the US layout), the same with modifiers held: `ctrl NAME`,
-//! `shift NAME`, `alt NAME`, `ctrl-shift NAME`, `ctrl-alt NAME`, `shift-alt NAME`,
+//! `shift NAME`, `alt NAME`, `ctrl-shift NAME`, `ctrl-alt NAME`, `shift-alt NAME`, `extent W H` (what `move`
+//! positions are fractions of: the outputs' layout; the harness's output by default), `swipe N` (two fingers N
+//! pixels sideways, right when positive),
 //! `type TEXT`, `move X Y` (screen pixels), `press left|right`, `release left|right`, `scroll N` (N wheel notches, down
 //! when positive). The keymap is the US layout,
 //! compiled by `xkbcli`; the screen is taken to be `WIDTH`x`HEIGHT` (the harness's output).
@@ -39,6 +41,8 @@ const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 800;
 /// One wheel notch, in the axis units a mouse wheel sends.
 const WHEEL_STEP: f64 = 15.0;
+/// A touchpad swipe moves this many pixels a frame.
+const SWIPE_STEP: u32 = 10;
 const BUTTON_LEFT: u32 = 0x110;
 const BUTTON_RIGHT: u32 = 0x111;
 
@@ -164,6 +168,18 @@ fn button(name: &str) -> Option<u32> {
     }
 }
 
+/// Two fingers `pixels` sideways on a touchpad (right when positive), in steps, then the fingers lift.
+fn swipe(pointer: &ZwlrVirtualPointerV1, pixels: i32, now: &dyn Fn() -> u32) {
+    for _ in 0..(pixels.unsigned_abs() / SWIPE_STEP) {
+        pointer.axis_source(wl_pointer::AxisSource::Finger);
+        pointer.axis(now(), wl_pointer::Axis::HorizontalScroll, f64::from(SWIPE_STEP) * f64::from(pixels.signum()));
+        pointer.frame();
+    }
+    pointer.axis_source(wl_pointer::AxisSource::Finger);
+    pointer.axis_stop(now(), wl_pointer::Axis::HorizontalScroll);
+    pointer.frame();
+}
+
 fn main() {
     let connection = Connection::connect_to_env().unwrap_or_else(|err| panic!("no Wayland display: {err}"));
     let mut queue = connection.new_event_queue();
@@ -195,6 +211,7 @@ fn main() {
         keyboard.modifiers(0, 0, 0, 0);
     };
     println!("ready");
+    let mut extent = (WIDTH, HEIGHT);
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let words: Vec<&str> = line.splitn(3, ' ').collect();
@@ -229,12 +246,24 @@ fn main() {
             }),
             ["move", x, y] => match (x.parse::<u32>(), y.parse::<u32>()) {
                 (Ok(x), Ok(y)) => {
-                    pointer.motion_absolute(now(), x.min(WIDTH - 1), y.min(HEIGHT - 1), WIDTH, HEIGHT);
+                    let (width, height) = extent;
+                    pointer.motion_absolute(now(), x.min(width - 1), y.min(height - 1), width, height);
                     pointer.frame();
                     true
                 }
                 _ => false,
             },
+            ["extent", width, height] => match (width.parse::<u32>(), height.parse::<u32>()) {
+                (Ok(width), Ok(height)) if width > 0 && height > 0 => {
+                    extent = (width, height); // `move` positions are then fractions of this (outputs, scales)
+                    true
+                }
+                _ => false,
+            },
+            ["swipe", pixels] => pixels.parse::<i32>().is_ok_and(|pixels| {
+                swipe(&pointer, pixels, &now);
+                true
+            }),
             ["scroll", steps] => steps.parse::<i32>().is_ok_and(|steps| {
                 for _ in 0..steps.unsigned_abs() {
                     pointer.axis_source(wl_pointer::AxisSource::Wheel);

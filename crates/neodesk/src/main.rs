@@ -31,6 +31,9 @@ const UI_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const DOCK_ACTIONS: &[&str] = &["wake", "toggle"];
 const SWITCHER_VIEWS: &[&str] = &["grid", "list", "gallery"];
 const CONFIG_ACTIONS: &[&str] = &["check", "show", "path"];
+/// The screenshot keys' actions (docs/native/screenshots.md): the whole screen, a selection (window pick with Space),
+/// the toolbar, the focused window, and stopping a recording (the bar's indicator).
+const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window", "stop"];
 /// The key OSD's actions (`neodesk.osd.keys.ACTIONS`).
 const OSD_ACTIONS: &[&str] = &[
     "brightness-up",
@@ -104,6 +107,9 @@ fn parse(args: &[String]) -> Option<Native> {
         ["settings"] => Native::Surface(Request::new("settings").with("page", "")),
         ["settings", page] if !page.starts_with('-') => Native::Surface(Request::new("settings").with("page", *page)),
         ["osd", action] => Native::Osd(one_of(action, OSD_ACTIONS)?),
+        ["screenshot", action] => {
+            Native::Surface(Request::new("screenshot").with("action", one_of(action, SCREENSHOT_ACTIONS)?))
+        }
         ["launcher", query @ ..] if query.iter().all(|w| !w.starts_with('-')) => {
             Native::Surface(Request::new("launcher").with("query", query.join(" ")))
         }
@@ -311,7 +317,9 @@ fn config_command(dirs: &XdgDirs, action: &str) -> u8 {
         say(&path.display().to_string());
         return EXIT_OK;
     }
-    match config::load(&path) {
+    // check: every value as the schema has it (a value below a raised minimum is an error, not settled)
+    let loaded = if action == "check" { config::load_strict(&path) } else { config::load(&path) };
+    match loaded {
         Err(err) => {
             complain(&err.to_string());
             EXIT_FAILED
@@ -409,6 +417,12 @@ mod tests {
         assert_eq!(parse(&words("bar")), Some(Native::Bar));
         assert_eq!(parse(&words("explorer")), Some(Native::Explorer(Vec::new())));
         assert_eq!(parse(&words("explorer Documents /tmp")), Some(Native::Explorer(words("Documents /tmp"))));
+        for action in ["screen", "selection", "toolbar", "window", "stop"] {
+            assert_eq!(
+                parse(&words(&format!("screenshot {action}"))),
+                Some(Native::Surface(Request::new("screenshot").with("action", action)))
+            );
+        }
         assert_eq!(
             parse(&words("switcher --view list --preview 2.5")),
             Some(Native::Surface(Request::new("switcher").with("view", "list").with("preview", 2.5)))
@@ -450,6 +464,10 @@ mod tests {
             "explorer -n",
             "explorer Documents --select",
             "migrate --explorer",
+            "screenshot",
+            "screenshot region",
+            "screenshot screen now",
+            "screenshot --help",
         ] {
             assert_eq!(parse(&words(line)), None, "{line:?}");
         }

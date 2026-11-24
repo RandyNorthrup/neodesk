@@ -226,6 +226,8 @@ APPEARANCE_STEPS: list[list[tuple[str, object]]] = [
     [("look", ("glass_opacity", 1.0))],
     [("look", ("glass_blur", 30.9))],
     [("look", ("glass_blur", -1.0))],
+    [("look", ("glass_blur", 9.0))],  # below the lowest blur that frosts: refused
+    [("look", ("glass_blur", 10.0))],
     [("look", ("glass_blur", 49.0))],
     [("look", ("corner_radius", 12.0))],
     [("look", ("corner_radius", 5.99))],
