@@ -6,16 +6,23 @@ is built. A file only the index can reach proves the index answered: it lies in 
 (execute-only), which the indexer read before its permissions changed.
 """
 
+import contextlib
 import subprocess
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
+from neodesk.indexer import store
 from tests import idle
+from tests.integration.indexer_scenario import ready
 from tests.ui import explorer_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import row, wait_title
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
@@ -32,17 +39,23 @@ def files(home: Path) -> None:
     (home / "Documents" / "vault" / "vault-report.txt").write_text("kept\n", encoding="utf-8")
 
 
-def build_index(explorer: Explorer) -> None:
-    indexer = explorer_driver.BINARY.with_name("neodesk-indexer")
-    done = subprocess.run(  # noqa: S603 - the repository's own binary, in the test session
-        [str(indexer), "rebuild"],
-        env=explorer.shell.env,
-        capture_output=True,
-        text=True,
-        timeout=INDEX_TIMEOUT_S,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
+@contextlib.contextmanager
+def indexer(explorer: Explorer) -> Iterator[None]:
+    """NeoDesk's file index serving the test home as ``neodesk-indexer.service`` serves the real one.
+
+    A full scan, then following changes: the launcher's index.
+    """
+    binary = explorer_driver.BINARY.with_name("neodesk-indexer")
+    db = explorer.home / ".cache" / "neodesk" / store.DB_NAME
+    with subprocess.Popen(  # noqa: S603 - the repository's own binary, in the test session
+        [str(binary), "serve"], env=explorer.shell.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    ) as service:
+        try:
+            assert explorer.wait(lambda: ready(db), INDEX_TIMEOUT_S), "the index finished its first scan"
+            yield
+        finally:
+            service.terminate()
+            service.wait(timeout=INDEX_TIMEOUT_S)
 
 
 def search(explorer: Explorer, query: str) -> None:
@@ -56,8 +69,7 @@ def test_indexed_folders_answer_from_the_index_and_others_by_walking(tmp_path: P
     outside = tmp_path / "outside" / "deep"
     outside.mkdir(parents=True)
     (outside / "outside-report.txt").write_text("x", encoding="utf-8")
-    with running(tmp_path, prepare=files) as explorer:
-        build_index(explorer)
+    with running(tmp_path, prepare=files) as explorer, indexer(explorer):
         vault = explorer.home / "Documents" / "vault"
         vault.chmod(EXECUTE_ONLY)
         try:
@@ -89,8 +101,7 @@ def test_indexed_folders_answer_from_the_index_and_others_by_walking(tmp_path: P
 
 
 def test_indexed_search_first_results_within_50_ms(tmp_path: Path) -> None:
-    with running(tmp_path, prepare=files) as explorer:
-        build_index(explorer)
+    with running(tmp_path, prepare=files) as explorer, indexer(explorer):
         explorer.go(explorer.home)
         wait_title(explorer, "home")
         idle.require_idle("an indexed search's first results")

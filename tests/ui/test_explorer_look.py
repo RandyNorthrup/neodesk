@@ -137,7 +137,7 @@ def check(explorer: Explorer, theme: str, scale: int) -> list[str]:
 
 def details_header(explorer: Explorer, theme: str) -> list[str]:
     table = tokens(theme)
-    _, _, _, h = box(explorer, "Name", "button")
+    _, _, _, h = box(explorer, "Name", "filler")  # GTK exposes a column header as a filler holding its label
     wanted = length(table, "details-header-height")
     return [] if h == wanted else [f"Details header: height {h}, spec {wanted}"]
 

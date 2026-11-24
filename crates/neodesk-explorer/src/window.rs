@@ -1259,7 +1259,12 @@ impl Window {
     /// Minimise (WIN-02, Q17): the window goes to the hidden special workspace through the shared helper.
     fn minimise(&self) {
         let hyprland = Hyprland::default();
-        let Some(address) = own_address() else {
+        let title = self.window.title().map(|t| t.to_string()).unwrap_or_default();
+        let Some(address) = own_address(&title) else {
+            glib::g_warning!(
+                "neodesk-explorer",
+                "minimise: Hyprland does not list this window ({title}); asking the compositor"
+            );
             self.window.minimize(); // not under Hyprland: the compositor's own minimise, if it has one
             return;
         };
@@ -1541,14 +1546,18 @@ fn tab_icon(place: &Place) -> &'static str {
     }
 }
 
-/// This process's focused window's Hyprland address (the minimise button is pressed in it).
-fn own_address() -> Option<String> {
-    let text = neodesk_core::compositor::hyprland::run_hyprctl(&["-j".to_owned(), "activewindow".to_owned()]).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let pid = value.get("pid").and_then(serde_json::Value::as_u64)?;
-    (pid == u64::from(std::process::id()))
-        .then(|| value.get("address").and_then(serde_json::Value::as_str).map(str::to_owned))
-        .flatten()
+/// The Hyprland address of this process's window titled `title`.
+fn own_address(title: &str) -> Option<String> {
+    // Hyprland's list of windows: this process's window with this title (the most recently focused if several).
+    let text = neodesk_core::compositor::hyprland::run_hyprctl(&["-j".to_owned(), "clients".to_owned()]).ok()?;
+    let clients: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let pid = u64::from(std::process::id());
+    clients
+        .as_array()?
+        .iter()
+        .filter(|c| c["pid"].as_u64() == Some(pid) && c["title"].as_str() == Some(title))
+        .min_by_key(|c| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX))
+        .and_then(|c| c["address"].as_str().map(str::to_owned))
 }
 
 /// Show `menu` from `widget`, at a point of it (or below it).

@@ -11,6 +11,7 @@ right bluish, so it shows the part of the wallpaper behind the window.
 
 import contextlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -68,7 +69,14 @@ def explorer_on(nest: hyprland_nest.Nest, tmp_path: Path) -> Iterator[tuple[subp
     (home / ".config" / "neodesk" / "config.toml").write_text(
         f'[wallpaper]\nmode = "image"\nimage = "{picture}"\n', encoding="utf-8"
     )
+    # File Explorer asks Hyprland where its window is through hyprctl: the real one, in front of the test's stub, for
+    # this private nested Hyprland only (its instance signature and runtime folder are the test session's)
+    tools = tmp_path / "nest-tools"
+    tools.mkdir()
+    assert hyprland_nest.HYPRCTL is not None
+    (tools / "hyprctl").symlink_to(hyprland_nest.HYPRCTL)
     env = nest.env | {
+        "PATH": f"{tools}{os.pathsep}{nest.env.get('PATH', os.defpath)}",
         "HOME": str(home),
         "XDG_DATA_DIRS": explorer_driver.SYSTEM_DATA,
         "NO_AT_BRIDGE": "0",
@@ -126,7 +134,9 @@ def test_minimise_hides_the_window_and_mica_follows_it(tmp_path: Path) -> None:
             check=False,
         )
         assert act.returncode == 0, act.stderr
-        assert wait_for(lambda: (c := client(nest)) is not None and c["workspace"]["name"] == MINIMISED)  # type: ignore[index]
+        minimised = wait_for(lambda: (c := client(nest)) is not None and c["workspace"]["name"] == MINIMISED)  # type: ignore[index]
+        windows = [(c["title"], c["workspace"]["name"]) for c in json.loads(nest.hyprctl("-j", "clients"))]
+        assert minimised, f"the window went to the hidden workspace: {windows}"
         # `neodesk explorer` with nothing to open brings it back where it was
         socket = nest.runtime_dir / explorer_driver.SOCKET
         ipc.call(socket, ipc.Request("open", {"paths": []}), timeout=explorer_driver.REQUEST_TIMEOUT_S)
