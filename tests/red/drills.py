@@ -3187,6 +3187,26 @@ DRILLS = [
         _pytest("tests/ui/test_shell_launcher.py", "-k", "clear_of_the_dock and native"),
         r"a line sets the hint apart",
     ),
+    # File Explorer look spec (AC-FILES-0-1): the committed spec is what a fresh run of the extractor writes, and the
+    # resolver keeps WinUI's lookup order.
+    Drill(
+        "files-look-spec-current",
+        "the look-spec test rejects a committed spec that is not what the extractor writes from the pinned sources",
+        "tests/conformance/files_look_spec.json",
+        '"MultiplePaneWidthThreshold": "750"',
+        '"MultiplePaneWidthThreshold": "751"',
+        _pytest("tests/integration/test_files_look_spec.py", "-k", "committed_spec"),
+        r"run python -m tests\.conformance\.make_files_look_spec and commit",
+    ),
+    Drill(
+        "files-look-merge-order",
+        "the resolver's tests reject a lookup where an earlier merged dictionary beats a later one (WinUI: last wins)",
+        "tests/conformance/files_look.py",
+        "        for merged in reversed(self.merged):",
+        "        for merged in self.merged:",
+        _pytest("tests/unit/test_files_look_spec.py", "-k", "overrides"),
+        r"assert '14' == '15'",
+    ),
 ]
 
 
