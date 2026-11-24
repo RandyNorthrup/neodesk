@@ -1,0 +1,436 @@
+{
+  "minimise": {
+    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.minimise_special report.json",
+    "status": "done (timings indicative: load ~3)",
+    "result": {
+      "after": {
+        "at": [
+          200,
+          150
+        ],
+        "floating": true,
+        "hidden": false,
+        "mapped": true,
+        "size": [
+          700,
+          450
+        ],
+        "workspace": {
+          "address": "1",
+          "id": 1,
+          "name": "1",
+          "type": "normal"
+        }
+      },
+      "before": {
+        "at": [
+          200,
+          150
+        ],
+        "floating": true,
+        "hidden": false,
+        "mapped": true,
+        "size": [
+          700,
+          450
+        ],
+        "workspace": {
+          "address": "1",
+          "id": 1,
+          "name": "1",
+          "type": "normal"
+        }
+      },
+      "focus_after": "org.neodesk.SpikeMinimise",
+      "focus_before": "org.neodesk.SpikeMinimise",
+      "focus_while_minimised": "org.neodesk.SpikeOther",
+      "frame_shown_after": 1.0,
+      "frame_shown_before": 1.0,
+      "frame_shown_minimised": 0.0,
+      "frames_per_s_shown": 60,
+      "frames_while_minimised_3s": 0,
+      "hook_events": "0",
+      "hook_moved_window": false,
+      "hyprctl_round_trip_ms": 9.62,
+      "listed_while_minimised": true,
+      "load_after": 3.04,
+      "load_before": 2.93,
+      "minimise_answer": "ok",
+      "minimise_ms": [
+        10.01,
+        10.34,
+        10.66,
+        10.71,
+        10.76,
+        11.0,
+        11.54,
+        11.55,
+        11.87,
+        12.1,
+        12.28,
+        12.33,
+        12.38,
+        12.64,
+        12.9,
+        12.93,
+        13.76,
+        18.89,
+        29.3,
+        41.81
+      ],
+      "minimised": {
+        "at": [
+          200,
+          150
+        ],
+        "floating": true,
+        "hidden": false,
+        "mapped": true,
+        "size": [
+          700,
+          450
+        ],
+        "workspace": {
+          "address": "special:minimized",
+          "name": "special:minimized",
+          "type": "special"
+        }
+      },
+      "restore_ms": [
+        19.02,
+        19.1,
+        19.21,
+        19.33,
+        19.67,
+        19.68,
+        19.87,
+        19.88,
+        20.33,
+        20.5,
+        20.5,
+        20.89,
+        21.27,
+        21.29,
+        22.67,
+        25.2,
+        25.94,
+        26.55,
+        32.96,
+        33.34
+      ],
+      "restored_exactly": true,
+      "special_shown_on_monitor": [
+        {
+          "address": "",
+          "name": "",
+          "type": ""
+        }
+      ],
+      "special_workspace": [
+        {
+          "address": "special:minimized",
+          "hasfullscreen": false,
+          "ispersistent": false,
+          "lastwindow": "0x555a985c6d90",
+          "lastwindowtitle": "org.neodesk.SpikeMinimise",
+          "monitor": "WAYLAND-1",
+          "monitorID": 0,
+          "name": "special:minimized",
+          "tiledLayout": "dwindle",
+          "type": "special",
+          "windows": 1
+        }
+      ],
+      "window_answer_after": "ticks 269 entry 'typed before minimising'",
+      "window_answer_while_minimised": "ticks 201 entry 'typed before minimising'",
+      "window_said": "ticks 273 entry 'typed before minimising' sent True"
+    },
+    "decision": "File Explorer moves its own window to special:minimized with Hyprland's Lua dispatcher and restores it to the remembered workspace + focus; dock and switcher find it by workspace name; xdg_toplevel.set_minimized is not delivered to Hyprland 0.57's window.minimize hook."
+  },
+  "portal": {
+    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.portal_filechooser report.json",
+    "status": "done",
+    "result": [
+      {
+        "client": "gtk4",
+        "env": {},
+        "reached_backend": false,
+        "got_the_file": false,
+        "windows_when_waiting": [
+          "GTK 4 client",
+          "Spike open (GTK 4)"
+        ]
+      },
+      {
+        "client": "gtk4-portals",
+        "env": {
+          "GDK_DEBUG": "portals"
+        },
+        "reached_backend": true,
+        "got_the_file": true,
+        "windows_when_waiting": [
+          "GTK 4 client"
+        ]
+      },
+      {
+        "client": "gtk3",
+        "env": {},
+        "reached_backend": false,
+        "got_the_file": false,
+        "windows_when_waiting": [
+          "Spike open (GTK 3)"
+        ]
+      },
+      {
+        "client": "gtk3-portal",
+        "env": {
+          "GTK_USE_PORTAL": "1"
+        },
+        "reached_backend": true,
+        "got_the_file": true,
+        "windows_when_waiting": []
+      },
+      {
+        "client": "zenity",
+        "env": {},
+        "reached_backend": false,
+        "got_the_file": false,
+        "windows_when_waiting": [
+          "zenity"
+        ]
+      },
+      {
+        "client": "qt6",
+        "env": {
+          "QT_QPA_PLATFORM": "offscreen"
+        },
+        "reached_backend": false,
+        "got_the_file": false,
+        "windows_when_waiting": []
+      },
+      {
+        "client": "qt6-portal",
+        "env": {
+          "QT_QPA_PLATFORM": "offscreen",
+          "QT_QPA_PLATFORMTHEME": "xdgdesktopportal"
+        },
+        "reached_backend": false,
+        "got_the_file": false,
+        "windows_when_waiting": []
+      },
+      {
+        "client": "qt6-qt5ct",
+        "env": {
+          "QT_QPA_PLATFORM": "offscreen",
+          "QT_QPA_PLATFORMTHEME": "qt5ct"
+        },
+        "reached_backend": false,
+        "got_the_file": false,
+        "windows_when_waiting": []
+      },
+      {
+        "client": "qt5",
+        "env": {
+          "QT_QPA_PLATFORM": "wayland"
+        },
+        "reached_backend": false,
+        "got_the_file": false,
+        "windows_when_waiting": [
+          "Spike open (Qt)"
+        ]
+      },
+      {
+        "client": "qt5-portal",
+        "env": {
+          "QT_QPA_PLATFORM": "wayland",
+          "QT_QPA_PLATFORMTHEME": "xdgdesktopportal"
+        },
+        "reached_backend": false,
+        "got_the_file": false,
+        "windows_when_waiting": [
+          "Spike open (Qt)"
+        ]
+      },
+      {
+        "client": "qt5-qt5ct",
+        "env": {
+          "QT_QPA_PLATFORM": "wayland",
+          "QT_QPA_PLATFORMTHEME": "qt5ct"
+        },
+        "reached_backend": false,
+        "got_the_file": false,
+        "windows_when_waiting": [
+          "Spike open (Qt)"
+        ]
+      },
+      {
+        "client": "electron",
+        "env": {},
+        "reached_backend": true,
+        "got_the_file": true,
+        "windows_when_waiting": []
+      },
+      {
+        "client": "electron-gtk-use-portal",
+        "env": {
+          "GTK_USE_PORTAL": "1"
+        },
+        "reached_backend": true,
+        "got_the_file": true,
+        "windows_when_waiting": []
+      },
+      {
+        "client": "chrome",
+        "env": {},
+        "reached_backend": true,
+        "got_the_file": true,
+        "windows_when_waiting": [
+          "chosen chosen.txt - Google Chrome"
+        ]
+      },
+      {
+        "client": "chrome-gtk-use-portal",
+        "env": {
+          "GTK_USE_PORTAL": "1"
+        },
+        "reached_backend": true,
+        "got_the_file": true,
+        "windows_when_waiting": [
+          "chosen chosen.txt - Google Chrome"
+        ]
+      }
+    ],
+    "decision": "Phase 5: File Explorer implements org.freedesktop.impl.portal.FileChooser; migrate sets the FileChooser line in hyprland-portals.conf plus GTK_USE_PORTAL=1 and GDK_DEBUG=portals; Chrome/Electron need nothing; Qt not reached yet (to investigate)."
+  },
+  "columnview": {
+    "command": "packaging/test-scope.sh .venv/bin/python -m tests.spikes.columnview report.json",
+    "status": "functional run only (debug build, load 3.7-4.1); idle release timings not taken: machine busy",
+    "result": [
+      {
+        "model": "store",
+        "items": 10000,
+        "chunk": 10000,
+        "rss_kib_start": 39848,
+        "first_chunk_added_ms": 414.62,
+        "first_screen_ms": 551.97,
+        "first_screen_items": 10000,
+        "all_items_on_screen_ms": 551.97,
+        "rss_kib_loaded": 154116,
+        "scroll_frames": 240,
+        "scroll_fps": 61.3,
+        "scroll_frame_ms_median": 16.303,
+        "scroll_frame_ms_p95": 16.818,
+        "scroll_frame_ms_max": 18.962,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 120.74,
+        "sort_to_frame_ms": 158.2,
+        "inserts_ms": 1229.06,
+        "inserts_to_frame_ms": 1235.71,
+        "rss_kib_end": 155252,
+        "load_before": 3.98,
+        "load_after": 4.05
+      },
+      {
+        "model": "lazy",
+        "items": 10000,
+        "chunk": 1000,
+        "rss_kib_start": 39844,
+        "first_chunk_added_ms": 335.61,
+        "first_screen_ms": 475.4,
+        "first_screen_items": 1000,
+        "all_items_on_screen_ms": 617.49,
+        "rss_kib_loaded": 152452,
+        "scroll_frames": 240,
+        "scroll_fps": 61.3,
+        "scroll_frame_ms_median": 16.29,
+        "scroll_frame_ms_p95": 16.668,
+        "scroll_frame_ms_max": 21.228,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 257.96,
+        "sort_to_frame_ms": 365.4,
+        "inserts_ms": 76.82,
+        "inserts_to_frame_ms": 80.89,
+        "rss_kib_end": 157896,
+        "load_before": 4.05,
+        "load_after": 4.12
+      },
+      {
+        "model": "store",
+        "items": 100000,
+        "chunk": 100000,
+        "rss_kib_start": 39832,
+        "first_chunk_added_ms": 843.81,
+        "first_screen_ms": 963.63,
+        "first_screen_items": 100000,
+        "all_items_on_screen_ms": 963.63,
+        "rss_kib_loaded": 187800,
+        "scroll_frames": 240,
+        "scroll_fps": 61.6,
+        "scroll_frame_ms_median": 16.288,
+        "scroll_frame_ms_p95": 16.605,
+        "scroll_frame_ms_max": 17.597,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 1184.14,
+        "sort_to_frame_ms": 1221.61,
+        "inserts_ms": 3270.52,
+        "inserts_to_frame_ms": 3277.99,
+        "rss_kib_end": 190956,
+        "load_before": 4.12,
+        "load_after": 3.95
+      },
+      {
+        "model": "lazy",
+        "items": 100000,
+        "chunk": 100000,
+        "rss_kib_start": 40116,
+        "first_chunk_added_ms": 400.37,
+        "first_screen_ms": 525.69,
+        "first_screen_items": 100000,
+        "all_items_on_screen_ms": 525.69,
+        "rss_kib_loaded": 171636,
+        "scroll_frames": 240,
+        "scroll_fps": 61.6,
+        "scroll_frame_ms_median": 16.286,
+        "scroll_frame_ms_p95": 16.545,
+        "scroll_frame_ms_max": 17.183,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 1123.79,
+        "sort_to_frame_ms": 1229.5,
+        "inserts_ms": 100.46,
+        "inserts_to_frame_ms": 113.82,
+        "rss_kib_end": 176972,
+        "load_before": 3.95,
+        "load_after": 3.87
+      },
+      {
+        "model": "lazy",
+        "items": 100000,
+        "chunk": 5000,
+        "rss_kib_start": 39688,
+        "first_chunk_added_ms": 314.0,
+        "first_screen_ms": 442.59,
+        "first_screen_items": 5000,
+        "all_items_on_screen_ms": 753.05,
+        "rss_kib_loaded": 171128,
+        "scroll_frames": 240,
+        "scroll_fps": 61.4,
+        "scroll_frame_ms_median": 16.303,
+        "scroll_frame_ms_p95": 16.637,
+        "scroll_frame_ms_max": 17.669,
+        "scroll_reached_px": 9600.0,
+        "sort_call_ms": 940.8,
+        "sort_to_frame_ms": 1039.8,
+        "inserts_ms": 103.73,
+        "inserts_to_frame_ms": 118.34,
+        "rss_kib_end": 176504,
+        "load_before": 3.87,
+        "load_after": 3.72
+      }
+    ],
+    "decision": "Lazy Vec-backed GListModel, sorting and inserts in Rust, chunked enumeration; budgets to confirm on an idle machine."
+  },
+  "mica": {
+    "status": "not done",
+    "decision": "Drawn by File Explorer from the wallpaper; tint colours from WinUI resources; opacities and blur strategy open; position must be queried (no geometry events in Hyprland 0.57)."
+  }
+}
