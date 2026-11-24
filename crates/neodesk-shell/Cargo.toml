@@ -35,6 +35,11 @@ zbus.workspace = true
 # connection of their own (the UI tests' input tool used them already).
 wayland-client.workspace = true
 wayland-protocols-wlr.workspace = true
+# One window alone (Hyprland's toplevel export, generated from its XML) and the screen copied into GPU buffers
+# (linux-dmabuf; libgbm is bound in src/screenshot/gpu.rs).
+wayland-scanner.workspace = true
+wayland-protocols.workspace = true
+bitflags.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

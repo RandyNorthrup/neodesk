@@ -19,6 +19,8 @@ use serde_json::Value;
 use crate::listeners::{Changed, Coalesce};
 use crate::log;
 
+pub mod sight;
+
 const READ_CHUNK: usize = 65536;
 /// Hyprland's events after which its outputs are read again (each name is matched as a prefix, so the v2 forms are
 /// included).

@@ -708,6 +708,7 @@ impl Switcher {
         for view in model::VIEWS {
             let (weak, building, laid_out) = (Rc::downgrade(inner), Rc::clone(&wanted), body.clone());
             steps.push(Box::new(move || {
+                warmup::name(format!("the switcher's {} view built", view.name()));
                 Self::with(&weak, |switcher| {
                     crate::trace::startup(&format!("warm-up: the switcher's {} view", view.name()));
                     if building() {
@@ -718,10 +719,11 @@ impl Switcher {
                     }
                 });
             }));
-            steps.extend(crate::ui::rehearse::steps(&renderer, &body, &wanted));
+            steps.extend(crate::ui::rehearse::steps(&renderer, &body, &wanted, "a switcher view"));
         }
         let weak = Rc::downgrade(inner);
         steps.push(Box::new(move || {
+            warmup::name("the switcher: views put away");
             Self::with(&weak, |switcher| {
                 if wanted() {
                     switcher.clear_content();

@@ -5,7 +5,9 @@
 //!
 //! What is drawn ([`lobes`], [`spots`]) is a pure function of time so it can be tested. [`Orb`] draws it on the GPU in
 //! one fragment-shader pass; each frame the CPU only computes the ten spots and hands them over as uniforms. At rest
-//! it is drawn at a lower frame rate ([`REST_FPS`]); with reduced motion it is a still image.
+//! it is drawn at a lower frame rate ([`REST_FPS`]); with reduced motion it is a still image. While it cannot be seen
+//! (owner, 2026-11-24: "stop when not seen": its screen off, the session locked, a fullscreen window over it) no frame
+//! is drawn at all, and it moves on at once when it can be seen again ([`Orb::set_seen`]).
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::PI;
@@ -204,6 +206,10 @@ struct State {
     theme: RefCell<Theme>,
     awake: Cell<bool>,
     reduced_motion: Cell<bool>,
+    /// Whether it can be seen (no frames are drawn while it cannot).
+    seen: Cell<bool>,
+    /// How many frames it has drawn (`stats`).
+    frames: Cell<u64>,
     t: Cell<f64>,
     last_frame_us: Cell<i64>,
     tick: RefCell<Option<gtk::TickCallbackId>>,
@@ -238,6 +244,8 @@ impl Orb {
             theme: RefCell::new(theme),
             awake: Cell::new(false),
             reduced_motion: Cell::new(false),
+            seen: Cell::new(true),
+            frames: Cell::new(0),
             t: Cell::new(0.0),
             last_frame_us: Cell::new(0),
             tick: RefCell::new(None),
@@ -315,10 +323,34 @@ impl Orb {
         schedule(&Rc::downgrade(&self.state), &self.area.downgrade());
     }
 
-    /// Recolour.
+    /// Whether it can be seen: while it cannot, no frame is drawn; once it can, it moves on from where the time is.
+    pub fn set_seen(&self, seen: bool) {
+        if seen != self.state.seen.replace(seen) {
+            schedule(&Rc::downgrade(&self.state), &self.area.downgrade());
+            if seen {
+                #[allow(clippy::cast_precision_loss)] // microseconds since boot
+                self.state.t.set(glib::monotonic_time() as f64 / US_PER_S);
+                self.area.queue_render();
+            }
+        }
+    }
+
+    /// Whether it can be seen.
+    #[must_use]
+    pub fn seen(&self) -> bool {
+        self.state.seen.get()
+    }
+
+    /// How many frames it has drawn since it was made.
+    #[must_use]
+    pub fn frames(&self) -> u64 {
+        self.state.frames.get()
+    }
+
+    /// Recolour (drawn in the new colours once it can be seen).
     pub fn set_theme(&self, theme: Theme) {
         self.state.theme.replace(theme);
-        self.area.queue_render();
+        self.draw_if_seen();
     }
 
     /// Full brightness and frame rate when awake.
@@ -326,6 +358,13 @@ impl Orb {
         if awake != self.state.awake.get() {
             self.state.awake.set(awake);
             schedule(&Rc::downgrade(&self.state), &self.area.downgrade());
+            self.draw_if_seen();
+        }
+    }
+
+    /// A frame for a change of look, unless no one can see it (it is drawn as it then is once it can be).
+    fn draw_if_seen(&self) {
+        if self.state.seen.get() {
             self.area.queue_render();
         }
     }
@@ -344,7 +383,7 @@ fn stop(area: &gtk::GLArea, state: &State) {
 fn schedule(weak: &Weak<State>, area: &glib::WeakRef<gtk::GLArea>) {
     let (Some(state), Some(widget)) = (weak.upgrade(), area.upgrade()) else { return };
     stop(&widget, &state);
-    if state.reduced_motion.get() || !widget.is_mapped() {
+    if state.reduced_motion.get() || !state.seen.get() || !widget.is_mapped() {
         return;
     }
     if state.awake.get() {
@@ -403,6 +442,7 @@ fn render(area: &gtk::GLArea, state: &State) -> glib::Propagation {
     if state.program.get() == 0 {
         return glib::Propagation::Proceed;
     }
+    state.frames.set(state.frames.get() + 1);
     let (width, height) = (area.width(), area.height());
     let theme = state.theme.borrow();
     let found = spots(state.t.get(), &theme, f64::from(width), f64::from(height), state.awake.get());

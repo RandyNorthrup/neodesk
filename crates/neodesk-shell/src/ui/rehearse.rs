@@ -20,16 +20,22 @@ const DAMAGES: usize = 6;
 /// straight and cut round (the renderer has a pipeline for each way an operation is clipped), through damage
 /// windows that leave each part whole or cut it (as a frame that redraws only what changed), at every monitor's
 /// scale.
-pub fn draw(renderer: &gtk::gsk::Renderer, root: &impl IsA<gtk::Widget>) {
+pub fn draw(renderer: &gtk::gsk::Renderer, root: &impl IsA<gtk::Widget>, what: &'static str) {
     let always: Rc<dyn Fn() -> bool> = Rc::new(|| true);
-    for step in steps(renderer, root, &always) {
+    for step in steps(renderer, root, &always, what) {
         step();
     }
 }
 
 /// [`draw`] as steps of one drawing each, for [`super::warmup`]; each step does nothing once `wanted` says no
-/// (the surface was opened for real meanwhile). `root` must stay as it is until the last step has run.
-pub fn steps(renderer: &gtk::gsk::Renderer, root: &impl IsA<gtk::Widget>, wanted: &Rc<dyn Fn() -> bool>) -> Vec<Step> {
+/// (the surface was opened for real meanwhile). `root` must stay as it is until the last step has run; `what` names it
+/// in the steps' trace lines.
+pub fn steps(
+    renderer: &gtk::gsk::Renderer,
+    root: &impl IsA<gtk::Widget>,
+    wanted: &Rc<dyn Fn() -> bool>,
+    what: &'static str,
+) -> Vec<Step> {
     let mut steps: Vec<Step> = Vec::new();
     for clip in CLIPS {
         let node: Rc<RefCell<Option<gtk::gsk::RenderNode>>> = Rc::default();
@@ -37,6 +43,7 @@ pub fn steps(renderer: &gtk::gsk::Renderer, root: &impl IsA<gtk::Widget>, wanted
             let (renderer, root, node, wanted) =
                 (renderer.clone(), root.as_ref().clone(), Rc::clone(&node), Rc::clone(wanted));
             steps.push(Box::new(move || {
+                super::warmup::name(format!("{what} drawn ahead: {clip:?} clip, view {index}"));
                 if !wanted() {
                     return;
                 }
@@ -108,7 +115,7 @@ fn monitor_scales(display: &gtk::gdk::Display) -> Vec<i32> {
 }
 
 /// How [`draw_widgets`] cuts each part it draws.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Clip {
     None,
     Straight,

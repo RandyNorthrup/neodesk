@@ -163,6 +163,8 @@ struct Inner {
     ghost: gtk::Box,
     sheet: AllApps,
     state: RefCell<State>,
+    /// What can be seen of the outputs (the orb draws only while it can be seen).
+    sight: RefCell<Option<neodesk_services::compositor::sight::Sight>>,
     _provider: gtk::CssProvider,
 }
 
@@ -259,6 +261,7 @@ impl Dock {
                 was_active: false,
                 sheet_radius: 24,
             }),
+            sight: RefCell::new(None),
             _provider: provider,
         });
         let dock = Self { inner };
@@ -809,6 +812,7 @@ impl Dock {
         }
         self.inner.state.borrow_mut().is_open = true;
         layer::set_layer(&self.inner.window, Layer::Overlay); // above the catcher
+        self.look_again(); // over a fullscreen window now
         layer::set_keyboard(&self.inner.window, KeyboardMode::OnDemand);
         self.update_input_region();
         self.animate(0.0);
@@ -867,6 +871,7 @@ impl Dock {
         self.inner.catcher.set_visible(false);
         layer::set_layer(&self.inner.window, Layer::Top);
         layer::set_keyboard(&self.inner.window, KeyboardMode::None);
+        self.look_again(); // under a fullscreen window again
         self.place_tiles(None);
         self.place_orb();
         self.update_input_region();
@@ -960,6 +965,46 @@ impl Dock {
         }
     }
 
+    /// Draw the orb only while it can be seen, as `sight` follows the outputs: not while the session is locked, its
+    /// output is off, or a fullscreen window covers the resting dock there.
+    pub fn follow_sight(&self, sight: neodesk_services::compositor::sight::Sight) {
+        let weak = Rc::downgrade(&self.inner);
+        sight.connect_changed(Rc::new(move || Self::with(&weak, Self::look_again)));
+        self.inner.sight.replace(Some(sight));
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.window.connect_realize(move |window| {
+            let Some(surface) = window.surface() else { return };
+            let weak = weak.clone();
+            surface.connect_enter_monitor(move |_, _| Self::with(&weak, Self::look_again));
+        });
+        if let Some(surface) = self.inner.window.surface() {
+            let weak = Rc::downgrade(&self.inner);
+            surface.connect_enter_monitor(move |_, _| Self::with(&weak, Self::look_again));
+        }
+        self.look_again();
+    }
+
+    /// Whether the orb can be seen now, and so drawn.
+    fn look_again(&self) {
+        let Some(sight) = self.inner.sight.borrow().clone() else { return };
+        let output = self.output_name();
+        let layer = {
+            let state = self.inner.state.borrow();
+            if state.is_open || state.full_screen { wake::DockLayer::Overlay } else { wake::DockLayer::Top }
+        };
+        let on = |test: &dyn Fn(&str) -> bool| output.as_deref().is_some_and(test);
+        let seen = wake::orb_seen(sight.locked(), on(&|o| sight.powered_off(o)), on(&|o| sight.fullscreen(o)), layer);
+        self.inner.orb.set_seen(seen);
+    }
+
+    /// The connector of the output the dock is on (None before it is shown).
+    fn output_name(&self) -> Option<String> {
+        let window = &self.inner.window;
+        let surface = window.surface()?;
+        let monitor = WidgetExt::display(window).monitor_at_surface(&surface)?;
+        monitor.connector().map(|c| c.to_string())
+    }
+
     /// The size of the output the dock is on (logical pixels), for the surface to cover it.
     fn output_size(&self) -> Option<(i32, i32)> {
         let window = &self.inner.window;
@@ -993,6 +1038,7 @@ impl Dock {
             layer::respect_others(window);
             window.set_default_size(width, height);
         }
+        self.look_again();
         self.update_input_region();
     }
 
@@ -1018,6 +1064,7 @@ impl Dock {
         let mut steps: Vec<Step> = Vec::new();
         let (weak, drawn, laid_out) = (self.weak(), Rc::clone(&node), parts);
         steps.push(Box::new(move || {
+            crate::ui::warmup::name("the dock: All applications laid out");
             Self::with(&weak, |dock| {
                 if !put_away(dock) {
                     return;
@@ -1045,6 +1092,7 @@ impl Dock {
         for quarter in 0..QUARTERS {
             let (weak, drawn) = (self.weak(), Rc::clone(&node));
             steps.push(Box::new(move || {
+                crate::ui::warmup::name(format!("the dock: All applications drawn, quarter {quarter}"));
                 Self::with(&weak, |dock| {
                     let (Some(renderer), Some(node)) = (dock.inner.window.renderer(), drawn.borrow().clone()) else {
                         return;

@@ -171,7 +171,7 @@ impl Apps {
         });
         let first = apps.clone();
         // a step of the start-up work (a key may come before it), queued before the surfaces' looks of the icons
-        crate::ui::warmup::then(move || first.shrink_icons(0));
+        crate::ui::warmup::add([crate::ui::warmup::named("apps: large icons shrunk", move || first.shrink_icons(0))]);
         apps
     }
 

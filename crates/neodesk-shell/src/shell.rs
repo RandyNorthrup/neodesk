@@ -228,6 +228,7 @@ impl Shell {
         crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
         dock.follow_installed_apps(&apps);
+        dock.follow_sight(neodesk_services::compositor::sight::Sight::follow());
         crate::trace::startup_frame(dock.window(), "the dock");
         dock.show();
         crate::trace::startup("dock shown");
@@ -282,20 +283,20 @@ impl Shell {
         display: &gtk::gdk::Display,
     ) {
         if let Some(osd) = osd.cloned() {
-            warmup::then(move || osd.prepare());
+            warmup::add([warmup::named("the key OSD: looks listed", move || osd.prepare())]);
         }
         // The switcher next: opened before its views are drawn ahead it took 114 ms (1 s after start), the others
         // 24 to 71 ms; then the launcher, All applications and the dock's drawing of it.
         let prepared = switcher.clone();
-        warmup::then(move || {
+        warmup::add([warmup::named("the switcher: prepared", move || {
             crate::trace::startup("warm-up: the switcher");
             prepared.prepare();
-        });
+        })]);
         let warm = launcher.clone();
-        warmup::then(move || {
+        warmup::add([warmup::named("the launcher: prepared", move || {
             crate::trace::startup("warm-up: the launcher");
             warm.prepare();
-        });
+        })]);
         warmup::then(|| crate::trace::startup("warm-up: All applications"));
         let scaled = dock.clone();
         warmup::add(sheet.prepare_steps(display, move || scaled.window().scale_factor()));
@@ -407,12 +408,12 @@ impl Surfaces {
             }));
         }
         let starting = Rc::downgrade(self);
-        warmup::then(move || {
+        warmup::add([warmup::named("Settings: made", move || {
             if let Some(surfaces) = starting.upgrade() {
                 crate::trace::startup("warm-up: Settings");
                 surfaces.settings();
             }
-        });
+        })]);
     }
 
     fn settings(self: &Rc<Self>) -> Option<&Settings> {
@@ -436,11 +437,17 @@ impl Surfaces {
             .as_ref()
     }
 
+    /// `stats`: the key-to-screen figures, and whether the orb can be seen and how many frames it has drawn.
+    fn stats(&self) -> Value {
+        let orb = self.dock.orb();
+        json!({"latency": self.latency.stats(), "orb": {"seen": orb.seen(), "frames": orb.frames()}})
+    }
+
     fn handlers(self: &Rc<Self>) -> HashMap<String, Handler> {
         let mut handlers: HashMap<String, Handler> = HashMap::new();
         handlers.insert("ping".to_owned(), Box::new(|_| Ok(json!({"pid": std::process::id(), "version": VERSION}))));
         let surfaces = Rc::clone(self);
-        handlers.insert("stats".to_owned(), Box::new(move |_| Ok(json!({"latency": surfaces.latency.stats()}))));
+        handlers.insert("stats".to_owned(), Box::new(move |_| Ok(surfaces.stats())));
         let surfaces = Rc::clone(self);
         handlers.insert(
             "theme".to_owned(),

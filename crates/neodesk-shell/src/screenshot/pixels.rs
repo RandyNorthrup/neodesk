@@ -189,6 +189,19 @@ pub fn shown(raw: Vec<u8>, buffer: Buffer) -> Result<(Pixels, bool), String> {
     Ok((out, false))
 }
 
+/// A whole picture as copied (`red_first`: RGBX) made a [`Pixels`] picture: blue first, every pixel opaque (a copy's
+/// fourth byte is whatever the compositor left there).
+#[must_use]
+pub fn opaque(mut picture: Pixels, red_first: bool) -> Pixels {
+    for pixel in picture.data.as_chunks_mut::<BYTES>().0 {
+        if red_first {
+            pixel.swap(BLUE, RED);
+        }
+        pixel[ALPHA] = OPAQUE;
+    }
+    picture
+}
+
 /// One pixel of `layout` as BGRX.
 fn bgrx(pixel: &[u8], layout: Layout) -> [u8; 4] {
     let word = || u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
@@ -578,6 +591,13 @@ mod tests {
             shown(raw, Buffer { transform: Transform::of_wayland(4).unwrap(), ..buffer(3, 2, Layout::Bgrx) }).unwrap();
         assert_eq!(&mirrored.at(0, 0)[..2], &[2, 0]);
         assert_eq!(Transform::of_wayland(8), None);
+    }
+
+    #[test]
+    fn a_copied_picture_is_made_blue_first_and_opaque() {
+        let copied = Pixels { width: 2, height: 1, data: vec![10, 20, 30, 0, 40, 50, 60, 7] };
+        assert_eq!(opaque(copied.clone(), false).data, [10, 20, 30, 255, 40, 50, 60, 255]);
+        assert_eq!(opaque(copied, true).data, [30, 20, 10, 255, 60, 50, 40, 255], "red first: red and blue swap");
     }
 
     #[test]

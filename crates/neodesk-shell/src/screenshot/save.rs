@@ -47,6 +47,14 @@ pub fn name_at(prefix: &str, when: &glib::DateTime, extension: &str) -> String {
     format!("{prefix} {stamp}.{extension}")
 }
 
+/// The name of the `number`th of several pictures taken at one key (one per screen, as macOS names them):
+/// `Screenshot 2026-11-23 at 10.57.40 (1).png`.
+#[must_use]
+pub fn numbered(name: &str, number: usize) -> String {
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+    format!("{stem} ({number}).{extension}")
+}
+
 /// `folder/name`, or `name (2)`, `name (3)`… when it is taken (two captures in one second).
 ///
 /// # Errors
@@ -129,6 +137,13 @@ mod tests {
             free_path(folder.path(), name).unwrap(),
             folder.path().join("Screenshot 2026-11-23 at 09.05.07 (2).png")
         );
+    }
+
+    #[test]
+    fn each_screen_of_one_key_is_numbered_from_one() {
+        let name = "Screenshot 2026-11-23 at 09.05.07.png";
+        assert_eq!(numbered(name, 1), "Screenshot 2026-11-23 at 09.05.07 (1).png");
+        assert_eq!(numbered(name, 2), "Screenshot 2026-11-23 at 09.05.07 (2).png");
     }
 
     #[test]

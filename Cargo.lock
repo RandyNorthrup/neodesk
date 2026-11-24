@@ -1233,6 +1233,7 @@ dependencies = [
  "futures-util",
  "gio",
  "glib",
+ "glib-unix",
  "gtk4",
  "indexmap",
  "neodesk-core",
@@ -1241,6 +1242,9 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wait-timeout",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "wayland-scanner",
  "wp",
  "zbus",
 ]
@@ -1249,6 +1253,7 @@ dependencies = [
 name = "neodesk-shell"
 version = "0.1.0-dev.0"
 dependencies = [
+ "bitflags",
  "fancy-regex",
  "futures-channel",
  "futures-util",
@@ -1273,8 +1278,10 @@ dependencies = [
  "tempfile",
  "wait-timeout",
  "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
+ "wayland-scanner",
  "zbus",
 ]
 

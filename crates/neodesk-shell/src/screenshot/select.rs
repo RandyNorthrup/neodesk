@@ -41,8 +41,16 @@ pub enum Taken {
     Screen(String),
     /// Every output.
     AllScreens,
-    /// A rectangle (a region, or a window's frame).
+    /// A rectangle (a region).
     Area(Area),
+    /// A window: Hyprland's address for it and its frame (logical pixels). Its picture is the window alone where the
+    /// compositor can copy one window (Hyprland), else its frame cut from the frozen screen.
+    Window {
+        /// Hyprland's address.
+        address: String,
+        /// Its frame.
+        frame: Area,
+    },
     /// A freehand outline (closed from its last point to its first).
     Lasso(Vec<(f64, f64)>),
 }
@@ -381,7 +389,7 @@ impl Selection {
         match self.mode {
             Mode::Screen if self.all_screens && self.goal == Goal::Picture => Some(Taken::AllScreens),
             Mode::Screen => self.pointer_screen().map(|s| Taken::Screen(s.name.clone())),
-            Mode::Window => self.window().map(|w| Taken::Area(w.frame)),
+            Mode::Window => self.window().map(|w| Taken::Window { address: w.address.clone(), frame: w.frame }),
             Mode::Region => self.region.map(Taken::Area),
             Mode::Lasso => None,
         }
@@ -468,7 +476,10 @@ mod tests {
         s.press(150.0, 150.0);
         assert_eq!(
             s.release(150.0, 150.0),
-            Outcome::Take(Taken::Area(Area { x: 100.0, y: 100.0, width: 200.0, height: 100.0 }))
+            Outcome::Take(Taken::Window {
+                address: "0xfloat".to_owned(),
+                frame: Area { x: 100.0, y: 100.0, width: 200.0, height: 100.0 }
+            })
         );
         s.toggle_window_pick();
         assert_eq!(s.mode, Mode::Region, "and back");
@@ -477,7 +488,13 @@ mod tests {
     #[test]
     fn enter_in_window_mode_takes_the_focused_window_when_the_pointer_is_on_none() {
         let s = Selection::new(Mode::Window, Goal::Picture, screens(), scene());
-        assert_eq!(s.confirm(), Some(Taken::Area(Area { x: 0.0, y: 30.0, width: 640.0, height: 770.0 })));
+        assert_eq!(
+            s.confirm(),
+            Some(Taken::Window {
+                address: "0xtiled".to_owned(),
+                frame: Area { x: 0.0, y: 30.0, width: 640.0, height: 770.0 }
+            })
+        );
     }
 
     #[test]

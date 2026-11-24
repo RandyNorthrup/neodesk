@@ -1,9 +1,12 @@
 //! The screen's pixels and the clipboard, straight from the compositor, on a thread and connection of their own.
 //!
-//! Captures use wlr-screencopy (Hyprland and Sway both have it): each output is copied, without the pointer, into
-//! shared memory the moment the key asks for it, all outputs at once. The clipboard uses wlr-data-control, which a
-//! client may set without having the keyboard focus (a screenshot of the whole screen shows no surface first), as
-//! `wl-copy` does: the picture stays offered from this process's memory until another copy replaces it.
+//! Captures use wlr-screencopy (Hyprland and Sway both have it): each output is copied, without the pointer, the
+//! moment the key asks for it, all outputs at once: into a buffer on the GPU when the compositor offers one and this
+//! process can allocate it ([`super::gpu`]: a blit, nothing read back on the key's path), else into shared memory. A
+//! window alone is copied with Hyprland's toplevel export ([`super::protocols`]), into shared memory: nothing that
+//! overlaps it on screen is in its picture. The clipboard uses wlr-data-control, which a client may set without
+//! having the keyboard focus (a screenshot of the whole screen shows no surface first), as `wl-copy` does: the picture
+//! stays offered from this process's memory until another copy replaces it.
 //!
 //! The thread waits in `poll` on the connection and a wake-up socket, so it costs nothing while nothing is asked of
 //! it. GTK's own connection is not used: its events are GTK's, and a capture must not wait for GTK's main loop.
@@ -12,7 +15,9 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -22,6 +27,11 @@ use nix::sys::memfd::{MFdFlags, memfd_create};
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child};
+use wayland_protocols::wp::linux_dmabuf::zv1::client::{
+    zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+    zwp_linux_dmabuf_feedback_v1::{self, ZwpLinuxDmabufFeedbackV1},
+    zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
+};
 use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
     zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
@@ -33,32 +43,112 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
 };
 
+use super::gpu::{self, Dmabuf};
 use super::pixels::{self, Buffer, Layout, Pixels, Transform};
+use super::protocols::toplevel_export::{
+    hyprland_toplevel_export_frame_v1::{self, HyprlandToplevelExportFrameV1},
+    hyprland_toplevel_export_manager_v1::HyprlandToplevelExportManagerV1,
+};
 
 /// The highest versions this client speaks.
 const OUTPUT_VERSION: u32 = 4; // `name`: outputs are matched to GTK's monitors by it
-const SCREENCOPY_VERSION: u32 = 3; // `buffer_done`
+const SCREENCOPY_VERSION: u32 = 3; // `buffer_done`, `linux_dmabuf`
 const DATA_CONTROL_VERSION: u32 = 1;
 const SHM_VERSION: u32 = 1;
 const SEAT_VERSION: u32 = 1;
+const DMABUF_VERSION: u32 = 4; // `get_default_feedback`: the compositor says which GPU it renders on
+const EXPORT_VERSION: u32 = 1; // `capture_toplevel`, by the window's address
 /// The in-memory file an output is copied into (its name shows only in /proc).
 const COPY_FILE: &str = "neodesk-screen";
 const THREAD_NAME: &str = "neodesk-screen";
+/// The render nodes (one per GPU), and where the kernel lists the nodes of a device.
+const DRI: &str = "/dev/dri";
+const RENDER_NODE_PREFIX: &str = "renderD";
+const SYS_CHAR_DEVICES: &str = "/sys/dev/char";
+/// The size of the buffer a first drawing of a GPU picture is rehearsed with (warm-up), pixels.
+const REHEARSAL_PX: u32 = 16;
+/// The DRM fourcc codes (`drm_fourcc.h`) of the 8- and 10-bit formats outputs are copied in, and their byte layout.
+const FOURCCS: [(u32, Layout); 8] = [
+    (fourcc(*b"XR24"), Layout::Bgrx),
+    (fourcc(*b"AR24"), Layout::Bgrx),
+    (fourcc(*b"XB24"), Layout::Rgbx),
+    (fourcc(*b"AB24"), Layout::Rgbx),
+    (fourcc(*b"XR30"), Layout::Xrgb2101010),
+    (fourcc(*b"AR30"), Layout::Xrgb2101010),
+    (fourcc(*b"XB30"), Layout::Xbgr2101010),
+    (fourcc(*b"AB30"), Layout::Xbgr2101010),
+];
 
-/// One output's picture, as it was shown.
-pub struct Shot {
-    /// The output's name (eDP-1).
-    pub output: String,
-    /// Its pixels.
-    pub pixels: Pixels,
-    /// They are red first (RGBX) as the compositor wrote them, not BGRX.
-    pub red_first: bool,
+const fn fourcc(code: [u8; 4]) -> u32 {
+    u32::from_le_bytes(code)
 }
 
-type Reply = oneshot::Sender<Result<Vec<Shot>, String>>;
+/// The byte layout of the DRM format `code` (None: a format this process does not read).
+#[must_use]
+pub fn layout_of_fourcc(code: u32) -> Option<Layout> {
+    FOURCCS.iter().find(|(c, _)| *c == code).map(|(_, layout)| *layout)
+}
+
+/// A picture as the compositor copied it.
+pub enum Picture {
+    /// In memory, rows top to bottom as shown.
+    Memory {
+        /// The pixels.
+        pixels: Pixels,
+        /// They are red first (RGBX) as the compositor wrote them, not BGRX.
+        red_first: bool,
+    },
+    /// In a buffer on the GPU, rows top to bottom as shown (only an upright copy is kept there); read back only to
+    /// be saved ([`read_back`]).
+    Gpu {
+        /// The buffer.
+        buffer: Dmabuf,
+        /// How its pixels' bytes are laid out.
+        layout: Layout,
+    },
+}
+
+/// The pixels of a GPU picture, read back into memory (on the save worker: it takes a few milliseconds).
+///
+/// # Errors
+/// The buffer cannot be read, or its bytes are not the picture it says.
+pub fn read_back(buffer: &Dmabuf, layout: Layout) -> Result<(Pixels, bool), String> {
+    read_gpu(buffer, layout, false)
+}
+
+fn read_gpu(buffer: &Dmabuf, layout: Layout, y_invert: bool) -> Result<(Pixels, bool), String> {
+    let raw = gpu::read(buffer)?;
+    let (width, height, stride) = (buffer.width, buffer.height, buffer.stride);
+    pixels::shown(raw, Buffer { width, height, stride, layout, y_invert, transform: Transform::default() })
+}
+
+/// One output's picture, as it was shown (or one window's).
+pub struct Shot {
+    /// The output's name (eDP-1), or the window's address.
+    pub output: String,
+    /// Its pixels.
+    pub picture: Picture,
+}
+
+/// Why a window was not copied alone.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WindowCopy {
+    /// The compositor cannot copy a window alone (it is not Hyprland).
+    Unsupported,
+    /// It tried and could not (the window went away); why.
+    Failed(String),
+}
+
+enum Reply {
+    Screen(oneshot::Sender<Result<Vec<Shot>, String>>),
+    Window(oneshot::Sender<Result<Shot, WindowCopy>>),
+}
 
 enum Command {
-    Capture(Reply),
+    Capture(oneshot::Sender<Result<Vec<Shot>, String>>),
+    CaptureWindow { handle: Result<u32, String>, reply: oneshot::Sender<Result<Shot, WindowCopy>> },
+    Rehearsal(oneshot::Sender<Option<Dmabuf>>),
+    RefuseGpu,
     Offer { id: u64, mime: String, data: glib::Bytes },
     Withdraw(u64),
 }
@@ -78,6 +168,14 @@ impl Drop for Ending {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
+}
+
+/// The handle Hyprland's toplevel export names a window by: the low 32 bits of its address.
+#[must_use]
+pub fn window_handle(address: &str) -> Option<u32> {
+    let digits = address.strip_prefix("0x").unwrap_or(address);
+    let value = u64::from_str_radix(digits, 16).ok()?;
+    u32::try_from(value & u64::from(u32::MAX)).ok()
 }
 
 impl Client {
@@ -125,6 +223,35 @@ impl Client {
         }
     }
 
+    /// Copy the window Hyprland calls `address` (`0x55d1…`, as `hyprctl clients` gives it) alone, as it is now.
+    ///
+    /// # Errors
+    /// The compositor cannot copy a window alone, or could not copy this one.
+    pub fn capture_window(&self, address: &str) -> impl Future<Output = Result<Shot, WindowCopy>> + use<> {
+        let (reply, answer) = oneshot::channel();
+        // a name that is no address is refused by the thread, once it knows the compositor copies windows at all
+        let handle = window_handle(address).ok_or_else(|| format!("{address} is not a window's address"));
+        let sent = self.send(Command::CaptureWindow { handle, reply }).map_err(WindowCopy::Failed);
+        async move {
+            sent?;
+            answer
+                .await
+                .unwrap_or_else(|_| Err(WindowCopy::Failed("the connection to the compositor is gone".to_owned())))
+        }
+    }
+
+    /// A small buffer on the GPU to rehearse drawing a GPU picture with (None: pictures are copied into memory).
+    pub fn rehearsal(&self) -> impl Future<Output = Option<Dmabuf>> + use<> {
+        let (reply, answer) = oneshot::channel();
+        let sent = self.send(Command::Rehearsal(reply)).is_ok();
+        async move { if sent { answer.await.ok().flatten() } else { None } }
+    }
+
+    /// Copy into memory from now on: GTK could not show a GPU buffer.
+    pub fn refuse_gpu(&self) {
+        let _ = self.send(Command::RefuseGpu); // no thread: the next one starts afresh
+    }
+
     /// Put `data` (of type `mime`) on the clipboard, in place of whatever is there; `id` names it for
     /// [`Client::withdraw`].
     ///
@@ -147,15 +274,63 @@ struct Output {
     transform: Transform,
 }
 
-/// One output being copied.
+/// What is being copied: an output (wlr-screencopy) or one window (Hyprland's toplevel export).
+enum Source {
+    Output(ZwlrScreencopyFrameV1),
+    Window(HyprlandToplevelExportFrameV1),
+}
+
+impl Source {
+    fn copy(&self, buffer: &wl_buffer::WlBuffer) {
+        match self {
+            Self::Output(frame) => frame.copy(buffer),
+            Self::Window(frame) => frame.copy(buffer, 1), // 1: as it is now, not at its next change
+        }
+    }
+
+    fn destroy(&self) {
+        match self {
+            Self::Output(frame) => frame.destroy(),
+            Self::Window(frame) => frame.destroy(),
+        }
+    }
+}
+
+/// Where a copy goes.
+enum Target {
+    Shared(File, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer),
+    /// A GPU buffer; its `wl_buffer` once the compositor has made one of it.
+    Gpu(Dmabuf, Layout, Option<wl_buffer::WlBuffer>),
+}
+
+impl Target {
+    fn destroy(self) {
+        match self {
+            Self::Shared(_, pool, buffer) => {
+                buffer.destroy();
+                pool.destroy();
+            }
+            Self::Gpu(_, _, buffer) => {
+                if let Some(buffer) = buffer {
+                    buffer.destroy();
+                }
+            }
+        }
+    }
+}
+
+/// One output (or window) being copied.
 struct Copying {
     output: String,
     transform: Transform,
-    frame: ZwlrScreencopyFrameV1,
+    frame: Source,
+    /// What the compositor offers: shared memory (layout, width, height, stride) and a GPU buffer (fourcc, width,
+    /// height).
     offered: Option<(Layout, u32, u32, u32)>,
-    memory: Option<(File, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer)>,
+    offered_gpu: Option<(u32, u32, u32)>,
+    memory: Option<Target>,
     y_invert: bool,
-    result: Option<Result<(Pixels, bool), String>>,
+    result: Option<Result<Picture, String>>,
     /// When it was asked for (`NEODESK_TRACE` logs how long each step took).
     asked: std::time::Instant,
 }
@@ -177,6 +352,12 @@ struct State {
     shm: Option<wl_shm::WlShm>,
     screencopy: Option<ZwlrScreencopyManagerV1>,
     screencopy_version: u32,
+    export: Option<HyprlandToplevelExportManagerV1>,
+    dmabuf: Option<ZwpLinuxDmabufV1>,
+    /// The device the compositor renders on (`dev_t`), from linux-dmabuf's feedback.
+    main_device: Option<u64>,
+    /// Where GPU buffers are allocated (None: every copy goes to shared memory).
+    gpu: Option<gpu::Device>,
     data_control: Option<ZwlrDataControlManagerV1>,
     seat: Option<wl_seat::WlSeat>,
     device: Option<ZwlrDataControlDeviceV1>,
@@ -195,11 +376,12 @@ fn run(commands: &mpsc::Receiver<Command>, woken: &UnixStream) {
             let mut queue = connection.new_event_queue();
             let mut state = State::default();
             connection.display().get_registry(&queue.handle(), ());
-            // the globals, then what the outputs say about themselves (their names)
+            // the globals, then what the outputs say about themselves (their names) and the GPU the compositor uses
             for _ in 0..2 {
                 queue.roundtrip(&mut state).map_err(|err| format!("the compositor did not answer: {err}"))?;
             }
             state.data_device(&queue.handle());
+            state.open_gpu();
             Ok((connection, queue, state))
         },
     );
@@ -214,8 +396,10 @@ fn run(commands: &mpsc::Receiver<Command>, woken: &UnixStream) {
 fn refuse(problem: &str, commands: &mpsc::Receiver<Command>) {
     crate::screenshot::warn(problem);
     while let Ok(command) = commands.try_recv() {
-        if let Command::Capture(reply) = command {
-            drop(reply.send(Err(problem.to_owned())));
+        match command {
+            Command::Capture(reply) => drop(reply.send(Err(problem.to_owned()))),
+            Command::CaptureWindow { reply, .. } => drop(reply.send(Err(WindowCopy::Failed(problem.to_owned())))),
+            Command::Rehearsal(_) | Command::RefuseGpu | Command::Offer { .. } | Command::Withdraw(_) => {}
         }
     }
 }
@@ -280,6 +464,40 @@ fn serve(
     }
 }
 
+/// Say once in the journal why pictures are copied into memory and not kept on the GPU.
+fn warn_gpu(problem: &str) {
+    crate::screenshot::warn(&format!("the screen is copied into memory, not on the GPU: {problem}"));
+}
+
+/// The render node of the GPU whose device number is `device` (a primary or a render node's), else the first
+/// render node there is.
+fn render_node(device: Option<u64>) -> Option<PathBuf> {
+    let of_device = device.and_then(|dev| {
+        let (major, minor) = (nix::sys::stat::major(dev), nix::sys::stat::minor(dev));
+        let listed = Path::new(SYS_CHAR_DEVICES).join(format!("{major}:{minor}")).join("device").join("drm");
+        let mut nodes: Vec<String> = std::fs::read_dir(listed)
+            .ok()?
+            .filter_map(|entry| entry.ok().and_then(|e| e.file_name().into_string().ok()))
+            .filter(|name| name.starts_with(RENDER_NODE_PREFIX))
+            .collect();
+        nodes.sort();
+        nodes.first().map(|name| Path::new(DRI).join(name))
+    });
+    of_device.or_else(|| {
+        let mut nodes: Vec<PathBuf> = std::fs::read_dir(DRI)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(RENDER_NODE_PREFIX))
+                    && std::fs::metadata(path).is_ok_and(|m| m.file_type().is_char_device() && m.rdev() != 0)
+            })
+            .collect();
+        nodes.sort();
+        nodes.into_iter().next()
+    })
+}
+
 impl State {
     fn data_device(&mut self, handle: &QueueHandle<Self>) {
         if self.device.is_none()
@@ -289,9 +507,29 @@ impl State {
         }
     }
 
+    /// Ready to allocate GPU buffers, when the compositor takes them (linux-dmabuf) and the GPU it renders on is here.
+    fn open_gpu(&mut self) {
+        if self.dmabuf.is_none() || self.gpu.is_some() {
+            return;
+        }
+        let Some(node) = render_node(self.main_device) else { return warn_gpu("no render node") };
+        match gpu::Device::open(&node) {
+            Ok(device) => self.gpu = Some(device),
+            Err(problem) => warn_gpu(&problem),
+        }
+    }
+
     fn obey(&mut self, command: Command, handle: &QueueHandle<Self>) {
         match command {
             Command::Capture(reply) => self.start_capture(reply, handle),
+            Command::CaptureWindow { handle: window, reply } => self.start_window(window, reply, handle),
+            Command::Rehearsal(reply) => {
+                let buffer = self.gpu.as_ref().and_then(|device| {
+                    device.allocate(FOURCCS[0].0, REHEARSAL_PX, REHEARSAL_PX).map_err(|err| warn_gpu(&err)).ok()
+                });
+                drop(reply.send(buffer));
+            }
+            Command::RefuseGpu => self.gpu = None,
             Command::Offer { id, mime, data } => self.offer(id, mime, data, handle),
             Command::Withdraw(id) => {
                 if self.offered.as_ref().is_some_and(|o| o.id == id) {
@@ -306,7 +544,21 @@ impl State {
         }
     }
 
-    fn start_capture(&mut self, reply: Reply, handle: &QueueHandle<Self>) {
+    fn copying(output: String, transform: Transform, frame: Source) -> Copying {
+        Copying {
+            asked: std::time::Instant::now(),
+            output,
+            transform,
+            frame,
+            offered: None,
+            offered_gpu: None,
+            memory: None,
+            y_invert: false,
+            result: None,
+        }
+    }
+
+    fn start_capture(&mut self, reply: oneshot::Sender<Result<Vec<Shot>, String>>, handle: &QueueHandle<Self>) {
         let Some(manager) = &self.screencopy else {
             drop(reply.send(Err("the compositor cannot copy the screen (no wlr-screencopy)".to_owned())));
             return;
@@ -321,22 +573,34 @@ impl State {
             let key = self.next_frame;
             self.next_frame += 1;
             let frame = manager.capture_output(0, &output.proxy, handle, key); // 0: without the pointer
-            self.copying.insert(
-                key,
-                Copying {
-                    asked: std::time::Instant::now(),
-                    output: output.name.clone(),
-                    transform: output.transform,
-                    frame,
-                    offered: None,
-                    memory: None,
-                    y_invert: false,
-                    result: None,
-                },
-            );
+            self.copying.insert(key, Self::copying(output.name.clone(), output.transform, Source::Output(frame)));
             frames.push(key);
         }
-        self.captures.push(Capture { reply, frames });
+        self.captures.push(Capture { reply: Reply::Screen(reply), frames });
+    }
+
+    fn start_window(
+        &mut self,
+        window: Result<u32, String>,
+        reply: oneshot::Sender<Result<Shot, WindowCopy>>,
+        handle: &QueueHandle<Self>,
+    ) {
+        let Some(manager) = &self.export else {
+            drop(reply.send(Err(WindowCopy::Unsupported)));
+            return;
+        };
+        let window = match window {
+            Ok(window) => window,
+            Err(problem) => {
+                drop(reply.send(Err(WindowCopy::Failed(problem))));
+                return;
+            }
+        };
+        let key = self.next_frame;
+        self.next_frame += 1;
+        let frame = manager.capture_toplevel(0, window, handle, key); // 0: without the pointer
+        self.copying.insert(key, Self::copying(format!("{window:#x}"), Transform::default(), Source::Window(frame)));
+        self.captures.push(Capture { reply: Reply::Window(reply), frames: vec![key] });
     }
 
     fn offer(&mut self, id: u64, mime: String, data: glib::Bytes, handle: &QueueHandle<Self>) {
@@ -352,13 +616,74 @@ impl State {
         }
     }
 
-    /// Copy into shared memory once the compositor has said what it offers.
+    /// Allocate where the copy goes once the compositor has said what it offers: a GPU buffer for an output shown
+    /// upright when one can be made, else shared memory.
     fn allocate(&mut self, key: u64, handle: &QueueHandle<Self>) {
-        let Some(shm) = self.shm.clone() else { return self.finish(key, Err("no shared memory (wl_shm)".to_owned())) };
-        let Some(copying) = self.copying.get_mut(&key) else { return };
+        let Some(copying) = self.copying.get(&key) else { return };
         if copying.memory.is_some() {
             return;
         }
+        let on_gpu = matches!(copying.frame, Source::Output(_)) && copying.transform == Transform::default();
+        if on_gpu
+            && let (Some(device), Some(dmabuf), Some((code, width, height))) =
+                (&self.gpu, &self.dmabuf, copying.offered_gpu)
+            && let Some(layout) = layout_of_fourcc(code)
+        {
+            match device.allocate(code, width, height) {
+                Ok(buffer) => {
+                    let params = dmabuf.create_params(handle, key);
+                    let modifier = buffer.modifier;
+                    #[allow(clippy::cast_possible_truncation)] // the modifier's two halves, as the protocol sends it
+                    params.add(
+                        buffer.fd.as_fd(),
+                        0,
+                        buffer.offset,
+                        buffer.stride,
+                        (modifier >> 32) as u32,
+                        modifier as u32,
+                    );
+                    let int = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+                    params.create(int(width), int(height), code, zwp_linux_buffer_params_v1::Flags::empty());
+                    if let Some(copying) = self.copying.get_mut(&key) {
+                        trace_step(copying, &format!("GPU buffer made ({layout:?} {width}x{height})"));
+                        copying.memory = Some(Target::Gpu(buffer, layout, None));
+                    }
+                    return;
+                }
+                Err(problem) => warn_gpu(&problem),
+            }
+        }
+        self.allocate_shared(key, handle);
+    }
+
+    /// The GPU buffer was taken by the compositor as `buffer`: copy into it.
+    fn gpu_buffer_made(&mut self, key: u64, buffer: wl_buffer::WlBuffer) {
+        let Some(copying) = self.copying.get_mut(&key) else {
+            buffer.destroy();
+            return;
+        };
+        if let Some(Target::Gpu(_, _, made)) = &mut copying.memory {
+            copying.frame.copy(&buffer);
+            *made = Some(buffer);
+            trace_step(copying, "GPU buffer taken, copy asked");
+        } else {
+            buffer.destroy();
+        }
+    }
+
+    /// The compositor would not take the GPU buffer: this copy, and every later one, goes into shared memory.
+    fn gpu_buffer_refused(&mut self, key: u64, handle: &QueueHandle<Self>) {
+        warn_gpu("the compositor did not take the GPU's buffer");
+        self.gpu = None;
+        if let Some(copying) = self.copying.get_mut(&key) {
+            copying.memory = None;
+        }
+        self.allocate_shared(key, handle);
+    }
+
+    fn allocate_shared(&mut self, key: u64, handle: &QueueHandle<Self>) {
+        let Some(shm) = self.shm.clone() else { return self.finish(key, Err("no shared memory (wl_shm)".to_owned())) };
+        let Some(copying) = self.copying.get_mut(&key) else { return };
         let Some((layout, width, height, stride)) = copying.offered else {
             return self.finish(key, Err("the compositor offers no pixel format NeoDesk reads".to_owned()));
         };
@@ -377,11 +702,13 @@ impl State {
             };
             let int = |v: u32| i32::try_from(v).map_err(|_| "the output is too large to copy".to_owned());
             let buffer = pool.create_buffer(0, int(width)?, int(height)?, int(stride)?, format, handle, ());
-            Ok((file, pool, buffer))
+            Ok(Target::Shared(file, pool, buffer))
         })();
         match made {
             Ok(memory) => {
-                copying.frame.copy(&memory.2);
+                if let Target::Shared(_, _, buffer) = &memory {
+                    copying.frame.copy(buffer);
+                }
                 trace_step(copying, &format!("buffer offered ({layout:?} {width}x{height}), copy asked"));
                 copying.memory = Some(memory);
             }
@@ -391,35 +718,39 @@ impl State {
 
     fn ready(&mut self, key: u64) {
         let Some(copying) = self.copying.get_mut(&key) else { return };
-        let (Some((layout, width, height, stride)), Some((file, _, _))) = (copying.offered, &copying.memory) else {
-            return self.finish(key, Err("the compositor copied without a buffer".to_owned()));
-        };
         trace_step(copying, "copied by the compositor");
-        let size = u64::from(stride) * u64::from(height);
-        // read into memory not filled first (filling 16 MB with zeros only to overwrite it cost the key time)
-        let mut raw = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
-        let read = file.take(size).read_to_end(&mut raw).map_err(|err| err.to_string());
-        let result = read
-            .and_then(|got| if u64::try_from(got) == Ok(size) { Ok(()) } else { Err(format!("{got} of {size} bytes")) })
-            .map_err(|err| format!("cannot read the copied screen: {err}"))
-            .and_then(|()| {
-                let buffer =
-                    Buffer { width, height, stride, layout, y_invert: copying.y_invert, transform: copying.transform };
-                pixels::shown(raw, buffer)
-            });
+        let result = match copying.memory.take() {
+            Some(Target::Gpu(buffer, layout, made)) => {
+                if let Some(made) = made {
+                    made.destroy();
+                }
+                if copying.y_invert {
+                    // upside down: read back now and put upright (no compositor this process knows does this)
+                    read_gpu(&buffer, layout, true).map(|(pixels, red_first)| Picture::Memory { pixels, red_first })
+                } else {
+                    Ok(Picture::Gpu { buffer, layout })
+                }
+            }
+            Some(Target::Shared(file, pool, buffer)) => {
+                let read = read_shared(&file, copying);
+                buffer.destroy();
+                pool.destroy();
+                read.map(|(pixels, red_first)| Picture::Memory { pixels, red_first })
+            }
+            None => Err("the compositor copied without a buffer".to_owned()),
+        };
         trace_step(copying, "read and put upright");
         self.finish(key, result);
     }
 
-    fn finish(&mut self, key: u64, result: Result<(Pixels, bool), String>) {
+    fn finish(&mut self, key: u64, result: Result<Picture, String>) {
         if let Some(copying) = self.copying.get_mut(&key) {
             if copying.result.is_none() {
                 copying.result = Some(result);
             }
             copying.frame.destroy();
-            if let Some((_, pool, buffer)) = copying.memory.take() {
-                buffer.destroy();
-                pool.destroy();
+            if let Some(memory) = copying.memory.take() {
+                memory.destroy();
             }
         }
         self.answer_finished();
@@ -436,12 +767,21 @@ impl State {
             let mut problem = None;
             for key in capture.frames {
                 match self.copying.remove(&key).and_then(|c| c.result.map(|r| (c.output, r))) {
-                    Some((output, Ok((pixels, red_first)))) => shots.push(Shot { output, pixels, red_first }),
+                    Some((output, Ok(picture))) => shots.push(Shot { output, picture }),
                     Some((output, Err(err))) => problem = Some(format!("{output}: {err}")),
                     None => {}
                 }
             }
-            drop(capture.reply.send(problem.map_or(Ok(shots), Err)));
+            match capture.reply {
+                Reply::Screen(reply) => drop(reply.send(problem.map_or(Ok(shots), Err))),
+                Reply::Window(reply) => {
+                    let shot = match problem {
+                        Some(problem) => Err(WindowCopy::Failed(problem)),
+                        None => shots.pop().ok_or_else(|| WindowCopy::Failed("nothing was copied".to_owned())),
+                    };
+                    drop(reply.send(shot));
+                }
+            }
         }
     }
 
@@ -453,9 +793,30 @@ impl State {
 
     fn fail_all(&mut self, problem: &str) {
         for capture in self.captures.drain(..) {
-            drop(capture.reply.send(Err(problem.to_owned())));
+            match capture.reply {
+                Reply::Screen(reply) => drop(reply.send(Err(problem.to_owned()))),
+                Reply::Window(reply) => drop(reply.send(Err(WindowCopy::Failed(problem.to_owned())))),
+            }
         }
     }
+}
+
+/// The copy in shared memory, read and put upright.
+fn read_shared(file: &File, copying: &Copying) -> Result<(Pixels, bool), String> {
+    let Some((layout, width, height, stride)) = copying.offered else {
+        return Err("the compositor copied without a buffer".to_owned());
+    };
+    let size = u64::from(stride) * u64::from(height);
+    // read into memory not filled first (filling 16 MB with zeros only to overwrite it cost the key time)
+    let mut raw = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    let read = file.take(size).read_to_end(&mut raw).map_err(|err| err.to_string());
+    read.and_then(|got| if u64::try_from(got) == Ok(size) { Ok(()) } else { Err(format!("{got} of {size} bytes")) })
+        .map_err(|err| format!("cannot read the copied screen: {err}"))
+        .and_then(|()| {
+            let buffer =
+                Buffer { width, height, stride, layout, y_invert: copying.y_invert, transform: copying.transform };
+            pixels::shown(raw, buffer)
+        })
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for State {
@@ -486,6 +847,16 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "zwlr_screencopy_manager_v1" => {
                     state.screencopy_version = version.min(SCREENCOPY_VERSION);
                     state.screencopy = Some(registry.bind(name, state.screencopy_version, handle, ()));
+                }
+                "hyprland_toplevel_export_manager_v1" => {
+                    state.export = Some(registry.bind(name, EXPORT_VERSION, handle, ()));
+                }
+                "zwp_linux_dmabuf_v1" if version >= 3 => {
+                    let dmabuf: ZwpLinuxDmabufV1 = registry.bind(name, version.min(DMABUF_VERSION), handle, ());
+                    if dmabuf.version() >= DMABUF_VERSION {
+                        dmabuf.get_default_feedback(handle, ());
+                    }
+                    state.dmabuf = Some(dmabuf);
                 }
                 "zwlr_data_control_manager_v1" => {
                     state.data_control = Some(registry.bind(name, DATA_CONTROL_VERSION, handle, ()));
@@ -534,6 +905,51 @@ fn layout_of(format: WEnum<wl_shm::Format>) -> Option<Layout> {
     }
 }
 
+/// What a frame (an output's or a window's: the two protocols' frames say the same things) said.
+#[derive(Clone, Copy)]
+enum Said {
+    Shared(WEnum<wl_shm::Format>, u32, u32, u32),
+    Gpu(u32, u32, u32),
+    BufferDone,
+    Inverted(bool),
+    Ready,
+    Failed,
+}
+
+impl State {
+    fn frame_said(&mut self, key: u64, said: Said, handle: &QueueHandle<Self>) {
+        match said {
+            Said::Shared(format, width, height, stride) => {
+                if let (Some(copying), Some(layout)) = (self.copying.get_mut(&key), layout_of(format))
+                    && copying.offered.is_none()
+                {
+                    copying.offered = Some((layout, width, height, stride));
+                }
+                let legacy = self.copying.get(&key).is_some_and(|c| matches!(c.frame, Source::Output(_)))
+                    && self.screencopy_version < SCREENCOPY_VERSION;
+                if legacy {
+                    self.allocate(key, handle); // before version 3 the one buffer event is all there is
+                }
+            }
+            Said::Gpu(code, width, height) => {
+                if let Some(copying) = self.copying.get_mut(&key)
+                    && copying.offered_gpu.is_none()
+                {
+                    copying.offered_gpu = Some((code, width, height));
+                }
+            }
+            Said::BufferDone => self.allocate(key, handle),
+            Said::Inverted(inverted) => {
+                if let Some(copying) = self.copying.get_mut(&key) {
+                    copying.y_invert = inverted;
+                }
+            }
+            Said::Ready => self.ready(key),
+            Said::Failed => self.finish(key, Err("the compositor could not copy it".to_owned())),
+        }
+    }
+}
+
 impl Dispatch<ZwlrScreencopyFrameV1, u64> for State {
     fn event(
         state: &mut Self,
@@ -543,31 +959,98 @@ impl Dispatch<ZwlrScreencopyFrameV1, u64> for State {
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        let key = *key;
+        use zwlr_screencopy_frame_v1::Event;
+        let said = match event {
+            Event::Buffer { format, width, height, stride } => Said::Shared(format, width, height, stride),
+            Event::LinuxDmabuf { format, width, height } => Said::Gpu(format, width, height),
+            Event::BufferDone => Said::BufferDone,
+            Event::Flags { flags } => {
+                Said::Inverted(matches!(flags, WEnum::Value(f) if f.contains(zwlr_screencopy_frame_v1::Flags::YInvert)))
+            }
+            Event::Ready { .. } => Said::Ready,
+            Event::Failed => Said::Failed,
+            _ => return,
+        };
+        state.frame_said(*key, said, handle);
+    }
+}
+
+impl Dispatch<HyprlandToplevelExportFrameV1, u64> for State {
+    fn event(
+        state: &mut Self,
+        _: &HyprlandToplevelExportFrameV1,
+        event: hyprland_toplevel_export_frame_v1::Event,
+        key: &u64,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        use hyprland_toplevel_export_frame_v1::Event;
+        let said = match event {
+            Event::Buffer { format, width, height, stride } => Said::Shared(format, width, height, stride),
+            Event::LinuxDmabuf { format, width, height } => Said::Gpu(format, width, height),
+            Event::BufferDone => Said::BufferDone,
+            Event::Flags { flags } => Said::Inverted(
+                matches!(flags, WEnum::Value(f) if f.contains(hyprland_toplevel_export_frame_v1::Flags::YInvert)),
+            ),
+            Event::Ready { .. } => Said::Ready,
+            Event::Failed => Said::Failed,
+            _ => return,
+        };
+        state.frame_said(*key, said, handle);
+    }
+}
+
+impl Dispatch<ZwpLinuxBufferParamsV1, u64> for State {
+    fn event(
+        state: &mut Self,
+        params: &ZwpLinuxBufferParamsV1,
+        event: zwp_linux_buffer_params_v1::Event,
+        key: &u64,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
         match event {
-            zwlr_screencopy_frame_v1::Event::Buffer { format, width, height, stride } => {
-                if let (Some(copying), Some(layout)) = (state.copying.get_mut(&key), layout_of(format))
-                    && copying.offered.is_none()
-                {
-                    copying.offered = Some((layout, width, height, stride));
-                }
-                if state.screencopy_version < SCREENCOPY_VERSION {
-                    state.allocate(key, handle); // before version 3 the one buffer event is all there is
-                }
-            }
-            zwlr_screencopy_frame_v1::Event::BufferDone => state.allocate(key, handle),
-            zwlr_screencopy_frame_v1::Event::Flags { flags } => {
-                if let Some(copying) = state.copying.get_mut(&key) {
-                    copying.y_invert =
-                        matches!(flags, WEnum::Value(f) if f.contains(zwlr_screencopy_frame_v1::Flags::YInvert));
-                }
-            }
-            zwlr_screencopy_frame_v1::Event::Ready { .. } => state.ready(key),
-            zwlr_screencopy_frame_v1::Event::Failed => {
-                state.finish(key, Err("the compositor could not copy the screen".to_owned()));
-            }
-            _ => {}
+            zwp_linux_buffer_params_v1::Event::Created { buffer } => state.gpu_buffer_made(*key, buffer),
+            zwp_linux_buffer_params_v1::Event::Failed => state.gpu_buffer_refused(*key, handle),
+            _ => return,
         }
+        params.destroy();
+    }
+
+    event_created_child!(State, ZwpLinuxBufferParamsV1, [
+        zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (wl_buffer::WlBuffer, ()),
+    ]);
+}
+
+impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        feedback: &ZwpLinuxDmabufFeedbackV1,
+        event: zwp_linux_dmabuf_feedback_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_linux_dmabuf_feedback_v1::Event::MainDevice { device } => {
+                state.main_device = <[u8; 8]>::try_from(device.as_slice()).ok().map(u64::from_ne_bytes);
+            }
+            zwp_linux_dmabuf_feedback_v1::Event::Done => feedback.destroy(), // only the main device was wanted
+            _ => {} // the format table's descriptor is closed as it is dropped
+        }
+    }
+}
+
+impl Dispatch<ZwpLinuxDmabufV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &ZwpLinuxDmabufV1,
+        _: zwp_linux_dmabuf_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // the formats it lists (before version 4): the frame says which one to use
     }
 }
 
@@ -666,6 +1149,7 @@ no_events!(
     wl_buffer::WlBuffer,
     wl_seat::WlSeat,
     ZwlrScreencopyManagerV1,
+    HyprlandToplevelExportManagerV1,
     ZwlrDataControlManagerV1,
     ZwlrDataControlOfferV1
 );
@@ -682,5 +1166,33 @@ mod tests {
         assert!(ended(&reset));
         let broken = WaylandError::Io(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
         assert!(ended(&broken));
+    }
+
+    #[test]
+    fn a_window_is_named_by_the_low_half_of_its_address() {
+        // the protocol's own example: d161e7b0 is 3512854448
+        assert_eq!(window_handle("0xd161e7b0"), Some(3_512_854_448));
+        assert_eq!(window_handle("0x55b38cb69ab0"), Some(0x8cb6_9ab0));
+        assert_eq!(window_handle("d161e7b0"), Some(3_512_854_448));
+        assert_eq!(window_handle("0xnot-hex"), None);
+        assert_eq!(window_handle(""), None);
+    }
+
+    #[test]
+    fn the_formats_outputs_are_copied_in_have_their_byte_layouts() {
+        assert_eq!(layout_of_fourcc(0x3432_5258), Some(Layout::Bgrx), "XR24 is XRGB8888: blue first in memory");
+        assert_eq!(layout_of_fourcc(0x3432_4258), Some(Layout::Rgbx), "XB24 is XBGR8888: red first");
+        assert_eq!(layout_of_fourcc(0x3033_5258), Some(Layout::Xrgb2101010));
+        assert_eq!(layout_of_fourcc(0x3231_564e), None, "NV12 is not read");
+    }
+
+    #[test]
+    fn the_render_node_is_found_from_the_device_or_else_any() {
+        // no device known: the first render node, if this machine has one
+        let any = render_node(None);
+        assert!(any.as_ref().is_none_or(|p| p.starts_with(DRI)), "{any:?}");
+        // a device number that is no GPU's: still a render node (or none), never something else
+        let nonsense = render_node(Some(u64::MAX));
+        assert_eq!(nonsense, any);
     }
 }

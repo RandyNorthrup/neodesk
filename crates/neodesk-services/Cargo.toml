@@ -21,6 +21,12 @@ zbus.workspace = true
 futures-util.workspace = true
 futures-channel.workspace = true
 indexmap.workspace = true
+# What can be seen (compositor/sight.rs): the outputs' power (wlr-output-power-management) and Hyprland's lock
+# notifier (generated from its XML), on a Wayland connection of the process's own.
+glib-unix.workspace = true
+wayland-client.workspace = true
+wayland-scanner.workspace = true
+wayland-protocols-wlr.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

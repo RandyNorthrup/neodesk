@@ -6,6 +6,12 @@ screenshot ACTION``, what the bound keys run); the pointer and keyboard are the 
 checked is what a person gets: the files in ``~/Pictures/Screenshots``, the clipboard (``wl-paste`` on the session's
 compositor), the screen (``grim``, an independent screencopy client), the accessibility tree, and the programs started.
 The expected pictures are the screen as ``grim`` copied it at the key, cut where the selection was made.
+
+The screen is copied either into a buffer on the GPU (kept there and shown as it is: the headless compositor rendering
+on the GPU, ``gpu=True``) or into shared memory (the compositor rendering in software has no GPU buffers): the
+pixel-exact cases run on both, and each checks which one it got (``status``'s ``on_gpu``). A window alone needs
+Hyprland's own protocol (toplevel export), which Sway lacks: that case runs on the real Hyprland nested in the headless
+Sway; on Sway a window is its frame cut from the frozen screen (the Space case below).
 """
 
 import json
@@ -23,6 +29,7 @@ from tests import images
 from tests.idle import require_idle
 from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland
 from tests.ui.harness import Session
+from tests.ui.hyprland_nest import SCALE as NEST_SCALE
 from tests.ui.shell_driver import Screen, Shell, extents, running, wait_for
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
@@ -144,10 +151,14 @@ def wallpaper(tmp_path: Path) -> Path:
     return path
 
 
+ON = [pytest.param(False, id="memory"), pytest.param(True, id="gpu")]  # where the screen is copied to
+
+
+@pytest.mark.parametrize("gpu", ON)
 def test_nothing_is_captured_until_a_key_and_then_the_whole_screen_is_saved_and_copied(
-    tmp_path: Path, wallpaper: Path
+    tmp_path: Path, wallpaper: Path, gpu: bool
 ) -> None:
-    with running(tmp_path, config(wallpaper)) as shell:
+    with running(tmp_path, config(wallpaper), gpu=gpu) as shell:
         time.sleep(3)  # the start-up work (the screenshot surfaces are made ahead) is done
         assert status(shell)["captures"] == 0, "the screen was copied without a key"
         assert not pictures(shell).exists()
@@ -161,6 +172,7 @@ def test_nothing_is_captured_until_a_key_and_then_the_whole_screen_is_saved_and_
         assert (width, height) == (W, H)
         assert pixels == crop(expected, (0, 0, W, H)), "the picture is not the screen at the key, pixel for pixel"
         assert status(shell)["captures"] == 1
+        assert status(shell)["on_gpu"] is gpu, "the screen was not copied where this compositor can take it"
         # the picture is on the clipboard, byte for byte the file
         assert paste(shell, "--list-types").stdout.decode().split() == ["image/png"]
         assert paste(shell, "--type", "image/png").stdout == path.read_bytes()
@@ -227,10 +239,11 @@ def scale_two(session: Session) -> None:
     )
 
 
-def test_a_region_at_scale_two_is_its_device_pixels(tmp_path: Path) -> None:
+@pytest.mark.parametrize("gpu", ON)
+def test_a_region_at_scale_two_is_its_device_pixels(tmp_path: Path, gpu: bool) -> None:
     wallpaper = tmp_path / "pattern2.png"
     pattern(2 * W, 2 * H, wallpaper)
-    with running(tmp_path, config(wallpaper), prepare=scale_two) as shell:
+    with running(tmp_path, config(wallpaper), prepare=scale_two, gpu=gpu) as shell:
         time.sleep(2)
         before = shell.screen()
         assert (before.width, before.height) == (2 * W, 2 * H)
@@ -246,6 +259,7 @@ def test_a_region_at_scale_two_is_its_device_pixels(tmp_path: Path) -> None:
         width, height, pixels = rgba(path)
         assert (width, height) == (398, 306)
         assert pixels == crop(before, (202, 154, 398, 306))
+        assert status(shell)["on_gpu"] is gpu
 
 
 WINDOWS = [  # address, workspace, at, size, floating, focus order
@@ -321,6 +335,103 @@ def inside(points: list[tuple[int, int]], x: float, y: float) -> bool:
         elif by <= y < ay and ax + (y - ay) * (bx - ax) / (by - ay) <= x:
             winding -= 1
     return winding != 0
+
+
+# The nested Hyprland: windows without rounded corners (the screen then shows exactly the window's own pixels).
+NEST_CONFIG = "hl.config({ decoration = { rounding = 0 } })\n"
+WINDOW_A = ("org.neodesk.TestWindowA", (100, 100), (400, 300), 0)  # class, at, size (logical pixels), pattern salt
+WINDOW_B = ("org.neodesk.TestWindowB", (350, 250), (300, 200), 99)
+PANEL = (120, 120, 200, 100)  # a panel over window A: x, y, width, height
+
+
+def show(shell: Shell, *args: str) -> subprocess.Popen[str]:
+    """A test window or panel (tests/ui/pictured_windows.py), once it is mapped."""
+    client = subprocess.Popen(  # noqa: S603 - our interpreter and our own test client
+        [sys.executable, "-m", "tests.ui.pictured_windows", *args],
+        env=shell.env | {"PYTHONPATH": f"{Path(__file__).parents[2]}:{Path(__file__).parents[2] / 'src'}"},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert client.stdout is not None
+    assert client.stdout.readline().strip() == "ready", f"{args} did not start"
+    return client
+
+
+def client_of(shell: Shell, klass: str) -> dict[str, object]:
+    """Hyprland's record of the window of ``klass``."""
+    found = [c for c in json.loads(shell.hyprctl("clients", "-j")) if c["class"] == klass]
+    assert len(found) == 1, found
+    window: dict[str, object] = found[0]
+    return window
+
+
+def place(shell: Shell, klass: str, at: tuple[int, int], size: tuple[int, int]) -> str:
+    """Float the window of ``klass`` at ``at`` with ``size`` and focus it (on top); its address."""
+    assert wait_for(lambda: any(c["class"] == klass for c in json.loads(shell.hyprctl("clients", "-j"))))
+    address = str(client_of(shell, klass)["address"])
+    target = f'window = "address:{address}"'
+    for code in (
+        f'hl.dsp.window.float({{ action = "enable", {target} }})',
+        f"hl.dsp.window.resize({{ x = {size[0]}, y = {size[1]}, {target} }})",
+        f"hl.dsp.window.move({{ x = {at[0]}, y = {at[1]}, {target} }})",
+        f"hl.dsp.focus({{ {target} }})",
+    ):
+        assert shell.hyprctl("dispatch", code).strip() == "ok", code
+    assert wait_for(lambda: (client_of(shell, klass)["at"], client_of(shell, klass)["size"]) == (list(at), list(size)))
+    return address
+
+
+def device_box(at: tuple[int, int], size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """A box in logical pixels as the nested Hyprland's device pixels."""
+    return at[0] * NEST_SCALE, at[1] * NEST_SCALE, size[0] * NEST_SCALE, size[1] * NEST_SCALE
+
+
+def test_a_window_is_captured_alone_where_another_window_or_a_panel_covers_it(tmp_path: Path) -> None:
+    """On Hyprland a window's picture is that window's own contents (toplevel export), as on macOS.
+
+    Window A is photographed by an independent client (grim) while nothing covers it: that is what its capture must be,
+    pixel for pixel at scale 2. Then window B is put over part of it, and Space picks A on the frozen screen; then a
+    panel (the top layer, as the bar and the dock are) covers part of A while A has the focus, and the window key takes
+    it. Both pictures are A alone.
+    """
+    wallpaper = tmp_path / "pattern2.png"
+    pattern(2 * W, 2 * H, wallpaper)
+    clients: list[subprocess.Popen[str]] = []
+    with running(tmp_path, config(wallpaper), hyprland=NEST_CONFIG) as shell:
+        try:
+            klass_a, at_a, size_a, salt_a = WINDOW_A
+            clients.append(show(shell, "window", klass_a, str(size_a[0]), str(size_a[1]), str(salt_a)))
+            address_a = place(shell, klass_a, at_a, size_a)
+            time.sleep(SETTLE_S)
+            alone = crop(shell.screen(), device_box(at_a, size_a))  # A, nothing over it
+            klass_b, at_b, size_b, salt_b = WINDOW_B
+            clients.append(show(shell, "window", klass_b, str(size_b[0]), str(size_b[1]), str(salt_b)))
+            place(shell, klass_b, at_b, size_b)
+            time.sleep(SETTLE_S)
+            assert crop(shell.screen(), device_box(at_a, size_a)) != alone, "window B does not cover A"
+
+            shell.neodesk("screenshot", "selection")
+            opened(shell)
+            shell.key("space")
+            shell.click(at_a[0] + 20, at_a[1] + 20)  # on A, away from B
+            [first] = saved(shell, 1)
+            assert rgba(first) == (size_a[0] * NEST_SCALE, size_a[1] * NEST_SCALE, alone), "B is in A's picture"
+            assert status(shell)["windows_alone"] == 1
+
+            clients.append(show(shell, "panel", *(str(v) for v in PANEL)))
+            assert shell.hyprctl("dispatch", f'hl.dsp.focus({{ window = "address:{address_a}" }})').strip() == "ok"
+            assert wait_for(lambda: json.loads(shell.hyprctl("activewindow", "-j")).get("class") == klass_a)
+            time.sleep(SETTLE_S)
+            assert crop(shell.screen(), device_box(at_a, size_a)) != alone, "the panel does not cover A"
+            shell.neodesk("screenshot", "window")
+            second = saved(shell, 2)[1]
+            assert rgba(second) == (size_a[0] * NEST_SCALE, size_a[1] * NEST_SCALE, alone), "the panel is in it"
+            assert status(shell)["windows_alone"] == 2
+        finally:
+            for client in clients:
+                client.terminate()
+                client.wait(timeout=10)
 
 
 def test_a_freehand_lasso_is_cut_to_its_outline_and_transparent_outside(tmp_path: Path, wallpaper: Path) -> None:
@@ -591,10 +702,21 @@ def two_outputs(session: Session, scale: str = "1") -> None:
     )
 
 
-def test_a_region_across_two_outputs_has_each_outputs_own_pixels(tmp_path: Path) -> None:
+def output_x(shell: Shell, name: str) -> int:
+    """Where Sway put the output ``name``: its left edge, logical pixels."""
+    sock = next(shell.session.runtime_dir.glob("sway-ipc.*.sock"))
+    answer = subprocess.run(  # noqa: S603
+        [SWAYMSG, "-s", str(sock), "-t", "get_outputs"], env=shell.session.env, check=True, capture_output=True
+    )
+    [output] = [o for o in json.loads(answer.stdout) if o["name"] == name]
+    return int(output["rect"]["x"])
+
+
+@pytest.mark.parametrize("gpu", ON)
+def test_a_region_across_two_outputs_has_each_outputs_own_pixels(tmp_path: Path, gpu: bool) -> None:
     wallpaper = tmp_path / "pattern.png"
     pattern(W, H, wallpaper)
-    with running(tmp_path, config(wallpaper), prepare=two_outputs) as shell:
+    with running(tmp_path, config(wallpaper), prepare=two_outputs, gpu=gpu) as shell:
         shell._input(f"extent {2 * W} {H}")
         time.sleep(2)
         left, right = shell.screen("HEADLESS-1"), shell.screen("HEADLESS-2")
@@ -611,12 +733,14 @@ def test_a_region_across_two_outputs_has_each_outputs_own_pixels(tmp_path: Path)
             row = pixels[y * 250 * 4 : (y + 1) * 250 * 4]
             assert row[: 100 * 4] == crop(left, (1180, 300 + y, 100, 1)), f"row {y}, the first output"
             assert row[100 * 4 :] == crop(right, (0, 300 + y, 150, 1)), f"row {y}, the second output"
+        assert status(shell)["on_gpu"] is gpu
 
 
-def test_across_outputs_of_different_scales_the_lower_one_is_enlarged(tmp_path: Path) -> None:
+@pytest.mark.parametrize("gpu", ON)
+def test_across_outputs_of_different_scales_the_lower_one_is_enlarged(tmp_path: Path, gpu: bool) -> None:
     wallpaper = tmp_path / "pattern.png"
     pattern(W, H, wallpaper)
-    with running(tmp_path, config(wallpaper), prepare=lambda s: two_outputs(s, "2")) as shell:
+    with running(tmp_path, config(wallpaper), prepare=lambda s: two_outputs(s, "2"), gpu=gpu) as shell:
         shell._input(f"extent {2 * W} {H}")
         time.sleep(2)
         left, right = shell.screen("HEADLESS-1"), shell.screen("HEADLESS-2")
@@ -634,6 +758,45 @@ def test_across_outputs_of_different_scales_the_lower_one_is_enlarged(tmp_path: 
             doubled = b"".join(crop(left, (1230 + x // 2, 300 + y // 2, 1, 1)) for x in range(100))
             assert row[: 100 * 4] == doubled, f"row {y}: the first output's pixels, each twice as large"
             assert row[100 * 4 :] == crop(right, (0, 600 + y, 100, 1)), f"row {y}: the second output's own pixels"
+        assert status(shell)["on_gpu"] is gpu
+
+
+@pytest.mark.parametrize("gpu", ON)
+def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path: Path, gpu: bool) -> None:
+    """As macOS does with several displays: one file per screen, numbered (1), (2)… left to right."""
+    wallpaper = tmp_path / "pattern.png"
+    pattern(W, H, wallpaper)
+    with running(tmp_path, config(wallpaper), prepare=lambda s: two_outputs(s, "2"), gpu=gpu) as shell:
+        shell._input(f"extent {2 * W} {H}")
+        time.sleep(2)
+        pictures_of = {name: shell.screen(name) for name in ("HEADLESS-1", "HEADLESS-2")}
+        assert (pictures_of["HEADLESS-2"].width, pictures_of["HEADLESS-2"].height) == (2 * W, 2 * H), "at scale 2"
+        # numbered left to right as Sway laid them out (it may move the first output when the second is made)
+        order = sorted(pictures_of, key=lambda name: output_x(shell, name))
+        shell.neodesk("screenshot", "toolbar")
+        opened(shell)
+        assert shell.act("Options")
+        time.sleep(SETTLE_S)
+        # the menu opens on the sound chosen; past the four sounds and "the screen under the pointer" is "all screens"
+        assert shell.showing("Sound: None", "radio button")[0]["focused"]
+        shell.key("Down", "Down", "Down", "Down", "Down", "space")
+        assert wait_for(lambda: shell.showing("Screens: all screens")[0]["checked"]), "all screens is not chosen"
+        shell.key("Escape")  # closes the menu
+        assert shell.act("Capture Entire Screen")
+        assert shell.act("Capture")
+        paths = saved(shell, 2)
+        assert len(paths) == 2, paths
+        first, second = sorted(paths, key=lambda p: p.name)
+        assert first.name.endswith(" (1).png") and second.name.endswith(" (2).png"), (first.name, second.name)
+        assert first.name.removesuffix(" (1).png") == second.name.removesuffix(" (2).png"), "named for one key"
+        assert NAME.fullmatch(first.name) and NAME.fullmatch(second.name)
+        for path, name in zip((first, second), order, strict=True):
+            screen = pictures_of[name]
+            expected = (screen.width, screen.height, crop(screen, (0, 0, screen.width, screen.height)))
+            assert rgba(path) == expected, f"{path.name} is not {name} at its own scale, pixel for pixel"
+        assert status(shell)["on_gpu"] is gpu
+        # the clipboard and the thumbnail have one of them: the pointer's screen's
+        assert paste(shell, "--type", "image/png").stdout in {first.read_bytes(), second.read_bytes()}
 
 
 def test_the_key_reaches_the_overlay_within_50_ms_every_time(tmp_path: Path, wallpaper: Path) -> None:

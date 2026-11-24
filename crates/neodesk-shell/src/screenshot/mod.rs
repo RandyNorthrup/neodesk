@@ -12,9 +12,11 @@
 //! clipboard only. Nothing runs between keys: the capture thread waits in `poll`, and the frozen pictures are let go
 //! as soon as the capture is saved or cancelled.
 
+pub mod gpu;
 pub mod keys;
 pub mod overlay;
 pub mod pixels;
+pub mod protocols;
 pub mod record;
 pub mod save;
 pub mod select;
@@ -34,11 +36,11 @@ use neodesk_core::config;
 use serde_json::{Map, Value, json};
 
 use self::overlay::{Hooks as OverlayHooks, Overlay};
-use self::pixels::{Area, Frame, Pixels, Screen};
+use self::pixels::{Area, Frame, Layout, Pixels, Screen};
 use self::record::{Recording, Sound, Target};
 use self::select::{Goal, Mode, Selection, Taken};
 use self::thumbnail::{Hooks as ThumbnailHooks, Thumbnail};
-use self::wayland::Client;
+use self::wayland::{Client, Picture, WindowCopy};
 use self::windows::Scene;
 use crate::latency::{self, Latency};
 
@@ -69,53 +71,87 @@ enum Then {
     Toolbar,
 }
 
-/// The screen at the key: the outputs, their pictures (shared with GTK's textures, not copied), the scene, the time.
-#[derive(Clone)]
+/// One output's frozen picture: in memory (shared with GTK's texture, not copied), or a buffer on the GPU that GTK
+/// shows as it is and that is read back only to be saved.
+enum Still {
+    Memory { width: u32, height: u32, data: glib::Bytes, red_first: bool },
+    Gpu { buffer: gpu::Dmabuf, layout: Layout },
+}
+
+/// The screen at the key: the outputs, their pictures, the scene, the time.
 struct Frozen {
     screens: Vec<Screen>,
-    frames: Vec<(u32, u32, glib::Bytes, bool)>,
+    frames: Vec<Still>,
     scene: Scene,
     when: glib::DateTime,
 }
 
 impl Frozen {
-    fn frames(&self) -> Vec<Frame<'_>> {
-        self.frames
-            .iter()
-            .map(|(width, height, data, red_first)| Frame {
-                width: *width,
-                height: *height,
-                data,
-                red_first: *red_first,
-            })
-            .collect()
+    /// Every picture in memory: those on the GPU are read back (a few milliseconds each: on the save worker).
+    ///
+    /// # Errors
+    /// A GPU picture could not be read.
+    fn read_back(&mut self) -> Result<(), String> {
+        for frame in &mut self.frames {
+            if let Still::Gpu { buffer, layout } = frame {
+                let (pixels, red_first) = wayland::read_back(buffer, *layout)?;
+                let (width, height) = (pixels.width, pixels.height);
+                *frame = Still::Memory { width, height, data: glib::Bytes::from_owned(pixels.data), red_first };
+            }
+        }
+        Ok(())
     }
 
-    /// The picture of `taken` (None: it is on no output).
-    fn cut(&self, taken: &Taken) -> Option<Pixels> {
+    /// The picture of `taken`, every picture read back first.
+    ///
+    /// # Errors
+    /// It is on no output, or a GPU picture could not be read.
+    fn cut(&mut self, taken: &Taken) -> Result<Pixels, String> {
+        self.read_back()?;
+        let on_no_screen = || "the selection is on no screen".to_owned();
         let (area, outline) = match taken {
             Taken::Screen(name) => {
-                let s = self.screens.iter().find(|s| s.name == *name)?;
+                let s = self.screens.iter().find(|s| s.name == *name).ok_or_else(on_no_screen)?;
                 (Area { x: s.x, y: s.y, width: s.width, height: s.height }, None)
             }
-            Taken::AllScreens => (bounds(&self.screens)?, None),
-            Taken::Area(area) => (*area, None),
-            Taken::Lasso(points) => (Area::around(points)?, Some(points.as_slice())),
+            Taken::AllScreens => return Err("every screen is saved as a picture of its own".to_owned()),
+            Taken::Area(area) | Taken::Window { frame: area, .. } => (*area, None),
+            Taken::Lasso(points) => (Area::around(points).ok_or_else(on_no_screen)?, Some(points.as_slice())),
         };
-        pixels::compose(&self.screens, &self.frames(), &area, outline)
+        let frames: Vec<Frame<'_>> = self
+            .frames
+            .iter()
+            .map(|frame| match frame {
+                Still::Memory { width, height, data, red_first } => {
+                    Frame { width: *width, height: *height, data, red_first: *red_first }
+                }
+                Still::Gpu { .. } => Frame { width: 0, height: 0, data: &[], red_first: false }, // read back above
+            })
+            .collect();
+        pixels::compose(&self.screens, &frames, &area, outline).ok_or_else(on_no_screen)
     }
-}
 
-/// The rectangle around every output.
-fn bounds(screens: &[Screen]) -> Option<Area> {
-    let corners: Vec<(f64, f64)> = screens.iter().flat_map(|s| [(s.x, s.y), (s.x + s.width, s.y + s.height)]).collect();
-    Area::around(&corners)
+    /// The pictures one capture saves, each with its file name: one per screen, numbered as macOS numbers them, for
+    /// every screen (each at its own scale), else the one picture.
+    fn parts(&self, taken: Taken) -> Vec<(Option<usize>, Taken)> {
+        if taken != Taken::AllScreens {
+            return vec![(None, taken)];
+        }
+        let mut screens: Vec<&Screen> = self.screens.iter().collect();
+        screens.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        screens
+            .into_iter()
+            .enumerate()
+            .map(|(index, screen)| (Some(index + 1), Taken::Screen(screen.name.clone())))
+            .collect()
+    }
 }
 
 /// A recording under way, and the thumbnail it will show.
 struct Recorded {
     recording: Recording,
-    picture: Option<Pixels>,
+    /// Its thumbnail's picture, being cut on the worker (None: it has none).
+    picture: Option<futures_channel::oneshot::Receiver<Result<Pixels, String>>>,
     monitor: Option<String>,
 }
 
@@ -137,6 +173,10 @@ struct Inner {
     last_region: Cell<Option<Area>>,
     /// How many times the screen was copied (each at a key): `status` reports it.
     captures: Cell<u64>,
+    /// Whether the last copy of the screen was kept on the GPU (None before any): `status` reports it.
+    on_gpu: Cell<Option<bool>>,
+    /// How many windows were copied alone (Hyprland's toplevel export): `status` reports it.
+    windows_alone: Cell<u64>,
     saved: RefCell<VecDeque<String>>,
     problem: RefCell<Option<String>>,
     /// The clipboard offer of ours, and the file it is.
@@ -172,6 +212,8 @@ impl Screenshots {
             last_mode: Cell::new((Mode::Region, Goal::Picture)),
             last_region: Cell::new(None),
             captures: Cell::new(0),
+            on_gpu: Cell::new(None),
+            windows_alone: Cell::new(0),
             saved: RefCell::new(VecDeque::new()),
             problem: RefCell::new(None),
             offered: RefCell::new(None),
@@ -237,34 +279,56 @@ impl Screenshots {
     pub fn prepare_steps(&self) -> Vec<crate::ui::warmup::Step> {
         let mut steps: Vec<crate::ui::warmup::Step> = Vec::new();
         let this = self.clone();
-        steps.push(Box::new(move || {
+        steps.push(crate::ui::warmup::named("screenshots: the capture thread started", move || {
             crate::trace::startup("warm-up: screenshots");
             this.client();
         }));
         let this = self.clone();
-        steps.push(Box::new(move || this.0.overlay.prepare()));
+        steps.push(crate::ui::warmup::named("screenshots: the overlay's surfaces made", move || {
+            this.0.overlay.prepare();
+        }));
         let this = self.clone();
-        steps.push(Box::new(move || this.0.thumbnail.prepare()));
+        steps.push(crate::ui::warmup::named("screenshots: the thumbnail's surface made", move || {
+            this.0.thumbnail.prepare();
+        }));
         let this = self.clone();
-        steps.push(Box::new(move || this.rehearse()));
+        steps.push(crate::ui::warmup::named("screenshots: the toolbar laid out", move || this.rehearse()));
         steps
     }
 
     /// Draw the toolbar and a frozen picture once, offscreen, through a surface's renderer (GTK's GL pipelines for
-    /// them are made now, not at the first key).
+    /// them are made now, not at the first key): the toolbar one drawing per step of the start-up work (all of them
+    /// in one step held the main loop for 20 ms), then the pictures.
     fn rehearse(&self) {
         let Some(renderer) = self.0.thumbnail.window().renderer() else { return };
         let toolbar = self.0.overlay.toolbar().widget().clone();
         let _ = toolbar.measure(gtk::Orientation::Horizontal, -1);
         let always: Rc<dyn Fn() -> bool> = Rc::new(|| true);
-        for step in crate::ui::rehearse::steps(&renderer, &toolbar, &always) {
-            step();
-        }
-        // the frozen picture is a texture node, one texel to a device pixel
+        let mut steps = crate::ui::rehearse::steps(&renderer, &toolbar, &always, "the screenshot toolbar");
+        let this = self.clone();
+        steps.push(crate::ui::warmup::named("screenshots: a picture drawn", move || this.rehearse_pictures()));
+        crate::ui::warmup::next(steps);
+    }
+
+    /// A frozen picture is a texture node, one texel to a device pixel: drawn once from memory and, where the screen
+    /// is kept on the GPU, once from a buffer of the GPU's (EGL's image and the texture made of it are made now, not
+    /// in the first key's frame).
+    fn rehearse_pictures(&self) {
+        let window = self.0.thumbnail.window().clone();
+        let Some(renderer) = window.renderer() else { return };
         let tiny =
             gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::B8g8r8x8, &glib::Bytes::from_static(&[0, 0, 0, 0]), 4);
         let node = gtk::gsk::TextureNode::new(&tiny, &gtk::graphene::Rect::new(0.0, 0.0, 1.0, 1.0));
         let _ = renderer.render_texture(&node, None);
+        let Some(rehearsal) = self.0.client.borrow().as_ref().map(Client::rehearsal) else { return };
+        glib::MainContext::default().spawn_local(async move {
+            let Some(buffer) = rehearsal.await else { return };
+            let (Some(renderer), Ok(texture)) = (window.renderer(), gpu_texture(&buffer)) else { return };
+            let size = f32::from(u8::try_from(buffer.width).unwrap_or(u8::MAX));
+            let node = gtk::gsk::TextureNode::new(&texture, &gtk::graphene::Rect::new(0.0, 0.0, size, size));
+            let _ = renderer.render_texture(&node, None);
+            crate::trace::startup("warm-up: screenshots: a GPU picture drawn");
+        });
     }
 
     fn client(&self) -> std::cell::Ref<'_, Option<Client>> {
@@ -329,6 +393,8 @@ impl Screenshots {
             "open": self.0.overlay.is_open(),
             "recording": self.0.recording.borrow().as_ref().map(|r| r.recording.path.to_string_lossy().into_owned()),
             "captures": self.0.captures.get(),
+            "on_gpu": self.0.on_gpu.get(),
+            "windows_alone": self.0.windows_alone.get(),
             "saved": self.0.saved.borrow().iter().cloned().collect::<Vec<_>>(),
             "problem": self.0.problem.borrow().clone(),
             "clipboard": self.0.offered.borrow().as_ref().map(|(_, path)| path.to_string_lossy().into_owned()),
@@ -397,23 +463,40 @@ impl Screenshots {
         let mut frames = Vec::new();
         let mut pictures = Vec::new();
         let mut shots = shots;
+        let mut on_gpu = true;
         for screen in screens {
             let Some(shot) = shots.iter().position(|s| s.output == screen.name) else { continue };
-            // the copied pixels themselves become the texture's and the cut's (shared, not copied)
-            let wayland::Shot { pixels, red_first, .. } = shots.swap_remove(shot);
-            let (width, height) = (pixels.width, pixels.height);
-            let bytes = glib::Bytes::from_owned(pixels.data);
-            if let (Ok(w), Ok(h)) = (i32::try_from(width), i32::try_from(height)) {
-                let stride = usize::try_from(width).unwrap_or(0) * pixels::BYTES;
-                // in the compositor's own order: GTK shows either
-                let format = if red_first { gdk::MemoryFormat::R8g8b8x8 } else { gdk::MemoryFormat::B8g8r8x8 };
-                let texture: gdk::Texture = gdk::MemoryTexture::new(w, h, format, &bytes, stride).upcast();
-                pictures.push((screen.clone(), texture));
-            }
-            frames.push((width, height, bytes, red_first));
+            let still = match shots.swap_remove(shot).picture {
+                Picture::Gpu { buffer, layout } => match gpu_texture(&buffer) {
+                    Ok(texture) => {
+                        pictures.push((screen.clone(), texture));
+                        Still::Gpu { buffer, layout }
+                    }
+                    Err(problem) => {
+                        // GTK cannot show this buffer: read it back (this once) and copy into memory from now on
+                        warn(&problem);
+                        if let Some(client) = self.0.client.borrow().as_ref() {
+                            client.refuse_gpu();
+                        }
+                        match wayland::read_back(&buffer, layout) {
+                            Ok((pixels, red_first)) => {
+                                on_gpu = false;
+                                memory_still(&screen, pixels, red_first, &mut pictures)
+                            }
+                            Err(problem) => return self.fail(&problem),
+                        }
+                    }
+                },
+                Picture::Memory { pixels, red_first } => {
+                    on_gpu = false;
+                    memory_still(&screen, pixels, red_first, &mut pictures)
+                }
+            };
+            frames.push(still);
             kept.push(screen);
         }
         drop(shots);
+        self.0.on_gpu.set(Some(on_gpu && !kept.is_empty()));
         crate::trace::mark("screenshot: textures made");
         let Some(when) = when else { return self.fail("the time of the capture is not known") };
         if kept.is_empty() {
@@ -495,29 +578,64 @@ impl Screenshots {
             }
         }
         let Some(frozen) = self.0.frozen.take() else { return };
-        match goal {
-            Goal::Picture => self.save_picture(frozen, taken),
-            Goal::Video => self.start_recording(&frozen, &taken),
+        match (goal, taken) {
+            (Goal::Picture, Taken::Window { address, frame }) => self.save_window(frozen, address, frame),
+            (Goal::Picture, taken) => self.save_picture(frozen, taken),
+            (Goal::Video, Taken::Window { frame, .. }) => self.start_recording(frozen, Taken::Area(frame)),
+            (Goal::Video, taken) => self.start_recording(frozen, taken),
         }
     }
 
-    /// Cut, save and copy the picture on the worker; then the thumbnail.
+    /// The window `address` alone, as on macOS: copied by itself (Hyprland's toplevel export), so whatever overlaps
+    /// it on screen is not in its picture. Where the compositor cannot copy one window (Sway, the test compositor),
+    /// its frame is cut from the frozen screen.
+    fn save_window(&self, frozen: Frozen, address: String, frame: Area) {
+        let copied = self.client().as_ref().map(|client| client.capture_window(&address));
+        let Some(copied) = copied else {
+            return self.fail("the window cannot be copied (no connection to the compositor)");
+        };
+        let this = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            match copied.await {
+                Ok(shot) => {
+                    this.0.windows_alone.set(this.0.windows_alone.get() + 1);
+                    let Picture::Memory { pixels, red_first } = shot.picture else {
+                        return this.fail("the window was copied where it cannot be read");
+                    };
+                    let taken = Taken::Window { address, frame };
+                    this.save_parts(frozen, vec![(None, taken)], Some(pixels::opaque(pixels, red_first)));
+                }
+                Err(WindowCopy::Unsupported) => this.save_picture(frozen, Taken::Window { address, frame }),
+                Err(WindowCopy::Failed(problem)) => this.fail(&format!("the window was not copied: {problem}")),
+            }
+        });
+    }
+
+    /// Cut, save and copy the picture on the worker (each screen's when every screen is taken); then the thumbnail.
     fn save_picture(&self, frozen: Frozen, taken: Taken) {
-        let monitor = monitor_of(&frozen, &taken);
+        let parts = frozen.parts(taken);
+        self.save_parts(frozen, parts, None);
+    }
+
+    /// Save each of `parts` (its number among the key's pictures, or None for the one picture; what it takes) as a
+    /// file of its own: cut from the frozen screen on the worker, or `window` when given (the window copied alone).
+    /// The clipboard and the thumbnail get the pointer's screen's picture (the one picture when there is one).
+    fn save_parts(&self, frozen: Frozen, parts: Vec<(Option<usize>, Taken)>, window: Option<Pixels>) {
+        let pointer = Selection::new(Mode::Screen, Goal::Picture, frozen.screens.clone(), frozen.scene.clone())
+            .pointer_screen()
+            .map(|s| s.name.clone());
+        let shown = parts
+            .iter()
+            .position(|(_, taken)| matches!(taken, Taken::Screen(s) if Some(s) == pointer.as_ref()))
+            .filter(|_| parts.len() > 1)
+            .unwrap_or(0);
+        let monitor = parts.get(shown).and_then(|(_, taken)| monitor_of(&frozen, taken));
         let scale = scale_of(&frozen, monitor.as_deref());
         let folder = save::folder(&self.0.home);
         let name = save::name_at(save::PICTURE_PREFIX, &frozen.when, save::PICTURE_EXTENSION);
         let (sender, receiver) = futures_channel::oneshot::channel();
         let work = move || {
-            let result = (|| -> Result<(PathBuf, glib::Bytes, Pixels), String> {
-                let picture = frozen.cut(&taken).ok_or_else(|| "the selection is on no screen".to_owned())?;
-                drop(frozen); // the full pictures go as soon as the cut is made
-                let small = thumbnail::picture_for(&picture, scale);
-                let png = save::png(picture)?;
-                let path = save::free_path(&folder, &name).map_err(|err| err.to_string())?;
-                save::write_new(&path, &png).map_err(|err| format!("cannot save {}: {err}", path.display()))?;
-                Ok((path, png, small))
-            })();
+            let result = save_each(frozen, &parts, window, &Saving { folder, name, shown, scale });
             let _ = sender.send(result); // the process is ending: nothing waits for it
         };
         if let Err(err) = self.0.worker.push(work) {
@@ -526,11 +644,20 @@ impl Screenshots {
         let this = self.clone();
         glib::MainContext::default().spawn_local(async move {
             match receiver.await {
-                Ok(Ok((path, png, small))) => this.saved(&path, png, &small, monitor.as_deref()),
+                Ok(Ok((paths, png, small))) => {
+                    for (index, path) in paths.iter().enumerate() {
+                        if index != shown {
+                            this.note_saved(path);
+                        }
+                    }
+                    if let Some(path) = paths.get(shown) {
+                        this.saved(path, png, &small, monitor.as_deref());
+                    }
+                }
                 Ok(Err(problem)) => this.fail(&problem),
                 Err(_) => this.fail("the picture was not saved"),
             }
-            crate::memory::settle(); // the full pictures and the cut are freed
+            crate::memory::settle(); // the full pictures and the cuts are freed
         });
     }
 
@@ -592,25 +719,28 @@ impl Screenshots {
         }
     }
 
-    fn start_recording(&self, frozen: &Frozen, taken: &Taken) {
+    fn start_recording(&self, frozen: Frozen, taken: Taken) {
         if self.0.recording.borrow().is_some() {
             return;
         }
         let pointer = Selection::new(Mode::Screen, Goal::Video, frozen.screens.clone(), frozen.scene.clone())
             .pointer_screen()
             .map(|s| s.name.clone());
-        let target = match taken {
+        let target = match &taken {
             Taken::Screen(name) => Target::Output(name.clone()),
             Taken::AllScreens => match pointer {
                 Some(name) => Target::Output(name),
                 None => return self.fail("no screen to record"),
             },
-            Taken::Area(area) => Target::Area(*area),
+            Taken::Area(area) | Taken::Window { frame: area, .. } => Target::Area(*area),
             Taken::Lasso(_) => return self.fail("a freehand selection cannot be recorded"),
         };
-        let monitor = monitor_of(frozen, taken);
-        let scale = scale_of(frozen, monitor.as_deref());
-        let picture = frozen.cut(taken).map(|p| thumbnail::picture_for(&p, scale));
+        let shown = match (&target, taken) {
+            (Target::Output(name), _) => Taken::Screen(name.clone()),
+            (Target::Area(_), taken) => taken,
+        };
+        let monitor = monitor_of(&frozen, &shown);
+        let scale = scale_of(&frozen, monitor.as_deref());
         let folder = save::folder(&self.0.home);
         let name = save::name_at(save::RECORDING_PREFIX, &frozen.when, save::RECORDING_EXTENSION);
         let sound = Sound::named(&self.0.sound.borrow()).unwrap_or(Sound::None);
@@ -618,8 +748,9 @@ impl Screenshots {
             Ok(path) => path,
             Err(err) => return self.fail(&err.to_string()),
         };
-        match Recording::start(path, &target, sound, self.state_file()) {
+        match Recording::start(path.clone(), &target, sound, self.state_file()) {
             Ok(recording) => {
+                let picture = self.recording_thumbnail(frozen, shown, scale);
                 self.0.recording.replace(Some(Recorded { recording, picture, monitor }));
                 let weak = Rc::downgrade(&self.0);
                 glib::timeout_add_local_once(record::START_CHECK, move || {
@@ -629,6 +760,28 @@ impl Screenshots {
                 });
             }
             Err(problem) => self.fail(&problem),
+        }
+    }
+
+    /// The recording's thumbnail, cut from the frozen screen on the worker (off the main loop: a picture on the GPU is
+    /// read back for it); the stop waits for it.
+    fn recording_thumbnail(
+        &self,
+        frozen: Frozen,
+        taken: Taken,
+        scale: f64,
+    ) -> Option<futures_channel::oneshot::Receiver<Result<Pixels, String>>> {
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        let work = move || {
+            let mut frozen = frozen;
+            let _ = sender.send(frozen.cut(&taken).map(|p| thumbnail::picture_for(&p, scale))); // stopped: unused
+        };
+        match self.0.worker.push(work) {
+            Ok(_) => Some(receiver),
+            Err(err) => {
+                warn(&format!("the recording has no thumbnail: {err}"));
+                None
+            }
         }
     }
 
@@ -656,10 +809,18 @@ impl Screenshots {
             match finished.await {
                 Ok(Ok(path)) => {
                     this.note_saved(&path);
-                    if let Some(picture) = picture {
-                        let monitor = monitor.as_deref().and_then(crate::ui::layer::monitor_named);
-                        this.0.thumbnail.show(&picture, &path, monitor.as_ref());
+                    let picture = match picture {
+                        Some(cut) => cut.await.unwrap_or_else(|_| Err("it was not cut".to_owned())),
+                        None => Err("it was not cut".to_owned()),
+                    };
+                    match picture {
+                        Ok(picture) => {
+                            let monitor = monitor.as_deref().and_then(crate::ui::layer::monitor_named);
+                            this.0.thumbnail.show(&picture, &path, monitor.as_ref());
+                        }
+                        Err(problem) => warn(&format!("the recording has no thumbnail: {problem}")),
                     }
+                    crate::memory::settle(); // the frozen pictures are freed
                 }
                 Ok(Err(problem)) => this.fail(&problem),
                 Err(_) => this.fail("the recording was not finished"),
@@ -667,6 +828,65 @@ impl Screenshots {
         });
         true
     }
+}
+
+/// Where and how the pictures of one capture are saved.
+struct Saving {
+    folder: PathBuf,
+    /// The key's file name (numbered for each of several pictures).
+    name: String,
+    /// Which picture is the clipboard's and the thumbnail's, and the thumbnail's scale.
+    shown: usize,
+    scale: f64,
+}
+
+/// Cut and write every part (on the worker): the files, and the shown picture's PNG and thumbnail picture.
+fn save_each(
+    mut frozen: Frozen,
+    parts: &[(Option<usize>, Taken)],
+    mut window: Option<Pixels>,
+    saving: &Saving,
+) -> Result<(Vec<PathBuf>, glib::Bytes, Pixels), String> {
+    let mut paths = Vec::new();
+    let mut kept = None;
+    for (index, (number, taken)) in parts.iter().enumerate() {
+        let picture = match window.take() {
+            Some(picture) => picture,
+            None => frozen.cut(taken)?,
+        };
+        let small = (index == saving.shown).then(|| thumbnail::picture_for(&picture, saving.scale));
+        let png = save::png(picture)?;
+        let file = number.map_or_else(|| saving.name.clone(), |n| save::numbered(&saving.name, n));
+        let path = save::free_path(&saving.folder, &file).map_err(|err| err.to_string())?;
+        save::write_new(&path, &png).map_err(|err| format!("cannot save {}: {err}", path.display()))?;
+        if let Some(small) = small {
+            kept = Some((png, small));
+        }
+        paths.push(path);
+    }
+    drop(frozen); // the full pictures go as soon as every cut is made
+    let (png, small) = kept.ok_or_else(|| "nothing was saved".to_owned())?;
+    Ok((paths, png, small))
+}
+
+/// `buffer` as GTK's texture on the default display.
+fn gpu_texture(buffer: &gpu::Dmabuf) -> Result<gdk::Texture, String> {
+    let display = gdk::Display::default().ok_or_else(|| "no display to show the screen on".to_owned())?;
+    gpu::texture(buffer, &display)
+}
+
+/// `pixels` copied in memory as `screen`'s frozen picture: the copied pixels themselves become the texture's and the
+/// cut's (shared, not copied).
+fn memory_still(screen: &Screen, pixels: Pixels, red_first: bool, pictures: &mut Vec<(Screen, gdk::Texture)>) -> Still {
+    let (width, height) = (pixels.width, pixels.height);
+    let data = glib::Bytes::from_owned(pixels.data);
+    if let (Ok(w), Ok(h)) = (i32::try_from(width), i32::try_from(height)) {
+        let stride = usize::try_from(width).unwrap_or(0) * pixels::BYTES;
+        // in the compositor's own order: GTK shows either
+        let format = if red_first { gdk::MemoryFormat::R8g8b8x8 } else { gdk::MemoryFormat::B8g8r8x8 };
+        pictures.push((screen.clone(), gdk::MemoryTexture::new(w, h, format, &data, stride).upcast()));
+    }
+    Still::Memory { width, height, data, red_first }
 }
 
 /// The scale of the output called `monitor` (1 when it is not known).
@@ -679,7 +899,9 @@ fn monitor_of(frozen: &Frozen, taken: &Taken) -> Option<String> {
     let point = match taken {
         Taken::Screen(name) => return Some(name.clone()),
         Taken::AllScreens => None,
-        Taken::Area(area) => Some((area.x + area.width / 2.0, area.y + area.height / 2.0)),
+        Taken::Area(area) | Taken::Window { frame: area, .. } => {
+            Some((area.x + area.width / 2.0, area.y + area.height / 2.0))
+        }
         Taken::Lasso(points) => Area::around(points).map(|a| (a.x + a.width / 2.0, a.y + a.height / 2.0)),
     };
     let selection = Selection::new(Mode::Screen, Goal::Picture, frozen.screens.clone(), frozen.scene.clone());
