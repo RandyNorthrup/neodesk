@@ -1,0 +1,29 @@
+{
+  "build": "release",
+  "rounds": 20,
+  "load_at_start": 1.47,
+  "idle_before": {
+    "cpu_percent": 2.7,
+    "wakeups_per_s": 43.5,
+    "capture_thread_wakeups": 0
+  },
+  "anon_kib_before": 54668,
+  "first_key_ms": 73.1,
+  "key_to_overlay": {
+    "count": 20,
+    "median_ms": 76.7,
+    "p95_ms": 126.8,
+    "worst_ms": 126.8
+  },
+  "load_after_keys": 1.34,
+  "anon_kib_after_captures": 67612,
+  "anon_kib_growth": 12944,
+  "load_before_idle_after": 1.48,
+  "idle_after": {
+    "cpu_percent": 5.8,
+    "wakeups_per_s": 49.2,
+    "capture_thread_wakeups": 0
+  },
+  "load_at_end": 1.41,
+  "captures": 40
+}

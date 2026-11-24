@@ -240,3 +240,16 @@ Built in the desktop process (`crates/neodesk-shell/src/screenshot`) to the desi
   swipe and timeout; recording with stand-in programs and with the real `wf-recorder`), `test_bar_recording.py`,
   `test_shell_screenshot_goldens.py` (overlay, toolbar and thumbnail in five themes at 1x and 2x), the glass audit
   (`test_glass.py`: the toolbar and the thumbnail), unit tests in each module and red drills.
+
+Measured 2026-11-23 (`python -m tests.ui.screenshot_measure`, release build, the headless compositor on this machine's
+GPU at 2560 x 1600, scale 2; load 1.47 at the start, 1.34 after the keys, 1.41 at the end;
+reports/screenshot-measurements.json): key to the overlay's first frame, 20 openings, first 73.1 ms, median 76.7, p95
+126.8, worst 126.8 ms: **over the 50 ms budget**. Traced (`NEODESK_TRACE`), one opening is the compositor copying the
+output into shared memory (42 ms: its read back from the GPU), reading that copy (13 ms), and GTK's first frame
+uploading the 16 MB picture (19 ms). Before the fixes recorded in the history it was 169 ms median (81 ms of it putting
+each pixel in blue-first order, now left to the save worker). What remains is the shared-memory path itself; a copy
+into a GPU buffer (screencopy's dmabuf buffers, shown by GTK without a read back) would take both the 42 and most of
+the 19 ms away, and is not built (it needs libgbm bound in this process). At rest the capture thread made 0 wakeups in
+10 s, before and after 40 captures; the process used 2.7 % CPU. Memory: 40 whole-screen captures in a row leave the
+process's anonymous memory where it was (54.3 MB before, 50.2 MB after; each capture's pictures are freed once
+saved); the first openings of the overlay add 12.9 MB once (its surfaces at scale 2, kept for the next opening).
