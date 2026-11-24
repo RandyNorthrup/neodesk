@@ -180,7 +180,7 @@ impl Letters {
         unheld.or_else(|| {
             self.held
                 .iter()
-                .filter(|(letter, held)| LETTERS.contains(letter) && !present.iter().any(|d| d.id == held.id))
+                .filter(|(letter, held)| LETTERS.contains(*letter) && !present.iter().any(|d| d.id == held.id))
                 .min_by_key(|(_, held)| held.seen)
                 .map(|(letter, _)| *letter)
         })
