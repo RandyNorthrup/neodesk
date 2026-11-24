@@ -5,12 +5,14 @@ false timing. The budgets are for the installed (release) program: run with
 ``NEODESK_EXPLORER=target/release/neodesk-explorer`` for the certification figures.
 """
 
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from tests import idle
+from tests.ui import explorer_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import wait_title
 
@@ -36,18 +38,27 @@ def windows_are(explorer: Explorer, count: int) -> Callable[[], bool]:
     return lambda: len(explorer.titles()) == count
 
 
+def press_super_e(explorer: Explorer) -> subprocess.CompletedProcess[str]:
+    """What Super+E runs: ``neodesk explorer``, the build beside the File Explorer under test (release for figures)."""
+    command = explorer_driver.BINARY.with_name("neodesk")
+    return subprocess.run(  # noqa: S603 - the repository's own binary
+        [str(command), "explorer"], env=explorer.shell.env, capture_output=True, text=True, timeout=10, check=False
+    )
+
+
 def test_super_e_draws_a_window_within_50_ms_at_p95(tmp_path: Path) -> None:
     with running(tmp_path, open_window=False) as explorer:
         idle.require_idle("Super+E to a drawn window")
         for _ in range(PRESSES):
             before = len(explorer.titles())
-            done = explorer.shell.neodesk("explorer")  # what Super+E runs
+            done = press_super_e(explorer)
             assert done.returncode == 0, done.stderr
             assert explorer.wait(windows_are(explorer, before + 1))
             explorer.key("w", "ctrl")
             assert explorer.wait(windows_are(explorer, before))
         stats = explorer.stats()
         p95 = figure(stats, "openings", "p95_ms")
+        print(f"Super+E to a drawn window: p95 {p95:.1f} ms over {PRESSES} presses, load {idle.load():.2f}")
         assert p95 <= KEY_TO_WINDOW_MS, f"p95 {p95:.1f} ms over {PRESSES} presses (load {idle.load():.2f})"
 
 
@@ -58,26 +69,30 @@ def many(home: Path) -> None:
         (folder / f"item {i:05}.txt").touch()
 
 
-def open_many(explorer: Explorer) -> None:
+def open_many(explorer: Explorer) -> tuple[float, float]:
+    """Open the 10 000-item folder; its first screen and complete times, once this listing has measured both."""
+    before = explorer.stats()["listing"]
     explorer.go(explorer.home / "many")
     wait_title(explorer, "many")
-    assert explorer.wait(lambda: figure_or_none(explorer.stats(), "complete_ms") is not None)
 
-
-def figure_or_none(stats: dict[str, object], name: str) -> object:
-    listing = stats["listing"]
-    assert isinstance(listing, dict)
-    return listing.get(name)
-
-
-def test_ten_thousand_files_show_within_100_ms_and_complete_within_a_second(tmp_path: Path) -> None:
-    with running(tmp_path, prepare=many) as explorer:
-        idle.require_idle("a 10 000-item folder's first screen")
-        open_many(explorer)
-        stats = explorer.stats()
-        first, complete = figure(stats, "listing", "first_ms"), figure(stats, "listing", "complete_ms")
-        listing = stats["listing"]
+    def measured() -> bool:
+        listing = explorer.stats()["listing"]
         assert isinstance(listing, dict)
-        assert listing["items"] == FILES
-        assert first <= FIRST_SCREEN_MS, f"first screen after {first:.1f} ms (load {idle.load():.2f})"
-        assert complete <= COMPLETE_MS, f"complete after {complete:.1f} ms (load {idle.load():.2f})"
+        return listing != before and listing.get("complete_ms") is not None and listing["items"] == FILES
+
+    assert explorer.wait(measured)
+    stats = explorer.stats()
+    return figure(stats, "listing", "first_ms"), figure(stats, "listing", "complete_ms")
+
+
+@pytest.mark.parametrize("layout", ["Details", "Grid"])
+def test_ten_thousand_files_show_within_100_ms_and_complete_within_a_second(tmp_path: Path, layout: str) -> None:
+    with running(tmp_path, prepare=many) as explorer:
+        idle.require_idle(f"a 10 000-item folder's first screen in {layout}")
+        if layout == "Grid":
+            explorer.key("4", "ctrl-shift")  # Files' Ctrl+Shift+4: Grid; the tab keeps it for the next folder
+        first, complete = open_many(explorer)
+        load = idle.load()
+        print(f"{FILES} items in {layout}: first screen {first:.1f} ms, complete {complete:.1f} ms, load {load:.2f}")
+        assert first <= FIRST_SCREEN_MS, f"first screen after {first:.1f} ms (load {load:.2f})"
+        assert complete <= COMPLETE_MS, f"complete after {complete:.1f} ms (load {load:.2f})"

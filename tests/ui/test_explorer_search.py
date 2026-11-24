@@ -111,4 +111,5 @@ def test_indexed_search_first_results_within_50_ms(tmp_path: Path) -> None:
         assert isinstance(first, dict)
         first_ms = first["first_ms"]
         assert isinstance(first_ms, float)
+        print(f"indexed search: first results {first_ms:.1f} ms, load {idle.load():.2f}")
         assert first_ms <= FIRST_RESULTS_MS, f"first results after {first_ms:.1f} ms (load {idle.load():.2f})"

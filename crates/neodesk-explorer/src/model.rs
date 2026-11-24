@@ -151,17 +151,29 @@ impl ItemModel {
     }
 
     /// Apply a batch of a monitor's changes at once (one sort, however many: a paste of thousands of files):
-    /// `upserts` added or replaced by URI, the items at `removals` taken out.
+    /// `upserts` added or replaced by URI, the items at `removals` taken out. Only the span that changed is
+    /// announced, and an item reported again unchanged stays as it is: rows outside it keep their widgets (a name
+    /// being edited in place is not ended by another item's change).
     pub fn apply(&self, upserts: Vec<Rc<Item>>, removals: &[String]) {
+        let old: Vec<Rc<Item>> = self.imp().items.borrow().clone();
+        let at: std::collections::HashMap<&str, &Rc<Item>> = old.iter().map(|i| (i.uri.as_str(), i)).collect();
+        let upserts: Vec<Rc<Item>> =
+            upserts.into_iter().filter(|i| at.get(i.uri.as_str()).is_none_or(|o| ***o != **i)).collect();
+        let removals: Vec<&str> = removals.iter().map(String::as_str).filter(|u| at.contains_key(u)).collect();
         if upserts.is_empty() && removals.is_empty() {
             return;
         }
         let replaced: std::collections::HashSet<&str> =
-            upserts.iter().map(|i| i.uri.as_str()).chain(removals.iter().map(String::as_str)).collect();
-        let mut all: Vec<Rc<Item>> =
-            self.imp().items.borrow().iter().filter(|i| !replaced.contains(i.uri.as_str())).cloned().collect();
+            upserts.iter().map(|i| i.uri.as_str()).chain(removals.iter().copied()).collect();
+        let mut all: Vec<Rc<Item>> = old.iter().filter(|i| !replaced.contains(i.uri.as_str())).cloned().collect();
         all.extend(upserts);
-        self.set(all);
+        let new = self.sorted(all);
+        let same = |a: &Rc<Item>, b: &Rc<Item>| Rc::ptr_eq(a, b);
+        let prefix = old.iter().zip(&new).take_while(|(a, b)| same(a, b)).count();
+        let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| same(a, b)).count();
+        let (removed, added) = (old.len() - prefix - suffix, new.len() - prefix - suffix);
+        self.imp().items.replace(new);
+        self.items_changed(to_u32(prefix), to_u32(removed), to_u32(added));
     }
 
     /// Remove the item at `uri` (a monitor's event).
@@ -201,5 +213,51 @@ impl ItemModel {
         if self.get(position).is_some() {
             self.items_changed(position, 1, 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gtk::{gio, prelude::*};
+    use neodesk_explorer_core::item::Item;
+    use neodesk_explorer_core::listing;
+
+    use super::ItemModel;
+
+    fn listed(folder: &std::path::Path, name: &str) -> Rc<Item> {
+        let path = folder.join(name);
+        if !path.exists() {
+            std::fs::write(&path, name).expect("a file in the scratch folder");
+        }
+        Rc::new(listing::item_at(&gio::File::for_path(&path)).expect("listed"))
+    }
+
+    fn names(model: &ItemModel) -> Vec<String> {
+        (0..model.n_items()).filter_map(|i| model.get(i)).map(|i| i.name.clone()).collect()
+    }
+
+    #[test]
+    fn a_batch_announces_only_what_changed_and_keeps_items_reported_again_unchanged() {
+        let folder = tempfile::tempdir().expect("scratch folder");
+        let model = ItemModel::default();
+        model.set(["a", "b", "c", "d", "e"].iter().map(|n| listed(folder.path(), n)).collect());
+        let b = model.get(1).expect("b");
+        let changes: Rc<RefCell<Vec<(u32, u32, u32)>>> = Rc::default();
+        let seen = Rc::clone(&changes);
+        model.connect_items_changed(move |_, at, removed, added| seen.borrow_mut().push((at, removed, added)));
+
+        // "b" reported again as it is, "c" taken out, "cc" added: a, b, d and e keep their rows
+        let c = model.get(2).expect("c").uri.clone();
+        model.apply(vec![listed(folder.path(), "b"), listed(folder.path(), "cc")], &[c]);
+        assert_eq!(names(&model), ["a", "b", "cc", "d", "e"]);
+        assert_eq!(*changes.borrow(), [(2, 1, 1)]);
+        assert!(Rc::ptr_eq(&b, &model.get(1).expect("b")), "the unchanged item is the same one");
+
+        // nothing new: nothing announced
+        model.apply(vec![listed(folder.path(), "d")], &["file:///not/listed".to_owned()]);
+        assert_eq!(changes.borrow().len(), 1);
     }
 }

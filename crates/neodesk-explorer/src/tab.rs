@@ -390,13 +390,27 @@ impl Tab {
             });
             self.grid.replace(Some(grid));
         }
+        self.show_view();
+    }
+
+    /// Put the current layout's view on screen, and give the items only to it: a hidden `GridView` holding the
+    /// model lays every item out on each change (GTK splits its unmapped tiles one by one, each refreshing the
+    /// styles of all of them), which made a 10 000-item folder take half a minute to list in Details.
+    fn show_view(&self) {
+        let shown = self.layout.get();
+        if let Some((view, _, _)) = self.details.borrow().as_ref() {
+            view.set_model((shown == Layout::Details).then_some(&self.selection));
+        }
+        if let Some(view) = self.grid.borrow().as_ref() {
+            view.set_model((shown == Layout::Grid).then_some(&self.selection));
+        }
         self.scroller.set_child(self.view_widget().as_ref());
     }
 
     /// Show the items as Details or Grid (Ctrl+Shift+1 / Ctrl+Shift+4).
     pub fn set_layout(&self, layout: Layout) {
         self.layout.set(layout);
-        self.scroller.set_child(self.view_widget().as_ref());
+        self.show_view();
         self.focus_view();
     }
 
