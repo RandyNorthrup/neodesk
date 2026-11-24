@@ -181,7 +181,11 @@ impl Bars {
             store.start();
             store
         });
-        let (awake_state, awake_lid) = paths::resolve().map(|xdg| keep_awake::files(&xdg)).unwrap_or_default();
+        let xdg = paths::resolve().ok();
+        let (awake_state, awake_lid) = xdg.as_ref().map(keep_awake::files).unwrap_or_default();
+        // The recording state file lives in the runtime folder (beside the warm socket); without one, the state home.
+        let runtime =
+            xdg.as_ref().and_then(|x| x.runtime_dir.clone().or_else(|| Some(x.state_home.clone()))).unwrap_or_default();
         let bars = Self(Rc::new(Inner {
             settings: RefCell::new(settings.clone()),
             display: display.clone(),
