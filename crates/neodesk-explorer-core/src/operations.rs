@@ -1447,7 +1447,8 @@ mod tests {
         let full = OpError::from_io(&io::Error::from(io::ErrorKind::StorageFull), "a", "USB Drive");
         assert_eq!(full.message, "There is not enough space on USB Drive.");
         assert!(full.is_fatal());
-        for code in GONE_DEVICE {
+        // a pulled stick, a FUSE program that ended, a lost server
+        for code in [Errno::IO, Errno::NODEV, Errno::NOTCONN, Errno::CONNABORTED, Errno::STALE, Errno::HOSTDOWN] {
             let pulled = OpError::from_io(&code.into(), "a", "USB Drive");
             assert_eq!(pulled.kind, ErrorKind::Unavailable, "{code:?}");
         }

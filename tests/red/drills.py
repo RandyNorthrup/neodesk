@@ -3489,7 +3489,7 @@ DRILLS = [
         "    if let Some(action) = action {",
         "    if let Some(action) = action {",  # GTK names an icon button from its tooltip, so both go
         _pytest("tests/ui/test_explorer.py", "-k", "named"),
-        r"controls a screen reader cannot name",
+        r"Back is not offered",
     ),
     Drill(
         "explorer-focus-rescued",
@@ -3552,7 +3552,7 @@ DRILLS = [
         "            .and_then(|cfg| config::write(&cfg, &path).map_err(|err| err.to_string()));",
         "            .map(|_| ());",
         _pytest("tests/ui/test_explorer.py", "-k", "are_remembered"),
-        r"FileNotFoundError|KeyError",
+        r"\{'theme': 'dark'\} != \{'theme': 'light'\}",
     ),
     Drill(
         "explorer-lost-fuse-is-gone",
@@ -3560,8 +3560,8 @@ DRILLS = [
         "crates/neodesk-explorer-core/src/operations.rs",
         "    Errno::CONNABORTED,\n",
         "    Errno::IO,\n",
-        _pytest("tests/ui/test_explorer_operations.py", "-k", "drive_pulled and large"),
-        r"AssertionError",
+        (CARGO, "test", "-p", "neodesk-explorer-core", "--locked", "--lib", "operations"),
+        r"operations::tests::errors_say_what_windows_says \.\.\. FAILED",
     ),
     Drill(
         "explorer-ring-ends",
