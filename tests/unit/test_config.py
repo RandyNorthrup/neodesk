@@ -134,3 +134,14 @@ def test_a_recordings_sound_defaults_to_none_and_takes_only_the_four_choices(tmp
         config.parse('[screenshots]\nsound = "loud"\n', tmp_path / "loud.toml")
     with pytest.raises(config.ConfigError, match=r"expected a string, got True"):
         config.parse("[screenshots]\nsound = true\n", tmp_path / "bool.toml")
+
+
+def test_file_explorers_choices_are_remembered(tmp_path: Path) -> None:
+    """File Explorer keeps its palette and the hidden items it shows in ``[explorer]``: dark and none by default."""
+    assert config.DEFAULT.explorer == config.ExplorerConfig(theme="dark")
+    path = tmp_path / "config.toml"
+    chosen = config.with_value(config.DEFAULT, "explorer", "theme", "light")
+    chosen = config.with_value(chosen, "explorer", "show_hidden_items", True)
+    config.write(config.with_value(chosen, "explorer", "show_dot_files", True), path)
+    kept = config.load(path).explorer
+    assert (kept.theme, kept.show_hidden_items, kept.show_dot_files) == ("light", True, True)
