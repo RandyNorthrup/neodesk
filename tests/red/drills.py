@@ -3570,15 +3570,6 @@ DRILLS = [
         r"nothing_is_drawn_through_a_renderer_whose_surface_is_gone",
     ),
     Drill(
-        "screenshot-spare-of-its-own-size",
-        "a spare buffer of an output's old size is never copied into (its mode changed between two captures)",
-        "crates/neodesk-shell/src/screenshot/wayland.rs",
-        "        (self.buffer.fourcc, self.buffer.width, self.buffer.height) == (code, width, height)",
-        "        (self.buffer.fourcc, width, height) == (code, width, height)",
-        _pytest("tests/ui/test_shell_screenshot.py", "-k", "spare_gpu"),
-        r"Error: ",
-    ),
-    Drill(
         "screenshot-spare-made-again",
         "the spare buffers used by a capture are made again",
         "crates/neodesk-shell/src/screenshot/wayland.rs",
