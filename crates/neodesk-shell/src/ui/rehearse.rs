@@ -20,6 +20,19 @@ const DAMAGES: usize = 6;
 /// held the main loop for 30 to 45 ms (the key OSD's card, the switcher's views).
 const PARTS_PER_STEP: usize = 1;
 
+/// Draw `node` (the part of it in `view`) offscreen through `renderer`, so what that makes is made; whether it was
+/// drawn. Every drawing ahead goes through here: GTK draws no texture for a view that covers no pixel, nor through a
+/// renderer whose surface is gone (its output was unplugged or changed while the start-up work ran), and the bindings
+/// end the process on the texture that is not there.
+pub fn ahead(renderer: &gtk::gsk::Renderer, node: &gtk::gsk::RenderNode, view: Option<&gtk::graphene::Rect>) -> bool {
+    let bounds = view.copied().unwrap_or_else(|| node.bounds());
+    let drawable = renderer.is_realized() && bounds.width() > 0.0 && bounds.height() > 0.0;
+    if drawable {
+        let _ = renderer.render_texture(node, view);
+    }
+    drawable
+}
+
 /// Draw `root` (laid out and allocated, in a hidden window) and what is inside it through `renderer`: plain, cut
 /// straight and cut round (the renderer has a pipeline for each way an operation is clipped), through damage
 /// windows that leave each part whole or cut it (as a frame that redraws only what changed), at every monitor's
@@ -63,7 +76,7 @@ pub fn steps(
                             format!("{what} drawn ahead: {clip:?} clip, part {number}"),
                             move || {
                                 if wanted() {
-                                    let _ = renderer.render_texture(&part, None);
+                                    ahead(&renderer, &part, None);
                                 }
                             },
                         ));
@@ -71,7 +84,7 @@ pub fn steps(
                     let (renderer, node, wanted) = (renderer.clone(), Rc::clone(&node), Rc::clone(&wanted));
                     first.push(super::warmup::named(format!("{what} drawn ahead: {clip:?} clip, view 0"), move || {
                         if let Some(drawn) = node.borrow().clone().filter(|_| wanted()) {
-                            let _ = renderer.render_texture(&drawn, damages(&drawn.bounds())[0].as_ref());
+                            ahead(&renderer, &drawn, damages(&drawn.bounds())[0].as_ref());
                         }
                     }));
                     super::warmup::next(first);
@@ -79,7 +92,7 @@ pub fn steps(
                 }
                 let Some(drawn) = node.borrow().clone() else { return };
                 let view = damages(&drawn.bounds())[index];
-                let _ = renderer.render_texture(&drawn, view.as_ref());
+                ahead(&renderer, &drawn, view.as_ref());
             }));
         }
     }
@@ -248,7 +261,14 @@ fn draw_widgets(widget: &gtk::Widget, origin: &gtk::Widget, snapshot: &gtk::Snap
 mod tests {
     use gtk::prelude::*;
 
-    use super::{damages, parts};
+    use super::{ahead, damages, parts};
+
+    #[test]
+    fn nothing_is_drawn_through_a_renderer_whose_surface_is_gone() {
+        let node = gtk::gsk::ColorNode::new(&gtk::gdk::RGBA::WHITE, &gtk::graphene::Rect::new(0.0, 0.0, 1.0, 1.0));
+        let renderer = gtk::gsk::CairoRenderer::new(); // not realized, as once its surface has gone
+        assert!(!ahead(renderer.upcast_ref(), node.upcast_ref(), None));
+    }
 
     #[test]
     fn a_drawing_is_drawn_first_in_parts_each_under_its_scale() {

@@ -4872,7 +4872,7 @@
      "sleep_minutes": 0,
      "lock_on_suspend": true
     },
-    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n"
+    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n"
    },
    {
     "settings": {
@@ -4881,7 +4881,7 @@
      "sleep_minutes": 30,
      "lock_on_suspend": true
     },
-    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n"
+    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n"
    },
    {
     "settings": {
@@ -4890,7 +4890,7 @@
      "sleep_minutes": 0,
      "lock_on_suspend": false
     },
-    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n"
+    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n"
    },
    {
     "settings": {
@@ -4899,7 +4899,7 @@
      "sleep_minutes": 0,
      "lock_on_suspend": false
     },
-    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n"
+    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n"
    },
    {
     "settings": {
@@ -4908,7 +4908,7 @@
      "sleep_minutes": 120,
      "lock_on_suspend": true
     },
-    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n"
+    "text": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n"
    }
   ],
   "parse": [
@@ -5333,7 +5333,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5362,7 +5362,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5391,7 +5391,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5420,7 +5420,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5449,7 +5449,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5478,7 +5478,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [],
       "read": {
@@ -5496,7 +5496,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [],
       "read": {
@@ -5520,7 +5520,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5549,7 +5549,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5578,7 +5578,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5607,7 +5607,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5636,7 +5636,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [
        [
@@ -5665,7 +5665,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [],
       "read": {
@@ -5683,7 +5683,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [],
       "read": {
@@ -5707,7 +5707,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -5736,7 +5736,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -5765,7 +5765,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -5794,7 +5794,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -5823,7 +5823,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -5852,7 +5852,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [],
       "read": {
@@ -5870,7 +5870,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [],
       "read": {
@@ -5894,7 +5894,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -5923,7 +5923,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -5952,7 +5952,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -5981,7 +5981,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -6010,7 +6010,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [
        [
@@ -6039,7 +6039,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [],
       "read": {
@@ -6057,7 +6057,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": "general {\n    lock_cmd = mine\n}\n",
       "commands": [],
       "read": {
@@ -6070,7 +6070,7 @@
     ]
    },
    {
-    "existing": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+    "existing": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
     "pkill_fails": false,
     "steps": [
      {
@@ -6081,7 +6081,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6110,7 +6110,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6139,7 +6139,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6168,7 +6168,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6197,7 +6197,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6226,7 +6226,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [],
       "read": {
@@ -6244,7 +6244,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [],
       "read": {
@@ -6257,7 +6257,7 @@
     ]
    },
    {
-    "existing": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+    "existing": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
     "pkill_fails": true,
     "steps": [
      {
@@ -6268,7 +6268,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 10, \"lock_on_suspend\": true, \"screen_off_minutes\": 15, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 600\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 900\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6297,7 +6297,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 5, \"lock_on_suspend\": true, \"screen_off_minutes\": 10, \"sleep_minutes\": 30}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 300\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 1800\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6326,7 +6326,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": false, \"screen_off_minutes\": 0, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6355,7 +6355,7 @@
        "lock_on_suspend": false
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 720, \"lock_on_suspend\": false, \"screen_off_minutes\": 1, \"sleep_minutes\": 0}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 43200\n    on-timeout = loginctl lock-session\n}\nlistener {\n    timeout = 60\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6384,7 +6384,7 @@
        "lock_on_suspend": true
       },
       "error": null,
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [
        [
@@ -6413,7 +6413,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [],
       "read": {
@@ -6431,7 +6431,7 @@
        "lock_on_suspend": true
       },
       "error": "times are 0 (never) to 720 minutes",
-      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms(\"on\")'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
+      "file": "# Written by NeoDesk Settings (Power and Lock & login). Change it there.\n# neodesk-idle: {\"lock_minutes\": 0, \"lock_on_suspend\": true, \"screen_off_minutes\": 0, \"sleep_minutes\": 120}\ngeneral {\n    lock_cmd = pidof hyprlock || hyprlock\n    before_sleep_cmd = loginctl lock-session\n    inhibit_sleep = 3\n    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\nlistener {\n    timeout = 7200\n    on-timeout = systemctl suspend\n}\n",
       "backup": null,
       "commands": [],
       "read": {

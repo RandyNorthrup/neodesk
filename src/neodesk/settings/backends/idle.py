@@ -20,8 +20,9 @@ MARKER = "# neodesk-idle: "
 MAX_MINUTES = 720
 SECONDS_PER_MINUTE = 60
 LOCK = "pidof hyprlock || hyprlock"
-SCREEN_OFF = "hyprctl dispatch 'hl.dsp.dpms(\"off\")'"
-SCREEN_ON = "hyprctl dispatch 'hl.dsp.dpms(\"on\")'"
+# The table names the state: Hyprland reads any other argument ("off", "on") as "toggle".
+SCREEN_OFF = "hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'"
+SCREEN_ON = "hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'"
 # Hold suspend until hyprlock is on screen: suspending mid-start left it hung (a black screen on wake).
 INHIBIT_SLEEP = 3
 

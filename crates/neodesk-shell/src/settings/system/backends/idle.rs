@@ -25,8 +25,9 @@ pub const MARKER: &str = "# neodesk-idle: ";
 pub const MAX_MINUTES: i64 = 720;
 const SECONDS_PER_MINUTE: i64 = 60;
 const LOCK: &str = "pidof hyprlock || hyprlock";
-const SCREEN_OFF: &str = "hyprctl dispatch 'hl.dsp.dpms(\"off\")'";
-const SCREEN_ON: &str = "hyprctl dispatch 'hl.dsp.dpms(\"on\")'";
+// The table names the state: Hyprland reads any other argument ("off", "on") as "toggle".
+const SCREEN_OFF: &str = "hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'";
+const SCREEN_ON: &str = "hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'";
 /// Hold suspend until hyprlock is on screen: suspending mid-start left it hung (a black screen on wake).
 const INHIBIT_SLEEP: i64 = 3;
 

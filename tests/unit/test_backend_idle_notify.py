@@ -31,7 +31,9 @@ def test_idle_renders_listeners_for_each_step() -> None:
     assert "before_sleep_cmd = loginctl lock-session" in text
     assert "inhibit_sleep = 3" in text
     assert "timeout = 300\n    on-timeout = loginctl lock-session" in text
-    assert "timeout = 600\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms(\"off\")'\n    on-resume = hyprctl" in text
+    off, on = (f"hyprctl dispatch 'hl.dsp.dpms({{ action = \"{a}\" }})'" for a in ("disable", "enable"))
+    assert f"timeout = 600\n    on-timeout = {off}\n    on-resume = {on}\n" in text
+    assert f"    after_sleep_cmd = {on}\n" in text
     assert "timeout = 1800\n    on-timeout = systemctl suspend" in text
     never = idl.render(idl.IdleSettings(lock_minutes=0, screen_off_minutes=0, sleep_minutes=0, lock_on_suspend=False))
     assert "listener" not in never

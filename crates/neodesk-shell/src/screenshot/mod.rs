@@ -330,7 +330,7 @@ impl Screenshots {
             let size = f32::from(u8::try_from(buffer.width).unwrap_or(u8::MAX));
             let node = gtk::gsk::TextureNode::new(&texture, &gtk::graphene::Rect::new(0.0, 0.0, size, size));
             for renderer in renderers {
-                let _ = renderer.render_texture(&node, None);
+                crate::ui::rehearse::ahead(&renderer, node.upcast_ref(), None);
             }
             crate::trace::startup("warm-up: screenshots: a GPU picture drawn");
         });
@@ -343,7 +343,7 @@ impl Screenshots {
             self.0.client.replace(None);
         }
         if self.0.client.borrow().is_none() {
-            match Client::start() {
+            match Client::start(shown_layouts()) {
                 Ok(client) => {
                     self.0.client.replace(Some(client));
                 }
@@ -399,6 +399,7 @@ impl Screenshots {
             "recording": self.0.recording.borrow().as_ref().map(|r| r.recording.path.to_string_lossy().into_owned()),
             "captures": self.0.captures.get(),
             "on_gpu": self.0.on_gpu.get(),
+            "spares": self.0.client.borrow().as_ref().map_or(0, Client::spares),
             "windows_alone": self.0.windows_alone.get(),
             "saved": self.0.saved.borrow().iter().cloned().collect::<Vec<_>>(),
             "problem": self.0.problem.borrow().clone(),
@@ -841,13 +842,13 @@ impl Screenshots {
 fn rehearse_pictures(renderer: &gtk::gsk::Renderer) {
     let tiny = gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::B8g8r8x8, &glib::Bytes::from_static(&[0, 0, 0, 0]), 4);
     let node = gtk::gsk::TextureNode::new(&tiny, &gtk::graphene::Rect::new(0.0, 0.0, 1.0, 1.0));
-    let _ = renderer.render_texture(&node, None);
+    crate::ui::rehearse::ahead(renderer, node.upcast_ref(), None);
     let bounds = gtk::graphene::Rect::new(0.0, 0.0, REHEARSAL_BLURRED, REHEARSAL_BLURRED);
     let backdrop = gtk::gsk::TextureNode::new(&tiny, &bounds);
     let blurred = gtk::gsk::BlurNode::new(&backdrop, REHEARSAL_BLUR_PX);
     let clipped =
         gtk::gsk::RoundedClipNode::new(&blurred, &gtk::gsk::RoundedRect::from_rect(bounds, REHEARSAL_BLURRED / 4.0));
-    let _ = renderer.render_texture(&clipped, None);
+    crate::ui::rehearse::ahead(renderer, clipped.upcast_ref(), None);
 }
 
 /// Where and how the pictures of one capture are saved.
@@ -887,6 +888,13 @@ fn save_each(
     drop(frozen); // the full pictures go as soon as every cut is made
     let (png, small) = kept.ok_or_else(|| "nothing was saved".to_owned())?;
     Ok((paths, png, small))
+}
+
+/// The DMA-BUF layouts GTK shows (DRM fourccs and modifiers; none: pictures are copied into memory).
+fn shown_layouts() -> Vec<(u32, u64)> {
+    let Some(display) = gdk::Display::default() else { return Vec::new() };
+    let formats = display.dmabuf_formats();
+    (0..formats.n_formats()).map(|index| formats.format(index)).collect()
 }
 
 /// `buffer` as GTK's texture on the default display.
