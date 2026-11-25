@@ -117,6 +117,7 @@ mod imp {
                 }
             }
             more.set_child_visible(!fits);
+            more.set_can_focus(!fits);
             let mut x = 0;
             let mut put = |child: &gtk::Widget, width: i32| {
                 child.size_allocate(&gtk::Allocation::new(x, 0, width, height), -1);
@@ -130,6 +131,7 @@ mod imp {
                 let cut = (wide(group) - room).max(0); // only the one step always shown can be too long
                 for (index, child) in group.iter().enumerate() {
                     child.set_child_visible(*shown);
+                    child.set_can_focus(*shown); // Tab goes to what is seen
                     if *shown {
                         let wanted = natural(child);
                         put(child, if index == 0 { (wanted - cut).max(least(child)) } else { wanted });

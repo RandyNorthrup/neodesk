@@ -85,11 +85,26 @@ window.explorer label {
   text-shadow: 0 1px alpha(currentColor, 0.01), 0 -1px alpha(currentColor, 0.01);
 }
 
-window.explorer button:focus-visible,
+/* GTK sets :focus-visible on what has the keyboard and on all it is inside: :focus is that alone. */
+window.explorer button:focus:focus-visible,
+window.explorer label:focus:focus-visible,
+window.explorer expander-widget:focus:focus-visible > box > title,
+window.explorer expander-widget:focus:focus-visible > title,
 window.explorer row:focus:focus-visible,
 window.explorer gridview > child:focus:focus-visible {
   outline: 2px solid var(--TextFillColorPrimaryBrush);
   outline-offset: -2px;
+}
+
+/* CheckBoxFocusVisualMargin: round the box and its words. */
+window.explorer checkbutton:focus:focus-visible {
+  outline: 2px solid var(--TextFillColorPrimaryBrush);
+  outline-offset: 3px;
+  border-radius: var(--ControlCornerRadius);
+}
+
+window.explorer expander-widget {
+  outline: none;
 }
 
 .explorer-root {
@@ -144,7 +159,7 @@ window.explorer gridview > child:focus:focus-visible {
   padding: var(--tab-padding-selected);
 }
 
-.explorer-tab:focus-visible {
+.explorer-tab:focus:focus-visible {
   outline: 2px solid var(--TextFillColorPrimaryBrush);
   outline-offset: -2px;
 }
@@ -759,6 +774,22 @@ window.explorer checkbutton > check {
 window.explorer checkbutton > check:checked {
   background: var(--CheckBoxCheckBackgroundFillChecked);
   color: var(--AccentButtonForeground);
+  box-shadow: none;
+}
+
+window.explorer checkbutton:disabled,
+window.explorer checkbutton > label:disabled {
+  color: var(--CheckBoxForegroundCheckedDisabled);
+}
+
+window.explorer checkbutton > check:disabled {
+  background: var(--CheckBoxCheckBackgroundFillUncheckedDisabled);
+  box-shadow: inset 0 0 0 1px var(--CheckBoxCheckBackgroundStrokeUncheckedDisabled);
+}
+
+window.explorer checkbutton > check:checked:disabled {
+  background: var(--CheckBoxCheckBackgroundFillCheckedDisabled);
+  color: var(--CheckBoxCheckGlyphForegroundCheckedDisabled);
   box-shadow: none;
 }
 

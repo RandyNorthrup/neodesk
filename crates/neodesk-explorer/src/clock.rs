@@ -45,6 +45,16 @@ impl Clock {
 
     /// Keep what `label` says true: `say` says it (and whose moment it is).
     pub fn keep(&self, label: &gtk::Label, say: impl Fn(&gtk::Label, Moment) -> Option<Moment> + 'static) {
+        // a row made beforehand and not on screen until now: it says what was true when it was made
+        let weak = self.me.borrow().clone();
+        label.connect_map(move |label| {
+            let Some(clock) = weak.upgrade() else { return };
+            if let Some(dated) = clock.shown.borrow().iter().find(|dated| dated.label.upgrade().as_ref() == Some(label))
+            {
+                (dated.say)(label, Moment::now());
+            }
+            clock.wake();
+        });
         self.shown.borrow_mut().push(Dated { label: label.downgrade(), say: Box::new(say) });
     }
 

@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -26,9 +27,9 @@ import pytest
 
 from neodesk import config
 from neodesk.theme import model
-from tests.ui import explorer_driver
+from tests.ui import explorer_driver, shell_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
-from tests.ui.test_explorer import row, select, wait_title
+from tests.ui.test_explorer import focused, row, select, wait_title
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
@@ -586,6 +587,18 @@ def menu(c: Check) -> None:
     c.fill("menu", contents, (contents.w / 2, contents.h - 3), "AcrylicBackgroundFillColorDefaultBrush-TintColor")
 
 
+def disabled_box(c: Check) -> None:
+    """A check box that cannot be changed (CheckBoxCheckBackgroundFillCheckedDisabled), as the Recycle Bin's is."""
+    s = Screen(c.explorer)
+    box = s.node(s.one("explorer-dialog"), "checkbutton")
+    check = s.node(box, "check")
+    c.equal("the box cannot be changed", box.data["sensitive"], False)
+    c.fill(
+        "a disabled, ticked box", check, (3, 3), "ContentDialogTopOverlay", "CheckBoxCheckBackgroundFillCheckedDisabled"
+    )
+    c.text("a disabled box's label", s.label(box), "CheckBoxForegroundCheckedDisabled")
+
+
 def status_center(c: Check) -> None:
     s = Screen(c.explorer)
     flyout, header = s.one("explorer-status-flyout"), s.one("explorer-status-header")
@@ -1105,3 +1118,121 @@ def test_a_name_is_never_shown_with_a_hyphen_it_does_not_have(tmp_path: Path) ->
                 drawn += seen
         assert drawn, "the name is drawn"
         assert longest < HYPHEN_RUN, f"a stroke {longest} long, in a name of l's: a hyphen"
+
+
+BLUE = 40  # how much bluer than red GTK's own focus ring is
+RING_TOLERANCE = 24  # it is translucent: over an accent button it is a little of the accent
+RING = 60  # pixels of a ring, at the least
+MOST_STOPS = 45
+STEP_SHOWN_S, TRIES = 0.25, 6
+
+
+def ringed(explorer: Explorer, before: shell_driver.Screen, primary: Rgb) -> tuple[int, int, shell_driver.Screen]:
+    """How many pixels changed to the focus ring's colour, and to a blue, since ``before``; and the screen now."""
+    after = explorer.shell.screen()
+    ring = blue = 0
+    wide = after.width * 3
+    for y in range(after.height):
+        if after.pixels[y * wide : (y + 1) * wide] == before.pixels[y * wide : (y + 1) * wide]:
+            continue
+        for x in range(after.width):
+            now = after.at(x, y)
+            if now != before.at(x, y):
+                ring += max(abs(p - q) for p, q in zip(now, primary, strict=True)) <= RING_TOLERANCE
+                blue += now[2] - now[0] >= BLUE
+    return ring, blue, after
+
+
+def walked(explorer: Explorer, where: str, least: int, primary: Rgb, step: Callable[[], None]) -> list[str]:
+    """Go round ``where``'s controls: what is wrong with how each shows that it has the keyboard."""
+    wrong: list[str] = []
+    seen: list[tuple[tuple[str, str], object]] = []
+    before = explorer.shell.screen()
+    for _ in range(MOST_STOPS):
+        step()
+        time.sleep(STEP_SHOWN_S)
+        stop = focused(explorer)
+        where_at = [n.get("extents") for n in explorer.shell.tree() if n["focused"] and n["showing"]][-1:]
+        if (stop, where_at) in seen:
+            break
+        seen.append((stop, where_at))
+        ring = blue = 0
+        after = before
+        for _ in range(TRIES):  # until it is drawn
+            ring, blue, after = ringed(explorer, before, primary)
+            if ring >= RING or blue >= RING:
+                break
+            time.sleep(STEP_SHOWN_S)
+        before = after
+        if blue >= RING:
+            wrong.append(f"{where}: {stop} has a blue ring ({blue} pixels)")
+        elif ring < RING and stop[0] not in {"text", "entry"}:  # a text box has its underline
+            wrong.append(f"{where}: {stop} has no ring ({ring} pixels)")
+    if len(seen) < least:
+        wrong.append(f"{where}: only {seen} reached")
+    return wrong
+
+
+@pytest.mark.parametrize(("theme", "backwards"), [("dark", False), ("light", True)], ids=["Tab", "Shift+Tab"])
+def test_every_control_shows_fluents_focus_visual(tmp_path: Path, theme: str, backwards: bool) -> None:  # noqa: FBT001
+    """Each control Tab (or Shift+Tab) goes to is ringed in WinUI's focus colour, never GTK's blue."""
+    wrong: list[str] = []
+    with running(tmp_path, prepare=windows_like) as explorer:
+
+        def walk(where: str, least: int) -> None:
+            step = lambda: explorer.key("Tab", "shift" if backwards else "")  # noqa: E731
+            wrong.extend(walked(explorer, where, least, Spec(theme).over("TextFillColorPrimaryBrush"), step))
+
+        def dialog(title: str, least: int) -> None:
+            assert explorer.wait(lambda: title in explorer.titles())
+            time.sleep(SCROLL_ENDS_S)
+            walk(title, least)
+            explorer.key("Escape")
+            assert explorer.wait(lambda: title not in explorer.titles())
+
+        if theme == "light":
+            explorer.key("t", "ctrl-alt")
+        assert explorer.wait(lambda: _themed(explorer, theme))
+        explorer.shell.pointer(1270, 790)
+        explorer.go("Home")
+        wait_title(explorer, "Home")
+        walk("Home", 12)
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        select(explorer, "report")
+        walk("a folder", 12)
+        explorer.go(explorer.home / "Documents")
+        select(explorer, "report")
+        explorer.key("Delete")
+        dialog("Delete item", 3)
+        explorer.key("Return", "alt")
+        dialog("report.txt Properties", 4)
+        explorer.key("c", "ctrl")
+        explorer.go(explorer.home / "Music")
+        wait_title(explorer, "Music")
+        explorer.key("v", "ctrl")
+        assert explorer.wait((explorer.home / "Music" / "report.txt").exists)
+        explorer.key("v", "ctrl")
+        dialog("Conflicting file name", 4)
+    assert not wrong, "focus visuals:\n" + "\n".join(wrong)
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_a_box_that_cannot_be_changed_looks_so(tmp_path: Path, theme: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="nd-no-bin-", dir="/dev/shm") as shm, running(tmp_path) as explorer:
+        (Path(shm) / "place").mkdir()
+        (Path(shm) / "place" / "draft.txt").write_text("x", encoding="utf-8")
+        if theme == "light":
+            explorer.key("t", "ctrl-alt")
+        assert explorer.wait(lambda: _themed(explorer, theme))
+        explorer.shell.pointer(1270, 790)
+        explorer.go(Path(shm) / "place")
+        wait_title(explorer, "place")
+        select(explorer, "draft")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles())
+        time.sleep(SCROLL_ENDS_S)
+        c = Check(explorer, Spec(theme), 1)
+        disabled_box(c)
+        assert not c.wrong, "\n".join(c.wrong)

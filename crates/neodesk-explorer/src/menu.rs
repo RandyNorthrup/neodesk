@@ -282,12 +282,22 @@ pub fn popup(model: &impl IsA<gio::MenuModel>, keys: Keys, widget: &gtk::Widget,
         menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         menu.set_halign(gtk::Align::Start);
     }
-    menu.connect_closed(|menu| {
-        let menu = menu.downgrade();
+    // what had the keyboard has it again: GTK gives it to what the menu hangs from
+    let before = widget.root().and_then(|root| root.focus()).map(|focus| focus.downgrade());
+    let from = widget.downgrade();
+    menu.connect_closed(move |menu| {
+        let (menu, before, from) = (menu.downgrade(), before.clone(), from.clone());
         glib::idle_add_local_once(move || {
             // after its action has run
             if let Some(menu) = menu.upgrade().filter(|menu| menu.parent().is_some()) {
                 menu.unparent();
+            }
+            let before = before.and_then(|before| before.upgrade()).filter(WidgetExt::is_mapped);
+            let (Some(before), Some(from)) = (before, from.upgrade()) else { return };
+            let now = from.root().and_then(|root| root.focus());
+            // unless its action gave it to something else (a name being typed)
+            if now.is_none_or(|now| now == from || before.is_ancestor(&now)) {
+                before.grab_focus();
             }
         });
     });

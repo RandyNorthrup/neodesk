@@ -263,6 +263,7 @@ pub fn confirm_delete(
     body.append(&list);
     let check = gtk::CheckButton::with_label(strings::PERMANENTLY_DELETE);
     check.set_active(permanently);
+    check.set_halign(gtk::Align::Start);
     body.append(&check);
     if let Some(first) = first {
         only_permanently_without_a_bin(&check, first);

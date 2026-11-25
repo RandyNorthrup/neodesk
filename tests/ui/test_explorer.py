@@ -406,6 +406,34 @@ def ages(explorer: Explorer, window: str) -> list[int]:
     return [int(text.split()[0]) for text in said]
 
 
+def test_a_date_is_true_when_it_comes_on_screen(tmp_path: Path) -> None:
+    """Rows made beforehand and shown later (End) say what is true then, not when they were made."""
+    made = time.time() - 5
+
+    def dated(home: Path) -> None:
+        folder = home / "Documents" / "dated"
+        folder.mkdir(parents=True)
+        for i in range(NUMBERED):
+            (folder / f"item-{i:02}.txt").write_text("x", encoding="utf-8")
+            os.utime(folder / f"item-{i:02}.txt", (made, made))
+
+    with running(tmp_path, prepare=dated) as explorer:
+        explorer.go(explorer.home / "Documents" / "dated")
+        wait_title(explorer, "dated")
+        assert explorer.wait(lambda: ages(explorer, "dated - File Explorer"))
+        time.sleep(WATCHED_S)
+        for key in ("End", "Home"):
+            explorer.key(key)
+            time.sleep(0.3)
+            before = time.time() - made
+            said = ages(explorer, "dated - File Explorer")
+            after = time.time() - made
+            late = [age for age in said if not before - 1.5 <= age <= after + 0.5]
+            assert said, "dates are on screen"
+            assert not late, f"{key}: {after:.1f} s old, rows say {sorted(set(said))}"
+            time.sleep(WATCHED_S)
+
+
 def test_dates_stay_true_while_they_are_shown(tmp_path: Path) -> None:
     """Files says them again every second (BaseShellPage.xaml.cs, GeneralPage.xaml.cs); rows never contradict."""
     made = time.time() - 5
@@ -584,6 +612,54 @@ def test_menus_work_from_the_keyboard(tmp_path: Path) -> None:
         down_to(explorer, "Unpin from Sidebar")
         explorer.key("Return")
         assert explorer.wait(lambda: not explorer.has("Music", "list item")), "unpinned"
+
+
+def numbered(home: Path) -> None:
+    (home / "Documents" / "numbered").mkdir(parents=True)
+    for i in range(NUMBERED):
+        (home / "Documents" / "numbered" / f"item-{i:02}.txt").write_text("x", encoding="utf-8")
+
+
+def chosen(explorer: Explorer, name: str) -> bool:
+    """Whether ``name`` is the one item selected."""
+    return explorer.wait(lambda: {r.split(".")[0] for r in explorer.selected_rows() if ".txt" in r} == {name}, 3.0)
+
+
+@pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
+@pytest.mark.parametrize("how", ["Menu", "Shift+F10", "a click"])
+def test_the_keyboard_is_back_in_the_list_after_a_menu(tmp_path: Path, how: str, layout: str) -> None:
+    """Escape closes the menu and the arrows, Home and End go on from where they were."""
+    with running(tmp_path, prepare=numbered) as explorer:
+        explorer.go(explorer.home / "Documents" / "numbered")
+        wait_title(explorer, "numbered")
+        explorer.key(layout, "ctrl-shift")
+        assert explorer.wait(lambda: row(explorer, "item-03") is not None)
+        select(explorer, "item-03")
+        if how == "Menu":
+            explorer.key("Menu")
+        elif how == "Shift+F10":
+            explorer.key("F10", "shift")
+        else:
+            box = next(b for b in explorer.boxes() if b["text"] == "item-03.txt" and b["node"] == "label")
+            x, y, w, h = box["box"]
+            top = next(b["box"] for b in explorer.boxes() if b["depth"] == 0)
+            at = next(n for n in explorer.shell.tree() if n["role"] == "frame")["extents"]
+            assert isinstance(at, list)
+            explorer.shell.click(x - top[0] + w / 2 + 2, y - top[1] + h / 2 + TITLE_BAR, "right")
+        assert explorer.wait(lambda: shows(explorer, "explorer-menu-item"))
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item"))
+        time.sleep(FOCUS_SETTLES_S)
+        explorer.key("Right" if layout == "4" else "Down")
+        assert chosen(explorer, "item-04"), f"an arrow after {how} and Escape: {explorer.selected_rows()}"
+        explorer.key("End")
+        assert chosen(explorer, f"item-{NUMBERED - 1:02}"), f"End selects the last: {explorer.selected_rows()}"
+        explorer.key("Home")
+        assert chosen(explorer, "item-00"), f"Home selects the first: {explorer.selected_rows()}"
+
+
+TITLE_BAR = 24  # the test compositor's, above a window
+NUMBERED = 60
 
 
 def test_sorting_and_the_window_from_the_keyboard(tmp_path: Path) -> None:
