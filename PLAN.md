@@ -282,10 +282,12 @@ Progress:
   tiled buffers in a layout Hyprland and GTK share, a spare per output: +16 MB at 2560×1600, read back only to save).
   Hyprland ends a share 500 ms after its last copy and redraws the whole monitor for the next, so the copy itself is
   10.8 ms at best on nested Hyprland (tiled; 18.8 linear, 38.3 through memory; other protocols no gain). Nested
-  Hyprland p95 key to overlay 41.6 ms (load 1.4). Live, `1df3430`: median 54, p95 78.5 ms. Suppressions (Rust):
+  Hyprland p95 key to overlay 41.6 ms (load 1.4). Live, `1df3430`: median 54, p95 78.5 ms. Live, `9c93eb0`, at load 1.4 to 2.1: median 21.1,
+  p95 32.0 ms (21 openings); but first openings after start 38 to 59 ms at load 1.0 to 1.6, and 20 to 30 ms traced at
+  1.7 to 2.6: a busy machine keeps its clocks up and may flatter a timing. Suppressions (Rust):
   `unsafe_code` in `gpu.rs` (libgbm, GTK's DMA-BUF builder) and `record.rs` (PR_SET_PDEATHSIG);
   `examples/copy_probe.rs` allows `unwrap_used`, `expect_used`, `print_stdout`, `missing_docs`. **Open:** the live
-  p95 (budget 50 ms).
+  p95 on a quiet machine (load ≤ 0.6, budget 50 ms), the first opening included; the other surfaces re-measured so.
 - **The orb stops when not seen** (owner, 2026-11-24): no frame while its output is off, the session is locked or a
   fullscreen window covers it (`neodesk_services::compositor::sight`); one frame already under way may still be
   drawn. Unseen 0.07–0.2 % CPU and under 1 wakeup/s, seen 2–5 % and 87–102/s. Live: frames frozen with the screen
