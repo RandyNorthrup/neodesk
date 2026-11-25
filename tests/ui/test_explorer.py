@@ -10,6 +10,7 @@ import contextlib
 import dataclasses
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -811,10 +812,16 @@ def test_delete_goes_to_the_shared_trash_and_restore_brings_it_back(tmp_path: Pa
 
 
 def test_where_there_is_no_recycle_bin_permanent_deletion_is_offered(tmp_path: Path) -> None:
-    # GLib refuses to trash on the session's runtime folder (a tmpfs: a "system internal" mount)
-    with running(tmp_path, gvfs=True) as explorer:
-        scratch = explorer.shell.session.runtime_dir / "on-tmpfs"
+    # GLib refuses to trash on a tmpfs that does not hold the home's Trash too ("system internal" mounts). The session's
+    # runtime folder and its home may share one tmpfs (pytest's folder in /tmp), where trashing works: so /dev/shm, a
+    # mount of its own
+    with (
+        tempfile.TemporaryDirectory(prefix="nd-no-bin-", dir="/dev/shm") as shm,
+        running(tmp_path, gvfs=True) as explorer,
+    ):
+        scratch = Path(shm) / "on-tmpfs"
         scratch.mkdir()
+        assert scratch.stat().st_dev != tmp_path.stat().st_dev
         (scratch / "draft.txt").write_text("x", encoding="utf-8")
         explorer.go(scratch)
         wait_title(explorer, "on-tmpfs")
