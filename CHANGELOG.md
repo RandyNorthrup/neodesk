@@ -114,6 +114,8 @@ All notable changes to NeoDesk are recorded here. The format follows
   back; Thunar stays installed.
 
 ### Changed
+- Screenshots on Intel GPUs (i915): the GPU's clock is raised for the copy, without privilege; on the real screen the
+  copy's median fell from 24.1 to 20.6 ms (the time from request to screen changed within the noise).
 - Settings runs inside the native desktop process; the Python helper is gone. Opening and switching pages are about
   four times faster.
 - The desktop process uses less memory (pictures are kept once, on the GPU; freed memory goes back) and answers keys

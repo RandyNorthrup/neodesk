@@ -288,8 +288,16 @@ Progress:
   back): p95 55.4, 43.6, 33.8 ms (300 ran first in each round, so part is order). First opening after start 20 to
   60 ms, 97.8 once. Suppressions (Rust):
   `unsafe_code` in `gpu.rs` (libgbm, GTK's DMA-BUF builder) and `record.rs` (PR_SET_PDEATHSIG);
-  `examples/copy_probe.rs` allows `unwrap_used`, `expect_used`, `print_stdout`, `missing_docs`. **Open:** the live
-  p95 on a quiet machine (load ≤ 0.6, budget 50 ms), the first opening included: an unprivileged GPU boost is being tried; the other surfaces re-measured so.
+  `examples/copy_probe.rs` allows `unwrap_used`, `expect_used`, `print_stdout`, `missing_docs`; `unsafe_code` in
+  `boost.rs` (four DRM ioctls). i915's clock is raised for the copy without privilege (`boost.rs`, 712abb4). Live A/B
+  on eDP-1 (2026-11-25, load 0.33 to 0.75, 6 rounds of 8 openings a build, order drawn anew): the copy's median 24.1 to
+  20.6 ms (shorter in 6 of 6 rounds, sign-flip p = 0.03); request to after-paint median 30.1 to 26.9, p95 54.9 to 48.8
+  (p = 0.19, within the noise; without each block's first opening p95 41.1 to 48.8, longer). What is left: 4 to 34 ms
+  before Hyprland queues the copy (it redraws the monitor), the GPU's part a steady 6.7. One first opening of the old
+  build took 319.6 ms (copy 309), unexplained. Nested test Hyprlands that crash do so in their own exit within 500 ms of a
+  copy (16 of 16 cores; not our client by reading, kill-in-mid-copy test open). **Open:** the live p95 and worst on a quiet
+  machine (budget 50 ms), the first opening included; experiments planned: orb still, CPU clock, paging, `ready` time;
+  the other surfaces re-measured so.
 - **The orb stops when not seen** (owner, 2026-11-24): no frame while its output is off, the session is locked or a
   fullscreen window covers it (`neodesk_services::compositor::sight`); one frame already under way may still be
   drawn. Unseen 0.07–0.2 % CPU and under 1 wakeup/s, seen 2–5 % and 87–102/s. **Open:** the cost while seen is not reduced
@@ -319,11 +327,14 @@ Progress:
   Super+E p95 34.5 ms; 43 drills caught. On `m0-foundation` (9089284): Rust, ruff, mypy, 1 433 of 1 434 unit and
   `test_explorer` tests (the other fixed in b46d328; it assumed two filesystems). The look, search and Hyprland suites
   are the agent's runs. Live on the owner's machine: open, copy, conflict, undo, Properties, status centre, menu work;
-  a missing folder is told and exits 1. **Open, blocking the switch:** the message for a missing folder tiles over half
-  the screen; a 624 px tile cuts the window's right side; a new window's keyboard is in the sidebar; negative minimum
-  sizes; label alignment; context-menu key names; conflict dialog spacing; selection mark; light-mode contrast. One
-  labelled workaround (text redraw, `explorer.css`), its GTK cause not proven. Hardware (USB stick) and the owner's
-  look decisions open.
+  a missing folder is told and exits 1. The nine defects found live on 60aef56 (message box, narrow
+  tiles, initial keyboard, negative sizes, toolbar, menu keys, conflict dialog, selection mark, dropdown edges) are fixed in
+  2fecf76 (agent: 64 of 64 drills, 1 432 unit, conformance and integration and 54 UI tests; four timing tests refused as
+  "machine busy"); eight checked live, light icons not fixed. **Open, blocking the switch** (live, 2fecf76): light-mode icons
+  under the owner's `RoseGold` theme; relative dates go stale; the Menu key's menu at the list's corner; a hyphen added to a
+  wrapped name; Ctrl+B's choice lost by narrowing; 4 px between the conflict dialog's dropdowns; memory 116 to 128 MB PSS
+  against 69.6. One labelled workaround (text redraw, `explorer.css`; agent: GTK's text node bounds, reproduced with one
+  label, upstream's code read, not run). Hardware (USB stick) and the owner's look decisions open.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
   `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,
