@@ -434,10 +434,12 @@ def test_dates_stay_true_while_they_are_shown(tmp_path: Path) -> None:
         select(explorer, "a.txt")
         explorer.key("Return", "alt")
         assert explorer.wait(lambda: "a.txt Properties" in explorer.titles())
-        first = min(ages(explorer, "a.txt Properties"))
+        first = ages(explorer, "a.txt Properties")
         time.sleep(WATCHED_S)
-        later = max(ages(explorer, "a.txt Properties"))
-        assert later - first >= WATCHED_S - 1, f"Properties said {first}, and {WATCHED_S:g} s later {later}"
+        later = ages(explorer, "a.txt Properties")
+        older = [b - a for a, b in zip(first, later, strict=True)]
+        assert older, "it says the dates"
+        assert min(older) >= WATCHED_S - 1, f"Properties said {first}, and {WATCHED_S:g} s later {later}"
 
 
 MANY = 10_000

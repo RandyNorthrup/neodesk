@@ -3759,7 +3759,7 @@ DRILLS = [
         "        settings.set_gtk_icon_theme_name(Some(&shade));\n",
         "        let _ = shade;\n",
         _pytest("tests/ui/test_explorer_look.py", "-k", "can_be_seen and light-Papirus"),
-        r"cannot be told from what is behind them",
+        r"a folder's fill: ",
     ),
     Drill(
         "explorer-inherited-icons-follow-palette",
@@ -3768,7 +3768,7 @@ DRILLS = [
         "    settings.set_gtk_icon_theme_name(Some(&name));\n}",
         "    let _ = name;\n}",
         _pytest("tests/ui/test_explorer_look.py", "-k", "can_be_seen and light-RoseGold"),
-        r"cannot be told from what is behind them",
+        r"a folder's fill: ",
     ),
     Drill(
         "explorer-small-folders-seen",
@@ -3777,7 +3777,7 @@ DRILLS = [
         "    (contrast(drawn, LIGHT_WINDOW) < SEEN).then(",
         "    (contrast(drawn, LIGHT_WINDOW) < 1.0).then(",
         _pytest("tests/ui/test_explorer_look.py", "-k", "can_be_seen and light-RoseGold"),
-        r"Details: explorer-name-cell: ",
+        r"a folder's fill: ",
     ),
     Drill(
         "explorer-icons-outlined-on-light",
@@ -3822,7 +3822,7 @@ DRILLS = [
         "            self.scroll_to(position, gtk::ListScrollFlags::NONE);\n            let weak",
         "            let _ = position;\n            let weak",
         _pytest("tests/ui/test_explorer_look.py", "-k", "from_the_keyboard and Menu-Details"),
-        r"StopIteration|not at the item",
+        r"item-60 is not in view, scrolled True",
     ),
     Drill(
         "explorer-no-hyphens",

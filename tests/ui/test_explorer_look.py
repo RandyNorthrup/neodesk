@@ -55,6 +55,7 @@ ICONS = Path("/usr/share/icons")
 ICON_CONTRAST = 3.0  # WCAG 1.4.11, for graphics
 ICON_SEEN = 60  # pixels (of 32 by 32) that have it: an outline or a fill
 ICON_OUTLINE = 0.5  # how much of the icon's width and height what is seen spans
+FOLDER_FILL = 0.4  # of its square
 ICONS_LOOKED_AT = 15
 APPBAR_OPTIONS = 46  # Toolbar.xaml's MinWidth
 HEADER_BEFORE = 2  # a column's title is 8 in (12, and the header's margin of -4), its cells' text 10 in
@@ -790,8 +791,11 @@ def rose_gold(data: Path) -> None:
     (made / "index.theme").write_text("\n".join(index) + "\n", encoding="utf-8")
 
 
-def faint(explorer: Explorer, holders: list[tuple[str, Box]]) -> list[str]:
-    """The icons that cannot be told from what is behind them: too little of them is seen, or not their outline."""
+def faint(explorer: Explorer, holders: list[tuple[str, Box]], least: float = 0) -> list[str]:
+    """The icons that cannot be told from what is behind them: too little of them is seen, or not their outline.
+
+    ``least`` is how much of its square must be seen, where an edge alone is not enough.
+    """
     screen, scale = explorer.shell.screen(), 2
     wrong = []
     for name, icon in holders:
@@ -806,7 +810,7 @@ def faint(explorer: Explorer, holders: list[tuple[str, Box]]) -> list[str]:
         ]
         wide = max((x for x, _ in seen), default=0) - min((x for x, _ in seen), default=0)
         high = max((y for _, y in seen), default=0) - min((y for _, y in seen), default=0)
-        if len(seen) < ICON_SEEN or wide < w * ICON_OUTLINE or high < h * ICON_OUTLINE:
+        if len(seen) < max(ICON_SEEN, w * h * least) or wide < w * ICON_OUTLINE or high < h * ICON_OUTLINE:
             wrong.append(f"{name}: {len(seen)} pixels seen, {wide} by {high} of {w} by {h}")
     return wrong
 
@@ -855,6 +859,11 @@ def test_icons_can_be_seen_on_both_palettes(tmp_path: Path, theme: str, icon_the
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
         explorer.key("Escape")
         look("Details", "explorer-name-cell", "explorer-tab-icon")
+        if theme == "light" and icon_theme != "Adwaita":  # drawn in one colour, which is another shade's on dark
+            s = Screen(explorer)
+            folders = [b for b in s.many("explorer-name-cell") if s.label(b).data["text"] == "Projects"]
+            assert folders, "the folder is listed first"
+            wrong.extend(faint(explorer, [("a folder's fill", s.node(b, "image")) for b in folders], FOLDER_FILL))
         look("the sidebar", "explorer-sidebar-item")
         explorer.key("4", "ctrl-shift")
         assert explorer.wait(lambda: any("explorer-grid-tile" in b["classes"] for b in explorer.boxes()))
@@ -906,7 +915,9 @@ def test_a_menu_from_the_keyboard_is_at_the_item(tmp_path: Path, key: str, layou
             assert explorer.wait(menu_shown)
             s = Screen(explorer)
             shown = s.node(s.one("explorer-menu-popover"), "contents")
-            label = next(b for b in s.boxes if b.data["text"] == f"{name}.txt" and b.data["node"] == "label")
+            labels = [b for b in s.boxes if b.data["text"] == f"{name}.txt" and b.data["node"] == "label"]
+            assert labels, f"{name} is not in view, scrolled {scrolled}"
+            label = labels[0]
             item = next(b for b in s.boxes if b.data["node"] in {"row", "child"} and label.inside(b))
             apart = max(shown.y - item.bottom, item.y - shown.bottom)
             screen = explorer.shell.screen()
