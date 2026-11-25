@@ -95,6 +95,8 @@ pub struct Tab {
     pub complete: Cell<bool>,
     /// The items take the keyboard once they are there (they were just gone to).
     wants_keys: Cell<bool>,
+    /// The entry the user is done with (Enter in the address bar or the search box).
+    leaving: RefCell<glib::WeakRef<gtk::Widget>>,
     started: Cell<Option<Instant>>,
     first_drawn: Cell<bool>,
     refollow: RefCell<Vec<gio::FileMonitor>>,
@@ -179,6 +181,7 @@ impl Tab {
             select_after: RefCell::default(),
             typed: RefCell::default(),
             complete: Cell::new(true),
+            leaving: RefCell::default(),
             wants_keys: Cell::new(false),
             started: Cell::default(),
             first_drawn: Cell::new(false),
@@ -410,6 +413,8 @@ impl Tab {
     /// Give the keyboard to the items.
     pub fn focus_view(&self) {
         self.wants_keys.set(true);
+        let focus = self.page.root().and_downcast::<gtk::Window>().and_then(|w| GtkWindowExt::focus(&w));
+        self.leaving.replace(focus.map_or_else(glib::WeakRef::new, |f| f.downgrade()));
         self.give_keys();
     }
 
@@ -425,7 +430,8 @@ impl Tab {
             return; // an empty list does not keep it
         }
         self.wants_keys.set(false);
-        if focus.is_some_and(|f| f.is::<gtk::Text>() && f.is_mapped()) {
+        let leaving = self.leaving.take().upgrade();
+        if focus.is_some_and(|f| f.is::<gtk::Text>() && f.is_mapped() && Some(&f) != leaving.as_ref()) {
             return;
         }
         view.grab_focus();

@@ -77,9 +77,10 @@ window.explorer flowboxchild:selected {
   color: var(--TextFillColorPrimaryBrush);
 }
 
-/* WORKAROUND for GTK 4.24: what it redraws when a text changes or goes is the text's ink box, a pixel short of what it
-   drew, so the top of the old text stayed on screen (gone with GSK_DEBUG=full-redraw). A shadow too faint to be seen
-   widens what is redrawn by the pixel. */
+/* WORKAROUND for GTK 4.24.1 (and its main branch, 2026-11-25): a text node's bounds are Pango's ink extents
+   (gsktextnode.c), but hinted glyphs are drawn up to a pixel above them, so that row is not redrawn when the text
+   changes or goes: the top of the old text stays on screen (a program of one label shows it; GSK_DEBUG=full-redraw
+   hides it). A shadow too faint to be seen widens the bounds by the pixel. */
 window.explorer label {
   text-shadow: 0 1px alpha(currentColor, 0.01), 0 -1px alpha(currentColor, 0.01);
 }
@@ -398,7 +399,9 @@ button.explorer-appbar-labelled:disabled {
 /* MinimalExpanded (SidebarView.xaml): the pane over the content of a narrow window, on Acrylic. */
 .explorer-sidebar-floating {
   background: var(--AcrylicBackgroundFillColorDefaultBrush-TintColor);
-  border-radius: 0 var(--OverlayCornerRadius) var(--OverlayCornerRadius) 0;
+  border-radius: var(--OverlayCornerRadius);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
   box-shadow: 0 8px 16px alpha(black, 0.26);
 }
 

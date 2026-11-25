@@ -9,6 +9,7 @@ accessibility tree, the screen and the files.
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -42,6 +43,7 @@ ATSPI_CLI = Path(__file__).with_name("atspi_cli.py")
 TYPE_AHEAD_S = 1.1
 REQUEST_TIMEOUT_S = 10.0
 GDBUS_TIMEOUT_S = 10.0
+COMPLAINT = re.compile(r"(Gtk|GLib|GLib-GObject|GLib-GIO)-(WARNING|CRITICAL|ERROR)")
 FIXTURE = {
     "Documents/report.txt": "quarterly report\n",
     "Documents/notes.md": "# notes\n",
@@ -313,6 +315,8 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
                 yield explorer
             finally:
                 stop_gvfs(daemons)
+            complaints = [line for line in shell.output().splitlines() if COMPLAINT.search(line)]
+            assert not complaints, "GTK complained (a defect of the layout, style or code):\n" + "\n".join(complaints)
     finally:
         stop_gvfs(daemons)
 

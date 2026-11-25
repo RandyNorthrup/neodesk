@@ -182,9 +182,9 @@ impl Window {
                 paned.set_position(SIDEBAR_MAX); // SB-01: 180 to 480 px
             }
         });
-        this.follow_width(&sizer);
         this.history_menus();
         this.sidebar.replace(Some(sidebar));
+        this.follow_width(&sizer);
         this.install_actions();
         this.install_keys();
         this.connect_omnibar();
@@ -243,6 +243,18 @@ impl Window {
             }
         });
         self.dismiss.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        let weak = self.me.borrow().clone();
+        keys.connect_key_pressed(move |_, key, _, _| match weak.upgrade() {
+            Some(window) if key == gdk::Key::Escape && window.minimal.get() => {
+                window.show_sidebar(false);
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
+        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+            sidebar.widget.add_controller(keys);
+        }
         let weak = self.me.borrow().clone();
         self.nav.sidebar.connect_toggled(move |button| {
             if let Some(window) = weak.upgrade().filter(|w| w.minimal.get()) {

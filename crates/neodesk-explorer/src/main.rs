@@ -82,6 +82,7 @@ fn main() -> ExitCode {
     };
     // Single instance is the socket's; the application id names the windows and the desktop entry.
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::NON_UNIQUE);
+    glib::set_prgname(Some(APP_ID)); // its dialogs are its windows too: GTK names a window without an application by this
     if gtk::init().is_err() {
         return fail("no Wayland display: File Explorer must run inside the graphical session");
     }

@@ -287,10 +287,98 @@ def test_the_first_item_of_an_empty_folder_is_renamed_in_place(tmp_path: Path) -
         assert explorer.wait(lambda: any(r.startswith("First") for r in explorer.selected_rows()))
 
 
+@pytest.mark.parametrize("way", ["the command", "ShowItems", "the sidebar", "the address bar"])
+def test_the_file_list_has_the_keyboard_after_going_somewhere(tmp_path: Path, way: str) -> None:
+    """Down goes to the first file; the sidebar marks where the window is, and the keyboard there changes nothing."""
+    with running(tmp_path, open_window=False, prepare=pinned) as explorer:
+        music, documents = explorer.home / "Music", explorer.home / "Documents"
+        if way == "the command":
+            explorer.open(str(music))
+        elif way == "ShowItems":
+            assert explorer.file_manager("ShowFolders", [music.as_uri()]).returncode == 0
+        else:
+            explorer.open(str(documents))
+            wait_title(explorer, "Documents")
+            if way == "the sidebar":
+                tab_to(explorer, "Music")
+                explorer.key("Return")
+            else:
+                explorer.go(music)
+        wait_title(explorer, "Music")
+        assert explorer.wait(lambda: row(explorer, "a.txt") is not None)
+        time.sleep(FOCUS_SETTLES_S)
+        explorer.key("Down")
+        moved = explorer.wait(lambda: any(r.startswith("a.txt") for r in explorer.selected_rows()))
+        assert moved, f"the file list has no keyboard: {focused(explorer)}"
+        marked = [n["name"] for n in explorer.shell.tree() if n["role"] == "list item" and n.get("selected")]
+        assert marked == ["Music"], "the sidebar marks the place"
+        tab_to(explorer, "Music")
+        explorer.key("Up")
+        assert explorer.wait(lambda: focused(explorer)[1] != "Music"), "the keyboard moves in the sidebar"
+        assert window_titled(explorer, "Music"), "and goes nowhere by itself"
+        marked = [n["name"] for n in explorer.shell.tree() if n["role"] == "list item" and n.get("selected")]
+        assert marked == ["Music"], "nor marks another place"
+
+
+def test_the_sidebar_opens_over_a_narrow_window(tmp_path: Path) -> None:
+    """Files' Minimal sidebar (below 641): a button shows it over the content, with the keyboard, until it is used."""
+
+    def sidebar(explorer: Explorer) -> bool:
+        return shows(explorer, "explorer-sidebar-floating")
+
+    with running(tmp_path, prepare=pinned, sway_config="output HEADLESS-1 resolution 500x780 scale 1\n") as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert not shows(explorer, "explorer-sidebar-pane")
+        assert explorer.act("Toggle the sidebar")
+        assert explorer.wait(lambda: sidebar(explorer)), "the button opens it"
+        assert explorer.wait(lambda: focused(explorer)[0] == "list item"), "with the keyboard"
+        for close in ("Escape", "the button", "Ctrl+B"):
+            if close == "Escape":
+                explorer.key("Escape")
+            elif close == "the button":
+                assert explorer.act("Toggle the sidebar")
+            else:
+                explorer.key("b", "ctrl")
+            assert explorer.wait(lambda: not sidebar(explorer)), f"{close} closes it"
+            explorer.key("b", "ctrl")
+            assert explorer.wait(lambda: sidebar(explorer)), "Ctrl+B opens it"
+        for _ in range(MENU_ITEMS):
+            if focused(explorer)[1] == "Music":
+                break
+            explorer.key("Down")
+        explorer.key("Return")
+        wait_title(explorer, "Music")
+        assert explorer.wait(lambda: not sidebar(explorer)), "choosing closes it"
+        assert explorer.wait(lambda: row(explorer, "a.txt") is not None)
+        time.sleep(FOCUS_SETTLES_S)
+        explorer.key("Down")
+        assert explorer.wait(lambda: any(r.startswith("a.txt") for r in explorer.selected_rows()))
+        # a click beside it closes it, and does nothing else
+        explorer.key("b", "ctrl")
+        assert explorer.wait(lambda: sidebar(explorer))
+        wide, high = shell_driver.SCREEN  # the test pointer's range, on this smaller screen
+        explorer.shell.click(450 * wide / 500, 500 * high / 780)
+        assert explorer.wait(lambda: not sidebar(explorer)), "a click beside it closes it"
+
+
 def focused(explorer: Explorer) -> tuple[str, str]:
     """The role and name of what has the keyboard."""
     nodes = [n for n in explorer.shell.tree() if n["focused"] and n["showing"]]
     return (str(nodes[-1]["role"]), str(nodes[-1]["name"])) if nodes else ("", "")
+
+
+def tab_to(explorer: Explorer, name: str) -> None:
+    """Tab to the sidebar, and to its item called ``name``."""
+    for key in ("Tab", "Up", "Down"):
+        for _ in range(MENU_ITEMS):
+            if focused(explorer) == ("list item", name):
+                return
+            if key == "Tab" and focused(explorer)[0] == "list item":
+                break
+            explorer.key(key)
+    msg = f"the keyboard does not reach {name}: {focused(explorer)}"
+    raise AssertionError(msg)
 
 
 def down_to(explorer: Explorer, name: str) -> None:
@@ -829,6 +917,7 @@ def test_where_there_is_no_recycle_bin_permanent_deletion_is_offered(tmp_path: P
         explorer.key("Delete")
         assert explorer.wait(lambda: any(t == "Delete item" for t in explorer.titles()), DIALOG_TIMEOUT_S)
         explorer.key("Return")
-        assert explorer.wait(lambda: any(t == "Delete permanently" for t in explorer.titles()), DIALOG_TIMEOUT_S)
+        offered = explorer.wait(lambda: "Delete permanently" in explorer.titles(), DIALOG_TIMEOUT_S)
+        assert offered, "it is offered to be deleted permanently"
         explorer.key("Return")
         assert explorer.wait(lambda: not (scratch / "draft.txt").exists())
