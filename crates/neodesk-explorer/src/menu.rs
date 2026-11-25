@@ -203,17 +203,23 @@ pub fn popup(model: &impl IsA<gio::MenuModel>, keys: Keys, widget: &gtk::Widget,
         menu.set_halign(gtk::Align::Start);
     }
     menu.connect_closed(|menu| {
-        let menu = menu.clone();
-        glib::idle_add_local_once(move || menu.unparent()); // after its action has run
+        let menu = menu.downgrade();
+        glib::idle_add_local_once(move || {
+            // after its action has run
+            if let Some(menu) = menu.upgrade().filter(|menu| menu.parent().is_some()) {
+                menu.unparent();
+            }
+        });
+    });
+    // what it was shown from may go first (a sidebar item that its action unpins): GTK does not take it down with it
+    let shown = menu.downgrade();
+    widget.connect_destroy(move |widget| {
+        if let Some(menu) = shown.upgrade().filter(|menu| menu.parent().as_ref() == Some(widget)) {
+            menu.unparent();
+        }
     });
     menu.popup();
     if let Some(first) = menu.child().and_then(|c| c.first_child()) {
         first.grab_focus();
     }
-}
-
-/// No keys shown (menus whose items have none).
-#[must_use]
-pub fn no_keys(_: &str, _: Option<&glib::Variant>) -> Option<String> {
-    None
 }

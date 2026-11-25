@@ -45,6 +45,11 @@ const DEFAULT_HEIGHT: i32 = 700;
 const SIDEBAR_MIN: i32 = 180;
 const SIDEBAR_MAX: i32 = 480;
 const SIDEBAR_WIDTH: i32 = 240;
+/// Files' adaptive triggers: from this width the sidebar is beside the content (`MainPage.xaml`'s `SidebarStates`,
+/// `MinWindowWidth` 641; below it the sidebar is shown over the content, when asked for) …
+const SIDEBAR_FROM: i32 = 641;
+/// … and from this one the navigation buttons are all shown (`NavigationToolbar.xaml`'s `NavigationStates`, 540).
+const BUTTONS_FROM: i32 = 540;
 
 /// One tab of the window and what draws it.
 struct Open {
@@ -71,6 +76,9 @@ pub struct Window {
     status: StatusBar,
     sidebar: RefCell<Option<Rc<Sidebar>>>,
     paned: gtk::Paned,
+    over: gtk::Overlay,
+    dismiss: gtk::Box,
+    minimal: Cell<bool>,
     center: Rc<StatusCenter>,
     pages: gtk::Stack,
     tabs: RefCell<Vec<Open>>,
@@ -122,15 +130,20 @@ impl Window {
         paned.set_position(SIDEBAR_WIDTH);
         paned.set_shrink_start_child(false);
         paned.set_resize_start_child(false);
+        let over = gtk::Overlay::builder().child(&paned).vexpand(true).build();
+        let dismiss = gtk::Box::builder().visible(false).build(); // a click outside the sidebar closes it
+        over.add_overlay(&dismiss);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("explorer-root");
         root.append(&titlebar.widget);
         root.append(&nav.widget);
-        root.append(&paned);
+        root.append(&over);
         let mica = Mica::new(services);
         let overlay = gtk::Overlay::builder().child(&mica.widget).build();
         overlay.add_overlay(&root);
         overlay.set_measure_overlay(&root, true);
+        let sizer = gtk::DrawingArea::builder().can_target(false).accessible_role(gtk::AccessibleRole::None).build();
+        overlay.add_overlay(&sizer);
         window.set_child(Some(&overlay));
         let center = StatusCenter::new(&nav.status, &nav.ring);
         let this = Rc::new(Self {
@@ -142,6 +155,9 @@ impl Window {
             status,
             sidebar: RefCell::default(),
             paned,
+            over,
+            dismiss,
+            minimal: Cell::new(false),
             center,
             pages,
             tabs: RefCell::default(),
@@ -157,6 +173,7 @@ impl Window {
         });
         this.me.replace(Rc::downgrade(&this));
         this.mica.follow(&this.window);
+        ring_for_keys_only(&this.window);
         let sidebar = Sidebar::new(services, &this);
         sidebar.widget.set_size_request(SIDEBAR_MIN, -1);
         this.paned.set_start_child(Some(&sidebar.widget));
@@ -167,21 +184,11 @@ impl Window {
         });
         this.history_menus();
         this.sidebar.replace(Some(sidebar));
+        this.follow_width(&sizer);
         this.install_actions();
         this.install_keys();
         this.connect_omnibar();
-        let weak = Rc::downgrade(&this);
-        services.listen(move |change| {
-            if let Some(window) = weak.upgrade() {
-                window.shared_changed(change);
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        this.window.connect_maximized_notify(move |w| {
-            if let Some(window) = weak.upgrade() {
-                window.titlebar.set_maximised(w.is_maximized());
-            }
-        });
+        this.follow();
         if places.is_empty() {
             this.add_tab(Place::Home, true);
         }
@@ -191,8 +198,121 @@ impl Window {
         this
     }
 
+    /// Follow what is shared between windows, and being maximised.
+    fn follow(&self) {
+        let weak = self.me.borrow().clone();
+        self.services.listen(move |change| {
+            if let Some(window) = weak.upgrade() {
+                window.shared_changed(change);
+            }
+        });
+        let weak = self.me.borrow().clone();
+        self.window.connect_maximized_notify(move |w| {
+            if let Some(window) = weak.upgrade() {
+                window.titlebar.set_maximised(w.is_maximized());
+            }
+        });
+    }
+
     fn me(&self) -> Option<Rc<Self>> {
         self.me.borrow().upgrade()
+    }
+
+    // ── Narrow windows ─────────────────────────────────────────────────────────────────────────────────────────
+
+    /// Adapt to the width `sizer` (as wide as the window) is given, as Files' adaptive triggers do.
+    fn follow_width(&self, sizer: &gtk::DrawingArea) {
+        let weak = self.me.borrow().clone();
+        sizer.connect_resize(move |_, width, _| {
+            let weak = weak.clone();
+            // after the layout that told the width: what is shown cannot change inside it
+            glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                if let Some(window) = weak.upgrade() {
+                    window.nav.set_narrow(width < BUTTONS_FROM);
+                    window.set_minimal(width < SIDEBAR_FROM);
+                }
+                glib::ControlFlow::Break
+            });
+        });
+        let click = gtk::GestureClick::new();
+        let weak = self.me.borrow().clone();
+        click.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(window) = weak.upgrade() {
+                window.show_sidebar(false);
+            }
+        });
+        self.dismiss.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        let weak = self.me.borrow().clone();
+        keys.connect_key_pressed(move |_, key, _, _| match weak.upgrade() {
+            Some(window) if key == gdk::Key::Escape && window.minimal.get() => {
+                window.show_sidebar(false);
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
+        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+            sidebar.widget.add_controller(keys);
+        }
+        let weak = self.me.borrow().clone();
+        self.nav.sidebar.connect_toggled(move |button| {
+            if let Some(window) = weak.upgrade().filter(|w| w.minimal.get()) {
+                window.show_sidebar(button.is_active());
+            }
+        });
+    }
+
+    /// Keep the sidebar beside the content, or over it and closed (Files' `SidebarDisplayMode.Minimal`).
+    fn set_minimal(&self, minimal: bool) {
+        if self.minimal.replace(minimal) == minimal {
+            return;
+        }
+        let Some(sidebar) = self.sidebar.borrow().as_ref().map(|s| s.widget.clone()) else { return };
+        let had_keyboard = sidebar.focus_child().is_some();
+        if minimal {
+            self.paned.set_start_child(gtk::Widget::NONE);
+            sidebar.set_halign(gtk::Align::Start);
+            sidebar.set_visible(false);
+            sidebar.add_css_class(FLOATING);
+            self.over.add_overlay(&sidebar);
+        } else {
+            self.over.remove_overlay(&sidebar);
+            sidebar.remove_css_class(FLOATING);
+            sidebar.set_halign(gtk::Align::Fill);
+            sidebar.set_visible(true);
+            self.paned.set_start_child(Some(&sidebar));
+            self.dismiss.set_visible(false);
+        }
+        self.nav.sidebar.set_active(false);
+        self.nav.sidebar.set_visible(minimal);
+        if had_keyboard && let Some(tab) = self.tab() {
+            tab.focus_view();
+        }
+    }
+
+    /// Show the sidebar over the content of a narrow window, with the keyboard, or close it.
+    fn show_sidebar(&self, shown: bool) {
+        let Some(sidebar) = self.sidebar.borrow().as_ref().map(Rc::clone) else { return };
+        if sidebar.widget.is_visible() == shown {
+            return;
+        }
+        let had_keyboard = sidebar.widget.focus_child().is_some();
+        self.dismiss.set_visible(shown);
+        sidebar.widget.set_visible(shown);
+        self.nav.sidebar.set_active(shown);
+        if shown {
+            sidebar.take_keyboard();
+        } else if had_keyboard && let Some(tab) = self.tab() {
+            tab.focus_view();
+        }
+    }
+
+    /// The sidebar's work is done: in a narrow window it closes.
+    fn sidebar_used(&self) {
+        if self.minimal.get() {
+            self.show_sidebar(false);
+        }
     }
 
     // ── Tabs ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -272,6 +392,7 @@ impl Window {
             other.button.set_selected(i == index);
         }
         self.pages.set_visible_child(&open.tab.page);
+        self.titlebar.show_tab(open.button.widget.upcast_ref());
         drop(tabs);
         self.moved();
         if let Some(tab) = self.tab() {
@@ -1097,7 +1218,12 @@ impl Window {
         });
         self.add_action("toggle-sidebar", |w| {
             if let Some(sidebar) = w.sidebar.borrow().as_ref() {
-                sidebar.widget.set_visible(!sidebar.widget.is_visible());
+                let shown = !sidebar.widget.is_visible();
+                if w.minimal.get() {
+                    w.show_sidebar(shown);
+                } else {
+                    sidebar.widget.set_visible(shown);
+                }
             }
         });
         self.add_action("open-terminal", |w| {
@@ -1353,8 +1479,23 @@ const KEYS: &[(&str, &str)] = &[
     ("<Shift>F10", "context-menu"),
 ];
 
+/// What a key moves to is ringed; what a click does is not (as in Windows), in menus and flyouts too.
+fn ring_for_keys_only(window: &gtk::ApplicationWindow) {
+    let pointer = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
+    pointer.connect_pressed(|gesture, _, _, _| {
+        if let Some(window) = gesture.widget().and_downcast::<gtk::Window>() {
+            window.set_focus_visible(false);
+        }
+    });
+    window.add_controller(pointer);
+}
+
+/// The class of the sidebar shown over the content.
+const FLOATING: &str = "explorer-sidebar-floating";
+
 impl sidebar::Host for Window {
     fn open(&self, place: Place, new_tab: bool) {
+        self.sidebar_used();
         if new_tab {
             self.add_tab(place, false);
         } else if let Some(tab) = self.tab() {
@@ -1363,6 +1504,7 @@ impl sidebar::Host for Window {
     }
 
     fn open_file(&self, uri: &str) {
+        self.sidebar_used();
         Window::open_file(self, uri);
     }
 
@@ -1575,12 +1717,51 @@ pub fn menu_keys(action: &str, target: Option<&glib::Variant>) -> Option<String>
     };
     let (keys, _) = KEYS.iter().find(|(_, a)| *a == wanted)?;
     let (key, modifiers) = gtk::accelerator_parse(*keys)?;
-    Some(gtk::accelerator_get_label(key, modifiers).to_string())
+    Some(keys_label(key, modifiers))
 }
+
+/// `key` with `modifiers` as Files' `HotKey` says it: "Ctrl+Shift+C", "Alt+Enter".
+fn keys_label(key: gdk::Key, modifiers: gdk::ModifierType) -> String {
+    let mut parts: Vec<String> = [
+        (gdk::ModifierType::ALT_MASK, strings::KEY_ALT),
+        (gdk::ModifierType::CONTROL_MASK, strings::KEY_CTRL),
+        (gdk::ModifierType::SHIFT_MASK, strings::KEY_SHIFT),
+    ]
+    .into_iter()
+    .filter(|(mask, _)| modifiers.contains(*mask))
+    .map(|(_, name)| name.to_owned())
+    .collect();
+    let digit = DIGIT_KEYS.iter().find(|(shifted, _)| *shifted == key).map(|(_, digit)| (*digit).to_owned());
+    parts.push(match key {
+        gdk::Key::Return | gdk::Key::KP_Enter => strings::KEY_ENTER.to_owned(),
+        gdk::Key::Delete => strings::KEY_DELETE.to_owned(),
+        gdk::Key::BackSpace => strings::KEY_BACK.to_owned(),
+        _ => digit.or_else(|| key.to_upper().name().map(|n| n.to_string())).unwrap_or_default(),
+    });
+    parts.join("+")
+}
+
+/// The digit keys with Shift, as a US keyboard reports them.
+const DIGIT_KEYS: [(gdk::Key, &str); 2] = [(gdk::Key::exclam, "1"), (gdk::Key::dollar, "4")];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_said_as_files_says_them() {
+        use gdk::ModifierType as M;
+        for (key, modifiers, label) in [
+            (gdk::Key::c, M::CONTROL_MASK | M::SHIFT_MASK, "Ctrl+Shift+C"),
+            (gdk::Key::Return, M::ALT_MASK, "Alt+Enter"),
+            (gdk::Key::Delete, M::SHIFT_MASK, "Shift+Del"),
+            (gdk::Key::t, M::CONTROL_MASK | M::ALT_MASK, "Alt+Ctrl+T"),
+            (gdk::Key::exclam, M::CONTROL_MASK | M::SHIFT_MASK, "Ctrl+Shift+1"),
+            (gdk::Key::F2, M::empty(), "F2"),
+        ] {
+            assert_eq!(keys_label(key, modifiers), label);
+        }
+    }
 
     #[test]
     fn the_clipboard_is_read_in_both_forms() {

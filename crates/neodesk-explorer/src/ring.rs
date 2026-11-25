@@ -52,7 +52,6 @@ impl Ring {
         busy.set_valign(gtk::Align::Center);
         busy.add_overlay(&badge);
         let widget = gtk::Stack::new();
-        widget.add_css_class("explorer-status-picture");
         widget.set_hhomogeneous(false);
         widget.set_vhomogeneous(false);
         widget.add_named(&gtk::Image::from_icon_name(&icons::name("StatusCenter")), Some(IDLE));

@@ -58,6 +58,10 @@ path = "crates/neodesk-explorer/src/model.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/overflow.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/properties.rs"
 licence = "MIT"
 

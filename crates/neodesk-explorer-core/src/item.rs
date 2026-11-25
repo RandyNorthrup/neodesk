@@ -105,7 +105,9 @@ impl Item {
             original_path: original.to_string(),
             deleted: info.deletion_date().map(|date| date.to_unix() * MICROS_PER_SECOND),
         });
-        let gio_hidden = info.is_hidden();
+        // asked as attributes: a location that does not have one (the Recycle Bin itself) has no such item
+        let gio_hidden = info.boolean("standard::is-hidden");
+        let is_symlink = info.boolean("standard::is-symlink");
         let is_dot = raw_name.starts_with('.');
         Self {
             name: display,
@@ -113,14 +115,14 @@ impl Item {
             uri: file.uri().to_string(),
             path: file.path(),
             is_dir,
-            is_symlink: info.is_symlink(),
+            is_symlink,
             is_dot,
             is_hidden: gio_hidden && !is_dot,
-            size: u64::try_from(info.size()).unwrap_or(0),
+            size: info.attribute_uint64("standard::size"),
             modified: time(info, "time::modified", "time::modified-usec"),
             created: time(info, "time::created", "time::created-usec"),
             accessed: time(info, "time::access", "time::access-usec"),
-            type_name: type_name(is_dir, info.is_symlink(), &content_type, &raw_name),
+            type_name: type_name(is_dir, is_symlink, &content_type, &raw_name),
             location: file.parse_name().to_string(),
             content_type,
             icon_names: icon_names(info.icon().as_ref()),

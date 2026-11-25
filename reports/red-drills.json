@@ -4602,8 +4602,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 19.0,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 19.1,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-look-merge-order": {
       "name": "files-look-merge-order",
@@ -4626,8 +4626,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.3,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 3.1,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-provenance-mpl-marked-mit": {
       "name": "explorer-provenance-mpl-marked-mit",
@@ -4646,7 +4646,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 0.4,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-provenance-source-licence": {
       "name": "explorer-provenance-source-licence",
@@ -4669,8 +4669,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.2,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 3.3,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-natural-leading-zeros": {
       "name": "files-natural-leading-zeros",
@@ -4694,8 +4694,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 72.3,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 71.1,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-natural-dotnet-tailoring": {
       "name": "files-natural-dotnet-tailoring",
@@ -4719,8 +4719,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 4.1,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 3.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-cases-current": {
       "name": "files-cases-current",
@@ -4743,8 +4743,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 17.9,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 19.6,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-drive-letter-kept-on-replug": {
       "name": "explorer-drive-letter-kept-on-replug",
@@ -4767,8 +4767,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 8.7,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 9.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-drive-letter-state-rejects-duplicates": {
       "name": "explorer-drive-letter-state-rejects-duplicates",
@@ -4791,8 +4791,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 2.8,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 2.6,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-sort-untagged-last": {
       "name": "files-sort-untagged-last",
@@ -4816,8 +4816,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 10.1,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 7.0,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-sort-name-tie-direction": {
       "name": "files-sort-name-tie-direction",
@@ -4841,8 +4841,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 7.9,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 7.3,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-switch-rollback-removes-its-service": {
       "name": "explorer-switch-rollback-removes-its-service",
@@ -4865,8 +4865,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.6,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 3.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-switch-takes-every-thunar-key": {
       "name": "explorer-switch-takes-every-thunar-key",
@@ -4889,8 +4889,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.6,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 3.4,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-style-thickness-order": {
       "name": "files-style-thickness-order",
@@ -4914,7 +4914,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 3.5,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-style-current": {
       "name": "files-style-current",
@@ -4938,7 +4938,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 5.2,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-icons-fill-rule": {
       "name": "files-icons-fill-rule",
@@ -4961,8 +4961,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.3,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 3.4,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "files-icons-current": {
       "name": "files-icons-current",
@@ -4985,8 +4985,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 9.5,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 9.2,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-branding-about-files": {
       "name": "explorer-branding-about-files",
@@ -5005,8 +5005,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 1.5,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 1.6,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-copy-cancel-leaves-no-part": {
       "name": "explorer-copy-cancel-leaves-no-part",
@@ -5029,8 +5029,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 4.8,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 4.7,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-keep-both-uses-files-names": {
       "name": "explorer-keep-both-uses-files-names",
@@ -5047,14 +5047,14 @@
       ],
       "expected": "clashes_are_answered_replace_skip_or_keep_both \\.\\.\\. FAILED",
       "baseline_exit": 0,
-      "mutated_sha256": "3a6c6f69f23d99df27bbac7533808e34a1b74961f7d09ca78649afe26d7cf091",
+      "mutated_sha256": "3ba9db0738d29fe976a6a8059e7997641349f39040b5bf522336b3daac84bb2f",
       "mutated_exit": 101,
       "observed": "clashes_are_answered_replace_skip_or_keep_both ... FAILED",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 8.9,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 5.3,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-full-drive-message": {
       "name": "explorer-full-drive-message",
@@ -5077,8 +5077,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 60.6,
-      "source_revision": "251d437228cdcc15ece414295a62dbafc79129ae"
+      "seconds": 3.8,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "screenshot-region-pixel-exact": {
       "name": "screenshot-region-pixel-exact",
@@ -6099,8 +6099,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 2.9,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 6.0,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-type-name-fallback": {
       "name": "explorer-type-name-fallback",
@@ -6117,14 +6117,14 @@
       ],
       "expected": "item::tests::folders_and_links_are_marked \\.\\.\\. FAILED",
       "baseline_exit": 0,
-      "mutated_sha256": "4a0f307f2b493e226ab25936e3f6e4ed87bdba7e41fa644ffbe1a1281a4a65f2",
+      "mutated_sha256": "8caddd418564e55f7db86e18d0d35ad83dd02d4652d68463d699c2bb2db3a068",
       "mutated_exit": 101,
       "observed": "item::tests::folders_and_links_are_marked ... FAILED",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 2.6,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 3.4,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-strings-are-files-own": {
       "name": "explorer-strings-are-files-own",
@@ -6139,14 +6139,14 @@
       ],
       "expected": "FAILED .*test_every_string_is_files_own_or_says_why_not",
       "baseline_exit": 0,
-      "mutated_sha256": "70a0be2111b21f9dd254bbf7c60ffa76cf3a9bd73bc82bd4b062d204031503d4",
+      "mutated_sha256": "5835e9910ac9704ad6389fb8f1fb666f47c026875b951b752d3052b89c1a0a58",
       "mutated_exit": 1,
       "observed": "FAILED tests/integration/test_explorer_strings.py::test_every_string_is_files_own_or_says_why_not",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.4,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 3.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-show-items-selects": {
       "name": "explorer-show-items-selects",
@@ -6163,14 +6163,14 @@
       ],
       "expected": "ShowItems selects the item",
       "baseline_exit": 0,
-      "mutated_sha256": "5b2fa832234715588c7df97d13a168dbcd3f3fe7e1e1ac2d1f4530aa472cb57e",
+      "mutated_sha256": "f04253e72545a4b42f89ca715068c86d11d5647b4a7530aa6606685693fee779",
       "mutated_exit": 1,
       "observed": "ShowItems selects the item",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 205.1,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 208.4,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-delete-recycles": {
       "name": "explorer-delete-recycles",
@@ -6187,14 +6187,14 @@
       ],
       "expected": "gio trash --list \\(other apps\\) sees it",
       "baseline_exit": 0,
-      "mutated_sha256": "279bda8de10d0344f88f3af2e6cb841005e4bc0e205a1dccc1936ca0be11b4b0",
+      "mutated_sha256": "da483a33c00c15b81e314ab378fbf932e8acc1bf0acaad850de3ed3b442d2906",
       "mutated_exit": 1,
       "observed": "gio trash --list (other apps) sees it",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 35.8,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 36.4,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-search-asks-the-index": {
       "name": "explorer-search-asks-the-index",
@@ -6217,8 +6217,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 54.7,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 54.4,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-look-nav-button-width": {
       "name": "explorer-look-nav-button-width",
@@ -6235,14 +6235,14 @@
       ],
       "expected": "nav button 0 width \\(nav-button-width\\): 32, spec 36",
       "baseline_exit": 0,
-      "mutated_sha256": "0e87d7d38bed0b0039f0ace31cca18fae2aa09606d491ac2ea7e76aa58397f80",
+      "mutated_sha256": "bd0b2f6e6a95f2aa43eeb395fe8d715e003bc0fe8b77fca461788c3f5daee9f2",
       "mutated_exit": 1,
       "observed": "nav button 0 width (nav-button-width): 32, spec 36",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 200.3,
-      "source_revision": "251d437228cdcc15ece414295a62dbafc79129ae"
+      "seconds": 58.4,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-buttons-are-named": {
       "name": "explorer-buttons-are-named",
@@ -6259,14 +6259,14 @@
       ],
       "expected": "Back is not offered",
       "baseline_exit": 0,
-      "mutated_sha256": "6ad2a36146176015ce67ee9e6c755e8b1397df44aa742a207b944c090c620a19",
+      "mutated_sha256": "24bebbf192ef036cf7e8e3a653330b7cf7779eb7476de2ffad45784360ebc3a5",
       "mutated_exit": 1,
       "observed": "Back is not offered",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 100.3,
-      "source_revision": "251d437228cdcc15ece414295a62dbafc79129ae"
+      "seconds": 101.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-grid-columns-bounded": {
       "name": "explorer-grid-columns-bounded",
@@ -6289,8 +6289,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 31.9,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 34.2,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-row-objects-kept": {
       "name": "explorer-row-objects-kept",
@@ -6314,8 +6314,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 83.5,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 6.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-focus-rescued": {
       "name": "explorer-focus-rescued",
@@ -6332,14 +6332,14 @@
       ],
       "expected": "Ctrl\\+L reached the window every time",
       "baseline_exit": 0,
-      "mutated_sha256": "28ea992a3f73ff1b839acb7da73bab074900a196852bd4c135b695f27ec7cc2d",
+      "mutated_sha256": "717034f14fde7740e1bc62afd4c3ae49c045dac465f24cfa98a897f021f590c7",
       "mutated_exit": 1,
       "observed": "Ctrl+L reached the window every time",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 254.7,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 261.2,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-missing-path-told": {
       "name": "explorer-missing-path-told",
@@ -6356,14 +6356,14 @@
       ],
       "expected": "assert 0 != 0",
       "baseline_exit": 0,
-      "mutated_sha256": "75e323bc37e847e3a7956d7c7d856523143400e269b2f82cdf305978e803f162",
+      "mutated_sha256": "9f57407e3fccec283ef4b0fd7b4665fffef8ea85b07c653f550a1a5f2b5da2ec",
       "mutated_exit": 1,
       "observed": "assert 0 != 0",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 29.1,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 30.7,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "idle-screen-set-not-toggled": {
       "name": "idle-screen-set-not-toggled",
@@ -6474,14 +6474,14 @@
       ],
       "expected": "dialog padding: 0, spec 24",
       "baseline_exit": 0,
-      "mutated_sha256": "6439204877638913d80efc0b195d243a7ffc5c579378e852850c5146425ae650",
+      "mutated_sha256": "35092ba785566016da343964fe3aee8065fb78cc7eead9b16c8a78fba42ae2b3",
       "mutated_exit": 1,
       "observed": "dialog padding: 0, spec 24",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 51.9,
-      "source_revision": "251d437228cdcc15ece414295a62dbafc79129ae"
+      "seconds": 58.1,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-look-selected-text": {
       "name": "explorer-look-selected-text",
@@ -6496,16 +6496,16 @@
         "-k",
         "1-light"
       ],
-      "expected": "selected sidebar item text \\(TextFillColorPrimaryBrush\\)",
+      "expected": "selected row text \\(TextFillColorPrimaryBrush\\)",
       "baseline_exit": 0,
-      "mutated_sha256": "c236e9c926bac40741061ec7099d309a864f7932d210ba00b256dc026c409c9b",
+      "mutated_sha256": "bc34cd1e83da5e93104454d6e5817c4ff7aba89eeb39d9ee92177b1e19b13b81",
       "mutated_exit": 1,
-      "observed": "selected sidebar item text (TextFillColorPrimaryBrush)",
+      "observed": "selected row text (TextFillColorPrimaryBrush)",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 53.0,
-      "source_revision": "251d437228cdcc15ece414295a62dbafc79129ae"
+      "seconds": 308.4,
+      "source_revision": "1092b86d8d92b9842df553f67df192fb58ec8ca0"
     },
     "explorer-menu-arrow-keys": {
       "name": "explorer-menu-arrow-keys",
@@ -6522,14 +6522,14 @@
       ],
       "expected": "Down goes through every item",
       "baseline_exit": 0,
-      "mutated_sha256": "e09bc124a256ef47863e540db2afb450ea87ad5c6f4120cd7a531100477489c6",
+      "mutated_sha256": "78eb26c3a7d73539f3e925c3ab34734c838564bd414fa8b8bf7553e1566a3da1",
       "mutated_exit": 1,
       "observed": "Down goes through every item",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 73.4,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 67.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-submenu-left-goes-back": {
       "name": "explorer-submenu-left-goes-back",
@@ -6546,14 +6546,14 @@
       ],
       "expected": "Left goes back",
       "baseline_exit": 0,
-      "mutated_sha256": "c165e80f4b03f912310e369af4fae22b3d4a5193efa46203a96c308ee11aa3dc",
+      "mutated_sha256": "049a73c0c6094870407bb0f6bd3430c254f81ff5cd04be73fdd3bd1b9a4c37a6",
       "mutated_exit": 1,
       "observed": "Left goes back",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 110.8,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 105.7,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-grid-renames": {
       "name": "explorer-grid-renames",
@@ -6576,8 +6576,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 101.6,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 102.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-renamed-selected": {
       "name": "explorer-renamed-selected",
@@ -6594,14 +6594,14 @@
       ],
       "expected": "it stays selected",
       "baseline_exit": 0,
-      "mutated_sha256": "df507de5632dcef9d3285a0983bdda194a0e57b2fa02056be9e41cba303a03de",
+      "mutated_sha256": "ebeea1b6412a45a7bce091887877fb9a4b34e47fbdc31e1bc4bd69f46204ad17",
       "mutated_exit": 1,
       "observed": "it stays selected",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 126.3,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 127.3,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-empty-folder-first-item": {
       "name": "explorer-empty-folder-first-item",
@@ -6618,14 +6618,14 @@
       ],
       "expected": "renamed in place",
       "baseline_exit": 0,
-      "mutated_sha256": "1ac6b13186bc4201ba8ffbdecf768b839e30dff06203196ddd4d80f07e126a3d",
+      "mutated_sha256": "20a8db91e704c39cd9360cd0b88b65ad495893221f75cd691e99ef03698e304d",
       "mutated_exit": 1,
       "observed": "renamed in place",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 49.1,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 49.8,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-choices-remembered": {
       "name": "explorer-choices-remembered",
@@ -6648,8 +6648,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 34.9,
-      "source_revision": "251d437228cdcc15ece414295a62dbafc79129ae"
+      "seconds": 35.2,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-lost-fuse-is-gone": {
       "name": "explorer-lost-fuse-is-gone",
@@ -6672,8 +6672,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 2.9,
-      "source_revision": "251d437228cdcc15ece414295a62dbafc79129ae"
+      "seconds": 3.4,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "explorer-ring-ends": {
       "name": "explorer-ring-ends",
@@ -6696,8 +6696,511 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 179.9,
-      "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+      "seconds": 183.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-message-floats": {
+      "name": "explorer-message-floats",
+      "claim": "the can't-find message is a small floating box on a tiling compositor",
+      "path": "crates/neodesk-explorer/src/dialogs.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_hyprland.py",
+        "-k",
+        "cant_find"
+      ],
+      "expected": "it is a tile",
+      "baseline_exit": 0,
+      "mutated_sha256": "635697800d4bea7b56607a346d2858ce7449a77b434ade8eed6d189c3da899c8",
+      "mutated_exit": 1,
+      "observed": "it is a tile",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 13.7,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-one-message": {
+      "name": "explorer-one-message",
+      "claim": "a second missing path is said in the message on screen, not in another window",
+      "path": "crates/neodesk-explorer/src/app.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_hyprland.py",
+        "-k",
+        "cant_find"
+      ],
+      "expected": "one message",
+      "baseline_exit": 0,
+      "mutated_sha256": "88a53ac3a8cc77e08d9ec29333947c373597cf343c345ed9f06ec74af1256950",
+      "mutated_exit": 1,
+      "observed": "one message",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 22.5,
+      "source_revision": "1092b86d8d92b9842df553f67df192fb58ec8ca0"
+    },
+    "explorer-narrow-sidebar": {
+      "name": "explorer-narrow-sidebar",
+      "claim": "in a narrow tile the sidebar is not beside the content",
+      "path": "crates/neodesk-explorer/src/window.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_hyprland.py",
+        "-k",
+        "every_tile"
+      ],
+      "expected": "624x780: the content is",
+      "baseline_exit": 0,
+      "mutated_sha256": "5156b07ce92a88f086ed570975fcaa895ae1d99d409e7b3702321c9dd84e7be1",
+      "mutated_exit": 1,
+      "observed": "624x780: the content is",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 166.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-narrow-navigation": {
+      "name": "explorer-narrow-navigation",
+      "claim": "in a narrower one Forward, Up and Refresh are under See more",
+      "path": "crates/neodesk-explorer/src/window.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_hyprland.py",
+        "-k",
+        "every_tile"
+      ],
+      "expected": "navigation buttons, not 2",
+      "baseline_exit": 0,
+      "mutated_sha256": "a9d80f3210000c1c53c61254889b1b7ae8a175c2461911fa7b510fee3aa536d7",
+      "mutated_exit": 1,
+      "observed": "navigation buttons, not 2",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 16.2,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-toolbar-overflows": {
+      "name": "explorer-toolbar-overflows",
+      "claim": "a toolbar shows what fits and keeps the rest under See more",
+      "path": "crates/neodesk-explorer/src/overflow.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_hyprland.py",
+        "-k",
+        "every_tile"
+      ],
+      "expected": "is cut off|the content is",
+      "baseline_exit": 0,
+      "mutated_sha256": "f6ebaf52553c3ca645a20af5dfed1f964734e4044222ed3dcef2a111d6389c70",
+      "mutated_exit": 1,
+      "observed": "is cut off",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 15.5,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-list-has-keyboard": {
+      "name": "explorer-list-has-keyboard",
+      "claim": "the file list has the keyboard after going somewhere",
+      "path": "crates/neodesk-explorer/src/tab.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer.py",
+        "-k",
+        "keyboard_after and command"
+      ],
+      "expected": "the file list has no keyboard",
+      "baseline_exit": 0,
+      "mutated_sha256": "f18ca0e992b4861756cf23001cdd3bb69e9ccabd53e7c8071db185f7ff632679",
+      "mutated_exit": 1,
+      "observed": "the file list has no keyboard",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 167.2,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-sidebar-marks-the-place": {
+      "name": "explorer-sidebar-marks-the-place",
+      "claim": "the sidebar marks where the window is and nothing else",
+      "path": "crates/neodesk-explorer/src/sidebar.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer.py",
+        "-k",
+        "keyboard_after and command"
+      ],
+      "expected": "the sidebar marks the place",
+      "baseline_exit": 0,
+      "mutated_sha256": "cf891dfea0e14746c33296ff3c712e4bc42a61586339a25afd415a13fca26b01",
+      "mutated_exit": 1,
+      "observed": "the sidebar marks the place",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 244.0,
+      "source_revision": "1092b86d8d92b9842df553f67df192fb58ec8ca0"
+    },
+    "explorer-sidebar-over-content": {
+      "name": "explorer-sidebar-over-content",
+      "claim": "a click beside the sidebar of a narrow window closes it",
+      "path": "crates/neodesk-explorer/src/window.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer.py",
+        "-k",
+        "narrow_window"
+      ],
+      "expected": "a click beside it closes it",
+      "baseline_exit": 0,
+      "mutated_sha256": "168593a20677329b41496d1e5a67cd0cb1254aa71159fad15ad19f48a5c5df4c",
+      "mutated_exit": 1,
+      "observed": "a click beside it closes it",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 64.3,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-no-layout-warnings": {
+      "name": "explorer-no-layout-warnings",
+      "claim": "nothing is measured smaller than nothing",
+      "path": "crates/neodesk-explorer/src/style/explorer.css",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_operations.py",
+        "-k",
+        "asks_about_clashes"
+      ],
+      "expected": "GTK complained",
+      "baseline_exit": 0,
+      "mutated_sha256": "1d84946b4032e3ea47b109855547346a4146a0c0b0bef281b6b218e0c985a418",
+      "mutated_exit": 1,
+      "observed": "GTK complained",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 38.8,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-properties-dates": {
+      "name": "explorer-properties-dates",
+      "claim": "Properties shows Files' short dates",
+      "path": "crates/neodesk-explorer/src/properties.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_hyprland.py",
+        "-k",
+        "properties_fit"
+      ],
+      "expected": "ToShortLabel",
+      "baseline_exit": 0,
+      "mutated_sha256": "f582692557fb1ed2c259e3593f34451ed8d984e525052ded294df6a6723095ac",
+      "mutated_exit": 1,
+      "observed": "ToShortLabel",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 13.9,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-keys-said": {
+      "name": "explorer-keys-said",
+      "claim": "a menu says keys as Files and Windows do",
+      "path": "crates/neodesk-explorer/src/window.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer",
+        "--locked",
+        "keys_are_said"
+      ],
+      "expected": "keys_are_said_as_files_says_them \\.\\.\\. FAILED",
+      "baseline_exit": 0,
+      "mutated_sha256": "b9eade1c8ed06d3dbfc39f28d655d585fb1f8922d204489cf2d07adc0f279313",
+      "mutated_exit": 101,
+      "observed": "keys_are_said_as_files_says_them ... FAILED",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 83.8,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-menu-padding": {
+      "name": "explorer-menu-padding",
+      "claim": "a menu has WinUI's padding above its first item",
+      "path": "crates/neodesk-explorer/src/style/explorer.css",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_look.py",
+        "-k",
+        "1-dark"
+      ],
+      "expected": "menu padding above the first item",
+      "baseline_exit": 0,
+      "mutated_sha256": "6fd2db134fc2e63166a67a0953572c3e41f9eaeb4caff53ac8412907a8e3ccdb",
+      "mutated_exit": 1,
+      "observed": "menu padding above the first item",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 60.1,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-click-not-ringed": {
+      "name": "explorer-click-not-ringed",
+      "claim": "a menu opened with the mouse has no keyboard ring",
+      "path": "crates/neodesk-explorer/src/window.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_look.py",
+        "-k",
+        "1-dark"
+      ],
+      "expected": "no keyboard ring",
+      "baseline_exit": 0,
+      "mutated_sha256": "3671a2d8a029094ee564194a625e5ad918f5a017b7930462f5bdb215daf4e5e8",
+      "mutated_exit": 1,
+      "observed": "no keyboard ring",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 58.4,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-label-centred": {
+      "name": "explorer-label-centred",
+      "claim": "a toolbar label is in the middle of its icon's height",
+      "path": "crates/neodesk-explorer/src/style/explorer.css",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_look.py",
+        "-k",
+        "1-dark"
+      ],
+      "expected": "toolbar label in the middle of its icon",
+      "baseline_exit": 0,
+      "mutated_sha256": "715689fbc883b64b3b5e9901b8f59c9d7e926dc99e151ce55ab580a86d9b39b0",
+      "mutated_exit": 1,
+      "observed": "toolbar label in the middle of its icon",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 58.1,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-conflict-gap": {
+      "name": "explorer-conflict-gap",
+      "claim": "a clash's words end before its choice",
+      "path": "crates/neodesk-explorer/src/style/explorer.css",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_look.py",
+        "-k",
+        "1-dark"
+      ],
+      "expected": "end before the choice",
+      "baseline_exit": 0,
+      "mutated_sha256": "271fc082053612d473a6bbe2e2358561f86d2d98bf28242f0125881292163325",
+      "mutated_exit": 1,
+      "observed": "end before the choice",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 57.9,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-selection-pill": {
+      "name": "explorer-selection-pill",
+      "claim": "a selected row has WinUI's short rounded mark, not a full-height edge",
+      "path": "crates/neodesk-explorer/src/style/explorer.css",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_look.py",
+        "-k",
+        "1-dark"
+      ],
+      "expected": "details, below its selection indicator",
+      "baseline_exit": 0,
+      "mutated_sha256": "8618db3a3bd71620a313bc5f5b27bf48f01ef23625ed10d976605aaada0626ed",
+      "mutated_exit": 1,
+      "observed": "details, below its selection indicator",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 58.2,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-grid-border": {
+      "name": "explorer-grid-border",
+      "claim": "a selected tile has the accent drawn round it",
+      "path": "crates/neodesk-explorer/src/style/explorer.css",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_look.py",
+        "-k",
+        "1-dark"
+      ],
+      "expected": "selected tile's border",
+      "baseline_exit": 0,
+      "mutated_sha256": "3fa3557bc82c8ff3cd7eadd6dae72d0a2e3e7ffb48c66b7c0648d092fc0fe3aa",
+      "mutated_exit": 1,
+      "observed": "selected tile's border",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 58.1,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-combobox-edge": {
+      "name": "explorer-combobox-edge",
+      "claim": "a drop-down's edge can be seen on light",
+      "path": "crates/neodesk-explorer/src/style/explorer.css",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_look.py",
+        "-k",
+        "1-light"
+      ],
+      "expected": "a ComboBox's edge can be seen",
+      "baseline_exit": 0,
+      "mutated_sha256": "346d2b12915dc783b6697718c9deb452e859408ad4e88c00a711d240f7777184",
+      "mutated_exit": 1,
+      "observed": "a ComboBox's edge can be seen",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 58.3,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-no-bin-asks": {
+      "name": "explorer-no-bin-asks",
+      "claim": "what the Recycle Bin cannot take is offered to be deleted permanently",
+      "path": "crates/neodesk-explorer/src/jobs.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer.py",
+        "-k",
+        "no_recycle_bin"
+      ],
+      "expected": "it is offered to be deleted permanently",
+      "baseline_exit": 0,
+      "mutated_sha256": "f93aa804e0276a8e8a9aff5d444ef47d5cf29c13b47933b19d4ab43af5b78875",
+      "mutated_exit": 1,
+      "observed": "it is offered to be deleted permanently",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 51.1,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-no-bin-found": {
+      "name": "explorer-no-bin-found",
+      "claim": "an item on a filesystem with no Recycle Bin is told apart from a failure",
+      "path": "crates/neodesk-explorer-core/src/operations.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer.py",
+        "-k",
+        "no_recycle_bin"
+      ],
+      "expected": "it is offered to be deleted permanently",
+      "baseline_exit": 0,
+      "mutated_sha256": "be2420bce7f399cff7dbf248d0662d560b8b95d52284f57e095cf3af69904237",
+      "mutated_exit": 1,
+      "observed": "it is offered to be deleted permanently",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 53.1,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+    },
+    "explorer-icons-follow-palette": {
+      "name": "explorer-icons-follow-palette",
+      "claim": "the desktop's icons are in the shades for the palette",
+      "path": "crates/neodesk-explorer/src/icons.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_look.py",
+        "-k",
+        "owners_icons"
+      ],
+      "expected": "cannot be told from what is behind them",
+      "baseline_exit": 0,
+      "mutated_sha256": "bbd8e4c5b146145b50e60974a27c36d0fc82db32bcd67fd13202b1b49ebc6aed",
+      "mutated_exit": 1,
+      "observed": "cannot be told from what is behind them",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 35.9,
+      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
     },
     "screenshot-gpu-urged-on": {
       "name": "screenshot-gpu-urged-on",

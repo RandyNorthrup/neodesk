@@ -42,6 +42,8 @@ pub struct Explorer {
     services: Rc<Services>,
     windows: RefCell<Vec<Rc<Window>>>,
     openings: RefCell<VecDeque<f64>>,
+    /// The "can't find" message on screen, if one is.
+    told: RefCell<Option<crate::dialogs::Message>>,
     me: RefCell<Weak<Explorer>>,
 }
 
@@ -113,6 +115,7 @@ impl Explorer {
             services,
             windows: RefCell::default(),
             openings: RefCell::default(),
+            told: RefCell::default(),
             me: RefCell::default(),
         });
         explorer.me.replace(Rc::downgrade(&explorer));
@@ -218,10 +221,14 @@ impl Explorer {
         }
         let message = cannot_find(missing);
         let title = crate::strings::APP_NAME;
-        if let Some(window) = window {
-            crate::dialogs::tell(window.window.upcast_ref(), title, &message);
-        } else {
-            crate::dialogs::tell_alone(&self.app, self.services.palette.get(), title, &message);
+        // one message at a time, as Files' dialogs: the next is said in the one on screen, not piled on it
+        if !self.told.borrow().as_ref().is_some_and(|told| told.say(&message)) {
+            let told = if let Some(window) = window {
+                crate::dialogs::message_over(window.window.upcast_ref(), title, &message)
+            } else {
+                crate::dialogs::tell_alone(&self.app, self.services.palette.get(), title, &message)
+            };
+            self.told.replace(Some(told));
         }
         Err(message)
     }

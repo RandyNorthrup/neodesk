@@ -22,6 +22,8 @@ from typing import Any
 
 import pytest
 
+from neodesk import config
+from neodesk.theme import model
 from tests.ui import explorer_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import row, select, wait_title
@@ -45,6 +47,16 @@ DETAILS_ROW, DETAILS_ICON, GRID_TILE, GRID_ICON = 36, 16, 220, 128
 # WinUI's TabViewItemMaxWidth; DrivesWidget.xaml's MinItemWidth and MinItemHeight (a layout's, not an element's)
 TAB_WIDTH, DRIVE_CARD = 240, (240, 72)
 APPBAR_LABEL = "New"
+CHOICE_WIDTH, GAP = 200, 12  # FilesystemOperationDialog.xaml's ComboBoxes and ColumnSpacing
+SEEN = 24  # a line's difference from what it is on (the three channels together) that an eye sees
+ICONS = Path("/usr/share/icons")
+ICON_CONTRAST = 3.0  # WCAG 1.4.11, for graphics
+ICON_SEEN = 60  # pixels (of 32 by 32) that have it: an outline or a fill
+ICONS_LOOKED_AT = 6
+APPBAR_OPTIONS = 46  # Toolbar.xaml's MinWidth
+HEADER_TOLERANCE = 4  # Files' header is -4 and 11 in, where the name cell is 10 in
+MENU_KEYS = ["Ctrl+X", "Ctrl+C", "Ctrl+Shift+C", "F2", "Del", "Alt+Enter"]
+PRESENTER_PADDING = 2  # WinUI's MenuFlyoutPresenterThemePadding (a style's, not a token)
 
 Rgb = tuple[int, int, int]
 
@@ -68,6 +80,11 @@ class Spec:
 
     def __post_init__(self) -> None:
         self.table = tokens(self.theme)
+        # the accent family, as File Explorer derives it (style.rs: Fluent's steps from the NeoDesk theme's accent)
+        accent = model.builtin(config.DEFAULT.appearance.theme).accent
+        for step, amount in enumerate((0.25, 0.5, 0.75), 1):
+            self.table[f"SystemAccentColorLight{step}"] = accent.mix(model.Rgb(255, 255, 255), amount).hex
+            self.table[f"SystemAccentColorDark{step}"] = accent.mix(model.Rgb(0, 0, 0), amount).hex
 
     def value(self, name: str) -> str:
         value = self.table[name]
@@ -120,6 +137,9 @@ class Box:
     @property
     def bottom(self) -> float:
         return self.y + self.h
+
+    def inside(self, other: Box) -> bool:
+        return other.x <= self.x and self.right <= other.right and other.y <= self.y and self.bottom <= other.bottom
 
 
 class Screen:
@@ -192,6 +212,11 @@ class Check:
         self.count += 1
         if abs(found - wanted) > tolerance:
             self.wrong.append(f"{what}: {found:g}, spec {wanted:g}")
+
+    def equal(self, what: str, found: object, wanted: object) -> None:
+        self.count += 1
+        if found != wanted:
+            self.wrong.append(f"{what}: {found}, not {wanted}")
 
     def px(self, what: str, found: float, token: str, tolerance: float = EXACT) -> None:
         self.size(f"{what} ({token})", found, self.spec.px(token), tolerance)
@@ -284,6 +309,13 @@ def toolbar(c: Check) -> None:
     new = s.one("explorer-appbar-labelled")
     c.font("toolbar label", s.label(new, APPBAR_LABEL), "appbar-button-label-size")
     c.text("toolbar label", s.label(new, APPBAR_LABEL), "appbar-button-foreground")
+    icon, label = s.node(new, "image"), s.label(new, APPBAR_LABEL)
+    c.size("toolbar label in the middle of its icon", label.y + label.h / 2, icon.y + icon.h / 2, TEXT_TOLERANCE)
+    options = s.many("explorer-appbar-options")
+    for button in options:
+        c.size("selection, sort and layout width (Toolbar.xaml: MinWidth 46)", button.w, APPBAR_OPTIONS)
+    labels = [b.data["text"] for button in options for b in s.boxes if b.data["node"] == "label" and b.inside(button)]
+    c.equal("selection, sort and layout labels (Toolbar.xaml: LabelPosition Collapsed)", labels, [])
     c.size("toolbar padding", new.x - bar.x, border[3] + c.spec.sides("toolbar-commandbar-padding")[3])
     c.fill("toolbar", bar, (bar.w * 0.6, 4), "toolbar-background")
 
@@ -315,12 +347,21 @@ def sidebar(c: Check) -> None:
     c.fill("backdrop", rows[0], (6, rows[0].h * 2 + 8))
 
 
+def pill(c: Check, what: str, item: Box, left: float, background: str) -> None:
+    """WinUI's selection indicator: 3 by 16, rounded, ``left`` in and in the middle; nothing above or below it."""
+    middle = item.h / 2
+    c.fill(f"{what} selection indicator", item, (left + 1, middle), "AccentFillColorDefaultBrush")
+    c.fill(f"{what} selection indicator's end", item, (left + 1, middle + 6), "AccentFillColorDefaultBrush")
+    c.fill(f"{what}, below its selection indicator", item, (left + 2, middle + 11), background)
+
+
 def home(c: Check) -> None:
     s = Screen(c.explorer)
     item = s.one("explorer-sidebar-item")
-    selected = next(b for b in s.boxes if b.data["node"] == "row" and b.data["selected"])
+    selected = s.one("explorer-current")
     c.text("selected sidebar item", s.label(item), "TextFillColorPrimaryBrush")
     c.fill("selected sidebar item", selected, (-6, selected.h / 2), "sidebar-item-background-selected")
+    pill(c, "sidebar", selected, 0, "sidebar-item-background-selected")
     title = s.many("explorer-home-header")[-1]
     c.font("section", title, "home-header-size", "home-header-weight")
     c.text("section", title, "home-header-foreground")
@@ -350,9 +391,9 @@ def details(c: Check) -> None:
     )
     title = s.label(header, "Name")
     c.font("header", title, "details-column-font-size")
-    c.size("header padding", title.x - header.x, c.spec.sides("details-header-padding")[3])
     cell = s.one("explorer-name-cell")
     icon, name = s.node(cell, "image"), s.label(cell)
+    c.size("header over the names", title.x, name.x, HEADER_TOLERANCE)
     rows = [b for b in s.boxes if b.data["node"] == "row" and b.x > pane.x]
     c.size("list padding", rows[0].x - view.x, c.spec.sides("details-list-padding")[3])
     for item in rows:
@@ -372,6 +413,10 @@ def details(c: Check) -> None:
     c.size("status bar padding", text.x - status.x, c.spec.sides("statusbar-padding")[3])
     c.font("status bar", text, "statusbar-text-size")
     c.text("status bar", text, "statusbar-text-foreground")
+    chosen = next(b for b in rows if b.data["selected"])
+    pill(c, "details", chosen, 4, "SubtleFillColorSecondaryBrush")
+    said = next(b for b in s.boxes if b.data["node"] == "label" and b.inside(chosen))
+    c.text("selected row", said, "TextFillColorPrimaryBrush")
 
 
 def grid(c: Check) -> None:
@@ -389,6 +434,36 @@ def grid(c: Check) -> None:
     c.text("name", name, "TextFillColorPrimaryBrush")
 
 
+def grid_selection(c: Check) -> None:
+    """A selected tile has the accent drawn round it, 2 wide (GridLayoutPage.xaml), and no mark at its side."""
+    s = Screen(c.explorer)
+    tile = next(b for b in s.boxes if b.data["node"] == "child" and b.data["selected"])
+    for what, at in (("left", (1, tile.h / 2)), ("top", (tile.w / 2, 1)), ("right", (-2, tile.h / 2))):
+        c.fill(f"selected tile's border, {what}", tile, at, "AccentFillColorDefaultBrush")
+    c.fill("selected tile", tile, (6, tile.h / 2), "CardBackgroundFillColorDefaultBrush")
+
+
+def press(explorer: Explorer, box: Box, button: str = "left") -> None:
+    """Click ``box`` with the pointer."""
+    left, top = origin(explorer, box.data["window"])
+    explorer.shell.click(left + box.x + box.w / 2, top + box.y + box.h / 2, button)
+
+
+def not_ringed(c: Check, what: str, box: Box, *fills: str) -> None:
+    """No keyboard ring round ``box``: inside its edge is its own fill."""
+    c.explorer.shell.pointer(1270, 790)
+    c.fill(f"{what}, opened with the pointer: no keyboard ring", box, (1, box.h / 2), *reversed(fills))
+
+
+def menu_by_pointer(c: Check) -> None:
+    s = Screen(c.explorer)
+    name = next(b for b in s.boxes if b.data["text"] == "notes.md" and b.data["node"] == "label")
+    press(c.explorer, name, "right")
+    assert c.explorer.wait(lambda: any("explorer-menu-item" in b["classes"] for b in c.explorer.boxes()))
+    first = Screen(c.explorer).many("explorer-menu-item")[0]
+    not_ringed(c, "a menu's first item", first, "AcrylicBackgroundFillColorDefaultBrush-TintColor")
+
+
 def menu(c: Check) -> None:
     s = Screen(c.explorer)
     item = s.many("explorer-menu-item")[1]
@@ -402,6 +477,10 @@ def menu(c: Check) -> None:
     c.size("menu items' spacing", item.y - s.many("explorer-menu-item")[0].bottom, margin[0] + margin[2])
     c.font("menu item", label, "ControlContentThemeFontSize")
     c.text("menu item", label, "MenuFlyoutItemForeground")
+    first = s.many("explorer-menu-item")[0]
+    c.size("menu padding above the first item", first.y - contents.y, PRESENTER_PADDING + margin[0])
+    keys_said = [b.data["text"] for b in s.many("explorer-menu-keys")]
+    c.equal("menu keys (Files' HotKey)", keys_said, MENU_KEYS)
     line = s.one("explorer-menu-separator")
     c.px("menu separator", line.h, "MenuFlyoutSeparatorHeight")
     c.size("menu separator's width", line.w, contents.w, EXACT)
@@ -522,6 +601,27 @@ def hovers(c: Check) -> None:
     hovered(c, "sidebar item, pointer over", rows[2], (-8, 6), "sidebar-item-background-hover")
 
 
+def conflict_dialog(c: Check) -> None:
+    """FilesystemOperationDialog.xaml: the words at the left, the 200 wide ComboBoxes at the right, nothing touching."""
+    s = Screen(c.explorer)
+    line, every = s.one("explorer-conflict"), s.one("explorer-conflict-all")
+    for what, box in (("a clash", line), ("all clashes", every)):
+        choice = next(b for b in s.boxes if b.data["node"] == "dropdown" and b.inside(box))
+        labels = [b for b in s.boxes if b.data["node"] == "label" and b.inside(box) and not b.inside(choice)]
+        c.size(f"choice for {what}: width", choice.w, CHOICE_WIDTH)
+        c.size(f"choice for {what}: at the right", choice.right, box.right)
+        c.equal(
+            f"words for {what} end before the choice", [b.data["text"] for b in labels if b.right > choice.x - GAP], []
+        )
+    button = next(b for b in s.boxes if b.data["node"] == "button" and b.inside(line))
+    edge = c.spec.over("ContentDialogTopOverlay")
+    c.fill("a ComboBox's fill", button, (6, button.h / 2), "ContentDialogTopOverlay", "ButtonBackground")
+    left, top = origin(c.explorer, button.data["window"])
+    at = (round((left + button.x + button.w / 2) * c.scale), round((top + button.bottom) * c.scale) - 1)
+    below = c.explorer.shell.screen().at(*at)
+    c.equal("a ComboBox's edge can be seen", sum(abs(a - b) for a, b in zip(below, edge, strict=True)) >= SEEN, True)
+
+
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize("scale", SCALES)
 def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: str) -> None:
@@ -549,6 +649,7 @@ def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: st
         explorer.key("4", "ctrl-shift")
         assert explorer.wait(lambda: any("explorer-grid-tile" in b["classes"] for b in explorer.boxes()))
         grid(c)
+        grid_selection(c)
         explorer.key("1", "ctrl-shift")
         assert explorer.wait(lambda: any("explorer-details" in b["classes"] for b in explorer.boxes()))
         explorer.key("l", "ctrl")
@@ -560,16 +661,31 @@ def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: st
         menu(c)
         explorer.key("Escape")
         assert explorer.wait(lambda: not any("explorer-menu-item" in b["classes"] for b in explorer.boxes()))
+        menu_by_pointer(c)
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not any("explorer-menu-item" in b["classes"] for b in explorer.boxes()))
         # a finished job in the status center: a copy
         explorer.key("c", "ctrl")
         explorer.go(explorer.home / "Music")
         wait_title(explorer, "Music")
         explorer.key("v", "ctrl")
         assert explorer.wait((explorer.home / "Music" / "notes.md").exists)
-        assert explorer.act("Status center")
+        press(explorer, next(b for b in Screen(explorer).many("explorer-nav-button") if b.data["node"] == "menubutton"))
         assert explorer.wait(lambda: any("finished" in b["classes"] for b in explorer.boxes()))
         status_center(c)
+        not_ringed(
+            c,
+            "Clear completed",
+            Screen(explorer).one("explorer-status-clear"),
+            "ButtonBackground",
+            "AcrylicBackgroundFillColorDefaultBrush-TintColor",
+        )
         explorer.key("Escape")
+        explorer.key("v", "ctrl")  # once more: a clash
+        assert explorer.wait(lambda: "Conflicting file name" in explorer.titles())
+        conflict_dialog(c)
+        explorer.key("Escape")
+        assert explorer.wait(lambda: "Conflicting file name" not in explorer.titles())
         explorer.go(documents)
         wait_title(explorer, "Documents")
         select(explorer, "notes")
@@ -587,3 +703,52 @@ def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: st
 
 def _themed(explorer: Explorer, theme: str) -> bool:
     return any(f"fluent-{theme}" in b["classes"] for b in explorer.boxes())
+
+
+def luminance(colour: Rgb) -> float:
+    """WCAG's relative luminance."""
+    parts = [c / 255 for c in colour]
+    red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def contrast(a: Rgb, b: Rgb) -> float:
+    """WCAG's contrast ratio."""
+    light, dark = sorted((luminance(a), luminance(b)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+@pytest.mark.skipif(not (ICONS / "Papirus-Dark").is_dir(), reason="the owner's icon theme is not installed")
+@pytest.mark.parametrize("theme", THEMES)
+def test_the_owners_icons_can_be_seen_on_both_palettes(tmp_path: Path, theme: str) -> None:
+    """Papirus-Dark is the desktop's icon theme; on the light palette its nearly white icons need their sibling's."""
+
+    def papirus(home: Path) -> None:
+        (home / ".config" / "gtk-4.0").mkdir(parents=True)
+        settings = "[Settings]\ngtk-icon-theme-name=Papirus-Dark\n"
+        (home / ".config" / "gtk-4.0" / "settings.ini").write_text(settings, encoding="utf-8")
+
+    with running(tmp_path, prepare=papirus, sway_config="output HEADLESS-1 resolution 2560x1600 scale 2\n") as explorer:
+        wait_title(explorer, "Home")
+        explorer.shell.pointer(1270, 790)
+        if theme == "light":
+            explorer.key("t", "ctrl-alt")
+        assert explorer.wait(lambda: _themed(explorer, theme))
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        explorer.key("Escape")
+        screen, s = explorer.shell.screen(), Screen(explorer)
+        left, top = origin(explorer, s.one("explorer-sidebar").data["window"])
+        faint = []
+        holders = [*s.many("explorer-sidebar-item"), *s.many("explorer-name-cell")]
+        for holder in holders:
+            icon = s.node(holder, "image")
+            back = screen.at(round((left + icon.x - 1) * 2), round((top + icon.y - 1) * 2))
+            xs = range(round((left + icon.x) * 2), round((left + icon.right) * 2))
+            ys = range(round((top + icon.y) * 2), round((top + icon.bottom) * 2))
+            seen = sum(contrast(screen.at(x, y), back) >= ICON_CONTRAST for x in xs for y in ys)
+            if seen < ICON_SEEN:
+                faint.append((s.label(holder).data["text"], seen))
+        assert len(holders) >= ICONS_LOOKED_AT
+        assert faint == [], "icons that cannot be told from what is behind them"

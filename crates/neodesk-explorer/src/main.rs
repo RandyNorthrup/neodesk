@@ -18,6 +18,7 @@ mod jobs;
 mod menu;
 mod mica;
 mod model;
+mod overflow;
 mod properties;
 mod ring;
 mod services;
@@ -81,6 +82,7 @@ fn main() -> ExitCode {
     };
     // Single instance is the socket's; the application id names the windows and the desktop entry.
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::NON_UNIQUE);
+    glib::set_prgname(Some(APP_ID)); // its dialogs are its windows too: GTK names a window without an application by this
     if gtk::init().is_err() {
         return fail("no Wayland display: File Explorer must run inside the graphical session");
     }
@@ -106,6 +108,18 @@ fn main() -> ExitCode {
     let accent = services.accent();
     style::install(&display, &accent);
     icons::register(&display);
+    let (shown, shared) = (display.clone(), Rc::downgrade(&services));
+    let shade = move || {
+        if let Some(services) = shared.upgrade() {
+            icons::follow_palette(&shown, services.palette.get() == services::Palette::Light);
+        }
+    };
+    shade();
+    services.listen(move |change| {
+        if change == services::Change::Theme {
+            shade();
+        }
+    });
     let explorer = app::Explorer::new(&app, Rc::clone(&services));
     let handlers = explorer.handlers();
     let server = Rc::clone(&listening);

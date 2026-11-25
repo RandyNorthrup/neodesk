@@ -66,7 +66,7 @@ fn item_of(info: &gio::FileInfo) -> Option<TrashItem> {
         original: Location::from_path(std::path::Path::new(original.as_str())),
         deleted,
         deleted_unix,
-        size: u64::try_from(info.size()).unwrap_or(0),
+        size: info.attribute_uint64("standard::size"),
         is_dir: info.file_type() == gio::FileType::Directory,
         target: info.attribute_string("standard::target-uri").map(|uri| Location(uri.to_string())),
     })

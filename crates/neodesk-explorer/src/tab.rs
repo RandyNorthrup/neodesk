@@ -93,6 +93,10 @@ pub struct Tab {
     typed: RefCell<(String, Option<Instant>)>,
     /// Whether the listing is complete.
     pub complete: Cell<bool>,
+    /// The items take the keyboard once they are there (they were just gone to).
+    wants_keys: Cell<bool>,
+    /// The entry the user is done with (Enter in the address bar or the search box).
+    leaving: RefCell<glib::WeakRef<gtk::Widget>>,
     started: Cell<Option<Instant>>,
     first_drawn: Cell<bool>,
     refollow: RefCell<Vec<gio::FileMonitor>>,
@@ -153,6 +157,7 @@ impl Tab {
         let message = gtk::Label::new(None);
         message.add_css_class("explorer-message");
         message.set_wrap(true);
+        message.set_wrap_mode(gtk::pango::WrapMode::WordChar); // a long path is one word
         let page = gtk::Stack::new();
         page.set_hexpand(true);
         page.set_vexpand(true);
@@ -177,6 +182,8 @@ impl Tab {
             select_after: RefCell::default(),
             typed: RefCell::default(),
             complete: Cell::new(true),
+            leaving: RefCell::default(),
+            wants_keys: Cell::new(false),
             started: Cell::default(),
             first_drawn: Cell::new(false),
             refollow: RefCell::default(),
@@ -201,6 +208,15 @@ impl Tab {
                 tab.rescue_focus();
             }
             None
+        });
+        let weak = Rc::downgrade(&tab);
+        tab.scroller.connect_map(move |_| {
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(tab) = weak.upgrade() {
+                    tab.give_keys(); // a window shown after its items came
+                }
+            });
         });
         let weak = Rc::downgrade(&tab);
         tab.scroller.hadjustment().connect_page_size_notify(move |_| {
@@ -353,6 +369,9 @@ impl Tab {
             id.remove();
         }
         self.renaming.replace(None);
+        if *self.place.borrow() != place || self.model.len() == 0 {
+            self.wants_keys.set(true); // a place gone to; F5 leaves the keyboard where it is
+        }
         self.place.replace(place);
         self.select_after.replace(select);
         let place = self.place();
@@ -394,9 +413,29 @@ impl Tab {
 
     /// Give the keyboard to the items.
     pub fn focus_view(&self) {
-        if let Some(view) = self.view_widget() {
-            view.grab_focus();
+        self.wants_keys.set(true);
+        let focus = self.page.root().and_downcast::<gtk::Window>().and_then(|w| GtkWindowExt::focus(&w));
+        self.leaving.replace(focus.map_or_else(glib::WeakRef::new, |f| f.downgrade()));
+        self.give_keys();
+    }
+
+    /// Give the items the keyboard if they are waiting for it and can take it: they are on screen, and the user is not
+    /// typing somewhere else by now.
+    fn give_keys(&self) {
+        if !self.wants_keys.get() {
+            return;
         }
+        let Some(view) = self.view_widget().filter(WidgetExt::is_mapped) else { return };
+        let focus = view.root().and_downcast::<gtk::Window>().and_then(|w| GtkWindowExt::focus(&w));
+        if self.model.len() == 0 && !self.complete.get() {
+            return; // an empty list does not keep it
+        }
+        self.wants_keys.set(false);
+        let leaving = self.leaving.take().upgrade();
+        if focus.is_some_and(|f| f.is::<gtk::Text>() && f.is_mapped() && Some(&f) != leaving.as_ref()) {
+            return;
+        }
+        view.grab_focus();
     }
 
     fn use_columns(&self, kind: Columns) {
@@ -638,6 +677,7 @@ impl Tab {
 
     /// Items were added; true for the first of a listing (its first screen is then timed).
     fn items_arrived(&self) -> bool {
+        self.give_keys();
         let first = !self.first_drawn.replace(true);
         if first {
             self.time_frame(false);
@@ -670,6 +710,7 @@ impl Tab {
 
     fn finished_listing(&self) {
         self.complete.set(true);
+        self.give_keys();
         self.time_frame(true);
         let wanted = self.select_after.take();
         if !wanted.is_empty() {
