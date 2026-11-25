@@ -90,6 +90,7 @@ SEMIBOLD = 600
 TEXT_STARTS = 4  # how far into its label a text's first stroke may be
 TOOLTIP_AFTER_S = 6.0
 SCROLL_ENDS_S = 1.0  # a scroll is animated
+MENU_ICON = 16
 MENU_GAP = 12  # a menu's shadow and its distance from what it is of
 HYPHEN_RUN = 4  # pixels: an "l" is a stroke of 2, a hyphen is longer
 LONG_NAME = "l" * 120  # one word with no place to break
@@ -548,13 +549,25 @@ def menu_by_pointer(c: Check) -> None:
     not_ringed(c, "a menu's first item", first, "AcrylicBackgroundFillColorDefaultBrush-TintColor")
 
 
+def empty(c: Check, icon: Box) -> bool:
+    """Whether nothing is drawn in ``icon``'s place."""
+    return ink(c.explorer, icon, c.scale) >= icon.w
+
+
 def menu(c: Check) -> None:
     s = Screen(c.explorer)
     item = s.many("explorer-menu-item")[1]
     contents = s.node(s.one("explorer-menu-popover"), "contents")
     label = s.label(item)
     padding, margin = c.spec.sides("MenuFlyoutItemThemePaddingNarrow"), c.spec.sides("MenuFlyoutItemMargin")
-    c.size("menu item padding", label.x - item.x, padding[3])
+    icon = s.node(item, "image")
+    c.size("menu item padding", icon.x - item.x, padding[3])
+    c.size("menu item's icon", icon.w, MENU_ICON)
+    thickness = c.spec.sides("MenuFlyoutItemPlaceholderThemeThickness")[3]
+    c.size("menu item's text after its icon", label.x - icon.x, thickness)
+    items = s.many("explorer-menu-item")
+    bare = [s.label(b).data["text"] for b in items if empty(c, s.node(b, "image"))]
+    c.equal("items with no icon", bare, [])
     c.size("menu item padding above", label.y - item.y, padding[0])
     c.size("menu item padding below", item.bottom - label.bottom, padding[2])
     c.size("menu item margin", item.x - contents.x, margin[3])
@@ -876,14 +889,16 @@ def plain_theme(data: Path, name: str, colours: dict[str, str]) -> None:
 def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed: bool) -> None:  # noqa: FBT001
     """Q6: in both palettes, in this process only; without the theme they are the desktop's, and the log says so."""
     data = tmp_path / "data"
-    desktop = {"folder": "#0000ff", "text-x-generic": "#0000ff", "drive-harddisk": "#0000ff"}
+    desktop = {"folder": "#0000ff", "text-x-generic": "#0000ff", "drive-harddisk": "#0000ff", "texter": "#ff0000"}
 
     def prepare(home: Path) -> None:
         windows_like(home)
+        (home / "Documents" / "only.txt").write_text("x", encoding="utf-8")
         plain_theme(data, "Desk", desktop)
         if installed:
-            plain_theme(data, FILE_ICONS, dict.fromkeys(desktop, "#00ff00") | {"folder-documents": "#00ffff"})
-            plain_theme(data, f"{FILE_ICONS}-dark", dict.fromkeys(desktop, "#ff00ff") | {"folder-documents": "#ffff00"})
+            files = [name for name in desktop if name != "texter"]  # an app the file icon theme does not know
+            plain_theme(data, FILE_ICONS, dict.fromkeys(files, "#00ff00") | {"folder-documents": "#00ffff"})
+            plain_theme(data, f"{FILE_ICONS}-dark", dict.fromkeys(files, "#ff00ff") | {"folder-documents": "#ffff00"})
         (home / ".config" / "gtk-4.0").mkdir(parents=True)
         settings = home / ".config" / "gtk-4.0" / "settings.ini"
         settings.write_text("[Settings]\ngtk-icon-theme-name=Desk\n", encoding="utf-8")
@@ -896,7 +911,9 @@ def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed
         left, top = origin(explorer, icon.data["window"])
         return explorer.shell.screen().at(round(left + icon.x + icon.w / 2), round(top + icon.y + icon.h / 2))
 
-    with running(tmp_path, prepare=prepare) as explorer:
+    app = "[Desktop Entry]\nType=Application\nName=Texter\nExec=/usr/bin/true %f\nIcon=texter\nMimeType=text/plain;\n"
+    listed = "[Added Associations]\ntext/plain=texter.desktop;\n"
+    with running(tmp_path, prepare=prepare, apps={"texter.desktop": app, "mimeapps.list": listed}) as explorer:
         explorer.go(explorer.home)
         wait_title(explorer, "home")
         assert explorer.wait(lambda: row(explorer, "Documents") is not None)
@@ -913,6 +930,18 @@ def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed
             assert found == wanted, f"a folder's icon is {found} ({theme})"
             found = middle(explorer, "Documents", "explorer-sidebar-item")
             assert found == (documents if installed else blue), f"Documents' icon is {found} ({theme})"
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        select(explorer, "only")
+        explorer.key("F10", "shift")
+        assert explorer.wait(lambda: any("explorer-menu-item" in b["classes"] for b in explorer.boxes()))
+        explorer.key("Down")
+        explorer.key("Right")
+        assert explorer.wait(lambda: explorer.has("Texter"))
+        time.sleep(SCROLL_ENDS_S)
+        screen = explorer.shell.screen()  # a submenu's boxes are in its menu's coordinates: look for the colour
+        red = sum(screen.at(x, y) == (255, 0, 0) for x in range(screen.width) for y in range(screen.height))
+        assert red >= MENU_ICON**2 / 2, f"the icon of an app to open with is the desktop's: {red} red pixels"
         said = f"the icon theme {FILE_ICONS} is not installed" in explorer.shell.output()
         assert said != installed, "the log says when it is not"
         settings = (explorer.home / ".config" / "gtk-4.0" / "settings.ini").read_text(encoding="utf-8")

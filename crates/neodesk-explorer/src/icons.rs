@@ -7,6 +7,7 @@
 //! the crate's own folder. Files' and folders' (Q6, THEME-07): a Windows 11-style icon theme, a package of its own,
 //! which this process uses and no other: the desktop's setting is not touched.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use gtk::prelude::*;
@@ -23,6 +24,12 @@ const INSTALLED: &str = "../share/neodesk/explorer/icons";
 #[must_use]
 pub fn name(key: &str) -> String {
     format!("explorer-{}-symbolic", key.replace('.', "-").to_lowercase())
+}
+
+/// The theme name of Files' icon `key` in its layers (how a `ThemedIcon` is drawn unless it is asked for an outline).
+#[must_use]
+pub fn layered(key: &str) -> String {
+    format!("explorer-{}-layered-symbolic", key.replace('.', "-").to_lowercase())
 }
 
 /// Make the icons findable on `display`.
@@ -53,12 +60,22 @@ fn file_icons(folders: &[PathBuf], light: bool) -> Option<String> {
     installed(folders, &name).then_some(name)
 }
 
+thread_local! {
+    /// The desktop's icon theme, for the icons of apps.
+    static DESKTOP: RefCell<Option<gtk::IconTheme>> = const { RefCell::new(None) };
+}
+
 /// Show files and folders in the Windows 11-style theme, for a light or dark window (File Explorer's palette is its own
 /// choice), in this process only. Without it they are the desktop's, and the log says so.
 pub fn follow_palette(display: &gtk::gdk::Display, light: bool) {
     let settings = gtk::Settings::for_display(display);
     settings.reset_property("gtk-icon-theme-name"); // the desktop's own choice
-    let folders = gtk::IconTheme::for_display(display).search_path();
+    let shown = gtk::IconTheme::for_display(display);
+    let folders = shown.search_path();
+    let desktop = gtk::IconTheme::new();
+    desktop.set_search_path(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+    desktop.set_theme_name(settings.gtk_icon_theme_name().as_deref());
+    DESKTOP.set(Some(desktop));
     match file_icons(&folders, light) {
         Some(name) => settings.set_gtk_icon_theme_name(Some(&name)),
         None => glib::g_message!(
@@ -68,6 +85,27 @@ pub fn follow_palette(display: &gtk::gdk::Display, light: bool) {
         ),
     }
 }
+
+/// An app's icon as the rest of the desktop shows it (the file icon theme has some apps' icons in its own style).
+#[must_use]
+pub fn of_app(icon: &gio::Icon) -> gio::Icon {
+    let file = DESKTOP.with_borrow(|desktop| {
+        let desktop = desktop.as_ref().filter(|theme| theme.has_gicon(icon))?;
+        let found = desktop.lookup_by_gicon(
+            icon,
+            APP_ICON,
+            APP_ICON_SCALE,
+            gtk::TextDirection::None,
+            gtk::IconLookupFlags::empty(),
+        );
+        found.file()
+    });
+    file.map_or_else(|| icon.clone(), |file| gio::FileIcon::new(&file).upcast())
+}
+
+/// An app's icon in a menu: 16, at up to twice the size.
+const APP_ICON: i32 = 16;
+const APP_ICON_SCALE: i32 = 2;
 
 /// The icon of the folder at `uri`: Documents, Downloads and the other folders of a user's own have their own, as in
 /// Windows.

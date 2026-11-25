@@ -617,6 +617,11 @@ window.explorer button.explorer-menu-item:disabled {
   color: var(--MenuFlyoutItemForegroundDisabled);
 }
 
+/* MenuFlyoutItemPlaceholderThemeThickness: the text is 28 in from where the icon is, 16 by 16. */
+.explorer-menu-icon {
+  margin-right: 12px;
+}
+
 .explorer-menu-keys {
   margin: var(--MenuFlyoutItemChevronMargin);
   color: var(--MenuFlyoutItemKeyboardAcceleratorTextForeground);

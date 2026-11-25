@@ -26,6 +26,7 @@ use crate::dialogs;
 use crate::home::HomePage;
 use crate::icons;
 use crate::jobs::{self, Purpose, StatusCenter};
+use crate::menu;
 use crate::mica::Mica;
 use crate::properties;
 use crate::services::{Change, Palette, Services};
@@ -954,8 +955,8 @@ impl Window {
                     (strings::SIZE, "win.sort-by::size"),
                 ]);
                 let view = gio::Menu::new();
-                view.append_submenu(Some(strings::LAYOUT), &layout);
-                view.append_submenu(Some(strings::SORT), &sort);
+                view.append_item(&submenu(strings::LAYOUT, &icons::name("glyph.viewall"), &layout));
+                view.append_item(&submenu(strings::SORT, &icons::layered("Sorting"), &sort));
                 view.append(Some(strings::REFRESH), Some("win.refresh"));
                 menu.append_section(None, &view);
                 let new = section(&[(strings::FOLDER, "win.new-folder"), (strings::NEW_FILE, "win.new-file")]);
@@ -963,7 +964,7 @@ impl Window {
                 edit.append(Some(strings::PASTE), Some("win.paste"));
                 edit.append(Some(strings::UNDO), Some("win.undo"));
                 edit.append(Some(strings::REDO), Some("win.redo"));
-                edit.append_submenu(Some(strings::NEW), &new);
+                edit.append_item(&submenu(strings::NEW, &icons::layered("New.Item"), &new));
                 menu.append_section(None, &edit);
                 menu.append_section(
                     None,
@@ -1717,6 +1718,13 @@ impl Window {
     }
 }
 
+/// A menu's item that opens `menu`, with the icon called `icon`.
+fn submenu(label: &str, icon: &str, menu: &gio::Menu) -> gio::MenuItem {
+    let item = gio::MenuItem::new_submenu(Some(label), menu);
+    item.set_attribute_value(menu::ICON, Some(&icon.to_variant()));
+    item
+}
+
 /// The "Open" part of an item's menu: Open, Open with (OPS-19), and the folder and search entries.
 fn open_section(item: &Item, place: &Place) -> gio::Menu {
     let open = gio::Menu::new();
@@ -1727,11 +1735,14 @@ fn open_section(item: &Item, place: &Place) -> gio::Menu {
             if let Some(id) = app.id() {
                 let entry = gio::MenuItem::new(Some(&app.display_name()), None);
                 entry.set_action_and_target_value(Some("win.open-with"), Some(&id.to_variant()));
+                if let Some(icon) = app.icon() {
+                    entry.set_icon(&icons::of_app(&icon));
+                }
                 with.append_item(&entry);
             }
         }
         with.append(Some(strings::CHOOSE_ANOTHER_APP), Some("win.choose-app"));
-        open.append_submenu(Some(strings::OPEN_WITH), &with);
+        open.append_item(&submenu(strings::OPEN_WITH, &icons::layered("OpenWith"), &with));
     }
     if item.is_dir {
         open.append(Some(strings::OPEN_IN_NEW_TAB), Some("win.open-new-tab"));
@@ -1773,7 +1784,7 @@ fn own_address(title: &str) -> Option<String> {
 
 /// Show `menu` from `widget`, at a point of it (or below it).
 fn popup(menu: &gio::Menu, widget: &gtk::Widget, at: Option<(f64, f64)>) {
-    crate::menu::popup(menu, menu_keys, widget, at);
+    menu::popup(menu, menu_keys, widget, at);
 }
 
 /// The keys of window action `action` (with `target`), as a menu shows them ("Ctrl+C").

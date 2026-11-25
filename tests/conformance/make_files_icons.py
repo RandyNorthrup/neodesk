@@ -85,10 +85,18 @@ CAPTIONS = {
     "restore": "assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg",
     "close": "assets/Dismiss/SVG/ic_fluent_dismiss_16_regular.svg",
 }
-# Segoe glyphs Files' controls draw beside the caption buttons: the breadcrumb chevron (E76C) and ellipsis (E712).
+# Segoe glyphs Files' controls draw beside the caption buttons: the breadcrumb chevron (E76C) and ellipsis (E712), and
+# the menu commands' that have no ThemedIcon: Refresh (E72C), Folder (E8B7), File (E7C3), Open file location (E8DA),
+# Open in Terminal (E756) and Layout (E8A9).
 GLYPHS = {
     "chevron": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg",
     "more": "assets/More Horizontal/SVG/ic_fluent_more_horizontal_16_regular.svg",
+    "refresh": "assets/Arrow Clockwise/SVG/ic_fluent_arrow_clockwise_16_regular.svg",
+    "folder": "assets/Folder/SVG/ic_fluent_folder_16_regular.svg",
+    "file": "assets/Document/SVG/ic_fluent_document_16_regular.svg",
+    "openlocation": "assets/Folder Open/SVG/ic_fluent_folder_open_16_regular.svg",
+    "terminal": "assets/Window Console/SVG/ic_fluent_window_console_20_regular.svg",
+    "viewall": "assets/Grid/SVG/ic_fluent_grid_16_regular.svg",
 }
 # The colour pictures of the sidebar's sections.
 SECTIONS = {
