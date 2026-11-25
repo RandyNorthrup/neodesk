@@ -379,10 +379,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     (``tests/ui/hyprland_nest.py``: 1280 x 800 at scale 2, on the GPU) for what only Hyprland has; ``Shell.hyprctl``
     asks it.
     """
-    if hyprland is None:
-        compositor = headless_sway(tmp_path, gpu=gpu, config=sway_config)
-    else:
-        compositor = _nest(tmp_path, hyprland)
+    compositor = headless_sway(tmp_path, gpu=gpu, config=sway_config) if hyprland is None else _nest(tmp_path, hyprland)
     with compositor as session:
         home, data, tools = tmp_path / "home", tmp_path / "data", tmp_path / "bin"
         launched = tmp_path / "systemd-run.record"
