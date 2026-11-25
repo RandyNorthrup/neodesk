@@ -4,12 +4,18 @@
 //! anywhere), ROUNDS times a way, [`GAP`] apart (longer than the 500 ms after which Hyprland counts the next copy as
 //! the first of a share), and prints one line a way: the time from the request to `ready`, and the GPU's clock as the
 //! copy was asked and when it was ready.
+//!
+//! `copy_probe boost ROUNDS` compares the copy into a tiled spare asked plainly and asked while the kernel is urged to
+//! raise the GPU's clock for it ([`neodesk_shell::screenshot::boost`]), and prints one line a copy: the two ways in an
+//! order drawn anew each round, the GPU's clock (asked, highest seen, ready), when its work was first seen queued and
+//! the machine's load.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout, missing_docs)] // a measuring tool
 
 use std::fs::File;
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
+use neodesk_shell::screenshot::boost::{Booster, Queued, Work};
 use neodesk_shell::screenshot::gpu::{Device, Dmabuf};
 use nix::sys::memfd::{MFdFlags, memfd_create};
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
@@ -40,6 +46,8 @@ const SHORT_GAP: Duration = Duration::from_millis(200);
 const DRIFT: Duration = Duration::from_micros(2300);
 const NODE: &str = "/dev/dri/renderD128";
 const CLOCK: &str = "/sys/class/drm/card1/gt_act_freq_mhz";
+/// Between two looks at whether the copy is queued or done.
+const LOOK: Duration = Duration::from_micros(250);
 const XRGB: u32 = 0x3432_5258;
 const LINEAR: u64 = 0;
 /// `I915_FORMAT_MOD_X_TILED` and `I915_FORMAT_MOD_Y_TILED`.
@@ -86,7 +94,7 @@ struct Way {
 
 struct Made {
     wl: wl_buffer::WlBuffer,
-    _gpu: Option<Dmabuf>,
+    gpu: Option<Dmabuf>,
     _file: Option<File>,
 }
 
@@ -112,7 +120,7 @@ fn make(state: &State, device: &Device, qh: &QueueHandle<State>, way: &Way) -> O
             let pool = state.shm.as_ref()?.create_pool(file.as_fd(), bytes, qh, ());
             let wl = pool.create_buffer(0, w, h, i32::try_from(stride).ok()?, wl_shm::Format::Xrgb8888, qh, ());
             pool.destroy();
-            Some(Made { wl, _gpu: None, _file: Some(file) })
+            Some(Made { wl, gpu: None, _file: Some(file) })
         }
         Buffer::Gpu(modifier) => {
             let made = device.allocate(code, &[modifier], width, height);
@@ -123,7 +131,7 @@ fn make(state: &State, device: &Device, qh: &QueueHandle<State>, way: &Way) -> O
             params.add(made.fd.as_fd(), 0, made.offset, made.stride, high, low);
             let wl = params.create_immed(w, h, code, zwp_linux_buffer_params_v1::Flags::empty(), qh, ());
             params.destroy();
-            Some(Made { wl, _gpu: Some(made), _file: None })
+            Some(Made { wl, gpu: Some(made), _file: None })
         }
     }
 }
@@ -210,8 +218,72 @@ fn ways() -> Vec<Way> {
     ]
 }
 
+/// What a copy's watcher saw.
+#[derive(Default)]
+struct Seen {
+    first_queued_ms: Option<f64>,
+    highest: u32,
+    looks: u32,
+}
+
+/// Until `done`: look at the clock every [`LOOK`], and with `work` urge it on.
+fn watch(begun: Instant, work: Option<&Work>, done: &std::sync::atomic::AtomicBool) -> Seen {
+    let mut seen = Seen::default();
+    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+        if work.is_some_and(|w| w.urge() == Queued::Unfinished) && seen.first_queued_ms.is_none() {
+            seen.first_queued_ms = Some(begun.elapsed().as_secs_f64() * 1000.0);
+        }
+        seen.highest = seen.highest.max(clock().parse().unwrap_or(0));
+        seen.looks += 1;
+        std::thread::sleep(LOOK);
+    }
+    seen
+}
+
+/// The two ways compared, both with a watcher reading the clock (so the watching itself is in both).
+fn compare(queue: &mut EventQueue<State>, state: &mut State, device: &Device, rounds: u32) {
+    let booster = Booster::open(std::path::Path::new(NODE));
+    println!("booster: {}", booster.is_some());
+    let gpu = Buffer::Gpu(Y_TILED);
+    let way = Way { name: "tiled spare", buffer: gpu, spare: true, ask: Ask::Copy, gap: GAP };
+    let mut spare = None;
+    one(queue, state, device, &way, &mut spare); // makes the spare
+    let mut random = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos()) | 1;
+    for round in 0..rounds {
+        random = random.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+        let urged_first = (random >> 40) & 1 == 1;
+        for urged in [urged_first, !urged_first] {
+            std::thread::sleep(way.gap + DRIFT * round);
+            let fd = spare.as_ref().and_then(|s: &Made| s.gpu.as_ref()).map(|g| g.fd.as_fd());
+            let work = fd.filter(|_| urged).and_then(|fd| booster.as_ref()?.work(fd));
+            let done = std::sync::atomic::AtomicBool::new(false);
+            let begun = Instant::now();
+            let (took, seen) = std::thread::scope(|scope| {
+                let watcher = scope.spawn(|| watch(begun, work.as_ref(), &done));
+                let took = one(queue, state, device, &way, &mut spare);
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                (took, watcher.join().unwrap())
+            });
+            let Some(took) = took else { continue };
+            let load = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
+            println!(
+                "{} {:.1} ms MHz {} {} {} queued {} looks {} load {}",
+                if urged { "urged" } else { "plain" },
+                took.ms,
+                took.clock_asked,
+                seen.highest,
+                took.clock_ready,
+                seen.first_queued_ms.map_or_else(|| "-".to_owned(), |ms| format!("{ms:.1}")),
+                seen.looks,
+                load.split(' ').next().unwrap_or("?"),
+            );
+        }
+    }
+}
+
 fn main() {
-    let rounds: u32 = std::env::args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(12);
+    let boost = std::env::args().nth(1).is_some_and(|a| a == "boost");
+    let rounds: u32 = std::env::args().nth(if boost { 2 } else { 1 }).and_then(|n| n.parse().ok()).unwrap_or(12);
     let connection = Connection::connect_to_env().expect("a compositor");
     let mut queue = connection.new_event_queue::<State>();
     let mut state = State::default();
@@ -219,6 +291,9 @@ fn main() {
     queue.roundtrip(&mut state).unwrap();
     queue.roundtrip(&mut state).unwrap();
     let device = Device::open(std::path::Path::new(NODE)).expect("the GPU");
+    if boost {
+        return compare(&mut queue, &mut state, &device, rounds);
+    }
     for way in &ways() {
         let mut spare = None;
         let mut found: Vec<Took> = Vec::new();

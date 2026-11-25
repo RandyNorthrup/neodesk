@@ -15,7 +15,9 @@ Sway; on Sway a window is its frame cut from the frozen screen (the Space case b
 """
 
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -30,7 +32,9 @@ from tests.idle import require_idle
 from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland
 from tests.ui.harness import Session
 from tests.ui.hyprland_nest import SCALE as NEST_SCALE
+from tests.ui.screenshot_measure import CAPTURE_THREAD, thread_switches
 from tests.ui.shell_driver import Screen, Shell, extents, running, wait_for
+from tests.ui.shell_measure import descendants
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
@@ -42,6 +46,9 @@ VIDEO_NAME = re.compile(r"Screen Recording \d{4}-\d\d-\d\d at \d\d\.\d\d\.\d\d\.
 TIMES = chr(0xD7)  # the multiplication sign of the size label
 THUMBNAIL_S = 5.0  # how long the thumbnail floats
 THUMBNAIL_MARGIN = 24
+REST_S = 2.0  # watched for wakeups
+URGED_AT_MOST_S = 1.0  # well past the 150 ms a copy is urged for
+RENDER_NODE = Path("/sys/class/drm/renderD128")
 SPARE_S = 3.0  # the start-up work is done: a spare would be there
 SETTLE_S = 0.4  # a frame or two for the compositor to show a change
 LASSO_STEP_S = 0.15  # between pointer moves of a lasso, so each is its own motion event
@@ -272,6 +279,58 @@ def test_without_gpu_buffers_none_is_kept(tmp_path: Path, wallpaper: Path) -> No
     with running(tmp_path, config(wallpaper)) as shell:  # the compositor renders in software: it takes none
         time.sleep(SPARE_S)
         assert spares(shell) == 0
+        shell.neodesk("screenshot", "screen")
+        saved(shell, 1)
+        assert status(shell)["urged"] == 0, "no GPU copies: there is nothing to raise a clock for"
+
+
+def gpu_driver() -> str:
+    """The kernel driver of the GPU the tests render on."""
+    return (RENDER_NODE / "device" / "driver").resolve().name
+
+
+def hyprland_pid() -> int:
+    """The nested Hyprland (the only one this test run can see)."""
+    [pid] = [
+        pid for pid in descendants(os.getpid()) if Path(f"/proc/{pid}/comm").read_text(encoding="utf-8") == "Hyprland\n"
+    ]
+    return pid
+
+
+def test_the_gpu_is_urged_on_for_each_copy_and_for_nothing_else(tmp_path: Path) -> None:
+    """On i915 every copy is urged on while the compositor is at it; on any other driver none is, and nothing is said.
+
+    Between keys the capture thread sleeps: not one wakeup, and not for a compositor that never answers either (it is
+    stopped here) once the longest a copy is urged for is over.
+    """
+    wallpaper = tmp_path / "pattern2.png"
+    pattern(2 * W, 2 * H, wallpaper)
+    with running(tmp_path, config(wallpaper), hyprland="") as shell:
+        assert wait_for(lambda: spares(shell) == 1), status(shell)
+        each = 1 if gpu_driver() == "i915" else 0
+        for count in (1, 2, 3):
+            shell.neodesk("screenshot", "screen")
+            saved(shell, count)
+            assert status(shell)["on_gpu"] is True
+            assert status(shell)["urged"] == each * count, "a copy was not urged on as its driver allows"
+            assert wait_for(lambda: spares(shell) == 1)
+        time.sleep(THUMBNAIL_S + SPARE_S)
+        pid = shell.process.pid
+        before = thread_switches(pid, CAPTURE_THREAD)
+        time.sleep(REST_S)
+        assert thread_switches(pid, CAPTURE_THREAD) == before, "the capture thread woke with no key pressed"
+        compositor = hyprland_pid()
+        os.kill(compositor, signal.SIGSTOP)
+        try:
+            shell.neodesk("screenshot", "screen")
+            time.sleep(URGED_AT_MOST_S)
+            before = thread_switches(pid, CAPTURE_THREAD)
+            time.sleep(REST_S)
+            woken = thread_switches(pid, CAPTURE_THREAD) - before
+        finally:
+            os.kill(compositor, signal.SIGCONT)
+        assert woken == 0, "the capture thread keeps waking for a compositor that does not answer"
+        saved(shell, 4)
 
 
 def test_esc_cancels_and_saves_nothing(tmp_path: Path, wallpaper: Path) -> None:
