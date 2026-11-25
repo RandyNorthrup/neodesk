@@ -34,11 +34,11 @@ const INDEX_LOG_SUFFIX: &str = "-wal";
 /// A listing's first chunk when the items' area has no size yet (a new window): a typical window's worth.
 const SCREENFUL_UNSIZED: usize = 64;
 
-/// Changes a folder's monitor reports within this are applied together.
 /// The frames a list takes at most to show an item it is scrolled to.
 const SCROLL_FRAMES: u32 = 30;
 /// How far into an item its menu is shown, opened from the keyboard.
 const MENU_IN: f32 = 48.0;
+/// Changes a folder's monitor reports within this are applied together.
 const FOLLOW_SETTLE: Duration = Duration::from_millis(50);
 
 /// How long typed letters add up to one name to jump to (VIEW-16), as Windows' type-ahead.
