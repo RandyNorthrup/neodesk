@@ -157,6 +157,7 @@ impl Tab {
         let message = gtk::Label::new(None);
         message.add_css_class("explorer-message");
         message.set_wrap(true);
+        message.set_wrap_mode(gtk::pango::WrapMode::WordChar); // a long path is one word
         let page = gtk::Stack::new();
         page.set_hexpand(true);
         page.set_vexpand(true);

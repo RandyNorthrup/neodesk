@@ -204,10 +204,12 @@ impl HomePage {
             image.set_pixel_size(FAVORITE_ICON);
             let label = gtk::Label::new(Some(&name));
             label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
             let location = gtk::Label::new(file.parent().map(|p| p.parse_name().to_string()).as_deref());
             location.add_css_class("explorer-card-detail");
             location.set_hexpand(true);
             location.set_xalign(0.0);
+            location.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             line.append(&image);
             line.append(&label);
             line.append(&location);

@@ -835,6 +835,7 @@ window.explorer popover button.text-button.explorer-status-clear {
 }
 
 .explorer-job > progressbar > trough > progress {
+  margin: 0; /* the desktop theme's is less than nothing */
   background: var(--AccentFillColorDefaultBrush);
 }
 
