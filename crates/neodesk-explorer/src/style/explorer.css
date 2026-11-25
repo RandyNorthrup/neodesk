@@ -90,7 +90,7 @@ window.explorer flowboxchild:selected {
    redrawn by the pixel. */
 .explorer-job label,
 .explorer-statusbar label {
-  text-shadow: 0 1px rgba(0, 0, 0, 0.005), 0 -1px rgba(0, 0, 0, 0.005);
+  text-shadow: 0 1px alpha(currentColor, 0.01), 0 -1px alpha(currentColor, 0.01);
 }
 
 window.explorer button:focus-visible,
