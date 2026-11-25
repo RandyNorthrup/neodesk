@@ -28,6 +28,14 @@ Windows may use; Fluent UI System Icons (MIT, the same family, decision Q5) has 
 ``explorer-caption-{minimise,maximise,restore,close}-symbolic.svg``; and the two Segoe glyphs Files' breadcrumb bar
 draws, ``explorer-glyph-{chevron,more}-symbolic.svg``.
 
+**Colour pictures.** Files draws the sidebar's sections and Home with pictures of its own
+(``Assets/FluentIcons/SidebarSections/*.png``), which no file or notice of Files gives a licence for. Home's is Fluent
+UI System Icons' ``home_32_color`` drawn at each size (its 64 px picture differs by 0.4 of 255 on average), and is
+taken from there (MIT); Pinned's is ``pin_32_color`` with a grey shaft, and Fluent's own is used instead.
+``star_32_color`` is for Favorites, a section Files does not have. The others (a drive, and recoloured shapes) are not
+Fluent's and are not used. Copied as they are: ``explorer-section-{home,pinned,favorites}.svg``, full colour, not
+symbolic.
+
 Each SVG carries its licence notice and source in a comment. ``icons/index.json`` lists every icon with its source.
 The output is deterministic; ``tests/integration/test_files_icons.py`` regenerates it and requires the committed
 files to be identical.
@@ -82,6 +90,13 @@ GLYPHS = {
     "chevron": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg",
     "more": "assets/More Horizontal/SVG/ic_fluent_more_horizontal_16_regular.svg",
 }
+# The colour pictures of the sidebar's sections.
+SECTIONS = {
+    "home": "assets/Home/SVG/ic_fluent_home_32_color.svg",
+    "pinned": "assets/Pin/SVG/ic_fluent_pin_32_color.svg",
+    "favorites": "assets/Star/SVG/ic_fluent_star_32_color.svg",
+}
+SECTION_NAME = "explorer-section-{role}.svg"
 SVG = "http://www.w3.org/2000/svg"
 DECLARATIONS = re.compile(rb"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
 NONZERO_PREFIX = re.compile(r"^\s*F1\s*")
@@ -358,10 +373,24 @@ def caption_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
     return files
 
 
+def section_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
+    """The sidebar sections' colour pictures from Fluent UI System Icons, as they are, with their notice."""
+    files: dict[str, tuple[str, dict[str, str]]] = {}
+    for role, source in SECTIONS.items():
+        data = (fluent / source).read_bytes()
+        size = _parse(data).get("width", "")
+        origin = f"Copied by {MADE_BY} from microsoft/fluentui-system-icons {reference.FLUENT_ICONS.short}: {source}"
+        notices = f"<!-- {_comment(FLUENT_NOTICE)} -->\n<!-- {_comment(origin)} -->\n"
+        text = '<?xml version="1.0" encoding="UTF-8"?>\n' + notices + data.decode("utf-8").strip() + "\n"
+        files[SECTION_NAME.format(role=role)] = (text, {"source": source, "role": role, "size": size})
+    return files
+
+
 def build(files: Path, fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
     """Every icon file: name → (SVG text, index entry); refuses two icons with one name."""
     made: dict[str, tuple[str, dict[str, str]]] = {}
-    for produced in (*(themed_icon_files(icon) for icon in themed_icons(files)), caption_files(fluent)):
+    drawn = (themed_icon_files(icon) for icon in themed_icons(files))
+    for produced in (*drawn, caption_files(fluent), section_files(fluent)):
         for name, entry in produced.items():
             if name in made:
                 msg = f"two icons are named {name}"

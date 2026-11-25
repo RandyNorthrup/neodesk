@@ -2265,6 +2265,21 @@
    "size": "16",
    "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Open.xaml"
   },
+  "explorer-section-favorites.svg": {
+   "role": "favorites",
+   "size": "32",
+   "source": "assets/Star/SVG/ic_fluent_star_32_color.svg"
+  },
+  "explorer-section-home.svg": {
+   "role": "home",
+   "size": "32",
+   "source": "assets/Home/SVG/ic_fluent_home_32_color.svg"
+  },
+  "explorer-section-pinned.svg": {
+   "role": "pinned",
+   "size": "32",
+   "source": "assets/Pin/SVG/ic_fluent_pin_32_color.svg"
+  },
   "explorer-selectall-filled-symbolic.svg": {
    "drawing": "FilledIconData",
    "key": "App.ThemedIcons.SelectAll",

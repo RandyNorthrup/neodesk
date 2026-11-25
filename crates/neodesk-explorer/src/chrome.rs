@@ -248,6 +248,8 @@ pub struct Omnibar {
     pub widget: gtk::Box,
     /// "crumbs", "edit" or "search".
     pub mode: gtk::Stack,
+    /// The breadcrumbs' root (Home).
+    root: gtk::Box,
     /// The breadcrumb steps.
     pub crumbs: gtk::Box,
     /// The path entry.
@@ -269,6 +271,9 @@ impl Omnibar {
         crumbs.add_css_class("explorer-breadcrumbs");
         crumbs.set_valign(gtk::Align::Center);
         let crumb_area = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        root.set_valign(gtk::Align::Center);
+        crumb_area.append(&root);
         crumb_area.append(&crumbs);
         let filler = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         filler.set_hexpand(true);
@@ -295,12 +300,18 @@ impl Omnibar {
         search_button.add_css_class("explorer-omnibar-mode");
         widget.append(&mode);
         widget.append(&search_button);
-        Self { widget, mode, crumbs, path, search }
+        Self { widget, mode, root, crumbs, path, search }
     }
 
     /// Show `steps` (name, action target place index) as breadcrumbs: each step a button, with a chevron between
     /// them; `on_step(index)` and `on_chevron(index, widget)` say which was clicked.
-    pub fn show_steps(&self, names: &[String], on_step: &StepClick, on_chevron: &ChevronClick) {
+    pub fn show_steps(
+        &self,
+        names: &[String],
+        on_step: &StepClick,
+        on_chevron: &ChevronClick,
+        on_root: impl Fn(&gtk::Widget) + 'static,
+    ) {
         while let Some(child) = self.crumbs.first_child() {
             self.crumbs.remove(&child);
         }
@@ -316,6 +327,27 @@ impl Omnibar {
         });
         more.add_css_class("explorer-crumb-ellipsis");
         self.crumbs.append(&more);
+        // Files' root item: Home's picture, which goes there, and what is there
+        while let Some(child) = self.root.first_child() {
+            self.root.remove(&child);
+        }
+        let picture = gtk::Image::from_icon_name(icons::HOME);
+        picture.set_pixel_size(ROOT_PICTURE);
+        picture.set_halign(gtk::Align::Center);
+        picture.set_valign(gtk::Align::Center);
+        let root = gtk::Button::builder().child(&picture).build();
+        root.add_css_class("explorer-crumb-root");
+        root.set_valign(gtk::Align::Center);
+        root.set_tooltip_text(Some(strings::HOME));
+        root.update_property(&[gtk::accessible::Property::Label(strings::HOME)]);
+        root.set_action_name(Some("win.go-home"));
+        self.root.append(&root);
+        let chevron = icon_button("glyph.chevron", strings::HOME, None);
+        chevron.add_css_class("explorer-crumb-chevron");
+        chevron.set_tooltip_text(None);
+        chevron.update_property(&[gtk::accessible::Property::Label(&format!("{} ›", strings::HOME))]);
+        chevron.connect_clicked(move |button| on_root(button.upcast_ref()));
+        self.root.append(&chevron);
         for (index, name) in names.iter().enumerate() {
             let label = gtk::Label::new(Some(name));
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -337,6 +369,9 @@ impl Omnibar {
         }
     }
 }
+
+/// NavigationToolbar.xaml's `RootItem`.
+const ROOT_PICTURE: i32 = 16;
 
 /// A breadcrumb step was clicked (its index).
 pub type StepClick = Rc<dyn Fn(usize)>;

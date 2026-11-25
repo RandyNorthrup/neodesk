@@ -87,7 +87,8 @@ def test_every_icon_draws_inside_its_box_and_carries_its_notice() -> None:
 
     for path in sorted(icons.ACTIONS.glob("*.svg")):
         text = path.read_text(encoding="utf-8")
-        notice = icons.FLUENT_NOTICE if ("-caption-" in path.name or "-glyph-" in path.name) else icons.FILES_NOTICE
+        fluent = any(kind in path.name for kind in ("-caption-", "-glyph-", "-section-"))
+        notice = icons.FLUENT_NOTICE if fluent else icons.FILES_NOTICE
         assert f"<!-- {notice} -->" in text, path.name
         box = VIEWBOX.search(text)
         assert box is not None, path.name

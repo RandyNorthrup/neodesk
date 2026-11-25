@@ -24,6 +24,7 @@ use neodesk_explorer_core::sorting::SortSettings;
 use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
 use crate::dialogs;
 use crate::home::HomePage;
+use crate::icons;
 use crate::jobs::{self, Purpose, StatusCenter};
 use crate::mica::Mica;
 use crate::properties;
@@ -432,7 +433,7 @@ impl Window {
                 if let Some(index) = self.index_of(tab) {
                     let tabs = self.tabs.borrow();
                     tabs[index].button.set_title(&tab.title());
-                    tabs[index].button.icon.set_icon_name(Some(tab_icon(&tab.place())));
+                    tabs[index].button.icon.set_from_gicon(&self.place_icon(&tab.place()));
                 }
                 if is_current {
                     self.moved();
@@ -523,8 +524,53 @@ impl Window {
                 window.subfolder_menu(place, widget);
             }
         });
-        self.nav.omnibar.show_steps(&names, &on_step, &on_chevron);
+        let weak = self.me.borrow().clone();
+        self.nav.omnibar.show_steps(&names, &on_step, &on_chevron, move |widget| {
+            if let Some(window) = weak.upgrade() {
+                window.root_menu(widget);
+            }
+        });
         self.steps.replace(places.to_vec());
+    }
+
+    /// The breadcrumbs' first chevron: Quick access and the drives (`BreadcrumbBar_ItemDropDownFlyoutOpening`).
+    fn root_menu(&self, widget: &gtk::Widget) {
+        let go = |name: &str, uri: &str, icon: &gio::Icon| {
+            let item = gio::MenuItem::new(Some(name), None);
+            item.set_action_and_target_value(Some("win.go-uri"), Some(&uri.to_variant()));
+            item.set_icon(icon);
+            item
+        };
+        let quick = gio::Menu::new();
+        for pin in self.services.pins.folders().unwrap_or_default() {
+            let file = gio::File::for_uri(&pin.uri);
+            let name = pin.label.clone().or_else(|| file.basename().map(|b| b.to_string_lossy().into_owned()));
+            quick.append_item(&go(&name.unwrap_or_else(|| pin.uri.clone()), &pin.uri, &icons::of_folder(&pin.uri)));
+        }
+        let drives = gio::Menu::new();
+        for drive in self.services.drives.borrow().iter() {
+            if let Some(root) = &drive.root {
+                drives.append_item(&go(&drive.display_name(), root, &drive_icon(drive)));
+            }
+        }
+        let menu = gio::Menu::new();
+        for part in [quick, drives].iter().filter(|part| part.n_items() > 0) {
+            menu.append_section(None, part);
+        }
+        popup(&menu, widget, None);
+    }
+
+    /// The icon of `place` (a tab's: Files' `GetIconForPathAsync`).
+    fn place_icon(&self, place: &Place) -> gio::Icon {
+        match place {
+            Place::Home => gio::ThemedIcon::new(icons::HOME).upcast(),
+            p if p.is_trash() => gio::ThemedIcon::new("user-trash").upcast(),
+            Place::Folder(uri) | Place::Search { root: uri, .. } => {
+                let drives = self.services.drives.borrow();
+                let drive = drives.iter().find(|drive| drive.root.as_ref() == Some(uri));
+                drive.map_or_else(|| icons::of_folder(uri), drive_icon)
+            }
+        }
     }
 
     /// A breadcrumb's chevron: its subfolders (NAV-04).
@@ -1054,6 +1100,11 @@ impl Window {
             });
             self.actions.add_action(&action);
         }
+        self.add_action("go-home", |w| {
+            if let Some(tab) = w.tab() {
+                tab.navigate(Place::Home);
+            }
+        });
         self.add_with_text("go-uri", |w, uri| {
             if let Some(tab) = w.tab() {
                 tab.navigate(Place::Folder(uri));
@@ -1700,13 +1751,10 @@ pub fn parse_clipboard(text: &str, gnome_form: bool) -> (bool, Vec<String>) {
     (cut, lines.map(str::to_owned).collect())
 }
 
-fn tab_icon(place: &Place) -> &'static str {
-    match place {
-        Place::Home => "user-home",
-        Place::Search { .. } => "system-search",
-        p if p.is_trash() => "user-trash",
-        Place::Folder(_) => "folder",
-    }
+fn drive_icon(drive: &neodesk_explorer_core::drives::DriveInfo) -> gio::Icon {
+    let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
+    names.push("drive-harddisk");
+    gio::ThemedIcon::from_names(&names).upcast()
 }
 
 /// The Hyprland address of this process's window titled `title`.

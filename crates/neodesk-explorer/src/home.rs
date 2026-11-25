@@ -175,7 +175,7 @@ impl HomePage {
             let name = pin.label.clone().unwrap_or_else(|| {
                 file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned())
             });
-            let button = quick_card(&themed(&["folder"]), &name, &file.parse_name());
+            let button = quick_card(&crate::icons::of_folder(&pin.uri), &name, &file.parse_name());
             let (weak, uri) = (Rc::downgrade(host), pin.uri.clone());
             button.connect_clicked(move |_| {
                 if let Some(host) = weak.upgrade() {

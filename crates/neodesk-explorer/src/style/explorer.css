@@ -258,7 +258,8 @@ window.explorer gridview > child:focus:focus-visible {
   background: transparent;
 }
 
-.explorer-crumb {
+.explorer-crumb,
+.explorer-crumb-root {
   min-height: var(--breadcrumb-item-height);
   padding: var(--breadcrumb-item-padding);
   border-radius: var(--breadcrumb-item-radius);
@@ -268,7 +269,15 @@ window.explorer gridview > child:focus:focus-visible {
   font-weight: var(--breadcrumb-item-font-weight);
 }
 
+/* BreadcrumbBar.xaml's root item: Home's picture, 16 by 16 (NavigationToolbar.xaml). */
+.explorer-crumb-root {
+  min-width: 0;
+  padding: 0 8px 0 16px;
+  border-radius: 16px 2px 2px 16px;
+}
+
 .explorer-crumb:hover,
+.explorer-crumb-root:hover,
 .explorer-crumb-chevron:hover,
 .explorer-crumb-ellipsis:hover {
   background: var(--nav-button-background-hover);
@@ -415,12 +424,16 @@ button.explorer-appbar-labelled:disabled {
   font-size: var(--BodyTextBlockFontSize);
 }
 
+.explorer-sidebar-header > .explorer-sidebar-section-icon {
+  margin: var(--sidebar-item-icon-margin);
+}
+
 .explorer-sidebar-header > label {
   margin: var(--sidebar-section-label-margin);
   font-weight: var(--sidebar-section-label-weight);
 }
 
-.explorer-sidebar-header > image {
+.explorer-sidebar-header > image:last-child {
   -gtk-icon-size: var(--sidebar-item-chevron-size);
   color: var(--sidebar-item-chevron-foreground);
 }
@@ -559,22 +572,6 @@ button.explorer-appbar-labelled:disabled {
 .explorer-message {
   margin: var(--details-empty-margin);
   color: var(--TextFillColorSecondaryBrush);
-}
-
-/* ── Icons on the light palette ──────────────────────────────────────────────────────────────────────────────────── */
-/* Icon themes draw documents and drives as white paper and metal, which a light window hides: a thin dark edge, as
-   Windows' own icons have, tells them from what is behind them. A look of its own choosing: the owner may prefer
-   another. */
-window.fluent-light .explorer-item-icon,
-window.fluent-light .explorer-grid-picture,
-window.fluent-light .explorer-sidebar-item > image,
-window.fluent-light .explorer-tab-icon,
-window.fluent-light .explorer-quick-card > image,
-window.fluent-light .explorer-drive-card > image,
-window.fluent-light .explorer-favorite > image,
-window.fluent-light .explorer-properties-head > image,
-window.fluent-light .explorer-conflict > image {
-  -gtk-icon-filter: drop-shadow(0.5px 0 0 alpha(black, 0.5)) drop-shadow(-0.5px 0 0 alpha(black, 0.5)) drop-shadow(0 0.5px 0 alpha(black, 0.5)) drop-shadow(0 -0.5px 0 alpha(black, 0.5));
 }
 
 /* ── Status bar (StatusBar.xaml) ───────────────────────────────────────────────────────────────────────────────── */

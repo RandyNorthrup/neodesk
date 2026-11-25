@@ -115,10 +115,12 @@ fn main() -> ExitCode {
     let shade = move || {
         if let Some(services) = shared.upgrade() {
             let light = services.palette.get() == services::Palette::Light;
-            icons::follow_palette(&shown, light, &services.dirs.cache_dir(), &services.accent());
+            icons::follow_palette(&shown, light);
         }
     };
     shade();
+    let cache = services.dirs.cache_dir();
+    glib::idle_add_local_once(move || icons::remove_made(&cache));
     services.listen(move |change| {
         if change == services::Change::Theme {
             shade();
