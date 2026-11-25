@@ -283,7 +283,8 @@ fn only_permanently_without_a_bin(check: &gtk::CheckButton, item: &Location) {
         glib::Priority::DEFAULT,
         gio::Cancellable::NONE,
         move |info| {
-            let cannot = info.is_ok_and(|info| !info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH));
+            let known = |info: &gio::FileInfo| info.has_attribute(gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH);
+            let cannot = info.is_ok_and(|i| known(&i) && !i.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH));
             if let Some(check) = check.upgrade().filter(|_| cannot) {
                 check.set_active(true);
                 check.set_sensitive(false);

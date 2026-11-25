@@ -116,6 +116,8 @@ class Stick:
 
     def mkdir(self, node: int, body: bytes) -> bytes:
         (mode,) = struct.unpack_from("<I", body)
+        if body[8:].startswith(b".Trash"):
+            raise FailedError(errno.EPERM)  # some sticks' filesystems keep no Recycle Bin, which only trying tells
         return self.entry(self.add(node, body[8:].rstrip(b"\0"), stat.S_IFDIR | stat.S_IMODE(mode)))
 
     def create(self, node: int, body: bytes) -> bytes:

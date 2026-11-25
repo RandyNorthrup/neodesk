@@ -974,6 +974,14 @@ def test_a_pinned_folder_reaches_other_apps_dialogs_and_a_favorite_does_not(tmp_
 # ── AC-FILES-1-4: the Recycle Bin ─────────────────────────────────────────────────────────────────────────────────
 
 
+def delete_box(explorer: Explorer) -> tuple[bool, bool]:
+    """Whether the delete prompt's "Permanently delete" can be changed, and whether it is ticked."""
+    check = [b for b in explorer.boxes() if b["node"] == "checkbutton" and b["window"] == "Delete item"]
+    named = ("Permanently delete", "check box")
+    ticked = [n["checked"] for n in explorer.shell.tree() if (n["name"], n["role"]) == named]
+    return bool(check and check[0]["sensitive"]), bool(ticked and ticked[0])
+
+
 def test_delete_goes_to_the_shared_trash_and_restore_brings_it_back(tmp_path: Path) -> None:
     with running(tmp_path, gvfs=True) as explorer:
         documents = explorer.home / "Documents"
@@ -1009,7 +1017,7 @@ def test_delete_goes_to_the_shared_trash_and_restore_brings_it_back(tmp_path: Pa
         assert "report.txt" not in gio(explorer, "trash", "--list"), "deleted for good, not recycled"
 
 
-def test_where_there_is_no_recycle_bin_permanent_deletion_is_offered(tmp_path: Path) -> None:
+def test_where_there_is_no_recycle_bin_the_prompt_deletes_permanently(tmp_path: Path) -> None:
     # GLib refuses to trash on a tmpfs that does not hold the home's Trash too ("system internal" mounts). The session's
     # runtime folder and its home may share one tmpfs (pytest's folder in /tmp), where trashing works: so /dev/shm, a
     # mount of its own
@@ -1026,8 +1034,8 @@ def test_where_there_is_no_recycle_bin_permanent_deletion_is_offered(tmp_path: P
         select(explorer, "draft")
         explorer.key("Delete")
         assert explorer.wait(lambda: any(t == "Delete item" for t in explorer.titles()), DIALOG_TIMEOUT_S)
-        explorer.key("Return")
-        offered = explorer.wait(lambda: "Delete permanently" in explorer.titles(), DIALOG_TIMEOUT_S)
-        assert offered, "it is offered to be deleted permanently"
+
+        assert explorer.wait(lambda: delete_box(explorer) == (False, True)), "ticked, and cannot be unticked"
         explorer.key("Return")
         assert explorer.wait(lambda: not (scratch / "draft.txt").exists())
+        assert str(scratch) not in gio(explorer, "trash", "--list")

@@ -3740,7 +3740,7 @@ DRILLS = [
         "crates/neodesk-explorer/src/jobs.rs",
         "    if !outcome.not_trashable.is_empty()\n",
         "    if outcome.not_trashable.is_empty()\n",
-        _pytest("tests/ui/test_explorer.py", "-k", "no_recycle_bin"),
+        _pytest("tests/ui/test_explorer_operations.py", "-k", "bin_refuses"),
         r"it is offered to be deleted permanently",
     ),
     Drill(
@@ -3749,7 +3749,7 @@ DRILLS = [
         "crates/neodesk-explorer-core/src/operations.rs",
         "        Err(err) if err.matches(gio::IOErrorEnum::NotSupported) => {\n            not_trashable.push",
         "        Err(err) if err.matches(gio::IOErrorEnum::Busy) => {\n            not_trashable.push",
-        _pytest("tests/ui/test_explorer.py", "-k", "no_recycle_bin"),
+        _pytest("tests/ui/test_explorer_operations.py", "-k", "bin_refuses"),
         r"it is offered to be deleted permanently",
     ),
     Drill(

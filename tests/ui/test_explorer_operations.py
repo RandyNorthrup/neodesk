@@ -18,7 +18,7 @@ import pytest
 from tests.ui import explorer_driver, fuse_stick
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.shell_driver import wait_for
-from tests.ui.test_explorer import focused, gio, row, select, wait_title
+from tests.ui.test_explorer import delete_box, focused, gio, row, select, wait_title
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -145,16 +145,7 @@ def test_where_there_is_no_bin_the_prompt_says_so(tmp_path: Path) -> None:
         explorer.key("Delete")
         assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
 
-        def box() -> tuple[object, object]:
-            check = [b for b in explorer.boxes() if b["node"] == "checkbutton" and b["window"] == "Delete item"]
-            ticked = [
-                n["checked"]
-                for n in explorer.shell.tree()
-                if (n["name"], n["role"]) == ("Permanently delete", "check box")
-            ]
-            return check[0]["sensitive"], ticked[0]
-
-        assert explorer.wait(lambda: box() == (False, True)), f"ticked, and cannot be unticked: {box()}"
+        assert explorer.wait(lambda: delete_box(explorer) == (False, True)), "ticked, and cannot be unticked"
 
 
 def load(home: Path) -> None:
@@ -326,6 +317,23 @@ def test_a_drive_pulled_during_a_copy_is_told(tmp_path: Path, payload: Callable[
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the window still works"
+
+
+def test_what_the_recycle_bin_refuses_is_offered_to_be_deleted(tmp_path: Path) -> None:
+    """A drive that looks as if it had a Recycle Bin, and has none: nothing is deleted without asking again."""
+    with with_a_stick(tmp_path, small_files) as (explorer, stick, _pull):
+        assert explorer.wait(lambda: status_center_says(explorer, 'Copied 1 item to "stick"'), COPY_TIMEOUT_S)
+        explorer.key("Escape")
+        explorer.go(stick)
+        wait_title(explorer, "stick")
+        select(explorer, "payload")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+        explorer.key("Return")
+        offered = explorer.wait(lambda: "Delete permanently" in explorer.titles(), DIALOG_TIMEOUT_S)
+        assert offered, "it is offered to be deleted permanently"
+        explorer.key("Return")
+        assert explorer.wait(lambda: row(explorer, "payload") is None, DIALOG_TIMEOUT_S), "and is"
 
 
 def test_gvfs_killed_during_a_copy_leaves_the_copy_and_the_window_working(tmp_path: Path) -> None:
