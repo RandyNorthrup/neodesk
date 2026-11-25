@@ -312,6 +312,18 @@ Progress:
   43 → 34 ms). Key to screen after start (load 1.25–1.49): 137–293 ms at 0.2 s, 4–68 at 0.5 s, 8–27 at 1 s. Live
   memory at the GPU-picture build: 65.5 MB anonymous after start, 86.8 after use. **Open:** steps over 10 ms are
   first-use GL program compiles; the first 0.55 s waits for GTK's own icon index.
+- **File Explorer, phase 1** (2026-11-25, TASK-FILES; built, not yet the default): tabs, address bar with drive letters,
+  sidebar, Home, Details and Grid, search through the index and a live walk, copy/move/rename/delete with progress,
+  cancel, conflicts and undo, the shared Recycle Bin, Properties, dark and light, choices kept in `[explorer]`.
+  Agent's timings (release, load 1.3 to 1.5): copy 1.08 and 1.28 × `cp -r`, Grid 10 000 files 559 ms, Details 782 ms,
+  Super+E p95 34.5 ms; 43 drills caught. On `m0-foundation` (9089284): Rust, ruff, mypy, 1 433 of 1 434 unit and
+  `test_explorer` tests (the other fixed in b46d328; it assumed two filesystems). The look, search and Hyprland suites
+  are the agent's runs. Live on the owner's machine: open, copy, conflict, undo, Properties, status centre, menu work;
+  a missing folder is told and exits 1. **Open, blocking the switch:** the message for a missing folder tiles over half
+  the screen; a 624 px tile cuts the window's right side; a new window's keyboard is in the sidebar; negative minimum
+  sizes; label alignment; context-menu key names; conflict dialog spacing; selection mark; light-mode contrast. One
+  labelled workaround (text redraw, `explorer.css`), its GTK cause not proven. Hardware (USB stick) and the owner's
+  look decisions open.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
   `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,
