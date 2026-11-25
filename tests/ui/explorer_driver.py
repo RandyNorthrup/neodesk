@@ -11,7 +11,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -30,7 +29,6 @@ if TYPE_CHECKING:
 BINARY = Path(os.environ.get("NEODESK_EXPLORER", cargo_target.debug() / "neodesk-explorer"))
 SOCKET = "neodesk-explorer.sock"
 SYSTEM_DATA = "/usr/share"
-CTRL_L_RETRY_S = 3.0
 EDIT_PATH = "Edit path"  # the address bar's accessible name
 ROOT = Path(__file__).resolve().parents[2]
 BUILD_TIMEOUT_S = 1800
@@ -150,22 +148,17 @@ class Explorer:
 
     def go(self, path: Path | str) -> None:
         """Ctrl+L, type ``path``, Enter: as a user goes somewhere by its address."""
-
-        # the keys go on once the address bar has them; a window that just took the keyboard back from a closing
-        # dialog may not have it yet, so Ctrl+L is pressed again (as a user would) until it does, within the ceiling
-        def editing() -> bool:
-            return any(n["focused"] and n["name"] == EDIT_PATH for n in self.shell.tree())
-
-        deadline = time.monotonic() + shell_driver.WAIT_S
-        while True:
-            self.key("l", "ctrl")
-            if self.wait(editing, CTRL_L_RETRY_S):
-                break
-            if time.monotonic() > deadline:
-                msg = "Ctrl+L did not give the address bar the keyboard"
-                raise AssertionError(msg)
+        self.key("l", "ctrl")
+        # the keys go on once the address bar has them
+        if not self.wait(self.address_bar_has_keys):
+            msg = "Ctrl+L did not give the address bar the keyboard"
+            raise AssertionError(msg)
         self.type(str(path))
         self.key("Return")
+
+    def address_bar_has_keys(self) -> bool:
+        """Whether the address bar is being edited, with the keyboard."""
+        return any(n["focused"] and n["name"] == EDIT_PATH for n in self.shell.tree())
 
     def tree_of(self, pid: int) -> list[dict[str, object]]:
         """Another program's accessibility tree in this session (a GTK app's file dialog)."""

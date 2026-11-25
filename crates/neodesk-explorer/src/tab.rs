@@ -191,9 +191,28 @@ impl Tab {
                 tab.emit(Event::Selection);
             }
         });
+        // after the views have taken the change (they follow the selection, connected before this)
+        let weak = Rc::downgrade(&tab);
+        tab.model.connect_local("items-changed", true, move |_| {
+            if let Some(tab) = weak.upgrade() {
+                tab.rescue_focus();
+            }
+            None
+        });
         tab.background_menu();
         tab.type_ahead();
         tab
+    }
+
+    /// Take the keyboard back when the widget that had it was just removed (the focused row's file went away). GTK
+    /// moves the focus only at the next frame; until then the window's focus is a widget outside it, and a key
+    /// pressed meanwhile goes to that widget alone and is lost to every shortcut (a Ctrl+L right after a delete).
+    pub fn rescue_focus(&self) {
+        let Some(window) = self.page.root().and_downcast::<gtk::Window>() else { return };
+        let orphan = gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|f| f.root().is_none());
+        if orphan && !self.view_widget().is_some_and(|view| view.is_mapped() && view.grab_focus()) {
+            gtk::prelude::GtkWindowExt::set_focus(&window, gtk::Widget::NONE); // the window itself hears the keys
+        }
     }
 
     /// Where its events go.

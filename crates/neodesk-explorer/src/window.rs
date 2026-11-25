@@ -343,6 +343,7 @@ impl Window {
         }
         self.selection_changed();
         self.sync_sort_state();
+        tab.rescue_focus(); // a breadcrumb that had the keyboard was made again
     }
 
     fn selection_changed(&self) {
