@@ -32,3 +32,4 @@ pub mod search;
 pub mod size;
 pub mod sorting;
 pub mod trash;
+pub mod workers;

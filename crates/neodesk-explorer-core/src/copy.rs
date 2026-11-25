@@ -2,19 +2,25 @@
 // Copyright (c) 2026 Randy Northrup
 
 //! Copying one local file the way File Explorer does it (reports/files-spike-copy.md): in bounded
-//! `copy_file_range` chunks (`std::io::copy` of a `Take<&File>`, so the kernel still copies and reflinks), into a
+//! `copy_file_range` chunks (the kernel copies, and reflinks where it can; `read`/`write` where it cannot), into a
 //! hidden temporary name in the destination folder, renamed into place once complete. A cancel takes effect within
 //! one chunk, and the temporary file is removed on cancel or error, so no other program ever sees half a file and a
 //! file being replaced survives until its replacement is complete. The permissions, times and user extended
 //! attributes (tags) go with it.
+//!
+//! Each file costs the system calls it needs and no more (5 000 small files are 5 000 times whatever one costs): its
+//! facts come from the open file, its attributes are asked of the open file and go through GIO only when it has some,
+//! and one rename that replaces nothing (`RENAME_NOREPLACE`) both looks and moves.
 
 use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::{self, Read};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gio::prelude::*;
+use rustix::fs::{CWD, OFlags, RenameFlags};
+use rustix::io::Errno;
 
 /// How much is copied between two looks at the cancel flag (8 MiB: a cancel lands in ~10 ms at disk speed).
 pub const CHUNK_BYTES: u64 = 8 << 20;
@@ -25,10 +31,18 @@ pub const XATTRS: &str = "xattr::*";
 /// The attribute written to find out whether a filesystem keeps user extended attributes.
 pub const PROBE_ATTRIBUTE: &str = "xattr::neodesk.probe";
 const PROBE_VALUE: &str = "1";
+/// How a user extended attribute's name starts on disk.
+const USER_ATTRIBUTE: &[u8] = b"user.";
+/// Room for the names of a file's extended attributes (a security label and a few tags).
+const ATTRIBUTE_NAMES: usize = 512;
 /// Bits of a mode that are permissions (with set-uid, set-gid and sticky).
 const PERMISSION_BITS: u32 = 0o7777;
 /// Mode for the temporary file until it is complete (only the owner may read a half copy).
 const TEMPORARY_MODE: u32 = 0o600;
+/// Mode for a folder until its contents are copied.
+const FOLDER_MODE: u32 = 0o700;
+/// A source that became a link since it was listed is not followed.
+const NOFOLLOW: i32 = OFlags::NOFOLLOW.bits().cast_signed();
 /// How many names a temporary file tries before giving up (each one is taken only by another copy running).
 const TEMPORARY_ATTEMPTS: u32 = 1000;
 
@@ -88,18 +102,22 @@ pub fn copy_file(
     cancelled: &dyn Fn() -> bool,
     copied: &mut dyn FnMut(u64),
 ) -> Result<(), CopyError> {
-    let from = File::open(source)?;
+    let from = OpenOptions::new().read(true).custom_flags(NOFOLLOW).open(source)?;
     let metadata = from.metadata()?;
     let folder = target.parent().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     let (temporary, mut to) = temporary_in(folder)?;
-    let result = fill(&from, &mut to, cancelled, copied).and_then(|()| {
+    let result = fill(&from, &mut to, metadata.len(), cancelled, copied).and_then(|()| {
+        let tagged = has_user_attributes(&from);
         finish(&to, &metadata)?;
         drop(to);
-        copy_xattrs(source, &temporary)?;
-        if !replace && fs::symlink_metadata(target).is_ok() {
-            return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
+        if tagged {
+            copy_xattrs(source, &temporary)?;
         }
-        fs::rename(&temporary, target)?;
+        if replace {
+            fs::rename(&temporary, target)?;
+        } else {
+            rename_new(&temporary, target)?;
+        }
         Ok(())
     });
     if result.is_err() {
@@ -108,21 +126,74 @@ pub fn copy_file(
     result
 }
 
+/// Fill `to` from `from` (`length` bytes when it was opened) in chunks.
 fn fill(
     from: &File,
     to: &mut File,
+    length: u64,
     cancelled: &dyn Fn() -> bool,
     copied: &mut dyn FnMut(u64),
 ) -> Result<(), CopyError> {
+    let mut done = 0;
+    let mut in_kernel = true;
     loop {
         if cancelled() {
             return Err(CopyError::Cancelled);
         }
-        let n = io::copy(&mut from.take(CHUNK_BYTES), to)?;
+        let n = match in_kernel.then(|| kernel_chunk(from, to)) {
+            Some(Ok(n)) if n > 0 || done > 0 => n,
+            // nothing at first: an empty file, or one the kernel reads as empty (/proc): reading it tells
+            Some(Ok(_)) => {
+                in_kernel = false;
+                io::copy(&mut from.take(CHUNK_BYTES), to)?
+            }
+            Some(Err(Errno::XDEV | Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP | Errno::PERM | Errno::BADF)) => {
+                in_kernel = false;
+                continue; // not between these filesystems: read and write
+            }
+            Some(Err(Errno::INTR)) => continue,
+            Some(Err(err)) => return Err(CopyError::Io(err.into())),
+            None => io::copy(&mut from.take(CHUNK_BYTES), to)?,
+        };
         if n == 0 {
             return Ok(());
         }
+        done += n;
         copied(n);
+        if in_kernel && done == length {
+            return Ok(()); // all that was there when it was opened
+        }
+    }
+}
+
+/// One chunk copied in the kernel, from where the two files are (both are advanced); at most [`CHUNK_BYTES`].
+fn kernel_chunk(from: &File, to: &File) -> Result<u64, Errno> {
+    let most = usize::try_from(CHUNK_BYTES).unwrap_or(usize::MAX);
+    rustix::fs::copy_file_range(from, None, to, None, most).map(|n| n as u64)
+}
+
+/// Whether `file` has user extended attributes (tags), asked of the open file; true when it cannot be told.
+fn has_user_attributes(file: &File) -> bool {
+    let mut names = [0_u8; ATTRIBUTE_NAMES];
+    match rustix::fs::flistxattr(file, &mut names) {
+        Ok(n) => names[..n].split(|b| *b == 0).any(|name| name.starts_with(USER_ATTRIBUTE)),
+        Err(Errno::OPNOTSUPP) => false,
+        Err(_) => true, // more names than fit, or it cannot be told: GIO finds out
+    }
+}
+
+/// Rename `from` to `to`, which must not be there.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    match rustix::fs::renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(()),
+        // a filesystem (or kernel) without such a rename: look, then move
+        Err(Errno::INVAL | Errno::NOSYS) => {
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            }
+            fs::rename(from, to)
+        }
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -132,13 +203,25 @@ fn finish(to: &File, metadata: &fs::Metadata) -> io::Result<()> {
     to.set_times(FileTimes::new().set_modified(metadata.modified()?).set_accessed(metadata.accessed()?))
 }
 
-/// Give the folder `target` the times of `source` (after its contents are copied: adding them changed its time).
+/// Make the folder `target` for a copy: only the owner can look in until [`finish_folder`] gives it its mode.
 ///
 /// # Errors
 /// The filesystem refused.
-pub fn copy_folder_times(source: &Path, target: &Path) -> io::Result<()> {
+pub fn make_folder(target: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().mode(FOLDER_MODE).create(target)
+}
+
+/// Give the folder `target` the times of `source` (after its contents are copied: adding them changed its time),
+/// and its permissions when it was `made` for the copy.
+///
+/// # Errors
+/// The filesystem refused.
+pub fn finish_folder(source: &Path, target: &Path, made: bool) -> io::Result<()> {
     let metadata = fs::metadata(source)?;
     let folder = File::open(target)?;
+    if made {
+        folder.set_permissions(fs::Permissions::from_mode(metadata.permissions().mode() & PERMISSION_BITS))?;
+    }
     folder.set_times(FileTimes::new().set_modified(metadata.modified()?).set_accessed(metadata.accessed()?))
 }
 

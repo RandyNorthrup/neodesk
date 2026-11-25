@@ -16,6 +16,7 @@ icu_properties.workspace = true
 icu_casemap.workspace = true
 gio.workspace = true
 glib.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

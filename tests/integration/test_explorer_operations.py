@@ -11,6 +11,8 @@ import filecmp
 import os
 import shutil
 import subprocess
+import sys
+import threading
 import time
 import urllib.parse
 from collections.abc import Iterator
@@ -276,18 +278,56 @@ def test_gvfsd_killed_is_a_message_not_a_hang() -> None:
 # Timings (judged only on an idle machine) ───────────────────────────────────────────────────────────────────────
 
 
-def test_copy_speed_and_cancel_latency(tree: tuple[Path, int], tmp_path: Path) -> None:
-    idle.require_idle("the copy engine's speed and cancel latency")
+def _timed(argv: list[str]) -> float:
+    """How long ``argv`` takes. The wait blocks (one with a timeout looks every 50 ms); a watchdog ends it."""
+    started = time.monotonic()
+    proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603 - fixed programs
+    watchdog = threading.Timer(explorer_ops.RUN_TIMEOUT_S, proc.kill)
+    watchdog.start()
+    code = proc.wait()
+    took = time.monotonic() - started
+    watchdog.cancel()
+    assert code == 0, argv[:2]
+    return took
+
+
+def _against_cp(sources: list[Path], scratch: Path) -> tuple[float, float]:
+    """The engine's time and ``cp -r``'s for copying ``sources``: the best of three, taken in turn."""
+    ours: list[float] = []
+    cps: list[float] = []
+    paths = [str(p) for p in sources]
+    for _ in range(3):
+        for times, argv in (
+            (cps, ["/usr/bin/cp", "-r", *paths, str(scratch)]),
+            (ours, [str(explorer_ops.OPS), "copy", *paths, "--to", str(scratch)]),
+        ):
+            scratch.mkdir()
+            times.append(_timed(argv))
+            shutil.rmtree(scratch)
+    return min(ours), min(cps)
+
+
+@pytest.mark.parametrize("shape", ["a folder", "a selection of files"])
+def test_copying_small_files_is_close_to_cp(tree: tuple[Path, int], tmp_path: Path, shape: str) -> None:
+    idle.require_idle("the copy engine's speed")
     source, _ = tree
-    started = time.monotonic()
-    subprocess.run(["/usr/bin/cp", "-r", str(source), str(tmp_path / "cp")], check=True, timeout=600)  # noqa: S603
-    cp_s = time.monotonic() - started
-    ours = tmp_path / "ours"
-    ours.mkdir()
-    started = time.monotonic()
-    run_ops("copy", str(source), "--to", str(ours))
-    ours_s = time.monotonic() - started
-    assert ours_s <= cp_s * SPEED_MARGIN, f"File Explorer {ours_s:.2f} s, cp -r {cp_s:.2f} s"
+    sources = [source]
+    if shape != "a folder":
+        flat = tmp_path / "flat"
+        flat.mkdir()
+        for i in range(TREE_FILES):
+            (flat / f"file-{i:05}.txt").write_bytes(b"x" * SMALL_BYTES)
+        sources = sorted(flat.iterdir())
+    ours_s, cp_s = _against_cp(sources, tmp_path / "out")
+    sys.stdout.write(
+        f"copying {shape}: {ours_s:.3f} s, cp -r {cp_s:.3f} s, {ours_s / cp_s:.2f}x, load {idle.load():.2f}\n"
+    )
+    assert ours_s <= cp_s * SPEED_MARGIN, f"File Explorer {ours_s:.3f} s, cp -r {cp_s:.3f} s"
+
+
+def test_cancel_latency(tree: tuple[Path, int], tmp_path: Path) -> None:
+    idle.require_idle("the copy engine's cancel latency")
+    source, _ = tree
     big = source / "large-0.bin"
     proc = subprocess.Popen(  # noqa: S603 - the repository's own driver
         [str(explorer_ops.OPS), "copy", str(big), "--to", str(tmp_path), "--cancel-after-bytes", "1"],
@@ -304,4 +344,5 @@ def test_copy_speed_and_cancel_latency(tree: tuple[Path, int], tmp_path: Path) -
             ended_at = time.monotonic()
     proc.wait(timeout=explorer_ops.RUN_TIMEOUT_S)
     latency_ms = (ended_at - cancelled_at) * 1000
+    sys.stdout.write(f"cancel took {latency_ms:.1f} ms, load {idle.load():.2f}\n")
     assert latency_ms <= CANCEL_BUDGET_MS, f"cancel took {latency_ms:.1f} ms at load {idle.load():.2f}"

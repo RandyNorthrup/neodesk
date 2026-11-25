@@ -19,6 +19,8 @@ tempfile = "3"
 rusqlite = { version = "0.43", default-features = false }
 inotify = { version = "0.11", default-features = false }
 nix = { version = "0.32", default-features = false, features = ["poll", "signal"] }
+# File Explorer's copies: copy_file_range, renameat2 (a rename that replaces nothing) and flistxattr.
+rustix = { version = "1", features = ["fs"] }
 indexmap = { version = "2", features = ["serde"] }
 gio = "0.22"
 glib = "0.22"

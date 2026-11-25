@@ -209,9 +209,9 @@ impl Tab {
     /// pressed meanwhile goes to that widget alone and is lost to every shortcut (a Ctrl+L right after a delete).
     pub fn rescue_focus(&self) {
         let Some(window) = self.page.root().and_downcast::<gtk::Window>() else { return };
-        let orphan = gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|f| f.root().is_none());
+        let orphan = GtkWindowExt::focus(&window).is_some_and(|f| f.root().is_none());
         if orphan && !self.view_widget().is_some_and(|view| view.is_mapped() && view.grab_focus()) {
-            gtk::prelude::GtkWindowExt::set_focus(&window, gtk::Widget::NONE); // the window itself hears the keys
+            GtkWindowExt::set_focus(&window, gtk::Widget::NONE); // the window itself hears the keys
         }
     }
 

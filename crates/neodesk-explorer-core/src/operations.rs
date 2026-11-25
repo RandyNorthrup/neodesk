@@ -37,9 +37,12 @@ use crate::history::Record;
 use crate::location::Location;
 use crate::names;
 use crate::trash;
+use crate::workers::{Copied, Pool, Report, Work};
 
 /// Progress is reported at most this often (and once more at the end).
 pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
+/// From this many items on, a copy has its files copied by several threads ([`crate::workers`]).
+const MANY_ITEMS: u64 = 64;
 /// The name of a new folder (Files' `NewFolder` string).
 pub const NEW_FOLDER: &str = "New folder";
 /// How many names a new item tries ("New folder", "New folder (2)" … "New folder (1024)").
@@ -308,12 +311,22 @@ pub enum Resolution {
     KeepBoth,
 }
 
+/// What a source is, for how it is copied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Folder,
+    /// A local regular file.
+    File,
+    /// A link, a device, or a file somewhere else.
+    Other,
+}
+
 /// One source, planned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Planned {
     source: Location,
     target: Option<Location>,
-    is_dir: bool,
+    kind: Kind,
     bytes: u64,
     items: u64,
     conflict: Option<usize>,
@@ -366,6 +379,13 @@ pub enum Status {
     Failed(OpError),
 }
 
+impl Status {
+    /// How a job ended that `err` stopped.
+    fn stopped_by(err: OpError) -> Self {
+        if err.kind == ErrorKind::Cancelled { Self::Cancelled } else { Self::Failed(err) }
+    }
+}
+
 /// What a job did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -395,6 +415,29 @@ fn item_info(info: &gio::FileInfo, fallback_name: &str) -> ItemInfo {
             .then(|| i64::try_from(info.attribute_uint64(MODIFIED)).unwrap_or(i64::MAX)),
         is_dir: info.file_type() == gio::FileType::Directory,
     }
+}
+
+/// What the clash dialog shows about the item at `location` (called `name`), and what it is.
+fn facts(location: &Location, name: &str, cancel: &Cancel) -> Result<(ItemInfo, Kind), OpError> {
+    let Some(path) = location.path() else {
+        let info = info_of(&location.file(), cancel).map_err(|e| OpError::from_gio(&e, name, name))?;
+        let info = item_info(&info, name);
+        let kind = if info.is_dir { Kind::Folder } else { Kind::Other };
+        return Ok((info, kind));
+    };
+    let metadata = fs::symlink_metadata(&path).map_err(|e| OpError::from_io(&e, name, name))?;
+    let info = ItemInfo {
+        name: name_of(&path),
+        size: metadata.len(),
+        modified: Some(metadata.mtime()),
+        is_dir: metadata.is_dir(),
+    };
+    let kind = match metadata.file_type() {
+        kind if kind.is_dir() => Kind::Folder,
+        kind if kind.is_file() => Kind::File,
+        _ => Kind::Other,
+    };
+    Ok((info, kind))
 }
 
 /// The name a failure message gives a destination's drive: its mount's name, else the destination folder's.
@@ -527,13 +570,12 @@ pub fn plan(request: Request, cancel: &Cancel) -> Result<Plan, OpError> {
             return Err(OpError::cancelled());
         }
         let what = source.name();
-        let info = info_of(&source.file(), cancel).map_err(|e| OpError::from_gio(&e, &what, &what))?;
-        let source_info = item_info(&info, &what);
+        let (source_info, kind) = facts(source, &what, cancel)?;
         let target = if transfers { Some(target_of(&request, index, source, cancel)?) } else { None };
         let mut entry = Planned {
             source: source.clone(),
             target: target.clone(),
-            is_dir: source_info.is_dir,
+            kind,
             bytes: 0,
             items: 1,
             conflict: None,
@@ -541,7 +583,7 @@ pub fn plan(request: Request, cancel: &Cancel) -> Result<Plan, OpError> {
             rename: false,
         };
         if let Some(target) = &target {
-            let same_place = source.file().equal(&target.file());
+            let same_place = source.is_same(target);
             if !same_place && source_info.is_dir && target.is_within(source) {
                 return Err(OpError::new(ErrorKind::IntoItself, MSG_SUBFOLDER));
             }
@@ -549,19 +591,20 @@ pub fn plan(request: Request, cancel: &Cancel) -> Result<Plan, OpError> {
                 continue; // moved to where it is: nothing to do
             }
             entry.same_place = same_place;
-            if !same_place && let Ok(there) = info_of(&target.file(), cancel) {
+            if !same_place && let Ok((target_info, _)) = facts(target, &target.name(), cancel) {
                 entry.conflict = Some(conflicts.len());
                 conflicts.push(Conflict {
                     source: source.clone(),
                     target: target.clone(),
                     source_info: source_info.clone(),
-                    target_info: item_info(&there, &target.name()),
+                    target_info,
                 });
             }
             entry.rename = request.operation == Operation::Restore
                 || (request.operation == Operation::Move && same_filesystem(source, target));
         }
         match request.operation {
+            Operation::Copy if kind == Kind::File => entry.bytes = source_info.size,
             Operation::Copy => (entry.bytes, entry.items) = measure(source, cancel)?,
             Operation::Move if !entry.rename => (entry.bytes, entry.items) = measure(source, cancel)?,
             Operation::DeletePermanently if source.is_local() => (_, entry.items) = measure(source, cancel)?,
@@ -624,6 +667,17 @@ enum Fault {
     Item(OpError),
 }
 
+/// Where in a tree an item being copied is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Depth {
+    /// It is what was asked to be copied.
+    Top,
+    /// In a folder that was there before (being merged into).
+    Inside,
+    /// In a folder the copy made.
+    Fresh,
+}
+
 /// The job's state while it runs.
 struct Job<'a> {
     cancel: &'a Cancel,
@@ -634,6 +688,15 @@ struct Job<'a> {
     into: Option<PathBuf>,
     /// Whether deletions count as items done (not while a moved tree's source is removed: it was counted copied).
     counting_deletes: bool,
+    /// Copies files on other threads, in a job with many.
+    pool: Option<Pool>,
+    /// What stopped the job, told by a worker.
+    stopped: Option<OpError>,
+    /// Entries a worker copied whole: which, and where each went.
+    copied: Vec<(usize, Location, Location)>,
+    /// Folders whose contents are all handed over, in the order they end, and whether each was made by the copy: they
+    /// take their times and permissions once the contents are there.
+    folders: Vec<(PathBuf, PathBuf, bool)>,
 }
 
 impl Job<'_> {
@@ -663,36 +726,124 @@ impl Job<'_> {
         if self.cancel.is_cancelled() { Err(Fault::Stop(OpError::cancelled())) } else { Ok(()) }
     }
 
+    /// Hand a file to the workers.
+    fn submit(&mut self, work: Work) -> Result<(), Fault> {
+        let said = self.pool.as_mut().map(|pool| pool.submit(work)).unwrap_or_default();
+        self.hear(said);
+        if self.stopped.is_some() { self.settle() } else { Ok(()) }
+    }
+
+    /// Wait for everything handed to the workers.
+    fn settle(&mut self) -> Result<(), Fault> {
+        let said = self.pool.as_mut().map(Pool::flush).unwrap_or_default();
+        self.hear(said);
+        while let Some(report) = self.pool.as_mut().and_then(Pool::wait) {
+            self.hear(vec![report]);
+        }
+        match self.stopped.take() {
+            Some(err) => Err(Fault::Stop(err)),
+            None => Ok(()),
+        }
+    }
+
+    /// Take in what the workers said.
+    fn hear(&mut self, said: Vec<Report>) {
+        for report in said {
+            match report {
+                Report::Bytes(n) => self.reporter.bytes(n),
+                Report::Batch(batch) => batch.into_iter().for_each(|copied| self.heard(copied)),
+            }
+        }
+    }
+
+    fn heard(&mut self, copied: Copied) {
+        let Copied { work, bytes, result } = copied;
+        let fault = match result {
+            Ok(()) => {
+                self.reporter.progress.done_bytes += bytes;
+                self.reporter.progress.current = Some(name_of(&work.source));
+                self.reporter.item();
+                if let Some(entry) = work.entry {
+                    let (source, target) = (Location::from_path(&work.source), Location::from_path(&work.target));
+                    self.copied.push((entry, source, target));
+                }
+                return;
+            }
+            Err(CopyError::Cancelled) if self.cancel.is_cancelled() => Fault::Stop(OpError::cancelled()),
+            Err(CopyError::Cancelled) => return, // not started, after the failure that stopped the job
+            Err(CopyError::Io(err)) => self.fault_io(&err, &work.target),
+        };
+        match fault {
+            Fault::Item(err) => self.failures.push((Location::from_path(&work.source), err.message)),
+            Fault::Stop(err) => {
+                if let Some(pool) = &self.pool {
+                    pool.stop();
+                }
+                self.stopped.get_or_insert(err);
+            }
+        }
+    }
+
     /// Copy a local tree; `merge` lets folders already there take the contents and files there be replaced.
     fn copy_local(&mut self, source: &Path, target: &Path, merge: bool) -> Result<(), Fault> {
+        let kind = fs::symlink_metadata(source).map_err(|e| self.fault_io(&e, source))?.file_type();
+        let copied = self.copy_kind(source, target, kind, merge, Depth::Top);
+        let settled = self.settle();
+        let folders = std::mem::take(&mut self.folders);
+        copied.and(settled)?;
+        for (source, target, made) in folders {
+            copy::finish_folder(&source, &target, made).map_err(|e| self.fault_io(&e, &target))?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::copy_local`] of an item known to be a `kind`; into a folder just made ([`Depth::Fresh`]) nothing can be
+    /// in the way, so it is not looked for (a file that turns up there since is never replaced without `merge`).
+    fn copy_kind(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        kind: fs::FileType,
+        merge: bool,
+        depth: Depth,
+    ) -> Result<(), Fault> {
         self.stop_if_cancelled()?;
-        let metadata = fs::symlink_metadata(source).map_err(|e| self.fault_io(&e, source))?;
-        let existing = fs::symlink_metadata(target).ok();
+        let existing = if depth == Depth::Fresh { None } else { fs::symlink_metadata(target).ok() };
         if let Some(existing) = &existing
-            && (existing.is_dir() != metadata.is_dir() || !merge)
+            && (existing.is_dir() != kind.is_dir() || !merge)
         {
             return Err(Fault::Item(OpError::new(ErrorKind::Exists, MSG_EXISTS)));
         }
         self.reporter.current(name_of(source));
-        if metadata.is_symlink() {
+        if kind.is_symlink() {
             copy::copy_symlink(source, target, merge).map_err(|e| self.fault_io(&e, target))?;
-        } else if metadata.is_dir() {
+        } else if kind.is_dir() {
             if existing.is_none() {
-                fs::create_dir(target).map_err(|e| self.fault_io(&e, target))?;
+                copy::make_folder(target).map_err(|e| self.fault_io(&e, target))?;
             }
             copy::copy_xattrs(source, target).map_err(|e| self.fault_io(&e, target))?;
             let children = fs::read_dir(source).map_err(|e| self.fault_io(&e, source))?;
+            let inside = if existing.is_none() { Depth::Fresh } else { Depth::Inside };
             for child in children {
                 let child = child.map_err(|e| self.fault_io(&e, source))?;
-                match self.copy_local(&child.path(), &target.join(child.file_name()), merge) {
+                let from = child.path();
+                let child_kind = child.file_type().map_err(|e| self.fault_io(&e, &from))?;
+                match self.copy_kind(&from, &target.join(child.file_name()), child_kind, merge, inside) {
                     Ok(()) => {}
-                    Err(Fault::Item(err)) => self.failures.push((Location::from_path(&child.path()), err.message)),
+                    Err(Fault::Item(err)) => self.failures.push((Location::from_path(&from), err.message)),
                     Err(stop) => return Err(stop),
                 }
             }
-            copy::copy_folder_times(source, target).map_err(|e| self.fault_io(&e, target))?;
-        } else if metadata.is_file() {
-            let cancel = self.cancel.clone();
+            self.folders.push((source.to_owned(), target.to_owned(), existing.is_none()));
+        } else if kind.is_file() && self.pool.is_some() && depth != Depth::Top {
+            return self.submit(Work {
+                source: source.to_owned(),
+                target: target.to_owned(),
+                replace: merge,
+                entry: None,
+            }); // counted when it is copied
+        } else if kind.is_file() {
+            let cancel = self.cancel;
             let reporter = &mut self.reporter;
             let result = copy::copy_file(source, target, merge, &|| cancel.is_cancelled(), &mut |n| reporter.bytes(n));
             match result {
@@ -888,6 +1039,7 @@ pub fn execute(
     let skipped: Vec<&Planned> = plan.entries.iter().filter(|e| resolution(e) == Some(Resolution::Skip)).collect();
     let total_bytes = plan.total_bytes - skipped.iter().map(|e| e.bytes).sum::<u64>();
     let total_items = plan.total_items - skipped.iter().map(|e| e.items).sum::<u64>();
+    let copies = matches!(plan.request.operation, Operation::Copy | Operation::Move);
     let drive = plan
         .request
         .destination
@@ -907,11 +1059,15 @@ pub fn execute(
         drive,
         into: None,
         counting_deletes: true,
+        pool: (copies && total_items >= MANY_ITEMS).then(|| Pool::new(cancel)),
+        stopped: None,
+        copied: Vec::new(),
+        folders: Vec::new(),
     };
-    let mut done = Vec::new();
+    let mut done: Vec<(usize, Location, Location)> = Vec::new();
     let mut not_trashable = Vec::new();
     let mut status = Status::Finished;
-    for entry in &plan.entries {
+    for (index, entry) in plan.entries.iter().enumerate() {
         let answer = resolution(entry);
         if answer == Some(Resolution::Skip) {
             continue;
@@ -921,6 +1077,9 @@ pub fn execute(
             break;
         }
         let result = match plan.request.operation {
+            Operation::Copy if answer.is_none() && entry.kind == Kind::File && job.pool.is_some() => {
+                hand_over(&mut job, entry, index)
+            }
             Operation::Copy => transfer(&mut job, entry, answer, false),
             Operation::Move => transfer(&mut job, entry, answer, true),
             Operation::Restore => restore(&mut job, entry, answer),
@@ -928,22 +1087,35 @@ pub fn execute(
             Operation::DeletePermanently => job.delete_tree(&entry.source).map(|()| Some(entry.source.clone())),
         };
         match result {
-            Ok(Some(target)) => done.push((entry.source.clone(), target)),
+            Ok(Some(target)) => done.push((index, entry.source.clone(), target)),
             Ok(None) => {}
             Err(Fault::Item(err)) => job.failures.push((entry.source.clone(), err.message)),
-            Err(Fault::Stop(err)) if err.kind == ErrorKind::Cancelled => {
-                status = Status::Cancelled;
-                break;
-            }
             Err(Fault::Stop(err)) => {
-                status = Status::Failed(err);
+                status = Status::stopped_by(err);
                 break;
             }
         }
     }
+    if let Err(Fault::Stop(err)) = job.settle()
+        && status == Status::Finished
+    {
+        status = Status::stopped_by(err);
+    }
     job.reporter.last_word();
+    done.append(&mut job.copied);
+    done.sort_by_key(|(index, _, _)| *index); // as they were planned, whichever was copied first
+    let mut done: Vec<(Location, Location)> = done.into_iter().map(|(_, source, target)| (source, target)).collect();
     let undo = record_of(plan.request.operation, &mut done, cancel);
     Outcome { status, done, failures: job.failures, not_trashable, undo }
+}
+
+/// Hand a file that nothing is in the way of to the workers (it is recorded once it is copied).
+fn hand_over(job: &mut Job, entry: &Planned, index: usize) -> Result<Option<Location>, Fault> {
+    let (Some(source), Some(target)) = (entry.source.path(), entry.target.as_ref().and_then(Location::path)) else {
+        return transfer(job, entry, None, false);
+    };
+    job.into = target.parent().map(Path::to_owned);
+    job.submit(Work { source, target, replace: false, entry: Some(index) }).map(|()| None)
 }
 
 /// Copy or move one planned source.
@@ -954,10 +1126,12 @@ fn transfer(
     moving: bool,
 ) -> Result<Option<Location>, Fault> {
     let Some(target) = &entry.target else { return Ok(None) };
+    job.settle()?; // what stops here is this entry's own
     job.into = target.parent().and_then(|p| p.path());
     let folder = target.parent().ok_or_else(|| Fault::Item(OpError::new(ErrorKind::InvalidRequest, "no folder")))?;
     let (target, reserved) = if answer == Some(Resolution::KeepBoth) {
-        let made = reserve_copy_name(&folder, &entry.source.name(), entry.is_dir, job.cancel).map_err(Fault::Item)?;
+        let made = reserve_copy_name(&folder, &entry.source.name(), entry.kind == Kind::Folder, job.cancel)
+            .map_err(Fault::Item)?;
         (made.clone(), Some(made))
     } else {
         (target.clone(), None)
@@ -1035,7 +1209,8 @@ fn restore(job: &mut Job, entry: &Planned, answer: Option<Resolution>) -> Result
     let (target, flags) = match answer {
         Some(Resolution::KeepBoth) => {
             let name = target.name();
-            let made = reserve_copy_name(&folder, &name, entry.is_dir, job.cancel).map_err(Fault::Item)?;
+            let made =
+                reserve_copy_name(&folder, &name, entry.kind == Kind::Folder, job.cancel).map_err(Fault::Item)?;
             (made, gio::FileCopyFlags::OVERWRITE)
         }
         Some(Resolution::Replace) => (target.clone(), gio::FileCopyFlags::OVERWRITE),
