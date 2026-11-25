@@ -7,6 +7,7 @@
 //! TB-04, TB-06, TB-07) and the status bar (STAT-01). Buttons run the window's actions (`win.*`), so the toolbar,
 //! the menus and the keys share one implementation.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk::gio;
@@ -14,6 +15,7 @@ use gtk::prelude::*;
 
 use crate::icons;
 use crate::menu;
+use crate::overflow::{self, Fitting, Keep};
 use crate::ring::Ring;
 use crate::strings;
 use crate::window;
@@ -56,6 +58,51 @@ pub fn menu_button(icon_key: &str, label: &str, menu: &gio::Menu, show_label: bo
     button.set_tooltip_text(Some(label));
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     button
+}
+
+/// The "See more" button of a row that cannot show everything: its menu is made from what is left out when it opens.
+fn more_button(menu: impl Fn() -> gio::Menu + 'static) -> gtk::MenuButton {
+    let button = gtk::MenuButton::builder().icon_name(icons::name("glyph.more")).build();
+    button.set_valign(gtk::Align::Center);
+    button.set_tooltip_text(Some(strings::SEE_MORE));
+    button.update_property(&[gtk::accessible::Property::Label(strings::SEE_MORE)]);
+    button.set_create_popup_func(move |button| {
+        button.set_popover(Some(&menu::popover(&menu(), window::menu_keys)));
+    });
+    button
+}
+
+/// What a button of a toolbar is in the "See more" menu.
+enum InMenu {
+    /// An action and its label.
+    Action(&'static str, &'static str),
+    /// A menu of its own.
+    Menu(&'static str, gio::Menu),
+    /// Nothing (a divider).
+    Nothing,
+}
+
+/// A toolbar's `items`, those that do not fit under "See more".
+fn fitting(items: Vec<(gtk::Widget, InMenu)>) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    row.set_layout_manager(Some(Fitting::new(Keep::Start)));
+    for (widget, _) in &items {
+        row.append(widget);
+    }
+    let more = more_button(move || {
+        let menu = gio::Menu::new();
+        for (_, what) in items.iter().filter(|(widget, _)| overflow::left_out(widget)) {
+            match what {
+                InMenu::Action(label, action) => menu.append(Some(label), Some(action)),
+                InMenu::Menu(label, submenu) => menu.append_submenu(Some(label), submenu),
+                InMenu::Nothing => {}
+            }
+        }
+        menu
+    });
+    more.add_css_class("explorer-appbar-more");
+    row.append(&more);
+    row
 }
 
 /// One tab in the strip.
@@ -128,6 +175,7 @@ pub struct TitleBar {
     pub widget: gtk::WindowHandle,
     /// Where tabs go.
     pub tabs: gtk::Box,
+    strip: gtk::ScrolledWindow,
     /// Maximise / Restore Down.
     pub maximise: gtk::Button,
 }
@@ -156,14 +204,29 @@ impl TitleBar {
             button.add_css_class("explorer-caption");
         }
         close.add_css_class("explorer-caption-close");
-        bar.append(&tabs);
+        // tabs shrink to their least width, then the strip scrolls (WinUI's TabView)
+        let strip = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::External)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(true)
+            .min_content_width(STRIP_LEAST)
+            .child(&tabs)
+            .build();
+        bar.append(&strip);
         bar.append(&add);
         bar.append(&space);
         bar.append(&minimise);
         bar.append(&maximise);
         bar.append(&close);
         let widget = gtk::WindowHandle::builder().child(&bar).build();
-        Self { widget, tabs, maximise }
+        Self { widget, tabs, strip, maximise }
+    }
+
+    /// Scroll the strip to `tab`.
+    pub fn show_tab(&self, tab: &gtk::Widget) {
+        if let Some(viewport) = self.strip.child().and_downcast::<gtk::Viewport>() {
+            viewport.scroll_to(tab, None);
+        }
     }
 
     /// Show Maximize or Restore Down.
@@ -202,6 +265,7 @@ impl Omnibar {
         widget.set_hexpand(true);
         widget.set_valign(gtk::Align::Center); // Files' Omnibar keeps its own height in the bar
         let crumbs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        crumbs.set_layout_manager(Some(Fitting::new(Keep::End)));
         crumbs.add_css_class("explorer-breadcrumbs");
         crumbs.set_valign(gtk::Align::Center);
         let crumb_area = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -240,31 +304,28 @@ impl Omnibar {
         while let Some(child) = self.crumbs.first_child() {
             self.crumbs.remove(&child);
         }
-        let shown_from = names.len().saturating_sub(MAX_STEPS);
-        if shown_from > 0 {
-            let more = icon_button("glyph.more", "…", None);
-            more.add_css_class("explorer-crumb-ellipsis");
+        let steps: Rc<RefCell<Vec<gtk::Widget>>> = Rc::default();
+        let (shown, all) = (Rc::clone(&steps), names.to_vec());
+        let more = more_button(move || {
             let menu = gio::Menu::new();
-            for (index, name) in names.iter().enumerate().take(shown_from) {
+            let steps = shown.borrow();
+            for (index, name) in all.iter().enumerate().filter(|(i, _)| steps.get(*i).is_some_and(overflow::left_out)) {
                 menu.append(Some(name), Some(&format!("win.go-step({index})")));
             }
-            let popover = menu::popover(&menu, menu::no_keys);
-            popover.set_parent(&more);
-            let child = popover.downgrade();
-            more.connect_destroy(move |_| {
-                if let Some(popover) = child.upgrade() {
-                    popover.unparent(); // a popover is not a child GTK takes down with its parent
-                }
-            });
-            more.connect_clicked(move |_| popover.popup());
-            self.crumbs.append(&more);
-        }
-        for (index, name) in names.iter().enumerate().skip(shown_from) {
-            let step = gtk::Button::with_label(name);
+            menu
+        });
+        more.add_css_class("explorer-crumb-ellipsis");
+        self.crumbs.append(&more);
+        for (index, name) in names.iter().enumerate() {
+            let label = gtk::Label::new(Some(name));
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            let step = gtk::Button::builder().child(&label).build();
+            step.update_property(&[gtk::accessible::Property::Label(name)]);
             step.add_css_class("explorer-crumb");
             step.set_valign(gtk::Align::Center);
             let go = Rc::clone(on_step);
             step.connect_clicked(move |_| go(index));
+            steps.borrow_mut().push(step.clone().upcast());
             self.crumbs.append(&step);
             let chevron = icon_button("glyph.chevron", name, None);
             chevron.add_css_class("explorer-crumb-chevron");
@@ -282,8 +343,8 @@ pub type StepClick = Rc<dyn Fn(usize)>;
 /// A breadcrumb's chevron was clicked (its index, the chevron).
 pub type ChevronClick = Rc<dyn Fn(usize, &gtk::Widget)>;
 
-/// Breadcrumbs shown before the rest go under "…" (NAV-04).
-pub const MAX_STEPS: usize = 6;
+/// The least of the tab strip that is shown.
+const STRIP_LEAST: i32 = 100;
 
 /// The navigation toolbar.
 pub struct NavBar {
@@ -295,6 +356,10 @@ pub struct NavBar {
     pub forward: gtk::Button,
     /// The Omnibar.
     pub omnibar: Omnibar,
+    narrow: [gtk::Widget; 3],
+    more: gtk::MenuButton,
+    /// Shows the sidebar over the content in a narrow window.
+    pub sidebar: gtk::ToggleButton,
     /// The status center's button.
     pub status: gtk::MenuButton,
     /// Its picture: the icon, or the running operations' progress ring.
@@ -311,10 +376,25 @@ impl NavBar {
         let forward = icon_button("NavForward", strings::FORWARD, Some("win.forward"));
         let up = icon_button("NavUp", strings::UP, Some("win.up"));
         let refresh = icon_button("Refresh", strings::REFRESH, Some("win.refresh"));
+        let sidebar = gtk::ToggleButton::builder().icon_name(icons::name("PanelLeft")).visible(false).build();
+        sidebar.set_valign(gtk::Align::Center);
+        sidebar.set_tooltip_text(Some(strings::TOGGLE_SIDEBAR));
+        sidebar.update_property(&[gtk::accessible::Property::Label(strings::TOGGLE_SIDEBAR)]);
+        sidebar.add_css_class("explorer-nav-button");
+        widget.append(&sidebar);
+        let more = more_button(|| {
+            menu(&[(strings::FORWARD, "win.forward"), (strings::UP, "win.up"), (strings::REFRESH, "win.refresh")])
+        });
+        more.add_css_class("explorer-nav-button");
+        more.set_visible(false);
         for button in [&back, &forward, &up, &refresh] {
             button.add_css_class("explorer-nav-button");
             widget.append(button);
+            if button == &back {
+                widget.append(&more); // where Files has it
+            }
         }
+        let narrow = [forward.clone().upcast(), up.clone().upcast(), refresh.clone().upcast()];
         let omnibar = Omnibar::new();
         widget.append(&omnibar.widget);
         let ring = Ring::new();
@@ -324,7 +404,15 @@ impl NavBar {
         status.set_tooltip_text(Some(strings::STATUS_CENTER));
         status.update_property(&[gtk::accessible::Property::Label(strings::STATUS_CENTER)]);
         widget.append(&status);
-        Self { widget, back, forward, omnibar, status, ring }
+        Self { widget, back, forward, omnibar, narrow, more, sidebar, status, ring }
+    }
+
+    /// Show Forward, Up and Refresh, or keep them under "See more" (Files' `NavigationStates`).
+    pub fn set_narrow(&self, narrow: bool) {
+        for button in &self.narrow {
+            button.set_visible(!narrow);
+        }
+        self.more.set_visible(narrow);
     }
 }
 
@@ -353,12 +441,11 @@ impl CommandBar {
     pub fn new() -> Self {
         let widget = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         widget.add_css_class("explorer-toolbar");
-        let ordinary = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let new_menu = menu(&[(strings::FOLDER, "win.new-folder"), (strings::NEW_FILE, "win.new-file")]);
         let new = menu_button("New.Item", strings::NEW, &new_menu, true);
         new.add_css_class("explorer-appbar-labelled");
-        ordinary.append(&new);
-        ordinary.append(&separator());
+        let mut items =
+            vec![(new.upcast(), InMenu::Menu(strings::NEW, new_menu)), (separator().upcast(), InMenu::Nothing)];
         for (key, label, action) in [
             ("Cut", strings::CUT, "win.cut"),
             ("Copy", strings::COPY, "win.copy"),
@@ -369,10 +456,10 @@ impl CommandBar {
         ] {
             let button = icon_button(key, label, Some(action));
             button.add_css_class("explorer-appbar");
-            ordinary.append(&button);
+            items.push((button.upcast(), InMenu::Action(label, action)));
         }
-        let recycle_bin = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        recycle_bin.set_visible(false);
+        let ordinary = fitting(items);
+        let mut items = Vec::new();
         for (key, label, action) in [
             ("Actions.Delete", strings::EMPTY_RECYCLE_BIN, "win.empty-bin"),
             ("RestoreDeleted", strings::RESTORE_ALL, "win.restore-all"),
@@ -380,8 +467,10 @@ impl CommandBar {
         ] {
             let button = labelled_button(key, label, action);
             button.add_css_class("explorer-appbar-labelled");
-            recycle_bin.append(&button);
+            items.push((button.upcast(), InMenu::Action(label, action)));
         }
+        let recycle_bin = fitting(items);
+        recycle_bin.set_visible(false);
         let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         space.set_hexpand(true);
         let selection = menu(&[
@@ -422,11 +511,13 @@ impl CommandBar {
             None,
             &menu(&[(strings::HIDDEN_ITEMS, "win.show-hidden"), (strings::SHOW_DOT_FILES, "win.show-dot-files")]),
         );
+        // Files shows these without their labels (Toolbar.xaml: LabelPosition="Collapsed", MinWidth 46)
         let selection_button = menu_button("SelectMultiple", strings::SELECTION, &selection, false);
-        let sort_button = menu_button("Sorting", strings::SORT, &sort, true);
-        let layout_button = menu_button("IconLayout.Details", strings::LAYOUT, &layout, true);
+        let sort_button = menu_button("Sorting", strings::SORT, &sort, false);
+        let layout_button = menu_button("IconLayout.Details", strings::LAYOUT, &layout, false);
         for button in [&selection_button, &sort_button, &layout_button] {
             button.add_css_class("explorer-appbar-labelled");
+            button.add_css_class("explorer-appbar-options");
         }
         widget.append(&ordinary);
         widget.append(&recycle_bin);
@@ -468,6 +559,7 @@ impl StatusBar {
         widget.add_css_class("explorer-statusbar");
         let count = gtk::Label::new(None);
         let selected = gtk::Label::new(None);
+        selected.set_ellipsize(gtk::pango::EllipsizeMode::End);
         widget.append(&count);
         widget.append(&selected);
         Self { widget, count, selected }

@@ -211,9 +211,3 @@ pub fn popup(model: &impl IsA<gio::MenuModel>, keys: Keys, widget: &gtk::Widget,
         first.grab_focus();
     }
 }
-
-/// No keys shown (menus whose items have none).
-#[must_use]
-pub fn no_keys(_: &str, _: Option<&glib::Variant>) -> Option<String> {
-    None
-}

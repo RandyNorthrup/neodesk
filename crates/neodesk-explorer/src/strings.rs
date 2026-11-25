@@ -27,6 +27,15 @@ pub const EDIT_PATH: &str = "Edit path"; // resw: EditPath
 pub const STATUS_CENTER: &str = "Status center"; // resw: StatusCenter
 /// The status center button's ring, for a screen reader.
 pub const STATUS_RING: &str = "Status center progress ring"; // resw: StatusCenterProgressRing
+pub const KEY_ALT: &str = "Alt"; // resw: Key.Menu
+pub const KEY_CTRL: &str = "Ctrl"; // resw: Key.Control
+pub const KEY_SHIFT: &str = "Shift"; // resw: Key.Shift
+pub const KEY_ENTER: &str = "Enter"; // resw: Key.Enter
+pub const KEY_DELETE: &str = "Del"; // resw: Key.Delete
+pub const KEY_BACK: &str = "Backspace"; // resw: Key.Back
+pub const TOGGLE_SIDEBAR: &str = "Toggle the sidebar"; // resw: ToggleSidebar
+pub const SEE_MORE: &str = "See more"; // resw: SeeMore
+pub const CUSTOM: &str = "Custom"; // resw: Custom
 pub const NEW_TAB: &str = "New tab"; // resw: NewTab
 pub const CLOSE_TAB: &str = "Close tab"; // resw: CloseTab
 pub const NEW_FOLDER: &str = "New folder"; // resw: NewFolder

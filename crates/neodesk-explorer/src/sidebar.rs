@@ -58,7 +58,11 @@ pub struct Sidebar {
     entries: RefCell<Vec<Option<Entry>>>,
     folded: RefCell<HashSet<&'static str>>,
     services: RefCell<Option<Rc<Services>>>,
+    place: RefCell<Option<Place>>,
 }
+
+/// The class of the item that is where the window is.
+const CURRENT: &str = "explorer-current";
 
 /// A pointer position as a widget coordinate.
 #[allow(clippy::cast_possible_truncation)] // widget coordinates are far inside i32
@@ -107,6 +111,7 @@ impl Sidebar {
         let list = gtk::ListBox::new();
         list.add_css_class("explorer-sidebar");
         list.update_property(&[gtk::accessible::Property::Label("Sidebar")]);
+        list.set_selection_mode(gtk::SelectionMode::None); // moving the keyboard goes nowhere; Enter and a click do
         let widget = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list).build();
         widget.add_css_class("explorer-sidebar-pane");
         let sidebar = Rc::new(Self {
@@ -115,6 +120,7 @@ impl Sidebar {
             entries: RefCell::default(),
             folded: RefCell::default(),
             services: RefCell::default(),
+            place: RefCell::default(),
         });
         let (weak, host_weak) = (Rc::downgrade(&sidebar), Rc::downgrade(host));
         sidebar.list.connect_row_activated(move |_, row| {
@@ -250,20 +256,44 @@ impl Sidebar {
             }
         }
         self.entries.replace(entries);
+        self.mark();
     }
 
     /// Show `place` as the current item.
     pub fn select(&self, place: &Place) {
-        let wanted = match place {
-            Place::Home => Some(Entry::Home),
-            p if p.is_trash() => Some(Entry::RecycleBin),
-            Place::Folder(uri) => Some(Entry::Pinned(uri.clone())),
-            Place::Search { .. } => None,
+        self.place.replace(Some(place.clone()));
+        self.mark();
+    }
+
+    /// Mark the item that is the shown place, and only that.
+    fn mark(&self) {
+        let wanted = match self.place.borrow().as_ref() {
+            Some(Place::Home) => Some(Entry::Home),
+            Some(p) if p.is_trash() => Some(Entry::RecycleBin),
+            Some(Place::Folder(uri)) => Some(Entry::Pinned(uri.clone())),
+            Some(Place::Search { .. }) | None => None,
         };
-        let index = wanted.and_then(|w| self.entries.borrow().iter().position(|e| e.as_ref() == Some(&w)));
-        match index.and_then(|i| self.list.row_at_index(i32::try_from(i).unwrap_or(-1))) {
-            Some(row) => self.list.select_row(Some(&row)),
-            None => self.list.unselect_all(),
+        let entries = self.entries.borrow();
+        let current = wanted.and_then(|w| entries.iter().position(|e| e.as_ref() == Some(&w)));
+        for index in 0..entries.len() {
+            let Some(row) = i32::try_from(index).ok().and_then(|i| self.list.row_at_index(i)) else { continue };
+            let is_current = current == Some(index);
+            if is_current {
+                row.add_css_class(CURRENT);
+            } else {
+                row.remove_css_class(CURRENT);
+            }
+            row.update_state(&[gtk::accessible::State::Selected(Some(is_current))]);
+        }
+    }
+
+    /// Give the keyboard to the current item (or the first).
+    pub fn take_keyboard(&self) {
+        let rows = std::iter::successors(self.list.first_child(), gtk::Widget::next_sibling);
+        let mut rows: Vec<gtk::Widget> = rows.collect();
+        let at = rows.iter().position(|row| row.has_css_class(CURRENT)).unwrap_or(0);
+        if at < rows.len() {
+            rows.swap_remove(at).grab_focus();
         }
     }
 }

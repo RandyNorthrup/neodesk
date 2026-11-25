@@ -210,6 +210,15 @@ window.explorer gridview > child:focus:focus-visible {
   color: var(--nav-button-foreground);
 }
 
+/* A drop-down's own button takes its room, no more. */
+.explorer-nav-button > button,
+.explorer-crumb-ellipsis > button {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+}
+
 .explorer-nav-button:hover {
   background: var(--nav-button-background-hover);
   color: var(--nav-button-foreground-hover);
@@ -265,7 +274,7 @@ window.explorer gridview > child:focus:focus-visible {
 }
 
 .explorer-crumb-chevron,
-.explorer-crumb-ellipsis {
+.explorer-crumb-ellipsis > button {
   padding: var(--breadcrumb-chevron-padding);
   margin: var(--breadcrumb-chevron-margin);
   border-radius: var(--breadcrumb-chevron-radius);
@@ -287,8 +296,14 @@ window.explorer gridview > child:focus:focus-visible {
   color: var(--toolbar-commandbar-foreground);
 }
 
+/* Toolbar.xaml: the selection, sort and layout buttons show no label and are MinWidth 46. */
+.explorer-appbar-options > button {
+  min-width: calc(46px - 2 * var(--nav-bar-spacing));
+}
+
 /* XAML's AppBarButton counts its padding in the 48 its command bar gives it; GTK adds padding to min-height. */
 .explorer-appbar,
+.explorer-appbar-more > button,
 .explorer-appbar-labelled > button,
 button.explorer-appbar-labelled {
   min-height: calc(var(--appbar-button-compact-min-height) - 2 * var(--nav-bar-spacing));
@@ -299,6 +314,7 @@ button.explorer-appbar-labelled {
 }
 
 .explorer-appbar:hover,
+.explorer-appbar-more > button:hover,
 .explorer-appbar-labelled > button:hover,
 button.explorer-appbar-labelled:hover {
   background: var(--toolbar-button-background-hover);
@@ -320,6 +336,9 @@ button.explorer-appbar-labelled:disabled {
 .explorer-appbar-content > label {
   font-size: var(--appbar-button-label-size);
   margin: var(--appbar-button-label-right-margin);
+  /* WinUI's 16 above and 10 below centre a 16 high line in its 48; here the line is centred by its box */
+  margin-top: 0;
+  margin-bottom: 0;
 }
 
 .explorer-appbar-separator {
@@ -360,13 +379,27 @@ button.explorer-appbar-labelled:disabled {
   background: var(--sidebar-item-background-pressed);
 }
 
-.explorer-sidebar > row:selected {
-  background: var(--sidebar-item-background-selected);
-  box-shadow: inset var(--sidebar-item-indicator-width) 0 0 0 var(--sidebar-item-indicator-colour);
+/* SidebarStyles.xaml's SelectionIndicator: 3 by 16, rounded, in the middle of the item's height. */
+.explorer-sidebar > row.explorer-current {
+  background-color: var(--sidebar-item-background-selected);
+  box-shadow: inset 0 0 0 1px var(--sidebar-item-border-hover);
+  background-image: radial-gradient(circle at center, var(--sidebar-item-indicator-colour) 1.5px, transparent 1.5px),
+    linear-gradient(var(--sidebar-item-indicator-colour), var(--sidebar-item-indicator-colour)),
+    radial-gradient(circle at center, var(--sidebar-item-indicator-colour) 1.5px, transparent 1.5px);
+  background-size: 3px 3px, 3px 13px, 3px 3px;
+  background-repeat: no-repeat;
+  background-position: left calc(50% - 6.5px), left center, left calc(50% + 6.5px);
 }
 
-.explorer-sidebar > row:selected:hover {
-  background: var(--sidebar-item-background-selected-hover);
+.explorer-sidebar > row.explorer-current:hover {
+  background-color: var(--sidebar-item-background-selected-hover);
+}
+
+/* MinimalExpanded (SidebarView.xaml): the pane over the content of a narrow window, on Acrylic. */
+.explorer-sidebar-floating {
+  background: var(--AcrylicBackgroundFillColorDefaultBrush-TintColor);
+  border-radius: 0 var(--OverlayCornerRadius) var(--OverlayCornerRadius) 0;
+  box-shadow: 0 8px 16px alpha(black, 0.26);
 }
 
 .explorer-sidebar-item > image {
@@ -413,6 +446,11 @@ button.explorer-appbar-labelled:disabled {
   font-size: var(--details-column-font-size);
 }
 
+/* The first column's title is over the names: after the list's padding and the icons' column (the header grid's). */
+.explorer-details > header > button:first-child {
+  padding-left: 46px;
+}
+
 .explorer-details > listview > row,
 .explorer-grid > child {
   border-radius: var(--ControlCornerRadius);
@@ -424,10 +462,31 @@ button.explorer-appbar-labelled:disabled {
   background: var(--SubtleFillColorSecondaryBrush);
 }
 
-.explorer-details > listview > row:selected,
+/* A list's item has WinUI's selection indicator (ListViewItemSelectionIndicatorVisualEnabled; 3 by 16, 4 from the
+   edge) beside its content, which starts 16 in (DefaultListViewItemStyle's Padding). */
+.explorer-details > listview > row:selected {
+  background-color: var(--SubtleFillColorSecondaryBrush);
+  background-image: radial-gradient(circle at center, var(--sidebar-item-indicator-colour) 1.5px, transparent 1.5px),
+    linear-gradient(var(--sidebar-item-indicator-colour), var(--sidebar-item-indicator-colour)),
+    radial-gradient(circle at center, var(--sidebar-item-indicator-colour) 1.5px, transparent 1.5px);
+  background-size: 3px 3px, 3px 13px, 3px 3px;
+  background-repeat: no-repeat;
+  background-position: 4px calc(50% - 6.5px), 4px center, 4px calc(50% + 6.5px);
+}
+
+.explorer-details > listview > row > cell:first-child {
+  padding-left: 16px;
+}
+
+/* A Grid's item has the accent drawn round it (GridLayoutPage.xaml's LocalRegularItemContainerStyle: CornerRadius 8,
+   SelectedBorderThickness 2, SelectedBackground CardBackgroundFillColorDefaultBrush). */
+.explorer-grid > child {
+  border-radius: 8px;
+}
+
 .explorer-grid > child:selected {
-  background: var(--SubtleFillColorSecondaryBrush);
-  box-shadow: inset var(--sidebar-item-indicator-width) 0 0 0 var(--sidebar-item-indicator-colour);
+  background: var(--CardBackgroundFillColorDefaultBrush);
+  box-shadow: inset 0 0 0 2px var(--AccentFillColorDefaultBrush);
 }
 
 /* A row's height is its name cell's (views.rs: Files' computed row height), with no padding above or below it. */
@@ -494,6 +553,11 @@ window.explorer popover > contents {
   border: none;
   border-radius: var(--OverlayCornerRadius);
   color: var(--MenuFlyoutItemForeground);
+}
+
+/* MenuFlyoutPresenterThemePadding. */
+.explorer-menu {
+  padding: 2px 0;
 }
 
 /* With a pointer, as on the desktop, WinUI's menus take the narrow padding (MenuFlyoutItem's NarrowPadding state). */
@@ -571,11 +635,25 @@ window.explorer dropdown > button {
   padding: var(--ButtonPadding);
   border-style: solid;
   border-width: var(--ButtonBorderThemeThickness);
-  border-color: transparent;
+  border-color: var(--ControlStrokeColorDefaultBrush);
   border-radius: var(--ControlCornerRadius);
   background: var(--ButtonBackground);
   color: var(--ButtonForeground);
   font-weight: normal;
+}
+
+/* ButtonBorderBrush and ComboBoxBorderBrush are elevation borders: in light the edge below is the stronger one, in dark
+   the one above (ControlStrokeColorSecondary, 16 % and 9 %). */
+window.fluent-light.explorer-dialog button.text-button,
+window.fluent-light.explorer popover button.text-button,
+window.fluent-light.explorer dropdown > button {
+  border-bottom-color: color-mix(in srgb, var(--TextFillColorPrimaryBrush) 18%, transparent);
+}
+
+window.fluent-dark.explorer-dialog button.text-button,
+window.fluent-dark.explorer popover button.text-button,
+window.fluent-dark.explorer dropdown > button {
+  border-top-color: color-mix(in srgb, var(--TextFillColorPrimaryBrush) 9%, transparent);
 }
 
 window.explorer-dialog button.text-button:hover,
@@ -627,6 +705,28 @@ window.explorer checkbutton > check:checked {
   box-shadow: none;
 }
 
+.explorer-conflict-all,
+.explorer-conflict {
+  border-spacing: 12px;
+}
+
+.explorer-conflict {
+  padding: 12px 0;
+}
+
+.explorer-conflict-names {
+  border-spacing: 4px;
+}
+
+.explorer-conflict-way {
+  color: var(--AccentFillColorDefaultBrush);
+  font-size: 13px;
+}
+
+.explorer-dialog-line {
+  background: var(--DividerStrokeColorDefaultBrush);
+}
+
 /* ── Properties (GeneralPage.xaml, PropertiesStyles.xaml) ──────────────────────────────────────────────────────── */
 .explorer-properties-page {
   padding: var(--properties-page-padding);
@@ -664,6 +764,11 @@ window.explorer checkbutton > check:checked {
 
 .explorer-property-value {
   margin: var(--properties-name-margin);
+}
+
+.explorer-properties-buttons {
+  padding: var(--properties-page-padding);
+  padding-top: 0;
 }
 
 .explorer-properties-attributes,
@@ -728,11 +833,6 @@ window.explorer popover button.text-button.explorer-status-clear {
 
 .explorer-job > progressbar > trough > progress {
   background: var(--AccentFillColorDefaultBrush);
-}
-
-/* Files' own margin: the ring takes no more room than the icon it replaces. */
-.explorer-status-picture {
-  margin: -16px;
 }
 
 .explorer-status-ring {

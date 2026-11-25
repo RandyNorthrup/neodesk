@@ -18,6 +18,7 @@ mod jobs;
 mod menu;
 mod mica;
 mod model;
+mod overflow;
 mod properties;
 mod ring;
 mod services;
@@ -106,6 +107,18 @@ fn main() -> ExitCode {
     let accent = services.accent();
     style::install(&display, &accent);
     icons::register(&display);
+    let (shown, shared) = (display.clone(), Rc::downgrade(&services));
+    let shade = move || {
+        if let Some(services) = shared.upgrade() {
+            icons::follow_palette(&shown, services.palette.get() == services::Palette::Light);
+        }
+    };
+    shade();
+    services.listen(move |change| {
+        if change == services::Change::Theme {
+            shade();
+        }
+    });
     let explorer = app::Explorer::new(&app, Rc::clone(&services));
     let handlers = explorer.handlers();
     let server = Rc::clone(&listening);

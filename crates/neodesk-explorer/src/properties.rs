@@ -80,6 +80,23 @@ fn window_for(parent: &gtk::Window, title: &str) -> (gtk::Window, gtk::Box) {
     (window, content)
 }
 
+/// `content` in `window`, scrolled when it is taller than there is room for (a long location on a small screen), with
+/// `buttons` always below it.
+fn show_in(window: &gtk::Window, content: &gtk::Box, buttons: Option<&gtk::Box>) {
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .vexpand(true)
+        .child(content)
+        .build();
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    page.append(&scroller);
+    if let Some(buttons) = buttons {
+        page.append(buttons);
+    }
+    window.set_child(Some(&page));
+}
+
 /// A card of the page (Files' `GeneralPage.xaml`), at the end of `content`.
 fn card(content: &gtk::Box) -> gtk::Box {
     let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -148,7 +165,7 @@ pub fn show_items(parent: &gtk::Window, items: &[Rc<Item>]) {
             (strings::ACCESSED, first.accessed),
         ] {
             if let Some(value) = value {
-                grid_row(&grid, next(), label, &dates::long_label(now, Moment::local(value)));
+                grid_row(&grid, next(), label, &dates::short_label(now, Moment::local(value)));
             }
         }
     }
@@ -162,8 +179,7 @@ pub fn show_items(parent: &gtk::Window, items: &[Rc<Item>]) {
     let cancel = gtk::Button::with_label(strings::CANCEL);
     buttons.append(&ok);
     buttons.append(&cancel);
-    content.append(&buttons);
-    window.set_child(Some(&content));
+    show_in(&window, &content, Some(&buttons));
     let (closing, error_parent) = (window.downgrade(), parent.downgrade());
     ok.connect_clicked(move |_| {
         let mut failed = Vec::new();
@@ -273,6 +289,6 @@ pub fn show_drive(parent: &gtk::Window, drive: &DriveInfo) {
         grid.attach(&bar, 0, 5, 2, 1);
     }
     card(&content).append(&grid);
-    window.set_child(Some(&content));
+    show_in(&window, &content, None);
     window.present();
 }
