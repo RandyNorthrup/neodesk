@@ -3478,7 +3478,7 @@ DRILLS = [
         "window.explorer row:selected,\n",
         "",
         _pytest("tests/ui/test_explorer_look.py", "-k", "1-light"),
-        r"selected sidebar item text \(TextFillColorPrimaryBrush\)",
+        r"selected row text \(TextFillColorPrimaryBrush\)",
     ),
     Drill(
         "explorer-buttons-are-named",
@@ -3630,10 +3630,10 @@ DRILLS = [
         "explorer-sidebar-marks-the-place",
         "the sidebar marks where the window is and nothing else",
         "crates/neodesk-explorer/src/sidebar.rs",
-        "gtk::SelectionMode::None",
-        "gtk::SelectionMode::Single",
+        "let is_current = current == Some(index);",
+        "let is_current = current.is_some() && index > 0;",
         _pytest("tests/ui/test_explorer.py", "-k", "keyboard_after and command"),
-        r"nor marks another place",
+        r"the sidebar marks the place",
     ),
     Drill(
         "explorer-sidebar-over-content",

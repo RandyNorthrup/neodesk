@@ -413,7 +413,10 @@ def details(c: Check) -> None:
     c.size("status bar padding", text.x - status.x, c.spec.sides("statusbar-padding")[3])
     c.font("status bar", text, "statusbar-text-size")
     c.text("status bar", text, "statusbar-text-foreground")
-    pill(c, "details", next(b for b in rows if b.data["selected"]), 4, "SubtleFillColorSecondaryBrush")
+    chosen = next(b for b in rows if b.data["selected"])
+    pill(c, "details", chosen, 4, "SubtleFillColorSecondaryBrush")
+    said = next(b for b in s.boxes if b.data["node"] == "label" and b.inside(chosen))
+    c.text("selected row", said, "TextFillColorPrimaryBrush")
 
 
 def grid(c: Check) -> None:

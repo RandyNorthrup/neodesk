@@ -286,13 +286,13 @@ def test_the_cant_find_message_floats_and_there_is_one(tmp_path: Path) -> None:
         for path in (first, second):
             with pytest.raises(ipc.RemoteError, match="can't find"):
                 send(nest, "open", paths=[str(path)])
-            assert wait_for(lambda: len(clients(nest)) == 1), f"one message: {clients(nest)}"
             words = f"File Explorer can't find '{path}'."
 
             def told(said: str = words) -> bool:
                 return says(process, env, said)
 
             assert wait_for(told), words
+            assert len(clients(nest)) == 1, f"one message: {clients(nest)}"
         box = clients(nest)[0]
         assert box["floating"], f"it is a tile: {box}"
         width, height = box["size"]
