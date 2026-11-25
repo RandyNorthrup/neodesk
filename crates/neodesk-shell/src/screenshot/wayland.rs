@@ -28,6 +28,7 @@ use futures_channel::oneshot;
 use nix::poll::{PollFd, PollFlags, ppoll};
 use nix::sys::memfd::{MFdFlags, memfd_create};
 use nix::sys::time::TimeSpec;
+use nix::time::{ClockId, clock_gettime};
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child};
@@ -501,6 +502,40 @@ fn trace_step(copying: &Copying, step: &str) {
         let ms = copying.asked.elapsed().as_secs_f64() * 1000.0;
         glib::g_message!("neodesk-shell", "trace screenshot {}: {step} after {ms:.1} ms", copying.output);
     }
+}
+
+/// With `NEODESK_TRACE`, log when the compositor says it began the copy (the time its `ready` carries): the redraw and
+/// the output's commit before it, its drawing and the GPU's work after it.
+fn trace_began(copying: &Copying, stamp: Duration) {
+    if !crate::trace::enabled() {
+        return;
+    }
+    let (asked, now) = (copying.asked.elapsed(), clock_gettime(ClockId::CLOCK_MONOTONIC).map(Duration::from));
+    let began = now.ok().and_then(|now| began_after(asked, now, stamp));
+    let output = &copying.output;
+    match began.map(|began| began.as_secs_f64() * 1000.0) {
+        Some(ms) => {
+            glib::g_message!(
+                "neodesk-shell",
+                "trace screenshot {output}: the compositor began its copy after {ms:.1} ms"
+            );
+        }
+        None => {
+            glib::g_message!("neodesk-shell", "trace screenshot {output}: the compositor's time is on another clock")
+        }
+    }
+}
+
+/// How long after the copy was asked for (`asked` ago) a `stamp` on the monotonic clock, where it is `now`, lies. None
+/// when it does not lie between the two: the compositor's clock is another one (the protocol does not name it).
+fn began_after(asked: Duration, now: Duration, stamp: Duration) -> Option<Duration> {
+    asked.checked_sub(now.checked_sub(stamp)?)
+}
+
+/// The time a `ready` event carries.
+fn stamp((sec_hi, sec_lo, nsec): (u32, u32, u32)) -> Duration {
+    let seconds = Duration::from_secs((u64::from(sec_hi) << 32) | u64::from(sec_lo));
+    seconds.saturating_add(Duration::from_nanos(u64::from(nsec))) // whatever the compositor sends
 }
 
 /// Whether `problem` ends the connection. "Would block" does not: a read woken with nothing whole to read yet (it
@@ -1219,7 +1254,8 @@ enum Said {
     Gpu(u32, u32, u32),
     BufferDone,
     Inverted(bool),
-    Ready,
+    /// With the time it carries (seconds' high and low halves, nanoseconds).
+    Ready((u32, u32, u32)),
     Failed,
 }
 
@@ -1256,7 +1292,12 @@ impl State {
                     copying.y_invert = inverted;
                 }
             }
-            Said::Ready => self.ready(key),
+            Said::Ready(time) => {
+                if let Some(copying) = self.copying.get(&key) {
+                    trace_began(copying, stamp(time));
+                }
+                self.ready(key);
+            }
             Said::Failed => self.failed(key, handle),
         }
     }
@@ -1279,7 +1320,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, u64> for State {
             Event::Flags { flags } => {
                 Said::Inverted(matches!(flags, WEnum::Value(f) if f.contains(zwlr_screencopy_frame_v1::Flags::YInvert)))
             }
-            Event::Ready { .. } => Said::Ready,
+            Event::Ready { tv_sec_hi, tv_sec_lo, tv_nsec } => Said::Ready((tv_sec_hi, tv_sec_lo, tv_nsec)),
             Event::Failed => Said::Failed,
             _ => return,
         };
@@ -1304,7 +1345,7 @@ impl Dispatch<HyprlandToplevelExportFrameV1, u64> for State {
             Event::Flags { flags } => Said::Inverted(
                 matches!(flags, WEnum::Value(f) if f.contains(hyprland_toplevel_export_frame_v1::Flags::YInvert)),
             ),
-            Event::Ready { .. } => Said::Ready,
+            Event::Ready { tv_sec_hi, tv_sec_lo, tv_nsec } => Said::Ready((tv_sec_hi, tv_sec_lo, tv_nsec)),
             Event::Failed => Said::Failed,
             _ => return,
         };
@@ -1489,6 +1530,24 @@ mod tests {
         assert!(ended(&reset));
         let broken = WaylandError::Io(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
         assert!(ended(&broken));
+    }
+
+    #[test]
+    fn the_time_a_copy_began_is_counted_from_its_asking() {
+        let ms = Duration::from_millis;
+        // asked 30 ms ago, it is 1000 ms on the clock: asked at 970
+        assert_eq!(began_after(ms(30), ms(1000), ms(983)), Some(ms(13)));
+        assert_eq!(began_after(ms(30), ms(1000), ms(970)), Some(ms(0)));
+        assert_eq!(began_after(ms(30), ms(1000), ms(1000)), Some(ms(30)));
+        assert_eq!(began_after(ms(30), ms(1000), ms(969)), None, "before it was asked: another clock");
+        assert_eq!(began_after(ms(30), ms(1000), ms(1001)), None, "after it was ready: another clock");
+    }
+
+    #[test]
+    fn the_time_of_a_ready_event_is_read_whole() {
+        assert_eq!(stamp((0, 5, 250)), Duration::new(5, 250));
+        assert_eq!(stamp((1, 2, 999_999_999)), Duration::new((1 << 32) + 2, 999_999_999));
+        assert_eq!(stamp((u32::MAX, u32::MAX, u32::MAX)), Duration::MAX, "whatever is sent, nothing overflows");
     }
 
     #[test]
