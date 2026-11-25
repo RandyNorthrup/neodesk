@@ -7729,6 +7729,30 @@
       "ok": true,
       "seconds": 57.6,
       "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
+    },
+    "explorer-header-not-active": {
+      "name": "explorer-header-not-active",
+      "claim": "a column's title keeps its colour in a window that is not active",
+      "path": "crates/neodesk-explorer/src/style/explorer.css",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_look.py",
+        "-k",
+        "spec and 1-dark"
+      ],
+      "expected": "header of a window that is not active text",
+      "baseline_exit": 0,
+      "mutated_sha256": "dc07a62ef9afa0a7da119bacbcc2694436d63c873da940d7069686fe614b4cf1",
+      "mutated_exit": 1,
+      "observed": "header of a window that is not active text",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 231.2,
+      "source_revision": "77e296fa9d66811da9a9e489401df8ff5836c50c+uncommitted"
     }
   }
 }

@@ -3888,6 +3888,15 @@ DRILLS = [
         r"header over Date modified",
     ),
     Drill(
+        "explorer-header-not-active",
+        "a column's title keeps its colour in a window that is not active",
+        "crates/neodesk-explorer/src/style/explorer.css",
+        ".explorer-details > header > button:backdrop {\n  color: var(--TextFillColorTertiaryBrush);\n}\n",
+        "",
+        _pytest("tests/ui/test_explorer_look.py", "-k", "spec and 1-dark"),
+        r"header of a window that is not active text",
+    ),
+    Drill(
         "explorer-sizes-place",
         "sizes start where their column does",
         "crates/neodesk-explorer/src/views.rs",

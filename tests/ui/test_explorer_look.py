@@ -661,6 +661,8 @@ def conflict_dialog(c: Check) -> None:
             f"words for {what} end before the choice", [b.data["text"] for b in labels if b.right > choice.x - GAP], []
         )
     c.size("the choices' right edges line up", edges[0], edges[1])
+    title = s.label(s.node(s.one("explorer-details"), "header"), "Name")
+    c.text("header of a window that is not active", title, "TextFillColorTertiaryBrush")
     button = next(b for b in s.boxes if b.data["node"] == "button" and b.inside(line))
     edge = c.spec.over("ContentDialogTopOverlay")
     c.fill("a ComboBox's fill", button, (6, button.h / 2), "ContentDialogTopOverlay", "ButtonBackground")

@@ -457,6 +457,11 @@ button.explorer-appbar-labelled:disabled {
   font-weight: 600;
 }
 
+/* It is that in a window that is not active too (GTK has another colour for it). */
+.explorer-details > header > button:backdrop {
+  color: var(--TextFillColorTertiaryBrush);
+}
+
 /* The first column's is over the names: after the items' padding (16) and the icon (16), 2 before their own (10). */
 .explorer-details > header > button:first-child {
   padding-left: 40px;
