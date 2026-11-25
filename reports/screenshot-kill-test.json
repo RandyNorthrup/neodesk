@@ -1,0 +1,997 @@
+{
+ "what": "the shell killed with SIGKILL during whole-screen copies on one nested Hyprland 0.57.1 a run (debug build); hyprctl version and the same process checked after each",
+ "after_the_key_command_answered": [
+  {
+   "n": 0,
+   "delay_ms": 24.5,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 1,
+   "delay_ms": 9.8,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 2,
+   "delay_ms": 17.1,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 3,
+   "delay_ms": 26.1,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 4,
+   "delay_ms": 23.7,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 5,
+   "delay_ms": 36.7,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 6,
+   "delay_ms": 35.1,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 7,
+   "delay_ms": 39.2,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 8,
+   "delay_ms": 31.0,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 9,
+   "delay_ms": 13.9,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 10,
+   "delay_ms": 40.0,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 11,
+   "delay_ms": 2.4,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 12,
+   "delay_ms": 0.0,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 13,
+   "delay_ms": 10.6,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 14,
+   "delay_ms": 26.9,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 15,
+   "delay_ms": 31.8,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 16,
+   "delay_ms": 4.9,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 17,
+   "delay_ms": 18.0,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 18,
+   "delay_ms": 35.9,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 19,
+   "delay_ms": 14.7,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 20,
+   "delay_ms": 34.3,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 21,
+   "delay_ms": 27.8,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 22,
+   "delay_ms": 18.8,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 23,
+   "delay_ms": 5.7,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 24,
+   "delay_ms": 25.3,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 25,
+   "delay_ms": 1.6,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 26,
+   "delay_ms": 12.2,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 27,
+   "delay_ms": 22.9,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 28,
+   "delay_ms": 33.5,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 29,
+   "delay_ms": 30.2,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 30,
+   "delay_ms": 38.4,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 31,
+   "delay_ms": 13.1,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 32,
+   "delay_ms": 4.1,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 33,
+   "delay_ms": 28.6,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 34,
+   "delay_ms": 19.6,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 35,
+   "delay_ms": 15.5,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 36,
+   "delay_ms": 8.2,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 37,
+   "delay_ms": 3.3,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 38,
+   "delay_ms": 16.3,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 39,
+   "delay_ms": 21.2,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 40,
+   "delay_ms": 11.4,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 41,
+   "delay_ms": 0.8,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 42,
+   "delay_ms": 9.0,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 43,
+   "delay_ms": 22.0,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 44,
+   "delay_ms": 37.6,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 45,
+   "delay_ms": 6.5,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 46,
+   "delay_ms": 20.4,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 47,
+   "delay_ms": 32.7,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 48,
+   "delay_ms": 29.4,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 49,
+   "delay_ms": 7.3,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 50,
+   "delay_ms": 7.4,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 51,
+   "delay_ms": 3.6,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 52,
+   "delay_ms": 5.0,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 53,
+   "delay_ms": 6.6,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 54,
+   "delay_ms": 4.1,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 55,
+   "delay_ms": 0.8,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 56,
+   "delay_ms": 7.7,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 57,
+   "delay_ms": 3.0,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 58,
+   "delay_ms": 6.1,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 59,
+   "delay_ms": 1.7,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 60,
+   "delay_ms": 4.4,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 61,
+   "delay_ms": 6.9,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 62,
+   "delay_ms": 3.9,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 63,
+   "delay_ms": 6.3,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 64,
+   "delay_ms": 0.0,
+   "key": 0,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 65,
+   "delay_ms": 0.3,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 66,
+   "delay_ms": 3.3,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 67,
+   "delay_ms": 2.8,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 68,
+   "delay_ms": 7.2,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 69,
+   "delay_ms": 4.7,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 70,
+   "delay_ms": 2.5,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 71,
+   "delay_ms": 1.1,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 72,
+   "delay_ms": 0.6,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 73,
+   "delay_ms": 2.2,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 74,
+   "delay_ms": 1.4,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 75,
+   "delay_ms": 5.5,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 76,
+   "delay_ms": 5.8,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 77,
+   "delay_ms": 5.2,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 78,
+   "delay_ms": 1.9,
+   "key": 0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 79,
+   "delay_ms": 8.0,
+   "key": 0,
+   "copy_when_killed": "ready seen",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  }
+ ],
+ "as_soon_as_the_copy_was_asked": [
+  {
+   "n": 0,
+   "delay_ms": 1.7,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 1,
+   "delay_ms": 0.1,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 2,
+   "delay_ms": 2.6,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 3,
+   "delay_ms": 2.0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 4,
+   "delay_ms": 0.9,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 5,
+   "delay_ms": 0.4,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 6,
+   "delay_ms": 1.0,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 7,
+   "delay_ms": 0.5,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 8,
+   "delay_ms": 2.2,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 9,
+   "delay_ms": 1.5,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 10,
+   "delay_ms": 0.7,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 11,
+   "delay_ms": 0.3,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 12,
+   "delay_ms": 0.9,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 13,
+   "delay_ms": 0.7,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 14,
+   "delay_ms": 1.1,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 15,
+   "delay_ms": 0.1,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 16,
+   "delay_ms": 1.9,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 17,
+   "delay_ms": 2.0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 18,
+   "delay_ms": 2.3,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 19,
+   "delay_ms": 1.3,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 20,
+   "delay_ms": 1.5,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 21,
+   "delay_ms": 1.2,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 22,
+   "delay_ms": 2.1,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 23,
+   "delay_ms": 2.8,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 24,
+   "delay_ms": 0.6,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 25,
+   "delay_ms": 2.4,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 26,
+   "delay_ms": 2.7,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 27,
+   "delay_ms": 0.8,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 28,
+   "delay_ms": 2.3,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 29,
+   "delay_ms": 1.3,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 30,
+   "delay_ms": 1.8,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 31,
+   "delay_ms": 2.4,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 32,
+   "delay_ms": 0.2,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 33,
+   "delay_ms": 1.4,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 34,
+   "delay_ms": 1.2,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 35,
+   "delay_ms": 2.9,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 36,
+   "delay_ms": 2.8,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 37,
+   "delay_ms": 1.8,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 38,
+   "delay_ms": 2.1,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 39,
+   "delay_ms": 0.6,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 40,
+   "delay_ms": 0.4,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 41,
+   "delay_ms": 1.7,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 42,
+   "delay_ms": 1.0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 43,
+   "delay_ms": 2.9,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 44,
+   "delay_ms": 2.6,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 45,
+   "delay_ms": 2.5,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 46,
+   "delay_ms": 3.0,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 47,
+   "delay_ms": 1.6,
+   "copy_when_killed": "queued on the GPU",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 48,
+   "delay_ms": 0.0,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  },
+  {
+   "n": 49,
+   "delay_ms": 0.2,
+   "copy_when_killed": "asked",
+   "version": "Hyprland 0.57.1 built from branch v0.57.",
+   "same_hyprland": true
+  }
+ ]
+}

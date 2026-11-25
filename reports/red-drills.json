@@ -7217,14 +7217,14 @@
       ],
       "expected": "a copy was not urged on as its driver allows",
       "baseline_exit": 0,
-      "mutated_sha256": "45638ab256902d8b93d1015c9bfa41fd4883e2ce6a7b096b6d26a89af0de0629",
+      "mutated_sha256": "c41af1d1c78da90574f14bf31d24150a5a81f65a8613b1a9c905402edac29b84",
       "mutated_exit": 1,
       "observed": "a copy was not urged on as its driver allows",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 95.0,
-      "source_revision": "9089284c6681eab38d3ab06666ae0e7ecac45747+uncommitted"
+      "seconds": 422.5,
+      "source_revision": "4dcb0e1e8912c1b355de1b658b8b4afe370c923b+uncommitted"
     },
     "screenshot-urging-ends": {
       "name": "screenshot-urging-ends",
@@ -7273,6 +7273,78 @@
       "ok": true,
       "seconds": 19.1,
       "source_revision": "9089284c6681eab38d3ab06666ae0e7ecac45747+uncommitted"
+    },
+    "screenshot-copy-begun-is-traced": {
+      "name": "screenshot-copy-begun-is-traced",
+      "claim": "the trace says when the compositor began a copy, from the time its ready event carries",
+      "path": "crates/neodesk-shell/src/screenshot/wayland.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "screenshot"
+      ],
+      "expected": "the_time_a_copy_began_is_counted_from_its_asking",
+      "baseline_exit": 0,
+      "mutated_sha256": "86162c917d5274e8afd2fbb6bbd929dfa3234f71f2ea620e440d040492c4f2ea",
+      "mutated_exit": 101,
+      "observed": "the_time_a_copy_began_is_counted_from_its_asking",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 48.8,
+      "source_revision": "4dcb0e1e8912c1b355de1b658b8b4afe370c923b+uncommitted"
+    },
+    "screenshot-ready-time-cannot-overflow": {
+      "name": "screenshot-ready-time-cannot-overflow",
+      "claim": "no time a compositor sends with a ready event ends the capture thread",
+      "path": "crates/neodesk-shell/src/screenshot/wayland.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "screenshot"
+      ],
+      "expected": "overflow when adding durations",
+      "baseline_exit": 0,
+      "mutated_sha256": "a0336f3097eb41d374b611279088a28fc7b53b9601ea574a398cf67664a8d2ca",
+      "mutated_exit": 101,
+      "observed": "overflow when adding durations",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 17.1,
+      "source_revision": "4dcb0e1e8912c1b355de1b658b8b4afe370c923b+uncommitted"
+    },
+    "nest-waits-out-hyprlands-crash-at-exit": {
+      "name": "nest-waits-out-hyprlands-crash-at-exit",
+      "claim": "a nested Hyprland is stopped only once no share is running, and its crash fails the test",
+      "path": "tests/ui/hyprland_nest.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_screenshot.py",
+        "-k",
+        "right_after_a_copy"
+      ],
+      "expected": "the nested Hyprland crashed \\(signal 11\\)",
+      "baseline_exit": 0,
+      "mutated_sha256": "787b6eb8d29c3c8966023f583e9cea706268e5d8da2e5ef47653c393021710ee",
+      "mutated_exit": 1,
+      "observed": "the nested Hyprland crashed (signal 11)",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 384.5,
+      "source_revision": "4dcb0e1e8912c1b355de1b658b8b4afe370c923b+uncommitted"
     }
   }
 }
