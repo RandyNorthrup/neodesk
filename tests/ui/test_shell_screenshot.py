@@ -248,7 +248,8 @@ def test_each_output_keeps_a_spare_gpu_buffer_and_drops_it_with_the_output(tmp_p
         for count, mode in enumerate(("1920x1080", "1280x720", "1600x900"), start=1):
             rule = f'hl.monitor({{ output = "NEST-2", mode = "{mode}", position = "1280x0", scale = 1 }})'
             assert shell.hyprctl("eval", rule).strip() == "ok"
-            size = [int(v) for v in mode.split("x")]
+            width, height = (int(v) for v in mode.split("x"))
+            size = (width, height)
             assert wait_for(
                 lambda size=size: (
                     [  # type: ignore[misc]
@@ -264,7 +265,7 @@ def test_each_output_keeps_a_spare_gpu_buffer_and_drops_it_with_the_output(tmp_p
             before = still(shell, "NEST-2")
             shell.neodesk("screenshot", "screen")
             path = saved(shell, count)[-1]
-            assert rgba(path) == (*size, crop(before, (0, 0, *size))), f"at {mode}, of the new size"
+            assert rgba(path) == (width, height, crop(before, (0, 0, width, height))), f"at {mode}, of the new size"
             assert status(shell)["on_gpu"] is True
             assert wait_for(lambda: spares(shell) == 2), "the spares used are not made again"
         assert shell.hyprctl("output", "remove", "NEST-2").strip() == "ok"

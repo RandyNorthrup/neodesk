@@ -20,17 +20,20 @@ const DAMAGES: usize = 6;
 /// held the main loop for 30 to 45 ms (the key OSD's card, the switcher's views).
 const PARTS_PER_STEP: usize = 1;
 
-/// Draw `node` (the part of it in `view`) offscreen through `renderer`, so what that makes is made; whether it was
-/// drawn. Every drawing ahead goes through here: GTK draws no texture for a view that covers no pixel, nor through a
-/// renderer whose surface is gone (its output was unplugged or changed while the start-up work ran), and the bindings
-/// end the process on the texture that is not there.
-pub fn ahead(renderer: &gtk::gsk::Renderer, node: &gtk::gsk::RenderNode, view: Option<&gtk::graphene::Rect>) -> bool {
-    let bounds = view.copied().unwrap_or_else(|| node.bounds());
-    let drawable = renderer.is_realized() && bounds.width() > 0.0 && bounds.height() > 0.0;
-    if drawable {
+/// Draw `node` (the part of it in `view`) offscreen through `renderer`, so what that makes is made. Every drawing ahead
+/// goes through here: one that cannot be drawn ([`drawable`]) is left out.
+pub fn ahead(renderer: &gtk::gsk::Renderer, node: &gtk::gsk::RenderNode, view: Option<&gtk::graphene::Rect>) {
+    if drawable(renderer, node, view) {
         let _ = renderer.render_texture(node, view);
     }
-    drawable
+}
+
+/// Whether GTK makes a texture of `node` (or `view`): it makes none of a view that covers no pixel, nor through a
+/// renderer whose surface is gone (its output was unplugged or changed while the start-up work ran), and the bindings
+/// end the process on the texture that is not there.
+fn drawable(renderer: &gtk::gsk::Renderer, node: &gtk::gsk::RenderNode, view: Option<&gtk::graphene::Rect>) -> bool {
+    let bounds = view.copied().unwrap_or_else(|| node.bounds());
+    renderer.is_realized() && bounds.width() > 0.0 && bounds.height() > 0.0
 }
 
 /// Draw `root` (laid out and allocated, in a hidden window) and what is inside it through `renderer`: plain, cut
@@ -261,13 +264,13 @@ fn draw_widgets(widget: &gtk::Widget, origin: &gtk::Widget, snapshot: &gtk::Snap
 mod tests {
     use gtk::prelude::*;
 
-    use super::{ahead, damages, parts};
+    use super::{damages, drawable, parts};
 
     #[test]
     fn nothing_is_drawn_through_a_renderer_whose_surface_is_gone() {
         let node = gtk::gsk::ColorNode::new(&gtk::gdk::RGBA::WHITE, &gtk::graphene::Rect::new(0.0, 0.0, 1.0, 1.0));
         let renderer = gtk::gsk::CairoRenderer::new(); // not realized, as once its surface has gone
-        assert!(!ahead(renderer.upcast_ref(), node.upcast_ref(), None));
+        assert!(!drawable(renderer.upcast_ref(), node.upcast_ref(), None));
     }
 
     #[test]
