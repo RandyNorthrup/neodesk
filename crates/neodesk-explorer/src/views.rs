@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use neodesk_explorer_core::dates::{self, Moment};
-use neodesk_explorer_core::item::Item;
+use neodesk_explorer_core::item::{Item, THUMBNAIL_ATTRIBUTES, thumbnail_path};
 use neodesk_explorer_core::options::SortOption;
 use neodesk_explorer_core::size::{self, SizeUnit};
 
@@ -30,8 +30,8 @@ const GRID_LABEL_LINES: i32 = 2;
 pub const SMALLEST_ROW: i32 = 32;
 /// A Grid tile's width: the icon and room around it (its name wraps inside, ellipsised after two lines).
 pub const GRID_TILE_WIDTH: i32 = 112;
-/// The widest a window is taken to be when no monitor is known yet.
-const WIDEST_ASSUMED: i32 = 3840;
+/// The width the Grid is taken to have before it is sized.
+const GRID_WIDTH_UNSIZED: i32 = 1024;
 /// The size unit Files shows by default (Settings › Files & folders: binary).
 pub const SIZE_UNIT: SizeUnit = SizeUnit::Binary;
 
@@ -358,19 +358,32 @@ pub fn details<H: RowHost>(
     (view, made)
 }
 
-/// The most Grid columns any monitor's width holds. GTK keeps 30 rows of `max_columns` tiles made around the
-/// visible place whatever the real number of columns, so this must be a real bound: unbounded, the Grid made a
-/// tile for every item of a 10 000-item folder (each announced to screen readers, which took minutes).
-fn columns_that_fit() -> u32 {
-    let widest = gtk::gdk::Display::default().map_or(WIDEST_ASSUMED, |display| {
-        let monitors = display.monitors();
-        (0..monitors.n_items())
-            .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
-            .map(|m| m.geometry().width())
-            .max()
-            .unwrap_or(WIDEST_ASSUMED)
-    });
-    u32::try_from(widest / GRID_TILE_WIDTH).unwrap_or(1).max(1)
+/// The most Grid columns `width` holds. GTK keeps 30 rows of `max_columns` tiles made around the visible place whatever
+/// the real number of columns, so this must be a real bound: unbounded, the Grid made a tile for every item of a
+/// 10 000-item folder (each announced to screen readers, which took minutes).
+#[must_use]
+pub fn columns_that_fit(width: i32) -> u32 {
+    u32::try_from(width / GRID_TILE_WIDTH).unwrap_or(1).max(1)
+}
+
+/// Put `item`'s cached thumbnail, if it has one, in place of its icon, once it is found (by then the tile may show
+/// another item).
+fn show_thumbnail(image: &gtk::Image, list_item: &gtk::ListItem, item: &Rc<Item>) {
+    let (image, list_item, uri) = (image.downgrade(), list_item.downgrade(), item.uri.clone());
+    gio::File::for_uri(&uri).query_info_async(
+        THUMBNAIL_ATTRIBUTES,
+        gio::FileQueryInfoFlags::NONE,
+        glib::Priority::DEFAULT_IDLE,
+        gio::Cancellable::NONE,
+        move |info| {
+            let Some(path) = info.ok().as_ref().and_then(thumbnail_path) else { return };
+            if let (Some(image), Some(list_item)) = (image.upgrade(), list_item.upgrade())
+                && bound_item(&list_item).is_some_and(|item| item.uri == uri)
+            {
+                image.set_from_file(Some(path));
+            }
+        },
+    );
 }
 
 /// A Grid view over `selection`.
@@ -403,9 +416,9 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
         };
         let Some(image) = tile.first_child().and_downcast::<gtk::Image>() else { return };
         let Some(label) = image.next_sibling().and_downcast::<gtk::Label>() else { return };
-        match item.thumbnail.as_ref() {
-            Some(thumbnail) => image.set_from_file(Some(thumbnail)),
-            None => image.set_from_gicon(&icon_for(&item)),
+        image.set_from_gicon(&icon_for(&item));
+        if !item.is_dir {
+            show_thumbnail(&image, list_item, &item);
         }
         label.set_text(&item.name);
         tile.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
@@ -413,7 +426,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
     });
     let view = gtk::GridView::new(Some(selection.clone()), Some(factory));
     view.add_css_class("explorer-grid");
-    view.set_max_columns(columns_that_fit());
+    view.set_max_columns(columns_that_fit(GRID_WIDTH_UNSIZED)); // until it is sized (Tab::fit_columns)
     view.update_property(&[gtk::accessible::Property::Label(strings::GRID)]);
     view
 }

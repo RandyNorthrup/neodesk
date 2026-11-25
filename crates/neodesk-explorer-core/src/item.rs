@@ -18,11 +18,13 @@ use gio::prelude::*;
 /// What GIO is asked for when listing a folder: everything a row shows, nothing that needs the file's contents
 /// (`fast-content-type` guesses from the name, as a listing must not read every file).
 pub const LIST_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::edit-name,standard::type,\
-standard::is-hidden,standard::is-symlink,standard::is-backup,standard::size,standard::allocated-size,\
-standard::fast-content-type,standard::content-type,standard::icon,standard::symbolic-icon,standard::target-uri,\
+standard::is-hidden,standard::is-symlink,standard::size,\
+standard::fast-content-type,standard::content-type,standard::icon,standard::target-uri,\
 time::modified,time::modified-usec,time::created,time::created-usec,time::access,time::access-usec,\
-trash::orig-path,trash::deletion-date,thumbnail::path,thumbnail::failed,access::can-write,access::can-rename,\
-access::can-delete,access::can-trash";
+trash::orig-path,trash::deletion-date";
+/// What says where an item's thumbnail is. Not listed: it is looked up in the thumbnail cache, which costs as much as
+/// half of the rest together, and only the Grid's drawn tiles show one.
+pub const THUMBNAIL_ATTRIBUTES: &str = "thumbnail::path,thumbnail::failed";
 
 /// Files' word for a folder in the Type column (`Strings.Folder`).
 pub const FOLDER_TYPE: &str = "Folder";
@@ -64,8 +66,6 @@ pub struct Item {
     pub is_hidden: bool,
     /// Size in bytes (0 for folders).
     pub size: u64,
-    /// Space it takes on disk, in bytes.
-    pub allocated: u64,
     /// Modified, Unix microseconds.
     pub modified: Option<i64>,
     /// Created (birth time, where the filesystem records it), Unix microseconds.
@@ -82,12 +82,8 @@ pub struct Item {
     pub icon_names: Vec<String>,
     /// Where a shortcut, mount or Recycle Bin item really is (`standard::target-uri`).
     pub target_uri: Option<String>,
-    /// A cached thumbnail (`thumbnail::path`), when the shared cache has one.
-    pub thumbnail: Option<PathBuf>,
     /// Recycle Bin facts (only for `trash:///` items).
     pub trash: Option<TrashFacts>,
-    /// Whether it may be written to (the Read-only attribute is its absence).
-    pub can_write: bool,
 }
 
 impl Item {
@@ -109,10 +105,6 @@ impl Item {
             original_path: original.to_string(),
             deleted: info.deletion_date().map(|date| date.to_unix() * MICROS_PER_SECOND),
         });
-        let thumbnail = info
-            .attribute_byte_string("thumbnail::path")
-            .filter(|_| !info.boolean("thumbnail::failed"))
-            .map(|p| PathBuf::from(p.as_str()));
         let gio_hidden = info.is_hidden();
         let is_dot = raw_name.starts_with('.');
         Self {
@@ -125,7 +117,6 @@ impl Item {
             is_dot,
             is_hidden: gio_hidden && !is_dot,
             size: u64::try_from(info.size()).unwrap_or(0),
-            allocated: info.attribute_uint64("standard::allocated-size"),
             modified: time(info, "time::modified", "time::modified-usec"),
             created: time(info, "time::created", "time::created-usec"),
             accessed: time(info, "time::access", "time::access-usec"),
@@ -134,9 +125,7 @@ impl Item {
             content_type,
             icon_names: icon_names(info.icon().as_ref()),
             target_uri: attribute_string(info, "standard::target-uri"),
-            thumbnail,
             trash,
-            can_write: !info.has_attribute("access::can-write") || info.boolean("access::can-write"),
         }
     }
 
@@ -270,6 +259,14 @@ pub fn type_name(is_dir: bool, is_symlink: bool, content_type: &str, name: &str)
         .join(" ")
 }
 
+/// The cached thumbnail [`THUMBNAIL_ATTRIBUTES`] found, if the shared cache has one.
+#[must_use]
+pub fn thumbnail_path(info: &gio::FileInfo) -> Option<PathBuf> {
+    info.attribute_byte_string("thumbnail::path")
+        .filter(|_| !info.boolean("thumbnail::failed"))
+        .map(|p| PathBuf::from(p.as_str()))
+}
+
 fn target_is_dir(info: &gio::FileInfo) -> bool {
     info.content_type().is_some_and(|t| t == "inode/directory")
 }
@@ -323,7 +320,6 @@ mod tests {
         assert!(item.modified.is_some_and(|m| m > 0));
         assert_eq!(item.path.as_deref(), Some(dir.path().join("notes.txt").as_path()));
         assert!(item.uri.starts_with("file:///"));
-        assert!(item.can_write);
     }
 
     #[test]

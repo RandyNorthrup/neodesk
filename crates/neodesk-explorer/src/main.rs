@@ -9,6 +9,7 @@
 //! the display and the process ends so systemd starts a fresh one.
 
 mod app;
+mod boxes;
 mod chrome;
 mod dialogs;
 mod home;

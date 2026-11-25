@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! What is on screen and exactly where, for the look checks (AC-FILES-1-6): every shown widget of every File Explorer
+//! window, dialog and menu with its style classes, its box, its text's font and colour. The accessibility tree has
+//! only what a screen reader is told; the rules about sizes, spacing and text are about the boxes themselves.
+
+use gtk::pango;
+use gtk::prelude::*;
+use serde_json::{Value, json};
+
+/// Every shown widget, outermost first. A box is in its own surface's logical pixels; `surface` says which surface,
+/// and `at` where that surface is in its window's (a menu is a surface of its own).
+#[must_use]
+pub fn all() -> Value {
+    let mut found = Vec::new();
+    for window in gtk::Window::list_toplevels() {
+        if let Some(window) = window.downcast_ref::<gtk::Window>()
+            && window.is_mapped()
+        {
+            let title = window.title().map(|t| t.to_string()).unwrap_or_default();
+            walk(window.upcast_ref(), &title, 0, &mut found);
+        }
+    }
+    Value::Array(found)
+}
+
+fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>) {
+    if !widget.is_mapped() || !widget.is_visible() {
+        return;
+    }
+    if let Some(native) = widget.native()
+        && let Some(bounds) = widget.compute_bounds(&native)
+    {
+        let (left, top) = native.surface_transform();
+        let popup = native.surface().and_downcast::<gtk::gdk::Popup>();
+        let at = popup.map_or((0, 0), |p| (p.position_x(), p.position_y()));
+        let label = widget.downcast_ref::<gtk::Label>();
+        let font = label.and_then(font_of);
+        let color = widget.color();
+        found.push(json!({
+            "window": window,
+            "popup": native.is::<gtk::Popover>(),
+            "at": [at.0, at.1],
+            "depth": depth,
+            "kind": widget.type_().name(),
+            "node": widget.css_name().as_str(),
+            "classes": widget.css_classes().iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "box": [
+                f64::from(bounds.x()) + left, f64::from(bounds.y()) + top,
+                f64::from(bounds.width()), f64::from(bounds.height()),
+            ],
+            "text": label.map(|l| l.text().to_string()),
+            "font_px": font.map(|(size, _)| size),
+            "font_weight": font.map(|(_, weight)| weight),
+            "color": [color.red(), color.green(), color.blue(), color.alpha()],
+            "opacity": widget.opacity(),
+            "icon_px": widget.downcast_ref::<gtk::Image>().map(gtk::Image::pixel_size),
+            "selected": widget.state_flags().contains(gtk::StateFlags::SELECTED),
+            "sensitive": widget.is_sensitive(),
+        }));
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        walk(&next, window, depth + 1, found);
+        child = next.next_sibling();
+    }
+}
+
+/// The font a label is drawn with: its size in pixels and its weight.
+fn font_of(label: &gtk::Label) -> Option<(f64, i32)> {
+    let font = label.pango_context().font_description()?;
+    let size = f64::from(font.size()) / f64::from(pango::SCALE);
+    let pixels = if font.is_size_absolute() { size } else { size * pangocairo_resolution(label) / POINTS_PER_INCH };
+    Some((pixels, glib::translate::IntoGlib::into_glib(font.weight())))
+}
+
+const POINTS_PER_INCH: f64 = 72.0;
+const DEFAULT_DPI: f64 = 96.0;
+
+/// The text resolution GTK lays `label` out at.
+fn pangocairo_resolution(label: &gtk::Label) -> f64 {
+    let dpi = label.settings().gtk_xft_dpi();
+    if dpi > 0 { f64::from(dpi) / f64::from(pango::SCALE) } else { DEFAULT_DPI }
+}

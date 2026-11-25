@@ -199,9 +199,25 @@ impl Tab {
             }
             None
         });
+        let weak = Rc::downgrade(&tab);
+        tab.scroller.hadjustment().connect_page_size_notify(move |_| {
+            if let Some(tab) = weak.upgrade() {
+                tab.fit_columns();
+            }
+        });
         tab.background_menu();
         tab.type_ahead();
         tab
+    }
+
+    /// Let the Grid have as many columns as the page is wide, and no more ([`views::columns_that_fit`]).
+    fn fit_columns(&self) {
+        let width = self.page.width();
+        if width > 0
+            && let Some(grid) = self.grid.borrow().as_ref()
+        {
+            grid.set_max_columns(views::columns_that_fit(width));
+        }
     }
 
     /// Take the keyboard back when the widget that had it was just removed (the focused row's file went away). GTK
@@ -420,6 +436,7 @@ impl Tab {
     /// styles of all of them), which made a 10 000-item folder take half a minute to list in Details.
     fn show_view(&self) {
         let shown = self.layout.get();
+        self.fit_columns();
         if let Some((view, _, _)) = self.details.borrow().as_ref() {
             view.set_model((shown == Layout::Details).then_some(&self.selection));
         }

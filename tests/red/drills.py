@@ -3493,10 +3493,10 @@ DRILLS = [
     ),
     Drill(
         "explorer-grid-columns-bounded",
-        "the Grid's most columns is what a monitor holds (GTK keeps 30 rows of that many tiles made)",
+        "the Grid's most columns is what its page holds (GTK keeps 30 rows of that many tiles made)",
         "crates/neodesk-explorer/src/views.rs",
-        "    view.set_max_columns(columns_that_fit());",
-        "    view.set_max_columns(u32::MAX >> 16);",
+        "    u32::try_from(width / GRID_TILE_WIDTH).unwrap_or(1).max(1)",
+        "    u32::try_from(width).map_or(1, |_| u32::MAX >> 16)",
         _pytest("tests/ui/test_explorer.py", "-k", "large_folder_in_grid"),
         r"tiles made for 2000 items",
     ),

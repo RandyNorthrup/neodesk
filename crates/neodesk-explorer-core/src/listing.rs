@@ -7,11 +7,14 @@
 
 use gio::prelude::*;
 
+use std::time::{Duration, Instant};
+
 use crate::item::{Item, LIST_ATTRIBUTES};
 use crate::trash;
 
-/// Items per later chunk: a 10 000-item folder arrives in a handful.
-pub const CHUNK: i32 = 2000;
+/// After the first chunk, what has been read is handed over this often: each chunk is sorted in with what is there and
+/// laid out, so a folder read in well under a second is handed over in one or two, and a slow one keeps growing.
+const LATER: Duration = Duration::from_millis(400);
 
 /// Why a folder could not be listed, in the words File Explorer shows (VIEW-11).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,14 +75,15 @@ pub fn list(
         .enumerate_children(LIST_ATTRIBUTES, gio::FileQueryInfoFlags::NONE, Some(cancellable))
         .map_err(|err| list_error(folder, &err))?;
     let mut total = 0;
-    let size = usize::try_from(CHUNK).unwrap_or(1);
     let first = first.max(1);
     let mut batch = Vec::with_capacity(first);
+    let mut sent = Instant::now();
     while let Some(info) = enumerator.next_file(Some(cancellable)).map_err(|err| list_error(folder, &err))? {
         batch.push(Item::from_info(&enumerator.child(&info), &info));
-        if batch.len() == if total == 0 { first } else { size } {
+        if if total == 0 { batch.len() == first } else { sent.elapsed() >= LATER } {
             total += batch.len();
-            chunk(std::mem::replace(&mut batch, Vec::with_capacity(size)));
+            chunk(std::mem::take(&mut batch));
+            sent = Instant::now();
         }
     }
     if !batch.is_empty() {
@@ -109,7 +113,7 @@ mod tests {
     fn a_large_folder_arrives_in_chunks_and_completely() {
         const FIRST: usize = 40;
         let dir = tempfile::tempdir().unwrap();
-        let count = usize::try_from(CHUNK).unwrap() * 2 + 7;
+        let count = 4007;
         for i in 0..count {
             std::fs::write(dir.path().join(format!("f{i}.txt")), b"").unwrap();
         }
@@ -118,9 +122,8 @@ mod tests {
             list(&gio::File::for_path(dir.path()), &gio::Cancellable::new(), FIRST, |c| chunks.push(c.len())).unwrap();
         assert_eq!(listed, count);
         assert_eq!(chunks.iter().sum::<usize>(), count);
-        assert!(chunks.len() >= 3, "{chunks:?}");
         assert_eq!(chunks[0], FIRST, "the first chunk is the size asked for (a screenful)");
-        assert_eq!(chunks[1], usize::try_from(CHUNK).unwrap());
+        assert!(chunks.len() <= 4, "a folder read at once is not handed over bit by bit: {chunks:?}");
     }
 
     #[test]

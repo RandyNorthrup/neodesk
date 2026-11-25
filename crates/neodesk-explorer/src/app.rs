@@ -340,6 +340,7 @@ impl Explorer {
                 explorer.open(&paths, started).map(|()| json!({"opened": true}))
             }),
         );
+        handlers.insert("boxes".to_owned(), Box::new(|_| Ok(crate::boxes::all())));
         let weak = Rc::downgrade(self);
         handlers.insert(
             "stats".to_owned(),
