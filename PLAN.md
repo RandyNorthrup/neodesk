@@ -295,8 +295,10 @@ Progress:
   (p = 0.19, within the noise; without each block's first opening p95 41.1 to 48.8, longer). What is left: 4 to 34 ms
   before Hyprland queues the copy (it redraws the monitor), the GPU's part a steady 6.7. One first opening of the old
   build took 319.6 ms (copy 309), unexplained. Nested test Hyprlands that crash do so in their own exit within 500 ms of a
-  copy (16 of 16 cores; not our client by reading, kill-in-mid-copy test open). **Open:** the live p95 and worst on a quiet
-  machine (budget 50 ms), the first opening included; experiments planned: orb still, CPU clock, paging, `ready` time;
+  copy (16 of 16 cores): the nest now waits 0.6 s first (workaround, dropped when Hyprland fixes it) and a crash fails the test. Our
+  shell killed in mid-copy, 130 of 130 times Hyprland lived (nested, debug build, whole screen; 20 before the copy was
+  queued; not a window copy, two outputs or a busy GPU; `reports/screenshot-kill-test.json`). **Open:** the live p95 and worst on a quiet
+  machine (budget 50 ms), the first opening included; experiments planned: orb still, CPU clock, paging, `ready` time (the trace line is built, c9598b0; not run live);
   the other surfaces re-measured so.
 - **The orb stops when not seen** (owner, 2026-11-24): no frame while its output is off, the session is locked or a
   fullscreen window covers it (`neodesk_services::compositor::sight`); one frame already under way may still be
