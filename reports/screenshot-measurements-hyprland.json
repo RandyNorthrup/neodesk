@@ -1,0 +1,35 @@
+{
+  "build": "release",
+  "compositor": "hyprland",
+  "rounds": 20,
+  "outputs": 1,
+  "load_at_start": 1.36,
+  "idle_before": {
+    "cpu_percent": 5.2,
+    "wakeups_per_s": 86.3,
+    "capture_thread_wakeups": 0
+  },
+  "anon_kib_before": 55504,
+  "first_key_ms": 16.6,
+  "load_before_pause_key": 1.45,
+  "after_pause_at_most_ms": 43.5,
+  "worst_before_pause_ms": 43.5,
+  "key_to_overlay": {
+    "count": 21,
+    "median_ms": 24.6,
+    "p95_ms": 41.6,
+    "worst_ms": 43.5
+  },
+  "load_after_keys": 1.45,
+  "on_gpu": true,
+  "anon_kib_after_captures": 58916,
+  "anon_kib_growth": 3412,
+  "load_before_idle_after": 1.42,
+  "idle_after": {
+    "cpu_percent": 3.8,
+    "wakeups_per_s": 68.6,
+    "capture_thread_wakeups": 0
+  },
+  "load_at_end": 1.43,
+  "captures": 41
+}

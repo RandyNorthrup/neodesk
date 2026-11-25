@@ -44,6 +44,8 @@ bitflags.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 wayland-protocols-misc.workspace = true
+# examples/copy_probe.rs: ext-image-copy-capture
+wayland-protocols = { workspace = true, features = ["staging"] }
 
 [lints]
 workspace = true

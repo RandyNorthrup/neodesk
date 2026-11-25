@@ -275,6 +275,39 @@ Progress:
   every opening (127–308 ms of a core during the first frame), now only when a browser's files change and after the
   first frame; the key's start time had 10 ms resolution, now stamped in `main`. GTK 4.24.1's AT-SPI root crash
   (fixed upstream in 21d3eb76, after 4.24.1) is guarded; `tests/ui/test_gtk_atspi_crash.py` says when to drop it.
+- **Screenshots and recording** (2026-11-23 and 24, step 8, AC-ENV-SCREENSHOT): built in the desktop process to the
+  design agreed (`docs/native/screenshots.md`): capture over wlr-screencopy, a window alone over Hyprland's toplevel
+  export, one file per screen, freehand lasso, thumbnail, clipboard over wlr-data-control, recording by wf-recorder
+  with the bar's indicator. 21 scenarios, 30 goldens, drills `screenshot-*`. The copy stays on the GPU (`9c93eb0`:
+  tiled buffers in a layout Hyprland and GTK share, a spare per output: +16 MB at 2560×1600, read back only to save).
+  Hyprland ends a share 500 ms after its last copy and redraws the whole monitor for the next, so the copy itself is
+  10.8 ms at best on nested Hyprland (tiled; 18.8 linear, 38.3 through memory; other protocols no gain). Nested
+  Hyprland p95 key to overlay 41.6 ms (load 1.4). Live, `1df3430`: median 54, p95 78.5 ms. Live, `9c93eb0`, at load 1.4 to 2.1: median 21.1,
+  p95 32.0 ms (21 openings); but first openings after start 38 to 59 ms at load 1.0 to 1.6, and 20 to 30 ms traced at
+  1.7 to 2.6: a busy machine keeps its clocks up and may flatter a timing. Suppressions (Rust):
+  `unsafe_code` in `gpu.rs` (libgbm, GTK's DMA-BUF builder) and `record.rs` (PR_SET_PDEATHSIG);
+  `examples/copy_probe.rs` allows `unwrap_used`, `expect_used`, `print_stdout`, `missing_docs`. **Open:** the live
+  p95 on a quiet machine (load ≤ 0.6, budget 50 ms), the first opening included; the other surfaces re-measured so.
+- **The orb stops when not seen** (owner, 2026-11-24): no frame while its output is off, the session is locked or a
+  fullscreen window covers it (`neodesk_services::compositor::sight`); one frame already under way may still be
+  drawn. Unseen 0.07–0.2 % CPU and under 1 wakeup/s, seen 2–5 % and 87–102/s. Live: frames frozen with the screen
+  off, resumed with it on.
+- **Glass on a light backdrop** (2026-11-23, AC-GLASS-1): an audit of every surface and state on a nested Hyprland
+  with the owner's blur (`tests/ui/test_glass.py`, `reports/glass-audit.json`, drills `glass-*`). The power menu is
+  frosted (a deliberate difference from fuzzel, owner); the goldens of All applications and the launcher's results
+  were regenerated from the reference. `glass_blur` starts at 10, the lowest that frosts (9 and below clear on
+  Hyprland 0.57.1), lower values read as 10 with a warning; checked controls take the theme's accent.
+- **Defects found live, closed** (2026-11-23 and 24): Display's Brightness shows only for the screen its backlight
+  lights; Keep awake is one setting across the bar and Settings (the unit `keep-awake.service`); Settings' idle
+  commands named `dpms("off")`, which Hyprland 0.57 reads as a toggle, so waking a lit screen turned it off (both
+  implementations, `tests/ui/test_idle_screen.py`; a `hypridle.conf` written earlier keeps the old commands until its
+  next change); a monitor changed during start aborted the desktop process (introduced in `1df3430`, fixed in
+  `9c93eb0`: every drawing ahead goes through `ui/rehearse.rs` `ahead`).
+- **Memory and start-up** (2026-11-23): pictures live once, on the GPU; freed memory goes back after each burst; the
+  icon theme is indexed and the GL driver loaded beside the main thread; first drawings come in parts (longest step
+  43 → 34 ms). Key to screen after start (load 1.25–1.49): 137–293 ms at 0.2 s, 4–68 at 0.5 s, 8–27 at 1 s. Live
+  memory at the GPU-picture build: 65.5 MB anonymous after start, 86.8 after use. **Open:** steps over 10 ms are
+  first-use GL program compiles; the first 0.55 s waits for GTK's own icon index.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
   `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,
@@ -293,9 +326,7 @@ Progress:
   Acer V226HQL to scale 1 with the keep-or-revert prompt, the rule was saved and the Super-tap binding survived
   (the second-store defect, fixed in 736d3fe). Settings key to screen, 16 openings at load ~3: median 29.4 ms, p95
   69.2 ms (to re-measure at idle). Memory after the GPU-picture work, live: 65.5 MB anonymous after start, 86.8 MB
-  after use (budget 100). **Open defect (both implementations):** Display's Brightness row controls the built-in
-  backlight but sits under "Which screen the settings below change", so with an external screen selected it reads
-  as that screen's brightness; show it only for the screen it changes (or name it), with a test.
+  after use (budget 100).
 - **Step 4, wave 2** (2026-11-22): the key OSD (with its no-desktop fallback), the power menu (fuzzel's rendering
   through the same C libraries) and the window switcher are native and certified against the Python (goldens,
   outside-in behaviour, conformance, red drills); the Python helper serves only Settings. Live fixes: one shared list
@@ -1919,7 +1950,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-ENVIRONMENT",
       "given": "The screenshot and recording keys (design agreed with the owner 2026-11-23, docs/native/screenshots.md): Alt+Shift+Super+3 full screen, Alt+Shift+Super+4 region (Space switches to window pick), Alt+Shift+Super+5 or Print Screen the toolbar; Shift+Super+N keeps moving windows to workspace N",
       "when": "A capture is taken in each mode (full screen, active window, rectangle region, freehand lasso) or a recording (full screen, window or region; audio none, system, microphone or both, chosen in the toolbar and remembered) is started and stopped",
-      "then": "the image (lasso: cut to the drawn outline, transparent outside) or video is saved to ~/Pictures/Screenshots and the image copied to the clipboard; a macOS-style thumbnail floats bottom-right for a few seconds (click opens it, drag drops it into an app, swipe discards it); selection is pixel-exact at every scale and across monitors; a recording shows an indicator in the bar that stops it; nothing is captured without the owner's key; key to selection overlay within 50 ms",
+      "then": "the image (lasso: cut to the drawn outline, transparent outside) or video is saved to ~/Pictures/Screenshots and the image copied to the clipboard; a macOS-style thumbnail floats bottom-right for a few seconds (click opens it, drag drops it into an app, swipe discards it); a window is captured alone, whatever overlaps it, and \"All screens\" saves one file per screen (owner, 2026-11-24); selection is pixel-exact at every scale and across monitors; a recording shows an indicator in the bar that stops it; nothing is captured without the owner's key; key to selection overlay within 50 ms",
       "checks": [
         "behavior",
         "red"
@@ -2517,6 +2548,18 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "given": "The native bar, certified identical to the Python bar",
       "when": "It shows Bluetooth, the network, the volume and the battery",
       "then": "they are drawn as macOS-style icons per docs/native/bar-icons.md (owner, 2026-11-22): battery and volume with their percentage left of the icon, Wi-Fi as a signal-strength fan with the name in the tooltip, Bluetooth as the rune with state by look, charging bolt, red fill at 20 % and below, muted slash; original vector drawings in the theme's colours, crisp at 1x and 2x, a pixel golden per state in every theme, and an accessible name stating each state",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-GLASS-1",
+      "requirement": "REQ-DESKTOP",
+      "given": "A light, detailed wallpaper on Hyprland with the owner's blur (frosted blur: owner, 2026-11-23)",
+      "when": "Any surface or state is open",
+      "then": "no glass lets the wallpaper's detail through (sharp share ≤ 0.20; frosted panels measure 0.00 to 0.06); nothing is drawn or blurred outside the panels, except the agent prompt's dim of the whole screen; no panel covers the resting orb; only that state's layer surfaces are mapped",
       "checks": [
         "behavior",
         "red"
@@ -3808,7 +3851,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-DESK-2",
         "AC-DESK-3",
         "AC-DESK-4",
-        "AC-DESK-5"
+        "AC-DESK-5",
+        "AC-GLASS-1"
       ],
       "depends_on": [
         "TASK-M6-SHELL"

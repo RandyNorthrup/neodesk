@@ -18,8 +18,9 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -65,6 +66,12 @@ const THREAD_NAME: &str = "neodesk-screen";
 const DRI: &str = "/dev/dri";
 const RENDER_NODE_PREFIX: &str = "renderD";
 const SYS_CHAR_DEVICES: &str = "/sys/dev/char";
+/// The spare buffers a copy used are replaced this long after it: past the overlay's opening.
+const RESPARE: Duration = Duration::from_millis(500);
+/// Bytes a pixel, in every format the screen is copied in.
+const PIXEL_BYTES: u32 = 4;
+/// linux-dmabuf's version that lists the layouts it takes one by one (`modifier`, gone in version 4).
+const DMABUF_LISTING_VERSION: u32 = 3;
 /// The size of the buffer a first drawing of a GPU picture is rehearsed with (warm-up), pixels.
 const REHEARSAL_PX: u32 = 16;
 /// The DRM fourcc codes (`drm_fourcc.h`) of the 8- and 10-bit formats outputs are copied in, and their byte layout.
@@ -118,7 +125,7 @@ pub fn read_back(buffer: &Dmabuf, layout: Layout) -> Result<(Pixels, bool), Stri
 
 fn read_gpu(buffer: &Dmabuf, layout: Layout, y_invert: bool) -> Result<(Pixels, bool), String> {
     let raw = gpu::read(buffer)?;
-    let (width, height, stride) = (buffer.width, buffer.height, buffer.stride);
+    let (width, height, stride) = (buffer.width, buffer.height, buffer.width * PIXEL_BYTES);
     pixels::shown(raw, Buffer { width, height, stride, layout, y_invert, transform: Transform::default() })
 }
 
@@ -159,6 +166,8 @@ pub struct Client {
     wake: UnixStream,
     /// Cleared when the thread ends (the compositor closed the connection): a new client is then made.
     alive: Arc<AtomicBool>,
+    /// How many outputs have a spare buffer ready.
+    spares: Arc<AtomicUsize>,
 }
 
 /// Clears the thread's `alive` flag when the thread ends, however it ends.
@@ -179,30 +188,39 @@ pub fn window_handle(address: &str) -> Option<u32> {
 }
 
 impl Client {
-    /// Start the thread and connect (`WAYLAND_DISPLAY`); nothing is captured until asked.
+    /// Start the thread and connect (`WAYLAND_DISPLAY`); nothing is captured until asked. `shown` is what the pictures'
+    /// drawer takes (DRM fourccs and modifiers).
     ///
     /// # Errors
     /// The thread or its wake-up socket could not be made.
-    pub fn start() -> Result<Self, String> {
+    pub fn start(shown: Vec<(u32, u64)>) -> Result<Self, String> {
         let (wake, woken) = UnixStream::pair().map_err(|err| format!("no wake-up socket: {err}"))?;
         woken.set_nonblocking(true).map_err(|err| err.to_string())?;
         let (commands, received) = mpsc::channel();
         let alive = Arc::new(AtomicBool::new(true));
         let ending = Ending(Arc::clone(&alive));
+        let spares = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&spares);
         std::thread::Builder::new()
             .name(THREAD_NAME.to_owned())
             .spawn(move || {
                 let _ending = ending;
-                run(&received, &woken);
+                run(&received, &woken, State { shown, counted, ..State::default() });
             })
             .map_err(|err| format!("no capture thread: {err}"))?;
-        Ok(Self { commands, wake, alive })
+        Ok(Self { commands, wake, alive, spares })
     }
 
     /// Whether its thread and connection are still there.
     #[must_use]
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
+    }
+
+    /// How many outputs have a spare buffer ready for their next copy.
+    #[must_use]
+    pub fn spares(&self) -> usize {
+        self.spares.load(Ordering::SeqCst)
     }
 
     fn send(&self, command: Command) -> Result<(), String> {
@@ -272,6 +290,37 @@ struct Output {
     proxy: wl_output::WlOutput,
     name: String,
     transform: Transform,
+    /// Its mode, in pixels.
+    size: Option<(u32, u32)>,
+    /// A buffer ready for its next copy (a key does not wait for 16 MB to be allocated: 2 to 12 ms).
+    spare: Option<Spare>,
+}
+
+/// A GPU buffer ready for an output's next copy.
+struct Spare {
+    buffer: Dmabuf,
+    layout: Layout,
+    /// What the compositor made of it (None until it has).
+    made: Option<wl_buffer::WlBuffer>,
+}
+
+impl Spare {
+    fn fits(&self, code: u32, width: u32, height: u32) -> bool {
+        (self.buffer.fourcc, self.buffer.width, self.buffer.height) == (code, width, height)
+    }
+
+    fn destroy(self) {
+        if let Some(made) = self.made {
+            made.destroy();
+        }
+    }
+}
+
+/// Which buffer the compositor is asked to make a `wl_buffer` of: a copy's, or an output's spare.
+#[derive(Clone, Copy)]
+enum Making {
+    Copy(u64),
+    Spare(u32),
 }
 
 /// What is being copied: an output (wlr-screencopy) or one window (Hyprland's toplevel export).
@@ -332,7 +381,7 @@ struct Copying {
     y_invert: bool,
     result: Option<Result<Picture, String>>,
     /// When it was asked for (`NEODESK_TRACE` logs how long each step took).
-    asked: std::time::Instant,
+    asked: Instant,
 }
 
 struct Capture {
@@ -354,6 +403,11 @@ struct State {
     screencopy_version: u32,
     export: Option<HyprlandToplevelExportManagerV1>,
     dmabuf: Option<ZwpLinuxDmabufV1>,
+    /// The layouts the compositor takes, and those the pictures' drawer does (fourcc, modifier).
+    taken: Vec<(u32, u64)>,
+    shown: Vec<(u32, u64)>,
+    /// The format outputs were last copied in (None before the first copy).
+    code: Option<u32>,
     /// The device the compositor renders on (`dev_t`), from linux-dmabuf's feedback.
     main_device: Option<u64>,
     /// Where GPU buffers are allocated (None: every copy goes to shared memory).
@@ -368,13 +422,16 @@ struct State {
     /// Offers of the clipboard announced to this client: the current one, until another replaces it.
     offers: Vec<ZwlrDataControlOfferV1>,
     next_frame: u64,
+    /// Where the spare buffers ready are counted.
+    counted: Arc<AtomicUsize>,
+    /// When the spare buffers used are replaced.
+    respare_at: Option<Instant>,
 }
 
-fn run(commands: &mpsc::Receiver<Command>, woken: &UnixStream) {
+fn run(commands: &mpsc::Receiver<Command>, woken: &UnixStream, mut state: State) {
     let session = Connection::connect_to_env().map_err(|err| format!("cannot reach the compositor: {err}")).and_then(
         |connection| {
             let mut queue = connection.new_event_queue();
-            let mut state = State::default();
             connection.display().get_registry(&queue.handle(), ());
             // the globals, then what the outputs say about themselves (their names) and the GPU the compositor uses
             for _ in 0..2 {
@@ -382,6 +439,7 @@ fn run(commands: &mpsc::Receiver<Command>, woken: &UnixStream) {
             }
             state.data_device(&queue.handle());
             state.open_gpu();
+            state.make_spares(&queue.handle());
             Ok((connection, queue, state))
         },
     );
@@ -418,6 +476,14 @@ fn ended(problem: &WaylandError) -> bool {
     !matches!(problem, WaylandError::Io(err) if err.kind() == std::io::ErrorKind::WouldBlock)
 }
 
+/// How long to wait for `at` (for ever when there is nothing to wait for).
+fn until(at: Option<Instant>) -> PollTimeout {
+    at.map_or(PollTimeout::NONE, |at| {
+        let left = at.saturating_duration_since(Instant::now()).as_millis() + 1; // rounded up: not before `at`
+        u16::try_from(left).map_or(PollTimeout::MAX, PollTimeout::from)
+    })
+}
+
 fn drain(woken: &UnixStream) {
     let mut bytes = [0u8; 64];
     while matches!((&*woken).read(&mut bytes), Ok(read) if read > 0) {}
@@ -435,6 +501,12 @@ fn serve(
         if let Err(problem) = queue.dispatch_pending(state) {
             return state.broke(&problem.to_string());
         }
+        if state.respare_at.is_some_and(|at| at <= Instant::now()) {
+            state.respare_at = None;
+            state.make_spares(&handle);
+        }
+        let ready = state.outputs.iter().filter(|o| o.spare.as_ref().is_some_and(|s| s.made.is_some())).count();
+        state.counted.store(ready, Ordering::SeqCst);
         match connection.flush() {
             Err(problem) if ended(&problem) => return state.broke(&problem.to_string()),
             _ => {} // sent, or the socket is full for now: the rest goes on the next turn
@@ -442,7 +514,7 @@ fn serve(
         if let Some(guard) = queue.prepare_read() {
             let mut fds =
                 [PollFd::new(guard.connection_fd(), PollFlags::POLLIN), PollFd::new(woken.as_fd(), PollFlags::POLLIN)];
-            if poll(&mut fds, PollTimeout::NONE).is_err() {
+            if poll(&mut fds, until(state.respare_at)).is_err() {
                 continue; // a signal: look again
             }
             let readable = fds[0].revents().is_some_and(|r| !r.is_empty());
@@ -525,11 +597,15 @@ impl State {
             Command::CaptureWindow { handle: window, reply } => self.start_window(window, reply, handle),
             Command::Rehearsal(reply) => {
                 let buffer = self.gpu.as_ref().and_then(|device| {
-                    device.allocate(FOURCCS[0].0, REHEARSAL_PX, REHEARSAL_PX).map_err(|err| warn_gpu(&err)).ok()
+                    let modifiers = self.modifiers(FOURCCS[0].0);
+                    device
+                        .allocate(FOURCCS[0].0, &modifiers, REHEARSAL_PX, REHEARSAL_PX)
+                        .map_err(|err| warn_gpu(&err))
+                        .ok()
                 });
                 drop(reply.send(buffer));
             }
-            Command::RefuseGpu => self.gpu = None,
+            Command::RefuseGpu => self.no_gpu(),
             Command::Offer { id, mime, data } => self.offer(id, mime, data, handle),
             Command::Withdraw(id) => {
                 if self.offered.as_ref().is_some_and(|o| o.id == id) {
@@ -546,7 +622,7 @@ impl State {
 
     fn copying(output: String, transform: Transform, frame: Source) -> Copying {
         Copying {
-            asked: std::time::Instant::now(),
+            asked: Instant::now(),
             output,
             transform,
             frame,
@@ -575,6 +651,9 @@ impl State {
             let frame = manager.capture_output(0, &output.proxy, handle, key); // 0: without the pointer
             self.copying.insert(key, Self::copying(output.name.clone(), output.transform, Source::Output(frame)));
             frames.push(key);
+        }
+        for key in &frames {
+            self.copy_early(*key);
         }
         self.captures.push(Capture { reply: Reply::Screen(reply), frames });
     }
@@ -616,6 +695,71 @@ impl State {
         }
     }
 
+    /// The layouts both the compositor and the pictures' drawer take for `code`.
+    fn modifiers(&self, code: u32) -> Vec<u64> {
+        self.taken
+            .iter()
+            .filter(|(c, m)| *c == code && self.shown.contains(&(gpu::opaque(*c), *m)))
+            .map(|(_, modifier)| *modifier)
+            .collect()
+    }
+
+    /// Copy into shared memory from now on.
+    fn no_gpu(&mut self) {
+        self.gpu = None;
+        for output in &mut self.outputs {
+            if let Some(spare) = output.spare.take() {
+                spare.destroy();
+            }
+        }
+    }
+
+    /// Allocate a buffer and ask the compositor to make a `wl_buffer` of it.
+    fn gpu_buffer(
+        &self,
+        code: u32,
+        (width, height): (u32, u32),
+        making: Making,
+        handle: &QueueHandle<Self>,
+    ) -> Option<(Dmabuf, Layout)> {
+        let (device, dmabuf, layout) = (self.gpu.as_ref()?, self.dmabuf.as_ref()?, layout_of_fourcc(code)?);
+        let int = |v: u32| i32::try_from(v).ok();
+        let (w, h) = (int(width)?, int(height)?);
+        let buffer =
+            device.allocate(code, &self.modifiers(code), width, height).map_err(|problem| warn_gpu(&problem)).ok()?;
+        let params = dmabuf.create_params(handle, making);
+        #[allow(clippy::cast_possible_truncation)] // the modifier's two halves, as the protocol sends it
+        let (high, low) = ((buffer.modifier >> 32) as u32, buffer.modifier as u32);
+        params.add(buffer.fd.as_fd(), 0, buffer.offset, buffer.stride, high, low);
+        params.create(w, h, code, zwp_linux_buffer_params_v1::Flags::empty());
+        Some((buffer, layout))
+    }
+
+    /// Each upright output gets a spare buffer of its size in the format outputs are copied in (before any copy, the one
+    /// the compositor usually offers); one that no longer fits goes.
+    fn make_spares(&mut self, handle: &QueueHandle<Self>) {
+        if self.gpu.is_none() {
+            return;
+        }
+        // Hyprland offers its monitors' format with alpha first; wlroots the output's own, without
+        let usual = if self.export.is_some() { fourcc(*b"AR24") } else { fourcc(*b"XR24") };
+        let code = self.code.unwrap_or(usual);
+        for index in 0..self.outputs.len() {
+            let output = &self.outputs[index];
+            let size = output.size.filter(|_| output.transform == Transform::default());
+            if output.spare.as_ref().is_some_and(|s| size.is_some_and(|(w, h)| s.fits(code, w, h))) {
+                continue;
+            }
+            if let Some(stale) = self.outputs[index].spare.take() {
+                stale.destroy();
+            }
+            let Some(size) = size else { continue };
+            let making = Making::Spare(self.outputs[index].global);
+            let made = self.gpu_buffer(code, size, making, handle);
+            self.outputs[index].spare = made.map(|(buffer, layout)| Spare { buffer, layout, made: None });
+        }
+    }
+
     /// Allocate where the copy goes once the compositor has said what it offers: a GPU buffer for an output shown
     /// upright when one can be made, else shared memory.
     fn allocate(&mut self, key: u64, handle: &QueueHandle<Self>) {
@@ -624,36 +768,50 @@ impl State {
             return;
         }
         let on_gpu = matches!(copying.frame, Source::Output(_)) && copying.transform == Transform::default();
-        if on_gpu
-            && let (Some(device), Some(dmabuf), Some((code, width, height))) =
-                (&self.gpu, &self.dmabuf, copying.offered_gpu)
-            && let Some(layout) = layout_of_fourcc(code)
-        {
-            match device.allocate(code, width, height) {
-                Ok(buffer) => {
-                    let params = dmabuf.create_params(handle, key);
-                    let modifier = buffer.modifier;
-                    #[allow(clippy::cast_possible_truncation)] // the modifier's two halves, as the protocol sends it
-                    params.add(
-                        buffer.fd.as_fd(),
-                        0,
-                        buffer.offset,
-                        buffer.stride,
-                        (modifier >> 32) as u32,
-                        modifier as u32,
-                    );
-                    let int = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
-                    params.create(int(width), int(height), code, zwp_linux_buffer_params_v1::Flags::empty());
-                    if let Some(copying) = self.copying.get_mut(&key) {
-                        trace_step(copying, &format!("GPU buffer made ({layout:?} {width}x{height})"));
-                        copying.memory = Some(Target::Gpu(buffer, layout, None));
-                    }
-                    return;
-                }
-                Err(problem) => warn_gpu(&problem),
+        let offered = copying.offered_gpu.filter(|_| on_gpu && self.gpu.is_some());
+        let Some((code, width, height)) = offered else { return self.allocate_shared(key, handle) };
+        self.code = Some(code);
+        let name = copying.output.clone();
+        let spare = self
+            .outputs
+            .iter_mut()
+            .find(|o| o.name == name)
+            .and_then(|o| o.spare.take_if(|s| s.made.is_some() && s.fits(code, width, height)));
+        if let Some(Spare { buffer, layout, made: Some(made) }) = spare {
+            if let Some(copying) = self.copying.get_mut(&key) {
+                copying.frame.copy(&made);
+                copying.memory = Some(Target::Gpu(buffer, layout, Some(made)));
+                trace_step(copying, &format!("copy into the spare asked ({layout:?} {width}x{height})"));
             }
+            return;
         }
-        self.allocate_shared(key, handle);
+        match self.gpu_buffer(code, (width, height), Making::Copy(key), handle) {
+            Some((buffer, layout)) => {
+                if let Some(copying) = self.copying.get_mut(&key) {
+                    trace_step(copying, &format!("GPU buffer made ({layout:?} {width}x{height})"));
+                    copying.memory = Some(Target::Gpu(buffer, layout, None));
+                }
+            }
+            None => self.allocate_shared(key, handle),
+        }
+    }
+
+    /// On Hyprland, ask for the copy into the output's spare with the capture itself, not once the compositor has said
+    /// what it offers (a turn of its main loop: 0.5 to 10 ms live). Only once a copy has shown the format, and never
+    /// elsewhere: Hyprland answers a buffer that no longer fits with `failed` (and the copy is made again), where
+    /// wlroots ends the connection.
+    fn copy_early(&mut self, key: u64) {
+        let (Some(code), Some(_)) = (self.code, &self.export) else { return };
+        let Some(copying) = self.copying.get_mut(&key).filter(|c| c.transform == Transform::default()) else { return };
+        let name = copying.output.as_str();
+        let Some(output) = self.outputs.iter_mut().find(|o| o.name == name) else { return };
+        let size = output.size;
+        let fits = |s: &Spare| s.made.is_some() && size.is_some_and(|(w, h)| s.fits(code, w, h));
+        if let Some(Spare { buffer, layout, made: Some(made) }) = output.spare.take_if(|s| fits(s)) {
+            copying.frame.copy(&made);
+            copying.memory = Some(Target::Gpu(buffer, layout, Some(made)));
+            trace_step(copying, &format!("copy into the spare asked at once ({layout:?})"));
+        }
     }
 
     /// The compositor could not copy: into a GPU buffer, the output is copied again into shared memory (and every
@@ -668,8 +826,12 @@ impl State {
         let (Some(output), Some(manager)) = (again, self.screencopy.clone()) else {
             return self.finish(key, Err("the compositor could not copy it".to_owned()));
         };
-        warn_gpu("the compositor could not copy into the GPU's buffer");
-        self.gpu = None;
+        if self.copying.get(&key).is_some_and(|c| c.offered_gpu.is_some_and(|o| !fits_offer(c, o))) {
+            self.code = None; // the output's format or size changed under the spare: it is made again as offered
+        } else {
+            warn_gpu("the compositor could not copy into the GPU's buffer");
+            self.no_gpu();
+        }
         if let Some(copying) = self.copying.get_mut(&key) {
             copying.frame.destroy();
             if let Some(memory) = copying.memory.take() {
@@ -697,10 +859,19 @@ impl State {
         }
     }
 
+    /// The compositor took the spare of the output called `global` as `buffer`.
+    fn spare_made(&mut self, global: u32, buffer: wl_buffer::WlBuffer) {
+        let spare = self.outputs.iter_mut().find(|o| o.global == global).and_then(|o| o.spare.as_mut());
+        match spare.filter(|s| s.made.is_none()) {
+            Some(spare) => spare.made = Some(buffer),
+            None => buffer.destroy(), // the output went, or its spare was replaced
+        }
+    }
+
     /// The compositor would not take the GPU buffer: this copy, and every later one, goes into shared memory.
     fn gpu_buffer_refused(&mut self, key: u64, handle: &QueueHandle<Self>) {
         warn_gpu("the compositor did not take the GPU's buffer");
-        self.gpu = None;
+        self.no_gpu();
         if let Some(copying) = self.copying.get_mut(&key) {
             copying.memory = None;
         }
@@ -799,7 +970,10 @@ impl State {
                 }
             }
             match capture.reply {
-                Reply::Screen(reply) => drop(reply.send(problem.map_or(Ok(shots), Err))),
+                Reply::Screen(reply) => {
+                    drop(reply.send(problem.map_or(Ok(shots), Err)));
+                    self.respare_at = Some(Instant::now() + RESPARE); // not while the overlay is being drawn
+                }
                 Reply::Window(reply) => {
                     let shot = match problem {
                         Some(problem) => Err(WindowCopy::Failed(problem)),
@@ -825,6 +999,12 @@ impl State {
             }
         }
     }
+}
+
+/// Whether the GPU buffer `copying` was copied into is what the compositor offered (fourcc, width, height).
+fn fits_offer(copying: &Copying, (code, width, height): (u32, u32, u32)) -> bool {
+    matches!(&copying.memory, Some(Target::Gpu(buffer, ..))
+        if (buffer.fourcc, buffer.width, buffer.height) == (code, width, height))
 }
 
 /// The copy in shared memory, read and put upright.
@@ -868,6 +1048,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                         proxy,
                         name: String::new(),
                         transform: Transform::default(),
+                        size: None,
+                        spare: None,
                     });
                 }
                 "zwlr_screencopy_manager_v1" => {
@@ -877,7 +1059,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "hyprland_toplevel_export_manager_v1" => {
                     state.export = Some(registry.bind(name, EXPORT_VERSION, handle, ()));
                 }
-                "zwp_linux_dmabuf_v1" if version >= 3 => {
+                "zwp_linux_dmabuf_v1" if version >= DMABUF_LISTING_VERSION => {
+                    // the older version lists the layouts taken, the newer one names the GPU: both are asked
+                    let _: ZwpLinuxDmabufV1 = registry.bind(name, DMABUF_LISTING_VERSION, handle, ());
                     let dmabuf: ZwpLinuxDmabufV1 = registry.bind(name, version.min(DMABUF_VERSION), handle, ());
                     if dmabuf.version() >= DMABUF_VERSION {
                         dmabuf.get_default_feedback(handle, ());
@@ -893,6 +1077,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
             wl_registry::Event::GlobalRemove { name } => {
                 if let Some(index) = state.outputs.iter().position(|o| o.global == name) {
                     let output = state.outputs.remove(index);
+                    if let Some(spare) = output.spare {
+                        spare.destroy();
+                    }
                     output.proxy.release();
                 }
             }
@@ -908,11 +1095,19 @@ impl Dispatch<wl_output::WlOutput, ()> for State {
         event: wl_output::Event,
         (): &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        handle: &QueueHandle<Self>,
     ) {
+        if matches!(event, wl_output::Event::Done) {
+            return state.make_spares(handle); // a new output, or one whose size or turn changed
+        }
         let Some(output) = state.outputs.iter_mut().find(|o| o.proxy == *proxy) else { return };
         match event {
             wl_output::Event::Name { name } => output.name = name,
+            wl_output::Event::Mode { flags: WEnum::Value(flags), width, height, .. }
+                if flags.contains(wl_output::Mode::Current) =>
+            {
+                output.size = u32::try_from(width).ok().zip(u32::try_from(height).ok());
+            }
             wl_output::Event::Geometry { transform: WEnum::Value(transform), .. } => {
                 output.transform = Transform::of_wayland(u32::from(transform)).unwrap_or_default();
             }
@@ -1031,18 +1226,27 @@ impl Dispatch<HyprlandToplevelExportFrameV1, u64> for State {
     }
 }
 
-impl Dispatch<ZwpLinuxBufferParamsV1, u64> for State {
+impl Dispatch<ZwpLinuxBufferParamsV1, Making> for State {
     fn event(
         state: &mut Self,
         params: &ZwpLinuxBufferParamsV1,
         event: zwp_linux_buffer_params_v1::Event,
-        key: &u64,
+        making: &Making,
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        match event {
-            zwp_linux_buffer_params_v1::Event::Created { buffer } => state.gpu_buffer_made(*key, buffer),
-            zwp_linux_buffer_params_v1::Event::Failed => state.gpu_buffer_refused(*key, handle),
+        match (event, *making) {
+            (zwp_linux_buffer_params_v1::Event::Created { buffer }, Making::Copy(key)) => {
+                state.gpu_buffer_made(key, buffer);
+            }
+            (zwp_linux_buffer_params_v1::Event::Created { buffer }, Making::Spare(global)) => {
+                state.spare_made(global, buffer);
+            }
+            (zwp_linux_buffer_params_v1::Event::Failed, Making::Copy(key)) => state.gpu_buffer_refused(key, handle),
+            (zwp_linux_buffer_params_v1::Event::Failed, Making::Spare(_)) => {
+                warn_gpu("the compositor did not take the GPU's buffer");
+                state.no_gpu();
+            }
             _ => return,
         }
         params.destroy();
@@ -1074,14 +1278,16 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for State {
 
 impl Dispatch<ZwpLinuxDmabufV1, ()> for State {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &ZwpLinuxDmabufV1,
-        _: zwp_linux_dmabuf_v1::Event,
+        event: zwp_linux_dmabuf_v1::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        // the formats it lists (before version 4): the frame says which one to use
+        if let zwp_linux_dmabuf_v1::Event::Modifier { format, modifier_hi, modifier_lo } = event {
+            state.taken.push((format, (u64::from(modifier_hi) << 32) | u64::from(modifier_lo)));
+        }
     }
 }
 

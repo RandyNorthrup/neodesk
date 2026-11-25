@@ -42,6 +42,7 @@ VIDEO_NAME = re.compile(r"Screen Recording \d{4}-\d\d-\d\d at \d\d\.\d\d\.\d\d\.
 TIMES = chr(0xD7)  # the multiplication sign of the size label
 THUMBNAIL_S = 5.0  # how long the thumbnail floats
 THUMBNAIL_MARGIN = 24
+SPARE_S = 3.0  # the start-up work is done: a spare would be there
 SETTLE_S = 0.4  # a frame or two for the compositor to show a change
 LASSO_STEP_S = 0.15  # between pointer moves of a lasso, so each is its own motion event
 VIEWER = "org.neodesk.ImageViewer.desktop"
@@ -211,6 +212,66 @@ def test_the_selection_shows_the_frozen_screen_and_saves_what_was_on_it_at_the_k
         assert pixels == crop(before, (100, 120, 241, 140))
         assert not status(shell)["open"]
         assert not status(shell)["frozen"], "the frozen pictures were kept"
+
+
+def still(shell: Shell, output: str) -> Screen:
+    """What ``output`` shows once it holds still and no thumbnail floats (a thumbnail is never in a capture)."""
+    assert wait_for(lambda: status(shell)["thumbnail"] is None)
+    last: list[Screen] = [shell.screen(output)]
+
+    def same() -> bool:
+        time.sleep(SETTLE_S)
+        last.append(shell.screen(output))
+        return last[-1] == last[-2]
+
+    assert wait_for(same), f"{output} never held still"
+    return last[-1]
+
+
+def modes(shell: Shell) -> dict[str, tuple[int, int]]:
+    """Each output's size in pixels, as Hyprland reports it."""
+    return {m["name"]: (m["width"], m["height"]) for m in json.loads(shell.hyprctl("monitors", "-j"))}
+
+
+def spares(shell: Shell) -> object:
+    """How many outputs have a GPU buffer ready for their next copy (``status``)."""
+    return status(shell)["spares"]
+
+
+def test_each_output_keeps_a_spare_gpu_buffer_and_drops_it_with_the_output(tmp_path: Path) -> None:
+    """On Hyprland (nested): one a connected output, used by a copy and then made again, right after a mode change.
+
+    A key then does not wait for 16 MB to be allocated. The second output's mode changes between two captures, so a
+    spare of the old size must never be copied into; its removal drops its spare.
+    """
+    wallpaper = tmp_path / "pattern2.png"
+    pattern(2 * W, 2 * H, wallpaper)
+    with running(tmp_path, config(wallpaper), hyprland="") as shell:
+        assert wait_for(lambda: spares(shell) == 1), status(shell)
+        assert shell.hyprctl("output", "create", "headless", "NEST-2").strip() == "ok"
+        assert wait_for(lambda: spares(shell) == 2), status(shell)
+        for count, mode in enumerate(("1920x1080", "1280x720", "1600x900"), start=1):
+            rule = f'hl.monitor({{ output = "NEST-2", mode = "{mode}", position = "1280x0", scale = 1 }})'
+            assert shell.hyprctl("eval", rule).strip() == "ok"
+            width, height = (int(v) for v in mode.split("x"))
+            size = (width, height)
+            assert wait_for(lambda size=size: modes(shell).get("NEST-2") == size), modes(shell)  # type: ignore[misc]
+            at = (W + size[0] // 2, size[1] // 2)  # on the second output: the one captured
+            assert shell.hyprctl("dispatch", f"hl.dsp.cursor.move({{ x = {at[0]}, y = {at[1]} }})").strip() == "ok"
+            before = still(shell, "NEST-2")
+            shell.neodesk("screenshot", "screen")
+            path = saved(shell, count)[-1]
+            assert rgba(path) == (width, height, crop(before, (0, 0, width, height))), f"at {mode}, of the new size"
+            assert status(shell)["on_gpu"] is True
+            assert wait_for(lambda: spares(shell) == 2), "the spares used are not made again"
+        assert shell.hyprctl("output", "remove", "NEST-2").strip() == "ok"
+        assert wait_for(lambda: spares(shell) == 1), "the spare stays with no output"
+
+
+def test_without_gpu_buffers_none_is_kept(tmp_path: Path, wallpaper: Path) -> None:
+    with running(tmp_path, config(wallpaper)) as shell:  # the compositor renders in software: it takes none
+        time.sleep(SPARE_S)
+        assert spares(shell) == 0
 
 
 def test_esc_cancels_and_saves_nothing(tmp_path: Path, wallpaper: Path) -> None:
@@ -483,6 +544,7 @@ def test_the_toolbar_names_every_control_takes_the_whole_screen_and_remembers_th
         shell.key("Down", "Down", "space")
         assert wait_for(lambda: 'sound = "microphone"' in shell.config_file.read_text(encoding="utf-8"))
         shell.key("Escape")  # closes the menu
+        assert wait_for(lambda: not shell.showing("Sound: None")), "the menu stays"
         assert shell.act("Capture Entire Screen")
         assert shell.act("Capture")
         [path] = saved(shell, 1)
@@ -617,7 +679,8 @@ def test_a_region_is_recorded_with_both_sounds_shown_in_the_bar_file_and_stopped
         assert shell.showing("Record"), "the button does not say it records"
         assert shell.act("Record")
         assert wait_for(lambda: len(started(record)) == 2), started(record)
-        recorder, microphone = started(record)
+        # each program writes its own line as it starts: in either order
+        microphone, recorder = sorted(started(record), key=lambda words: words[0])  # ffmpeg, wf-recorder
         # the toolbar's first region is the middle half of the screen
         assert recorder[recorder.index("-g") + 1] == "320,200 640x400"
         assert "--audio=@DEFAULT_MONITOR@" in recorder
@@ -787,6 +850,7 @@ def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path
         shell.key("Down", "Down", "Down", "Down", "Down", "space")
         assert wait_for(lambda: shell.showing("Screens: all screens")[0]["checked"]), "all screens is not chosen"
         shell.key("Escape")  # closes the menu
+        assert wait_for(lambda: not shell.showing("Sound: None")), "the menu stays"
         assert shell.act("Capture Entire Screen")
         assert shell.act("Capture")
         paths = saved(shell, 2)

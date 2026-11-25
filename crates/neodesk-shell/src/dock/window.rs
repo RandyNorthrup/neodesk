@@ -1108,7 +1108,7 @@ impl Dock {
                             width,
                             height,
                         );
-                        let _ = renderer.render_texture(&node, Some(&view));
+                        crate::ui::rehearse::ahead(&renderer, &node, Some(&view));
                     }
                 });
             }));

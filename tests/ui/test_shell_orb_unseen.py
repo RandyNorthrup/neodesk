@@ -24,6 +24,7 @@ CONFIG = (
     '[search]\nweb_suggestions = false\nbrowser_history = false\n[wallpaper]\nmode = "colour"\ncolour = "#808080"\n'
 )
 STILL_S = 2.0  # a moving orb draws about 40 frames in this time
+UNDER_WAY = 1  # a frame under way as the state changed
 MOVING_S = 1.0
 PIXEL_STEP = 7  # every seventh device pixel of the dock's box is looked at
 OTHER = "NEST-2"  # a second output of the nested Hyprland
@@ -37,8 +38,13 @@ def drawn_in(shell: Shell, seconds: float) -> int:
 
 
 def stops(shell: Shell, why: str) -> None:
-    """The orb cannot be seen: it says so, and draws no frame for STILL_S."""
+    """The orb cannot be seen: it says so, and draws no frame for STILL_S.
+
+    A frame asked of the compositor before may still come (GTK draws it when the compositor calls for it, after the
+    state changed): that one, at most, and nothing after it.
+    """
     assert wait_for(lambda: orb(shell)["seen"] is False), f"{why}: the orb still counts as seen"
+    assert drawn_in(shell, STILL_S) <= UNDER_WAY, f"{why}: the orb drew frames no one could see"
     assert drawn_in(shell, STILL_S) == 0, f"{why}: the orb drew frames no one could see"
 
 

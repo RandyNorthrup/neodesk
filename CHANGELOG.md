@@ -98,7 +98,25 @@ All notable changes to NeoDesk are recorded here. The format follows
   prototypes' scripts and the old viewer entry (the switcher keeps its last view); it waits for the bar switch, and
   the bar's rollback waits for it.
 
+- Screenshots and screen recording, macOS-style (`neodesk screenshot screen|selection|toolbar|window|stop`; NeoDesk
+  binds Alt+Shift+Super+3, 4, 5 and Print Screen itself): the screen freezes at the key; capture the whole screen,
+  the focused window, a window picked with Space, a rectangle adjusted before it is taken or a freehand outline
+  (transparent outside), pixel-exact at every scale and across monitors; a window is captured alone even where
+  something overlaps it (Hyprland), and "All screens" saves one picture per screen; saved to `~/Pictures/Screenshots`
+  and copied to the clipboard; a floating thumbnail opens the picture on click, drops the file into an app on drag and
+  deletes it on a swipe; record the screen, a window or a portion with no sound, the system's, the microphone or both
+  (`[screenshots] sound`), stopped from the bar's indicator or the toolbar key.
+
 ### Changed
+- Settings runs inside the native desktop process; the Python helper is gone. Opening and switching pages are about
+  four times faster.
+- The desktop process uses less memory (pictures are kept once, on the GPU; freed memory goes back) and answers keys
+  in the first second after start two to three times faster.
+- The dock's orb draws nothing while its screen is off, the session is locked or a fullscreen window covers it.
+- Over a light wallpaper: the power menu is frosted like the other glass; the agent prompt dims the whole screen; All
+  applications shows four whole rows; the launcher keeps clear of the dock's orb. `[appearance] glass_blur` starts at
+  10: lower values are read as 10 with a warning, and `neodesk config check` reports them.
+- Keep awake is one setting across the bar's power flyout and Settings' Power page, and outlives a restart.
 - The bar is native (`neodesk-bar`), identical to the Python bar, with less CPU and memory and no polling. One click on
   another bar item switches to its flyout. Bluetooth, the network, the volume and the battery are macOS-style icons in
   the theme's colours, with the battery and volume percentages beside them.
@@ -114,6 +132,14 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- The desktop no longer stops when a monitor changes as it starts.
+- Settings' idle timer turned a lit screen off on waking (Hyprland reads `dpms("on")` as a toggle).
+- A surface opened more than 15 s after the last no longer compiles GTK's programs in its first frame.
+- Settings' Keep awake showed "off" while the bar kept the computer awake; Display's Brightness showed under external
+  screens; checked checkboxes and radios were GTK's blue instead of the theme's accent.
+- Settings: a control that once failed to read ignored later changes; an unknown page opened Settings; an unwritable
+  config failed silently; long options widened the window; the microphone meter outlived the desktop; typing could
+  change a field on a hidden page; Sound failed when PipeWire was unreadable.
 - A click inside a bar flyout no longer closes it; moving off a tray submenu no longer crashes the bar; `neodesk bar`
   reports an invalid config instead of a traceback.
 - The calculator no longer hangs on huge powers; the awake orb draws every frame at 60 Hz; Esc closes All

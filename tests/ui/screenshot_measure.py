@@ -1,7 +1,9 @@
 """Measure screenshots on the headless test compositor rendering on the machine's GPU, as the owner's screen is set up.
 
-``python -m tests.ui.screenshot_measure [--rounds N] [--outputs 1|2] [--build debug|release]`` writes
-reports/screenshot-measurements.json (with two outputs, reports/screenshot-measurements-2.json):
+``python -m tests.ui.screenshot_measure [--rounds N] [--outputs 1|2] [--hyprland]
+[--build debug|release]`` writes
+reports/screenshot-measurements.json (with two outputs, …-2.json; with ``--hyprland``, on the real Hyprland nested in
+the headless Sway with the owner's blur, …-hyprland.json: what the copy costs is the compositor's):
 
 * key to overlay: the native ``neodesk screenshot selection`` (what Alt+Shift+Super+4 runs) and ``toolbar`` (Print
   Screen), from the command's start to the end of the overlay's first frame (``neodesk stats``, kind ``screenshot``),
@@ -136,14 +138,15 @@ def _open_and_cancel(shell: Shell, action: str, done: int) -> None:
     assert wait_for(lambda: not _status(shell)["open"])
 
 
-def measure(tmp_path: Path, rounds: int, outputs: int = 1) -> dict[str, object]:
+def measure(tmp_path: Path, rounds: int, outputs: int = 1, *, hyprland: bool = False) -> dict[str, object]:
     """The whole measurement in one process."""
     wallpaper = tmp_path / "backdrop.png"
     backdrop(2560, 1600, wallpaper)
     config = f'[wallpaper]\nmode = "image"\nimage = "{wallpaper}"\n'
     report: dict[str, object] = {}
     prepare = _scale_two if outputs == 1 else _owners_two
-    with running(tmp_path, config, gpu=True, prepare=prepare, a11y=False) as shell:
+    nested = {"hyprland": ""} if hyprland else {"gpu": True, "prepare": prepare}
+    with running(tmp_path, config, a11y=False, **nested) as shell:
         time.sleep(WARM_S)
         report["load_at_start"] = idle.wait_idle()
         report["idle_before"] = _idle(shell)
@@ -185,14 +188,23 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--build", choices=("debug", "release"), default="release")
     parser.add_argument("--outputs", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--hyprland", action="store_true", help="on the nested Hyprland (one output)")
     args = parser.parse_args()
     if args.build == "release":  # built first: cargo build --release -p neodesk -p neodesk-shell --bins --examples
         release = cargo_target.release()
         shell_driver.BINARY, shell_driver.INPUT = release / "neodesk-shell", release / "examples" / "test_input"
     with tempfile.TemporaryDirectory(prefix="nd-shot-measure-") as folder:
-        found = measure(Path(folder), args.rounds, args.outputs)
-        report = {"build": args.build, "rounds": args.rounds, "outputs": args.outputs, **found}
-    path = REPORT if args.outputs == 1 else REPORT.with_name(f"{REPORT.stem}-{args.outputs}.json")
+        found = measure(Path(folder), args.rounds, args.outputs, hyprland=args.hyprland)
+        compositor = "hyprland" if args.hyprland else "sway"
+        report = {
+            "build": args.build,
+            "compositor": compositor,
+            "rounds": args.rounds,
+            "outputs": args.outputs,
+            **found,
+        }
+    kind = "-hyprland" if args.hyprland else f"-{args.outputs}" if args.outputs != 1 else ""
+    path = REPORT.with_name(f"{REPORT.stem}{kind}.json")
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))

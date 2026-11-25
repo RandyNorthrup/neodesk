@@ -5762,14 +5762,14 @@
       ],
       "expected": "B is in A's picture",
       "baseline_exit": 0,
-      "mutated_sha256": "5563d9f240b922adb23bace5f689f12cd9aa8132576115d30e32b7cc85499077",
+      "mutated_sha256": "4ce15ae42735ecce1588b7fc2e1bb60934765b4c92d62a19062f48d45e724c26",
       "mutated_exit": 1,
       "observed": "B is in A's picture",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 256.8,
-      "source_revision": "997c75be39945a4e94d56cd52b222f0b01cc27cd"
+      "seconds": 261.6,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
     },
     "screenshot-each-screen-its-own-file": {
       "name": "screenshot-each-screen-its-own-file",
@@ -5810,14 +5810,14 @@
       ],
       "expected": "the screen was not copied where this compositor can take it",
       "baseline_exit": 0,
-      "mutated_sha256": "ce804d493fc57f7e3bdfd257d46447d34aef1398686ef72e7860157bfdd4fd46",
+      "mutated_sha256": "654130a595e5f049c457903e90f54aaccfdf2ed6c96967dd614341927c962cc8",
       "mutated_exit": 1,
       "observed": "the screen was not copied where this compositor can take it",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 44.6,
-      "source_revision": "997c75be39945a4e94d56cd52b222f0b01cc27cd"
+      "seconds": 40.7,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
     },
     "screenshot-gpu-read-back-exact": {
       "name": "screenshot-gpu-read-back-exact",
@@ -5834,14 +5834,14 @@
       ],
       "expected": "the picture is not the screen at the key, pixel for pixel",
       "baseline_exit": 0,
-      "mutated_sha256": "f0ef0ed72b26bae5e99c89ec07e2c7cc43a495426583844c2ff6f6ff8f50c7ee",
+      "mutated_sha256": "8dec8166b399f9b1a6090e9b990d3542ad58a442f7e295f2628f89b845ffe000",
       "mutated_exit": 1,
       "observed": "the picture is not the screen at the key, pixel for pixel",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 34.0,
-      "source_revision": "997c75be39945a4e94d56cd52b222f0b01cc27cd"
+      "seconds": 39.5,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
     },
     "screenshot-memory-fallback": {
       "name": "screenshot-memory-fallback",
@@ -5858,14 +5858,14 @@
       ],
       "expected": "no GPU buffer",
       "baseline_exit": 0,
-      "mutated_sha256": "b42d0bdaf61e35c4a78d5cf599976e03989b78446559b6ebdc9e9c76bb7dc391",
+      "mutated_sha256": "ca677f182b2102f410fe9a63230849e7a4d8650bcfcea12db762cde10dc7a7f3",
       "mutated_exit": 1,
       "observed": "no GPU buffer",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 62.1,
-      "source_revision": "997c75be39945a4e94d56cd52b222f0b01cc27cd"
+      "seconds": 65.9,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
     },
     "screenshot-gpu-caches-kept": {
       "name": "screenshot-gpu-caches-kept",
@@ -5912,8 +5912,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 57.8,
-      "source_revision": "0aac69477d0e31b5dfdb219576b25fef1bf3cdc9"
+      "seconds": 79.2,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
     },
     "orb-follows-the-lock": {
       "name": "orb-follows-the-lock",
@@ -6050,14 +6050,14 @@
       ],
       "expected": "a_drawing_is_drawn_first_in_parts_each_under_its_scale",
       "baseline_exit": 0,
-      "mutated_sha256": "0a201d6ff4bab8c43dde0b2b7445f5ceb0c18063a72cec17bf5cdb24067bf032",
+      "mutated_sha256": "93e655edd2985797f64c2d184aac80d48bc7187adadddbf7489b5cb5a4ea9761",
       "mutated_exit": 101,
       "observed": "a_drawing_is_drawn_first_in_parts_each_under_its_scale",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 9.1,
-      "source_revision": "997c75be39945a4e94d56cd52b222f0b01cc27cd"
+      "seconds": 12.7,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
     },
     "shell-start-icon-theme-once": {
       "name": "shell-start-icon-theme-once",
@@ -6364,6 +6364,100 @@
       "ok": true,
       "seconds": 29.0,
       "source_revision": "93f6ce965a5770830547b74f562738296ce3c70d"
+    },
+    "idle-screen-set-not-toggled": {
+      "name": "idle-screen-set-not-toggled",
+      "claim": "the screen commands Settings writes for hypridle set the screen's state, whatever it was",
+      "path": "src/neodesk/settings/backends/idle.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_idle_screen.py"
+      ],
+      "expected": "awake again with the screen on: it stays on: \\[False\\]",
+      "baseline_exit": 0,
+      "mutated_sha256": "9083760bc8a4d8ab571907b347c735b3cd2ee4a36bed2d315063b595b80ff890",
+      "mutated_exit": 1,
+      "observed": "awake again with the screen on: it stays on: [False]",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 37.0,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
+    },
+    "idle-screen-set-not-toggled-native": {
+      "name": "idle-screen-set-not-toggled-native",
+      "claim": "the native Settings writes the same hypridle configuration as the reference",
+      "path": "crates/neodesk-shell/src/settings/system/backends/idle.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--test",
+        "settings_system_conformance"
+      ],
+      "expected": "hypridle_files_render_parse_and_write_as_the_reference",
+      "baseline_exit": 0,
+      "mutated_sha256": "036114d926e116e037c037d067cfa04eb61b896b1f92baa64ca07e6c84b030ce",
+      "mutated_exit": 101,
+      "observed": "hypridle_files_render_parse_and_write_as_the_reference",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 16.1,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
+    },
+    "rehearsal-survives-a-gone-surface": {
+      "name": "rehearsal-survives-a-gone-surface",
+      "claim": "nothing is drawn ahead through a renderer whose surface is gone (an output unplugged as the desktop starts)",
+      "path": "crates/neodesk-shell/src/ui/rehearse.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "rehearse"
+      ],
+      "expected": "nothing_is_drawn_through_a_renderer_whose_surface_is_gone",
+      "baseline_exit": 0,
+      "mutated_sha256": "784499d0580c19f769a04391d6d9cc6a5210964bc1a7176cae15cbad1fb654d6",
+      "mutated_exit": 101,
+      "observed": "nothing_is_drawn_through_a_renderer_whose_surface_is_gone",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 34.4,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
+    },
+    "screenshot-spare-made-again": {
+      "name": "screenshot-spare-made-again",
+      "claim": "the spare buffers used by a capture are made again",
+      "path": "crates/neodesk-shell/src/screenshot/wayland.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_screenshot.py",
+        "-k",
+        "spare_gpu"
+      ],
+      "expected": "the spares used are not made again",
+      "baseline_exit": 0,
+      "mutated_sha256": "0cf5e4aacf0a403905b8169ef6932acf6d88f7df2821b19bb03d400afd7dfc29",
+      "mutated_exit": 1,
+      "observed": "the spares used are not made again",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 107.1,
+      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
     }
   }
 }
