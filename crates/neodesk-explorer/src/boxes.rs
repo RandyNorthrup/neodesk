@@ -9,10 +9,13 @@ use gtk::pango;
 use gtk::prelude::*;
 use serde_json::{Value, json};
 
-/// Every shown widget, outermost first. A box is in its own surface's logical pixels; `surface` says which surface,
+/// How many widgets one answer holds (a message on the socket is at most 64 KiB).
+const PAGE: usize = 100;
+
+/// Every shown widget, outermost first, a page of them from `skip` on. A box is in its own surface's logical pixels; `surface` says which surface,
 /// and `at` where that surface is in its window's (a menu is a surface of its own).
 #[must_use]
-pub fn all() -> Value {
+pub fn page(skip: usize) -> Value {
     let mut found = Vec::new();
     for window in gtk::Window::list_toplevels() {
         if let Some(window) = window.downcast_ref::<gtk::Window>()
@@ -22,7 +25,7 @@ pub fn all() -> Value {
             walk(window.upcast_ref(), &title, 0, &mut found);
         }
     }
-    Value::Array(found)
+    Value::Array(found.into_iter().skip(skip).take(PAGE).collect())
 }
 
 fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>) {

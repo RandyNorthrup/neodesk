@@ -17,11 +17,10 @@ window.explorer.csd {
 }
 
 /* Reset: File Explorer is drawn from Files' values alone, never from the desktop's GTK theme (THEME-01: "not
-   restyled as NeoDesk"), so the theme's frames, fills and backdrop dimming are taken off first. */
-window.explorer button,
-window.explorer menubutton > button,
-window.explorer entry,
-window.explorer dropdown > button {
+   restyled as NeoDesk"), so the theme's frames, fills and backdrop dimming are taken off first. Every window of this
+   program is File Explorer's, so the resets name nodes alone and any class below says more. */
+button,
+entry {
   background: none;
   border: none;
   box-shadow: none;
@@ -31,15 +30,34 @@ window.explorer dropdown > button {
   -gtk-icon-shadow: none;
 }
 
-window.explorer listview,
-window.explorer columnview,
-window.explorer gridview,
-window.explorer list,
-window.explorer scrolledwindow,
-window.explorer viewport,
-window.explorer stack,
-window.explorer paned > separator,
-window.explorer expander-widget {
+/* A menu or flyout is a surface of its own: the desktop theme styles it from its root, not from the window. */
+window.explorer popover,
+window.explorer popover > contents {
+  color: var(--TextFillColorPrimaryBrush);
+  font-family: var(--ContentControlThemeFontFamily);
+  font-size: var(--ControlContentThemeFontSize);
+  padding: 0;
+}
+
+window.explorer popover > arrow {
+  background: var(--AcrylicBackgroundFillColorDefaultBrush-TintColor);
+  border: none;
+}
+
+window.explorer entry > text > selection {
+  background: var(--TextControlSelectionHighlightColor);
+  color: var(--AccentButtonForeground);
+}
+
+listview,
+columnview,
+gridview,
+list,
+scrolledwindow,
+viewport,
+stack,
+separator,
+expander-widget {
   background: none;
   color: inherit;
   box-shadow: none;
@@ -50,6 +68,22 @@ window.explorer image:backdrop,
 window.explorer button:backdrop,
 window.explorer row:backdrop {
   color: inherit;
+}
+
+/* WinUI's selected items keep their text's colour; the desktop theme would give them its own. */
+window.explorer row:selected,
+window.explorer gridview > child:selected,
+window.explorer flowboxchild:selected {
+  color: var(--TextFillColorPrimaryBrush);
+}
+
+/* WORKAROUND for GTK 4.24: what it redraws when a text goes is the text's ink box, a pixel short of what it drew, so
+   the top of a page's text stayed on screen after the page changed (gone with GSK_DEBUG=full-redraw). A page with a
+   drawn (invisible) background is redrawn whole. */
+.explorer-home,
+.explorer-layout,
+.explorer-message {
+  background-image: linear-gradient(transparent, transparent);
 }
 
 window.explorer button:focus-visible,
@@ -102,6 +136,10 @@ window.explorer row:focus-visible {
   font-weight: var(--tab-font-weight-selected);
 }
 
+.explorer-tab-content > label {
+  font-size: var(--TabViewItemHeaderFontSize);
+}
+
 .explorer-tab.selected > .explorer-tab-content {
   padding: var(--tab-padding-selected);
 }
@@ -114,6 +152,7 @@ window.explorer row:focus-visible {
 .explorer-tab-icon {
   min-width: var(--tab-icon-width);
   min-height: var(--tab-icon-height);
+  padding: 0;
   -gtk-icon-size: var(--tab-icon-width);
   margin: var(--tab-icon-margin);
 }
@@ -191,10 +230,6 @@ window.explorer row:focus-visible {
   border-radius: var(--omnibar-radius);
   background: var(--omnibar-background);
   color: var(--omnibar-foreground);
-  border-style: solid;
-  border-width: var(--omnibar-border-width);
-  border-image-source: var(--omnibar-border-colour);
-  border-image-slice: 1;
 }
 
 .explorer-omnibar entry {
@@ -251,13 +286,13 @@ window.explorer row:focus-visible {
   border-width: var(--toolbar-border-width);
   border-color: var(--toolbar-border-colour);
   color: var(--toolbar-commandbar-foreground);
-  min-height: var(--appbar-button-compact-min-height);
 }
 
+/* XAML's AppBarButton counts its padding in the 48 its command bar gives it; GTK adds padding to min-height. */
 .explorer-appbar,
 .explorer-appbar-labelled > button,
 button.explorer-appbar-labelled {
-  min-height: var(--appbar-button-compact-min-height);
+  min-height: calc(var(--appbar-button-compact-min-height) - 2 * var(--nav-bar-spacing));
   padding: var(--toolbar-button-padding);
   border-radius: var(--appbar-button-radius);
   background: var(--appbar-button-background);
@@ -361,7 +396,6 @@ button.explorer-appbar-labelled:disabled {
   min-width: var(--main-content-min-width);
 }
 
-.explorer-layout,
 .explorer-details,
 .explorer-grid {
   background: transparent;
@@ -397,6 +431,12 @@ button.explorer-appbar-labelled:disabled {
   box-shadow: inset var(--sidebar-item-indicator-width) 0 0 0 var(--sidebar-item-indicator-colour);
 }
 
+/* A row's height is its name cell's (views.rs: Files' computed row height), with no padding above or below it. */
+.explorer-details > listview > row > cell {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
 .explorer-name-cell > stack > label {
   margin: var(--details-name-padding);
   font-size: var(--details-name-font-size);
@@ -406,6 +446,16 @@ button.explorer-appbar-labelled:disabled {
   margin: var(--details-size-padding);
   font-size: var(--details-name-font-size);
   opacity: var(--details-column-opacity);
+}
+
+.explorer-grid-picture {
+  margin: var(--grid-picture-margin);
+}
+
+.explorer-grid-name {
+  margin: var(--grid-name-margin);
+  min-height: var(--grid-name-height);
+  font-size: var(--grid-name-size);
 }
 
 .explorer-message {
@@ -423,15 +473,18 @@ button.explorer-appbar-labelled:disabled {
 }
 
 /* ── Menus and flyouts (WinUI MenuFlyout over Acrylic) ─────────────────────────────────────────────────────────── */
-window.explorer popover > contents,
-window.explorer-dialog {
+window.explorer popover > contents {
   background: var(--AcrylicBackgroundFillColorDefaultBrush-TintColor);
+  border: none;
   border-radius: var(--OverlayCornerRadius);
   color: var(--MenuFlyoutItemForeground);
 }
 
+/* With a pointer, as on the desktop, WinUI's menus take the narrow padding (MenuFlyoutItem's NarrowPadding state). */
+
 window.explorer button.explorer-menu-item {
-  padding: var(--MenuFlyoutItemThemePadding);
+  min-height: 0;
+  padding: var(--MenuFlyoutItemThemePaddingNarrow);
   margin: var(--MenuFlyoutItemMargin);
   border-radius: var(--ControlCornerRadius);
   background: var(--MenuFlyoutItemBackground);
@@ -449,38 +502,317 @@ window.explorer button.explorer-menu-item:disabled {
 }
 
 .explorer-menu-keys {
+  margin: var(--MenuFlyoutItemChevronMargin);
   color: var(--MenuFlyoutItemKeyboardAcceleratorTextForeground);
 }
 
 .explorer-menu-separator {
   background: var(--MenuFlyoutSeparatorBackground);
   margin: var(--MenuFlyoutSeparatorThemePadding);
+  /* WinUI's -4 at each side is clipped by the menu, which the line crosses edge to edge */
+  margin-left: 0;
+  margin-right: 0;
 }
 
-/* ── Home (HomePage.xaml and its widgets) ──────────────────────────────────────────────────────────────────────── */
-.explorer-home-header {
+/* ── Dialogs (WinUI ContentDialog; FilesystemOperationDialog.xaml) ─────────────────────────────────────────────── */
+window.explorer-dialog {
+  background: var(--ContentDialogBackground);
+  border-radius: var(--OverlayCornerRadius);
+  color: var(--ContentDialogForeground);
+  font-family: var(--ContentControlThemeFontFamily);
+  font-size: var(--ControlContentThemeFontSize);
+}
+
+.explorer-dialog-content {
+  min-width: var(--ContentDialogMinWidth);
+}
+
+.explorer-dialog-top {
+  padding: var(--ContentDialogPadding);
+  background: var(--ContentDialogTopOverlay);
+  box-shadow: inset 0 -1px var(--ContentDialogSeparatorBorderBrush);
+}
+
+.explorer-dialog-title {
+  margin: var(--ContentDialogTitleMargin);
+  font-size: var(--SubtitleTextBlockFontSize);
   font-weight: var(--sidebar-section-label-weight);
 }
 
-.explorer-card-button {
-  background: var(--CardBackgroundFillColorDefaultBrush);
-  border-radius: var(--OverlayCornerRadius);
+.explorer-dialog-body {
+  border-spacing: var(--ContentDialogButtonSpacing);
 }
 
-.explorer-card-button:hover {
-  background: var(--ControlFillColorSecondaryBrush);
+.explorer-dialog-buttons {
+  padding: var(--ContentDialogPadding);
+  border-spacing: var(--ContentDialogButtonSpacing);
+}
+
+window.explorer-dialog button.text-button,
+window.explorer popover button.text-button,
+window.explorer dropdown > button {
+  min-height: 0;
+  padding: var(--ButtonPadding);
+  border-style: solid;
+  border-width: var(--ButtonBorderThemeThickness);
+  border-color: transparent;
+  border-radius: var(--ControlCornerRadius);
+  background: var(--ButtonBackground);
+  color: var(--ButtonForeground);
+  font-weight: normal;
+}
+
+window.explorer-dialog button.text-button:hover,
+window.explorer popover button.text-button:hover,
+window.explorer dropdown > button:hover {
+  background: var(--ButtonBackgroundPointerOver--winui-themeresources);
+}
+
+window.explorer-dialog button.text-button:active,
+window.explorer popover button.text-button:active,
+window.explorer dropdown > button:active {
+  background: var(--ButtonBackgroundPressed);
+}
+
+window.explorer-dialog button.text-button.suggested-action {
+  background: var(--AccentButtonBackground);
+  color: var(--AccentButtonForeground);
+}
+
+window.explorer-dialog button.text-button.suggested-action:hover {
+  background: var(--AccentButtonBackgroundPointerOver);
+}
+
+window.explorer-dialog button.text-button.suggested-action:active {
+  background: var(--AccentButtonBackgroundPressed);
+}
+
+window.explorer checkbutton {
+  min-height: var(--CheckBoxHeight);
+  padding: 0;
+  border-spacing: var(--ContentDialogButtonSpacing);
+}
+
+window.explorer checkbutton > check {
+  min-width: var(--CheckBoxSize);
+  min-height: var(--CheckBoxSize);
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--ControlCornerRadius);
+  background: var(--CheckBoxCheckBackgroundFillUnchecked);
+  box-shadow: inset 0 0 0 1px var(--CheckBoxCheckBackgroundStrokeUnchecked);
+  -gtk-icon-size: var(--breadcrumb-chevron-size);
+}
+
+window.explorer checkbutton > check:checked {
+  background: var(--CheckBoxCheckBackgroundFillChecked);
+  color: var(--AccentButtonForeground);
+  box-shadow: none;
+}
+
+/* ── Properties (GeneralPage.xaml, PropertiesStyles.xaml) ──────────────────────────────────────────────────────── */
+.explorer-properties-page {
+  padding: var(--properties-page-padding);
+  border-spacing: var(--properties-page-spacing);
+}
+
+.explorer-properties-card {
+  padding: var(--properties-card-padding);
+  border-radius: var(--properties-card-radius);
+  background: var(--properties-card-background);
+  box-shadow: inset 0 0 0 1px var(--properties-card-border-colour);
+}
+
+.explorer-properties-head {
+  border-spacing: var(--properties-card-column-spacing);
+}
+
+.explorer-properties-head > entry {
+  padding: var(--TextControlThemePadding);
+  min-height: 0;
+  border-radius: var(--ControlCornerRadius);
+  background: var(--TextControlBackground);
+}
+
+.explorer-properties {
+  border-spacing: var(--properties-card-row-spacing) var(--properties-card-column-spacing);
+}
+
+.explorer-property-name {
+  margin: var(--properties-name-margin);
+  color: var(--properties-name-foreground);
+  font-size: var(--properties-name-size);
+  font-weight: var(--properties-name-weight);
+}
+
+.explorer-property-value {
+  margin: var(--properties-name-margin);
+}
+
+.explorer-properties-attributes,
+.explorer-properties-buttons {
+  border-spacing: var(--properties-card-column-spacing);
+}
+
+/* ── The status center (StatusCenter.xaml) ─────────────────────────────────────────────────────────────────────── */
+.explorer-status-flyout {
+  min-width: var(--status-center-width);
+  min-height: var(--status-center-min-height);
+}
+
+.explorer-status-header {
+  padding: var(--status-center-header-padding);
+}
+
+.explorer-status-title {
+  margin: var(--status-center-title-margin);
+  font-size: var(--status-center-title-size);
+  font-weight: var(--status-center-title-weight);
+}
+
+window.explorer popover button.text-button.explorer-status-clear {
+  min-height: var(--status-center-clear-height);
+  padding: var(--status-center-clear-padding);
+  border: none;
+  font-size: var(--status-center-clear-size);
+}
+
+.explorer-status-center {
+  padding: var(--status-center-list-padding);
+}
+
+.explorer-job {
+  margin: var(--status-center-item-margin);
+  padding: var(--status-center-card-padding);
+  border-radius: var(--status-center-card-radius);
+  background: var(--status-center-card-background);
+  box-shadow: inset 0 0 0 1px var(--status-center-card-border-colour);
+}
+
+.explorer-job-header {
+  font-size: var(--status-center-header-size);
+}
+
+.explorer-job-speed {
+  font-size: var(--status-center-speed-size);
+}
+
+/* WinUI's ProgressBar is 3 high (ProgressBarMinHeight), as the sidebar's indicator is wide. */
+.explorer-job > progressbar {
+  margin: var(--status-center-bar-margin);
+}
+
+.explorer-job > progressbar > trough,
+.explorer-job > progressbar > trough > progress,
+.explorer-status-progress > trough,
+.explorer-status-progress > trough > progress {
+  min-height: var(--sidebar-item-indicator-width);
+  border: none;
+  background: var(--ControlStrongStrokeColorDefaultBrush);
+}
+
+.explorer-job > progressbar > trough > progress,
+.explorer-status-progress > trough > progress {
+  background: var(--AccentFillColorDefaultBrush);
+}
+
+/* ── Home (HomePage.xaml and its widgets) ──────────────────────────────────────────────────────────────────────── */
+.explorer-home-widget {
+  margin: var(--home-widget-margin);
+}
+
+.explorer-home-widget > title {
+  min-height: var(--ExpanderHeaderInnerHeight);
+  padding: var(--ExpanderHeaderInnerMargin);
+  border-spacing: var(--nav-bar-spacing);
+}
+
+.explorer-home-widget > title > expander {
+  min-width: var(--home-chevron-size);
+  min-height: var(--home-chevron-size);
+  -gtk-icon-size: var(--home-chevron-size);
+  color: var(--home-header-foreground);
+}
+
+.explorer-home-header {
+  color: var(--home-header-foreground);
+  font-size: var(--home-header-size);
+  font-weight: var(--home-header-weight);
+}
+
+.explorer-cards,
+.explorer-favorites {
+  padding: var(--ExpanderContentPadding);
+}
+
+.explorer-cards > flowboxchild {
+  padding: 0;
+}
+
+.explorer-card-button,
+.explorer-favorite-button {
+  min-height: 0;
+  padding: 0;
+  border-radius: var(--home-card-radius);
+  background: var(--home-card-background);
+}
+
+.explorer-card-button:hover,
+.explorer-favorite-button:hover {
+  background: var(--ButtonBackgroundPointerOver--winui-themeresources);
+}
+
+.explorer-card-button:active,
+.explorer-favorite-button:active {
+  background: var(--ButtonBackgroundPressed);
+}
+
+.explorer-quick-card {
+  padding: var(--home-quick-padding);
+}
+
+.explorer-quick-name {
+  font-size: var(--home-quick-name-size);
+}
+
+.explorer-drive-card,
+.explorer-favorite {
+  padding: var(--home-drive-padding);
+  border-spacing: var(--home-drive-spacing);
+}
+
+.explorer-drive-name {
+  font-size: var(--home-drive-name-size);
+  font-weight: var(--home-drive-name-weight);
+}
+
+.explorer-drive-space {
+  font-size: var(--home-drive-space-size);
 }
 
 .explorer-card-detail {
-  color: var(--TextFillColorSecondaryBrush);
-  font-size: var(--CaptionTextBlockFontSize);
+  color: var(--status-center-detail-foreground);
+  font-size: var(--status-center-detail-size);
 }
 
 .explorer-drive-bar > trough,
 .explorer-drive-full > trough {
-  background: var(--ControlStrokeColorDefaultBrush);
+  padding: 0;
+  background: var(--ControlStrongStrokeColorDefaultBrush);
   border: none;
   box-shadow: none;
+}
+
+.explorer-drive-bar > trough > block,
+.explorer-drive-full > trough > block {
+  min-height: var(--sidebar-item-indicator-width);
+  border: none;
+}
+
+.explorer-drive-bar > trough > block.empty,
+.explorer-drive-full > trough > block.empty {
+  background: none;
 }
 
 .explorer-drive-bar > trough > block.filled {

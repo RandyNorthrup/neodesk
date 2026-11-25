@@ -21,15 +21,17 @@ use crate::strings;
 /// Files' dimmed opacity for hidden items (`Constants.UI.DimItemOpacity`, VIEW-14).
 pub const DIM_OPACITY: f64 = 0.4;
 /// The Details icon size at Files' default "Medium" size (`LayoutSizeKindHelper`: 16/16/20/24/32).
-pub const DETAILS_ICON: i32 = 20;
+pub const DETAILS_ICON: i32 = 16;
+/// A Details row's height (Files' default, `GetDetailsViewRowHeight(DetailsViewSizeKind.Small)`).
+const DETAILS_ROW: i32 = 36;
 /// The Grid icon size at Files' default grid size.
-pub const GRID_ICON: i32 = 96;
-const GRID_LABEL_CHARS: i32 = 14;
+pub const GRID_ICON: i32 = 128;
 const GRID_LABEL_LINES: i32 = 2;
 /// The least height a Details row has (a row is 32 px at the compact spacing, more at the others).
 pub const SMALLEST_ROW: i32 = 32;
-/// A Grid tile's width: the icon and room around it (its name wraps inside, ellipsised after two lines).
-pub const GRID_TILE_WIDTH: i32 = 112;
+/// A Grid tile's width: Files' default (`GridViewSizeKind.Large`, `LayoutSizeKindHelper.GetGridViewItemWidth`); its
+/// picture is as high, its icon `GetIconSize`'s 128.
+pub const GRID_TILE_WIDTH: i32 = 220;
 /// The width the Grid is taken to have before it is sized.
 const GRID_WIDTH_UNSIZED: i32 = 1024;
 /// The size unit Files shows by default (Settings › Files & folders: binary).
@@ -204,6 +206,7 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         cell.add_css_class("explorer-name-cell");
+        cell.set_size_request(-1, DETAILS_ROW);
         let image = gtk::Image::new();
         image.set_pixel_size(icon_size);
         image.add_css_class("explorer-item-icon");
@@ -395,15 +398,19 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
         let tile = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tile.add_css_class("explorer-grid-tile");
         tile.set_size_request(GRID_TILE_WIDTH, -1);
+        tile.set_halign(gtk::Align::Center);
         let image = gtk::Image::new();
         image.set_pixel_size(GRID_ICON);
+        image.add_css_class("explorer-grid-picture");
+        image.set_size_request(GRID_TILE_WIDTH, GRID_TILE_WIDTH); // with its margin (`explorer.css`)
         let label = gtk::Label::new(None);
         label.set_wrap(true);
         label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         label.set_lines(GRID_LABEL_LINES);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        label.set_max_width_chars(GRID_LABEL_CHARS);
         label.set_justify(gtk::Justification::Center);
+        label.set_valign(gtk::Align::Start);
+        label.add_css_class("explorer-grid-name");
         tile.append(&image);
         tile.append(&label);
         row_gestures(tile.upcast_ref(), list_item, &weak);

@@ -18,7 +18,12 @@ use crate::sidebar::{Entry, Host};
 use crate::strings;
 use crate::views;
 
-const CARD_ICON: i32 = 48;
+const CARD_ICON: i32 = 32;
+/// Files' widgets lay their cards out in a uniform grid (`MinItemWidth`, `MinItemHeight`, `MinColumnSpacing` of
+/// `DrivesWidget.xaml` and `QuickAccessWidget.xaml`).
+const DRIVE_CARD: (i32, i32) = (240, 72);
+const QUICK_CARD: (i32, i32) = (100, 72);
+const CARD_SPACING: u32 = 8;
 const FAVORITE_ICON: i32 = 24;
 const CARDS_PER_LINE: u32 = 12;
 
@@ -37,26 +42,66 @@ fn section(title: &str, body: &impl IsA<gtk::Widget>) -> gtk::Expander {
     expander
 }
 
-fn card(icon: &gio::Icon, title: &str, subtitle: Option<&str>) -> gtk::Button {
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    body.add_css_class("explorer-card");
+/// A card's button around `body`, named `title` (and `detail` in its tooltip).
+fn card(body: &gtk::Box, title: &str, detail: Option<&str>, size: (i32, i32)) -> gtk::Button {
+    let button = gtk::Button::builder().child(body).build();
+    button.add_css_class("explorer-card-button");
+    button.set_size_request(size.0, size.1);
+    button.update_property(&[gtk::accessible::Property::Label(title)]);
+    button.set_tooltip_text(Some(detail.unwrap_or(title)));
+    button
+}
+
+fn card_icon(icon: &gio::Icon) -> gtk::Image {
     let image = gtk::Image::from_gicon(icon);
     image.set_pixel_size(CARD_ICON);
+    image
+}
+
+/// A pinned folder's card (`QuickAccessWidget.xaml`): the icon over the name.
+fn quick_card(icon: &gio::Icon, title: &str, path: &str) -> gtk::Button {
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    body.add_css_class("explorer-quick-card");
+    let image = card_icon(icon);
+    image.set_vexpand(true);
     let name = gtk::Label::new(Some(title));
+    name.add_css_class("explorer-quick-name");
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
     body.append(&image);
     body.append(&name);
-    if let Some(subtitle) = subtitle {
-        let detail = gtk::Label::new(Some(subtitle));
-        detail.add_css_class("explorer-card-detail");
-        detail.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        body.append(&detail);
+    card(&body, title, Some(path), QUICK_CARD)
+}
+
+/// A drive's card (`DrivesWidget.xaml`): the icon beside its name, how full it is and its space; `bar` is a share.
+fn drive_card(icon: &gio::Icon, title: &str, space: Option<&str>, bar: Option<(f64, bool)>) -> gtk::Button {
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    body.add_css_class("explorer-drive-card");
+    body.append(&card_icon(icon));
+    let lines = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    lines.set_hexpand(true);
+    lines.set_homogeneous(true);
+    let name = gtk::Label::new(Some(title));
+    name.add_css_class("explorer-drive-name");
+    name.set_xalign(0.0);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    lines.append(&name);
+    if let Some((share, nearly_full)) = bar {
+        let bar = gtk::LevelBar::for_interval(0.0, 1.0);
+        bar.set_value(share);
+        bar.set_valign(gtk::Align::Center);
+        bar.add_css_class(if nearly_full { "explorer-drive-full" } else { "explorer-drive-bar" });
+        bar.update_property(&[gtk::accessible::Property::Label(space.unwrap_or_default())]);
+        lines.append(&bar);
     }
-    let button = gtk::Button::builder().child(&body).build();
-    button.add_css_class("explorer-card-button");
-    button.update_property(&[gtk::accessible::Property::Label(title)]);
-    button.set_tooltip_text(Some(subtitle.unwrap_or(title)));
-    button
+    if let Some(space) = space {
+        let detail = gtk::Label::new(Some(space));
+        detail.add_css_class("explorer-drive-space");
+        detail.set_xalign(0.0);
+        detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        lines.append(&detail);
+    }
+    body.append(&lines);
+    card(&body, title, space, DRIVE_CARD)
 }
 
 fn themed(names: &[&str]) -> gio::Icon {
@@ -98,7 +143,7 @@ impl HomePage {
             let name = pin.label.clone().unwrap_or_else(|| {
                 file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned())
             });
-            let button = card(&themed(&["folder"]), &name, Some(&file.parse_name()));
+            let button = quick_card(&themed(&["folder"]), &name, &file.parse_name());
             let (weak, uri) = (Rc::downgrade(host), pin.uri.clone());
             button.connect_clicked(move |_| {
                 if let Some(host) = weak.upgrade() {
@@ -118,15 +163,9 @@ impl HomePage {
                 let text = |b: u64| size::size_string(i64::try_from(b).unwrap_or(i64::MAX), views::SIZE_UNIT);
                 strings::with_texts(strings::FREE_OF, &[&text(u.free), &text(u.total)])
             });
-            let button = card(&themed(&names), &drive.display_name(), free.as_deref());
-            if let (Some(usage), Some(body)) = (usage, button.child().and_downcast::<gtk::Box>()) {
-                let bar = gtk::LevelBar::for_interval(0.0, 1.0);
-                #[allow(clippy::cast_precision_loss)] // a ratio
-                bar.set_value((usage.total - usage.free) as f64 / usage.total as f64);
-                bar.add_css_class(if usage.nearly_full { "explorer-drive-full" } else { "explorer-drive-bar" });
-                bar.update_property(&[gtk::accessible::Property::Label(free.as_deref().unwrap_or_default())]);
-                body.insert_child_after(&bar, body.last_child().and_then(|l| l.prev_sibling()).as_ref());
-            }
+            #[allow(clippy::cast_precision_loss)] // a ratio
+            let bar = usage.map(|u| ((u.total - u.free) as f64 / u.total as f64, u.nearly_full));
+            let button = drive_card(&themed(&names), &drive.display_name(), free.as_deref(), bar);
             let weak = Rc::downgrade(host);
             button.connect_clicked(move |_| {
                 if let Some(host) = weak.upgrade() {
@@ -138,6 +177,7 @@ impl HomePage {
         }
         self.content.append(&section(strings::DRIVES, &drive_cards));
         let favorites = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        favorites.add_css_class("explorer-favorites");
         for uri in services.pins.favorites().unwrap_or_default() {
             let file = gio::File::for_uri(&uri);
             let name = file.basename().map_or_else(|| uri.clone(), |b| b.to_string_lossy().into_owned());
@@ -179,6 +219,9 @@ fn flow() -> gtk::FlowBox {
     flow.set_selection_mode(gtk::SelectionMode::None);
     flow.set_max_children_per_line(CARDS_PER_LINE);
     flow.set_homogeneous(true);
+    flow.set_halign(gtk::Align::Start);
+    flow.set_column_spacing(CARD_SPACING);
+    flow.set_row_spacing(CARD_SPACING);
     flow.add_css_class("explorer-cards");
     flow
 }

@@ -24,6 +24,7 @@ mod sidebar;
 mod strings;
 mod style;
 mod tab;
+mod tab_width;
 mod views;
 mod window;
 

@@ -36,6 +36,7 @@ fn grid_row(grid: &gtk::Grid, row: i32, label: &str, value: &str) -> gtk::Label 
     shown.set_selectable(true);
     shown.set_wrap(true);
     shown.set_hexpand(true);
+    shown.add_css_class("explorer-property-value");
     shown.update_property(&[gtk::accessible::Property::Label(label)]);
     grid.attach(&name, 0, row, 1, 1);
     grid.attach(&shown, 1, row, 1, 1);
@@ -56,6 +57,7 @@ fn window_for(parent: &gtk::Window, title: &str) -> (gtk::Window, gtk::Box) {
     let page = gtk::Label::new(Some(strings::GENERAL));
     page.add_css_class("explorer-dialog-title");
     page.set_xalign(0.0);
+    content.add_css_class("explorer-properties-page");
     content.append(&page);
     let escape = gtk::EventControllerKey::new();
     let closing = window.downgrade();
@@ -70,6 +72,14 @@ fn window_for(parent: &gtk::Window, title: &str) -> (gtk::Window, gtk::Box) {
     });
     window.add_controller(escape);
     (window, content)
+}
+
+/// A card of the page (Files' `GeneralPage.xaml`), at the end of `content`.
+fn card(content: &gtk::Box) -> gtk::Box {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    card.add_css_class("explorer-properties-card");
+    content.append(&card);
+    card
 }
 
 /// Properties of `items` (one or more), over `parent`.
@@ -97,7 +107,9 @@ pub fn show_items(parent: &gtk::Window, items: &[Rc<Item>]) {
     name.update_property(&[gtk::accessible::Property::Label(strings::NAME)]);
     head.append(&icon);
     head.append(&name);
-    content.append(&head);
+    let top = card(&content);
+    head.add_css_class("explorer-properties-head");
+    top.append(&head);
     let grid = gtk::Grid::new();
     grid.add_css_class("explorer-properties");
     let mut row = 0;
@@ -134,9 +146,11 @@ pub fn show_items(parent: &gtk::Window, items: &[Rc<Item>]) {
             }
         }
     }
-    content.append(&grid);
+    let facts = card(&content);
+    facts.append(&grid);
     let (read_only, hidden, paths) = attributes(&content, items);
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    buttons.add_css_class("explorer-properties-buttons");
     buttons.set_halign(gtk::Align::End);
     let ok = gtk::Button::with_label(strings::OK);
     let cancel = gtk::Button::with_label(strings::CANCEL);
@@ -175,7 +189,10 @@ pub fn show_items(parent: &gtk::Window, items: &[Rc<Item>]) {
 /// The Read-only and Hidden attributes (PROP-03), ticked when every item has them.
 fn attributes(content: &gtk::Box, items: &[Rc<Item>]) -> (gtk::CheckButton, gtk::CheckButton, Vec<std::path::PathBuf>) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    row.append(&gtk::Label::new(Some(strings::ATTRIBUTES)));
+    row.add_css_class("explorer-properties-attributes");
+    let name = gtk::Label::new(Some(strings::ATTRIBUTES));
+    name.add_css_class("explorer-property-name");
+    row.append(&name);
     let read_only = gtk::CheckButton::with_label(strings::READ_ONLY);
     let hidden = gtk::CheckButton::with_label(strings::HIDDEN);
     let paths: Vec<std::path::PathBuf> = items.iter().filter_map(|i| i.path.clone()).collect();
@@ -183,7 +200,7 @@ fn attributes(content: &gtk::Box, items: &[Rc<Item>]) -> (gtk::CheckButton, gtk:
     hidden.set_active(paths.iter().all(|p| properties::is_hidden(p).unwrap_or(false)));
     row.append(&read_only);
     row.append(&hidden);
-    content.append(&row);
+    card(content).append(&row);
     (read_only, hidden, paths)
 }
 

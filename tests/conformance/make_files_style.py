@@ -6,7 +6,7 @@
 ``tests/conformance/files_look_spec.json`` by token. Values are copied from the spec, never retyped:
 
 - **Resource tokens** are named after the XAML or WinUI resource key (``--TabViewItemHeaderBackgroundSelected``,
-  dots as dashes: ``--App-Theme-BackgroundBrush``), one for every resource the seven surfaces' elements, styles,
+  dots as dashes: ``--App-Theme-BackgroundBrush``), one for every resource the surfaces' elements, styles,
   templates and visual states refer to, and the type ramp and radii the plan quotes. A key that resolves to
   different values in different scopes (Files
   overriding WinUI) gets one token per scope, qualified with where it is defined
@@ -414,6 +414,21 @@ DETAILS_STYLES = (
     "path:/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/ResourceDictionary[1]"
 )
 
+HOME_LIST = "path:HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]"
+HOME_HEADER = (
+    f"{HOME_LIST}/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]/Expander.Header[1]/TextBlock[1]"
+)
+CARDS = "/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]"
+DRIVE_CARD = f"path:DrivesWidget.xaml#{CARDS}"
+QUICK_CARD = f"path:QuickAccessWidget.xaml#{CARDS}"
+GRID_ITEM = (
+    "path:GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]"
+    "/DataTemplate[1]/UserControl[1]/Grid[1]"
+)
+CENTER = "path:StatusCenter.xaml#/UserControl[1]/Grid[1]"
+GENERAL = "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]"
+PROPERTY_NAME = f"{GENERAL}/Expander[1]/Expander.Content[1]/Grid[1]/TextBlock[1]"
+PROCESSED = "name:StatusCenterItemProcessedBytesAndProgressTextBlock"
 ELEMENTS: dict[str, Pick] = {
     # MainPage: the window
     "window-background": Pick("path:/Page[1]", "Background", "MainPage"),
@@ -662,6 +677,66 @@ ELEMENTS: dict[str, Pick] = {
     "statusbar-divider-colour": Pick("name:SelectedItemsCountDivider", "Background", "StatusBar"),
     "statusbar-divider-width": Pick("name:SelectedItemsCountDivider", "Width", "StatusBar"),
     "statusbar-divider-height": Pick("name:SelectedItemsCountDivider", "Height", "StatusBar"),
+    # HomePage.xaml and its widgets
+    "home-widget-margin": Pick(f"{HOME_LIST}/ListView.ItemContainerStyle[1]/Style[1]/Setter[1]", "Margin", "HomePage"),
+    "home-header-size": Pick(HOME_HEADER, "FontSize", "HomePage"),
+    "home-header-weight": Pick(HOME_HEADER, "FontWeight", "HomePage"),
+    "home-header-foreground": Pick(HOME_HEADER, "Foreground", "HomePage"),
+    "home-chevron-size": Pick("name:ExpandCollapseChevron", "Width", "HomePage"),
+    "home-card-background": Pick(DRIVE_CARD, "Background", "HomePage"),
+    "home-card-radius": Pick(DRIVE_CARD, "CornerRadius", "HomePage"),
+    "home-drive-padding": Pick(f"{DRIVE_CARD}/Grid[1]", "Margin", "HomePage"),
+    "home-drive-spacing": Pick(f"{DRIVE_CARD}/Grid[1]", "ColumnSpacing", "HomePage"),
+    "home-drive-icon-size": Pick(f"{DRIVE_CARD}/Grid[1]/Image[1]", "Width", "HomePage"),
+    "home-drive-name-size": Pick(f"{DRIVE_CARD}/Grid[1]/TextBlock[1]", "FontSize", "HomePage"),
+    "home-drive-name-weight": Pick(f"{DRIVE_CARD}/Grid[1]/TextBlock[1]", "FontWeight", "HomePage"),
+    "home-drive-space-size": Pick(f"{DRIVE_CARD}/Grid[1]/TextBlock[2]", "FontSize", "HomePage"),
+    "home-quick-padding": Pick(QUICK_CARD, "Padding", "HomePage"),
+    "home-quick-icon-size": Pick(f"{QUICK_CARD}/Grid[1]/Image[1]", "Width", "HomePage"),
+    "home-quick-name-size": Pick(f"{QUICK_CARD}/Grid[1]/TextBlock[1]", "FontSize", "HomePage"),
+    # GridLayoutPage.xaml's tiles
+    "grid-picture-margin": Pick(f"{GRID_ITEM}/Grid[1]/ContentPresenter[1]", "Margin", "GridLayoutPage"),
+    "grid-name-margin": Pick(f"{GRID_ITEM}/Grid[2]", "Margin", "GridLayoutPage"),
+    "grid-name-height": Pick(f"{GRID_ITEM}/Grid[2]/TextBlock[1]", "Height", "GridLayoutPage"),
+    "grid-name-size": Pick(f"{GRID_ITEM}/Grid[2]/TextBlock[1]", "FontSize", "GridLayoutPage"),
+    # The status center's flyout
+    "status-center-width": Pick("name:OngoingTasksControl", "Width", "NavigationToolbar"),
+    "status-center-min-height": Pick("name:OngoingTasksControl", "MinHeight", "NavigationToolbar"),
+    "status-center-header-padding": Pick("name:HeaderGrid", "Padding", "StatusCenter"),
+    "status-center-title-margin": Pick(f"{CENTER}/Grid[1]/TextBlock[1]", "Margin", "StatusCenter"),
+    "status-center-title-size": Pick(f"{CENTER}/Grid[1]/TextBlock[1]", "FontSize", "StatusCenter"),
+    "status-center-title-weight": Pick(f"{CENTER}/Grid[1]/TextBlock[1]", "FontWeight", "StatusCenter"),
+    "status-center-clear-height": Pick("name:CloseAllItemsButton", "Height", "StatusCenter"),
+    "status-center-clear-padding": Pick("name:CloseAllItemsButton", "Padding", "StatusCenter"),
+    "status-center-clear-size": Pick("name:CloseAllItemsButton", "FontSize", "StatusCenter"),
+    "status-center-list-padding": Pick("name:StatusCenterItemsListView", "Padding", "StatusCenter"),
+    "status-center-item-margin": Pick(
+        f"{CENTER}/ListView[1]/ListView.ItemContainerStyle[1]/Style[1]/Setter[1]", "Margin", "StatusCenter"
+    ),
+    "status-center-card-padding": Pick("name:ContentRoot", "Padding", "StatusCenter"),
+    "status-center-card-background": Pick("name:ContentRoot", "Background", "StatusCenter"),
+    "status-center-card-border-colour": Pick("name:ContentRoot", "BorderBrush", "StatusCenter"),
+    "status-center-card-radius": Pick("name:ContentRoot", "CornerRadius", "StatusCenter"),
+    "status-center-bar-margin": Pick("name:MainProgressBar", "Margin", "StatusCenter"),
+    "status-center-progress-margin": Pick("name:StatusCenterItemRichProgressDisplayPanel", "Margin", "StatusCenter"),
+    "status-center-detail-size": Pick(PROCESSED, "FontSize", "StatusCenter"),
+    "status-center-detail-foreground": Pick(PROCESSED, "Foreground", "StatusCenter"),
+    "status-center-speed-size": Pick("name:OperationSpeedPerSecTextBlock", "FontSize", "StatusCenter"),
+    "status-center-header-size": Pick("name:StatusCenterItemHeaderTextBlock", "FontSize", "StatusCenter"),
+    # The General page of Properties
+    "properties-page-padding": Pick(GENERAL, "Padding", "Properties"),
+    "properties-page-spacing": Pick(GENERAL, "Spacing", "Properties"),
+    "properties-card-padding": Pick(f"{GENERAL}/Grid[1]", "Padding", "Properties"),
+    "properties-card-background": Pick(f"{GENERAL}/Grid[1]", "Background", "Properties"),
+    "properties-card-border-colour": Pick(f"{GENERAL}/Grid[1]", "BorderBrush", "Properties"),
+    "properties-card-radius": Pick(f"{GENERAL}/Grid[1]", "CornerRadius", "Properties"),
+    "properties-card-column-spacing": Pick(f"{GENERAL}/Grid[1]", "ColumnSpacing", "Properties"),
+    "properties-card-row-spacing": Pick(f"{GENERAL}/Grid[1]", "RowSpacing", "Properties"),
+    "properties-icon-size": Pick("name:Icon", "Width", "Properties"),
+    "properties-name-margin": Pick(PROPERTY_NAME, "Margin", "Properties"),
+    "properties-name-size": Pick(PROPERTY_NAME, "FontSize", "Properties"),
+    "properties-name-weight": Pick(PROPERTY_NAME, "FontWeight", "Properties"),
+    "properties-name-foreground": Pick(PROPERTY_NAME, "Foreground", "Properties"),
 }
 
 
@@ -699,6 +774,9 @@ class Generator:
                 continue
             if key in self.skipped or ids in found.get(key, {}):
                 continue
+            if ids == (None, None) and key in self.spec["unresolved"]:
+                self.skipped[key] = f"{self.spec['unresolved'][key]['why']}: a high-contrast theme's system colour"
+                continue
             try:
                 css = {theme: self.resolver.css(ids[i], key, theme) for i, theme in enumerate(THEMES)}
             except NotCssError as err:
@@ -723,11 +801,11 @@ class Generator:
                 name = token_name(key)
                 if len(distinct) > 1:
                     name = f"{name}--{qualifier(next(i for i in ids if i is not None))}"
+                plain, number_in_file = name, 2
+                while name in tokens and tokens[name].css != css:  # one file defines it in more than one scope
+                    name, number_in_file = f"{plain}-{number_in_file}", number_in_file + 1
                 self.by_ids[(key, *ids)] = name
                 if name in tokens:
-                    if tokens[name].css != css:
-                        msg = f"{key}: two scopes defined in {name} resolve differently"
-                        raise StyleError(msg)
                     sources = tokens[name].about["sources"]
                     sources.append(dict(zip(THEMES, ids, strict=True)))
                     continue

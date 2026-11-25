@@ -55,9 +55,6 @@ pub fn menu_button(icon_key: &str, label: &str, menu: &gio::Menu, show_label: bo
     button
 }
 
-/// A tab's title takes at most this many characters (`WinUI`'s `TabViewItem` is at most 240 px wide, at least 100).
-const TAB_TITLE_CHARS: i32 = 22;
-
 /// One tab in the strip.
 pub struct TabButton {
     /// The tab (focusable, role Tab).
@@ -85,11 +82,11 @@ impl TabButton {
         content.set_hexpand(true);
         let icon = gtk::Image::from_icon_name("folder");
         icon.add_css_class("explorer-tab-icon");
+        icon.set_valign(gtk::Align::Center);
         let label = gtk::Label::new(Some(title));
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        label.set_max_width_chars(TAB_TITLE_CHARS);
-        label.set_width_chars(TAB_TITLE_CHARS / 2);
         label.set_xalign(0.0);
+        label.set_hexpand(true);
         let close = gtk::Button::from_icon_name(&icons::name("caption.close"));
         close.add_css_class("explorer-tab-close");
         close.set_tooltip_text(Some(strings::CLOSE_TAB));
@@ -98,6 +95,7 @@ impl TabButton {
         content.append(&label);
         content.append(&close);
         widget.append(&content);
+        widget.set_layout_manager(Some(crate::tab_width::TabWidth::default()));
         let tab = Self { widget, icon, label, close };
         tab.set_title(title);
         tab
@@ -142,6 +140,7 @@ impl TitleBar {
             .accessible_role(gtk::AccessibleRole::TabList)
             .build();
         tabs.add_css_class("explorer-tabstrip");
+        tabs.set_hexpand(false); // its tabs' labels fill their tabs, not the bar
         tabs.update_property(&[gtk::accessible::Property::Label(strings::APP_NAME)]);
         let add = icon_button("New.Tab", strings::NEW_TAB, Some("win.new-tab"));
         add.add_css_class("explorer-tab-add");
@@ -198,8 +197,10 @@ impl Omnibar {
         let widget = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         widget.add_css_class("explorer-omnibar");
         widget.set_hexpand(true);
+        widget.set_valign(gtk::Align::Center); // Files' Omnibar keeps its own height in the bar
         let crumbs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         crumbs.add_css_class("explorer-breadcrumbs");
+        crumbs.set_valign(gtk::Align::Center);
         let crumb_area = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         crumb_area.append(&crumbs);
         let filler = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -258,6 +259,7 @@ impl Omnibar {
         for (index, name) in names.iter().enumerate().skip(shown_from) {
             let step = gtk::Button::with_label(name);
             step.add_css_class("explorer-crumb");
+            step.set_valign(gtk::Align::Center);
             let go = std::rc::Rc::clone(on_step);
             step.connect_clicked(move |_| go(index));
             self.crumbs.append(&step);
@@ -320,6 +322,7 @@ impl NavBar {
         status_content.append(&progress);
         let status = gtk::MenuButton::builder().child(&status_content).build();
         status.add_css_class("explorer-nav-button");
+        status.set_valign(gtk::Align::Center);
         status.set_tooltip_text(Some(strings::STATUS_CENTER));
         status.update_property(&[gtk::accessible::Property::Label(strings::STATUS_CENTER)]);
         widget.append(&status);

@@ -1,7 +1,7 @@
 """Write File Explorer's look spec from Files' XAML and WinUI 3's theme resources (AC-FILES-0-1).
 
-``files_look_spec.json`` lists every element of the seven surfaces File Explorer recreates first (MainPage, TabBar,
-NavigationToolbar, Toolbar, Sidebar, StatusBar, DetailsLayoutPage) with its sizes, spacing, grid definitions,
+``files_look_spec.json`` lists every element of File Explorer's Core surfaces (:data:`SURFACES`: the window's parts, its
+layouts, Home, the status center, Properties and the dialogs) with its sizes, spacing, grid definitions,
 radii, fonts and colours, and the styles and control templates they use with each visual state's setters, every
 resource followed to its concrete value in the light and the dark theme (``tests/conformance/files_look.py`` says
 how). Values are copied from the sources, never retyped: the GTK stylesheet is generated from this file. Sources:
@@ -37,6 +37,15 @@ SURFACES = {
     "Sidebar": ("src/Files.App.Controls/Sidebar/SidebarView.xaml", "src/Files.App.Controls/Sidebar/SidebarStyles.xaml"),
     "StatusBar": ("src/Files.App/UserControls/StatusBar.xaml",),
     "DetailsLayoutPage": ("src/Files.App/Views/Layouts/DetailsLayoutPage.xaml",),
+    "GridLayoutPage": ("src/Files.App/Views/Layouts/GridLayoutPage.xaml",),
+    "HomePage": (
+        "src/Files.App/Views/HomePage.xaml",
+        "src/Files.App/UserControls/Widgets/DrivesWidget.xaml",
+        "src/Files.App/UserControls/Widgets/QuickAccessWidget.xaml",
+    ),
+    "StatusCenter": ("src/Files.App/UserControls/StatusCenter/StatusCenter.xaml",),
+    "Properties": ("src/Files.App/Views/Properties/GeneralPage.xaml", "src/Files.App/Styles/PropertiesStyles.xaml"),
+    "Dialogs": ("src/Files.App/Dialogs/FilesystemOperationDialog.xaml", "src/Files.App/Dialogs/DynamicDialog.xaml"),
 }
 MSBUILD = "{http://schemas.microsoft.com/developer/msbuild/2003}"
 THEME_PAGES, STYLE_PAGES = "ThemeResources", "DefaultStyle"

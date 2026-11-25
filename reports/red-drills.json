@@ -6316,6 +6316,54 @@
       "ok": true,
       "seconds": 20.4,
       "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
+    },
+    "explorer-focus-rescued": {
+      "name": "explorer-focus-rescued",
+      "claim": "a key pressed right after the focused item's row went is not lost to the window's shortcuts",
+      "path": "crates/neodesk-explorer/src/tab.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer.py",
+        "-k",
+        "key_right_after"
+      ],
+      "expected": "Ctrl\\+L reached the window every time",
+      "baseline_exit": 0,
+      "mutated_sha256": "1166736998955285c8c4fc17c8fcbf162d0c11940e9c1032d3785312def3d679",
+      "mutated_exit": 1,
+      "observed": "Ctrl+L reached the window every time",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 303.8,
+      "source_revision": "93f6ce965a5770830547b74f562738296ce3c70d"
+    },
+    "explorer-missing-path-told": {
+      "name": "explorer-missing-path-told",
+      "claim": "a path that is not there is told, never shown as its parent folder",
+      "path": "crates/neodesk-explorer/src/app.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer.py",
+        "-k",
+        "not_there"
+      ],
+      "expected": "assert 0 != 0",
+      "baseline_exit": 0,
+      "mutated_sha256": "73d4a490eabdad8b106b2ae6c929fbf570d0b73f3130400f6fb214755625d1a9",
+      "mutated_exit": 1,
+      "observed": "assert 0 != 0",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 29.0,
+      "source_revision": "93f6ce965a5770830547b74f562738296ce3c70d"
     }
   }
 }

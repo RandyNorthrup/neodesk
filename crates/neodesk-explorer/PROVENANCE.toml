@@ -14,6 +14,10 @@ path = "crates/neodesk-explorer/src/app.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/boxes.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/chrome.rs"
 licence = "MIT"
 
@@ -80,6 +84,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/tab.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/tab_width.rs"
 licence = "MIT"
 
 [[file]]
@@ -369,6 +377,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/trash.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/workers.rs"
 licence = "MIT"
 
 [[file]]

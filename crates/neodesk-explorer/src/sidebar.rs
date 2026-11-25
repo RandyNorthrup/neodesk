@@ -18,10 +18,13 @@ use neodesk_explorer_core::address::{Place, TRASH_URI};
 
 use crate::services::Services;
 use crate::strings;
-use crate::views;
+
+/// A sidebar item's icon (the look spec's `sidebar-item-icon-size`).
+const ICON: i32 = 16;
 
 /// What a sidebar item is.
 #[derive(Debug, Clone, PartialEq, Eq)]
+
 pub enum Entry {
     /// Home.
     Home,
@@ -67,7 +70,7 @@ fn row(icon: &gio::Icon, name: &str, tooltip: Option<&str>) -> gtk::ListBoxRow {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     content.add_css_class("explorer-sidebar-item");
     let image = gtk::Image::from_gicon(icon);
-    image.set_pixel_size(views::DETAILS_ICON - 4);
+    image.set_pixel_size(ICON);
     let label = gtk::Label::new(Some(name));
     label.set_xalign(0.0);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);

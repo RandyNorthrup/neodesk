@@ -1,7 +1,7 @@
 """File Explorer's look spec is what Files' XAML and WinUI's resources say, made the same way every time.
 
 AC-FILES-0-1: the extractor (tests/conformance/make_files_look_spec.py) run at the pinned commits writes exactly the
-committed ``files_look_spec.json``, a second run is byte-identical, and the seven surfaces are all there with their
+committed ``files_look_spec.json``, a second run is byte-identical, and the Core surfaces are all there with their
 colours in the light and the dark theme. The sources are fetched into the test cache when missing
 (tests/reference.py), so the first run needs the network.
 """
@@ -19,7 +19,20 @@ ROOT = Path(__file__).parents[2]
 SPEC = ROOT / "tests" / "conformance" / "files_look_spec.json"
 MAKER = "tests.conformance.make_files_look_spec"
 TIMEOUT_S = 900  # the first run fetches about 190 WinUI files and Files' tarball
-SURFACES = ("MainPage", "TabBar", "NavigationToolbar", "Toolbar", "Sidebar", "StatusBar", "DetailsLayoutPage")
+SURFACES = (
+    "MainPage",
+    "TabBar",
+    "NavigationToolbar",
+    "Toolbar",
+    "Sidebar",
+    "StatusBar",
+    "DetailsLayoutPage",
+    "GridLayoutPage",
+    "HomePage",
+    "StatusCenter",
+    "Properties",
+    "Dialogs",
+)
 COLOUR_PROPERTIES = ("Background", "Foreground", "BorderBrush", "Fill", "Stroke")
 THEMES = ("light", "dark")
 

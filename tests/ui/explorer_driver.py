@@ -13,7 +13,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -177,6 +177,16 @@ class Explorer:
         answer = self.request("stats")
         assert isinstance(answer, dict)
         return {str(key): value for key, value in answer.items()}
+
+    def boxes(self) -> list[dict[str, Any]]:
+        """Every shown widget: its classes, box, text, font and colour (``crates/neodesk-explorer/src/boxes.rs``)."""
+        found: list[dict[str, Any]] = []
+        while True:
+            page = self.request("boxes", skip=len(found))
+            assert isinstance(page, list)
+            if not page:
+                return found
+            found.extend(box for box in page if isinstance(box, dict))
 
 
 @pytest.fixture(scope="session")

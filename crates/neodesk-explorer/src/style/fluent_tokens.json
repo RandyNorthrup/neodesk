@@ -14,29 +14,37 @@
    ],
    "why": "Windows sets the SystemAccentColor family; File Explorer defines it from NeoDesk's accent (Q3)"
   },
-  "spec_sha256": "e8a34632037d45b006ab895f1ce84d5d81230561bc7aba42787513cea0a6fc99",
+  "spec_sha256": "52bebe9fa12f68f08441f595cb56f2f3c6a725dfec08d86b029f4e6a6e3d2b07",
   "themes": {
    "dark": "fluent-dark",
    "light": "fluent-light"
   }
  },
  "skipped": {
+  "AccentButtonStyle": "a style, not a value",
   "App.ScrollInertiaEnabled": "a switch, not a look value",
   "AppBarButtonHasFlyoutChevronVisibility": "shown or collapsed: the program's state, not a style value",
   "CheckBoxIndeterminateGlyph": "text (a glyph or a name), not a look value",
+  "ComboBoxTextBoxStyle": "a style, not a value",
   "CriticalIconInfoBadgeStyle": "a style, not a value",
   "DefaultButtonStyle": "a style, not a value",
   "DefaultCommandBarOverflowPresenterStyle": "a style, not a value",
   "EmptySidebar.100": "a picture file, drawn by the program",
   "EmptySidebar.200": "a picture file, drawn by the program",
   "EmptySidebar.48": "a picture file, drawn by the program",
+  "ExpanderHeaderDisabledBackground": "not defined in the pinned sources: a high-contrast theme's system colour",
+  "ExpanderHeaderHorizontalContentAlignment": "HorizontalAlignment has no CSS conversion",
+  "ExpanderHeaderUpStyle": "a style, not a value",
+  "ExpanderHeaderVerticalContentAlignment": "VerticalAlignment has no CSS conversion",
   "InfoBarCloseButtonStyle": "a style, not a value",
   "InfoBarErrorIconGlyph": "text (a glyph or a name), not a look value",
   "InfoBarSuccessIconGlyph": "text (a glyph or a name), not a look value",
   "InfoBarWarningIconGlyph": "text (a glyph or a name), not a look value",
   "IsApplicationFocusVisualKindReveal": "a switch, not a look value",
   "MenuFlyoutItemTextTrimming": "text trimming: a label property, not a style value",
+  "PropertyValueVerticalAlignment": "VerticalAlignment has no CSS conversion",
   "SuccessIconInfoBadgeStyle": "a style, not a value",
+  "SystemColorButtonFaceColor": "not defined in the pinned sources: a high-contrast theme's system colour",
   "TextControlCommandBarContextFlyout": "a flyout definition, not a look value",
   "TextControlCommandBarSelectionFlyout": "a flyout definition, not a look value",
   "ThemedIconHighContrast": "a switch, not a look value",
@@ -44,6 +52,150 @@
   "UseSystemFocusVisuals": "a switch, not a look value"
  },
  "tokens": {
+  "AccentButtonBackground": {
+   "dark": "var(--SystemAccentColorLight2)",
+   "key": "AccentButtonBackground",
+   "kind": "resource",
+   "light": "var(--SystemAccentColorDark1)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBackground",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBackground"
+    }
+   ]
+  },
+  "AccentButtonBackgroundDisabled": {
+   "dark": "rgba(255, 255, 255, 0.1569)",
+   "key": "AccentButtonBackgroundDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.2157)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBackgroundDisabled",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBackgroundDisabled"
+    }
+   ]
+  },
+  "AccentButtonBackgroundPointerOver": {
+   "dark": "alpha(var(--SystemAccentColorLight2), 0.9)",
+   "key": "AccentButtonBackgroundPointerOver",
+   "kind": "resource",
+   "light": "alpha(var(--SystemAccentColorDark1), 0.9)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBackgroundPointerOver",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBackgroundPointerOver"
+    }
+   ]
+  },
+  "AccentButtonBackgroundPressed": {
+   "dark": "alpha(var(--SystemAccentColorLight2), 0.8)",
+   "key": "AccentButtonBackgroundPressed",
+   "kind": "resource",
+   "light": "alpha(var(--SystemAccentColorDark1), 0.8)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBackgroundPressed",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBackgroundPressed"
+    }
+   ]
+  },
+  "AccentButtonBorderBrush": {
+   "dark": "linear-gradient(to top, rgba(0, 0, 0, 0.1373) 0.99px, rgba(255, 255, 255, 0.0784) 3px)",
+   "key": "AccentButtonBorderBrush",
+   "kind": "resource",
+   "light": "linear-gradient(to top, rgba(0, 0, 0, 0.4) 0.99px, rgba(255, 255, 255, 0.0784) 3px)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrush",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrush"
+    }
+   ]
+  },
+  "AccentButtonBorderBrushDisabled": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "AccentButtonBorderBrushDisabled",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrushDisabled",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrushDisabled"
+    }
+   ]
+  },
+  "AccentButtonBorderBrushPointerOver": {
+   "dark": "linear-gradient(to top, rgba(0, 0, 0, 0.1373) 0.99px, rgba(255, 255, 255, 0.0784) 3px)",
+   "key": "AccentButtonBorderBrushPointerOver",
+   "kind": "resource",
+   "light": "linear-gradient(to top, rgba(0, 0, 0, 0.4) 0.99px, rgba(255, 255, 255, 0.0784) 3px)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrushPointerOver",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrushPointerOver"
+    }
+   ]
+  },
+  "AccentButtonBorderBrushPressed": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "AccentButtonBorderBrushPressed",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrushPressed",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrushPressed"
+    }
+   ]
+  },
+  "AccentButtonForeground": {
+   "dark": "#000000",
+   "key": "AccentButtonForeground",
+   "kind": "resource",
+   "light": "#FFFFFF",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonForeground",
+     "light": "winui:themeresources/theme[Light]::AccentButtonForeground"
+    }
+   ]
+  },
+  "AccentButtonForegroundDisabled": {
+   "dark": "rgba(255, 255, 255, 0.5294)",
+   "key": "AccentButtonForegroundDisabled",
+   "kind": "resource",
+   "light": "#FFFFFF",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonForegroundDisabled",
+     "light": "winui:themeresources/theme[Light]::AccentButtonForegroundDisabled"
+    }
+   ]
+  },
+  "AccentButtonForegroundPointerOver": {
+   "dark": "#000000",
+   "key": "AccentButtonForegroundPointerOver",
+   "kind": "resource",
+   "light": "#FFFFFF",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonForegroundPointerOver",
+     "light": "winui:themeresources/theme[Light]::AccentButtonForegroundPointerOver"
+    }
+   ]
+  },
+  "AccentButtonForegroundPressed": {
+   "dark": "rgba(0, 0, 0, 0.502)",
+   "key": "AccentButtonForegroundPressed",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0.702)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonForegroundPressed",
+     "light": "winui:themeresources/theme[Light]::AccentButtonForegroundPressed"
+    }
+   ]
+  },
   "AccentFillColorDefaultBrush": {
    "dark": "var(--SystemAccentColorLight2)",
    "key": "AccentFillColorDefaultBrush",
@@ -86,6 +238,36 @@
    "light": "0",
    "resource": "AcrylicBackgroundFillColorDefaultBrush"
   },
+  "AcrylicInAppFillColorDefaultBrush": {
+   "dark": "#2C2C2C",
+   "key": "AcrylicInAppFillColorDefaultBrush",
+   "kind": "resource",
+   "light": "#F9F9F9",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::AcrylicInAppFillColorDefaultBrush",
+     "light": "winui:themeresources/theme[Light]::AcrylicInAppFillColorDefaultBrush"
+    }
+   ]
+  },
+  "AcrylicInAppFillColorDefaultBrush-TintColor": {
+   "dark": "#2C2C2C",
+   "kind": "acrylic",
+   "light": "#FCFCFC",
+   "resource": "AcrylicInAppFillColorDefaultBrush"
+  },
+  "AcrylicInAppFillColorDefaultBrush-TintLuminosityOpacity": {
+   "dark": "0.96",
+   "kind": "acrylic",
+   "light": "0.85",
+   "resource": "AcrylicInAppFillColorDefaultBrush"
+  },
+  "AcrylicInAppFillColorDefaultBrush-TintOpacity": {
+   "dark": "0.15",
+   "kind": "acrylic",
+   "light": "0",
+   "resource": "AcrylicInAppFillColorDefaultBrush"
+  },
   "App-Theme-AddressBar-BackgroundBrush": {
    "dark": "rgba(58, 58, 58, 0.451)",
    "key": "App.Theme.AddressBar.BackgroundBrush",
@@ -107,6 +289,18 @@
     {
      "dark": "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.BackgroundBrush",
      "light": "files:src/Files.App/App.xaml/merged[6]/theme[Light]::App.Theme.BackgroundBrush"
+    }
+   ]
+  },
+  "App-Theme-FillColorAttentionBrush": {
+   "dark": "#50C0FF",
+   "key": "App.Theme.FillColorAttentionBrush",
+   "kind": "resource",
+   "light": "#0070CB",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.FillColorAttentionBrush",
+     "light": "files:src/Files.App/App.xaml/merged[6]/theme[Light]::App.Theme.FillColorAttentionBrush"
     }
    ]
   },
@@ -1640,7 +1834,19 @@
     }
    ]
   },
-  "ButtonBackgroundPointerOver": {
+  "ButtonBackgroundPointerOver--files-GeneralPage": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ButtonBackgroundPointerOver",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/Properties/GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundPointerOver",
+     "light": "files:src/Files.App/Views/Properties/GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundPointerOver"
+    }
+   ]
+  },
+  "ButtonBackgroundPointerOver--winui-themeresources": {
    "dark": "rgba(255, 255, 255, 0.0824)",
    "key": "ButtonBackgroundPointerOver",
    "kind": "resource",
@@ -2816,6 +3022,900 @@
     }
    ]
   },
+  "ComboBoxBackground": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxBackground",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0.702)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBackground",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBackground"
+    }
+   ]
+  },
+  "ComboBoxBackgroundBorderBrushFocused": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxBackgroundBorderBrushFocused",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBackgroundBorderBrushFocused",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBackgroundBorderBrushFocused"
+    }
+   ]
+  },
+  "ComboBoxBackgroundBorderThicknessFocused": {
+   "dark": "2px 2px 2px 2px",
+   "key": "ComboBoxBackgroundBorderThicknessFocused",
+   "kind": "resource",
+   "light": "2px 2px 2px 2px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxBackgroundBorderThicknessFocused",
+     "light": "winui:themeresources::ComboBoxBackgroundBorderThicknessFocused"
+    }
+   ]
+  },
+  "ComboBoxBackgroundDisabled": {
+   "dark": "rgba(255, 255, 255, 0.0431)",
+   "key": "ComboBoxBackgroundDisabled",
+   "kind": "resource",
+   "light": "rgba(249, 249, 249, 0.302)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBackgroundDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBackgroundDisabled"
+    }
+   ]
+  },
+  "ComboBoxBackgroundFocused": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxBackgroundFocused",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0.702)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBackgroundFocused",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBackgroundFocused"
+    }
+   ]
+  },
+  "ComboBoxBackgroundPointerOver": {
+   "dark": "rgba(255, 255, 255, 0.0824)",
+   "key": "ComboBoxBackgroundPointerOver",
+   "kind": "resource",
+   "light": "rgba(249, 249, 249, 0.502)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBackgroundPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBackgroundPointerOver"
+    }
+   ]
+  },
+  "ComboBoxBackgroundPressed": {
+   "dark": "rgba(255, 255, 255, 0.0314)",
+   "key": "ComboBoxBackgroundPressed",
+   "kind": "resource",
+   "light": "rgba(249, 249, 249, 0.302)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBackgroundPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBackgroundPressed"
+    }
+   ]
+  },
+  "ComboBoxBorderBrush": {
+   "dark": "linear-gradient(to bottom, rgba(255, 255, 255, 0.0941) 0.99px, rgba(255, 255, 255, 0.0706) 3px)",
+   "key": "ComboBoxBorderBrush",
+   "kind": "resource",
+   "light": "linear-gradient(to top, rgba(0, 0, 0, 0.1608) 0.99px, rgba(0, 0, 0, 0.0588) 3px)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBorderBrush",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBorderBrush"
+    }
+   ]
+  },
+  "ComboBoxBorderBrushDisabled": {
+   "dark": "rgba(255, 255, 255, 0.0706)",
+   "key": "ComboBoxBorderBrushDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBorderBrushDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBorderBrushDisabled"
+    }
+   ]
+  },
+  "ComboBoxBorderBrushPointerOver": {
+   "dark": "linear-gradient(to bottom, rgba(255, 255, 255, 0.0941) 0.99px, rgba(255, 255, 255, 0.0706) 3px)",
+   "key": "ComboBoxBorderBrushPointerOver",
+   "kind": "resource",
+   "light": "linear-gradient(to top, rgba(0, 0, 0, 0.1608) 0.99px, rgba(0, 0, 0, 0.0588) 3px)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBorderBrushPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBorderBrushPointerOver"
+    }
+   ]
+  },
+  "ComboBoxBorderBrushPressed": {
+   "dark": "rgba(255, 255, 255, 0.0706)",
+   "key": "ComboBoxBorderBrushPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxBorderBrushPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxBorderBrushPressed"
+    }
+   ]
+  },
+  "ComboBoxBorderThemeThickness": {
+   "dark": "1px 1px 1px 1px",
+   "key": "ComboBoxBorderThemeThickness",
+   "kind": "resource",
+   "light": "1px 1px 1px 1px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxBorderThemeThickness",
+     "light": "winui:themeresources::ComboBoxBorderThemeThickness"
+    }
+   ]
+  },
+  "ComboBoxDropDownBackground": {
+   "dark": "#2C2C2C",
+   "key": "ComboBoxDropDownBackground",
+   "kind": "resource",
+   "light": "#F9F9F9",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropDownBackground",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropDownBackground"
+    }
+   ]
+  },
+  "ComboBoxDropDownBackground-TintColor": {
+   "dark": "#2C2C2C",
+   "kind": "acrylic",
+   "light": "#FCFCFC",
+   "resource": "ComboBoxDropDownBackground"
+  },
+  "ComboBoxDropDownBackground-TintLuminosityOpacity": {
+   "dark": "0.96",
+   "kind": "acrylic",
+   "light": "0.85",
+   "resource": "ComboBoxDropDownBackground"
+  },
+  "ComboBoxDropDownBackground-TintOpacity": {
+   "dark": "0.15",
+   "kind": "acrylic",
+   "light": "0",
+   "resource": "ComboBoxDropDownBackground"
+  },
+  "ComboBoxDropDownBackgroundPointerOver": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxDropDownBackgroundPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropDownBackgroundPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropDownBackgroundPointerOver"
+    }
+   ]
+  },
+  "ComboBoxDropDownBackgroundPointerPressed": {
+   "dark": "rgba(255, 255, 255, 0.0392)",
+   "key": "ComboBoxDropDownBackgroundPointerPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0235)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropDownBackgroundPointerPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropDownBackgroundPointerPressed"
+    }
+   ]
+  },
+  "ComboBoxDropDownBorderBrush": {
+   "dark": "rgba(0, 0, 0, 0.2)",
+   "key": "ComboBoxDropDownBorderBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropDownBorderBrush",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropDownBorderBrush"
+    }
+   ]
+  },
+  "ComboBoxDropDownButtonBackgroundCornerRadius": {
+   "dark": "4px 4px 4px 4px",
+   "key": "ComboBoxDropDownButtonBackgroundCornerRadius",
+   "kind": "resource",
+   "light": "4px 4px 4px 4px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxDropDownButtonBackgroundCornerRadius",
+     "light": "winui:themeresources::ComboBoxDropDownButtonBackgroundCornerRadius"
+    }
+   ]
+  },
+  "ComboBoxDropDownForeground": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxDropDownForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropDownForeground",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropDownForeground"
+    }
+   ]
+  },
+  "ComboBoxDropDownGlyphForeground": {
+   "dark": "rgba(255, 255, 255, 0.7725)",
+   "key": "ComboBoxDropDownGlyphForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.6196)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropDownGlyphForeground",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropDownGlyphForeground"
+    }
+   ]
+  },
+  "ComboBoxDropDownGlyphForegroundDisabled": {
+   "dark": "rgba(255, 255, 255, 0.3647)",
+   "key": "ComboBoxDropDownGlyphForegroundDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.3608)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropDownGlyphForegroundDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropDownGlyphForegroundDisabled"
+    }
+   ]
+  },
+  "ComboBoxDropDownGlyphForegroundFocused": {
+   "dark": "rgba(255, 255, 255, 0.7725)",
+   "key": "ComboBoxDropDownGlyphForegroundFocused",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.6196)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropDownGlyphForegroundFocused",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropDownGlyphForegroundFocused"
+    }
+   ]
+  },
+  "ComboBoxDropDownGlyphForegroundFocusedPressed": {
+   "dark": "rgba(255, 255, 255, 0.8)",
+   "key": "ComboBoxDropDownGlyphForegroundFocusedPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropDownGlyphForegroundFocusedPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropDownGlyphForegroundFocusedPressed"
+    }
+   ]
+  },
+  "ComboBoxDropdownBorderPadding": {
+   "dark": "0 0 0 0",
+   "key": "ComboBoxDropdownBorderPadding",
+   "kind": "resource",
+   "light": "0 0 0 0",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxDropdownBorderPadding",
+     "light": "winui:themeresources/theme[Light]::ComboBoxDropdownBorderPadding"
+    }
+   ]
+  },
+  "ComboBoxDropdownBorderThickness": {
+   "dark": "1px 1px 1px 1px",
+   "key": "ComboBoxDropdownBorderThickness",
+   "kind": "resource",
+   "light": "1px 1px 1px 1px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxDropdownBorderThickness",
+     "light": "winui:themeresources::ComboBoxDropdownBorderThickness"
+    }
+   ]
+  },
+  "ComboBoxDropdownContentMargin": {
+   "dark": "4px 0 4px 0",
+   "key": "ComboBoxDropdownContentMargin",
+   "kind": "resource",
+   "light": "4px 0 4px 0",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxDropdownContentMargin",
+     "light": "winui:themeresources::ComboBoxDropdownContentMargin"
+    }
+   ]
+  },
+  "ComboBoxEditableDropDownGlyphForeground": {
+   "dark": "rgba(255, 255, 255, 0.7725)",
+   "key": "ComboBoxEditableDropDownGlyphForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.6196)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxEditableDropDownGlyphForeground",
+     "light": "winui:themeresources/theme[Light]::ComboBoxEditableDropDownGlyphForeground"
+    }
+   ]
+  },
+  "ComboBoxEditableTextPadding": {
+   "dark": "5px 38px 6px 11px",
+   "key": "ComboBoxEditableTextPadding",
+   "kind": "resource",
+   "light": "5px 38px 6px 11px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxEditableTextPadding",
+     "light": "winui:themeresources::ComboBoxEditableTextPadding"
+    }
+   ]
+  },
+  "ComboBoxFocusedDropDownBackgroundPointerPressed": {
+   "dark": "rgba(255, 255, 255, 0.0706)",
+   "key": "ComboBoxFocusedDropDownBackgroundPointerPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxFocusedDropDownBackgroundPointerPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxFocusedDropDownBackgroundPointerPressed"
+    }
+   ]
+  },
+  "ComboBoxForeground": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxForeground",
+     "light": "winui:themeresources/theme[Light]::ComboBoxForeground"
+    }
+   ]
+  },
+  "ComboBoxForegroundDisabled": {
+   "dark": "rgba(255, 255, 255, 0.3647)",
+   "key": "ComboBoxForegroundDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.3608)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxForegroundDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxForegroundDisabled"
+    }
+   ]
+  },
+  "ComboBoxForegroundFocused": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxForegroundFocused",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxForegroundFocused",
+     "light": "winui:themeresources/theme[Light]::ComboBoxForegroundFocused"
+    }
+   ]
+  },
+  "ComboBoxForegroundFocusedPressed": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxForegroundFocusedPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxForegroundFocusedPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxForegroundFocusedPressed"
+    }
+   ]
+  },
+  "ComboBoxForegroundPointerOver": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxForegroundPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxForegroundPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxForegroundPointerOver"
+    }
+   ]
+  },
+  "ComboBoxForegroundPressed": {
+   "dark": "rgba(255, 255, 255, 0.7725)",
+   "key": "ComboBoxForegroundPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.6196)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxForegroundPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxForegroundPressed"
+    }
+   ]
+  },
+  "ComboBoxHeaderForeground": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxHeaderForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxHeaderForeground",
+     "light": "winui:themeresources/theme[Light]::ComboBoxHeaderForeground"
+    }
+   ]
+  },
+  "ComboBoxHeaderForegroundDisabled": {
+   "dark": "rgba(255, 255, 255, 0.3647)",
+   "key": "ComboBoxHeaderForegroundDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.3608)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxHeaderForegroundDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxHeaderForegroundDisabled"
+    }
+   ]
+  },
+  "ComboBoxHeaderThemeFontWeight": {
+   "dark": "400",
+   "key": "ComboBoxHeaderThemeFontWeight",
+   "kind": "resource",
+   "light": "400",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxHeaderThemeFontWeight",
+     "light": "winui:themeresources::ComboBoxHeaderThemeFontWeight"
+    }
+   ]
+  },
+  "ComboBoxHiglightBorderCornerRadius": {
+   "dark": "7px 7px 7px 7px",
+   "key": "ComboBoxHiglightBorderCornerRadius",
+   "kind": "resource",
+   "light": "7px 7px 7px 7px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxHiglightBorderCornerRadius",
+     "light": "winui:themeresources::ComboBoxHiglightBorderCornerRadius"
+    }
+   ]
+  },
+  "ComboBoxItemBackground": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ComboBoxItemBackground",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBackground",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBackground"
+    }
+   ]
+  },
+  "ComboBoxItemBackgroundDisabled": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ComboBoxItemBackgroundDisabled",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBackgroundDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBackgroundDisabled"
+    }
+   ]
+  },
+  "ComboBoxItemBackgroundPointerOver": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxItemBackgroundPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBackgroundPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBackgroundPointerOver"
+    }
+   ]
+  },
+  "ComboBoxItemBackgroundPressed": {
+   "dark": "rgba(255, 255, 255, 0.0392)",
+   "key": "ComboBoxItemBackgroundPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0235)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBackgroundPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBackgroundPressed"
+    }
+   ]
+  },
+  "ComboBoxItemBackgroundSelected": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxItemBackgroundSelected",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBackgroundSelected",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBackgroundSelected"
+    }
+   ]
+  },
+  "ComboBoxItemBackgroundSelectedDisabled": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxItemBackgroundSelectedDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBackgroundSelectedDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBackgroundSelectedDisabled"
+    }
+   ]
+  },
+  "ComboBoxItemBackgroundSelectedPointerOver": {
+   "dark": "rgba(255, 255, 255, 0.0392)",
+   "key": "ComboBoxItemBackgroundSelectedPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0235)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBackgroundSelectedPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBackgroundSelectedPointerOver"
+    }
+   ]
+  },
+  "ComboBoxItemBackgroundSelectedPressed": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxItemBackgroundSelectedPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBackgroundSelectedPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBackgroundSelectedPressed"
+    }
+   ]
+  },
+  "ComboBoxItemBackgroundSelectedUnfocused": {
+   "dark": "rgba(255, 255, 255, 0.0392)",
+   "key": "ComboBoxItemBackgroundSelectedUnfocused",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0235)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBackgroundSelectedUnfocused",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBackgroundSelectedUnfocused"
+    }
+   ]
+  },
+  "ComboBoxItemBorderBrushDisabled": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ComboBoxItemBorderBrushDisabled",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBorderBrushDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBorderBrushDisabled"
+    }
+   ]
+  },
+  "ComboBoxItemBorderBrushPointerOver": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxItemBorderBrushPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBorderBrushPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBorderBrushPointerOver"
+    }
+   ]
+  },
+  "ComboBoxItemBorderBrushPressed": {
+   "dark": "rgba(255, 255, 255, 0.0392)",
+   "key": "ComboBoxItemBorderBrushPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0235)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBorderBrushPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBorderBrushPressed"
+    }
+   ]
+  },
+  "ComboBoxItemBorderBrushSelected": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxItemBorderBrushSelected",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBorderBrushSelected",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBorderBrushSelected"
+    }
+   ]
+  },
+  "ComboBoxItemBorderBrushSelectedDisabled": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxItemBorderBrushSelectedDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBorderBrushSelectedDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBorderBrushSelectedDisabled"
+    }
+   ]
+  },
+  "ComboBoxItemBorderBrushSelectedPointerOver": {
+   "dark": "rgba(255, 255, 255, 0.0392)",
+   "key": "ComboBoxItemBorderBrushSelectedPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0235)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBorderBrushSelectedPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBorderBrushSelectedPointerOver"
+    }
+   ]
+  },
+  "ComboBoxItemBorderBrushSelectedPressed": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ComboBoxItemBorderBrushSelectedPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBorderBrushSelectedPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBorderBrushSelectedPressed"
+    }
+   ]
+  },
+  "ComboBoxItemBorderBrushSelectedUnfocused": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ComboBoxItemBorderBrushSelectedUnfocused",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemBorderBrushSelectedUnfocused",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemBorderBrushSelectedUnfocused"
+    }
+   ]
+  },
+  "ComboBoxItemCornerRadius": {
+   "dark": "3px 3px 3px 3px",
+   "key": "ComboBoxItemCornerRadius",
+   "kind": "resource",
+   "light": "3px 3px 3px 3px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxItemCornerRadius",
+     "light": "winui:themeresources::ComboBoxItemCornerRadius"
+    }
+   ]
+  },
+  "ComboBoxItemForeground": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxItemForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemForeground",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemForeground"
+    }
+   ]
+  },
+  "ComboBoxItemForegroundDisabled": {
+   "dark": "rgba(255, 255, 255, 0.3647)",
+   "key": "ComboBoxItemForegroundDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.3608)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemForegroundDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemForegroundDisabled"
+    }
+   ]
+  },
+  "ComboBoxItemForegroundPointerOver": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxItemForegroundPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemForegroundPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemForegroundPointerOver"
+    }
+   ]
+  },
+  "ComboBoxItemForegroundPressed": {
+   "dark": "rgba(255, 255, 255, 0.7725)",
+   "key": "ComboBoxItemForegroundPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.6196)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemForegroundPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemForegroundPressed"
+    }
+   ]
+  },
+  "ComboBoxItemForegroundSelected": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxItemForegroundSelected",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemForegroundSelected",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemForegroundSelected"
+    }
+   ]
+  },
+  "ComboBoxItemForegroundSelectedDisabled": {
+   "dark": "rgba(255, 255, 255, 0.3647)",
+   "key": "ComboBoxItemForegroundSelectedDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.3608)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemForegroundSelectedDisabled",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemForegroundSelectedDisabled"
+    }
+   ]
+  },
+  "ComboBoxItemForegroundSelectedPointerOver": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxItemForegroundSelectedPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemForegroundSelectedPointerOver",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemForegroundSelectedPointerOver"
+    }
+   ]
+  },
+  "ComboBoxItemForegroundSelectedPressed": {
+   "dark": "rgba(255, 255, 255, 0.7725)",
+   "key": "ComboBoxItemForegroundSelectedPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.6196)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemForegroundSelectedPressed",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemForegroundSelectedPressed"
+    }
+   ]
+  },
+  "ComboBoxItemForegroundSelectedUnfocused": {
+   "dark": "#FFFFFF",
+   "key": "ComboBoxItemForegroundSelectedUnfocused",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ComboBoxItemForegroundSelectedUnfocused",
+     "light": "winui:themeresources/theme[Light]::ComboBoxItemForegroundSelectedUnfocused"
+    }
+   ]
+  },
+  "ComboBoxItemPillMinScale": {
+   "dark": "0.625px",
+   "key": "ComboBoxItemPillMinScale",
+   "kind": "resource",
+   "light": "0.625px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxItemPillMinScale",
+     "light": "winui:themeresources::ComboBoxItemPillMinScale"
+    }
+   ]
+  },
+  "ComboBoxItemThemeGameControllerPadding": {
+   "dark": "11px 11px 13px 11px",
+   "key": "ComboBoxItemThemeGameControllerPadding",
+   "kind": "resource",
+   "light": "11px 11px 13px 11px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxItemThemeGameControllerPadding",
+     "light": "winui:themeresources::ComboBoxItemThemeGameControllerPadding"
+    }
+   ]
+  },
+  "ComboBoxItemThemePadding": {
+   "dark": "5px 11px 7px 11px",
+   "key": "ComboBoxItemThemePadding",
+   "kind": "resource",
+   "light": "5px 11px 7px 11px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxItemThemePadding",
+     "light": "winui:themeresources::ComboBoxItemThemePadding"
+    }
+   ]
+  },
+  "ComboBoxItemThemeTouchPadding": {
+   "dark": "11px 11px 13px 11px",
+   "key": "ComboBoxItemThemeTouchPadding",
+   "kind": "resource",
+   "light": "11px 11px 13px 11px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxItemThemeTouchPadding",
+     "light": "winui:themeresources::ComboBoxItemThemeTouchPadding"
+    }
+   ]
+  },
+  "ComboBoxMinHeight": {
+   "dark": "32px",
+   "key": "ComboBoxMinHeight",
+   "kind": "resource",
+   "light": "32px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxMinHeight",
+     "light": "winui:themeresources::ComboBoxMinHeight"
+    }
+   ]
+  },
+  "ComboBoxPadding": {
+   "dark": "5px 0 7px 12px",
+   "key": "ComboBoxPadding",
+   "kind": "resource",
+   "light": "5px 0 7px 12px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxPadding",
+     "light": "winui:themeresources::ComboBoxPadding"
+    }
+   ]
+  },
+  "ComboBoxThemeMinWidth": {
+   "dark": "64px",
+   "key": "ComboBoxThemeMinWidth",
+   "kind": "resource",
+   "light": "64px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxThemeMinWidth",
+     "light": "winui:themeresources::ComboBoxThemeMinWidth"
+    }
+   ]
+  },
+  "ComboBoxTopHeaderMargin": {
+   "dark": "0 0 8px 0",
+   "key": "ComboBoxTopHeaderMargin",
+   "kind": "resource",
+   "light": "0 0 8px 0",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ComboBoxTopHeaderMargin",
+     "light": "winui:themeresources::ComboBoxTopHeaderMargin"
+    }
+   ]
+  },
   "CommandBarBackground": {
    "dark": "rgba(255, 255, 255, 0)",
    "key": "CommandBarBackground",
@@ -3062,6 +4162,198 @@
     }
    ]
   },
+  "ContentDialogBackground": {
+   "dark": "#202020",
+   "key": "ContentDialogBackground",
+   "kind": "resource",
+   "light": "#F3F3F3",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogBackground",
+     "light": "winui:themeresources/theme[Light]::ContentDialogBackground"
+    }
+   ]
+  },
+  "ContentDialogBorderBrush": {
+   "dark": "rgba(117, 117, 117, 0.4)",
+   "key": "ContentDialogBorderBrush",
+   "kind": "resource",
+   "light": "rgba(117, 117, 117, 0.4)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogBorderBrush",
+     "light": "winui:themeresources/theme[Light]::ContentDialogBorderBrush"
+    }
+   ]
+  },
+  "ContentDialogBorderWidth": {
+   "dark": "1px 1px 1px 1px",
+   "key": "ContentDialogBorderWidth",
+   "kind": "resource",
+   "light": "1px 1px 1px 1px",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogBorderWidth",
+     "light": "winui:themeresources/theme[Light]::ContentDialogBorderWidth"
+    }
+   ]
+  },
+  "ContentDialogButtonSpacing": {
+   "dark": "8px",
+   "key": "ContentDialogButtonSpacing",
+   "kind": "resource",
+   "light": "8px",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogButtonSpacing",
+     "light": "winui:themeresources/theme[Light]::ContentDialogButtonSpacing"
+    }
+   ]
+  },
+  "ContentDialogForeground": {
+   "dark": "#FFFFFF",
+   "key": "ContentDialogForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogForeground",
+     "light": "winui:themeresources/theme[Light]::ContentDialogForeground"
+    }
+   ]
+  },
+  "ContentDialogMaxHeight": {
+   "dark": "756px",
+   "key": "ContentDialogMaxHeight",
+   "kind": "resource",
+   "light": "756px",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogMaxHeight",
+     "light": "winui:themeresources/theme[Light]::ContentDialogMaxHeight"
+    }
+   ]
+  },
+  "ContentDialogMaxWidth--files-FilesystemOperationDialog": {
+   "dark": "800px",
+   "key": "ContentDialogMaxWidth",
+   "kind": "resource",
+   "light": "800px",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Dialogs/FilesystemOperationDialog.xaml::ContentDialogMaxWidth",
+     "light": "files:src/Files.App/Dialogs/FilesystemOperationDialog.xaml::ContentDialogMaxWidth"
+    }
+   ]
+  },
+  "ContentDialogMaxWidth--winui-themeresources": {
+   "dark": "548px",
+   "key": "ContentDialogMaxWidth",
+   "kind": "resource",
+   "light": "548px",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogMaxWidth",
+     "light": "winui:themeresources/theme[Light]::ContentDialogMaxWidth"
+    }
+   ]
+  },
+  "ContentDialogMinHeight": {
+   "dark": "184px",
+   "key": "ContentDialogMinHeight",
+   "kind": "resource",
+   "light": "184px",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogMinHeight",
+     "light": "winui:themeresources/theme[Light]::ContentDialogMinHeight"
+    }
+   ]
+  },
+  "ContentDialogMinWidth": {
+   "dark": "320px",
+   "key": "ContentDialogMinWidth",
+   "kind": "resource",
+   "light": "320px",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogMinWidth",
+     "light": "winui:themeresources/theme[Light]::ContentDialogMinWidth"
+    }
+   ]
+  },
+  "ContentDialogPadding": {
+   "dark": "24px 24px 24px 24px",
+   "key": "ContentDialogPadding",
+   "kind": "resource",
+   "light": "24px 24px 24px 24px",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogPadding",
+     "light": "winui:themeresources/theme[Light]::ContentDialogPadding"
+    }
+   ]
+  },
+  "ContentDialogSeparatorBorderBrush": {
+   "dark": "rgba(0, 0, 0, 0.098)",
+   "key": "ContentDialogSeparatorBorderBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogSeparatorBorderBrush",
+     "light": "winui:themeresources/theme[Light]::ContentDialogSeparatorBorderBrush"
+    }
+   ]
+  },
+  "ContentDialogSeparatorThickness": {
+   "dark": "0 0 1px 0",
+   "key": "ContentDialogSeparatorThickness",
+   "kind": "resource",
+   "light": "0 0 1px 0",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogSeparatorThickness",
+     "light": "winui:themeresources/theme[Light]::ContentDialogSeparatorThickness"
+    }
+   ]
+  },
+  "ContentDialogSmokeFill": {
+   "dark": "rgba(0, 0, 0, 0.302)",
+   "key": "ContentDialogSmokeFill",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.302)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogSmokeFill",
+     "light": "winui:themeresources/theme[Light]::ContentDialogSmokeFill"
+    }
+   ]
+  },
+  "ContentDialogTitleMargin": {
+   "dark": "0 0 12px 0",
+   "key": "ContentDialogTitleMargin",
+   "kind": "resource",
+   "light": "0 0 12px 0",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogTitleMargin",
+     "light": "winui:themeresources/theme[Light]::ContentDialogTitleMargin"
+    }
+   ]
+  },
+  "ContentDialogTopOverlay": {
+   "dark": "rgba(255, 255, 255, 0.051)",
+   "key": "ContentDialogTopOverlay",
+   "kind": "resource",
+   "light": "#FFFFFF",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ContentDialogTopOverlay",
+     "light": "winui:themeresources/theme[Light]::ContentDialogTopOverlay"
+    }
+   ]
+  },
   "ControlContentThemeFontSize": {
    "dark": "14px",
    "key": "ControlContentThemeFontSize",
@@ -3095,6 +4387,18 @@
     {
      "dark": "winui:themeresources/theme[Default]::ControlFillColorDefaultBrush",
      "light": "winui:themeresources/theme[Light]::ControlFillColorDefaultBrush"
+    }
+   ]
+  },
+  "ControlFillColorInputActive": {
+   "dark": "rgba(30, 30, 30, 0.702)",
+   "key": "ControlFillColorInputActive",
+   "kind": "resource",
+   "light": "#FFFFFF",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ControlFillColorInputActive",
+     "light": "winui:themeresources/theme[Light]::ControlFillColorInputActive"
     }
    ]
   },
@@ -3134,6 +4438,18 @@
     }
    ]
   },
+  "ControlStrongStrokeColorDefaultBrush": {
+   "dark": "rgba(255, 255, 255, 0.5451)",
+   "key": "ControlStrongStrokeColorDefaultBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.4471)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ControlStrongStrokeColorDefaultBrush",
+     "light": "winui:themeresources/theme[Light]::ControlStrongStrokeColorDefaultBrush"
+    }
+   ]
+  },
   "DetailsLayoutThumbnailCornerRadius": {
    "dark": "2px 2px 2px 2px",
    "key": "DetailsLayoutThumbnailCornerRadius",
@@ -3155,6 +4471,474 @@
     {
      "dark": "winui:themeresources/theme[Default]::DividerStrokeColorDefaultBrush",
      "light": "winui:themeresources/theme[Light]::DividerStrokeColorDefaultBrush"
+    }
+   ]
+  },
+  "ExpanderChevronBackground": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ExpanderChevronBackground",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronBackground",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronBackground"
+    }
+   ]
+  },
+  "ExpanderChevronBorderBrush": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ExpanderChevronBorderBrush",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronBorderBrush",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronBorderBrush"
+    }
+   ]
+  },
+  "ExpanderChevronBorderPointerOverBrush": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ExpanderChevronBorderPointerOverBrush",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronBorderPointerOverBrush",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronBorderPointerOverBrush"
+    }
+   ]
+  },
+  "ExpanderChevronBorderPressedBrush": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ExpanderChevronBorderPressedBrush",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronBorderPressedBrush",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronBorderPressedBrush"
+    }
+   ]
+  },
+  "ExpanderChevronBorderThickness": {
+   "dark": "0 0 0 0",
+   "key": "ExpanderChevronBorderThickness",
+   "kind": "resource",
+   "light": "0 0 0 0",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronBorderThickness",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronBorderThickness"
+    }
+   ]
+  },
+  "ExpanderChevronButtonSize": {
+   "dark": "32px",
+   "key": "ExpanderChevronButtonSize",
+   "kind": "resource",
+   "light": "32px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ExpanderChevronButtonSize",
+     "light": "winui:themeresources::ExpanderChevronButtonSize"
+    }
+   ]
+  },
+  "ExpanderChevronForeground": {
+   "dark": "#FFFFFF",
+   "key": "ExpanderChevronForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronForeground",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronForeground"
+    }
+   ]
+  },
+  "ExpanderChevronGlyphSize": {
+   "dark": "12px",
+   "key": "ExpanderChevronGlyphSize",
+   "kind": "resource",
+   "light": "12px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ExpanderChevronGlyphSize",
+     "light": "winui:themeresources::ExpanderChevronGlyphSize"
+    }
+   ]
+  },
+  "ExpanderChevronMargin": {
+   "dark": "0 8px 0 20px",
+   "key": "ExpanderChevronMargin",
+   "kind": "resource",
+   "light": "0 8px 0 20px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ExpanderChevronMargin",
+     "light": "winui:themeresources::ExpanderChevronMargin"
+    }
+   ]
+  },
+  "ExpanderChevronPointerOverBackground": {
+   "dark": "rgba(255, 255, 255, 0.0588)",
+   "key": "ExpanderChevronPointerOverBackground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0353)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronPointerOverBackground",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronPointerOverBackground"
+    }
+   ]
+  },
+  "ExpanderChevronPointerOverForeground": {
+   "dark": "#FFFFFF",
+   "key": "ExpanderChevronPointerOverForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronPointerOverForeground",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronPointerOverForeground"
+    }
+   ]
+  },
+  "ExpanderChevronPressedBackground": {
+   "dark": "rgba(255, 255, 255, 0.0392)",
+   "key": "ExpanderChevronPressedBackground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0235)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronPressedBackground",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronPressedBackground"
+    }
+   ]
+  },
+  "ExpanderChevronPressedForeground": {
+   "dark": "#FFFFFF",
+   "key": "ExpanderChevronPressedForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderChevronPressedForeground",
+     "light": "winui:themeresources/theme[Light]::ExpanderChevronPressedForeground"
+    }
+   ]
+  },
+  "ExpanderContentBackground--files-HomePage": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ExpanderContentBackground",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]::ExpanderContentBackground",
+     "light": "files:src/Files.App/Views/HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]::ExpanderContentBackground"
+    }
+   ]
+  },
+  "ExpanderContentBackground--winui-themeresources": {
+   "dark": "rgba(255, 255, 255, 0.0314)",
+   "key": "ExpanderContentBackground",
+   "kind": "resource",
+   "light": "rgba(246, 246, 246, 0.502)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderContentBackground",
+     "light": "winui:themeresources/theme[Light]::ExpanderContentBackground"
+    }
+   ]
+  },
+  "ExpanderContentBorderBrush--files-HomePage": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ExpanderContentBorderBrush",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]::ExpanderContentBorderBrush",
+     "light": "files:src/Files.App/Views/HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]::ExpanderContentBorderBrush"
+    }
+   ]
+  },
+  "ExpanderContentBorderBrush--winui-themeresources": {
+   "dark": "rgba(0, 0, 0, 0.098)",
+   "key": "ExpanderContentBorderBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderContentBorderBrush",
+     "light": "winui:themeresources/theme[Light]::ExpanderContentBorderBrush"
+    }
+   ]
+  },
+  "ExpanderContentDownBorderThickness": {
+   "dark": "0 1px 1px 1px",
+   "key": "ExpanderContentDownBorderThickness",
+   "kind": "resource",
+   "light": "0 1px 1px 1px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ExpanderContentDownBorderThickness",
+     "light": "winui:themeresources::ExpanderContentDownBorderThickness"
+    }
+   ]
+  },
+  "ExpanderContentPadding": {
+   "dark": "16px 16px 16px 16px",
+   "key": "ExpanderContentPadding",
+   "kind": "resource",
+   "light": "16px 16px 16px 16px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ExpanderContentPadding",
+     "light": "winui:themeresources::ExpanderContentPadding"
+    }
+   ]
+  },
+  "ExpanderContentUpBorderThickness": {
+   "dark": "1px 1px 0 1px",
+   "key": "ExpanderContentUpBorderThickness",
+   "kind": "resource",
+   "light": "1px 1px 0 1px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ExpanderContentUpBorderThickness",
+     "light": "winui:themeresources::ExpanderContentUpBorderThickness"
+    }
+   ]
+  },
+  "ExpanderHeaderBackground--files-HomePage": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ExpanderHeaderBackground",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]::ExpanderHeaderBackground",
+     "light": "files:src/Files.App/Views/HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]::ExpanderHeaderBackground"
+    }
+   ]
+  },
+  "ExpanderHeaderBackground--winui-themeresources": {
+   "dark": "rgba(255, 255, 255, 0.051)",
+   "key": "ExpanderHeaderBackground",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0.702)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderBackground",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderBackground"
+    }
+   ]
+  },
+  "ExpanderHeaderBorderBrush--files-HomePage": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ExpanderHeaderBorderBrush",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]::ExpanderHeaderBorderBrush",
+     "light": "files:src/Files.App/Views/HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]::ExpanderHeaderBorderBrush"
+    }
+   ]
+  },
+  "ExpanderHeaderBorderBrush--winui-themeresources": {
+   "dark": "rgba(0, 0, 0, 0.098)",
+   "key": "ExpanderHeaderBorderBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderBorderBrush",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderBorderBrush"
+    }
+   ]
+  },
+  "ExpanderHeaderBorderPointerOverBrush": {
+   "dark": "rgba(0, 0, 0, 0.098)",
+   "key": "ExpanderHeaderBorderPointerOverBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderBorderPointerOverBrush",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderBorderPointerOverBrush"
+    }
+   ]
+  },
+  "ExpanderHeaderBorderPressedBrush": {
+   "dark": "rgba(0, 0, 0, 0.098)",
+   "key": "ExpanderHeaderBorderPressedBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderBorderPressedBrush",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderBorderPressedBrush"
+    }
+   ]
+  },
+  "ExpanderHeaderBorderThickness": {
+   "dark": "1px 1px 1px 1px",
+   "key": "ExpanderHeaderBorderThickness",
+   "kind": "resource",
+   "light": "1px 1px 1px 1px",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderBorderThickness",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderBorderThickness"
+    }
+   ]
+  },
+  "ExpanderHeaderDisabledBorderBrush": {
+   "dark": "rgba(0, 0, 0, 0.098)",
+   "key": "ExpanderHeaderDisabledBorderBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderDisabledBorderBrush",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderDisabledBorderBrush"
+    }
+   ]
+  },
+  "ExpanderHeaderDisabledForeground": {
+   "dark": "rgba(255, 255, 255, 0.3647)",
+   "key": "ExpanderHeaderDisabledForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.3608)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderDisabledForeground",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderDisabledForeground"
+    }
+   ]
+  },
+  "ExpanderHeaderForeground": {
+   "dark": "#FFFFFF",
+   "key": "ExpanderHeaderForeground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderForeground",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderForeground"
+    }
+   ]
+  },
+  "ExpanderHeaderForegroundPointerOver": {
+   "dark": "#FFFFFF",
+   "key": "ExpanderHeaderForegroundPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderForegroundPointerOver",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderForegroundPointerOver"
+    }
+   ]
+  },
+  "ExpanderHeaderForegroundPressed": {
+   "dark": "#FFFFFF",
+   "key": "ExpanderHeaderForegroundPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ExpanderHeaderForegroundPressed",
+     "light": "winui:themeresources/theme[Light]::ExpanderHeaderForegroundPressed"
+    }
+   ]
+  },
+  "ExpanderHeaderInnerHeight": {
+   "dark": "32px",
+   "key": "ExpanderHeaderInnerHeight",
+   "kind": "resource",
+   "light": "32px",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/HomePage.xaml::ExpanderHeaderInnerHeight",
+     "light": "files:src/Files.App/Views/HomePage.xaml::ExpanderHeaderInnerHeight"
+    }
+   ]
+  },
+  "ExpanderHeaderInnerMargin": {
+   "dark": "0 16px 0 16px",
+   "key": "ExpanderHeaderInnerMargin",
+   "kind": "resource",
+   "light": "0 16px 0 16px",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/HomePage.xaml::ExpanderHeaderInnerMargin",
+     "light": "files:src/Files.App/Views/HomePage.xaml::ExpanderHeaderInnerMargin"
+    }
+   ]
+  },
+  "ExpanderHeaderInnerPadding": {
+   "dark": "0 12px 0 0",
+   "key": "ExpanderHeaderInnerPadding",
+   "kind": "resource",
+   "light": "0 12px 0 0",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/HomePage.xaml::ExpanderHeaderInnerPadding",
+     "light": "files:src/Files.App/Views/HomePage.xaml::ExpanderHeaderInnerPadding"
+    }
+   ]
+  },
+  "ExpanderHeaderPadding--files-HomePage": {
+   "dark": "0 0 0 0",
+   "key": "ExpanderHeaderPadding",
+   "kind": "resource",
+   "light": "0 0 0 0",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/HomePage.xaml::ExpanderHeaderPadding",
+     "light": "files:src/Files.App/Views/HomePage.xaml::ExpanderHeaderPadding"
+    }
+   ]
+  },
+  "ExpanderHeaderPadding--winui-themeresources": {
+   "dark": "0 0 0 16px",
+   "key": "ExpanderHeaderPadding",
+   "kind": "resource",
+   "light": "0 0 0 16px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ExpanderHeaderPadding",
+     "light": "winui:themeresources::ExpanderHeaderPadding"
+    }
+   ]
+  },
+  "ExpanderMinHeight": {
+   "dark": "48px",
+   "key": "ExpanderMinHeight",
+   "kind": "resource",
+   "light": "48px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ExpanderMinHeight",
+     "light": "winui:themeresources::ExpanderMinHeight"
+    }
+   ]
+  },
+  "FlyoutThemeMinWidth": {
+   "dark": "96px",
+   "key": "FlyoutThemeMinWidth",
+   "kind": "resource",
+   "light": "96px",
+   "sources": [
+    {
+     "dark": "winui:framework/theme[Default]::FlyoutThemeMinWidth",
+     "light": "winui:framework/theme[Light]::FlyoutThemeMinWidth"
     }
    ]
   },
@@ -3203,6 +4987,30 @@
     {
      "dark": "winui:framework/theme[Default]::GridViewHeaderItemThemeFontSize",
      "light": "winui:framework/theme[Light]::GridViewHeaderItemThemeFontSize"
+    }
+   ]
+  },
+  "GridViewItemCornerRadius": {
+   "dark": "4px 4px 4px 4px",
+   "key": "GridViewItemCornerRadius",
+   "kind": "resource",
+   "light": "4px 4px 4px 4px",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::GridViewItemCornerRadius",
+     "light": "winui:themeresources/theme[Light]::GridViewItemCornerRadius"
+    }
+   ]
+  },
+  "GridViewThumbnailCornerRadius": {
+   "dark": "2px 2px 2px 2px",
+   "key": "GridViewThumbnailCornerRadius",
+   "kind": "resource",
+   "light": "2px 2px 2px 2px",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/App.xaml::GridViewThumbnailCornerRadius",
+     "light": "files:src/Files.App/App.xaml::GridViewThumbnailCornerRadius"
     }
    ]
   },
@@ -4418,7 +6226,19 @@
     }
    ]
   },
-  "ProgressRingBackgroundThemeBrush": {
+  "ProgressRingBackgroundThemeBrush--files-GeneralPage": {
+   "dark": "#191919",
+   "key": "ProgressRingBackgroundThemeBrush",
+   "kind": "resource",
+   "light": "#C3C3C3",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/Properties/GeneralPage.xaml/theme[Dark]::ProgressRingBackgroundThemeBrush",
+     "light": "files:src/Files.App/Views/Properties/GeneralPage.xaml/theme[Light]::ProgressRingBackgroundThemeBrush"
+    }
+   ]
+  },
+  "ProgressRingBackgroundThemeBrush--winui-themeresources": {
    "dark": "rgba(255, 255, 255, 0)",
    "key": "ProgressRingBackgroundThemeBrush",
    "kind": "resource",
@@ -4439,6 +6259,18 @@
     {
      "dark": "winui:themeresources/theme[Default]::ProgressRingForegroundThemeBrush",
      "light": "winui:themeresources/theme[Light]::ProgressRingForegroundThemeBrush"
+    }
+   ]
+  },
+  "PropertyNameMargin": {
+   "dark": "4px 0 4px 0",
+   "key": "PropertyNameMargin",
+   "kind": "resource",
+   "light": "4px 0 4px 0",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/PropertiesStyles.xaml::PropertyNameMargin",
+     "light": "files:src/Files.App/Styles/PropertiesStyles.xaml::PropertyNameMargin"
     }
    ]
   },
@@ -5102,6 +6934,18 @@
     }
    ]
   },
+  "SystemBaseLowColor": {
+   "dark": "rgba(255, 255, 255, 0.2)",
+   "key": "SystemBaseLowColor",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.2)",
+   "sources": [
+    {
+     "dark": "winui:framework/theme[Default]::SystemBaseLowColor",
+     "light": "winui:framework/theme[Light]::SystemBaseLowColor"
+    }
+   ]
+  },
   "SystemChromeMediumLowColor": {
    "dark": "#2B2B2B",
    "key": "SystemChromeMediumLowColor",
@@ -5123,6 +6967,18 @@
     {
      "dark": "winui:framework/theme[Default]::SystemControlDescriptionTextForegroundBrush",
      "light": "winui:framework/theme[Light]::SystemControlDescriptionTextForegroundBrush"
+    }
+   ]
+  },
+  "SystemControlForegroundAccentBrush": {
+   "dark": "var(--SystemAccentColor)",
+   "key": "SystemControlForegroundAccentBrush",
+   "kind": "resource",
+   "light": "var(--SystemAccentColor)",
+   "sources": [
+    {
+     "dark": "winui:framework/theme[Default]::SystemControlForegroundAccentBrush",
+     "light": "winui:framework/theme[Light]::SystemControlForegroundAccentBrush"
     }
    ]
   },
@@ -5150,6 +7006,18 @@
     }
    ]
   },
+  "SystemFillColorCautionBrush": {
+   "dark": "#FCE100",
+   "key": "SystemFillColorCautionBrush",
+   "kind": "resource",
+   "light": "#9D5D00",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::SystemFillColorCautionBrush",
+     "light": "winui:themeresources/theme[Light]::SystemFillColorCautionBrush"
+    }
+   ]
+  },
   "SystemFillColorCriticalBrush": {
    "dark": "#FF99A4",
    "key": "SystemFillColorCriticalBrush",
@@ -5159,6 +7027,18 @@
     {
      "dark": "winui:themeresources/theme[Default]::SystemFillColorCriticalBrush",
      "light": "winui:themeresources/theme[Light]::SystemFillColorCriticalBrush"
+    }
+   ]
+  },
+  "SystemFillColorNeutralBackgroundBrush": {
+   "dark": "rgba(255, 255, 255, 0.0314)",
+   "key": "SystemFillColorNeutralBackgroundBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0235)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::SystemFillColorNeutralBackgroundBrush",
+     "light": "winui:themeresources/theme[Light]::SystemFillColorNeutralBackgroundBrush"
     }
    ]
   },
@@ -6140,6 +8020,30 @@
     }
    ]
   },
+  "TextControlBackgroundFocused--files-GridLayoutPage": {
+   "dark": "#1C1C1C",
+   "key": "TextControlBackgroundFocused",
+   "kind": "resource",
+   "light": "#EEEEEE",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/Layouts/GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/DataTemplate[2]/UserControl[1]/Grid[1]/TextBox[1]::TextControlBackgroundFocused",
+     "light": "files:src/Files.App/Views/Layouts/GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/DataTemplate[2]/UserControl[1]/Grid[1]/TextBox[1]::TextControlBackgroundFocused"
+    }
+   ]
+  },
+  "TextControlBackgroundFocused--files-GridLayoutPage-2": {
+   "dark": "#1E1E1E",
+   "key": "TextControlBackgroundFocused",
+   "kind": "resource",
+   "light": "#FFFFFF",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Views/Layouts/GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/DataTemplate[3]/UserControl[1]/Grid[1]/StackPanel[1]/Grid[2]/TextBox[1]/theme[Dark]::TextControlBackgroundFocused",
+     "light": "files:src/Files.App/Views/Layouts/GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/DataTemplate[3]/UserControl[1]/Grid[1]/StackPanel[1]/Grid[2]/TextBox[1]/theme[Light]::TextControlBackgroundFocused"
+    }
+   ]
+  },
   "TextControlBackgroundFocused--winui-themeresources": {
    "dark": "rgba(30, 30, 30, 0.702)",
    "key": "TextControlBackgroundFocused",
@@ -6308,6 +8212,18 @@
     }
    ]
   },
+  "TextControlElevationBorderBrush": {
+   "dark": "linear-gradient(to top, rgba(255, 255, 255, 0.5451) 1px, rgba(255, 255, 255, 0.0706) 2px)",
+   "key": "TextControlElevationBorderBrush",
+   "kind": "resource",
+   "light": "linear-gradient(to top, rgba(0, 0, 0, 0.4471) 1px, rgba(0, 0, 0, 0.0588) 2px)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::TextControlElevationBorderBrush",
+     "light": "winui:themeresources/theme[Light]::TextControlElevationBorderBrush"
+    }
+   ]
+  },
   "TextControlForeground": {
    "dark": "#FFFFFF",
    "key": "TextControlForeground",
@@ -6425,6 +8341,18 @@
     {
      "dark": "winui:themeresources/theme[Default]::TextControlThemePadding",
      "light": "winui:themeresources/theme[Light]::TextControlThemePadding"
+    }
+   ]
+  },
+  "TextFillColorPrimary": {
+   "dark": "#FFFFFF",
+   "key": "TextFillColorPrimary",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::TextFillColorPrimary",
+     "light": "winui:themeresources/theme[Light]::TextFillColorPrimary"
     }
    ]
   },
@@ -6608,7 +8536,19 @@
     }
    ]
   },
-  "ToggleButtonBackgroundChecked": {
+  "ToggleButtonBackgroundChecked--files-StatusCenterStyles": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ToggleButtonBackgroundChecked",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonBackgroundChecked",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonBackgroundChecked"
+    }
+   ]
+  },
+  "ToggleButtonBackgroundChecked--winui-themeresources": {
    "dark": "var(--SystemAccentColorLight2)",
    "key": "ToggleButtonBackgroundChecked",
    "kind": "resource",
@@ -6620,7 +8560,19 @@
     }
    ]
   },
-  "ToggleButtonBackgroundCheckedDisabled": {
+  "ToggleButtonBackgroundCheckedDisabled--files-StatusCenterStyles": {
+   "dark": "rgba(255, 255, 255, 0.0431)",
+   "key": "ToggleButtonBackgroundCheckedDisabled",
+   "kind": "resource",
+   "light": "rgba(249, 249, 249, 0.302)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonBackgroundCheckedDisabled",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonBackgroundCheckedDisabled"
+    }
+   ]
+  },
+  "ToggleButtonBackgroundCheckedDisabled--winui-themeresources": {
    "dark": "rgba(255, 255, 255, 0.1569)",
    "key": "ToggleButtonBackgroundCheckedDisabled",
    "kind": "resource",
@@ -6632,7 +8584,19 @@
     }
    ]
   },
-  "ToggleButtonBackgroundCheckedPointerOver": {
+  "ToggleButtonBackgroundCheckedPointerOver--files-StatusCenterStyles": {
+   "dark": "rgba(255, 255, 255, 0.0824)",
+   "key": "ToggleButtonBackgroundCheckedPointerOver",
+   "kind": "resource",
+   "light": "rgba(249, 249, 249, 0.502)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonBackgroundCheckedPointerOver",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonBackgroundCheckedPointerOver"
+    }
+   ]
+  },
+  "ToggleButtonBackgroundCheckedPointerOver--winui-themeresources": {
    "dark": "alpha(var(--SystemAccentColorLight2), 0.9)",
    "key": "ToggleButtonBackgroundCheckedPointerOver",
    "kind": "resource",
@@ -6644,7 +8608,19 @@
     }
    ]
   },
-  "ToggleButtonBackgroundCheckedPressed": {
+  "ToggleButtonBackgroundCheckedPressed--files-StatusCenterStyles": {
+   "dark": "rgba(255, 255, 255, 0.0314)",
+   "key": "ToggleButtonBackgroundCheckedPressed",
+   "kind": "resource",
+   "light": "rgba(249, 249, 249, 0.302)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonBackgroundCheckedPressed",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonBackgroundCheckedPressed"
+    }
+   ]
+  },
+  "ToggleButtonBackgroundCheckedPressed--winui-themeresources": {
    "dark": "alpha(var(--SystemAccentColorLight2), 0.8)",
    "key": "ToggleButtonBackgroundCheckedPressed",
    "kind": "resource",
@@ -6752,7 +8728,19 @@
     }
    ]
   },
-  "ToggleButtonBorderBrushChecked": {
+  "ToggleButtonBorderBrushChecked--files-StatusCenterStyles": {
+   "dark": "rgba(255, 255, 255, 0)",
+   "key": "ToggleButtonBorderBrushChecked",
+   "kind": "resource",
+   "light": "rgba(255, 255, 255, 0)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonBorderBrushChecked",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonBorderBrushChecked"
+    }
+   ]
+  },
+  "ToggleButtonBorderBrushChecked--winui-themeresources": {
    "dark": "linear-gradient(to top, rgba(0, 0, 0, 0.1373) 0.99px, rgba(255, 255, 255, 0.0784) 3px)",
    "key": "ToggleButtonBorderBrushChecked",
    "kind": "resource",
@@ -6764,7 +8752,19 @@
     }
    ]
   },
-  "ToggleButtonBorderBrushCheckedDisabled": {
+  "ToggleButtonBorderBrushCheckedDisabled--files-StatusCenterStyles": {
+   "dark": "rgba(255, 255, 255, 0.0706)",
+   "key": "ToggleButtonBorderBrushCheckedDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonBorderBrushCheckedDisabled",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonBorderBrushCheckedDisabled"
+    }
+   ]
+  },
+  "ToggleButtonBorderBrushCheckedDisabled--winui-themeresources": {
    "dark": "rgba(255, 255, 255, 0)",
    "key": "ToggleButtonBorderBrushCheckedDisabled",
    "kind": "resource",
@@ -6776,7 +8776,19 @@
     }
    ]
   },
-  "ToggleButtonBorderBrushCheckedPointerOver": {
+  "ToggleButtonBorderBrushCheckedPointerOver--files-StatusCenterStyles": {
+   "dark": "linear-gradient(to bottom, rgba(255, 255, 255, 0.0941) 0.99px, rgba(255, 255, 255, 0.0706) 3px)",
+   "key": "ToggleButtonBorderBrushCheckedPointerOver",
+   "kind": "resource",
+   "light": "linear-gradient(to top, rgba(0, 0, 0, 0.1608) 0.99px, rgba(0, 0, 0, 0.0588) 3px)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonBorderBrushCheckedPointerOver",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonBorderBrushCheckedPointerOver"
+    }
+   ]
+  },
+  "ToggleButtonBorderBrushCheckedPointerOver--winui-themeresources": {
    "dark": "linear-gradient(to top, rgba(0, 0, 0, 0.1373) 0.99px, rgba(255, 255, 255, 0.0784) 3px)",
    "key": "ToggleButtonBorderBrushCheckedPointerOver",
    "kind": "resource",
@@ -6788,7 +8800,19 @@
     }
    ]
   },
-  "ToggleButtonBorderBrushCheckedPressed": {
+  "ToggleButtonBorderBrushCheckedPressed--files-StatusCenterStyles": {
+   "dark": "rgba(255, 255, 255, 0.0706)",
+   "key": "ToggleButtonBorderBrushCheckedPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonBorderBrushCheckedPressed",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonBorderBrushCheckedPressed"
+    }
+   ]
+  },
+  "ToggleButtonBorderBrushCheckedPressed--winui-themeresources": {
    "dark": "rgba(255, 255, 255, 0)",
    "key": "ToggleButtonBorderBrushCheckedPressed",
    "kind": "resource",
@@ -6908,7 +8932,19 @@
     }
    ]
   },
-  "ToggleButtonForegroundChecked": {
+  "ToggleButtonForegroundChecked--files-StatusCenterStyles": {
+   "dark": "#FFFFFF",
+   "key": "ToggleButtonForegroundChecked",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonForegroundChecked",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonForegroundChecked"
+    }
+   ]
+  },
+  "ToggleButtonForegroundChecked--winui-themeresources": {
    "dark": "#000000",
    "key": "ToggleButtonForegroundChecked",
    "kind": "resource",
@@ -6920,7 +8956,19 @@
     }
    ]
   },
-  "ToggleButtonForegroundCheckedDisabled": {
+  "ToggleButtonForegroundCheckedDisabled--files-StatusCenterStyles": {
+   "dark": "rgba(255, 255, 255, 0.3647)",
+   "key": "ToggleButtonForegroundCheckedDisabled",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.3608)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonForegroundCheckedDisabled",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonForegroundCheckedDisabled"
+    }
+   ]
+  },
+  "ToggleButtonForegroundCheckedDisabled--winui-themeresources": {
    "dark": "rgba(255, 255, 255, 0.5294)",
    "key": "ToggleButtonForegroundCheckedDisabled",
    "kind": "resource",
@@ -6932,7 +8980,19 @@
     }
    ]
   },
-  "ToggleButtonForegroundCheckedPointerOver": {
+  "ToggleButtonForegroundCheckedPointerOver--files-StatusCenterStyles": {
+   "dark": "#FFFFFF",
+   "key": "ToggleButtonForegroundCheckedPointerOver",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.8941)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonForegroundCheckedPointerOver",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonForegroundCheckedPointerOver"
+    }
+   ]
+  },
+  "ToggleButtonForegroundCheckedPointerOver--winui-themeresources": {
    "dark": "#000000",
    "key": "ToggleButtonForegroundCheckedPointerOver",
    "kind": "resource",
@@ -6944,7 +9004,19 @@
     }
    ]
   },
-  "ToggleButtonForegroundCheckedPressed": {
+  "ToggleButtonForegroundCheckedPressed--files-StatusCenterStyles": {
+   "dark": "rgba(255, 255, 255, 0.7725)",
+   "key": "ToggleButtonForegroundCheckedPressed",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.6196)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Dark]::ToggleButtonForegroundCheckedPressed",
+     "light": "files:src/Files.App/Styles/StatusCenterStyles.xaml/theme[Light]::ToggleButtonForegroundCheckedPressed"
+    }
+   ]
+  },
+  "ToggleButtonForegroundCheckedPressed--winui-themeresources": {
    "dark": "rgba(0, 0, 0, 0.502)",
    "key": "ToggleButtonForegroundCheckedPressed",
    "kind": "resource",
@@ -8482,6 +10554,186 @@
    "selector": "path:/uc:LocationUnavailableIndicator[1]",
    "surface": "DetailsLayoutPage"
   },
+  "grid-name-height": {
+   "dark": "60px",
+   "kind": "element",
+   "light": "60px",
+   "literal": "60",
+   "property": "Height",
+   "selector": "path:GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/DataTemplate[1]/UserControl[1]/Grid[1]/Grid[2]/TextBlock[1]",
+   "surface": "GridLayoutPage"
+  },
+  "grid-name-margin": {
+   "dark": "0 4px 8px 4px",
+   "kind": "element",
+   "light": "0 4px 8px 4px",
+   "literal": "4,0,4,8",
+   "property": "Margin",
+   "selector": "path:GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/DataTemplate[1]/UserControl[1]/Grid[1]/Grid[2]",
+   "surface": "GridLayoutPage"
+  },
+  "grid-name-size": {
+   "dark": "var(--BodyTextBlockFontSize)",
+   "kind": "element",
+   "light": "var(--BodyTextBlockFontSize)",
+   "property": "FontSize",
+   "resource": "BodyTextBlockFontSize",
+   "selector": "path:GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/DataTemplate[1]/UserControl[1]/Grid[1]/Grid[2]/TextBlock[1]",
+   "surface": "GridLayoutPage"
+  },
+  "grid-picture-margin": {
+   "dark": "12px 12px 12px 12px",
+   "kind": "element",
+   "light": "12px 12px 12px 12px",
+   "literal": "12",
+   "property": "Margin",
+   "selector": "path:GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/DataTemplate[1]/UserControl[1]/Grid[1]/Grid[1]/ContentPresenter[1]",
+   "surface": "GridLayoutPage"
+  },
+  "home-card-background": {
+   "dark": "var(--ButtonBackground)",
+   "kind": "element",
+   "light": "var(--ButtonBackground)",
+   "property": "Background",
+   "resource": "ButtonBackground",
+   "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]",
+   "surface": "HomePage"
+  },
+  "home-card-radius": {
+   "dark": "var(--ControlCornerRadius)",
+   "kind": "element",
+   "light": "var(--ControlCornerRadius)",
+   "property": "CornerRadius",
+   "resource": "ControlCornerRadius",
+   "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]",
+   "surface": "HomePage"
+  },
+  "home-chevron-size": {
+   "dark": "12px",
+   "kind": "element",
+   "light": "12px",
+   "literal": "12",
+   "property": "Width",
+   "selector": "name:ExpandCollapseChevron",
+   "surface": "HomePage"
+  },
+  "home-drive-icon-size": {
+   "dark": "32px",
+   "kind": "element",
+   "light": "32px",
+   "literal": "32",
+   "property": "Width",
+   "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]/Image[1]",
+   "surface": "HomePage"
+  },
+  "home-drive-name-size": {
+   "dark": "14px",
+   "kind": "element",
+   "light": "14px",
+   "literal": "14",
+   "property": "FontSize",
+   "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]/TextBlock[1]",
+   "surface": "HomePage"
+  },
+  "home-drive-name-weight": {
+   "dark": "500",
+   "kind": "element",
+   "light": "500",
+   "literal": "Medium",
+   "property": "FontWeight",
+   "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]/TextBlock[1]",
+   "surface": "HomePage"
+  },
+  "home-drive-padding": {
+   "dark": "8px 8px 8px 8px",
+   "kind": "element",
+   "light": "8px 8px 8px 8px",
+   "literal": "8",
+   "property": "Margin",
+   "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]",
+   "surface": "HomePage"
+  },
+  "home-drive-space-size": {
+   "dark": "12px",
+   "kind": "element",
+   "light": "12px",
+   "literal": "12",
+   "property": "FontSize",
+   "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]/TextBlock[2]",
+   "surface": "HomePage"
+  },
+  "home-drive-spacing": {
+   "dark": "8px",
+   "kind": "element",
+   "light": "8px",
+   "literal": "8",
+   "property": "ColumnSpacing",
+   "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]",
+   "surface": "HomePage"
+  },
+  "home-header-foreground": {
+   "dark": "var(--TextFillColorSecondaryBrush)",
+   "kind": "element",
+   "light": "var(--TextFillColorSecondaryBrush)",
+   "property": "Foreground",
+   "resource": "TextFillColorSecondaryBrush",
+   "selector": "path:HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]/Expander.Header[1]/TextBlock[1]",
+   "surface": "HomePage"
+  },
+  "home-header-size": {
+   "dark": "var(--CaptionTextBlockFontSize)",
+   "kind": "element",
+   "light": "var(--CaptionTextBlockFontSize)",
+   "property": "FontSize",
+   "resource": "CaptionTextBlockFontSize",
+   "selector": "path:HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]/Expander.Header[1]/TextBlock[1]",
+   "surface": "HomePage"
+  },
+  "home-header-weight": {
+   "dark": "600",
+   "kind": "element",
+   "light": "600",
+   "literal": "SemiBold",
+   "property": "FontWeight",
+   "selector": "path:HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]/Expander.Header[1]/TextBlock[1]",
+   "surface": "HomePage"
+  },
+  "home-quick-icon-size": {
+   "dark": "32px",
+   "kind": "element",
+   "light": "32px",
+   "literal": "32",
+   "property": "Width",
+   "selector": "path:QuickAccessWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]/Image[1]",
+   "surface": "HomePage"
+  },
+  "home-quick-name-size": {
+   "dark": "14px",
+   "kind": "element",
+   "light": "14px",
+   "literal": "14",
+   "property": "FontSize",
+   "selector": "path:QuickAccessWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]/TextBlock[1]",
+   "surface": "HomePage"
+  },
+  "home-quick-padding": {
+   "dark": "8px 8px 8px 8px",
+   "kind": "element",
+   "light": "8px 8px 8px 8px",
+   "literal": "8",
+   "property": "Padding",
+   "selector": "path:QuickAccessWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]",
+   "surface": "HomePage"
+  },
+  "home-widget-margin": {
+   "dark": "4px 0 4px 0",
+   "kind": "element",
+   "light": "4px 0 4px 0",
+   "literal": "0,4",
+   "property": "Margin",
+   "selector": "path:HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemContainerStyle[1]/Style[1]/Setter[1]",
+   "surface": "HomePage"
+  },
   "main-content-min-width": {
    "dark": "208px",
    "kind": "element",
@@ -8546,11 +10798,11 @@
    "surface": "NavigationToolbar"
   },
   "nav-button-background-hover": {
-   "dark": "var(--ButtonBackgroundPointerOver)",
+   "dark": "var(--ButtonBackgroundPointerOver--winui-themeresources)",
    "kind": "element",
-   "light": "var(--ButtonBackgroundPointerOver)",
+   "light": "var(--ButtonBackgroundPointerOver--winui-themeresources)",
    "property": "ContentPresenter.Background",
-   "resource": "ButtonBackgroundPointerOver",
+   "resource": "ButtonBackgroundPointerOver--winui-themeresources",
    "selector": "state:themeresources::DefaultButtonStyle @ files:src/Files.App/UserControls/NavigationToolbar.xaml|CommonStates/PointerOver"
   },
   "nav-button-background-pressed": {
@@ -8769,6 +11021,123 @@
    "resource": "ControlCornerRadius",
    "selector": "name:CurrentPathSetTextBox",
    "surface": "NavigationToolbar"
+  },
+  "properties-card-background": {
+   "dark": "var(--CardBackgroundFillColorDefaultBrush)",
+   "kind": "element",
+   "light": "var(--CardBackgroundFillColorDefaultBrush)",
+   "property": "Background",
+   "resource": "CardBackgroundFillColorDefaultBrush",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]",
+   "surface": "Properties"
+  },
+  "properties-card-border-colour": {
+   "dark": "var(--CardStrokeColorDefaultBrush)",
+   "kind": "element",
+   "light": "var(--CardStrokeColorDefaultBrush)",
+   "property": "BorderBrush",
+   "resource": "CardStrokeColorDefaultBrush",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]",
+   "surface": "Properties"
+  },
+  "properties-card-column-spacing": {
+   "dark": "8px",
+   "kind": "element",
+   "light": "8px",
+   "literal": "8",
+   "property": "ColumnSpacing",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]",
+   "surface": "Properties"
+  },
+  "properties-card-padding": {
+   "dark": "12px 12px 12px 12px",
+   "kind": "element",
+   "light": "12px 12px 12px 12px",
+   "literal": "12",
+   "property": "Padding",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]",
+   "surface": "Properties"
+  },
+  "properties-card-radius": {
+   "dark": "4px 4px 4px 4px",
+   "kind": "element",
+   "light": "4px 4px 4px 4px",
+   "literal": "4",
+   "property": "CornerRadius",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]",
+   "surface": "Properties"
+  },
+  "properties-card-row-spacing": {
+   "dark": "8px",
+   "kind": "element",
+   "light": "8px",
+   "literal": "8",
+   "property": "RowSpacing",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]",
+   "surface": "Properties"
+  },
+  "properties-icon-size": {
+   "dark": "48px",
+   "kind": "element",
+   "light": "48px",
+   "literal": "48",
+   "property": "Width",
+   "selector": "name:Icon",
+   "surface": "Properties"
+  },
+  "properties-name-foreground": {
+   "dark": "var(--TextFillColorSecondaryBrush)",
+   "kind": "element",
+   "light": "var(--TextFillColorSecondaryBrush)",
+   "property": "Foreground",
+   "resource": "TextFillColorSecondaryBrush",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Expander[1]/Expander.Content[1]/Grid[1]/TextBlock[1]",
+   "surface": "Properties"
+  },
+  "properties-name-margin": {
+   "dark": "var(--PropertyNameMargin)",
+   "kind": "element",
+   "light": "var(--PropertyNameMargin)",
+   "property": "Margin",
+   "resource": "PropertyNameMargin",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Expander[1]/Expander.Content[1]/Grid[1]/TextBlock[1]",
+   "surface": "Properties"
+  },
+  "properties-name-size": {
+   "dark": "14px",
+   "kind": "element",
+   "light": "14px",
+   "literal": "14",
+   "property": "FontSize",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Expander[1]/Expander.Content[1]/Grid[1]/TextBlock[1]",
+   "surface": "Properties"
+  },
+  "properties-name-weight": {
+   "dark": "600",
+   "kind": "element",
+   "light": "600",
+   "literal": "SemiBold",
+   "property": "FontWeight",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Expander[1]/Expander.Content[1]/Grid[1]/TextBlock[1]",
+   "surface": "Properties"
+  },
+  "properties-page-padding": {
+   "dark": "12px 12px 12px 12px",
+   "kind": "element",
+   "light": "12px 12px 12px 12px",
+   "literal": "12",
+   "property": "Padding",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]",
+   "surface": "Properties"
+  },
+  "properties-page-spacing": {
+   "dark": "4px",
+   "kind": "element",
+   "light": "4px",
+   "literal": "4",
+   "property": "Spacing",
+   "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]",
+   "surface": "Properties"
   },
   "sidebar-content-margin": {
    "dark": "0 8px 0 2px",
@@ -9086,6 +11455,15 @@
    "selector": "name:PaneColumnDefinition",
    "surface": "Sidebar"
   },
+  "status-center-bar-margin": {
+   "dark": "4px 4px 4px 4px",
+   "kind": "element",
+   "light": "4px 4px 4px 4px",
+   "literal": "4,4,4,4",
+   "property": "Margin",
+   "selector": "name:MainProgressBar",
+   "surface": "StatusCenter"
+  },
   "status-center-button-width": {
    "dark": "36px",
    "kind": "element",
@@ -9095,6 +11473,105 @@
    "selector": "name:ShowStatusCenterButton",
    "surface": "NavigationToolbar"
   },
+  "status-center-card-background": {
+   "dark": "var(--CardBackgroundFillColorDefaultBrush)",
+   "kind": "element",
+   "light": "var(--CardBackgroundFillColorDefaultBrush)",
+   "property": "Background",
+   "resource": "CardBackgroundFillColorDefaultBrush",
+   "selector": "name:ContentRoot",
+   "surface": "StatusCenter"
+  },
+  "status-center-card-border-colour": {
+   "dark": "var(--CardStrokeColorDefaultBrush)",
+   "kind": "element",
+   "light": "var(--CardStrokeColorDefaultBrush)",
+   "property": "BorderBrush",
+   "resource": "CardStrokeColorDefaultBrush",
+   "selector": "name:ContentRoot",
+   "surface": "StatusCenter"
+  },
+  "status-center-card-padding": {
+   "dark": "8px 8px 8px 8px",
+   "kind": "element",
+   "light": "8px 8px 8px 8px",
+   "literal": "8,8,8,8",
+   "property": "Padding",
+   "selector": "name:ContentRoot",
+   "surface": "StatusCenter"
+  },
+  "status-center-card-radius": {
+   "dark": "var(--OverlayCornerRadius)",
+   "kind": "element",
+   "light": "var(--OverlayCornerRadius)",
+   "property": "CornerRadius",
+   "resource": "OverlayCornerRadius",
+   "selector": "name:ContentRoot",
+   "surface": "StatusCenter"
+  },
+  "status-center-clear-height": {
+   "dark": "24px",
+   "kind": "element",
+   "light": "24px",
+   "literal": "24",
+   "property": "Height",
+   "selector": "name:CloseAllItemsButton",
+   "surface": "StatusCenter"
+  },
+  "status-center-clear-padding": {
+   "dark": "0 8px 0 8px",
+   "kind": "element",
+   "light": "0 8px 0 8px",
+   "literal": "8,0",
+   "property": "Padding",
+   "selector": "name:CloseAllItemsButton",
+   "surface": "StatusCenter"
+  },
+  "status-center-clear-size": {
+   "dark": "12px",
+   "kind": "element",
+   "light": "12px",
+   "literal": "12",
+   "property": "FontSize",
+   "selector": "name:CloseAllItemsButton",
+   "surface": "StatusCenter"
+  },
+  "status-center-detail-foreground": {
+   "dark": "var(--TextFillColorSecondaryBrush)",
+   "kind": "element",
+   "light": "var(--TextFillColorSecondaryBrush)",
+   "property": "Foreground",
+   "resource": "TextFillColorSecondaryBrush",
+   "selector": "name:StatusCenterItemProcessedBytesAndProgressTextBlock",
+   "surface": "StatusCenter"
+  },
+  "status-center-detail-size": {
+   "dark": "var(--CaptionTextBlockFontSize)",
+   "kind": "element",
+   "light": "var(--CaptionTextBlockFontSize)",
+   "property": "FontSize",
+   "resource": "CaptionTextBlockFontSize",
+   "selector": "name:StatusCenterItemProcessedBytesAndProgressTextBlock",
+   "surface": "StatusCenter"
+  },
+  "status-center-header-padding": {
+   "dark": "8px 12px 8px 12px",
+   "kind": "element",
+   "light": "8px 12px 8px 12px",
+   "literal": "12,8,12,8",
+   "property": "Padding",
+   "selector": "name:HeaderGrid",
+   "surface": "StatusCenter"
+  },
+  "status-center-header-size": {
+   "dark": "var(--BodyTextBlockFontSize)",
+   "kind": "element",
+   "light": "var(--BodyTextBlockFontSize)",
+   "property": "FontSize",
+   "resource": "BodyTextBlockFontSize",
+   "selector": "name:StatusCenterItemHeaderTextBlock",
+   "surface": "StatusCenter"
+  },
   "status-center-icon-size": {
    "dark": "16px",
    "kind": "element",
@@ -9102,6 +11579,87 @@
    "literal": "16",
    "property": "Width",
    "selector": "name:StatusCenterIcon",
+   "surface": "NavigationToolbar"
+  },
+  "status-center-item-margin": {
+   "dark": "2px 0 2px 0",
+   "kind": "element",
+   "light": "2px 0 2px 0",
+   "literal": "0,2,0,2",
+   "property": "Margin",
+   "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/ListView[1]/ListView.ItemContainerStyle[1]/Style[1]/Setter[1]",
+   "surface": "StatusCenter"
+  },
+  "status-center-list-padding": {
+   "dark": "0 12px 12px 12px",
+   "kind": "element",
+   "light": "0 12px 12px 12px",
+   "literal": "12,0,12,12",
+   "property": "Padding",
+   "selector": "name:StatusCenterItemsListView",
+   "surface": "StatusCenter"
+  },
+  "status-center-min-height": {
+   "dark": "120px",
+   "kind": "element",
+   "light": "120px",
+   "literal": "120",
+   "property": "MinHeight",
+   "selector": "name:OngoingTasksControl",
+   "surface": "NavigationToolbar"
+  },
+  "status-center-progress-margin": {
+   "dark": "8px 0 8px 0",
+   "kind": "element",
+   "light": "8px 0 8px 0",
+   "literal": "0,8,0,8",
+   "property": "Margin",
+   "selector": "name:StatusCenterItemRichProgressDisplayPanel",
+   "surface": "StatusCenter"
+  },
+  "status-center-speed-size": {
+   "dark": "13px",
+   "kind": "element",
+   "light": "13px",
+   "literal": "13",
+   "property": "FontSize",
+   "selector": "name:OperationSpeedPerSecTextBlock",
+   "surface": "StatusCenter"
+  },
+  "status-center-title-margin": {
+   "dark": "4px 4px 4px 4px",
+   "kind": "element",
+   "light": "4px 4px 4px 4px",
+   "literal": "4",
+   "property": "Margin",
+   "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/Grid[1]/TextBlock[1]",
+   "surface": "StatusCenter"
+  },
+  "status-center-title-size": {
+   "dark": "14px",
+   "kind": "element",
+   "light": "14px",
+   "literal": "14",
+   "property": "FontSize",
+   "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/Grid[1]/TextBlock[1]",
+   "surface": "StatusCenter"
+  },
+  "status-center-title-weight": {
+   "dark": "600",
+   "kind": "element",
+   "light": "600",
+   "literal": "SemiBold",
+   "property": "FontWeight",
+   "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/Grid[1]/TextBlock[1]",
+   "surface": "StatusCenter"
+  },
+  "status-center-width": {
+   "dark": "400px",
+   "kind": "element",
+   "light": "400px",
+   "literal": "400",
+   "property": "Width",
+   "selector": "name:OngoingTasksControl",
    "surface": "NavigationToolbar"
   },
   "statusbar-border-colour": {

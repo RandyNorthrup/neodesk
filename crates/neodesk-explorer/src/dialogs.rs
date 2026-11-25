@@ -60,18 +60,23 @@ fn fill(
     window.add_css_class("explorer");
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.add_css_class("explorer-dialog-content");
+    let top = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    top.add_css_class("explorer-dialog-top");
+    top.set_vexpand(true);
     let heading = gtk::Label::new(Some(title));
     heading.add_css_class("explorer-dialog-title");
     heading.set_xalign(0.0);
-    content.append(&heading);
-    content.append(body);
+    top.append(&heading);
+    top.append(body);
+    content.append(&top);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     row.add_css_class("explorer-dialog-buttons");
-    row.set_halign(gtk::Align::End);
+    row.set_homogeneous(true); // ContentDialog's buttons share its width
     let done = Rc::new(done);
     let answered = Rc::new(RefCell::new(false));
     for (index, (label, default)) in buttons.iter().enumerate() {
         let button = gtk::Button::with_label(label);
+        button.set_hexpand(true);
         if *default {
             button.add_css_class("suggested-action");
         }
@@ -123,6 +128,7 @@ fn fill(
 pub fn conflicts(parent: &gtk::Window, conflicts: &[Conflict], done: impl Fn(Option<Vec<Resolution>>) + 'static) {
     let count = i64::try_from(conflicts.len()).unwrap_or(i64::MAX);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    body.add_css_class("explorer-dialog-body");
     let subtitle = gtk::Label::new(Some(&strings::format(strings::CONFLICTS_SUBTITLE, &[count])));
     subtitle.set_xalign(0.0);
     subtitle.set_wrap(true);
@@ -187,6 +193,7 @@ pub fn confirm_delete(
 ) {
     let count = i64::try_from(names.len()).unwrap_or(i64::MAX);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    body.add_css_class("explorer-dialog-body");
     let mut shown: Vec<String> = names.iter().take(NAMES_SHOWN).cloned().collect();
     if names.len() > NAMES_SHOWN {
         shown.push("…".to_owned());
@@ -257,6 +264,7 @@ pub fn choose_app(parent: &gtk::Window, content_type: &str, done: impl Fn(gio::A
         list.select_row(Some(&first));
     }
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    body.add_css_class("explorer-dialog-body");
     body.append(&gtk::ScrolledWindow::builder().child(&list).min_content_height(LIST_HEIGHT).build());
     let always = gtk::CheckButton::with_label(strings::ALWAYS_USE);
     body.append(&always);
