@@ -12,6 +12,7 @@
 //! clipboard only. Nothing runs between keys: the capture thread waits in `poll`, and the frozen pictures are let go
 //! as soon as the capture is saved or cancelled.
 
+pub mod boost;
 pub mod gpu;
 pub mod keys;
 pub mod overlay;
@@ -400,6 +401,7 @@ impl Screenshots {
             "captures": self.0.captures.get(),
             "on_gpu": self.0.on_gpu.get(),
             "spares": self.0.client.borrow().as_ref().map_or(0, Client::spares),
+            "urged": self.0.client.borrow().as_ref().map_or(0, Client::urged),
             "windows_alone": self.0.windows_alone.get(),
             "saved": self.0.saved.borrow().iter().cloned().collect::<Vec<_>>(),
             "problem": self.0.problem.borrow().clone(),

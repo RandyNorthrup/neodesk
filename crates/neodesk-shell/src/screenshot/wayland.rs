@@ -8,6 +8,8 @@
 //! having the keyboard focus (a screenshot of the whole screen shows no surface first), as `wl-copy` does: the picture
 //! stays offered from this process's memory until another copy replaces it.
 //!
+//! While the compositor copies into a GPU buffer the kernel is asked to raise the GPU's clock for it ([`super::boost`]).
+//!
 //! The thread waits in `poll` on the connection and a wake-up socket, so it costs nothing while nothing is asked of
 //! it. GTK's own connection is not used: its events are GTK's, and a capture must not wait for GTK's main loop.
 
@@ -23,8 +25,9 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
-use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use nix::poll::{PollFd, PollFlags, ppoll};
 use nix::sys::memfd::{MFdFlags, memfd_create};
+use nix::sys::time::TimeSpec;
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child};
@@ -44,6 +47,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
 };
 
+use super::boost::{Booster, Queued, Work};
 use super::gpu::{self, Dmabuf};
 use super::pixels::{self, Buffer, Layout, Pixels, Transform};
 use super::protocols::toplevel_export::{
@@ -68,6 +72,11 @@ const RENDER_NODE_PREFIX: &str = "renderD";
 const SYS_CHAR_DEVICES: &str = "/sys/dev/char";
 /// The spare buffers a copy used are replaced this long after it: past the overlay's opening.
 const RESPARE: Duration = Duration::from_millis(500);
+/// While a copy into a GPU buffer is awaited, the kernel is asked this often to raise the GPU's clock for it (its work
+/// can be urged on only between the compositor's queueing it and the GPU's starting it), and for this long at most (a
+/// compositor that never answers must not keep the thread awake; no copy has taken as long).
+const URGE_EVERY: Duration = Duration::from_micros(250);
+const URGE_FOR: Duration = Duration::from_millis(150);
 /// Bytes a pixel, in every format the screen is copied in.
 const PIXEL_BYTES: u32 = 4;
 /// linux-dmabuf's version that lists the layouts it takes one by one (`modifier`, gone in version 4).
@@ -168,6 +177,8 @@ pub struct Client {
     alive: Arc<AtomicBool>,
     /// How many outputs have a spare buffer ready.
     spares: Arc<AtomicUsize>,
+    /// How many copies the GPU's clock was raised for.
+    urged: Arc<AtomicUsize>,
 }
 
 /// Clears the thread's `alive` flag when the thread ends, however it ends.
@@ -201,14 +212,16 @@ impl Client {
         let ending = Ending(Arc::clone(&alive));
         let spares = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&spares);
+        let urged = Arc::new(AtomicUsize::new(0));
+        let urged_counted = Arc::clone(&urged);
         std::thread::Builder::new()
             .name(THREAD_NAME.to_owned())
             .spawn(move || {
                 let _ending = ending;
-                run(&received, &woken, State { shown, counted, ..State::default() });
+                run(&received, &woken, State { shown, counted, urged: urged_counted, ..State::default() });
             })
             .map_err(|err| format!("no capture thread: {err}"))?;
-        Ok(Self { commands, wake, alive, spares })
+        Ok(Self { commands, wake, alive, spares, urged })
     }
 
     /// Whether its thread and connection are still there.
@@ -221,6 +234,12 @@ impl Client {
     #[must_use]
     pub fn spares(&self) -> usize {
         self.spares.load(Ordering::SeqCst)
+    }
+
+    /// How many copies were seen queued while the kernel was asked to raise the GPU's clock for them.
+    #[must_use]
+    pub fn urged(&self) -> usize {
+        self.urged.load(Ordering::SeqCst)
     }
 
     fn send(&self, command: Command) -> Result<(), String> {
@@ -382,6 +401,16 @@ struct Copying {
     result: Option<Result<Picture, String>>,
     /// When it was asked for (`NEODESK_TRACE` logs how long each step took).
     asked: Instant,
+    /// The compositor's work on it while the GPU's clock is being raised for that (i915 only).
+    urging: Option<Urging>,
+}
+
+/// A copy the GPU is being urged on with.
+struct Urging {
+    work: Work,
+    until: Instant,
+    /// Its work has been seen queued.
+    queued: bool,
 }
 
 struct Capture {
@@ -412,6 +441,8 @@ struct State {
     main_device: Option<u64>,
     /// Where GPU buffers are allocated (None: every copy goes to shared memory).
     gpu: Option<gpu::Device>,
+    /// What raises the GPU's clock for a copy (None: its driver offers no way).
+    booster: Option<Booster>,
     data_control: Option<ZwlrDataControlManagerV1>,
     seat: Option<wl_seat::WlSeat>,
     device: Option<ZwlrDataControlDeviceV1>,
@@ -424,6 +455,8 @@ struct State {
     next_frame: u64,
     /// Where the spare buffers ready are counted.
     counted: Arc<AtomicUsize>,
+    /// Where the copies urged on are counted.
+    urged: Arc<AtomicUsize>,
     /// When the spare buffers used are replaced.
     respare_at: Option<Instant>,
 }
@@ -477,11 +510,8 @@ fn ended(problem: &WaylandError) -> bool {
 }
 
 /// How long to wait for `at` (for ever when there is nothing to wait for).
-fn until(at: Option<Instant>) -> PollTimeout {
-    at.map_or(PollTimeout::NONE, |at| {
-        let left = at.saturating_duration_since(Instant::now()).as_millis() + 1; // rounded up: not before `at`
-        u16::try_from(left).map_or(PollTimeout::MAX, PollTimeout::from)
-    })
+fn until(at: Option<Instant>) -> Option<TimeSpec> {
+    at.map(|at| TimeSpec::from_duration(at.saturating_duration_since(Instant::now())))
 }
 
 fn drain(woken: &UnixStream) {
@@ -505,6 +535,7 @@ fn serve(
             state.respare_at = None;
             state.make_spares(&handle);
         }
+        let urge_at = state.urge();
         let ready = state.outputs.iter().filter(|o| o.spare.as_ref().is_some_and(|s| s.made.is_some())).count();
         state.counted.store(ready, Ordering::SeqCst);
         match connection.flush() {
@@ -514,7 +545,8 @@ fn serve(
         if let Some(guard) = queue.prepare_read() {
             let mut fds =
                 [PollFd::new(guard.connection_fd(), PollFlags::POLLIN), PollFd::new(woken.as_fd(), PollFlags::POLLIN)];
-            if poll(&mut fds, until(state.respare_at)).is_err() {
+            let wake_at = state.respare_at.into_iter().chain(urge_at).min();
+            if ppoll(&mut fds, until(wake_at), None).is_err() {
                 continue; // a signal: look again
             }
             let readable = fds[0].revents().is_some_and(|r| !r.is_empty());
@@ -586,7 +618,10 @@ impl State {
         }
         let Some(node) = render_node(self.main_device) else { return warn_gpu("no render node") };
         match gpu::Device::open(&node) {
-            Ok(device) => self.gpu = Some(device),
+            Ok(device) => {
+                self.gpu = Some(device);
+                self.booster = Booster::open(&node);
+            }
             Err(problem) => warn_gpu(&problem),
         }
     }
@@ -631,7 +666,45 @@ impl State {
             memory: None,
             y_invert: false,
             result: None,
+            urging: None,
         }
+    }
+
+    /// The compositor was asked to copy into `buffer`: its work there is urged on from now.
+    fn urging(&self, buffer: &Dmabuf) -> Option<Urging> {
+        let work = self.booster.as_ref()?.work(buffer.fd.as_fd())?;
+        Some(Urging { work, until: Instant::now() + URGE_FOR, queued: false })
+    }
+
+    /// Urge on every copy the compositor is at; when to look again (None: there is none, nothing is waited for).
+    ///
+    /// Costs one look a copy (no wait, nothing submitted). A copy is urged until its work has been seen queued and
+    /// done, the compositor has answered or [`URGE_FOR`] is over.
+    fn urge(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        let mut any = false;
+        for copying in self.copying.values_mut() {
+            let Some(urging) = &mut copying.urging else { continue };
+            let over = match urging.work.urge() {
+                Queued::Unfinished => {
+                    if !urging.queued {
+                        urging.queued = true;
+                        self.urged.fetch_add(1, Ordering::SeqCst);
+                        trace_step(copying, "the GPU urged on");
+                    }
+                    false
+                }
+                Queued::Nothing => urging.queued,
+                Queued::Unknown => true,
+            };
+            let Some(urging) = &copying.urging else { continue };
+            if over || now >= urging.until {
+                copying.urging = None;
+            } else {
+                any = true;
+            }
+        }
+        any.then(|| now + URGE_EVERY)
     }
 
     fn start_capture(&mut self, reply: oneshot::Sender<Result<Vec<Shot>, String>>, handle: &QueueHandle<Self>) {
@@ -778,8 +851,10 @@ impl State {
             .find(|o| o.name == name)
             .and_then(|o| o.spare.take_if(|s| s.made.is_some() && s.fits(code, width, height)));
         if let Some(Spare { buffer, layout, made: Some(made) }) = spare {
+            let urging = self.urging(&buffer);
             if let Some(copying) = self.copying.get_mut(&key) {
                 copying.frame.copy(&made);
+                copying.urging = urging;
                 copying.memory = Some(Target::Gpu(buffer, layout, Some(made)));
                 trace_step(copying, &format!("copy into the spare asked ({layout:?} {width}x{height})"));
             }
@@ -802,13 +877,16 @@ impl State {
     /// wlroots ends the connection.
     fn copy_early(&mut self, key: u64) {
         let (Some(code), Some(_)) = (self.code, &self.export) else { return };
-        let Some(copying) = self.copying.get_mut(&key).filter(|c| c.transform == Transform::default()) else { return };
+        let Some(copying) = self.copying.get(&key).filter(|c| c.transform == Transform::default()) else { return };
         let name = copying.output.as_str();
         let Some(output) = self.outputs.iter_mut().find(|o| o.name == name) else { return };
         let size = output.size;
         let fits = |s: &Spare| s.made.is_some() && size.is_some_and(|(w, h)| s.fits(code, w, h));
-        if let Some(Spare { buffer, layout, made: Some(made) }) = output.spare.take_if(|s| fits(s)) {
+        let Some(Spare { buffer, layout, made: Some(made) }) = output.spare.take_if(|s| fits(s)) else { return };
+        let urging = self.urging(&buffer);
+        if let Some(copying) = self.copying.get_mut(&key) {
             copying.frame.copy(&made);
+            copying.urging = urging;
             copying.memory = Some(Target::Gpu(buffer, layout, Some(made)));
             trace_step(copying, &format!("copy into the spare asked at once ({layout:?})"));
         }
@@ -834,6 +912,7 @@ impl State {
         }
         if let Some(copying) = self.copying.get_mut(&key) {
             copying.frame.destroy();
+            copying.urging = None;
             if let Some(memory) = copying.memory.take() {
                 memory.destroy();
             }
@@ -846,12 +925,17 @@ impl State {
 
     /// The GPU buffer was taken by the compositor as `buffer`: copy into it.
     fn gpu_buffer_made(&mut self, key: u64, buffer: wl_buffer::WlBuffer) {
+        let urging = self.copying.get(&key).and_then(|copying| match &copying.memory {
+            Some(Target::Gpu(memory, ..)) => self.urging(memory),
+            _ => None,
+        });
         let Some(copying) = self.copying.get_mut(&key) else {
             buffer.destroy();
             return;
         };
         if let Some(Target::Gpu(_, _, made)) = &mut copying.memory {
             copying.frame.copy(&buffer);
+            copying.urging = urging;
             *made = Some(buffer);
             trace_step(copying, "GPU buffer taken, copy asked");
         } else {
@@ -915,6 +999,7 @@ impl State {
 
     fn ready(&mut self, key: u64) {
         let Some(copying) = self.copying.get_mut(&key) else { return };
+        copying.urging = None;
         trace_step(copying, "copied by the compositor");
         let result = match copying.memory.take() {
             Some(Target::Gpu(buffer, layout, made)) => {
@@ -946,6 +1031,7 @@ impl State {
                 copying.result = Some(result);
             }
             copying.frame.destroy();
+            copying.urging = None;
             if let Some(memory) = copying.memory.take() {
                 memory.destroy();
             }

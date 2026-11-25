@@ -295,8 +295,48 @@ read back through `gbm_bo_map`, where the driver turns it into rows. Each output
 16 MB at the key took 2 to 12 ms), made again 500 ms after a copy used it, replaced when the output's mode changes and
 dropped with the output (about 16 MB for 2560 x 1600, 8 for 1920 x 1080, on the GPU). Once a copy has shown the
 format, Hyprland is sent `copy` with the capture request, without waiting for its offer. The GPU's clock: a linear copy
-took it from 300 to 1000 MHz; a tiled one was done at 300 to 550, before the clock had risen. Nothing an ordinary client
-may do raises it sooner.
+took it from 300 to 1000 MHz; a tiled one was done at 300 to 550, before the clock had risen.
+
+**The GPU's clock** (`boost.rs`, i915 only). An ordinary client can have it raised at once, against what this page said
+before 2026-11-25 without having tested it. In Linux 7.2.7 (`drivers/gpu/drm/i915`): `DRM_IOCTL_I915_GEM_WAIT` is allowed
+on a render node (`i915_driver.c`, `DRM_RENDER_ALLOW`) and waits with `I915_WAIT_PRIORITY`; before it waits at all,
+`i915_gem_object_boost` (`gem/i915_gem_wait.c`) calls `intel_rps_boost` for every fence of the buffer whose request has
+not started, and `rps_work` (`gt/intel_rps.c`) then sets the boost clock. With `timeout_ns` 0 it boosts and returns
+`ETIME` without waiting. So from the moment the copy is asked the capture thread asks this of the buffer it goes into,
+every 250 microseconds, until it is done (150 ms at most): the GPU is at its highest clock before it starts the copy,
+nothing of ours is submitted to it, and nothing waits. Between keys nothing is asked (0 wakeups). The other ways do not
+do it: i915's fences have no `set_deadline` (`i915_request.c`, `i915_fence_ops`), so neither `SYNC_IOC_SET_DEADLINE` nor
+a syncobj wait's deadline reaches the clock; `DMA_BUF_IOCTL_SYNC` reaches the same `i915_gem_object_boost`, but it then
+waits for the copy to be done while it holds the buffer's lock, and flushes the CPU's cache
+(`i915_gem_object_set_to_cpu_domain`). The ioctl's number is
+i915's own, so a node whose driver is any other (`DRM_IOCTL_VERSION`) is never asked, and GEM handles belong to the open
+file, so this one's node is its own.
+
+Measured 2026-11-25 (reports/screenshot-boost-ab.json; nested Hyprland, one 2560 x 1600 output at 2, release; the GPU's
+clock read every 2 ms), **at load 1.4 to 2.0**, where a quiet machine (0.6) had been asked for: another agent's suites
+ran throughout, and a busy machine flatters the figures without the boost. Two builds' blocks in an order drawn anew
+each round, 48 openings each:
+
+| | Without | With |
+|---|---|---|
+| copy asked to `ready`, median / p95 | 10.9 / 13.5 ms | 6.1 / 8.5 ms |
+| key to the overlay's first frame, median / p95 / worst | 17.4 / 30.5 / 39.9 ms | 12.9 / 25.6 / 26.4 ms |
+| GPU at 1000 MHz or more at some time | 34 of 48 | 48 of 48 |
+
+The copy was shorter in all six rounds (by 4.0 to 5.5 ms, a round's median); the key to the overlay was shorter in five
+of six (sign-flip over rounds p = 0.09): the rest is GTK's frame and the machine, not the copy. The copy probe alone
+(`copy_probe boost`, 60 a way, load 1.6 to 2.2): 10.7 / 11.5 ms against 5.9 / 7.1, 1000 MHz reached in 6 of 60 against
+60 of 60. Not measured: a quiet machine, the owner's own screen, and whether the boost also shortens the overlay's frame.
+
+**The first opening after a start.** Within about 1.5 s of a start the warm-up holds the main thread (the request was
+read up to 76 ms late, the finished copy picked up 25 ms late); the compositor's copy took 8 to 10 ms then as at any
+other time, and a 74 ms copy did not come again in the nested Hyprland. In Hyprland 0.57.1 nothing of the copy happens
+only after our start: the mirror framebuffer is released with every share and made again at every key, the `wl_buffer`
+is imported anew for each spare, and shader variants are compiled once a Hyprland. Ours: the first copy waits for the
+compositor's offer (the format is not known yet: 0.1 to 0.2 ms here, 0.5 to 10 live), and exactly the first two
+openings' frames allocate the overlay's two window buffers (`strace`: `GEM_CREATE_EXT`, and `GEM_SET_DOMAIN` 1.7 to 2.3 ms
+while the kernel makes 16 MB), 3 to 5 ms of paint where later ones took 1. They are there afterwards, a 20 s pause
+included.
 
 A key more than 15 s after the last had been 60 to 100 ms: GTK's renderer drops what it made and has not used for 15 s,
 its GL programs too, so the toolbar's first frame made seven again (`GSK_DEBUG=shaders`); the process now has it keep
