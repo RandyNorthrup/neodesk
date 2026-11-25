@@ -308,9 +308,8 @@ nothing of ours is submitted to it, and nothing waits. Between keys nothing is a
 do it: i915's fences have no `set_deadline` (`i915_request.c`, `i915_fence_ops`), so neither `SYNC_IOC_SET_DEADLINE` nor
 a syncobj wait's deadline reaches the clock; `DMA_BUF_IOCTL_SYNC` reaches the same `i915_gem_object_boost`, but it then
 waits for the copy to be done while it holds the buffer's lock, and flushes the CPU's cache
-(`i915_gem_object_set_to_cpu_domain`). The ioctl's number is
-i915's own, so a node whose driver is any other (`DRM_IOCTL_VERSION`) is never asked, and GEM handles belong to the open
-file, so this one's node is its own.
+(`i915_gem_object_set_to_cpu_domain`). The ioctl's number is i915's own, so a node whose driver is any other
+(`DRM_IOCTL_VERSION`) is never asked, and GEM handles belong to the open file, so this one's node is its own.
 
 Measured 2026-11-25 (reports/screenshot-boost-ab.json; nested Hyprland, one 2560 x 1600 output at 2, release; the GPU's
 clock read every 2 ms), **at load 1.4 to 2.0**, where a quiet machine (0.6) had been asked for: another agent's suites
@@ -326,17 +325,51 @@ each round, 48 openings each:
 The copy was shorter in all six rounds (by 4.0 to 5.5 ms, a round's median); the key to the overlay was shorter in five
 of six (sign-flip over rounds p = 0.09): the rest is GTK's frame and the machine, not the copy. The copy probe alone
 (`copy_probe boost`, 60 a way, load 1.6 to 2.2): 10.7 / 11.5 ms against 5.9 / 7.1, 1000 MHz reached in 6 of 60 against
-60 of 60. Not measured: a quiet machine, the owner's own screen, and whether the boost also shortens the overlay's frame.
+60 of 60.
+
+**On the owner's screen** (2026-11-25; eDP-1, release, both builds installed in turn, load 0.33 to 0.75, 6 rounds of 8
+openings a build, the order drawn anew), 48 openings each, all 48 with the boost urged:
+
+| | Without | With |
+|---|---|---|
+| copy asked to `ready`, median | 24.1 ms | 20.6 ms |
+| request to after-paint, median | 30.1 ms | 26.9 ms |
+| request to after-paint, p95 / worst | 54.9 / 319.6 ms | 48.8 / 51.5 ms |
+| p95 without each block's first opening (42) | 41.1 ms | 48.8 ms |
+
+The copy is shorter (by 0.6 to 5.2 ms a round, in all six; sign-flip over rounds p = 0.03). From the request to the
+screen the gain is within the noise (-0.8 to 7.4 ms a round, p = 0.19), and **the tail is not fixed**: without the first
+openings the p95 is the worse of the two with the boost. The nested figures above do not stand for the owner's screen.
+
+With the boost a copy is: asked to queued, median 13.7 ms (4.0 to 34.3); queued to `ready`, median 6.7 (5.8 to 12.3);
+`ready` to after-paint, median 5.2, p95 13.7. The GPU's part is steady; what varies is before Hyprland queues the copy.
+It is not a wait for the display in general: from Hyprland's offer to the queueing the median is 11.2 ms, the quartiles
+10.4 and 13.1 (a wait for a refresh would spread over 0 to 16.7), and where those 11 ms go is not known. Seven of the 48
+took 21.5 to 30.2 instead, and every opening over 40 ms is one of them; the builds have as many (seven copies over 33 ms
+without). Likely, not shown: a frame was in flight, and Aquamarine 0.16.0 begins none until its page flip is done
+(`CDRMOutput::scheduleFrame`, `CFrameScheduler::canSchedule`); the resting orb alone puts one in flight 20 times a second
+(`orb.rs`, `REST_FPS`). The p95 of `ready` to after-paint is mostly the first two openings of a process (below): paint
+5.5 ms (p95 9.0) there, 0.9 (1.8) in the other 36. One opening without the boost, the first of the first round, spent
+305 ms between the copy's asking and `ready`: unexplained (no GPU hang or reset in the kernel's log; Hyprland had half of
+its memory in swap, read afterwards).
 
 **The first opening after a start.** Within about 1.5 s of a start the warm-up holds the main thread (the request was
 read up to 76 ms late, the finished copy picked up 25 ms late); the compositor's copy took 8 to 10 ms then as at any
 other time, and a 74 ms copy did not come again in the nested Hyprland. In Hyprland 0.57.1 nothing of the copy happens
-only after our start: the mirror framebuffer is released with every share and made again at every key, the `wl_buffer`
-is imported anew for each spare, and shader variants are compiled once a Hyprland. Ours: the first copy waits for the
-compositor's offer (the format is not known yet: 0.1 to 0.2 ms here, 0.5 to 10 live), and exactly the first two
+only after our start but the mirror framebuffer, the screen's copy that ours is drawn from: it is made at a connection's
+first copy and then kept (`MonitorResources::shouldKeepMirrorFB` asks whether a share is active, which it stays until
+the monitor goes; this page said it was released with every share). The `wl_buffer` is imported anew for each spare, and
+shader variants are compiled once a Hyprland. Ours: the first copy waits for the compositor's offer (the format is not
+known yet: 0.1 to 0.5 ms nested, 0.5 to 10 live), and exactly the first two
 openings' frames allocate the overlay's two window buffers (`strace`: `GEM_CREATE_EXT`, and `GEM_SET_DOMAIN` 1.7 to 2.3 ms
 while the kernel makes 16 MB), 3 to 5 ms of paint where later ones took 1. They are there afterwards, a 20 s pause
 included.
+
+**Hyprland crashes as it exits within 500 ms of a copy** (0.57.1; 16 of 16 stored cores of nested Hyprlands, 2026-11-24
+and 25, one and the same stack). A share still counted as running when `exit()` destroys the screenshare manager posts
+its end to the event socket `CCompositor::cleanup` has already destroyed (`exit`, `~CScreenshareSession`, `stop`,
+`screenshareEvents`, `CSocket2::postEvent` on null). It is after everything else is done and after Hyprland has told its
+watchdog it is ending, so nothing is lost and it is not started again; a client that exits does not cause it.
 
 A key more than 15 s after the last had been 60 to 100 ms: GTK's renderer drops what it made and has not used for 15 s,
 its GL programs too, so the toolbar's first frame made seven again (`GSK_DEBUG=shaders`); the process now has it keep
