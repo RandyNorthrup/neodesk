@@ -4979,8 +4979,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 9.1,
-      "source_revision": "14f6a2abca1e9fdb12b5cc0b1cc3a604658df871+uncommitted"
+      "seconds": 9.6,
+      "source_revision": "1eed0213ca42fe478f27cae3999072fdfe08fd85"
     },
     "explorer-branding-about-files": {
       "name": "explorer-branding-about-files",
@@ -7283,15 +7283,14 @@
       ],
       "expected": "Properties said",
       "baseline_exit": 0,
-      "mutated_sha256": "63a3500a79bbfbf30150c54508cdfeef6b2fc4722f0ec35d90cc492194a27b93",
-      "mutated_exit": 0,
-      "observed": null,
+      "mutated_sha256": "35bb5a9edca03840795328637ea137524c79d17080cb5363d189ebac4402944c",
+      "mutated_exit": 1,
+      "observed": "Properties said",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": ".                                                                        [100%]\n1 passed, 35 deselected in 15.27s\n",
-      "seconds": 45.9,
-      "source_revision": "14f6a2abca1e9fdb12b5cc0b1cc3a604658df871+uncommitted"
+      "ok": true,
+      "seconds": 47.8,
+      "source_revision": "1eed0213ca42fe478f27cae3999072fdfe08fd85"
     },
     "explorer-keyboard-menu-at-item": {
       "name": "explorer-keyboard-menu-at-item",
@@ -7812,14 +7811,14 @@
       ],
       "expected": "Documents' icon is",
       "baseline_exit": 0,
-      "mutated_sha256": "6685d2f81dfe34ad01a985b037f113d7fe54574d0876c8bc0087dbb418c438f7",
+      "mutated_sha256": "10c281d4007673276f9e7951af021592363c80ae1ab74860ce03de574a6ac40b",
       "mutated_exit": 1,
       "observed": "Documents' icon is",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 75.9,
-      "source_revision": "14f6a2abca1e9fdb12b5cc0b1cc3a604658df871+uncommitted"
+      "seconds": 237.6,
+      "source_revision": "1eed0213ca42fe478f27cae3999072fdfe08fd85"
     },
     "explorer-menu-icons": {
       "name": "explorer-menu-icons",
@@ -8027,15 +8026,38 @@
       ],
       "expected": "the icon theme's own arrows",
       "baseline_exit": 0,
-      "mutated_sha256": "3c0030c8e6acceabe50a5a8839fe45f934b80dfd20b547841a5f738958ffb4e3",
-      "mutated_exit": 0,
-      "observed": null,
+      "mutated_sha256": "b072a1c14d1178c14229cb3d51f5505cb05d6a24ca65b06e90a1ca703e665717",
+      "mutated_exit": 1,
+      "observed": "the icon theme's own arrows",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": "..                                                                       [100%]\n2 passed, 19 deselected in 28.47s\n",
-      "seconds": 86.7,
-      "source_revision": "14f6a2abca1e9fdb12b5cc0b1cc3a604658df871+uncommitted"
+      "ok": true,
+      "seconds": 79.8,
+      "source_revision": "1eed0213ca42fe478f27cae3999072fdfe08fd85"
+    },
+    "explorer-section-pictures": {
+      "name": "explorer-section-pictures",
+      "claim": "a section's picture is Files' own, byte for byte, at each scale",
+      "path": "tests/conformance/make_files_icons.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/integration/test_files_icons.py",
+        "-k",
+        "committed"
+      ],
+      "expected": "run python -m tests\\.conformance\\.make_files_icons and commit",
+      "baseline_exit": 0,
+      "mutated_sha256": "49b16a3d846c9be5a0b86419e57a418f1fc1705f66e459162ba57d974610eee0",
+      "mutated_exit": 1,
+      "observed": "run python -m tests.conformance.make_files_icons and commit",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 9.3,
+      "source_revision": "1eed0213ca42fe478f27cae3999072fdfe08fd85"
     }
   }
 }
