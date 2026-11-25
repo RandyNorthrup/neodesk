@@ -85,15 +85,57 @@ window.explorer label {
   text-shadow: 0 1px alpha(currentColor, 0.01), 0 -1px alpha(currentColor, 0.01);
 }
 
-window.explorer button:focus-visible,
+/* GTK sets :focus-visible on what has the keyboard and on all it is inside: :focus is that alone. */
+window.explorer button:focus:focus-visible,
+window.explorer label:focus:focus-visible,
+window.explorer expander-widget:focus:focus-visible > box > title,
+window.explorer expander-widget:focus:focus-visible > title,
 window.explorer row:focus:focus-visible,
 window.explorer gridview > child:focus:focus-visible {
   outline: 2px solid var(--TextFillColorPrimaryBrush);
   outline-offset: -2px;
 }
 
+/* CheckBoxFocusVisualMargin: round the box and its words. */
+window.explorer checkbutton:focus:focus-visible {
+  outline: 2px solid var(--TextFillColorPrimaryBrush);
+  outline-offset: 3px;
+  border-radius: var(--ControlCornerRadius);
+}
+
+window.explorer expander-widget {
+  outline: none;
+}
+
 .explorer-root {
   background: var(--window-background);
+}
+
+/* The chevrons are Fluent's, never the icon theme's (THEME-06): a choice's, a column's and a section's. */
+window.explorer dropdown arrow {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevrondown-symbolic");
+  -gtk-icon-size: 12px;
+}
+
+.explorer-details > header > button sort-indicator.ascending {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevronup-symbolic");
+  -gtk-icon-size: 12px;
+}
+
+.explorer-details > header > button sort-indicator.descending {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevrondown-symbolic");
+  -gtk-icon-size: 12px;
+}
+
+.explorer-home-widget > box > title > expander,
+.explorer-home-widget > title > expander {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevron-symbolic");
+  -gtk-icon-transform: none;
+}
+
+.explorer-home-widget > box > title > expander:checked,
+.explorer-home-widget > title > expander:checked {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevrondown-symbolic");
 }
 
 /* ── Title bar and tabs (TabBar.xaml, WinUI TabView) ───────────────────────────────────────────────────────────── */
@@ -144,7 +186,7 @@ window.explorer gridview > child:focus:focus-visible {
   padding: var(--tab-padding-selected);
 }
 
-.explorer-tab:focus-visible {
+.explorer-tab:focus:focus-visible {
   outline: 2px solid var(--TextFillColorPrimaryBrush);
   outline-offset: -2px;
 }
@@ -258,7 +300,8 @@ window.explorer gridview > child:focus:focus-visible {
   background: transparent;
 }
 
-.explorer-crumb {
+.explorer-crumb,
+.explorer-crumb-root {
   min-height: var(--breadcrumb-item-height);
   padding: var(--breadcrumb-item-padding);
   border-radius: var(--breadcrumb-item-radius);
@@ -268,7 +311,15 @@ window.explorer gridview > child:focus:focus-visible {
   font-weight: var(--breadcrumb-item-font-weight);
 }
 
+/* BreadcrumbBar.xaml's root item: Home's picture, 16 by 16 (NavigationToolbar.xaml). */
+.explorer-crumb-root {
+  min-width: 0;
+  padding: 0 8px 0 16px;
+  border-radius: 16px 2px 2px 16px;
+}
+
 .explorer-crumb:hover,
+.explorer-crumb-root:hover,
 .explorer-crumb-chevron:hover,
 .explorer-crumb-ellipsis:hover {
   background: var(--nav-button-background-hover);
@@ -415,12 +466,16 @@ button.explorer-appbar-labelled:disabled {
   font-size: var(--BodyTextBlockFontSize);
 }
 
+.explorer-sidebar-header > .explorer-sidebar-section-icon {
+  margin: var(--sidebar-item-icon-margin);
+}
+
 .explorer-sidebar-header > label {
   margin: var(--sidebar-section-label-margin);
   font-weight: var(--sidebar-section-label-weight);
 }
 
-.explorer-sidebar-header > image {
+.explorer-sidebar-header > image:last-child {
   -gtk-icon-size: var(--sidebar-item-chevron-size);
   color: var(--sidebar-item-chevron-foreground);
 }
@@ -561,22 +616,6 @@ button.explorer-appbar-labelled:disabled {
   color: var(--TextFillColorSecondaryBrush);
 }
 
-/* ── Icons on the light palette ──────────────────────────────────────────────────────────────────────────────────── */
-/* Icon themes draw documents and drives as white paper and metal, which a light window hides: a thin dark edge, as
-   Windows' own icons have, tells them from what is behind them. A look of its own choosing: the owner may prefer
-   another. */
-window.fluent-light .explorer-item-icon,
-window.fluent-light .explorer-grid-picture,
-window.fluent-light .explorer-sidebar-item > image,
-window.fluent-light .explorer-tab-icon,
-window.fluent-light .explorer-quick-card > image,
-window.fluent-light .explorer-drive-card > image,
-window.fluent-light .explorer-favorite > image,
-window.fluent-light .explorer-properties-head > image,
-window.fluent-light .explorer-conflict > image {
-  -gtk-icon-filter: drop-shadow(0.5px 0 0 alpha(black, 0.5)) drop-shadow(-0.5px 0 0 alpha(black, 0.5)) drop-shadow(0 0.5px 0 alpha(black, 0.5)) drop-shadow(0 -0.5px 0 alpha(black, 0.5));
-}
-
 /* ── Status bar (StatusBar.xaml) ───────────────────────────────────────────────────────────────────────────────── */
 .explorer-statusbar {
   min-height: var(--statusbar-min-height);
@@ -618,6 +657,11 @@ window.explorer button.explorer-menu-item:focus-visible {
 
 window.explorer button.explorer-menu-item:disabled {
   color: var(--MenuFlyoutItemForegroundDisabled);
+}
+
+/* MenuFlyoutItemPlaceholderThemeThickness: the text is 28 in from where the icon is, 16 by 16. */
+.explorer-menu-icon {
+  margin-right: 12px;
 }
 
 .explorer-menu-keys {
@@ -757,6 +801,22 @@ window.explorer checkbutton > check {
 window.explorer checkbutton > check:checked {
   background: var(--CheckBoxCheckBackgroundFillChecked);
   color: var(--AccentButtonForeground);
+  box-shadow: none;
+}
+
+window.explorer checkbutton:disabled,
+window.explorer checkbutton > label:disabled {
+  color: var(--CheckBoxForegroundCheckedDisabled);
+}
+
+window.explorer checkbutton > check:disabled {
+  background: var(--CheckBoxCheckBackgroundFillUncheckedDisabled);
+  box-shadow: inset 0 0 0 1px var(--CheckBoxCheckBackgroundStrokeUncheckedDisabled);
+}
+
+window.explorer checkbutton > check:checked:disabled {
+  background: var(--CheckBoxCheckBackgroundFillCheckedDisabled);
+  color: var(--CheckBoxCheckGlyphForegroundCheckedDisabled);
   box-shadow: none;
 }
 

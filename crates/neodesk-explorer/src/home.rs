@@ -52,6 +52,9 @@ fn card(body: &gtk::Box, title: &str, detail: Option<&str>, size: (i32, i32)) ->
     let button = gtk::Button::builder().child(body).build();
     button.add_css_class("explorer-card-button");
     button.set_size_request(size.0, size.1);
+    // what is in a card grows in it (Files' "*" row), and not the card: GTK would give it the page's spare height
+    button.set_vexpand(false);
+    button.set_hexpand(false);
     button.update_property(&[gtk::accessible::Property::Label(title)]);
     button.set_tooltip_text(Some(detail.unwrap_or(title)));
     button
@@ -175,7 +178,7 @@ impl HomePage {
             let name = pin.label.clone().unwrap_or_else(|| {
                 file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned())
             });
-            let button = quick_card(&themed(&["folder"]), &name, &file.parse_name());
+            let button = quick_card(&crate::icons::of_folder(&pin.uri), &name, &file.parse_name());
             let (weak, uri) = (Rc::downgrade(host), pin.uri.clone());
             button.connect_clicked(move |_| {
                 if let Some(host) = weak.upgrade() {

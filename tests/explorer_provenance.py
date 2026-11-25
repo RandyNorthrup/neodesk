@@ -25,6 +25,7 @@ the table.
 """
 
 import argparse
+import json
 import re
 import sys
 import tomllib
@@ -61,8 +62,9 @@ TRANSLATED = re.compile(
 )
 HEADER_PREFIX = "//"
 DOC_PREFIXES = ("//!", "///")
+ICONS = "crates/neodesk-explorer/icons"
 TOML_HEADER = (
-    "# File Explorer's provenance: each Rust file, its licence and the upstream files it translates.\n"
+    "# File Explorer's provenance: each Rust file, its licence and the upstream files it translates; each picture.\n"
     "# Generated from the files' headers by tests/explorer_provenance.py (run it with --write); do not edit.\n"
 )
 
@@ -181,12 +183,27 @@ def render(headers: list[Header]) -> str:
     return "".join(out)
 
 
+def render_pictures(root: Path) -> str:
+    """The pictures copied from Files (``icons/index.json``): no notice is given for each, its repository's is MIT."""
+    index = root / ICONS / "index.json"
+    if not index.is_file():
+        return ""
+    upstream = "files-community/Files"
+    return "".join(
+        f"\n[[picture]]\npath = {_quote(f'{ICONS}/{path}')}\nlicence = {_quote(entry['licence'])}\n"
+        f"upstream = {_quote(upstream)}\nrevision = {_quote(UPSTREAMS[upstream][0])}\n"
+        f"source = {_quote(entry['source'])}\n"
+        'notice = "LICENSE-MIT of the repository; none is given for the picture itself"\n'
+        for path, entry in json.loads(index.read_text(encoding="utf-8")).get("pictures", {}).items()
+    )
+
+
 def check(root: Path) -> tuple[list[str], str]:
     """Every problem in ``root``'s two crates, and the table their headers make."""
     headers = [read_header(root, path) for path in rust_files(root)]
     found = [problem for header in headers for problem in problems_of(header)]
     found += crate_problems(root, headers)
-    table = render(headers)
+    table = render(headers) + render_pictures(root)
     current = root / TABLE
     if not current.is_file() or current.read_text(encoding="utf-8") != table:
         found.append(f"{TABLE} does not match the headers: run python tests/explorer_provenance.py --write")

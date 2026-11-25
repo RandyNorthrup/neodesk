@@ -1,4 +1,4 @@
-# File Explorer's provenance: each Rust file, its licence and the upstream files it translates.
+# File Explorer's provenance: each Rust file, its licence and the upstream files it translates; each picture.
 # Generated from the files' headers by tests/explorer_provenance.py (run it with --write); do not edit.
 
 [[file]]
@@ -402,3 +402,123 @@ licence = "MIT"
 [[file]]
 path = "crates/neodesk-explorer-core/tests/operations.rs"
 licence = "MIT"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/16x16/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-100.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/16x16/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-100.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/16x16/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-100.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/20x20/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-125.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/20x20/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-125.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/20x20/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-125.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/24x24/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-150.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/24x24/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-150.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/24x24/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-150.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/32x32/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-200.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/32x32/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-200.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/32x32/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-200.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/64x64/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-400.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/64x64/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-400.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/64x64/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-400.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"

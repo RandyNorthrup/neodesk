@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from tests import reference
 from tests.conformance import make_files_icons as icons
 
 pytestmark = pytest.mark.integration
@@ -30,6 +31,7 @@ PATH_DATA = re.compile(r' d="([^"]*)"')
 
 def snapshot() -> dict[str, bytes]:
     found = {p.name: p.read_bytes() for p in sorted(icons.ACTIONS.glob("*"))}
+    found |= {str(p.relative_to(icons.ICONS)): p.read_bytes() for p in sorted(icons.ICONS.rglob("*.png"))}
     found["index.json"] = icons.INDEX.read_bytes()
     found["palette.css"] = icons.PALETTE.read_bytes()
     return found
@@ -74,6 +76,7 @@ def test_a_second_run_is_byte_identical(runs: tuple[dict[str, bytes], dict[str, 
 def test_the_index_lists_every_icon_file() -> None:
     index = json.loads(icons.INDEX.read_text(encoding="utf-8"))
     assert sorted(index["icons"]) == sorted(p.name for p in icons.ACTIONS.glob("*.svg"))
+    assert sorted(index["pictures"]) == sorted(str(p.relative_to(icons.ICONS)) for p in icons.ICONS.rglob("*.png"))
     roles = {entry.get("role") for entry in index["icons"].values()}
     assert {"minimise", "maximise", "restore", "close"} <= roles
     assert "explorer-navback-symbolic.svg" in index["icons"]
@@ -87,7 +90,8 @@ def test_every_icon_draws_inside_its_box_and_carries_its_notice() -> None:
 
     for path in sorted(icons.ACTIONS.glob("*.svg")):
         text = path.read_text(encoding="utf-8")
-        notice = icons.FLUENT_NOTICE if ("-caption-" in path.name or "-glyph-" in path.name) else icons.FILES_NOTICE
+        fluent = any(kind in path.name for kind in ("-caption-", "-glyph-", "-section-"))
+        notice = icons.FLUENT_NOTICE if fluent else icons.FILES_NOTICE
         assert f"<!-- {notice} -->" in text, path.name
         box = VIEWBOX.search(text)
         assert box is not None, path.name
@@ -117,3 +121,22 @@ def test_gtk_finds_every_icon_on_the_folder_file_explorer_adds() -> None:
     file = found.get_file()
     assert file is not None
     assert file.get_path() == str(icons.ACTIONS / "explorer-caption-close-symbolic.svg")
+
+
+@pytest.mark.parametrize("name", ["home", "pinned", "drives"])
+@pytest.mark.parametrize(("scale", "size"), [(1, 16), (2, 32), (4, 64)])
+def test_a_section_has_files_own_picture_sharp_at_each_scale(name: str, scale: int, size: int) -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk  # noqa: PLC0415 - only these tests need GTK
+
+    theme = Gtk.IconTheme.new()
+    theme.add_search_path(str(icons.ICONS))
+    flags = Gtk.IconLookupFlags.NONE
+    found = theme.lookup_icon(f"explorer-section-{name}", None, 16, scale, Gtk.TextDirection.LTR, flags).get_file()
+    assert found is not None
+    path = Path(str(found.get_path()))
+    assert path == icons.ICONS / icons.PICTURE_FILE.format(size=size, name=name)
+    percent = next(p for p, s in icons.PICTURE_SCALES.items() if s == size)
+    source = reference.ensure(reference.FILES) / icons.PICTURES.format(name=name.capitalize(), scale=percent)
+    assert path.read_bytes() == source.read_bytes(), "Files' own picture, byte for byte"

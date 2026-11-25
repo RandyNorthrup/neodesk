@@ -149,10 +149,19 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
+## Files' pictures
+
+The pictures of Home, Pinned and Drives (`crates/neodesk-explorer/icons/hicolor/*/actions/explorer-section-*.png`) are
+Files' own, copied from `src/Files.App/Assets/FluentIcons/SidebarSections` at commit
+802ee6831f6882880c5d0613ddab67bd17d3965f. Files' repository is under the MIT License (`LICENSE-MIT` beside this file;
+`LICENSE-MPL` covers the files that say so). No separate notice is given for each picture, there or in Files'
+`.github/NOTICE.md`.
+
 ## Fluent UI System Icons
 
 File Explorer's caption-button glyphs (minimise, maximise, restore, close:
-`crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-caption-*-symbolic.svg`) are converted from
+`crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-caption-*-symbolic.svg`), its other glyphs
+(`explorer-glyph-*-symbolic.svg`) and Favorites' star (`explorer-section-favorites.svg`) come from
 https://github.com/microsoft/fluentui-system-icons at commit a347af95478f989038cccbf085978865264c048a (release
 1.1.344) by `tests/conformance/make_files_icons.py`.
 

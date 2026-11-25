@@ -65,6 +65,8 @@ package() {
 	# Its own icons (ThemedIcons, Fluent glyphs), found beside the program (crates/neodesk-explorer/src/icons.rs).
 	find crates/neodesk-explorer/icons/hicolor -name '*.svg' -exec \
 		install -Dm644 -t "$pkgdir/usr/share/neodesk/explorer/icons/hicolor/scalable/actions" {} +
+	(cd crates/neodesk-explorer/icons && find hicolor -name '*.png' -exec \
+		install -Dm644 {} "$pkgdir/usr/share/neodesk/explorer/icons/{}" \;)
 	install -Dm755 data/bin/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"

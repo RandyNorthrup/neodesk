@@ -5,7 +5,9 @@
 //! a popover of named items. GTK's own model menu gives its items no accessible name (GTK 4.24 exposes them as
 //! nameless "menu item"s), so a screen reader could not say them (AC-FILES-1-10); here each item is a button with
 //! the menu-item role and its label as its name, running the same window action. Sections are divided by
-//! separators, submenus open beside their item, and an item's keys are shown at its end, as Windows shows them.
+//! separators, submenus open beside their item, and an item's keys are shown at its end, as Windows shows them. Each
+//! command has Files' icon (`ContentPageContextFlyoutFactory.cs` and the actions' `Glyph`), each app its own; in a menu
+//! with icons the items without one keep their place (`MenuFlyoutItemPlaceholderThemeThickness`).
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -14,6 +16,76 @@ use crate::icons;
 
 /// The keys of a window action, for showing at a menu item's end ("Ctrl+C"), or None.
 pub type Keys = fn(&str, Option<&glib::Variant>) -> Option<String>;
+
+/// The icon a command has in Files, as a theme name: `ThemedIcon`s in their layers, and Segoe glyphs as Fluent's.
+fn icon_of(action: &str) -> Option<String> {
+    let key = match action.strip_prefix("win.")?.split("::").next()? {
+        "cut" => "Cut",
+        "copy" => "Copy",
+        "paste" => "Paste",
+        "copy-path" => "CopyAsPath",
+        "rename" => "Rename",
+        "delete" | "empty-bin" => "Delete",
+        "restore" | "restore-all" => "RestoreDeleted",
+        "properties" | "entry-properties" | "entry-drive-properties" => "Properties",
+        "open" => "OpenFile",
+        "choose-app" => "OpenWith",
+        "open-new-tab" | "entry-new-tab" => "OpenInTab",
+        "open-new-window" => "OpenInWindow",
+        "pin" => "FavoritePin",
+        "unpin" | "entry-unpin" => "FavoritePinRemove",
+        "add-favorite" => "FavoriteAdd",
+        "remove-favorite" | "entry-unfavorite" => "Favorite",
+        "entry-eject" => "Actions.Eject",
+        "select-all" => "SelectAll",
+        "clear-selection" => "SelectNone",
+        "invert-selection" => "SelectInvert",
+        "layout" if action.ends_with("details") => "IconLayout.Details",
+        "layout" => "IconLayout.Grid",
+        // the commands whose icon in Files is a Segoe glyph
+        "refresh" => return Some(icons::name("glyph.refresh")),
+        "new-folder" => return Some(icons::name("glyph.folder")),
+        "new-file" => return Some(icons::name("glyph.file")),
+        "open-location" | "entry-location" => return Some(icons::name("glyph.openlocation")),
+        "open-terminal" => return Some(icons::name("glyph.terminal")),
+        _ => return None,
+    };
+    Some(icons::layered(key))
+}
+
+/// The attribute of a submenu's item that names its icon.
+pub const ICON: &str = "neodesk-icon";
+
+/// The icon of the item at `index`.
+fn icon_at(model: &gio::MenuModel, index: i32) -> Option<gio::Icon> {
+    if let Some(icon) = attribute(model, index, "icon").and_then(|v| gio::Icon::deserialize(&v)) {
+        return Some(icon);
+    }
+    let text = |name: &str| attribute(model, index, name).and_then(|v| v.str().map(str::to_owned));
+    let name = text(ICON).or_else(|| {
+        let action = text("action")?;
+        let target = attribute(model, index, "target").and_then(|v| v.str().map(str::to_owned));
+        icon_of(&target.map_or_else(|| action.clone(), |target| format!("{action}::{target}")))
+    });
+    name.map(|name| gio::ThemedIcon::new(&name).upcast())
+}
+
+/// Whether an item of `model` (not of its submenus) has an icon.
+fn has_icons(model: &gio::MenuModel) -> bool {
+    (0..model.n_items()).any(|index| {
+        model.item_link(index, "section").map_or_else(|| icon_at(model, index).is_some(), |section| has_icons(&section))
+    })
+}
+
+/// An item's icon, or its place.
+fn picture(icon: Option<&gio::Icon>) -> gtk::Image {
+    let picture = icon.map_or_else(gtk::Image::new, gtk::Image::from_gicon);
+    picture.set_pixel_size(ICON_SIZE);
+    picture.add_css_class("explorer-menu-icon");
+    picture
+}
+
+const ICON_SIZE: i32 = 16;
 
 fn attribute(model: &gio::MenuModel, index: i32, name: &str) -> Option<glib::Variant> {
     model.item_attribute_value(index, name, None)
@@ -40,7 +112,12 @@ fn item(label: &str, action: Option<&str>, target: Option<&glib::Variant>, keys:
     button
 }
 
-fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRef<gtk::Popover>) {
+fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRef<gtk::Popover>, pictures: bool) {
+    let with_icon = |button: &gtk::Button, index: i32| {
+        if let Some(content) = button.child().and_downcast::<gtk::Box>().filter(|_| pictures) {
+            content.prepend(&picture(icon_at(model, index).as_ref()));
+        }
+    };
     for index in 0..model.n_items() {
         if let Some(section) = model.item_link(index, "section") {
             if list.first_child().is_some() {
@@ -48,12 +125,13 @@ fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRe
                 line.add_css_class("explorer-menu-separator");
                 list.append(&line);
             }
-            fill(list, &section, keys, root);
+            fill(list, &section, keys, root, pictures);
             continue;
         }
         let label = attribute(model, index, "label").and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
         if let Some(submenu) = model.item_link(index, "submenu") {
             let opener = item(&label, None, None, None);
+            with_icon(&opener, index);
             if let Some(content) = opener.child().and_downcast::<gtk::Box>() {
                 content.append(&gtk::Image::from_icon_name(&icons::name("glyph.chevron")));
             }
@@ -101,6 +179,7 @@ fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRe
         let target = attribute(model, index, "target");
         let shown_keys = action.as_deref().and_then(|a| keys(a, target.as_ref()));
         let button = item(&label, action.as_deref(), target.as_ref(), shown_keys);
+        with_icon(&button, index);
         let close = root.clone();
         button.connect_clicked(move |_| {
             if let Some(menu) = close.upgrade() {
@@ -188,7 +267,8 @@ pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys) -> gtk::Popover {
     list.set_accessible_role(gtk::AccessibleRole::Menu);
     let menu = gtk::Popover::builder().child(&list).has_arrow(false).build();
     menu.add_css_class("explorer-menu-popover");
-    fill(&list, model.upcast_ref(), keys, &menu.downgrade());
+    let model = model.upcast_ref();
+    fill(&list, model, keys, &menu.downgrade(), has_icons(model));
     arrow_keys(&list);
     menu
 }
@@ -202,12 +282,22 @@ pub fn popup(model: &impl IsA<gio::MenuModel>, keys: Keys, widget: &gtk::Widget,
         menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         menu.set_halign(gtk::Align::Start);
     }
-    menu.connect_closed(|menu| {
-        let menu = menu.downgrade();
+    // what had the keyboard has it again: GTK gives it to what the menu hangs from
+    let before = widget.root().and_then(|root| root.focus()).map(|focus| focus.downgrade());
+    let from = widget.downgrade();
+    menu.connect_closed(move |menu| {
+        let (menu, before, from) = (menu.downgrade(), before.clone(), from.clone());
         glib::idle_add_local_once(move || {
             // after its action has run
             if let Some(menu) = menu.upgrade().filter(|menu| menu.parent().is_some()) {
                 menu.unparent();
+            }
+            let before = before.and_then(|before| before.upgrade()).filter(WidgetExt::is_mapped);
+            let (Some(before), Some(from)) = (before, from.upgrade()) else { return };
+            let now = from.root().and_then(|root| root.focus());
+            // unless its action gave it to something else (a name being typed)
+            if now.is_none_or(|now| now == from || before.is_ancestor(&now)) {
+                before.grab_focus();
             }
         });
     });

@@ -16,6 +16,7 @@ use gtk::gio;
 use gtk::prelude::*;
 use neodesk_explorer_core::address::{Place, TRASH_URI};
 
+use crate::icons;
 use crate::services::Services;
 use crate::strings;
 
@@ -61,6 +62,9 @@ pub struct Sidebar {
     place: RefCell<Option<Place>>,
 }
 
+/// Files has no Favorites section: Fluent's star.
+const FAVORITES_ICON: &str = "explorer-section-favorites";
+
 /// The class of the item that is where the window is.
 const CURRENT: &str = "explorer-current";
 
@@ -90,13 +94,18 @@ fn themed(names: &[&str]) -> gio::Icon {
     gio::ThemedIcon::from_names(names).upcast()
 }
 
-fn header(name: &'static str, folded: bool) -> gtk::ListBoxRow {
+/// A section's header: its picture (Files' `SidebarSectionIcons`), its name and whether it is folded.
+fn header(icon: &str, name: &'static str, folded: bool) -> gtk::ListBoxRow {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     content.add_css_class("explorer-sidebar-header");
+    let picture = gtk::Image::from_icon_name(icon);
+    picture.set_pixel_size(ICON);
+    picture.add_css_class("explorer-sidebar-section-icon");
+    content.append(&picture);
     let label = gtk::Label::new(Some(name));
     label.set_xalign(0.0);
     label.set_hexpand(true);
-    let chevron = gtk::Image::from_icon_name(if folded { "pan-end-symbolic" } else { "pan-down-symbolic" });
+    let chevron = gtk::Image::from_icon_name(&icons::name(if folded { "glyph.chevron" } else { "glyph.chevrondown" }));
     content.append(&label);
     content.append(&chevron);
     let row = gtk::ListBoxRow::builder().child(&content).selectable(false).build();
@@ -172,8 +181,9 @@ impl Sidebar {
         let Some(entry) = self.entries.borrow().get(index).cloned() else { return };
         let Some(entry) = entry else {
             // a section header: fold or unfold it
-            let name =
-                row.child().and_then(|c| c.first_child()).and_downcast::<gtk::Label>().map(|l| l.text().to_string());
+            let picture = row.child().and_then(|c| c.first_child());
+            let name = picture.and_then(|p| p.next_sibling()).and_downcast::<gtk::Label>();
+            let name = name.map(|l| l.text().to_string());
             if let Some(name) = name {
                 let key: &'static str = [strings::PINNED, strings::FAVORITES, strings::DRIVES]
                     .into_iter()
@@ -218,22 +228,23 @@ impl Sidebar {
             self.list.append(&row);
             entries.push(entry);
         };
-        add(row(&themed(&["user-home", "go-home"]), strings::HOME, None), Some(Entry::Home));
+        add(row(&themed(&[icons::HOME]), strings::HOME, None), Some(Entry::Home));
         let folded = self.folded.borrow().clone();
-        add(header(strings::PINNED, folded.contains(strings::PINNED)), None);
+        add(header(icons::PINNED, strings::PINNED, folded.contains(strings::PINNED)), None);
         if !folded.contains(strings::PINNED) {
             for pin in services.pins.folders().unwrap_or_default() {
                 let file = gio::File::for_uri(&pin.uri);
                 let name = pin.label.clone().unwrap_or_else(|| {
                     file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned())
                 });
-                add(row(&themed(&["folder"]), &name, Some(&file.parse_name())), Some(Entry::Pinned(pin.uri)));
+                let icon = icons::of_folder(&pin.uri);
+                add(row(&icon, &name, Some(&file.parse_name())), Some(Entry::Pinned(pin.uri)));
             }
             add(row(&themed(&["user-trash", "user-trash-full"]), strings::RECYCLE_BIN, None), Some(Entry::RecycleBin));
         }
         let favorites = services.pins.favorites().unwrap_or_default();
         if !favorites.is_empty() {
-            add(header(strings::FAVORITES, folded.contains(strings::FAVORITES)), None);
+            add(header(FAVORITES_ICON, strings::FAVORITES, folded.contains(strings::FAVORITES)), None);
             if !folded.contains(strings::FAVORITES) {
                 for uri in favorites {
                     let file = gio::File::for_uri(&uri);
@@ -247,7 +258,7 @@ impl Sidebar {
                 }
             }
         }
-        add(header(strings::DRIVES, folded.contains(strings::DRIVES)), None);
+        add(header(icons::DRIVES, strings::DRIVES, folded.contains(strings::DRIVES)), None);
         if !folded.contains(strings::DRIVES) {
             for (index, drive) in services.drives.borrow().iter().enumerate() {
                 let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();

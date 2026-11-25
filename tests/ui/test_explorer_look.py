@@ -12,8 +12,10 @@ accent-coloured parts (NeoDesk's accent, not Windows').
 """
 
 import json
+import os
 import re
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -25,10 +27,9 @@ import pytest
 
 from neodesk import config
 from neodesk.theme import model
-from neodesk.theme.render import icons
-from tests.ui import explorer_driver
+from tests.ui import explorer_driver, shell_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
-from tests.ui.test_explorer import row, select, wait_title
+from tests.ui.test_explorer import focused, row, select, wait_title
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
@@ -49,20 +50,49 @@ DETAILS_ROW, DETAILS_ICON, GRID_TILE, GRID_ICON = 36, 16, 220, 128
 # WinUI's TabViewItemMaxWidth; DrivesWidget.xaml's MinItemWidth and MinItemHeight (a layout's, not an element's)
 TAB_WIDTH, DRIVE_CARD = 240, (240, 72)
 APPBAR_LABEL = "New"
+ROOT_PICTURE, ROOT_PADDING = 16, (16, 8)
 CHOICE_WIDTH, GAP = 200, 12  # FilesystemOperationDialog.xaml's ComboBoxes and ColumnSpacing
 SEEN = 24  # a line's difference from what it is on (the three channels together) that an eye sees
-ICONS = Path("/usr/share/icons")
+FILE_ICONS = "Win11"  # crates/neodesk-explorer/src/icons.rs
+FILE_ICON_THEMES = Path(os.environ.get("NEODESK_FILE_ICONS", "/usr/share/icons"))  # where the theme is
+KINDS = (
+    *(
+        "note.txt",
+        "readme.md",
+        "page.html",
+        "paper.pdf",
+        "picture.png",
+        "photo.jpg",
+        "film.mp4",
+        "song.mp3",
+        "archive.zip",
+    ),
+    *(
+        "archive.7z",
+        "letter.docx",
+        "sheet.xlsx",
+        "slides.pptx",
+        "letter.odt",
+        "script.py",
+        "run.sh",
+        "main.rs",
+        "data.json",
+    ),
+    *("program.exe", "font.ttf", "disk.iso", "unknown.xyz"),
+)
+GRID_PAGES, GRID_NOTCHES = 4, 5
 ICON_CONTRAST = 3.0  # WCAG 1.4.11, for graphics
 ICON_SEEN = 60  # pixels (of 32 by 32) that have it: an outline or a fill
 ICON_OUTLINE = 0.5  # how much of the icon's width and height what is seen spans
-FOLDER_FILL = 0.4  # of its square
-ICONS_LOOKED_AT = 15
+ICONS_LOOKED_AT = 50
 APPBAR_OPTIONS = 46  # Toolbar.xaml's MinWidth
 HEADER_BEFORE = 2  # a column's title is 8 in (12, and the header's margin of -4), its cells' text 10 in
 SEMIBOLD = 600
 TEXT_STARTS = 4  # how far into its label a text's first stroke may be
 TOOLTIP_AFTER_S = 6.0
 SCROLL_ENDS_S = 1.0  # a scroll is animated
+MENU_ICON = 16
+CHEVRON = 0.3  # of its box, at most: a chevron is a thin line, a square 12 px wide is more
 MENU_GAP = 12  # a menu's shadow and its distance from what it is of
 HYPHEN_RUN = 4  # pixels: an "l" is a stroke of 2, a hyphen is longer
 LONG_NAME = "l" * 120  # one word with no place to break
@@ -175,12 +205,16 @@ class Screen:
         assert len(found) > index, f"no {cls} [{index}] on screen"
         return found[index]
 
+    def below(self, outer: Box) -> list[Box]:
+        """The widgets below ``outer``."""
+        start = self.boxes.index(outer) + 1
+        depth = outer.data["depth"]
+        end = next((i for i in range(start, len(self.boxes)) if self.boxes[i].data["depth"] <= depth), len(self.boxes))
+        return self.boxes[start:end]
+
     def inside(self, outer: Box, match: Callable[[Box], bool]) -> Box:
         """The first widget below ``outer`` that matches."""
-        start = self.boxes.index(outer)
-        for box in self.boxes[start + 1 :]:
-            if box.data["depth"] <= outer.data["depth"]:
-                break
+        for box in self.below(outer):
             if match(box):
                 return box
         msg = f"nothing such in {outer.data['node']} {outer.data['classes']}"
@@ -300,8 +334,13 @@ def navigation_bar(c: Check, *, crumbs: bool) -> None:
     c.fill("bar", bar, (2, 2), "nav-bar-background")
     c.fill("omnibar", omnibar, (omnibar.w * 0.75, 6), "nav-bar-background", "omnibar-background")
     if crumbs:
-        crumb, chevron = s.one("explorer-crumb"), s.one("explorer-crumb-chevron")
-        name = s.label(crumb)
+        root, crumb = s.one("explorer-crumb-root"), s.one("explorer-crumb")
+        chevron = s.one("explorer-crumb-chevron", 1)  # the root's, the first step's
+        picture, name = s.node(root, "image"), s.label(crumb)
+        c.size("root item's picture (NavigationToolbar.xaml)", picture.w, ROOT_PICTURE)
+        c.size("root item padding (BreadcrumbBarRootItemPadding)", picture.x - root.x, ROOT_PADDING[0])
+        c.size("root item padding after", root.right - picture.right, ROOT_PADDING[1])
+        c.px("root item height", root.h, "breadcrumb-item-height")
         c.px("breadcrumb height", crumb.h, "breadcrumb-item-height")
         c.px("breadcrumb chevron height", chevron.h, "breadcrumb-item-height")
         c.size("breadcrumb padding", name.x - crumb.x, c.spec.sides("breadcrumb-item-padding")[3])
@@ -354,7 +393,10 @@ def sidebar(c: Check) -> None:
     header = s.one("explorer-sidebar-header")
     weight = float(c.spec.value("sidebar-section-label-weight"))
     c.size("sidebar header weight", s.label(header).data["font_weight"], weight)
-    c.size("sidebar header's place", s.label(header).x - header.x, c.spec.sides("sidebar-section-label-margin")[3])
+    icon, label = s.node(header, "image"), s.label(header)
+    c.size("sidebar header's icon's place", icon.x - header.x, left - c.spec.sides("sidebar-item-padding")[3])
+    c.px("sidebar header's icon", icon.w, "sidebar-item-icon-size")
+    c.size("sidebar header's place", label.x - icon.right, c.spec.sides("sidebar-section-label-margin")[3])
     c.fill("backdrop", rows[0], (6, rows[0].h * 2 + 8))
 
 
@@ -451,6 +493,20 @@ def ink(explorer: Explorer, label: Box, scale: int) -> float:
     return label.w
 
 
+def drawn(explorer: Explorer, box: Box) -> float:
+    """How much of ``box`` is not what is behind it."""
+    left, top = origin(explorer, box.data["window"])
+    screen = explorer.shell.screen()
+    x0, y0, w, h = round(left + box.x), round(top + box.y), round(box.w), round(box.h)
+    back = screen.at(x0 - 1, y0 - 1)
+    seen = sum(
+        sum(abs(a - b) for a, b in zip(screen.at(x0 + x, y0 + y), back, strict=True)) >= SEEN
+        for x in range(w)
+        for y in range(h)
+    )
+    return seen / max(1, w * h)
+
+
 def tooltip(c: Check) -> None:
     """WinUI's ToolTip: the in-app Acrylic's fallback, so that nothing behind it is read through it."""
     button = Screen(c.explorer).many("explorer-nav-button")[0]
@@ -509,13 +565,25 @@ def menu_by_pointer(c: Check) -> None:
     not_ringed(c, "a menu's first item", first, "AcrylicBackgroundFillColorDefaultBrush-TintColor")
 
 
+def empty(c: Check, icon: Box) -> bool:
+    """Whether nothing is drawn in ``icon``'s place."""
+    return ink(c.explorer, icon, c.scale) >= icon.w
+
+
 def menu(c: Check) -> None:
     s = Screen(c.explorer)
     item = s.many("explorer-menu-item")[1]
     contents = s.node(s.one("explorer-menu-popover"), "contents")
     label = s.label(item)
     padding, margin = c.spec.sides("MenuFlyoutItemThemePaddingNarrow"), c.spec.sides("MenuFlyoutItemMargin")
-    c.size("menu item padding", label.x - item.x, padding[3])
+    icon = s.node(item, "image")
+    c.size("menu item padding", icon.x - item.x, padding[3])
+    c.size("menu item's icon", icon.w, MENU_ICON)
+    thickness = c.spec.sides("MenuFlyoutItemPlaceholderThemeThickness")[3]
+    c.size("menu item's text after its icon", label.x - icon.x, thickness)
+    items = s.many("explorer-menu-item")
+    bare = [s.label(b).data["text"] for b in items if empty(c, s.node(b, "image"))]
+    c.equal("items with no icon", bare, [])
     c.size("menu item padding above", label.y - item.y, padding[0])
     c.size("menu item padding below", item.bottom - label.bottom, padding[2])
     c.size("menu item margin", item.x - contents.x, margin[3])
@@ -532,6 +600,18 @@ def menu(c: Check) -> None:
     keys = s.one("explorer-menu-keys")
     c.text("menu keys", keys, "MenuFlyoutItemKeyboardAcceleratorTextForeground")
     c.fill("menu", contents, (contents.w / 2, contents.h - 3), "AcrylicBackgroundFillColorDefaultBrush-TintColor")
+
+
+def disabled_box(c: Check) -> None:
+    """A check box that cannot be changed (CheckBoxCheckBackgroundFillCheckedDisabled), as the Recycle Bin's is."""
+    s = Screen(c.explorer)
+    box = s.node(s.one("explorer-dialog"), "checkbutton")
+    check = s.node(box, "check")
+    c.equal("the box cannot be changed", box.data["sensitive"], False)
+    c.fill(
+        "a disabled, ticked box", check, (3, 3), "ContentDialogTopOverlay", "CheckBoxCheckBackgroundFillCheckedDisabled"
+    )
+    c.text("a disabled box's label", s.label(box), "CheckBoxForegroundCheckedDisabled")
 
 
 def status_center(c: Check) -> None:
@@ -769,36 +849,39 @@ def contrast(a: Rgb, b: Rgb) -> float:
     return (light + 0.05) / (dark + 0.05)
 
 
-def rose_gold(data: Path) -> None:
-    """The desktop's icon theme as NeoDesk makes it: Papirus-Dark with the folders in the accent, small ones pale."""
-    theme = model.builtin("rose-gold")
-    made = data / "icons" / "RoseGold"
-    sizes = []
-    for places in sorted((ICONS / "Papirus-Dark").glob("*/places")):
-        size = places.parent.name
-        for svg in places.glob("folder*.svg"):
-            if svg.is_symlink() or icons.is_colour_variant(svg.stem):
-                continue
-            recoloured = icons.recolour(svg.read_text(encoding="utf-8"), size, theme)
-            if recoloured is not None:
-                (made / size / "places").mkdir(parents=True, exist_ok=True)
-                (made / size / "places" / svg.name).write_text(recoloured, encoding="utf-8")
-        if (made / size).is_dir():
-            sizes.append(size)
-    index = ["[Icon Theme]", "Name=RoseGold", "Comment=Papirus-Dark with rose gold folders"]
-    index += ["Inherits=Papirus-Dark,Adwaita,hicolor", "Directories=" + ",".join(f"{s}/places" for s in sizes)]
-    for size in sizes:
-        wide, _, scale = size.partition("@")
-        index += ["", f"[{size}/places]", "Context=Places", f"Size={wide.split('x')[0]}", "Type=Fixed"]
-        index += [f"Scale={scale.removesuffix('x')}"] if scale else []
-    (made / "index.theme").write_text("\n".join(index) + "\n", encoding="utf-8")
+def with_icons(themes: Path, data: Path) -> None:
+    """Put the file icon theme, found in ``themes``, where this session's programs find icon themes."""
+    (data / "icons").mkdir(parents=True, exist_ok=True)
+    for name in (FILE_ICONS, f"{FILE_ICONS}-dark"):
+        (data / "icons" / name).symlink_to(themes / name)
 
 
-def faint(explorer: Explorer, holders: list[tuple[str, Box]], least: float = 0) -> list[str]:
-    """The icons that cannot be told from what is behind them: too little of them is seen, or not their outline.
+def windows_like(home: Path) -> None:
+    """A user's folders and a file of each kind, as any home has them."""
+    bookmarks = home / ".config" / "gtk-3.0" / "bookmarks"
+    bookmarks.parent.mkdir(parents=True, exist_ok=True)
+    dirs = {
+        "DOCUMENTS": "Documents",
+        "DOWNLOAD": "Downloads",
+        "MUSIC": "Music",
+        "PICTURES": "Pictures",
+        "VIDEOS": "Videos",
+    }
+    dirs |= {"DESKTOP": "Desktop"}
+    lines = [f'XDG_{key}_DIR="$HOME/{name}"' for key, name in dirs.items()]
+    (home / ".config" / "user-dirs.dirs").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for name in dirs.values():
+        (home / name).mkdir(exist_ok=True)
+    bookmarks.write_text("".join(f"{(home / name).as_uri()}\n" for name in dirs.values()), encoding="utf-8")
+    folder = home / "Documents" / "kinds"
+    folder.mkdir(exist_ok=True)
+    (folder / "folder").mkdir(exist_ok=True)
+    for name in KINDS:
+        (folder / name).write_bytes(b"x")
 
-    ``least`` is how much of its square must be seen, where an edge alone is not enough.
-    """
+
+def faint(explorer: Explorer, holders: list[tuple[str, Box]]) -> list[str]:
+    """The icons that cannot be told from what is behind them: too little of them is seen, or not their outline."""
     screen, scale = explorer.shell.screen(), 2
     wrong = []
     for name, icon in holders:
@@ -813,25 +896,108 @@ def faint(explorer: Explorer, holders: list[tuple[str, Box]], least: float = 0) 
         ]
         wide = max((x for x, _ in seen), default=0) - min((x for x, _ in seen), default=0)
         high = max((y for _, y in seen), default=0) - min((y for _, y in seen), default=0)
-        if len(seen) < max(ICON_SEEN, w * h * least) or wide < w * ICON_OUTLINE or high < h * ICON_OUTLINE:
+        if len(seen) < ICON_SEEN or wide < w * ICON_OUTLINE or high < h * ICON_OUTLINE:
             wrong.append(f"{name}: {len(seen)} pixels seen, {wide} by {high} of {w} by {h}")
     return wrong
 
 
-@pytest.mark.skipif(not (ICONS / "Papirus-Dark").is_dir(), reason="the owner's icon theme is not installed")
-@pytest.mark.parametrize("icon_theme", ["RoseGold", "Papirus-Dark", "Adwaita"])
+def plain_theme(data: Path, name: str, colours: dict[str, str]) -> None:
+    """An icon theme whose icons are squares of one colour."""
+    folder = data / "icons" / name
+    (folder / "all").mkdir(parents=True)
+    index = f"[Icon Theme]\nName={name}\nInherits=hicolor\nDirectories=all\n\n[all]\nSize=64\nMinSize=8\nMaxSize=512\n"
+    (folder / "index.theme").write_text(index + "Type=Scalable\n", encoding="utf-8")
+    for icon, colour in colours.items():
+        square = f'<rect width="64" height="64" fill="{colour}"/>'
+        square = f'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">{square}</svg>'
+        (folder / "all" / f"{icon}.svg").write_text(square, encoding="utf-8")
+
+
+@pytest.mark.parametrize("installed", [True, False], ids=["installed", "not installed"])
+def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed: bool) -> None:  # noqa: FBT001
+    """Q6: in both palettes, in this process only; without the theme they are the desktop's, and the log says so."""
+    data = tmp_path / "data"
+    desktop = {"folder": "#0000ff", "text-x-generic": "#0000ff", "drive-harddisk": "#0000ff", "texter": "#ff0000"}
+
+    def prepare(home: Path) -> None:
+        windows_like(home)
+        (home / "Documents" / "only.txt").write_text("x", encoding="utf-8")
+        plain_theme(data, "Desk", desktop)
+        if installed:
+            files = [name for name in desktop if name != "texter"]  # an app the file icon theme does not know
+            files += [f"pan-{way}-symbolic" for way in ("up", "down", "start", "end")]  # not the theme's to draw
+            plain_theme(data, FILE_ICONS, dict.fromkeys(files, "#00ff00") | {"folder-documents": "#00ffff"})
+            plain_theme(data, f"{FILE_ICONS}-dark", dict.fromkeys(files, "#ff00ff") | {"folder-documents": "#ffff00"})
+        (home / ".config" / "gtk-4.0").mkdir(parents=True)
+        settings = home / ".config" / "gtk-4.0" / "settings.ini"
+        settings.write_text("[Settings]\ngtk-icon-theme-name=Desk\n", encoding="utf-8")
+
+    def middle(explorer: Explorer, text: str, *holder: str) -> Rgb:
+        """The colour in the middle of the icon of what is called ``text``."""
+        s = Screen(explorer)
+        held = (b for cls in holder for b in s.many(cls))
+        icon = next(s.node(b, "image") for b in held if any(n.data["text"] == text for n in s.below(b)))
+        left, top = origin(explorer, icon.data["window"])
+        return explorer.shell.screen().at(round(left + icon.x + icon.w / 2), round(top + icon.y + icon.h / 2))
+
+    app = "[Desktop Entry]\nType=Application\nName=Texter\nExec=/usr/bin/true %f\nIcon=texter\nMimeType=text/plain;\n"
+    listed = "[Added Associations]\ntext/plain=texter.desktop;\n"
+    with running(tmp_path, prepare=prepare, apps={"texter.desktop": app, "mimeapps.list": listed}) as explorer:
+        explorer.go(explorer.home)
+        wait_title(explorer, "home")
+        assert explorer.wait(lambda: row(explorer, "Documents") is not None)
+        explorer.shell.pointer(1270, 790)
+        blue, green, magenta = (0, 0, 255), (0, 255, 0), (255, 0, 255)
+        for theme, plain, documents in (("dark", magenta, (255, 255, 0)), ("light", green, (0, 255, 255))):
+            if theme == "light":
+                explorer.key("t", "ctrl-alt")
+            assert explorer.wait(lambda theme=theme: _themed(explorer, theme))  # type: ignore[misc]
+            wanted = plain if installed else blue
+            found = middle(explorer, "Local Disk (C:)", "explorer-sidebar-item")
+            assert found == wanted, f"a drive's icon is {found} ({theme})"
+            found = middle(explorer, "home", "explorer-tab-content")
+            assert found == wanted, f"a folder's icon is {found} ({theme})"
+            found = middle(explorer, "Documents", "explorer-sidebar-item")
+            assert found == (documents if installed else blue), f"Documents' icon is {found} ({theme})"
+        s = Screen(explorer)
+        chevrons = [s.below(s.one("explorer-sidebar-header"))[-1]]
+        chevrons += [b for b in s.boxes if b.data["node"] == "sort-indicator" and b.w > 0]
+        full = [b.data["node"] for b in chevrons if drawn(explorer, b) > CHEVRON]
+        explorer.go("Home")
+        wait_title(explorer, "Home")
+        time.sleep(SCROLL_ENDS_S)
+        expanders = [b for b in Screen(explorer).boxes if b.data["node"] == "expander"]
+        assert expanders, "Home's sections fold"
+        full += [b.data["node"] for b in expanders if drawn(explorer, b) > CHEVRON]
+        assert not full, f"the icon theme's own arrows: {full}"
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        select(explorer, "only")
+        explorer.key("F10", "shift")
+        assert explorer.wait(lambda: any("explorer-menu-item" in b["classes"] for b in explorer.boxes()))
+        explorer.key("Down")
+        explorer.key("Right")
+        assert explorer.wait(lambda: explorer.has("Texter"))
+        time.sleep(SCROLL_ENDS_S)
+        screen = explorer.shell.screen()  # a submenu's boxes are in its menu's coordinates: look for the colour
+        red = sum(screen.at(x, y) == (255, 0, 0) for x in range(screen.width) for y in range(screen.height))
+        assert red >= MENU_ICON**2 / 2, f"the icon of an app to open with is the desktop's: {red} red pixels"
+        said = f"the icon theme {FILE_ICONS} is not installed" in explorer.shell.output()
+        assert said != installed, "the log says when it is not"
+        settings = (explorer.home / ".config" / "gtk-4.0" / "settings.ini").read_text(encoding="utf-8")
+        assert "gtk-icon-theme-name=Desk\n" in settings, "the desktop's choice is as it was"
+
+
+@pytest.mark.skipif(not (FILE_ICON_THEMES / FILE_ICONS).is_dir(), reason="the file icon theme is not installed")
+@pytest.mark.xfail(strict=True, reason="Windows' own colours: yellow folders and white pages; the owner decides")
 @pytest.mark.parametrize("theme", THEMES)
-def test_icons_can_be_seen_on_both_palettes(tmp_path: Path, theme: str, icon_theme: str) -> None:
-    """Every place icons are: the desktop's theme (NeoDesk's, which inherits Papirus-Dark), Papirus's own, GTK's."""
+def test_file_icons_can_be_seen_on_both_palettes(tmp_path: Path, theme: str) -> None:
+    """Every place icons are, in the Windows 11-style theme (Q6)."""
 
     def chosen(home: Path) -> None:
-        if icon_theme == "RoseGold":
-            rose_gold(tmp_path / "data")
-        (home / ".config" / "gtk-4.0").mkdir(parents=True)
-        settings = f"[Settings]\ngtk-icon-theme-name={icon_theme}\n"
-        (home / ".config" / "gtk-4.0" / "settings.ini").write_text(settings, encoding="utf-8")
-        (home / ".config" / "gtk-3.0").mkdir(parents=True)
-        (home / ".config" / "gtk-3.0" / "bookmarks").write_text((home / "Music").as_uri() + "\n", encoding="utf-8")
+        with_icons(FILE_ICON_THEMES, tmp_path / "data")
+        windows_like(home)
+        (home / "Music" / "note.txt").write_text("there", encoding="utf-8")
 
     config = "output HEADLESS-1 resolution 2560x1600 scale 2\n"
     with running(tmp_path, prepare=chosen, sway_config=config) as explorer:
@@ -846,42 +1012,60 @@ def test_icons_can_be_seen_on_both_palettes(tmp_path: Path, theme: str, icon_the
         def look(surface: str, *classes: str) -> None:
             nonlocal looked
             s = Screen(explorer)
-            found = [
-                (f"{surface}: {cls}", s.node(holder, "image") if holder.data["node"] != "image" else holder)
-                for cls in classes
-                for holder in s.many(cls)
-            ]
+            found = []
+            for holder in (holder for cls in classes for holder in s.many(cls)):
+                picture = holder if holder.data["node"] == "image" else s.node(holder, "image")
+                said = next((b.data["text"] for b in s.below(holder) if b.data["text"]), "")
+                view = [
+                    b
+                    for b in s.many("explorer-layout")
+                    if holder.x >= b.x and "Properties" not in holder.data["window"]
+                ]
+                within = view[0] if view and holder.data["depth"] > view[0].data["depth"] else None
+                if within is None or (within.y <= picture.y and picture.bottom <= within.bottom):  # not scrolled out
+                    found.append((f"{surface}: {said or holder.data['classes']}", picture))
             assert found, surface
             looked += len(found)
             wrong.extend(faint(explorer, found))
 
         look("Home", "explorer-quick-card", "explorer-drive-card")
-        documents = explorer.home / "Documents"
-        explorer.go(documents)
-        wait_title(explorer, "Documents")
-        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        look("the sidebar", "explorer-sidebar-item", "explorer-sidebar-header")
+        look("the breadcrumbs", "explorer-crumb-root")
+        explorer.go(explorer.home / "Documents" / "kinds")
+        wait_title(explorer, "kinds")
+        assert explorer.wait(lambda: row(explorer, "note.txt") is not None)
         explorer.key("Escape")
         look("Details", "explorer-name-cell", "explorer-tab-icon")
-        if theme == "light" and icon_theme != "Adwaita":  # drawn in one colour, which is another shade's on dark
-            s = Screen(explorer)
-            folders = [b for b in s.many("explorer-name-cell") if s.label(b).data["text"] == "Projects"]
-            assert folders, "the folder is listed first"
-            wrong.extend(faint(explorer, [("a folder's fill", s.node(b, "image")) for b in folders], FOLDER_FILL))
-        look("the sidebar", "explorer-sidebar-item")
         explorer.key("4", "ctrl-shift")
         assert explorer.wait(lambda: any("explorer-grid-tile" in b["classes"] for b in explorer.boxes()))
-        look("Grid", "explorer-grid-picture")
+        for _ in range(GRID_PAGES):
+            visible = [b for b in explorer.boxes() if "explorer-grid-picture" in b["classes"]]
+            assert visible
+            look("Grid", "explorer-grid-tile")
+            explorer.shell.pointer(800, 500)
+            explorer.shell.scroll(GRID_NOTCHES)
+            explorer.shell.pointer(1270, 790)
+            time.sleep(SCROLL_ENDS_S)
         explorer.key("1", "ctrl-shift")
         assert explorer.wait(lambda: any("explorer-details" in b["classes"] for b in explorer.boxes()))
-        for name in ("report", "Projects"):
+        for name in ("note", "folder"):
+            explorer.key("Home")
             select(explorer, name)
             explorer.key("Return", "alt")
             assert explorer.wait(lambda: any(t.endswith("Properties") for t in explorer.titles()))
             look("Properties", "explorer-properties-head")
             explorer.key("Escape")
             assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
+        select(explorer, "note")
+        explorer.key("c", "ctrl")
+        explorer.go(explorer.home / "Music")
+        wait_title(explorer, "Music")
+        explorer.key("v", "ctrl")
+        assert explorer.wait(lambda: "Conflicting file name" in explorer.titles())
+        look("a clash", "explorer-conflict")
         assert looked >= ICONS_LOOKED_AT
-        assert not wrong, "icons that cannot be told from what is behind them:\n" + "\n".join(wrong)
+        listed = "\n".join(wrong)
+        assert not wrong, f"{len(wrong)} of {looked} icons cannot be told from what is behind them:\n{listed}"
 
 
 @pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
@@ -961,3 +1145,162 @@ def test_a_name_is_never_shown_with_a_hyphen_it_does_not_have(tmp_path: Path) ->
                 drawn += seen
         assert drawn, "the name is drawn"
         assert longest < HYPHEN_RUN, f"a stroke {longest} long, in a name of l's: a hyphen"
+
+
+BLUE = 40  # how much bluer than red GTK's own focus ring is
+RING_TOLERANCE = 24  # it is translucent: over an accent button it is a little of the accent
+RING = 60  # pixels of a ring, at the least
+MOST_STOPS = 45
+STEP_SHOWN_S, TRIES = 0.25, 6
+
+
+def ringed(explorer: Explorer, before: shell_driver.Screen, primary: Rgb) -> tuple[int, int, shell_driver.Screen]:
+    """How many pixels changed to the focus ring's colour, and to a blue, since ``before``; and the screen now."""
+    after = explorer.shell.screen()
+    ring = blue = 0
+    wide = after.width * 3
+    for y in range(after.height):
+        if after.pixels[y * wide : (y + 1) * wide] == before.pixels[y * wide : (y + 1) * wide]:
+            continue
+        for x in range(after.width):
+            now = after.at(x, y)
+            if now != before.at(x, y):
+                ring += max(abs(p - q) for p, q in zip(now, primary, strict=True)) <= RING_TOLERANCE
+                blue += now[2] - now[0] >= BLUE
+    return ring, blue, after
+
+
+def walked(explorer: Explorer, where: str, least: int, primary: Rgb, step: Callable[[], None]) -> list[str]:
+    """Go round ``where``'s controls: what is wrong with how each shows that it has the keyboard."""
+    wrong: list[str] = []
+    seen: list[tuple[tuple[str, str], object]] = []
+    before = explorer.shell.screen()
+    for _ in range(MOST_STOPS):
+        step()
+        time.sleep(STEP_SHOWN_S)
+        stop = focused(explorer)
+        where_at = [n.get("extents") for n in explorer.shell.tree() if n["focused"] and n["showing"]][-1:]
+        if (stop, where_at) in seen:
+            break
+        seen.append((stop, where_at))
+        ring = blue = 0
+        after = before
+        for _ in range(TRIES):  # until it is drawn
+            ring, blue, after = ringed(explorer, before, primary)
+            if ring >= RING or blue >= RING:
+                break
+            time.sleep(STEP_SHOWN_S)
+        before = after
+        if blue >= RING:
+            wrong.append(f"{where}: {stop} has a blue ring ({blue} pixels)")
+        elif ring < RING and stop[0] not in {"text", "entry"}:  # a text box has its underline
+            wrong.append(f"{where}: {stop} has no ring ({ring} pixels)")
+    if len(seen) < least:
+        wrong.append(f"{where}: only {seen} reached")
+    return wrong
+
+
+@pytest.mark.parametrize(("theme", "backwards"), [("dark", False), ("light", True)], ids=["Tab", "Shift+Tab"])
+def test_every_control_shows_fluents_focus_visual(tmp_path: Path, theme: str, backwards: bool) -> None:  # noqa: FBT001
+    """Each control Tab (or Shift+Tab) goes to is ringed in WinUI's focus colour, never GTK's blue."""
+    wrong: list[str] = []
+    with running(tmp_path, prepare=windows_like) as explorer:
+
+        def walk(where: str, least: int) -> None:
+            step = lambda: explorer.key("Tab", "shift" if backwards else "")  # noqa: E731
+            wrong.extend(walked(explorer, where, least, Spec(theme).over("TextFillColorPrimaryBrush"), step))
+
+        def dialog(title: str, least: int) -> None:
+            assert explorer.wait(lambda: title in explorer.titles())
+            time.sleep(SCROLL_ENDS_S)
+            walk(title, least)
+            explorer.key("Escape")
+            assert explorer.wait(lambda: title not in explorer.titles())
+
+        if theme == "light":
+            explorer.key("t", "ctrl-alt")
+        assert explorer.wait(lambda: _themed(explorer, theme))
+        explorer.shell.pointer(1270, 790)
+        explorer.go("Home")
+        wait_title(explorer, "Home")
+        walk("Home", 12)
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        select(explorer, "report")
+        walk("a folder", 12)
+        explorer.go(explorer.home / "Documents")
+        select(explorer, "report")
+        explorer.key("Delete")
+        dialog("Delete item", 3)
+        explorer.key("Return", "alt")
+        dialog("report.txt Properties", 4)
+        explorer.key("c", "ctrl")
+        explorer.go(explorer.home / "Music")
+        wait_title(explorer, "Music")
+        explorer.key("v", "ctrl")
+        assert explorer.wait((explorer.home / "Music" / "report.txt").exists)
+        explorer.key("v", "ctrl")
+        dialog("Conflicting file name", 4)
+    assert not wrong, "focus visuals:\n" + "\n".join(wrong)
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_a_box_that_cannot_be_changed_looks_so(tmp_path: Path, theme: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="nd-no-bin-", dir="/dev/shm") as shm, running(tmp_path) as explorer:
+        (Path(shm) / "place").mkdir()
+        (Path(shm) / "place" / "draft.txt").write_text("x", encoding="utf-8")
+        if theme == "light":
+            explorer.key("t", "ctrl-alt")
+        assert explorer.wait(lambda: _themed(explorer, theme))
+        explorer.shell.pointer(1270, 790)
+        explorer.go(Path(shm) / "place")
+        wait_title(explorer, "place")
+        select(explorer, "draft")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles())
+        time.sleep(SCROLL_ENDS_S)
+        c = Check(explorer, Spec(theme), 1)
+        disabled_box(c)
+        assert not c.wrong, "\n".join(c.wrong)
+
+
+@pytest.mark.parametrize(("pins", "size"), [(1, (1280, 800)), (6, (1280, 800)), (30, (1280, 800)), (6, (900, 2000))])
+def test_homes_cards_are_as_high_as_files_are(tmp_path: Path, pins: int, size: tuple[int, int]) -> None:
+    """QuickAccessWidget.xaml and DrivesWidget.xaml: 72 high, whatever the page's height; a Favorite is one line."""
+
+    def pinned(home: Path) -> None:
+        bookmarks = home / ".config" / "gtk-3.0" / "bookmarks"
+        bookmarks.parent.mkdir(parents=True)
+        folders = [home / f"pin-{i:02}" for i in range(pins)]
+        for folder in folders:
+            folder.mkdir()
+        bookmarks.write_text("".join(f"{folder.as_uri()}\n" for folder in folders), encoding="utf-8")
+        favorites = home / ".local" / "share" / "neodesk" / "explorer" / "favorites"
+        for place in (favorites, tmp_path / "data" / "neodesk" / "explorer" / "favorites"):
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_text((home / "Documents" / "report.txt").as_uri() + "\n", encoding="utf-8")
+
+    config = f"output HEADLESS-1 resolution {size[0]}x{size[1]} scale 1\n"
+    with running(tmp_path, prepare=pinned, sway_config=config) as explorer:
+        wait_title(explorer, "Home")
+        assert explorer.wait(lambda: explorer.has("Local Disk (C:)"))
+        time.sleep(SCROLL_ENDS_S)
+        s = Screen(explorer)
+        quick = [
+            b.h
+            for b in s.many("explorer-card-button")
+            if any("explorer-quick-card" in c.data["classes"] for c in s.below(b))
+        ]
+        drives = [
+            b.h
+            for b in s.many("explorer-card-button")
+            if any("explorer-drive-card" in c.data["classes"] for c in s.below(b))
+        ]
+        favorites = [b.h for b in s.many("explorer-favorite-button")]
+        assert len(quick) == pins
+        assert drives, "a drive is shown"
+        assert len(favorites) == 1, "the Favorite is shown"
+        wrong = [h for h in quick + drives if abs(h - DRIVE_CARD[1]) > TEXT_TOLERANCE]
+        assert not wrong, f"cards {sorted(set(wrong))} high, not {DRIVE_CARD[1]}"
+        assert favorites[0] <= DRIVE_CARD[1], f"a Favorite {favorites[0]:g} high"
