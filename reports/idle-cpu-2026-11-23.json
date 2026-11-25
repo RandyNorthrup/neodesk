@@ -1,5 +1,5 @@
 {
-  "what": "neodesk-shell at rest on the headless test compositor on this machine's GPU (python -m tests.ui.idle_probe): CPU and wakeups (context switches) over 20 s after start-up, 2560x1600 at scale 1 (one output) plus 1920x1080 at scale 1 (two)",
+  "what": "neodesk-shell at rest on the headless test compositor on this machine's GPU (python -m tests.ui.idle_probe): CPU and wakeups (context switches) over 20 s after start-up, one output: the harness default, 1280x800 at scale 1 (NOT the owner's 2560x1600 at scale 2); two: plus 1920x1080 at scale 1",
   "date": "2026-11-23/24",
   "load": "the 1-minute load average when each run started, all at most 1.5 (tests/idle.py)",
   "baseline_release": [
@@ -35,5 +35,5 @@
       "outcome": "no difference beyond the run-to-run spread: reverted"
     }
   },
-  "outcome": "All of the resting process's CPU and wakeups are the resting orb's 20 frames a second; every other candidate (wallpaper, timers, the start-up queue, Settings' thread, compositor events) costs 0.05 % and under one wakeup a second together. A frame costs 0.7 to 2.5 ms of CPU depending on the run (the same binary measured 1.4 to 5 %, once 20 %); a second output adds nothing measurable. No change that keeps the orb's look and 20 fps was found cheaper; reducing further needs the owner's decision (a lower resting rate, or no frames while the screen is off or locked)."
+  "outcome": "All of the resting process's CPU and wakeups are the resting orb's 20 frames a second; every other candidate (wallpaper, timers, the start-up queue, Settings' thread, compositor events) costs 0.05 % and under one wakeup a second together. A frame costs 0.7 to 2.5 ms of CPU depending on the run (the same binary measured 1.4 to 5.75 %, once 20 %: the spread is unexplained, so a small difference between builds or output counts could not be seen). The owner's two-output, scale 2 setup was not reproduced. No change tried that keeps the orb's look and 20 fps was found cheaper; reducing further needs the owner's decision (a lower resting rate, or no frames while the screen is off or locked)."
 }
