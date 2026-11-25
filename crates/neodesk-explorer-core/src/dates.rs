@@ -9,6 +9,8 @@
 //! "1 day ago", "Now"; otherwise the English long date ("Monday, November 23, 2026"). The long label (Properties,
 //! tooltips) adds the time ("t": "3:45 PM") and, within a week, the short label.
 
+use std::time::Duration;
+
 use crate::calendar::LocalTime;
 
 const MICROS_PER_SECOND: i64 = 1_000_000;
@@ -107,6 +109,24 @@ pub fn short_label(now: Moment, offset: Moment) -> String {
     }
 }
 
+/// When what [`short_label`] says of `offset` changes next, seen at `now` (None: it stays as it is).
+#[must_use]
+pub fn next_change(now: Moment, offset: Moment) -> Option<Duration> {
+    const DAY: i64 = SECONDS_PER_DAY * MICROS_PER_SECOND;
+    const HOUR: i64 = SECONDS_PER_HOUR * MICROS_PER_SECOND;
+    const MINUTE: i64 = SECONDS_PER_MINUTE * MICROS_PER_SECOND;
+    let elapsed = now.unix_micros - offset.unix_micros;
+    let unit = match elapsed {
+        _ if elapsed < 0 => return u64::try_from(-elapsed).ok().map(Duration::from_micros), // it comes
+        _ if elapsed >= DAYS_PER_WEEK * DAY => return None,
+        _ if elapsed >= DAY => DAY,
+        _ if elapsed >= HOUR => HOUR,
+        _ if elapsed >= MINUTE => MINUTE,
+        _ => MICROS_PER_SECOND,
+    };
+    u64::try_from(unit - elapsed % unit).ok().map(Duration::from_micros)
+}
+
 /// Files' long label (`ToLongLabel`): the long date and time, and within a week the short label too.
 #[must_use]
 pub fn long_label(now: Moment, offset: Moment) -> String {
@@ -155,6 +175,22 @@ mod tests {
         assert_eq!(ago(7 * 86_400), "Monday, November 16, 2026");
         assert_eq!(ago(-60), "Monday, November 23, 2026");
         assert_eq!(short_label(utc(MONDAY_NOON), utc(-12_000_000_000 * MICROS_PER_SECOND)), " ");
+    }
+
+    #[test]
+    fn a_label_changes_exactly_when_it_is_said_to() {
+        let at = |micros: i64| Moment { unix_micros: 1_700_000_000_000_000 + micros, ..Moment::now() };
+        let offset = at(0);
+        let (second, minute) = (1_000_000, 60_000_000);
+        for elapsed in
+            [0, 400_000, 59 * second, 61 * second, 59 * minute, 61 * minute, 30 * 60 * minute, 6 * 24 * 60 * minute]
+        {
+            let wait = i64::try_from(next_change(at(elapsed), offset).unwrap().as_micros()).unwrap();
+            assert_eq!(short_label(at(elapsed), offset), short_label(at(elapsed + wait - 1), offset), "{elapsed}");
+            assert_ne!(short_label(at(elapsed), offset), short_label(at(elapsed + wait), offset), "{elapsed}");
+        }
+        assert_eq!(next_change(at(8 * 24 * 60 * minute), offset), None, "a date stays as it is");
+        assert_eq!(next_change(at(-5 * second), offset).unwrap().as_secs(), 5, "what is still to come");
     }
 
     #[test]

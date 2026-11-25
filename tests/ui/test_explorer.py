@@ -8,6 +8,7 @@ tree, the files on disk and other programs (``gio trash --list``, a GTK file dia
 
 import contextlib
 import dataclasses
+import os
 import subprocess
 import sys
 import tempfile
@@ -360,6 +361,115 @@ def test_the_sidebar_opens_over_a_narrow_window(tmp_path: Path) -> None:
         wide, high = shell_driver.SCREEN  # the test pointer's range, on this smaller screen
         explorer.shell.click(450 * wide / 500, 500 * high / 780)
         assert explorer.wait(lambda: not sidebar(explorer)), "a click beside it closes it"
+
+
+def test_a_sidebar_hidden_by_the_user_stays_hidden(tmp_path: Path) -> None:
+    """Ctrl+B hides it; a window made narrow and wide again has it as the user left it."""
+    with running(tmp_path) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert shows(explorer, "explorer-sidebar-pane")
+        for shown in (False, True):
+            explorer.key("b", "ctrl")
+            toggled = explorer.wait(lambda shown=shown: shows(explorer, "explorer-sidebar-pane") == shown)  # type: ignore[misc]
+            assert toggled, "Ctrl+B shows and hides it"
+            explorer.shell.resize_screen(500, 800)
+            assert explorer.wait(lambda: explorer.has("Toggle the sidebar"))
+            assert explorer.wait(lambda: not shows(explorer, "explorer-sidebar-pane"))
+            explorer.shell.resize_screen(1280, 800)
+            assert explorer.wait(lambda: not explorer.has("Toggle the sidebar"))
+            time.sleep(FOCUS_SETTLES_S)
+            kept = shows(explorer, "explorer-sidebar-pane") == shown
+            assert kept, f"it was left {'shown' if shown else 'hidden'}, and is not any more"
+
+
+def test_a_window_opened_on_home_has_the_keyboard(tmp_path: Path) -> None:
+    """Return opens the first card: no Tab through the toolbar first."""
+    with running(tmp_path, prepare=pinned, open_window=False) as explorer:
+        explorer.open()
+        wait_title(explorer, "Home")
+        assert explorer.wait(lambda: explorer.has("Local Disk (C:)"))
+        time.sleep(FOCUS_SETTLES_S)
+        assert focused(explorer)[1] == "Music", f"the first card has the keyboard: {focused(explorer)}"
+        explorer.key("Return")
+        wait_title(explorer, "Music")
+
+
+SECONDS_AGO = "seconds ago"
+WATCHED_S = 4.0
+DATED = ("a.txt", "b.txt", "c.txt")
+
+
+def ages(explorer: Explorer, window: str) -> list[int]:
+    """The seconds each "n seconds ago" in ``window`` says."""
+    said = [b["text"] for b in explorer.boxes() if b["window"] == window and (b["text"] or "").endswith(SECONDS_AGO)]
+    return [int(text.split()[0]) for text in said]
+
+
+def test_dates_stay_true_while_they_are_shown(tmp_path: Path) -> None:
+    """Files says them again every second (BaseShellPage.xaml.cs, GeneralPage.xaml.cs); rows never contradict."""
+    made = time.time() - 5
+
+    def dated(home: Path) -> None:
+        folder = home / "Documents" / "dated"
+        folder.mkdir(parents=True)
+        for name in DATED:
+            (folder / name).write_text("x", encoding="utf-8")
+            os.utime(folder / name, (made, made))
+
+    def true_of(window: str, least: int) -> bool:
+        before = time.time() - made
+        said = ages(explorer, window)
+        after = time.time() - made
+        return len(said) >= least and len(set(said)) == 1 and before - 1.5 <= said[0] <= after + 0.5
+
+    with running(tmp_path, prepare=dated) as explorer:
+        explorer.go(explorer.home / "Documents" / "dated")
+        wait_title(explorer, "dated")
+        window = "dated - File Explorer"
+        assert explorer.wait(lambda: len(ages(explorer, window)) == len(DATED))
+        time.sleep(WATCHED_S)
+        kept = explorer.wait(lambda: true_of(window, len(DATED)), 2.0)
+        assert kept, f"{time.time() - made:.1f} s old, the rows say {ages(explorer, window)}"
+        select(explorer, "a.txt")
+        explorer.key("Return", "alt")
+        assert explorer.wait(lambda: "a.txt Properties" in explorer.titles())
+        first = ages(explorer, "a.txt Properties")
+        time.sleep(WATCHED_S)
+        later = ages(explorer, "a.txt Properties")
+        older = [b - a for a, b in zip(first, later, strict=True)]
+        assert older, "it says the dates"
+        assert min(older) >= WATCHED_S - 1, f"Properties said {first}, and {WATCHED_S:g} s later {later}"
+
+
+MANY = 10_000
+ROUNDS = 4
+GROWTH_KB = 8 * 1024  # over three rounds; each kept 8 to 10 MB before memory was handed back
+HANDED_BACK_S = 4.0  # past SETTLE
+
+
+def anonymous_kb(pid: int) -> int:
+    lines = Path(f"/proc/{pid}/smaps_rollup").read_text(encoding="utf-8").splitlines()
+    return next(int(line.split()[1]) for line in lines if line.startswith("Anonymous:"))
+
+
+def test_a_large_folder_leaves_no_memory_behind(tmp_path: Path) -> None:
+    def big(home: Path) -> None:
+        (home / "big").mkdir()
+        for i in range(MANY):
+            (home / "big" / f"item {i:05}.txt").touch()
+
+    with running(tmp_path, prepare=big, open_window=False) as explorer:
+        kept = []
+        for _ in range(ROUNDS):
+            explorer.open(str(explorer.home / "big"))
+            wait_title(explorer, "big")
+            assert explorer.wait(lambda: explorer.has(f"{MANY:,} items", "label"), DIALOG_TIMEOUT_S)
+            explorer.key("w", "ctrl")
+            assert explorer.wait(lambda: explorer.titles() == [])
+            time.sleep(HANDED_BACK_S)
+            kept.append(anonymous_kb(explorer.shell.process.pid))
+        assert kept[-1] - kept[0] < GROWTH_KB, f"kept after each closing (kB): {kept}"
 
 
 def focused(explorer: Explorer) -> tuple[str, str]:
@@ -864,6 +974,14 @@ def test_a_pinned_folder_reaches_other_apps_dialogs_and_a_favorite_does_not(tmp_
 # ── AC-FILES-1-4: the Recycle Bin ─────────────────────────────────────────────────────────────────────────────────
 
 
+def delete_box(explorer: Explorer) -> tuple[bool, bool]:
+    """Whether the delete prompt's "Permanently delete" can be changed, and whether it is ticked."""
+    check = [b for b in explorer.boxes() if b["node"] == "checkbutton" and b["window"] == "Delete item"]
+    named = ("Permanently delete", "check box")
+    ticked = [n["checked"] for n in explorer.shell.tree() if (n["name"], n["role"]) == named]
+    return bool(check and check[0]["sensitive"]), bool(ticked and ticked[0])
+
+
 def test_delete_goes_to_the_shared_trash_and_restore_brings_it_back(tmp_path: Path) -> None:
     with running(tmp_path, gvfs=True) as explorer:
         documents = explorer.home / "Documents"
@@ -899,7 +1017,7 @@ def test_delete_goes_to_the_shared_trash_and_restore_brings_it_back(tmp_path: Pa
         assert "report.txt" not in gio(explorer, "trash", "--list"), "deleted for good, not recycled"
 
 
-def test_where_there_is_no_recycle_bin_permanent_deletion_is_offered(tmp_path: Path) -> None:
+def test_where_there_is_no_recycle_bin_the_prompt_deletes_permanently(tmp_path: Path) -> None:
     # GLib refuses to trash on a tmpfs that does not hold the home's Trash too ("system internal" mounts). The session's
     # runtime folder and its home may share one tmpfs (pytest's folder in /tmp), where trashing works: so /dev/shm, a
     # mount of its own
@@ -916,8 +1034,8 @@ def test_where_there_is_no_recycle_bin_permanent_deletion_is_offered(tmp_path: P
         select(explorer, "draft")
         explorer.key("Delete")
         assert explorer.wait(lambda: any(t == "Delete item" for t in explorer.titles()), DIALOG_TIMEOUT_S)
-        explorer.key("Return")
-        offered = explorer.wait(lambda: "Delete permanently" in explorer.titles(), DIALOG_TIMEOUT_S)
-        assert offered, "it is offered to be deleted permanently"
+
+        assert explorer.wait(lambda: delete_box(explorer) == (False, True)), "ticked, and cannot be unticked"
         explorer.key("Return")
         assert explorer.wait(lambda: not (scratch / "draft.txt").exists())
+        assert str(scratch) not in gio(explorer, "trash", "--list")

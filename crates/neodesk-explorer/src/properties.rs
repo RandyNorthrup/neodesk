@@ -17,6 +17,7 @@ use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::properties::{self, Totals};
 use neodesk_explorer_core::size;
 
+use crate::clock::Clock;
 use crate::strings;
 use crate::views::SIZE_UNIT;
 
@@ -40,7 +41,7 @@ fn grid_row(grid: &gtk::Grid, row: i32, label: &str, value: &str) -> gtk::Label 
     let shown = gtk::Label::new(Some(value));
     shown.set_xalign(0.0);
     shown.set_selectable(true);
-    shown.set_wrap(true);
+    crate::views::wraps(&shown);
     shown.set_hexpand(true);
     shown.add_css_class("explorer-property-value");
     set_value(&shown, label, value);
@@ -105,6 +106,26 @@ fn card(content: &gtk::Box) -> gtk::Box {
     card
 }
 
+/// The dates of `item`, kept true while `window` shows them (Files' `GeneralPage.xaml.cs` says them again every second).
+fn date_rows(window: &gtk::Window, grid: &gtk::Grid, item: &Item, next: &mut impl FnMut() -> i32) {
+    let now = Moment::now();
+    let clock = Clock::new();
+    for (label, value) in
+        [(strings::CREATED, item.created), (strings::MODIFIED, item.modified), (strings::ACCESSED, item.accessed)]
+    {
+        let Some(moment) = value.map(Moment::local) else { continue };
+        let shown = grid_row(grid, next(), label, &dates::short_label(now, moment));
+        clock.keep(&shown, move |shown, now| {
+            let text = dates::short_label(now, moment);
+            if shown.text() != text {
+                set_value(shown, label, &text);
+            }
+            Some(moment)
+        });
+    }
+    window.connect_map(move |_| clock.wake()); // it is kept with the window
+}
+
 /// Properties of `items` (one or more), over `parent`.
 pub fn show_items(parent: &gtk::Window, items: &[Rc<Item>]) {
     let Some(first) = items.first() else { return };
@@ -158,16 +179,7 @@ pub fn show_items(parent: &gtk::Window, items: &[Rc<Item>]) {
     let any_folder = items.iter().any(|i| i.is_dir);
     let contains = any_folder.then(|| grid_row(&grid, next(), strings::CONTAINS, ""));
     if items.len() == 1 {
-        let now = Moment::now();
-        for (label, value) in [
-            (strings::CREATED, first.created),
-            (strings::MODIFIED, first.modified),
-            (strings::ACCESSED, first.accessed),
-        ] {
-            if let Some(value) = value {
-                grid_row(&grid, next(), label, &dates::short_label(now, Moment::local(value)));
-            }
-        }
+        date_rows(&window, &grid, first, &mut next);
     }
     let facts = card(&content);
     facts.append(&grid);

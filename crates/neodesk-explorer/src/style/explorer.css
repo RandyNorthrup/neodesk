@@ -449,9 +449,22 @@ button.explorer-appbar-labelled:disabled {
   font-size: var(--details-column-font-size);
 }
 
-/* The first column's title is over the names: after the list's padding and the icons' column (the header grid's). */
+/* DataGridHeader.xaml: its title is 12 in and semi-bold in the tertiary text colour, and the header's margin is -4
+   (DetailsLayoutPage.xaml): 8 in, where a cell's text is 10 in (DetailsLayoutRowPanel.cs's Padding). */
+.explorer-details > header > button {
+  padding-left: 8px;
+  color: var(--TextFillColorTertiaryBrush);
+  font-weight: 600;
+}
+
+/* It is that in a window that is not active too (GTK has another colour for it). */
+.explorer-details > header > button:backdrop {
+  color: var(--TextFillColorTertiaryBrush);
+}
+
+/* The first column's is over the names: after the items' padding (16) and the icon (16), 2 before their own (10). */
 .explorer-details > header > button:first-child {
-  padding-left: 46px;
+  padding-left: 40px;
 }
 
 .explorer-details > listview > row,
@@ -520,6 +533,13 @@ button.explorer-appbar-labelled:disabled {
   padding-bottom: 0;
 }
 
+/* A cell's text is 10 in from where its column starts, as the titles' place counts on (GTK draws a line there). */
+.explorer-details > listview > row > cell {
+  border-left: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
 .explorer-detail-cell {
   margin: var(--details-size-padding);
   font-size: var(--details-name-font-size);
@@ -539,6 +559,22 @@ button.explorer-appbar-labelled:disabled {
 .explorer-message {
   margin: var(--details-empty-margin);
   color: var(--TextFillColorSecondaryBrush);
+}
+
+/* ── Icons on the light palette ──────────────────────────────────────────────────────────────────────────────────── */
+/* Icon themes draw documents and drives as white paper and metal, which a light window hides: a thin dark edge, as
+   Windows' own icons have, tells them from what is behind them. A look of its own choosing: the owner may prefer
+   another. */
+window.fluent-light .explorer-item-icon,
+window.fluent-light .explorer-grid-picture,
+window.fluent-light .explorer-sidebar-item > image,
+window.fluent-light .explorer-tab-icon,
+window.fluent-light .explorer-quick-card > image,
+window.fluent-light .explorer-drive-card > image,
+window.fluent-light .explorer-favorite > image,
+window.fluent-light .explorer-properties-head > image,
+window.fluent-light .explorer-conflict > image {
+  -gtk-icon-filter: drop-shadow(0.5px 0 0 alpha(black, 0.5)) drop-shadow(-0.5px 0 0 alpha(black, 0.5)) drop-shadow(0 0.5px 0 alpha(black, 0.5)) drop-shadow(0 -0.5px 0 alpha(black, 0.5));
 }
 
 /* ── Status bar (StatusBar.xaml) ───────────────────────────────────────────────────────────────────────────────── */
@@ -595,6 +631,22 @@ window.explorer button.explorer-menu-item:disabled {
   /* WinUI's -4 at each side is clipped by the menu, which the line crosses edge to edge */
   margin-left: 0;
   margin-right: 0;
+}
+
+/* ── Tooltips (WinUI ToolTip: ToolTipBackgroundBrush, which is the in-app Acrylic, nearly opaque) ───────────────────── */
+tooltip.background,
+tooltip {
+  color: var(--TextFillColorPrimaryBrush);
+  background-color: var(--AcrylicInAppFillColorDefaultBrush);
+  border: 1px solid var(--ControlStrokeColorDefaultBrush);
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+tooltip > box,
+tooltip label {
+  background: none;
+  color: inherit;
 }
 
 /* ── Dialogs (WinUI ContentDialog; FilesystemOperationDialog.xaml) ─────────────────────────────────────────────── */
@@ -715,6 +767,12 @@ window.explorer checkbutton > check:checked {
 
 .explorer-conflict {
   padding: 12px 0;
+}
+
+/* The clashes' choices line up with the choice for all. */
+window.explorer-dialog list > row {
+  padding: 0;
+  margin: 0;
 }
 
 .explorer-conflict-names {

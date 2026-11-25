@@ -166,6 +166,7 @@ impl Row {
 
     fn finish(&self, text: &str) {
         self.ring.ended(&self.share);
+        neodesk_core::memory::settle(); // what the operation planned is done with
         self.header.set_text(text);
         self.cancel.set_visible(false);
         self.speed.set_text("");
@@ -410,19 +411,15 @@ pub fn step(window: &gtk::Window, center: &Rc<StatusCenter>, services: &Rc<Servi
         Step::DeletePermanently(items) => {
             let names: Vec<String> = items.iter().map(Location::name).collect();
             let (window_weak, center, services) = (window.downgrade(), Rc::clone(center), Rc::clone(services));
-            dialogs::confirm_delete(window, &names, true, move |answer| {
+            let deleted = items.clone();
+            dialogs::confirm_delete(window, &names, items.first(), true, move |answer| {
                 let Some(parent) = window_weak.upgrade() else { return };
-                if answer.is_some() {
-                    run(
-                        &parent,
-                        &center,
-                        &services,
-                        Request::new(Operation::DeletePermanently, items.clone(), None),
-                        purpose,
-                    );
-                } else {
+                let Some(permanently) = answer else {
                     finish_history(&services, purpose, StepResult::Cancelled);
-                }
+                    return;
+                };
+                let operation = if permanently { Operation::DeletePermanently } else { Operation::Trash };
+                run(&parent, &center, &services, Request::new(operation, deleted.clone(), None), purpose);
             });
         }
         Step::Transfer(request) => run(window, center, services, request, purpose),

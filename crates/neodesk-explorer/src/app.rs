@@ -135,6 +135,7 @@ impl Explorer {
         window.window.connect_close_request(move |_| {
             if let (Some(explorer), Some(window)) = (weak.upgrade(), closing.upgrade()) {
                 explorer.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &window));
+                neodesk_core::memory::settle();
             }
             glib::Propagation::Proceed
         });

@@ -37,13 +37,13 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
     {
         let (left, top) = native.surface_transform();
         let popup = native.surface().and_downcast::<gtk::gdk::Popup>();
-        let at = popup.map_or((0, 0), |p| (p.position_x(), p.position_y()));
+        let at = popup.as_ref().map_or((0, 0), |p| (p.position_x(), p.position_y()));
         let label = widget.downcast_ref::<gtk::Label>();
         let font = label.and_then(font_of);
         let color = widget.color();
         found.push(json!({
             "window": window,
-            "popup": native.is::<gtk::Popover>(),
+            "popup": popup.is_some(),
             "at": [at.0, at.1],
             "depth": depth,
             "kind": widget.type_().name(),

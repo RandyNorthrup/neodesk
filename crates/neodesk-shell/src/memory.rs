@@ -24,24 +24,15 @@
 //! them before the next frame once a megapixel of them is dead, whatever the timeout), so a frozen screen's or a
 //! window picture's GPU copy does not outlive it.
 
-#![allow(unsafe_code)] // two calls into glibc's allocator and one environment variable set; see the comment at each
+#![allow(unsafe_code)] // one environment variable set; see the comment there
 
 use std::cell::RefCell;
-use std::time::Duration;
 
 use gtk::prelude::*;
-use nix::libc;
 
-/// A block this large or larger is a picture or a drawing, not the small allocations of everyday work.
-pub const LARGE: libc::c_int = 1 << 20;
-
-/// How long after the last burst of work freed memory is handed back: past a surface's closing and its last frames,
-/// and only once a run of quick openings (a switcher flicked through, OSD keys held) has stopped.
-pub const SETTLE: Duration = Duration::from_secs(2);
+pub use neodesk_core::memory::{LARGE, SETTLE, return_freed, settling};
 
 thread_local! {
-    /// The pending hand-back, put off again by every burst that ends before it runs.
-    static PENDING: RefCell<Option<glib::Source>> = const { RefCell::new(None) };
     /// The windows whose hiding is watched (each once).
     static WATCHED: RefCell<Vec<glib::WeakRef<gtk::Window>>> = const { RefCell::new(Vec::new()) };
 }
@@ -50,10 +41,7 @@ thread_local! {
 ///
 /// Call it first in `main`, before any other thread exists.
 pub fn return_large_buffers() {
-    // SAFETY: mallopt only changes the allocator's parameters (it takes the allocator's own lock); the parameter
-    // and value are valid for glibc, and no allocation is in flight on another thread (there is none yet).
-    let done = unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE) };
-    if done != 1 {
+    if !neodesk_core::memory::return_large_buffers() {
         glib::g_warning!("neodesk-shell", "the allocator keeps its own mmap threshold: freed pictures stay in memory");
     }
 }
@@ -76,37 +64,13 @@ pub fn keep_gpu_caches() {
     unsafe { std::env::set_var(GPU_CACHE_VARIABLE, GPU_CACHE_S) };
 }
 
-/// Hand the free pages of the heap and of every thread's arena back to the system now; whether any were.
-#[must_use = "whether any memory went back"]
-pub fn return_freed() -> bool {
-    // SAFETY: malloc_trim takes each arena's lock in turn and only releases pages no allocation uses; it is safe to
-    // call from any thread at any time.
-    unsafe { libc::malloc_trim(0) == 1 }
-}
-
 /// A burst of work is over: hand freed memory back [`SETTLE`] from now, unless another burst ends first.
-///
-/// The hand-back runs on the thread-default main context at low priority, so a key's work always comes first.
 pub fn settle() {
-    let source = glib::timeout_source_new(SETTLE, None, glib::Priority::LOW, || {
-        PENDING.with(|pending| pending.borrow_mut().take());
-        let start = std::time::Instant::now();
-        let any = return_freed();
+    neodesk_core::memory::settle_then(|any, took| {
         if crate::trace::enabled() {
-            glib::g_message!("neodesk-shell", "freed memory handed back ({any}): {} µs", start.elapsed().as_micros());
+            glib::g_message!("neodesk-shell", "freed memory handed back ({any}): {} µs", took.as_micros());
         }
-        glib::ControlFlow::Break
     });
-    source.attach(Some(&glib::MainContext::ref_thread_default()));
-    if let Some(earlier) = PENDING.with(|pending| pending.borrow_mut().replace(source)) {
-        earlier.destroy();
-    }
-}
-
-/// Whether a hand-back is waiting.
-#[must_use]
-pub fn settling() -> bool {
-    PENDING.with(|pending| pending.borrow().is_some())
 }
 
 /// [`settle`] whenever one of this process's windows hides, now and for every window made later: a hidden surface
@@ -132,36 +96,5 @@ fn watch_windows(list: &gio::ListModel, position: u32, added: u32) {
         if !known {
             window.connect_hide(|_| settle());
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{PENDING, SETTLE, settle, settling};
-
-    fn pending() -> glib::Source {
-        PENDING.with(|pending| pending.borrow().clone()).expect("a hand-back waits")
-    }
-
-    #[test]
-    fn one_hand_back_waits_for_the_last_burst_to_settle() {
-        let context = glib::MainContext::new();
-        context
-            .with_thread_default(|| {
-                assert!(!settling());
-                settle();
-                let first = pending();
-                let start = std::time::Instant::now();
-                settle();
-                assert!(first.is_destroyed(), "a later burst puts the hand-back off");
-                assert!(!pending().is_destroyed());
-                assert_eq!(pending().context().as_ref(), Some(&context), "on the thread-default context");
-                while settling() {
-                    context.iteration(true);
-                }
-                let waited = start.elapsed();
-                assert!(waited >= SETTLE, "it ran only once the last burst settled: {waited:?}");
-            })
-            .expect("the test's context");
     }
 }

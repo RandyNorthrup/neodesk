@@ -18,7 +18,7 @@ import pytest
 from tests.ui import explorer_driver, fuse_stick
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.shell_driver import wait_for
-from tests.ui.test_explorer import gio, row, select, wait_title
+from tests.ui.test_explorer import delete_box, focused, gio, row, select, wait_title
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -37,6 +37,7 @@ STICK_SECONDS = 240 * MIB  # some twenty seconds of it: a copy that is let go to
 STICK_FILES = 2000
 TEMPORARY_PREFIX = ".explorer-part-"  # copy.rs: a file being copied
 UNSHARE = shutil.which("unshare") or "/usr/bin/unshare"
+DIALOG_STOPS = 12  # more than a dialog has
 DIALOG_TIMEOUT_S = 30.0
 COPY_TIMEOUT_S = 120.0
 
@@ -81,6 +82,70 @@ def test_a_copy_asks_about_clashes_shows_in_the_status_center_and_is_undone(tmp_
         assert explorer.wait(lambda: any(t == "Delete items" for t in explorer.titles()), DIALOG_TIMEOUT_S)
         explorer.key("Return")
         assert explorer.wait(lambda: sorted(p.name for p in dest.iterdir()) == ["file-001.txt"], COPY_TIMEOUT_S)
+
+
+def tab_to_control(explorer: Explorer, name: str) -> None:
+    """Tab to the control called ``name`` in a dialog."""
+    for _ in range(DIALOG_STOPS):
+        if focused(explorer)[1] == name:
+            return
+        explorer.key("Tab")
+    msg = f"Tab does not reach {name}: {focused(explorer)}"
+    raise AssertionError(msg)
+
+
+def test_undoing_a_copy_can_recycle_the_copies(tmp_path: Path) -> None:
+    """Files' prompt ticks "Permanently delete"; what is unticked goes to the Recycle Bin (FilesystemHelpers.cs)."""
+    with running(tmp_path, prepare=batch, gvfs=True) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        select(explorer, "notes")
+        explorer.key("c", "ctrl")
+        explorer.go(documents / "dest")
+        wait_title(explorer, "dest")
+        explorer.key("v", "ctrl")
+        copy = documents / "dest" / "notes.md"
+        assert explorer.wait(copy.exists)
+        assert explorer.wait(lambda: row(explorer, "notes.md") is not None)
+        explorer.key("z", "ctrl")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+        ticked = [
+            n["checked"] for n in explorer.shell.tree() if (n["name"], n["role"]) == ("Permanently delete", "check box")
+        ]
+        assert ticked == [True], "as in Files"
+        tab_to_control(explorer, "Permanently delete")
+        explorer.key("space")
+        assert explorer.wait(
+            lambda: any(
+                (n["name"], n["role"], n["checked"]) == ("Permanently delete", "check box", False)
+                for n in explorer.shell.tree()
+            )
+        )
+        tab_to_control(explorer, "Delete")
+        explorer.key("Return")
+        assert explorer.wait(lambda: not copy.exists())
+        assert explorer.wait(lambda: str(copy) in gio(explorer, "trash", "--list")), "it is in the Recycle Bin"
+
+
+def test_where_there_is_no_bin_the_prompt_says_so(tmp_path: Path) -> None:
+    """In the Recycle Bin itself: "Permanently delete" is ticked and cannot be unticked (Files: canBeSentToBin)."""
+    with running(tmp_path, gvfs=True) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        select(explorer, "notes")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+        explorer.key("Return")
+        assert explorer.wait(lambda: not (explorer.home / "Documents" / "notes.md").exists())
+        explorer.go("Recycle Bin")
+        wait_title(explorer, "Recycle Bin")
+        assert explorer.wait(lambda: row(explorer, "notes.md") is not None)
+        select(explorer, "notes")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+
+        assert explorer.wait(lambda: delete_box(explorer) == (False, True)), "ticked, and cannot be unticked"
 
 
 def load(home: Path) -> None:
@@ -252,6 +317,23 @@ def test_a_drive_pulled_during_a_copy_is_told(tmp_path: Path, payload: Callable[
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the window still works"
+
+
+def test_what_the_recycle_bin_refuses_is_offered_to_be_deleted(tmp_path: Path) -> None:
+    """A drive that looks as if it had a Recycle Bin, and has none: nothing is deleted without asking again."""
+    with with_a_stick(tmp_path, small_files) as (explorer, stick, _pull):
+        assert explorer.wait(lambda: status_center_says(explorer, 'Copied 1 item to "stick"'), COPY_TIMEOUT_S)
+        explorer.key("Escape")
+        explorer.go(stick)
+        wait_title(explorer, "stick")
+        select(explorer, "payload")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+        explorer.key("Return")
+        offered = explorer.wait(lambda: "Delete permanently" in explorer.titles(), DIALOG_TIMEOUT_S)
+        assert offered, "it is offered to be deleted permanently"
+        explorer.key("Return")
+        assert explorer.wait(lambda: row(explorer, "payload") is None, DIALOG_TIMEOUT_S), "and is"
 
 
 def test_gvfs_killed_during_a_copy_leaves_the_copy_and_the_window_working(tmp_path: Path) -> None:
