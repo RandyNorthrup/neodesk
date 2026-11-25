@@ -5475,14 +5475,14 @@
       ],
       "expected": "only_a_real_failure_ends_the_connection",
       "baseline_exit": 0,
-      "mutated_sha256": "be0b983508f3713af26abe58b8a9691683386dbca468fea9a2b3f81d37308159",
+      "mutated_sha256": "e624d4d707539746bd26faff85b67ad9d4ea4c25b080a15ee4ec2e2804664351",
       "mutated_exit": 101,
       "observed": "only_a_real_failure_ends_the_connection",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 26.5,
-      "source_revision": "f40cf048be64ee5a667c04801c734333ba108b48+uncommitted"
+      "seconds": 364.4,
+      "source_revision": "9089284c6681eab38d3ab06666ae0e7ecac45747+uncommitted"
     },
     "bar-recording-indicator": {
       "name": "bar-recording-indicator",
@@ -5810,14 +5810,14 @@
       ],
       "expected": "the screen was not copied where this compositor can take it",
       "baseline_exit": 0,
-      "mutated_sha256": "654130a595e5f049c457903e90f54aaccfdf2ed6c96967dd614341927c962cc8",
+      "mutated_sha256": "60b8b44ba6aff22a300a7985a97e92a6e0eaca4c9bbb0c28aef035f6665fa818",
       "mutated_exit": 1,
       "observed": "the screen was not copied where this compositor can take it",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 40.7,
-      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
+      "seconds": 92.5,
+      "source_revision": "9089284c6681eab38d3ab06666ae0e7ecac45747+uncommitted"
     },
     "screenshot-gpu-read-back-exact": {
       "name": "screenshot-gpu-read-back-exact",
@@ -5858,14 +5858,14 @@
       ],
       "expected": "no GPU buffer",
       "baseline_exit": 0,
-      "mutated_sha256": "ca677f182b2102f410fe9a63230849e7a4d8650bcfcea12db762cde10dc7a7f3",
+      "mutated_sha256": "3f9b07c72b335c0313a7f6dbf91fdd3bc6a61e5b79493502975841c2af4ded6b",
       "mutated_exit": 1,
       "observed": "no GPU buffer",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 65.9,
-      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
+      "seconds": 70.4,
+      "source_revision": "9089284c6681eab38d3ab06666ae0e7ecac45747+uncommitted"
     },
     "screenshot-gpu-caches-kept": {
       "name": "screenshot-gpu-caches-kept",
@@ -6698,6 +6698,78 @@
       "ok": true,
       "seconds": 179.9,
       "source_revision": "6317683b2e1f2e1d0330889fabc3579cc55d34cb"
+    },
+    "screenshot-gpu-urged-on": {
+      "name": "screenshot-gpu-urged-on",
+      "claim": "on i915 the GPU's clock is raised for every copy the compositor makes into a GPU buffer",
+      "path": "crates/neodesk-shell/src/screenshot/wayland.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_screenshot.py",
+        "-k",
+        "urged_on"
+      ],
+      "expected": "a copy was not urged on as its driver allows",
+      "baseline_exit": 0,
+      "mutated_sha256": "45638ab256902d8b93d1015c9bfa41fd4883e2ce6a7b096b6d26a89af0de0629",
+      "mutated_exit": 1,
+      "observed": "a copy was not urged on as its driver allows",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 95.0,
+      "source_revision": "9089284c6681eab38d3ab06666ae0e7ecac45747+uncommitted"
+    },
+    "screenshot-urging-ends": {
+      "name": "screenshot-urging-ends",
+      "claim": "a compositor that never answers does not keep the capture thread awake",
+      "path": "crates/neodesk-shell/src/screenshot/wayland.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_shell_screenshot.py",
+        "-k",
+        "urged_on"
+      ],
+      "expected": "the capture thread keeps waking for a compositor that does not answer",
+      "baseline_exit": 0,
+      "mutated_sha256": "9d5ab1e9d0a67e978aee7de22a99fde67abb3f3f85ff454cae4d9cd33e1ab66d",
+      "mutated_exit": 1,
+      "observed": "the capture thread keeps waking for a compositor that does not answer",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 116.7,
+      "source_revision": "9089284c6681eab38d3ab06666ae0e7ecac45747+uncommitted"
+    },
+    "screenshot-only-i915-is-asked": {
+      "name": "screenshot-only-i915-is-asked",
+      "claim": "the wait's ioctl number is i915's: no other driver is sent it",
+      "path": "crates/neodesk-shell/src/screenshot/boost.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "screenshot"
+      ],
+      "expected": "the number means something else to",
+      "baseline_exit": 0,
+      "mutated_sha256": "037c975e40e0142f685d9aad0919913148cd9655faef55dc463f57df6ea5acd6",
+      "mutated_exit": 101,
+      "observed": "the number means something else to",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 19.1,
+      "source_revision": "9089284c6681eab38d3ab06666ae0e7ecac45747+uncommitted"
     }
   }
 }

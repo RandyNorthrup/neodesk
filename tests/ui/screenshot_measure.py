@@ -95,7 +95,7 @@ def _saved_since(shell: Shell, last: str | None) -> bool:
     return _last_saved(shell) != last
 
 
-def _thread_switches(pid: int, name: str) -> int:
+def thread_switches(pid: int, name: str) -> int:
     """Context switches so far of the threads of ``pid`` called ``name``."""
     total = 0
     for task in Path(f"/proc/{pid}/task").iterdir():
@@ -113,10 +113,10 @@ def _thread_switches(pid: int, name: str) -> int:
 def _idle(shell: Shell) -> dict[str, object]:
     pid = shell.process.pid
     cpu0, all0 = cpu_and_switches(pid)
-    thread0 = _thread_switches(pid, CAPTURE_THREAD)
+    thread0 = thread_switches(pid, CAPTURE_THREAD)
     time.sleep(IDLE_S)
     cpu1, all1 = cpu_and_switches(pid)
-    thread1 = _thread_switches(pid, CAPTURE_THREAD)
+    thread1 = thread_switches(pid, CAPTURE_THREAD)
     return {
         "cpu_percent": round(100 * (cpu1 - cpu0) / IDLE_S, 2),
         "wakeups_per_s": round((all1 - all0) / IDLE_S, 1),

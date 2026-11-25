@@ -295,8 +295,22 @@ read back through `gbm_bo_map`, where the driver turns it into rows. Each output
 16 MB at the key took 2 to 12 ms), made again 500 ms after a copy used it, replaced when the output's mode changes and
 dropped with the output (about 16 MB for 2560 x 1600, 8 for 1920 x 1080, on the GPU). Once a copy has shown the
 format, Hyprland is sent `copy` with the capture request, without waiting for its offer. The GPU's clock: a linear copy
-took it from 300 to 1000 MHz; a tiled one was done at 300 to 550, before the clock had risen. Nothing an ordinary client
-may do raises it sooner.
+took it from 300 to 1000 MHz; a tiled one was done at 300 to 550, before the clock had risen.
+
+**The GPU's clock** (`boost.rs`, i915 only). An ordinary client can have it raised at once, against what this page said
+before 2026-11-25 without having tested it. In Linux 7.2.7 (`drivers/gpu/drm/i915`): `DRM_IOCTL_I915_GEM_WAIT` is allowed
+on a render node (`i915_driver.c`, `DRM_RENDER_ALLOW`) and waits with `I915_WAIT_PRIORITY`; before it waits at all,
+`i915_gem_object_boost` (`gem/i915_gem_wait.c`) calls `intel_rps_boost` for every fence of the buffer whose request has
+not started, and `rps_work` (`gt/intel_rps.c`) then sets the boost clock. With `timeout_ns` 0 it boosts and returns
+`ETIME` without waiting. So from the moment the copy is asked the capture thread asks this of the buffer it goes into,
+every 250 microseconds, until it is done (150 ms at most): the GPU is at its highest clock before it starts the copy,
+nothing of ours is submitted to it, and nothing waits. Between keys nothing is asked (0 wakeups). The other ways do not
+do it: i915's fences have no `set_deadline` (`i915_request.c`, `i915_fence_ops`), so neither `SYNC_IOC_SET_DEADLINE` nor
+a syncobj wait's deadline reaches the clock; `DMA_BUF_IOCTL_SYNC` reaches the same `i915_gem_object_boost`, but it then
+waits for the copy to be done while it holds the buffer's lock, and flushes the CPU's cache
+(`i915_gem_object_set_to_cpu_domain`). The ioctl's number is
+i915's own, so a node whose driver is any other (`DRM_IOCTL_VERSION`) is never asked, and GEM handles belong to the open
+file, so this one's node is its own.
 
 A key more than 15 s after the last had been 60 to 100 ms: GTK's renderer drops what it made and has not used for 15 s,
 its GL programs too, so the toolbar's first frame made seven again (`GSK_DEBUG=shaders`); the process now has it keep
