@@ -147,8 +147,8 @@ rule has no reason below.
 | `E402` | 176 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 51 more |
 | `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 20 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
+| `FBT003` | 12 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
-| `FBT003` | 10 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `PLR2004` | 5 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `bar/tray.py`, `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
 | `attr-defined` | 5 | an attribute PyGObject adds at run time | `dock/window.py`, `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py` and 1 more |
 | `PLR0913` | 3 | a signature fixed by libnm or GIO | `bar/bluez.py`, `launcher/sources_web.py`, `settings/backends/password_agent.py` |
@@ -282,21 +282,25 @@ Progress:
   tiled buffers in a layout Hyprland and GTK share, a spare per output: +16 MB at 2560×1600, read back only to save).
   Hyprland ends a share 500 ms after its last copy and redraws the whole monitor for the next, so the copy itself is
   10.8 ms at best on nested Hyprland (tiled; 18.8 linear, 38.3 through memory; other protocols no gain). Nested
-  Hyprland p95 key to overlay 41.6 ms (load 1.4). Live, `1df3430`: median 54, p95 78.5 ms. Live, `9c93eb0`, at load 1.4 to 2.1: median 21.1,
-  p95 32.0 ms (21 openings); but first openings after start 38 to 59 ms at load 1.0 to 1.6, and 20 to 30 ms traced at
-  1.7 to 2.6: a busy machine keeps its clocks up and may flatter a timing. Suppressions (Rust):
+  Hyprland p95 key to overlay 41.6 ms (load 1.4). Live, `1df3430`: median 54, p95 78.5 ms. Live, `9c93eb0`: load 1.4 to
+  2.1, 21 openings, median 21.1, p95 32.0 ms; quiet machine (load ≤ 0.6), 30 openings, median 29.4, p95 51.2, worst
+  54.0 ms, almost all of it Hyprland's copy (12–47 ms). With the GPU's minimum clock at 300, 700, 1050 MHz (root, put
+  back): p95 55.4, 43.6, 33.8 ms (300 ran first in each round, so part is order). First opening after start 20 to
+  60 ms, 97.8 once. Suppressions (Rust):
   `unsafe_code` in `gpu.rs` (libgbm, GTK's DMA-BUF builder) and `record.rs` (PR_SET_PDEATHSIG);
   `examples/copy_probe.rs` allows `unwrap_used`, `expect_used`, `print_stdout`, `missing_docs`. **Open:** the live
-  p95 on a quiet machine (load ≤ 0.6, budget 50 ms), the first opening included; the other surfaces re-measured so.
+  p95 on a quiet machine (load ≤ 0.6, budget 50 ms), the first opening included: an unprivileged GPU boost is being tried; the other surfaces re-measured so.
 - **The orb stops when not seen** (owner, 2026-11-24): no frame while its output is off, the session is locked or a
   fullscreen window covers it (`neodesk_services::compositor::sight`); one frame already under way may still be
-  drawn. Unseen 0.07–0.2 % CPU and under 1 wakeup/s, seen 2–5 % and 87–102/s. Live: frames frozen with the screen
+  drawn. Unseen 0.07–0.2 % CPU and under 1 wakeup/s, seen 2–5 % and 87–102/s. **Open:** the cost while seen is not reduced
+  (owner's request), and the earlier idle probe ran at scale 1, not the owner's 2560×1600 at scale 2 with two
+  monitors; the spread it showed (1.4–5.75 %, once 20 %) is unexplained. Live: frames frozen with the screen
   off, resumed with it on.
 - **Glass on a light backdrop** (2026-11-23, AC-GLASS-1): an audit of every surface and state on a nested Hyprland
   with the owner's blur (`tests/ui/test_glass.py`, `reports/glass-audit.json`, drills `glass-*`). The power menu is
   frosted (a deliberate difference from fuzzel, owner); the goldens of All applications and the launcher's results
   were regenerated from the reference. `glass_blur` starts at 10, the lowest that frosts (9 and below clear on
-  Hyprland 0.57.1), lower values read as 10 with a warning; checked controls take the theme's accent.
+  Hyprland 0.57.1 at the owner's blur size 10, the only one proven), lower values read as 10 with a warning; checked controls take the theme's accent.
 - **Defects found live, closed** (2026-11-23 and 24): Display's Brightness shows only for the screen its backlight
   lights; Keep awake is one setting across the bar and Settings (the unit `keep-awake.service`); Settings' idle
   commands named `dpms("off")`, which Hyprland 0.57 reads as a toggle, so waking a lit screen turned it off (both

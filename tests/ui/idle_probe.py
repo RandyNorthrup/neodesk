@@ -2,7 +2,8 @@
 
 ``python -m tests.ui.idle_probe [--outputs 1|2] [--seconds S] [--perf FILE] [--build debug|release]`` starts the
 native desktop process on the headless compositor on this machine's GPU (``harness.RENDER_NODE``), the first output
-as the owner's laptop (2560 x 1600 at scale 2) and, with two, a second as their Acer (1920 x 1080 at scale 1), waits
+the harness default (1280 x 800 at scale 1, not the owner's scale 2) and, with two, one as their Acer
+(1920 x 1080 at scale 1), waits
 for an idle machine, lets the start-up work finish, then measures over S seconds: CPU and wakeups (context switches)
 of the process, each of its threads, and its children (``shell_measure.cpu_and_switches``), and how often each layer
 surface commits (Wayland's request log, ``WAYLAND_DEBUG``). With ``--perf`` it also records the process's user and

@@ -451,7 +451,7 @@ def test_brightness_shows_only_for_the_screen_it_lights(tmp_path: Path) -> None:
 
     With the Acer V226HQL on DP-1 chosen, a Brightness row read as the Acer's brightness and changed the laptop's.
     The native process only: once a menu of the Python reference's has been used from the keyboard, its accessibility
-    tree no longer answers and the host stops serving requests (GTK 4.24.1's accessibility root, docs/native/shell.md);
+    tree no longer answers and the host stops serving requests (the cause was not found: an open question);
     the reference's row is proven in-process (settings_behaviour.py, "a row shown only for some screens").
     """
     lit = lit_by_this_computer()
