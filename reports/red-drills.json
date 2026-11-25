@@ -6496,17 +6496,16 @@
         "-k",
         "1-light"
       ],
-      "expected": "selected sidebar item text \\(TextFillColorPrimaryBrush\\)",
+      "expected": "selected row text \\(TextFillColorPrimaryBrush\\)",
       "baseline_exit": 0,
       "mutated_sha256": "bc34cd1e83da5e93104454d6e5817c4ff7aba89eeb39d9ee92177b1e19b13b81",
       "mutated_exit": 1,
-      "observed": null,
+      "observed": "selected row text (TextFillColorPrimaryBrush)",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": "a: not any(\"explorer-menu-item\" in b[\"classes\"] for b in explorer.boxes()))\n            menu_by_pointer(c)\n            explorer.key(\"Escape\")\n            assert explorer.wait(lambda: not any(\"explorer-menu-item\" in b[\"classes\"] for b in explorer.boxes()))\n            # a finished job in the status center: a copy\n            explorer.key(\"c\", \"ctrl\")\n            explorer.go(explorer.home / \"Music\")\n            wait_title(explorer, \"Music\")\n            explorer.key(\"v\", \"ctrl\")\n            assert explorer.wait((explorer.home / \"Music\" / \"notes.md\").exists)\n            press(explorer, next(b for b in Screen(explorer).many(\"explorer-nav-button\") if b.data[\"node\"] == \"menubutton\"))\n            assert explorer.wait(lambda: any(\"finished\" in b[\"classes\"] for b in explorer.boxes()))\n            status_center(c)\n            not_ringed(\n                c,\n                \"Clear completed\",\n                Screen(explorer).one(\"explorer-status-clear\"),\n                \"ButtonBackground\",\n                \"AcrylicBackgroundFillColorDefaultBrush-TintColor\",\n            )\n            explorer.key(\"Escape\")\n            explorer.key(\"v\", \"ctrl\")  # once more: a clash\n            assert explorer.wait(lambda: \"Conflicting file name\" in explorer.titles())\n            conflict_dialog(c)\n            explorer.key(\"Escape\")\n            assert explorer.wait(lambda: \"Conflicting file name\" not in explorer.titles())\n            explorer.go(documents)\n            wait_title(explorer, \"Documents\")\n            select(explorer, \"notes\")\n            explorer.key(\"Return\", \"alt\")\n            assert explorer.wait(lambda: \"notes.md Properties\" in explorer.titles())\n            properties(c)\n            explorer.key(\"Escape\")\n            assert explorer.wait(lambda: explorer.titles() == [\"Documents - File Explorer\"])\n            select(explorer, \"notes\")\n            explorer.key(\"Delete\")\n            assert explorer.wait(lambda: \"Delete item\" in explorer.titles())\n            delete_dialog(c)\n>           assert not c.wrong, f\"{len(c.wrong)} of {c.count} differ from the spec:\\n\" + \"\\n\".join(c.wrong)\nE           AssertionError: 1 of 234 differ from the spec:\nE             selected row's name text (TextFillColorPrimaryBrush): [255, 255, 255] 1.00, spec [0, 0, 0] 0.8941\nE           assert not [\"selected row's name text (TextFillColorPrimaryBrush): [255, 255, 255] 1.00, spec [0, 0, 0] 0.8941\"]\nE            +  where [\"selected row's name text (TextFillColorPrimaryBrush): [255, 255, 255] 1.00, spec [0, 0, 0] 0.8941\"] = <tests.ui.test_explorer_look.Check object at 0x7fae65b96660>.wrong\n\ntests/ui/test_explorer_look.py:698: AssertionError\n----------------------------- Captured stdout call -----------------------------\nSpiRegistry daemon is running with well-known name - org.a11y.atspi.Registry\n=========================== short test summary info ============================\nFAILED tests/ui/test_explorer_look.py::test_core_surfaces_match_the_look_spec[1-light]\n1 failed, 5 deselected in 19.22s\n",
-      "seconds": 58.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "ok": true,
+      "seconds": 308.4,
+      "source_revision": "1092b86d8d92b9842df553f67df192fb58ec8ca0"
     },
     "explorer-menu-arrow-keys": {
       "name": "explorer-menu-arrow-keys",
@@ -6740,14 +6739,13 @@
       "expected": "one message",
       "baseline_exit": 0,
       "mutated_sha256": "88a53ac3a8cc77e08d9ec29333947c373597cf343c345ed9f06ec74af1256950",
-      "mutated_exit": 0,
-      "observed": null,
+      "mutated_exit": 1,
+      "observed": "one message",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": ".                                                                        [100%]\n1 passed, 3 deselected in 5.22s\n",
-      "seconds": 15.2,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "ok": true,
+      "seconds": 22.5,
+      "source_revision": "1092b86d8d92b9842df553f67df192fb58ec8ca0"
     },
     "explorer-narrow-sidebar": {
       "name": "explorer-narrow-sidebar",
@@ -6858,17 +6856,16 @@
         "-k",
         "keyboard_after and command"
       ],
-      "expected": "nor marks another place",
+      "expected": "the sidebar marks the place",
       "baseline_exit": 0,
-      "mutated_sha256": "ae39046d1b364c4855706e82397e9243f546023bb13b8b1c6c5bb4516a738ff4",
-      "mutated_exit": 0,
-      "observed": null,
+      "mutated_sha256": "cf891dfea0e14746c33296ff3c712e4bc42a61586339a25afd415a13fca26b01",
+      "mutated_exit": 1,
+      "observed": "the sidebar marks the place",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": ".                                                                        [100%]\n1 passed, 24 deselected in 64.19s (0:01:04)\n",
-      "seconds": 191.6,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "ok": true,
+      "seconds": 244.0,
+      "source_revision": "1092b86d8d92b9842df553f67df192fb58ec8ca0"
     },
     "explorer-sidebar-over-content": {
       "name": "explorer-sidebar-over-content",
