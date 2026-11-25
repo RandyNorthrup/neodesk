@@ -62,6 +62,10 @@ path = "crates/neodesk-explorer/src/properties.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/ring.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/services.rs"
 licence = "MIT"
 
