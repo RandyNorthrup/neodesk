@@ -59,6 +59,7 @@ def test_the_package_installs_the_program_unit_and_entry() -> None:
     icons = (ROOT / "crates" / "neodesk-explorer" / "src" / "icons.rs").read_text(encoding="utf-8")
     assert 'const INSTALLED: &str = "../share/neodesk/explorer/icons";' in icons
     assert '"$pkgdir/usr/share/neodesk/explorer/icons/hicolor/scalable/actions"' in text
+    assert "find hicolor -name '*.png'" in text, "the sections' pictures, at their sizes"
 
 
 def test_the_package_claims_no_file_manager_service() -> None:

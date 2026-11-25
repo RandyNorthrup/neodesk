@@ -134,8 +134,10 @@ pub fn of_folder(uri: &str) -> gio::Icon {
 
 /// Files' Home picture (`SidebarSectionIcons.For(SectionType.Home)`).
 pub const HOME: &str = "explorer-section-home";
-/// Fluent's pin, for the Pinned section.
+/// Its picture of the Pinned section.
 pub const PINNED: &str = "explorer-section-pinned";
+/// Its picture of the Drives section.
+pub const DRIVES: &str = "explorer-section-drives";
 
 /// Remove the light copy of the desktop's theme that a version of 2026-11-25 made in `cache`.
 pub fn remove_made(cache: &Path) {

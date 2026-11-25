@@ -284,8 +284,6 @@ FLUENT_ICONS = Upstream(
         "assets/Folder Open/SVG/ic_fluent_folder_open_16_regular.svg",
         "assets/Window Console/SVG/ic_fluent_window_console_20_regular.svg",
         "assets/Grid/SVG/ic_fluent_grid_16_regular.svg",
-        "assets/Home/SVG/ic_fluent_home_32_color.svg",
-        "assets/Pin/SVG/ic_fluent_pin_32_color.svg",
         "assets/Star/SVG/ic_fluent_star_32_color.svg",
     ),
 )

@@ -62,9 +62,7 @@ pub struct Sidebar {
     place: RefCell<Option<Place>>,
 }
 
-/// Files' own picture for Drives is not used: no licence is stated for it, and it is not Fluent's. The file icons' drive
-/// is; Files has no Favorites section.
-const DRIVES_ICON: &str = "drive-harddisk";
+/// Files has no Favorites section: Fluent's star.
 const FAVORITES_ICON: &str = "explorer-section-favorites";
 
 /// The class of the item that is where the window is.
@@ -260,7 +258,7 @@ impl Sidebar {
                 }
             }
         }
-        add(header(DRIVES_ICON, strings::DRIVES, folded.contains(strings::DRIVES)), None);
+        add(header(icons::DRIVES, strings::DRIVES, folded.contains(strings::DRIVES)), None);
         if !folded.contains(strings::DRIVES) {
             for (index, drive) in services.drives.borrow().iter().enumerate() {
                 let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();

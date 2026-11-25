@@ -2310,16 +2310,6 @@
    "size": "32",
    "source": "assets/Star/SVG/ic_fluent_star_32_color.svg"
   },
-  "explorer-section-home.svg": {
-   "role": "home",
-   "size": "32",
-   "source": "assets/Home/SVG/ic_fluent_home_32_color.svg"
-  },
-  "explorer-section-pinned.svg": {
-   "role": "pinned",
-   "size": "32",
-   "source": "assets/Pin/SVG/ic_fluent_pin_32_color.svg"
-  },
   "explorer-selectall-filled-symbolic.svg": {
    "drawing": "FilledIconData",
    "key": "App.ThemedIcons.SelectAll",
@@ -3975,6 +3965,83 @@
    "key": "App.ThemedIcons.Zip",
    "size": "16",
    "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  }
+ },
+ "pictures": {
+  "hicolor/16x16/actions/explorer-section-drives.png": {
+   "licence": "MIT",
+   "size": "16",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-100.png"
+  },
+  "hicolor/16x16/actions/explorer-section-home.png": {
+   "licence": "MIT",
+   "size": "16",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-100.png"
+  },
+  "hicolor/16x16/actions/explorer-section-pinned.png": {
+   "licence": "MIT",
+   "size": "16",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-100.png"
+  },
+  "hicolor/20x20/actions/explorer-section-drives.png": {
+   "licence": "MIT",
+   "size": "20",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-125.png"
+  },
+  "hicolor/20x20/actions/explorer-section-home.png": {
+   "licence": "MIT",
+   "size": "20",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-125.png"
+  },
+  "hicolor/20x20/actions/explorer-section-pinned.png": {
+   "licence": "MIT",
+   "size": "20",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-125.png"
+  },
+  "hicolor/24x24/actions/explorer-section-drives.png": {
+   "licence": "MIT",
+   "size": "24",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-150.png"
+  },
+  "hicolor/24x24/actions/explorer-section-home.png": {
+   "licence": "MIT",
+   "size": "24",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-150.png"
+  },
+  "hicolor/24x24/actions/explorer-section-pinned.png": {
+   "licence": "MIT",
+   "size": "24",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-150.png"
+  },
+  "hicolor/32x32/actions/explorer-section-drives.png": {
+   "licence": "MIT",
+   "size": "32",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-200.png"
+  },
+  "hicolor/32x32/actions/explorer-section-home.png": {
+   "licence": "MIT",
+   "size": "32",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-200.png"
+  },
+  "hicolor/32x32/actions/explorer-section-pinned.png": {
+   "licence": "MIT",
+   "size": "32",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-200.png"
+  },
+  "hicolor/64x64/actions/explorer-section-drives.png": {
+   "licence": "MIT",
+   "size": "64",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-400.png"
+  },
+  "hicolor/64x64/actions/explorer-section-home.png": {
+   "licence": "MIT",
+   "size": "64",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-400.png"
+  },
+  "hicolor/64x64/actions/explorer-section-pinned.png": {
+   "licence": "MIT",
+   "size": "64",
+   "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-400.png"
   }
  }
 }

@@ -28,13 +28,12 @@ Windows may use; Fluent UI System Icons (MIT, the same family, decision Q5) has 
 ``explorer-caption-{minimise,maximise,restore,close}-symbolic.svg``; and the two Segoe glyphs Files' breadcrumb bar
 draws, ``explorer-glyph-{chevron,more}-symbolic.svg``.
 
-**Colour pictures.** Files draws the sidebar's sections and Home with pictures of its own
-(``Assets/FluentIcons/SidebarSections/*.png``), which no file or notice of Files gives a licence for. Home's is Fluent
-UI System Icons' ``home_32_color`` drawn at each size (its 64 px picture differs by 0.4 of 255 on average), and is
-taken from there (MIT); Pinned's is ``pin_32_color`` with a grey shaft, and Fluent's own is used instead.
-``star_32_color`` is for Favorites, a section Files does not have. The others (a drive, and recoloured shapes) are not
-Fluent's and are not used. Copied as they are: ``explorer-section-{home,pinned,favorites}.svg``, full colour, not
-symbolic.
+**Pictures.** The sidebar's sections and Home are Files' own pictures (``SidebarSectionIcons.cs``:
+``Assets/FluentIcons/SidebarSections/{Home,Pinned,Drives}.scale-{100…400}.png``, 16 to 64 px), copied byte for byte to
+``hicolor/<size>x<size>/actions/explorer-section-<name>.png``. Files' repository is MIT (``LICENSE-MPL`` covers the
+files that say so); no separate notice is given for each picture. The ``-Black`` and ``-White`` ones are for Windows'
+high contrast, which File Explorer does not have. Favorites, a section Files does not have, has Fluent UI System Icons'
+``star_32_color`` (MIT), copied as it is: ``explorer-section-favorites.svg``.
 
 Each SVG carries its licence notice and source in a comment. ``icons/index.json`` lists every icon with its source.
 The output is deterministic; ``tests/integration/test_files_icons.py`` regenerates it and requires the committed
@@ -101,12 +100,14 @@ GLYPHS = {
     "terminal": "assets/Window Console/SVG/ic_fluent_window_console_20_regular.svg",
     "viewall": "assets/Grid/SVG/ic_fluent_grid_16_regular.svg",
 }
-# The colour pictures of the sidebar's sections.
-SECTIONS = {
-    "home": "assets/Home/SVG/ic_fluent_home_32_color.svg",
-    "pinned": "assets/Pin/SVG/ic_fluent_pin_32_color.svg",
-    "favorites": "assets/Star/SVG/ic_fluent_star_32_color.svg",
-}
+# The sidebar's sections: Files' pictures at each of its scales (percent: pixels of a 16 px one), and Fluent's star.
+PICTURES = "src/Files.App/Assets/FluentIcons/SidebarSections/{name}.scale-{scale}.png"
+PICTURE_NAMES = ("Home", "Pinned", "Drives")
+PICTURE_SCALES = {100: 16, 125: 20, 150: 24, 200: 32, 400: 64}
+PICTURE_FILE = "hicolor/{size}x{size}/actions/explorer-section-{name}.png"
+PICTURE_LICENCE = "MIT"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+SECTIONS = {"favorites": "assets/Star/SVG/ic_fluent_star_32_color.svg"}
 SECTION_NAME = "explorer-section-{role}.svg"
 SVG = "http://www.w3.org/2000/svg"
 DECLARATIONS = re.compile(rb"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
@@ -385,7 +386,7 @@ def caption_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
 
 
 def section_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
-    """The sidebar sections' colour pictures from Fluent UI System Icons, as they are, with their notice."""
+    """Favorites' colour picture from Fluent UI System Icons, as it is, with its notice."""
     files: dict[str, tuple[str, dict[str, str]]] = {}
     for role, source in SECTIONS.items():
         data = (fluent / source).read_bytes()
@@ -395,6 +396,22 @@ def section_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
         text = '<?xml version="1.0" encoding="UTF-8"?>\n' + notices + data.decode("utf-8").strip() + "\n"
         files[SECTION_NAME.format(role=role)] = (text, {"source": source, "role": role, "size": size})
     return files
+
+
+def pictures(files: Path) -> dict[str, tuple[bytes, dict[str, str]]]:
+    """Files' own pictures of the sidebar's sections: path below ``icons`` → (the file, its index entry)."""
+    found: dict[str, tuple[bytes, dict[str, str]]] = {}
+    for name in PICTURE_NAMES:
+        for scale, size in PICTURE_SCALES.items():
+            source = PICTURES.format(name=name, scale=scale)
+            data = (files / source).read_bytes()
+            width, height = (int.from_bytes(data[at : at + 4], "big") for at in (16, 20))  # IHDR
+            if not data.startswith(PNG_SIGNATURE) or (width, height) != (size, size):
+                msg = f"{source}: not a {size} px PNG"
+                raise IconError(msg)
+            entry = {"source": source, "licence": PICTURE_LICENCE, "size": str(size)}
+            found[PICTURE_FILE.format(size=size, name=name.lower())] = (data, entry)
+    return found
 
 
 def build(files: Path, fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
@@ -410,7 +427,7 @@ def build(files: Path, fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
     return made
 
 
-def render_index(made: dict[str, tuple[str, dict[str, str]]]) -> str:
+def render_index(made: dict[str, tuple[str, dict[str, str]]], drawn: dict[str, tuple[bytes, dict[str, str]]]) -> str:
     """The icon index: each file's source, and the class mapping."""
     index = {
         "about": {
@@ -425,6 +442,7 @@ def render_index(made: dict[str, tuple[str, dict[str, str]]]) -> str:
             },
         },
         "icons": {name: entry for name, (_, entry) in sorted(made.items())},
+        "pictures": {path: entry for path, (_, entry) in sorted(drawn.items())},
     }
     return json.dumps(index, indent=1, sort_keys=True) + "\n"
 
@@ -450,20 +468,25 @@ def alt_palette(files: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write(made: dict[str, tuple[str, dict[str, str]]], palette: str) -> None:
-    """Replace the icon folder's contents with ``made``, its index and the Alt layers' palette."""
-    shutil.rmtree(ACTIONS, ignore_errors=True)
+def write(
+    made: dict[str, tuple[str, dict[str, str]]], drawn: dict[str, tuple[bytes, dict[str, str]]], palette: str
+) -> None:
+    """Replace the icon folder's contents with ``made`` and ``drawn``, the index and the Alt layers' palette."""
+    shutil.rmtree(ICONS / "hicolor", ignore_errors=True)
     ACTIONS.mkdir(parents=True)
+    for path, (data, _) in sorted(drawn.items()):
+        (ICONS / path).parent.mkdir(parents=True, exist_ok=True)
+        (ICONS / path).write_bytes(data)
     for name, (text, _) in sorted(made.items()):
         (ACTIONS / name).write_text(text, encoding="utf-8")
-    INDEX.write_text(render_index(made), encoding="utf-8")
+    INDEX.write_text(render_index(made, drawn), encoding="utf-8")
     PALETTE.write_text(palette, encoding="utf-8")
 
 
 def main() -> None:
     """Fetch the pinned sources if needed and write the icons."""
     files = reference.ensure(reference.FILES)
-    write(build(files, reference.ensure(reference.FLUENT_ICONS)), alt_palette(files))
+    write(build(files, reference.ensure(reference.FLUENT_ICONS)), pictures(files), alt_palette(files))
 
 
 if __name__ == "__main__":
