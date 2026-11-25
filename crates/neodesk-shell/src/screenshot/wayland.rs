@@ -521,7 +521,7 @@ fn trace_began(copying: &Copying, stamp: Duration) {
             );
         }
         None => {
-            glib::g_message!("neodesk-shell", "trace screenshot {output}: the compositor's time is on another clock")
+            glib::g_message!("neodesk-shell", "trace screenshot {output}: the compositor's time is on another clock");
         }
     }
 }

@@ -343,7 +343,8 @@ openings the p95 is the worse of the two with the boost. The nested figures abov
 
 With the boost a copy is: asked to queued, median 13.7 ms (4.0 to 34.3); queued to `ready`, median 6.7 (5.8 to 12.3);
 `ready` to after-paint, median 5.2, p95 13.7. The GPU's part is steady; what varies is before Hyprland queues the copy.
-It is not a wait for the display in general: from Hyprland's offer to the queueing the median is 11.2 ms, the quartiles
+With `NEODESK_TRACE` the trace says when Hyprland began the copy, its redraw and commit done (the time its `ready`
+carries), so the two can be told apart; not yet measured live. It is not a wait for the display in general: from Hyprland's offer to the queueing the median is 11.2 ms, the quartiles
 10.4 and 13.1 (a wait for a refresh would spread over 0 to 16.7), and where those 11 ms go is not known. Seven of the 48
 took 21.5 to 30.2 instead, and every opening over 40 ms is one of them; the builds have as many (seven copies over 33 ms
 without). Likely, not shown: a frame was in flight, and Aquamarine 0.16.0 begins none until its page flip is done
@@ -369,7 +370,13 @@ included.
 and 25, one and the same stack). A share still counted as running when `exit()` destroys the screenshare manager posts
 its end to the event socket `CCompositor::cleanup` has already destroyed (`exit`, `~CScreenshareSession`, `stop`,
 `screenshareEvents`, `CSocket2::postEvent` on null). It is after everything else is done and after Hyprland has told its
-watchdog it is ending, so nothing is lost and it is not started again; a client that exits does not cause it.
+watchdog it is ending, so nothing is lost and it is not started again. It takes a share that outlives its client
+(wlr-screencopy's and toplevel export's: the process's own; ext-image-copy-capture's, `grim`'s, ends with it), and
+Hyprland's exit: a client that exits does not cause it. Measured 2026-11-25 (reports/screenshot-kill-test.json, one nested
+Hyprland a run, debug build): the process was killed (SIGKILL) 130 times during a whole-screen copy, 20 times before the
+copy was queued on the GPU, 54 while it was and 56 after it was ready; Hyprland answered after each and was the same
+process throughout. A window's copy was not killed that way. The tests' nest waits 0.6 s before it stops Hyprland, and
+fails when Hyprland crashed.
 
 A key more than 15 s after the last had been 60 to 100 ms: GTK's renderer drops what it made and has not used for 15 s,
 its GL programs too, so the toolbar's first frame made seven again (`GSK_DEBUG=shaders`); the process now has it keep

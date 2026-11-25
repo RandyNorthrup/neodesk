@@ -14,6 +14,7 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import time
 from dataclasses import dataclass
@@ -60,6 +61,11 @@ QUIET = {
 START_S = 20.0
 POLL_S = 0.05
 CLAMP_SOCKET = "wayland-clamp"
+# A workaround for Hyprland 0.57.1's own defect: as it exits within 500 ms of a wlr-screencopy or toplevel-export copy,
+# a share it still counts as running posts its end to the event socket already destroyed, and it crashes
+# (docs/native/shell.md). The clients of a nest are stopped before it is, so this long after that no share is running.
+SHARES_ENDED_S = 0.6
+CRASHES = (-signal.SIGSEGV, -signal.SIGABRT, -signal.SIGBUS)
 
 
 @dataclass(frozen=True)
@@ -142,12 +148,16 @@ def nested_hyprland(workdir: Path, extra: str = "") -> Iterator[Nest]:
                     time.sleep(POLL_S)
                 yield nest
             finally:
+                time.sleep(SHARES_ENDED_S)
                 process.terminate()
                 try:
                     process.wait(timeout=START_S)
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+            if process.returncode in CRASHES:
+                msg = f"the nested Hyprland crashed (signal {-process.returncode}); see {workdir / 'hyprland.log'}"
+                raise RuntimeError(msg)
 
 
 def _answers(nest: Nest) -> bool:

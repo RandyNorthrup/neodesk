@@ -4037,6 +4037,15 @@ DRILLS = [
         r"overflow when adding durations",
     ),
     Drill(
+        "nest-waits-out-hyprlands-crash-at-exit",
+        "a nested Hyprland is stopped only once no share is running, and its crash fails the test",
+        "tests/ui/hyprland_nest.py",
+        "                time.sleep(SHARES_ENDED_S)\n",
+        "",
+        _pytest("tests/ui/test_shell_screenshot.py", "-k", "right_after_a_copy"),
+        r"the nested Hyprland crashed \(signal 11\)",
+    ),
+    Drill(
         "screenshot-gpu-caches-kept",
         "GTK keeps what the drawings made ahead made: a key long after start compiles no GL program in its frame",
         "crates/neodesk-shell/src/main.rs",

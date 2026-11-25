@@ -980,6 +980,19 @@ def test_the_trace_splits_a_copy_where_hyprland_began_it(tmp_path: Path) -> None
         assert "on another clock" not in shell.output()
 
 
+def test_a_nest_stopped_right_after_a_copy_does_not_crash(tmp_path: Path) -> None:
+    """Hyprland 0.57.1 crashes as it exits within 500 ms of a copy: the nest waits that out, and says it if not.
+
+    The process is killed as soon as its copy is made: nothing else comes between the copy and the nest's end. (A copy
+    by ``grim`` does not do it: it uses another protocol, whose share ends with the client.)
+    """
+    with running(tmp_path, "", hyprland="", a11y=False, extra_env={"NEODESK_TRACE": "1"}) as shell:
+        assert wait_for(lambda: spares(shell) == 1), status(shell)
+        shell.neodesk("screenshot", "screen")
+        assert wait_for(lambda: COPIED.search(shell.output()) is not None), shell.output()
+        shell.process.kill()
+
+
 def test_the_key_reaches_the_overlay_within_50_ms_every_time(tmp_path: Path, wallpaper: Path) -> None:
     require_idle("the key-to-overlay time")
     with running(tmp_path, config(wallpaper), gpu=True) as shell:
