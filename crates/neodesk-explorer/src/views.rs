@@ -15,6 +15,7 @@ use neodesk_explorer_core::item::{Item, THUMBNAIL_ATTRIBUTES, thumbnail_path};
 use neodesk_explorer_core::options::SortOption;
 use neodesk_explorer_core::size::{self, SizeUnit};
 
+use crate::clock::{self, Clock};
 use crate::model::item_of;
 use crate::strings;
 
@@ -57,10 +58,22 @@ pub struct Column {
     pub sort: SortOption,
     /// The text of a cell.
     pub text: fn(&Item, Moment) -> String,
+    /// The moment a cell's text is of (Unix seconds), for a column of dates.
+    pub when: Option<fn(&Item) -> Option<i64>>,
     /// Whether it takes the spare width.
     pub expand: bool,
     /// Its width at first.
     pub width: i32,
+}
+
+/// Wrap `label`, at any character if it must (a name or a path may be one long word), and never show a character it
+/// does not have: Pango would end the line with a hyphen.
+pub fn wraps(label: &gtk::Label) {
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    let attributes = gtk::pango::AttrList::new();
+    attributes.insert(gtk::pango::AttrInt::new_insert_hyphens(false));
+    label.set_attributes(Some(&attributes));
 }
 
 fn date(value: Option<i64>, now: Moment) -> String {
@@ -86,6 +99,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
         title: strings::NAME,
         sort: SortOption::Name,
         text: |i, _| i.name.clone(),
+        when: None,
         expand: true,
         width: NAME_WIDTH,
     };
@@ -93,6 +107,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
         title: strings::DATE_MODIFIED,
         sort: SortOption::DateModified,
         text: |i, now| date(i.modified, now),
+        when: Some(|i| i.modified),
         expand: false,
         width: DATE_WIDTH,
     };
@@ -100,6 +115,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
         title: strings::TYPE,
         sort: SortOption::FileType,
         text: |i, _| i.type_name.clone(),
+        when: None,
         expand: false,
         width: TYPE_WIDTH,
     };
@@ -107,6 +123,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
         title: strings::SIZE,
         sort: SortOption::Size,
         text: |i, _| size_text(i),
+        when: None,
         expand: false,
         width: SIZE_WIDTH,
     };
@@ -118,6 +135,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
                 title: strings::ORIGINAL_PATH,
                 sort: SortOption::OriginalFolder,
                 text: |i, _| i.trash.as_ref().map(|t| parent_of(&t.original_path)).unwrap_or_default(),
+                when: None,
                 expand: false,
                 width: PATH_WIDTH,
             },
@@ -125,6 +143,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
                 title: strings::DATE_DELETED,
                 sort: SortOption::DateDeleted,
                 text: |i, now| date(i.trash.as_ref().and_then(|t| t.deleted), now),
+                when: Some(|i| i.trash.as_ref().and_then(|t| t.deleted)),
                 expand: false,
                 width: DATE_WIDTH,
             },
@@ -137,6 +156,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
                 title: strings::PATH,
                 sort: SortOption::Path,
                 text: |i, _| i.location.clone(),
+                when: None,
                 expand: false,
                 width: PATH_WIDTH,
             },
@@ -161,6 +181,8 @@ pub fn icon_for(item: &Item) -> gio::Icon {
 
 /// What a bound row needs from its owner.
 pub trait RowHost: 'static {
+    /// Keeps the dates shown true.
+    fn clock(&self) -> Rc<Clock>;
     /// The URI being renamed in place, if any.
     fn renaming(&self) -> Option<String>;
     /// The new name typed for `item` (None: renaming was cancelled). `by_key`: Enter or Escape ended it, so the items
@@ -317,25 +339,38 @@ fn rename_entry<H: RowHost>(label: &gtk::Label, list_item: &gtk::ListItem, host:
 fn text_factory<H: RowHost>(
     host: &Rc<H>,
     text: fn(&Item, Moment) -> String,
-    numeric: bool,
+    when: Option<fn(&Item) -> Option<i64>>,
 ) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(host);
+    let clock = host.clock();
     factory.connect_setup(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let label = gtk::Label::new(None);
-        label.set_xalign(if numeric { 1.0 } else { 0.0 });
+        label.set_xalign(0.0); // Files' columns all are, sizes too (DetailsLayoutRowPanel.cs: a TextBlock's default)
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.add_css_class("explorer-detail-cell");
         row_gestures(label.upcast_ref(), list_item, &weak);
         list_item.set_child(Some(&label));
+        if let Some(when) = when {
+            let weak_item = list_item.downgrade();
+            clock.keep(&label, move |label, now| {
+                let item = weak_item.upgrade().as_ref().and_then(bound_item)?;
+                clock::say(label, &text(&item, now));
+                when(&item).map(Moment::local)
+            });
+        }
     });
+    let clock = host.clock();
     factory.connect_bind(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let (Some(item), Some(label)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Label>()) else {
             return;
         };
         label.set_text(&text(&item, Moment::now()));
+        if when.is_some() {
+            clock.wake();
+        }
         label.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
     });
     factory
@@ -355,11 +390,8 @@ pub fn details<H: RowHost>(
     view.update_property(&[gtk::accessible::Property::Label(strings::DETAILS)]);
     let mut made = Vec::new();
     for (index, column) in columns(kind).into_iter().enumerate() {
-        let factory = if index == 0 {
-            name_factory(host, DETAILS_ICON)
-        } else {
-            text_factory(host, column.text, column.sort == SortOption::Size)
-        };
+        let factory =
+            if index == 0 { name_factory(host, DETAILS_ICON) } else { text_factory(host, column.text, column.when) };
         let made_column = gtk::ColumnViewColumn::new(Some(column.title), Some(factory));
         made_column.set_resizable(true);
         made_column.set_expand(column.expand);
@@ -415,8 +447,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
         image.add_css_class("explorer-grid-picture");
         image.set_size_request(GRID_TILE_WIDTH, GRID_TILE_WIDTH); // with its margin (`explorer.css`)
         let label = gtk::Label::new(None);
-        label.set_wrap(true);
-        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        wraps(&label);
         label.set_lines(GRID_LABEL_LINES);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.set_justify(gtk::Justification::Center);

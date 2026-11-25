@@ -11,6 +11,7 @@
 mod app;
 mod boxes;
 mod chrome;
+mod clock;
 mod dialogs;
 mod home;
 mod icons;
@@ -51,6 +52,8 @@ fn fail(message: &str) -> ExitCode {
 
 fn main() -> ExitCode {
     let started = ipc::boot_clock_now();
+    // first, while this is the only thread; a system whose allocator does not take it only keeps more memory
+    let _ = neodesk_core::memory::return_large_buffers();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let open: Option<Vec<String>> = match args.split_first() {
         Some((first, rest)) if first == OPEN => Some(rest.to_vec()),
@@ -111,7 +114,8 @@ fn main() -> ExitCode {
     let (shown, shared) = (display.clone(), Rc::downgrade(&services));
     let shade = move || {
         if let Some(services) = shared.upgrade() {
-            icons::follow_palette(&shown, services.palette.get() == services::Palette::Light);
+            let light = services.palette.get() == services::Palette::Light;
+            icons::follow_palette(&shown, light, &services.dirs.cache_dir(), &services.accent());
         }
     };
     shade();
@@ -119,6 +123,7 @@ fn main() -> ExitCode {
         if change == services::Change::Theme {
             shade();
         }
+        glib::ControlFlow::Continue
     });
     let explorer = app::Explorer::new(&app, Rc::clone(&services));
     let handlers = explorer.handlers();

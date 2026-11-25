@@ -9,8 +9,8 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gtk::gio;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 use neodesk_core::config;
 use neodesk_core::paths::XdgDirs;
 use neodesk_explorer_core::drives::{self, DriveInfo, LetterBook};
@@ -83,7 +83,7 @@ pub fn on_change(
     )
 }
 
-type Listener = Box<dyn Fn(Change)>;
+type Listener = Rc<dyn Fn(Change) -> glib::ControlFlow>;
 
 /// How long the last listing or search took to show, from its start: its first items on screen and all of them
 /// (AC-FILES-1-2, AC-FILES-1-5), in milliseconds.
@@ -259,19 +259,18 @@ impl Services {
         self.drives.replace(found);
     }
 
-    /// Be told about changes.
-    pub fn listen(&self, listener: impl Fn(Change) + 'static) {
-        self.listeners.borrow_mut().push(Box::new(listener));
+    /// Be told about changes, until `listener` says that what it told is gone.
+    pub fn listen(&self, listener: impl Fn(Change) -> glib::ControlFlow + 'static) {
+        self.listeners.borrow_mut().push(Rc::new(listener));
     }
 
     /// Tell everyone about a change.
     pub fn notify(&self, change: Change) {
         // listeners may register more (a new window): call a snapshot
-        let count = self.listeners.borrow().len();
-        for index in 0..count {
-            let listeners = self.listeners.borrow();
-            if let Some(listener) = listeners.get(index) {
-                listener(change);
+        let told = self.listeners.borrow().clone();
+        for listener in told {
+            if listener(change).is_break() {
+                self.listeners.borrow_mut().retain(|l| !Rc::ptr_eq(l, &listener));
             }
         }
     }

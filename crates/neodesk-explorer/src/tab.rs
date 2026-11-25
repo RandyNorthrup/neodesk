@@ -19,6 +19,7 @@ use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::search::Search;
 use neodesk_explorer_core::sorting::SortSettings;
 
+use crate::clock::Clock;
 use crate::model::ItemModel;
 use crate::services::{Services, on_change};
 use crate::strings;
@@ -34,6 +35,10 @@ const INDEX_LOG_SUFFIX: &str = "-wal";
 const SCREENFUL_UNSIZED: usize = 64;
 
 /// Changes a folder's monitor reports within this are applied together.
+/// The frames a list takes at most to show an item it is scrolled to.
+const SCROLL_FRAMES: u32 = 30;
+/// How far into an item its menu is shown, opened from the keyboard.
+const MENU_IN: f32 = 48.0;
 const FOLLOW_SETTLE: Duration = Duration::from_millis(50);
 
 /// How long typed letters add up to one name to jump to (VIEW-16), as Windows' type-ahead.
@@ -52,6 +57,8 @@ pub enum Layout {
 pub enum Event {
     /// It is somewhere else now (or its listing finished): the title, breadcrumbs and buttons follow.
     Moved,
+    /// Home is on screen and is to have the keyboard.
+    Home,
     /// The selection changed (the status bar and the toolbar follow).
     Selection,
     /// An item was opened (Enter, double click).
@@ -77,6 +84,8 @@ pub struct Tab {
     pub model: ItemModel,
     /// Their selection.
     pub selection: gtk::MultiSelection,
+    /// The dates shown.
+    clock: Rc<Clock>,
     scroller: gtk::ScrolledWindow,
     details: RefCell<Option<Details>>,
     grid: RefCell<Option<gtk::GridView>>,
@@ -109,6 +118,10 @@ pub struct Tab {
 }
 
 impl RowHost for Tab {
+    fn clock(&self) -> Rc<Clock> {
+        Rc::clone(&self.clock)
+    }
+
     fn renaming(&self) -> Option<String> {
         self.renaming.borrow().clone()
     }
@@ -156,8 +169,7 @@ impl Tab {
         scroller.add_css_class("explorer-layout");
         let message = gtk::Label::new(None);
         message.add_css_class("explorer-message");
-        message.set_wrap(true);
-        message.set_wrap_mode(gtk::pango::WrapMode::WordChar); // a long path is one word
+        views::wraps(&message);
         let page = gtk::Stack::new();
         page.set_hexpand(true);
         page.set_vexpand(true);
@@ -166,6 +178,7 @@ impl Tab {
         page.add_named(&message, Some("message"));
         let tab = Rc::new(Self {
             page,
+            clock: Clock::new(),
             model,
             selection,
             scroller,
@@ -209,15 +222,18 @@ impl Tab {
             }
             None
         });
-        let weak = Rc::downgrade(&tab);
-        tab.scroller.connect_map(move |_| {
-            let weak = weak.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(tab) = weak.upgrade() {
-                    tab.give_keys(); // a window shown after its items came
-                }
+        for shown in [tab.scroller.upcast_ref(), home] {
+            let weak = Rc::downgrade(&tab);
+            shown.connect_map(move |_| {
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(tab) = weak.upgrade() {
+                        tab.give_keys(); // a window shown after its items came
+                        tab.clock.wake();
+                    }
+                });
             });
-        });
+        }
         let weak = Rc::downgrade(&tab);
         tab.scroller.hadjustment().connect_page_size_notify(move |_| {
             if let Some(tab) = weak.upgrade() {
@@ -369,6 +385,7 @@ impl Tab {
             id.remove();
         }
         self.renaming.replace(None);
+        neodesk_core::memory::settle(); // the items of the place left are freed
         if *self.place.borrow() != place || self.model.len() == 0 {
             self.wants_keys.set(true); // a place gone to; F5 leaves the keyboard where it is
         }
@@ -380,6 +397,7 @@ impl Tab {
                 self.page.set_visible_child_name("home");
                 self.complete.set(true);
                 self.emit(Event::Moved);
+                self.give_keys();
             }
             Place::Folder(uri) => {
                 let kind = if place.is_trash() { Columns::RecycleBin } else { Columns::Folder };
@@ -404,11 +422,60 @@ impl Tab {
         }
     }
 
-    /// What a menu opened from the keyboard (Menu, Shift+F10) hangs from: the items' scrolled area (a widget whose
-    /// accessible children include the menu, so screen readers find it).
+    /// Where a menu opened from the keyboard (Menu, Shift+F10) is shown: below the selected item, or the top of the
+    /// items (nothing is selected). It hangs from the items' scrolled area (a widget whose accessible children include
+    /// the menu, so screen readers find it).
     #[must_use]
-    pub fn anchor(&self) -> gtk::Widget {
-        self.scroller.clone().upcast()
+    pub fn menu_place(&self) -> (gtk::Widget, f64, f64) {
+        let anchor: gtk::Widget = self.scroller.clone().upcast();
+        let Some(bounds) = self.selected_row().and_then(|row| row.compute_bounds(&anchor)) else {
+            return (anchor, 0.0, 0.0);
+        };
+        let x = (bounds.width() / 2.0).min(MENU_IN);
+        (anchor, f64::from(bounds.x() + x), f64::from(bounds.y() + bounds.height()))
+    }
+
+    /// The first selected row or tile in view.
+    fn selected_row(&self) -> Option<gtk::Widget> {
+        let view = self.view_widget()?;
+        let rows = match self.layout.get() {
+            Layout::Details => view.last_child()?, // the rows, below the header
+            Layout::Grid => view,
+        };
+        let (width, height) = (self.scroller.width(), self.scroller.height());
+        std::iter::successors(rows.first_child(), gtk::Widget::next_sibling)
+            .filter(|row| row.is_mapped() && row.state_flags().contains(gtk::StateFlags::SELECTED))
+            .find(|row| {
+                row.compute_bounds(&self.scroller).is_some_and(|b| {
+                    #[allow(clippy::cast_precision_loss)] // a widget's size
+                    let (w, h) = (width as f32, height as f32);
+                    b.x() < w && b.y() < h && b.y() + b.height() > 0.0
+                })
+            })
+    }
+
+    /// The selected item in view (it may have been scrolled away), then `go`.
+    pub fn show_selected(&self, go: impl FnOnce(&Tab) + 'static) {
+        let first = self.selected().first().and_then(|item| self.model.position_of(&item.uri));
+        if let (Some(position), None) = (first, self.selected_row()) {
+            self.scroll_to(position, gtk::ListScrollFlags::NONE);
+            let weak = self.me.borrow().clone();
+            let go = Cell::new(Some(go));
+            let waited = Cell::new(0);
+            self.page.add_tick_callback(move |_, _| {
+                let Some(tab) = weak.upgrade() else { return glib::ControlFlow::Break };
+                // the rows there are made and placed by one of the next frames' layouts
+                if tab.selected_row().is_none() && waited.replace(waited.get() + 1) < SCROLL_FRAMES {
+                    return glib::ControlFlow::Continue;
+                }
+                if let Some(go) = go.take() {
+                    go(&tab);
+                }
+                glib::ControlFlow::Break
+            });
+            return;
+        }
+        go(self);
     }
 
     /// Give the keyboard to the items.
@@ -423,6 +490,13 @@ impl Tab {
     /// typing somewhere else by now.
     fn give_keys(&self) {
         if !self.wants_keys.get() {
+            return;
+        }
+        if matches!(*self.place.borrow(), Place::Home) {
+            if self.page.child_by_name("home").is_some_and(|home| home.is_mapped()) {
+                self.wants_keys.set(false);
+                self.emit(Event::Home);
+            }
             return;
         }
         let Some(view) = self.view_widget().filter(WidgetExt::is_mapped) else { return };

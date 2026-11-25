@@ -79,6 +79,8 @@ pub struct Window {
     over: gtk::Overlay,
     dismiss: gtk::Box,
     minimal: Cell<bool>,
+    /// The sidebar is shown beside the content (Ctrl+B); a narrow window's shows it over the content instead.
+    sidebar_shown: Cell<bool>,
     center: Rc<StatusCenter>,
     pages: gtk::Stack,
     tabs: RefCell<Vec<Open>>,
@@ -158,6 +160,7 @@ impl Window {
             over,
             dismiss,
             minimal: Cell::new(false),
+            sidebar_shown: Cell::new(true),
             center,
             pages,
             tabs: RefCell::default(),
@@ -202,9 +205,9 @@ impl Window {
     fn follow(&self) {
         let weak = self.me.borrow().clone();
         self.services.listen(move |change| {
-            if let Some(window) = weak.upgrade() {
-                window.shared_changed(change);
-            }
+            let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
+            window.shared_changed(change);
+            glib::ControlFlow::Continue
         });
         let weak = self.me.borrow().clone();
         self.window.connect_maximized_notify(move |w| {
@@ -280,7 +283,7 @@ impl Window {
             self.over.remove_overlay(&sidebar);
             sidebar.remove_css_class(FLOATING);
             sidebar.set_halign(gtk::Align::Fill);
-            sidebar.set_visible(true);
+            sidebar.set_visible(self.sidebar_shown.get());
             self.paned.set_start_child(Some(&sidebar));
             self.dismiss.set_visible(false);
         }
@@ -420,6 +423,11 @@ impl Window {
     fn tab_event(&self, tab: &Rc<Tab>, event: tab::Event) {
         let is_current = self.tab().is_some_and(|t| Rc::ptr_eq(&t, tab));
         match event {
+            tab::Event::Home => {
+                if let Some(index) = self.index_of(tab).filter(|_| is_current) {
+                    self.tabs.borrow()[index].home.take_keys();
+                }
+            }
             tab::Event::Moved => {
                 if let Some(index) = self.index_of(tab) {
                     let tabs = self.tabs.borrow();
@@ -706,12 +714,19 @@ impl Window {
         let in_bin = tab.place().is_trash();
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let sources = Self::locations(&items);
+        let deleted = sources.clone();
         let weak = self.me.borrow().clone();
-        dialogs::confirm_delete(self.window.upcast_ref(), &names, permanently || in_bin, move |answer| {
-            let (Some(window), Some(permanently)) = (weak.upgrade(), answer) else { return };
-            let operation = if permanently { Operation::DeletePermanently } else { Operation::Trash };
-            window.run(Request::new(operation, sources.clone(), None));
-        });
+        dialogs::confirm_delete(
+            self.window.upcast_ref(),
+            &names,
+            sources.first(),
+            permanently || in_bin,
+            move |answer| {
+                let (Some(window), Some(permanently)) = (weak.upgrade(), answer) else { return };
+                let operation = if permanently { Operation::DeletePermanently } else { Operation::Trash };
+                window.run(Request::new(operation, deleted.clone(), None));
+            },
+        );
     }
 
     fn rename(&self, item: &Rc<Item>, name: &str) {
@@ -1222,6 +1237,7 @@ impl Window {
                 if w.minimal.get() {
                     w.show_sidebar(shown);
                 } else {
+                    w.sidebar_shown.set(shown);
                     sidebar.widget.set_visible(shown);
                 }
             }
@@ -1249,8 +1265,13 @@ impl Window {
                 }
             }
             if let Some(tab) = w.tab() {
-                let item = tab.selected().into_iter().next();
-                w.item_menu(item.as_deref(), &tab.anchor(), 0.0, 0.0);
+                let weak = Rc::downgrade(w);
+                tab.show_selected(move |tab| {
+                    let Some(window) = weak.upgrade() else { return };
+                    let item = tab.selected().into_iter().next();
+                    let (widget, x, y) = tab.menu_place();
+                    window.item_menu(item.as_deref(), &widget, x, y);
+                });
             }
         });
         self.add_action("minimise", |w| w.minimise());

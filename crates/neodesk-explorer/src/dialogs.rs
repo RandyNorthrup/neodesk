@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::operations::{Conflict, Resolution};
 
 use crate::services::Palette;
@@ -152,14 +153,12 @@ fn conflict_line(conflict: &Conflict, choice: &gtk::DropDown) -> gtk::Box {
     names.add_css_class("explorer-conflict-names");
     names.set_hexpand(true);
     names.set_valign(gtk::Align::Center);
-    let folder = |of: &neodesk_explorer_core::location::Location| of.parent().map(|p| p.name()).unwrap_or_default();
+    let folder = |of: &Location| of.parent().map(|p| p.name()).unwrap_or_default();
     let name = gtk::Label::new(Some(&conflict.source_info.name));
     let way = format!("{} → {}", folder(&conflict.source), folder(&conflict.target));
     let way = gtk::Label::new(Some(&way));
     way.add_css_class("explorer-conflict-way");
-    let full = |of: &neodesk_explorer_core::location::Location| {
-        of.parent().map(|p| p.file().parse_name().to_string()).unwrap_or_default()
-    };
+    let full = |of: &Location| of.parent().map(|p| p.file().parse_name().to_string()).unwrap_or_default();
     way.set_tooltip_text(Some(&format!("{} → {}", full(&conflict.source), full(&conflict.target))));
     for label in [&name, &way] {
         label.set_xalign(0.0);
@@ -245,6 +244,7 @@ pub fn conflicts(parent: &gtk::Window, conflicts: &[Conflict], done: impl Fn(Opt
 pub fn confirm_delete(
     parent: &gtk::Window,
     names: &[String],
+    first: Option<&Location>,
     permanently: bool,
     done: impl Fn(Option<bool>) + 'static,
 ) {
@@ -264,10 +264,32 @@ pub fn confirm_delete(
     let check = gtk::CheckButton::with_label(strings::PERMANENTLY_DELETE);
     check.set_active(permanently);
     body.append(&check);
+    if let Some(first) = first {
+        only_permanently_without_a_bin(&check, first);
+    }
     let title = strings::format(strings::DELETE_ITEMS_TITLE, &[count]);
     dialog(parent, &title, body.upcast_ref(), &[(strings::CANCEL, false), (strings::DELETE, true)], move |pressed| {
         done((pressed == Some(1)).then(|| check.is_active()));
     });
+}
+
+/// Files lets the box be unticked only where there is a Recycle Bin (`FilesystemHelpers.cs`: `canBeSentToBin`). Asked of
+/// the system once the dialog is up, which it must not keep waiting.
+fn only_permanently_without_a_bin(check: &gtk::CheckButton, item: &Location) {
+    let check = check.downgrade();
+    item.file().query_info_async(
+        gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH,
+        gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+        glib::Priority::DEFAULT,
+        gio::Cancellable::NONE,
+        move |info| {
+            let cannot = info.is_ok_and(|info| !info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH));
+            if let Some(check) = check.upgrade().filter(|_| cannot) {
+                check.set_active(true);
+                check.set_sensitive(false);
+            }
+        },
+    );
 }
 
 /// A yes/no question; the callback gets whether Yes was pressed.
@@ -324,8 +346,7 @@ pub fn tell_alone(app: &gtk::Application, palette: Palette, title: &str, message
 
 /// Wrap `label` at its dialog's width (its text alone would make the dialog as wide as itself).
 fn wraps(label: &gtk::Label) {
-    label.set_wrap(true);
-    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    crate::views::wraps(label);
     label.set_max_width_chars(1);
     label.set_hexpand(true);
 }

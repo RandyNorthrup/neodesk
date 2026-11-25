@@ -14,6 +14,7 @@ accent-coloured parts (NeoDesk's accent, not Windows').
 import json
 import re
 import subprocess
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -24,6 +25,7 @@ import pytest
 
 from neodesk import config
 from neodesk.theme import model
+from neodesk.theme.render import icons
 from tests.ui import explorer_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import row, select, wait_title
@@ -52,9 +54,17 @@ SEEN = 24  # a line's difference from what it is on (the three channels together
 ICONS = Path("/usr/share/icons")
 ICON_CONTRAST = 3.0  # WCAG 1.4.11, for graphics
 ICON_SEEN = 60  # pixels (of 32 by 32) that have it: an outline or a fill
-ICONS_LOOKED_AT = 6
+ICON_OUTLINE = 0.5  # how much of the icon's width and height what is seen spans
+ICONS_LOOKED_AT = 15
 APPBAR_OPTIONS = 46  # Toolbar.xaml's MinWidth
-HEADER_TOLERANCE = 4  # Files' header is -4 and 11 in, where the name cell is 10 in
+HEADER_BEFORE = 2  # a column's title is 8 in (12, and the header's margin of -4), its cells' text 10 in
+SEMIBOLD = 600
+TEXT_STARTS = 4  # how far into its label a text's first stroke may be
+TOOLTIP_AFTER_S = 6.0
+SCROLL_ENDS_S = 1.0  # a scroll is animated
+MENU_GAP = 12  # a menu's shadow and its distance from what it is of
+HYPHEN_RUN = 4  # pixels: an "l" is a stroke of 2, a hyphen is longer
+LONG_NAME = "l" * 120  # one word with no place to break
 MENU_KEYS = ["Ctrl+X", "Ctrl+C", "Ctrl+Shift+C", "F2", "Del", "Alt+Enter"]
 PRESENTER_PADDING = 2  # WinUI's MenuFlyoutPresenterThemePadding (a style's, not a token)
 
@@ -393,7 +403,14 @@ def details(c: Check) -> None:
     c.font("header", title, "details-column-font-size")
     cell = s.one("explorer-name-cell")
     icon, name = s.node(cell, "image"), s.label(cell)
-    c.size("header over the names", title.x, name.x, HEADER_TOLERANCE)
+    c.size("header weight (SemiBold)", title.data["font_weight"], SEMIBOLD)
+    c.text("header", title, "TextFillColorTertiaryBrush")
+    c.size("header over the names", title.x, name.x - HEADER_BEFORE)
+    line = [b for b in s.many("explorer-detail-cell") if abs(b.y - name.y) < DETAILS_ROW / 2]
+    for column_title, text in zip(("Date modified", "Type", "Size"), line, strict=True):
+        c.size(f"header over {column_title}", s.label(header, column_title).x, text.x - HEADER_BEFORE)
+    amount = next(b for b in s.many("explorer-detail-cell") if b.data["text"] == "17 B")
+    c.size("sizes start where their column does, as all columns do", ink(c.explorer, amount, c.scale), 0, TEXT_STARTS)
     rows = [b for b in s.boxes if b.data["node"] == "row" and b.x > pane.x]
     c.size("list padding", rows[0].x - view.x, c.spec.sides("details-list-padding")[3])
     for item in rows:
@@ -417,6 +434,32 @@ def details(c: Check) -> None:
     pill(c, "details", chosen, 4, "SubtleFillColorSecondaryBrush")
     said = next(b for b in s.boxes if b.data["node"] == "label" and b.inside(chosen))
     c.text("selected row", said, "TextFillColorPrimaryBrush")
+
+
+def ink(explorer: Explorer, label: Box, scale: int) -> float:
+    """How far into ``label`` the first stroke of its text is."""
+    left, top = origin(explorer, label.data["window"])
+    screen = explorer.shell.screen()
+    x0, y0 = round((left + label.x) * scale), round((top + label.y) * scale)
+    back = screen.at(x0, y0)
+    for x in range(round(label.w * scale)):
+        for y in range(round(label.h * scale)):
+            if sum(abs(a - b) for a, b in zip(screen.at(x0 + x, y0 + y), back, strict=True)) >= SEEN:
+                return x / scale
+    return label.w
+
+
+def tooltip(c: Check) -> None:
+    """WinUI's ToolTip: the in-app Acrylic's fallback, so that nothing behind it is read through it."""
+    button = Screen(c.explorer).many("explorer-nav-button")[0]
+    left, top = origin(c.explorer, button.data["window"])
+    c.explorer.shell.pointer(left + button.x + button.w / 2, top + button.y + button.h / 2)
+    shown = c.explorer.wait(lambda: any(b["node"] == "tooltip" for b in c.explorer.boxes()), TOOLTIP_AFTER_S)
+    c.equal("a tooltip is shown", shown, True)
+    if shown:
+        tip = next(b for b in Screen(c.explorer).boxes if b.data["node"] == "tooltip")
+        c.fill("tooltip", tip, (4, tip.h / 2), "AcrylicInAppFillColorDefaultBrush")
+    c.explorer.shell.pointer(1270, 790)
 
 
 def grid(c: Check) -> None:
@@ -605,14 +648,17 @@ def conflict_dialog(c: Check) -> None:
     """FilesystemOperationDialog.xaml: the words at the left, the 200 wide ComboBoxes at the right, nothing touching."""
     s = Screen(c.explorer)
     line, every = s.one("explorer-conflict"), s.one("explorer-conflict-all")
+    edges: list[float] = []
     for what, box in (("a clash", line), ("all clashes", every)):
         choice = next(b for b in s.boxes if b.data["node"] == "dropdown" and b.inside(box))
         labels = [b for b in s.boxes if b.data["node"] == "label" and b.inside(box) and not b.inside(choice)]
         c.size(f"choice for {what}: width", choice.w, CHOICE_WIDTH)
         c.size(f"choice for {what}: at the right", choice.right, box.right)
+        edges.append(choice.right)
         c.equal(
             f"words for {what} end before the choice", [b.data["text"] for b in labels if b.right > choice.x - GAP], []
         )
+    c.size("the choices' right edges line up", edges[0], edges[1])
     button = next(b for b in s.boxes if b.data["node"] == "button" and b.inside(line))
     edge = c.spec.over("ContentDialogTopOverlay")
     c.fill("a ComboBox's fill", button, (6, button.h / 2), "ContentDialogTopOverlay", "ButtonBackground")
@@ -646,6 +692,7 @@ def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: st
         details(c)
         hovers(c)
         explorer.shell.pointer(1270, 790)
+        tooltip(c)
         explorer.key("4", "ctrl-shift")
         assert explorer.wait(lambda: any("explorer-grid-tile" in b["classes"] for b in explorer.boxes()))
         grid(c)
@@ -718,37 +765,185 @@ def contrast(a: Rgb, b: Rgb) -> float:
     return (light + 0.05) / (dark + 0.05)
 
 
+def rose_gold(data: Path) -> None:
+    """The desktop's icon theme as NeoDesk makes it: Papirus-Dark with the folders in the accent, small ones pale."""
+    theme = model.builtin("rose-gold")
+    made = data / "icons" / "RoseGold"
+    sizes = []
+    for places in sorted((ICONS / "Papirus-Dark").glob("*/places")):
+        size = places.parent.name
+        for svg in places.glob("folder*.svg"):
+            if svg.is_symlink() or icons.is_colour_variant(svg.stem):
+                continue
+            recoloured = icons.recolour(svg.read_text(encoding="utf-8"), size, theme)
+            if recoloured is not None:
+                (made / size / "places").mkdir(parents=True, exist_ok=True)
+                (made / size / "places" / svg.name).write_text(recoloured, encoding="utf-8")
+        if (made / size).is_dir():
+            sizes.append(size)
+    index = ["[Icon Theme]", "Name=RoseGold", "Comment=Papirus-Dark with rose gold folders"]
+    index += ["Inherits=Papirus-Dark,Adwaita,hicolor", "Directories=" + ",".join(f"{s}/places" for s in sizes)]
+    for size in sizes:
+        wide, _, scale = size.partition("@")
+        index += ["", f"[{size}/places]", "Context=Places", f"Size={wide.split('x')[0]}", "Type=Fixed"]
+        index += [f"Scale={scale.removesuffix('x')}"] if scale else []
+    (made / "index.theme").write_text("\n".join(index) + "\n", encoding="utf-8")
+
+
+def faint(explorer: Explorer, holders: list[tuple[str, Box]]) -> list[str]:
+    """The icons that cannot be told from what is behind them: too little of them is seen, or not their outline."""
+    screen, scale = explorer.shell.screen(), 2
+    wrong = []
+    for name, icon in holders:
+        left, top = origin(explorer, icon.data["window"])
+        size = icon.data["icon_px"] if icon.data["icon_px"] > 0 else icon.w  # in the middle of the widget
+        x, y = left + icon.x + (icon.w - size) / 2, top + icon.y + (icon.h - size) / 2
+        back = screen.at(round((x - 2) * scale), round((y + size / 2) * scale))
+        x0, y0 = round(x * scale), round(y * scale)
+        w = h = round(size * scale)
+        seen = [
+            (x, y) for x in range(w) for y in range(h) if contrast(screen.at(x0 + x, y0 + y), back) >= ICON_CONTRAST
+        ]
+        wide = max((x for x, _ in seen), default=0) - min((x for x, _ in seen), default=0)
+        high = max((y for _, y in seen), default=0) - min((y for _, y in seen), default=0)
+        if len(seen) < ICON_SEEN or wide < w * ICON_OUTLINE or high < h * ICON_OUTLINE:
+            wrong.append(f"{name}: {len(seen)} pixels seen, {wide} by {high} of {w} by {h}")
+    return wrong
+
+
 @pytest.mark.skipif(not (ICONS / "Papirus-Dark").is_dir(), reason="the owner's icon theme is not installed")
+@pytest.mark.parametrize("icon_theme", ["RoseGold", "Papirus-Dark", "Adwaita"])
 @pytest.mark.parametrize("theme", THEMES)
-def test_the_owners_icons_can_be_seen_on_both_palettes(tmp_path: Path, theme: str) -> None:
-    """Papirus-Dark is the desktop's icon theme; on the light palette its nearly white icons need their sibling's."""
+def test_icons_can_be_seen_on_both_palettes(tmp_path: Path, theme: str, icon_theme: str) -> None:
+    """Every place icons are: the desktop's theme (NeoDesk's, which inherits Papirus-Dark), Papirus's own, GTK's."""
 
-    def papirus(home: Path) -> None:
+    def chosen(home: Path) -> None:
+        if icon_theme == "RoseGold":
+            rose_gold(tmp_path / "data")
         (home / ".config" / "gtk-4.0").mkdir(parents=True)
-        settings = "[Settings]\ngtk-icon-theme-name=Papirus-Dark\n"
+        settings = f"[Settings]\ngtk-icon-theme-name={icon_theme}\n"
         (home / ".config" / "gtk-4.0" / "settings.ini").write_text(settings, encoding="utf-8")
+        (home / ".config" / "gtk-3.0").mkdir(parents=True)
+        (home / ".config" / "gtk-3.0" / "bookmarks").write_text((home / "Music").as_uri() + "\n", encoding="utf-8")
 
-    with running(tmp_path, prepare=papirus, sway_config="output HEADLESS-1 resolution 2560x1600 scale 2\n") as explorer:
+    config = "output HEADLESS-1 resolution 2560x1600 scale 2\n"
+    with running(tmp_path, prepare=chosen, sway_config=config) as explorer:
         wait_title(explorer, "Home")
         explorer.shell.pointer(1270, 790)
         if theme == "light":
             explorer.key("t", "ctrl-alt")
         assert explorer.wait(lambda: _themed(explorer, theme))
-        explorer.go(explorer.home / "Documents")
+        wrong: list[str] = []
+        looked = 0
+
+        def look(surface: str, *classes: str) -> None:
+            nonlocal looked
+            s = Screen(explorer)
+            found = [
+                (f"{surface}: {cls}", s.node(holder, "image") if holder.data["node"] != "image" else holder)
+                for cls in classes
+                for holder in s.many(cls)
+            ]
+            assert found, surface
+            looked += len(found)
+            wrong.extend(faint(explorer, found))
+
+        look("Home", "explorer-quick-card", "explorer-drive-card")
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
         explorer.key("Escape")
-        screen, s = explorer.shell.screen(), Screen(explorer)
-        left, top = origin(explorer, s.one("explorer-sidebar").data["window"])
-        faint = []
-        holders = [*s.many("explorer-sidebar-item"), *s.many("explorer-name-cell")]
-        for holder in holders:
-            icon = s.node(holder, "image")
-            back = screen.at(round((left + icon.x - 1) * 2), round((top + icon.y - 1) * 2))
-            xs = range(round((left + icon.x) * 2), round((left + icon.right) * 2))
-            ys = range(round((top + icon.y) * 2), round((top + icon.bottom) * 2))
-            seen = sum(contrast(screen.at(x, y), back) >= ICON_CONTRAST for x in xs for y in ys)
-            if seen < ICON_SEEN:
-                faint.append((s.label(holder).data["text"], seen))
-        assert len(holders) >= ICONS_LOOKED_AT
-        assert faint == [], "icons that cannot be told from what is behind them"
+        look("Details", "explorer-name-cell", "explorer-tab-icon")
+        look("the sidebar", "explorer-sidebar-item")
+        explorer.key("4", "ctrl-shift")
+        assert explorer.wait(lambda: any("explorer-grid-tile" in b["classes"] for b in explorer.boxes()))
+        look("Grid", "explorer-grid-picture")
+        explorer.key("1", "ctrl-shift")
+        assert explorer.wait(lambda: any("explorer-details" in b["classes"] for b in explorer.boxes()))
+        for name in ("report", "Projects"):
+            select(explorer, name)
+            explorer.key("Return", "alt")
+            assert explorer.wait(lambda: any(t.endswith("Properties") for t in explorer.titles()))
+            look("Properties", "explorer-properties-head")
+            explorer.key("Escape")
+            assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
+        assert looked >= ICONS_LOOKED_AT
+        assert not wrong, "icons that cannot be told from what is behind them:\n" + "\n".join(wrong)
+
+
+@pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
+@pytest.mark.parametrize("key", ["Menu", "Shift+F10"])
+def test_a_menu_from_the_keyboard_is_at_the_item(tmp_path: Path, key: str, layout: str) -> None:
+    """Below the selected item (above it where there is no room), which is scrolled into view, all of it on screen."""
+
+    def many(home: Path) -> None:
+        (home / "Documents" / "many").mkdir(parents=True, exist_ok=True)
+        for i in range(90):
+            (home / "Documents" / "many" / f"item-{i:02}.txt").write_text("x", encoding="utf-8")
+
+    def menu_shown() -> bool:
+        return any("explorer-menu-item" in b["classes"] for b in explorer.boxes())
+
+    with running(tmp_path, prepare=many) as explorer:
+        explorer.go(explorer.home / "Documents" / "many")
+        wait_title(explorer, "many")
+        explorer.key(layout, "ctrl-shift")
+        shape = "explorer-details" if layout == "1" else "explorer-grid-tile"
+        assert explorer.wait(lambda: any(shape in b["classes"] for b in explorer.boxes()))
+        for name, scrolled in (("item-03", False), ("item-60", False), ("item-60", True)):
+            if scrolled:
+                explorer.shell.pointer(800, 500)
+                explorer.shell.scroll(-60)
+                assert explorer.wait(lambda: row(explorer, "item-00") is not None)
+                time.sleep(SCROLL_ENDS_S)
+            else:
+                select(explorer, name)
+            if key == "Menu":
+                explorer.key("Menu")
+            else:
+                explorer.key("F10", "shift")
+            assert explorer.wait(menu_shown)
+            s = Screen(explorer)
+            shown = s.node(s.one("explorer-menu-popover"), "contents")
+            label = next(b for b in s.boxes if b.data["text"] == f"{name}.txt" and b.data["node"] == "label")
+            item = next(b for b in s.boxes if b.data["node"] in {"row", "child"} and label.inside(b))
+            apart = max(shown.y - item.bottom, item.y - shown.bottom)
+            screen = explorer.shell.screen()
+            fits = item.bottom + shown.h <= screen.height
+            case = f"({name}, scrolled {scrolled})"
+            assert apart <= MENU_GAP, f"the menu is not at the item: {apart:g} apart {case}"
+            assert apart >= -MENU_GAP or not fits, f"the menu is over the item, not below it {case}"
+            assert item.x - MENU_GAP <= shown.x <= item.right, f"the menu is beside the item {case}"
+            assert shown.y >= 0, "all of it is on screen"
+            assert shown.right <= screen.width, "all of it is on screen"
+            assert shown.bottom <= screen.height, "all of it is on screen"
+            explorer.key("Escape")
+            assert explorer.wait(lambda: not menu_shown())
+
+
+def test_a_name_is_never_shown_with_a_hyphen_it_does_not_have(tmp_path: Path) -> None:
+    def long(home: Path) -> None:
+        (home / "Documents" / LONG_NAME).mkdir(parents=True)
+
+    with running(tmp_path, prepare=long) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        explorer.key("4", "ctrl-shift")
+        explorer.key("Escape")
+        assert explorer.wait(lambda: any("explorer-grid-tile" in b["classes"] for b in explorer.boxes()))
+        explorer.shell.pointer(1270, 790)
+        label = next(b for b in Screen(explorer).boxes if b.data["text"] == LONG_NAME)
+        left, top = origin(explorer, label.data["window"])
+        screen = explorer.shell.screen()
+        back = screen.at(round(left + label.x), round(top + label.y))
+        longest = drawn = 0
+        for y in range(round(top + label.y), round(top + label.bottom)):
+            run = 0
+            for x in range(round(left + label.x), round(left + label.right)):
+                seen = sum(abs(a - b) for a, b in zip(screen.at(x, y), back, strict=True)) >= SEEN * 4
+                run = run + 1 if seen else 0
+                longest = max(longest, run)
+                drawn += seen
+        assert drawn, "the name is drawn"
+        assert longest < HYPHEN_RUN, f"a stroke {longest} long, in a name of l's: a hyphen"

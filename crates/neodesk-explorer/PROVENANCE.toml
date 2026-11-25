@@ -22,6 +22,10 @@ path = "crates/neodesk-explorer/src/chrome.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/clock.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/dialogs.rs"
 licence = "MIT"
 

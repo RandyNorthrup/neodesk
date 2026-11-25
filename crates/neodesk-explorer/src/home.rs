@@ -146,8 +146,25 @@ impl HomePage {
         found.next().map(|(_, entry)| entry.clone())
     }
 
-    /// Fill it from the pins, drives and Favorites.
+    /// Give the keyboard to the first card.
+    pub fn take_keys(&self) {
+        let first = self.cards.borrow().first().and_then(|(card, _)| card.upgrade());
+        if let Some(first) = first {
+            first.grab_focus();
+        }
+    }
+
+    /// Fill it from the pins, drives and Favorites; the card with the keyboard keeps it.
     pub fn rebuild<H: Host>(&self, services: &Rc<Services>, host: &Rc<H>) {
+        let focused = self.widget.root().and_then(|root| root.focus()).and_then(|focus| self.entry_of(&focus));
+        self.fill(services, host);
+        if let Some(entry) = focused {
+            let kept = self.cards.borrow().iter().find(|(_, e)| *e == entry).and_then(|(card, _)| card.upgrade());
+            kept.map_or_else(|| self.take_keys(), |card| _ = card.grab_focus()); // or it is gone: the first
+        }
+    }
+
+    fn fill<H: Host>(&self, services: &Rc<Services>, host: &Rc<H>) {
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }
