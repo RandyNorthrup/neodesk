@@ -1750,16 +1750,16 @@ mod tests {
 
     #[test]
     fn keys_are_said_as_files_says_them() {
-        let said = |keys: &str| gtk::accelerator_parse(keys).map(|(key, modifiers)| keys_label(key, modifiers));
-        for (keys, label) in [
-            ("<Control><Shift>c", "Ctrl+Shift+C"),
-            ("<Alt>Return", "Alt+Enter"),
-            ("<Shift>Delete", "Shift+Del"),
-            ("<Control><Alt>t", "Alt+Ctrl+T"),
-            ("<Control><Shift>exclam", "Ctrl+Shift+1"),
-            ("F2", "F2"),
+        use gdk::ModifierType as M;
+        for (key, modifiers, label) in [
+            (gdk::Key::c, M::CONTROL_MASK | M::SHIFT_MASK, "Ctrl+Shift+C"),
+            (gdk::Key::Return, M::ALT_MASK, "Alt+Enter"),
+            (gdk::Key::Delete, M::SHIFT_MASK, "Shift+Del"),
+            (gdk::Key::t, M::CONTROL_MASK | M::ALT_MASK, "Alt+Ctrl+T"),
+            (gdk::Key::exclam, M::CONTROL_MASK | M::SHIFT_MASK, "Ctrl+Shift+1"),
+            (gdk::Key::F2, M::empty(), "F2"),
         ] {
-            assert_eq!(said(keys).as_deref(), Some(label));
+            assert_eq!(keys_label(key, modifiers), label);
         }
     }
 

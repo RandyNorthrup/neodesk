@@ -650,13 +650,13 @@ window.explorer dropdown > button {
 window.fluent-light.explorer-dialog button.text-button,
 window.fluent-light.explorer popover button.text-button,
 window.fluent-light.explorer dropdown > button {
-  border-bottom-color: color-mix(in srgb, var(--TextFillColorPrimaryBrush) 18%, transparent);
+  border-bottom-color: alpha(var(--TextFillColorPrimaryBrush), 0.18);
 }
 
 window.fluent-dark.explorer-dialog button.text-button,
 window.fluent-dark.explorer popover button.text-button,
 window.fluent-dark.explorer dropdown > button {
-  border-top-color: color-mix(in srgb, var(--TextFillColorPrimaryBrush) 9%, transparent);
+  border-top-color: alpha(var(--TextFillColorPrimaryBrush), 0.09);
 }
 
 window.explorer-dialog button.text-button:hover,

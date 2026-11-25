@@ -3729,7 +3729,7 @@ DRILLS = [
         "explorer-combobox-edge",
         "a drop-down's edge can be seen on light",
         "crates/neodesk-explorer/src/style/explorer.css",
-        "  border-bottom-color: color-mix(in srgb, var(--TextFillColorPrimaryBrush) 18%, transparent);\n",
+        "  border-bottom-color: alpha(var(--TextFillColorPrimaryBrush), 0.18);\n",
         "  border-bottom-color: transparent;\n",
         _pytest("tests/ui/test_explorer_look.py", "-k", "1-light"),
         r"a ComboBox's edge can be seen",
