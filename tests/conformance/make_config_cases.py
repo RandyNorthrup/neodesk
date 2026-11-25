@@ -49,6 +49,9 @@ TEXTS = [
     '[screenshots]\nsound = "loud"\n',
     "[screenshots]\nsound = 1\n",
     '[screenshots]\nvolume = "none"\n',
+    '[explorer]\ntheme = "light"\nshow_hidden_items = true\nshow_dot_files = true\n',
+    '[explorer]\ntheme = "blue"\n',
+    '[explorer]\nshow_hidden_items = "yes"\n',
     # glass_blur's raised minimum: below it the glass was clear (owner, 2026-11-23: "minimum blur, not 0")
     "[appearance]\nglass_blur = 0\n",
     f"[appearance]\nglass_blur = {config.GLASS_BLUR_MIN - 1}\n",
@@ -85,6 +88,8 @@ def main() -> int:
         ("wallpaper", "slideshow_minutes", 0),
         ("screenshots", "sound", "microphone"),
         ("screenshots", "sound", "quiet"),
+        ("explorer", "theme", "light"),
+        ("explorer", "show_hidden_items", True),
     ]
     edited = []
     for section, key, value in edits:

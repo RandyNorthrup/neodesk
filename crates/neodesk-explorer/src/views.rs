@@ -163,8 +163,9 @@ pub fn icon_for(item: &Item) -> gio::Icon {
 pub trait RowHost: 'static {
     /// The URI being renamed in place, if any.
     fn renaming(&self) -> Option<String>;
-    /// The new name typed for `item` (None: renaming was cancelled).
-    fn rename_done(&self, item: &Rc<Item>, name: Option<String>);
+    /// The new name typed for `item` (None: renaming was cancelled). `by_key`: Enter or Escape ended it, so the items
+    /// have the keyboard again; otherwise the user has moved it somewhere else.
+    fn rename_done(&self, item: &Rc<Item>, name: Option<String>, by_key: bool);
     /// A secondary click (or Menu key) on the row at `position`; `x`, `y` in `widget`'s coordinates.
     fn row_menu(&self, position: u32, widget: &gtk::Widget, x: f64, y: f64);
     /// A middle click on the row at `position`.
@@ -197,8 +198,7 @@ fn row_gestures<H: RowHost>(widget: &gtk::Widget, list_item: &gtk::ListItem, hos
     widget.add_controller(middle);
 }
 
-/// The Name cell: icon and name, or an entry while renaming in place (VIEW-18). The entry is made the first time its
-/// row is renamed: GTK keeps 200 Details rows made, and an entry in each made a large folder's first screen wait.
+/// The Name cell: icon and name (or the rename box).
 fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(host);
@@ -210,14 +210,12 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
         let image = gtk::Image::new();
         image.set_pixel_size(icon_size);
         image.add_css_class("explorer-item-icon");
-        let stack = gtk::Stack::new();
-        stack.set_hexpand(true);
         let label = gtk::Label::new(None);
+        label.set_hexpand(true);
         label.set_xalign(0.0);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        stack.add_named(&label, Some("label"));
         cell.append(&image);
-        cell.append(&stack);
+        cell.append(&label);
         row_gestures(cell.upcast_ref(), list_item, &weak);
         list_item.set_child(Some(&cell));
     });
@@ -228,51 +226,63 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
             return;
         };
         let Some(image) = cell.first_child().and_downcast::<gtk::Image>() else { return };
-        let Some(stack) = image.next_sibling().and_downcast::<gtk::Stack>() else { return };
+        let Some(label) = image.next_sibling().and_downcast::<gtk::Label>() else { return };
         image.set_from_gicon(&icon_for(&item));
         if item.is_symlink {
             image.add_css_class("explorer-shortcut");
         } else {
             image.remove_css_class("explorer-shortcut");
         }
-        if let Some(label) = stack.child_by_name("label").and_downcast::<gtk::Label>() {
-            label.set_text(&item.name);
-        }
+        label.set_text(&item.name);
         cell.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
         list_item.set_accessible_label(&item.name);
-        let renaming = weak.upgrade().and_then(|h| h.renaming()).is_some_and(|uri| uri == item.uri);
-        if renaming {
-            let entry = stack
-                .child_by_name("entry")
-                .and_downcast::<gtk::Entry>()
-                .unwrap_or_else(|| rename_entry(&stack, list_item, &weak));
-            entry.set_text(&item.edit_name);
-            stack.set_visible_child_name("entry");
-            let stem = item.edit_name.len() - item.extension().len() - usize::from(!item.extension().is_empty());
-            let stem = i32::try_from(item.edit_name[..stem].chars().count()).unwrap_or(-1);
-            glib::idle_add_local_once(move || {
-                entry.grab_focus();
-                entry.select_region(0, stem);
-            });
-        } else {
-            stack.set_visible_child_name("label");
-        }
+        rename_in_place(&label, list_item, &weak, &item);
     });
     factory
 }
 
-/// The rename box of a Name cell, added to its `stack`: Enter commits, Escape cancels, leaving the entry commits (as
+/// Show the rename box in place of an item's name, `label`, while it is renamed (VIEW-18). The box is made the first
+/// time its row or tile is renamed: GTK keeps hundreds made, and a box in each made a large folder's first screen wait.
+fn rename_in_place<H: RowHost>(label: &gtk::Label, list_item: &gtk::ListItem, host: &std::rc::Weak<H>, item: &Item) {
+    let renaming = host.upgrade().and_then(|h| h.renaming()).is_some_and(|uri| uri == item.uri);
+    let made = label.next_sibling().and_downcast::<gtk::Entry>();
+    label.set_visible(!renaming);
+    if let Some(entry) = &made {
+        entry.set_visible(renaming);
+    }
+    if !renaming {
+        return;
+    }
+    let entry = made.unwrap_or_else(|| rename_entry(label, list_item, host));
+    entry.set_text(&item.edit_name);
+    let stem = item.edit_name.len() - item.extension().len() - usize::from(!item.extension().is_empty());
+    let stem = i32::try_from(item.edit_name[..stem].chars().count()).unwrap_or(-1);
+    let (host, uri) = (host.clone(), item.uri.clone());
+    glib::idle_add_local_once(move || {
+        // once its row is laid out, unless the renaming has ended (the user has gone somewhere else)
+        if host.upgrade().and_then(|h| h.renaming()).is_some_and(|renamed| renamed == uri) {
+            entry.grab_focus();
+            entry.select_region(0, stem);
+        }
+    });
+}
+
+/// The rename box of an item, after its name's `label`: Enter commits, Escape cancels, leaving the entry commits (as
 /// Files' rename box does).
-fn rename_entry<H: RowHost>(stack: &gtk::Stack, list_item: &gtk::ListItem, host: &std::rc::Weak<H>) -> gtk::Entry {
+fn rename_entry<H: RowHost>(label: &gtk::Label, list_item: &gtk::ListItem, host: &std::rc::Weak<H>) -> gtk::Entry {
     let entry = gtk::Entry::new();
     entry.add_css_class("explorer-rename");
-    stack.add_named(&entry, Some("entry"));
+    entry.update_property(&[gtk::accessible::Property::Label(strings::RENAME)]);
+    entry.set_hexpand(true);
+    if let Some(parent) = label.parent() {
+        entry.insert_after(&parent, Some(label));
+    }
     let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
     entry.connect_activate(move |entry| {
         if let (Some(list_item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
             && let Some(item) = bound_item(&list_item)
         {
-            host.rename_done(&item, Some(entry.text().to_string()));
+            host.rename_done(&item, Some(entry.text().to_string()), true);
         }
     });
     let keys = gtk::EventControllerKey::new();
@@ -282,7 +292,7 @@ fn rename_entry<H: RowHost>(stack: &gtk::Stack, list_item: &gtk::ListItem, host:
             && let (Some(list_item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
             && let Some(item) = bound_item(&list_item)
         {
-            host.rename_done(&item, None);
+            host.rename_done(&item, None, true);
             return glib::Propagation::Stop;
         }
         glib::Propagation::Proceed
@@ -296,7 +306,7 @@ fn rename_entry<H: RowHost>(stack: &gtk::Stack, list_item: &gtk::ListItem, host:
             && let Some(item) = bound_item(&list_item)
             && host.renaming().as_deref() == Some(item.uri.as_str())
         {
-            host.rename_done(&item, Some(entry.text().to_string()));
+            host.rename_done(&item, Some(entry.text().to_string()), false);
         }
     });
     entry.add_controller(focus);
@@ -416,6 +426,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
         row_gestures(tile.upcast_ref(), list_item, &weak);
         list_item.set_child(Some(&tile));
     });
+    let weak = Rc::downgrade(host);
     factory.connect_bind(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let (Some(item), Some(tile)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Box>()) else {
@@ -430,6 +441,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
         label.set_text(&item.name);
         tile.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
         list_item.set_accessible_label(&item.name);
+        rename_in_place(&label, list_item, &weak, &item);
     });
     let view = gtk::GridView::new(Some(selection.clone()), Some(factory));
     view.add_css_class("explorer-grid");

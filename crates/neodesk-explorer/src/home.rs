@@ -5,10 +5,11 @@
 //! access (pinned folders as cards), Drives (each with its capacity bar, red above 90 %), and Favorites (pinned
 //! files, as Windows 11's Home shows them). Each widget folds under its header.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use gtk::gio;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 use neodesk_explorer_core::address::Place;
 use neodesk_explorer_core::drives;
 use neodesk_explorer_core::size;
@@ -27,11 +28,15 @@ const CARD_SPACING: u32 = 8;
 const FAVORITE_ICON: i32 = 24;
 const CARDS_PER_LINE: u32 = 12;
 
+/// The page's cards and what each is, for their menus.
+type Cards = RefCell<Vec<(glib::WeakRef<gtk::Button>, Entry)>>;
+
 /// The Home page.
 pub struct HomePage {
     /// The scrolled page.
     pub widget: gtk::ScrolledWindow,
     content: gtk::Box,
+    cards: Cards,
 }
 
 fn section(title: &str, body: &impl IsA<gtk::Widget>) -> gtk::Expander {
@@ -108,7 +113,8 @@ fn themed(names: &[&str]) -> gio::Icon {
     gio::ThemedIcon::from_names(names).upcast()
 }
 
-fn with_menu<H: Host>(button: &gtk::Button, entry: Entry, host: &Rc<H>) {
+fn with_menu<H: Host>(cards: &Cards, button: &gtk::Button, entry: Entry, host: &Rc<H>) {
+    cards.borrow_mut().push((button.downgrade(), entry.clone()));
     let secondary = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
     let weak = Rc::downgrade(host);
     let target = button.downgrade();
@@ -129,7 +135,15 @@ impl HomePage {
         content.add_css_class("explorer-home");
         let widget = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&content).build();
         widget.update_property(&[gtk::accessible::Property::Label(strings::HOME)]);
-        Self { widget, content }
+        Self { widget, content, cards: RefCell::default() }
+    }
+
+    /// What the card that is `widget` is, if one is.
+    #[must_use]
+    pub fn entry_of(&self, widget: &gtk::Widget) -> Option<Entry> {
+        let cards = self.cards.borrow();
+        let mut found = cards.iter().filter(|(card, _)| card.upgrade().is_some_and(|c| c == *widget));
+        found.next().map(|(_, entry)| entry.clone())
     }
 
     /// Fill it from the pins, drives and Favorites.
@@ -137,6 +151,7 @@ impl HomePage {
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }
+        self.cards.borrow_mut().clear();
         let quick = flow();
         for pin in services.pins.folders().unwrap_or_default() {
             let file = gio::File::for_uri(&pin.uri);
@@ -150,8 +165,8 @@ impl HomePage {
                     host.open(Place::Folder(uri.clone()), false);
                 }
             });
-            with_menu(&button, Entry::Pinned(pin.uri.clone()), host);
-            quick.append(&button);
+            with_menu(&self.cards, &button, Entry::Pinned(pin.uri.clone()), host);
+            append(&quick, &button);
         }
         self.content.append(&section(strings::QUICK_ACCESS, &quick));
         let drive_cards = flow();
@@ -172,8 +187,8 @@ impl HomePage {
                     host.mount_drive(index, false);
                 }
             });
-            with_menu(&button, Entry::Drive(index), host);
-            drive_cards.append(&button);
+            with_menu(&self.cards, &button, Entry::Drive(index), host);
+            append(&drive_cards, &button);
         }
         self.content.append(&section(strings::DRIVES, &drive_cards));
         let favorites = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -205,13 +220,19 @@ impl HomePage {
                     host.open_file(&target);
                 }
             });
-            with_menu(&button, Entry::Favorite(uri.clone()), host);
+            with_menu(&self.cards, &button, Entry::Favorite(uri.clone()), host);
             favorites.append(&button);
         }
         if favorites.first_child().is_some() {
             self.content.append(&section(strings::FAVORITES, &favorites));
         }
     }
+}
+
+/// Add `card` to `flow`; the card takes the keyboard, not the cell it is in.
+fn append(flow: &gtk::FlowBox, card: &gtk::Button) {
+    let cell = gtk::FlowBoxChild::builder().child(card).focusable(false).build();
+    flow.append(&cell);
 }
 
 fn flow() -> gtk::FlowBox {

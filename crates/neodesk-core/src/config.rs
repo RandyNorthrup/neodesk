@@ -41,6 +41,8 @@ pub const NOTIFICATION_POSITIONS: &[&str] =
 pub const PREVIEW_FITS: &[&str] = &["fill", "fit", "center", "stretch"];
 /// `[screenshots] sound`: what a screen recording hears (`neodesk.config.SCREENSHOT_SOUNDS`).
 pub const SCREENSHOT_SOUNDS: &[&str] = &["none", "system", "microphone", "both"];
+/// `[explorer] theme`: File Explorer's palette (`neodesk.config.EXPLORER_THEMES`).
+pub const EXPLORER_THEMES: &[&str] = &["dark", "light"];
 
 const FILE_HEADER: &str = "# NeoDesk configuration. NeoDesk Settings rewrites this file; values you edit are kept.";
 /// The lowest glass blur proven to frost (`tests/ui/test_glass.py`, GTK 4.24.1 on Hyprland 0.57.1): 9 px and below
@@ -445,6 +447,15 @@ section! {
     }
 }
 
+section! {
+    /// `[explorer]`: File Explorer (it remembers the choices made in it here).
+    ExplorerConfig = "explorer" {
+        theme: String = s("dark"), Kind::Str(Some(EXPLORER_THEMES)), "File Explorer's palette";
+        show_hidden_items: bool = false, Kind::Bool, "Show items with the Hidden attribute in File Explorer";
+        show_dot_files: bool = false, Kind::Bool, "Show files whose name starts with a dot in File Explorer";
+    }
+}
+
 /// The whole config file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Config {
@@ -464,11 +475,13 @@ pub struct Config {
     pub bar: BarConfig,
     /// `[screenshots]`.
     pub screenshots: ScreenshotsConfig,
+    /// `[explorer]`.
+    pub explorer: ExplorerConfig,
 }
 
 /// The tables in file order.
 pub const SECTIONS: &[&str] =
-    &["appearance", "search", "dock", "wallpaper", "network", "notifications", "bar", "screenshots"];
+    &["appearance", "search", "dock", "wallpaper", "network", "notifications", "bar", "screenshots", "explorer"];
 
 impl Config {
     fn fields_of(section: &str) -> Option<&'static [Field]> {
@@ -481,6 +494,7 @@ impl Config {
             "notifications" => NotificationsConfig::fields(),
             "bar" => BarConfig::fields(),
             "screenshots" => ScreenshotsConfig::fields(),
+            "explorer" => ExplorerConfig::fields(),
             _ => return None,
         })
     }
@@ -497,6 +511,7 @@ impl Config {
             "notifications" => self.notifications.get(key),
             "bar" => self.bar.get(key),
             "screenshots" => self.screenshots.get(key),
+            "explorer" => self.explorer.get(key),
             _ => None,
         }
     }
@@ -511,6 +526,7 @@ impl Config {
             "notifications" => self.notifications.set(key, value),
             "bar" => self.bar.set(key, value),
             "screenshots" => self.screenshots.set(key, value),
+            "explorer" => self.explorer.set(key, value),
             _ => false,
         }
     }

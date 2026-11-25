@@ -6,16 +6,24 @@ uses only what is outside the process: the keyboard, ``org.freedesktop.FileManag
 tree, the files on disk and other programs (``gio trash --list``, a GTK file dialog).
 """
 
+import contextlib
+import dataclasses
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
+from neodesk.indexer import store, walker
 from tests.explorer_branding import branding_violations
-from tests.ui import explorer_driver
+from tests.ui import explorer_driver, shell_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
@@ -23,6 +31,7 @@ __all__ = ["explorer_built"]
 ROOT = Path(__file__).resolve().parents[2]
 GIO_TIMEOUT_S = 10.0
 DIALOG_TIMEOUT_S = 30.0
+FOCUS_SETTLES_S = 0.5  # what GTK does to the keyboard after a menu closes is done by then
 # Roles a user acts on: each needs a name a screen reader can say (AC-FILES-1-10).
 INTERACTIVE = {
     "button",
@@ -35,6 +44,9 @@ INTERACTIVE = {
     "text",
     "entry",
 }
+# Roles Tab stops at.
+TAB_STOPS = {"button", "toggle button"}
+MENU_ITEMS = 40  # more than any menu has
 TRASH_NOTE = "notes.md"
 
 
@@ -75,20 +87,368 @@ def gio(explorer: Explorer, *args: str) -> str:
 # ── AC-FILES-1-10: names and keys ─────────────────────────────────────────────────────────────────────────────────
 
 
+def pinned(home: Path) -> None:
+    bookmarks = home / ".config" / "gtk-3.0" / "bookmarks"
+    bookmarks.parent.mkdir(parents=True, exist_ok=True)
+    bookmarks.write_text((home / "Music").as_uri() + "\n", encoding="utf-8")
+    for name in ("a.txt", "b.txt"):  # names that clash when they are pasted
+        (home / "Music" / name).write_text("there", encoding="utf-8")
+        (home / "Documents" / "Projects" / name).write_text("new", encoding="utf-8")
+
+
+def unnamed(explorer: Explorer, surface: str) -> list[str]:
+    """The controls showing on ``surface`` that a screen reader cannot name, and words it must not say."""
+    nodes = [n for n in explorer.shell.tree() if n["showing"]]
+    nameless = [n["role"] for n in nodes if n["role"] in INTERACTIVE and not str(n["name"]).strip()]
+    branded = [str(n["name"]) for n in nodes if branding_violations(str(n["name"]))]
+    return [f"{surface}: a {role} without a name" for role in nameless] + [f"{surface}: {name!r}" for name in branded]
+
+
+def shows(explorer: Explorer, cls: str) -> bool:
+    """Whether a widget of the style class ``cls`` is showing."""
+    return any(cls in b["classes"] for b in explorer.boxes())
+
+
 def test_every_control_is_named_and_nothing_says_files(tmp_path: Path) -> None:
-    with running(tmp_path) as explorer:
+    """Every Core surface, read as a screen reader reads it (and the branding rule, AC-FILES-6-5's scan, on each)."""
+    wrong: list[str] = []
+    with running(tmp_path, gvfs=True, prepare=pinned) as explorer:
         wait_title(explorer, "Home")
+        wrong += unnamed(explorer, "Home")
+        for name in ("Back", "Forward", "Up", "Refresh", "New tab", "Minimize", "Maximize", "Close", "Search"):
+            assert explorer.has(name), f"{name} is not offered"
+        projects = explorer.home / "Documents" / "Projects"
+        explorer.go(projects)
+        wait_title(explorer, "Projects")
+        assert explorer.wait(lambda: row(explorer, "a.txt") is not None)
+        select(explorer, "a")
+        wrong += unnamed(explorer, "Details")
+        explorer.key("4", "ctrl-shift")
+        assert explorer.wait(lambda: shows(explorer, "explorer-grid-tile"))
+        wrong += unnamed(explorer, "Grid")
+        explorer.key("1", "ctrl-shift")
+        assert explorer.wait(lambda: shows(explorer, "explorer-name-cell"))
+        for opener in ("New", "Selection", "Sort", "Layout", "Documents \u203a"):
+            assert explorer.act(opener), opener
+            assert explorer.wait(lambda: shows(explorer, "explorer-menu-item")), opener
+            wrong += unnamed(explorer, f"{opener}'s menu")
+            explorer.key("Escape")
+            assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item")), opener
+        select(explorer, "a")
+        explorer.key("F10", "shift")
+        assert explorer.wait(lambda: shows(explorer, "explorer-menu-item"))
+        wrong += unnamed(explorer, "the item's menu")
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item"))
+        explorer.key("F2")
+        assert explorer.wait(lambda: explorer.editing("a.txt"))
+        wrong += unnamed(explorer, "renaming")
+        explorer.key("Escape")
+        assert explorer.wait(lambda: any(r.startswith("a.txt") for r in explorer.selected_rows())), "still selected"
+        explorer.key("l", "ctrl")
+        assert explorer.wait(explorer.address_bar_has_keys)
+        wrong += unnamed(explorer, "the address bar")
+        explorer.key("Escape")
+        explorer.key("Return", "alt")
+        assert explorer.wait(lambda: any(t.endswith("Properties") for t in explorer.titles()))
+        wrong += unnamed(explorer, "Properties")
+        said = sorted({str(n["name"]) for n in explorer.shell.tree() if n["role"] == "label"})
+        assert explorer.wait(lambda: explorer.has("Type: Plain Text Document (.txt)")), f"a value's name: {said}"
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
+        # the clash dialog, and then its job in the status center
+        explorer.key("a", "ctrl")
+        explorer.key("c", "ctrl")
+        explorer.go(explorer.home / "Music")
+        wait_title(explorer, "Music")
+        explorer.key("v", "ctrl")
+        assert explorer.wait(lambda: shows(explorer, "explorer-conflict"), DIALOG_TIMEOUT_S)
+        wrong += unnamed(explorer, "the clash dialog")
+        explorer.key("Return")
+        assert explorer.wait(lambda: not shows(explorer, "explorer-conflict"))
+        assert explorer.act("Status center")
+        assert explorer.wait(lambda: shows(explorer, "explorer-job"))
+        wrong += unnamed(explorer, "the status center")
+        explorer.key("Escape")
+        explorer.go(explorer.home / "Documents")  # the keyboard is back on the Status center button: on to the items
+        wait_title(explorer, "Documents")
+        explorer.go(explorer.home / "Music")
+        wait_title(explorer, "Music")
+        assert explorer.wait(lambda: row(explorer, "a.txt") is not None)
+        select(explorer, "a")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+        wrong += unnamed(explorer, "the delete dialog")
+        explorer.key("Escape")
+        assert explorer.wait(lambda: "Delete item" not in explorer.titles())
+        explorer.key("f", "ctrl")
+        explorer.type("a.txt")
+        explorer.key("Return")
+        assert explorer.wait(lambda: row(explorer, "a.txt") is not None)
+        wrong += unnamed(explorer, "search results")
+        explorer.go("Recycle Bin")
+        wait_title(explorer, "Recycle Bin")
+        wrong += unnamed(explorer, "the Recycle Bin")
+        explorer.open(str(explorer.home / "Documents"))
+        explorer.file_manager("ShowFolders", [(explorer.home / "gone").as_uri()])
+        assert explorer.wait(lambda: "File Explorer" in explorer.titles())
+        wrong += unnamed(explorer, "a message")
+    assert wrong == [], "controls a screen reader cannot name"
+
+
+def test_the_palette_and_hidden_items_are_remembered(tmp_path: Path) -> None:
+    """Chosen once, they are there after a restart (Settings, later, sets the same ``[explorer]``)."""
+
+    def hidden(home: Path) -> None:
+        (home / "Documents" / ".hidden").write_text("secret.txt\n", encoding="utf-8")
+        (home / "Documents" / "secret.txt").write_text("x", encoding="utf-8")
+        (home / "Documents" / ".dotted").write_text("x", encoding="utf-8")
+
+    def documents(explorer: Explorer) -> None:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
-        nodes = [n for n in explorer.shell.tree() if n["showing"]]
-        unnamed = [n for n in nodes if n["role"] in INTERACTIVE and not str(n["name"]).strip()]
-        assert unnamed == [], "controls a screen reader cannot name"
-        for name in ("Back", "Forward", "Up", "Refresh", "New tab", "Minimize", "Maximize", "Close", "Search"):
-            assert explorer.has(name), f"{name} is not offered"
-        # the branding rule, on the rendered surface (AC-FILES-6-5's scan, now)
-        said = [str(n["name"]) for n in nodes]
-        assert [s for s in said if branding_violations(s)] == []
+
+    config = Path(".config") / "neodesk" / "config.toml"
+    with running(tmp_path, prepare=hidden) as explorer:
+        documents(explorer)
+        assert row(explorer, "secret.txt") is None
+        assert row(explorer, ".dotted") is None
+        explorer.key("h", "ctrl")
+        assert explorer.wait(lambda: row(explorer, "secret.txt") is not None)
+        explorer.key("t", "ctrl-alt")
+        assert explorer.wait(lambda: shows(explorer, "fluent-light"))
+        assert explorer.act("Layout")
+        assert explorer.wait(lambda: explorer.has("Show dot files", "menu item"))
+        assert explorer.act("Show dot files", "menu item")
+        assert explorer.wait(lambda: row(explorer, ".dotted") is not None)
+        kept = tomllib.loads((explorer.home / config).read_text(encoding="utf-8"))["explorer"]
+        assert kept == {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
+        home = explorer.home
+    again = tmp_path / "again"
+    (again / "home" / config.parent).mkdir(parents=True)
+    (again / "home" / config).write_bytes((home / config).read_bytes())
+    with running(again, prepare=hidden) as explorer:
+        assert explorer.wait(lambda: shows(explorer, "fluent-light"))
+        documents(explorer)
+        assert row(explorer, "secret.txt") is not None
+        assert row(explorer, ".dotted") is not None
+        explorer.key("h", "ctrl")
+        assert explorer.wait(lambda: row(explorer, "secret.txt") is None), "the switch starts where it was left: on"
+
+
+@pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
+def test_renaming_in_place_works_in_every_layout(tmp_path: Path, layout: str) -> None:
+    """F2, and a new file made from the toolbar's menu, which closes as the renaming starts."""
+    with running(tmp_path) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        explorer.key(layout, "ctrl-shift")
+        assert explorer.wait(lambda: shows(explorer, "explorer-grid-tile") == (layout == "4"))
+        select(explorer, "notes")
+        explorer.key("F2")
+        assert explorer.wait(lambda: explorer.editing("notes.md")), "F2 renames in place"
+        explorer.type("renamed")  # the name without its extension is selected
+        explorer.key("Return")
+        assert explorer.wait((documents / "renamed.md").exists)
+        assert explorer.wait(lambda: any(r.startswith("renamed.md") for r in explorer.selected_rows())), (
+            "it stays selected"
+        )
+        for made, way in (("New file", "Return"), ("Second", "Escape")):
+            assert explorer.act("New")
+            assert explorer.wait(lambda: explorer.has("New file", "menu item"))
+            assert explorer.act("New file", "menu item")
+            assert explorer.wait(lambda: explorer.editing("New file")), "the new file is renamed in place"
+            time.sleep(FOCUS_SETTLES_S)  # the closing menu does not take the keyboard from it
+            assert explorer.editing("New file")
+            explorer.key("a", "ctrl")
+            explorer.type("Second")
+            explorer.key(way)
+            expected = "Second" if way == "Return" else "New file"
+            assert explorer.wait((documents / expected).exists), f"{made}: {expected}"
+            assert explorer.wait(lambda: not explorer.editing("Second"))
+
+
+def test_the_first_item_of_an_empty_folder_is_renamed_in_place(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=lambda home: (home / "Documents" / "empty").mkdir()) as explorer:
+        empty = explorer.home / "Documents" / "empty"
+        explorer.go(empty)
+        wait_title(explorer, "empty")
+        assert explorer.wait(lambda: explorer.has("This folder is empty."))
+        explorer.key("n", "ctrl-shift")
+        assert explorer.wait((empty / "New folder").is_dir)
+        assert explorer.wait(lambda: explorer.editing("New folder")), "the new folder is renamed in place"
+        assert not explorer.has("This folder is empty.")
+        explorer.type("First")
+        explorer.key("Return")
+        assert explorer.wait((empty / "First").is_dir)
+        assert explorer.wait(lambda: any(r.startswith("First") for r in explorer.selected_rows()))
+
+
+def focused(explorer: Explorer) -> tuple[str, str]:
+    """The role and name of what has the keyboard."""
+    nodes = [n for n in explorer.shell.tree() if n["focused"] and n["showing"]]
+    return (str(nodes[-1]["role"]), str(nodes[-1]["name"])) if nodes else ("", "")
+
+
+def down_to(explorer: Explorer, name: str) -> None:
+    """Down in an open menu, to the item called ``name``."""
+    for _ in range(MENU_ITEMS):
+        if focused(explorer)[1] == name:
+            return
+        explorer.key("Down")
+    msg = f"Down does not reach {name}"
+    raise AssertionError(msg)
+
+
+def reached_by_tab(explorer: Explorer, most: int = 60) -> set[str]:
+    """The names Tab goes to, once round the window, and Shift+Tab (GTK enters a toolbar where it was last left)."""
+    names: set[str] = set()
+    for modifier in ("", "shift"):
+        found: list[tuple[str, str]] = []
+        for _ in range(most):
+            here = focused(explorer)
+            if len(found) > 1 and here == found[0]:
+                break
+            found.append(here)
+            explorer.key("Tab", modifier)
+        names |= {name for _, name in found}
+    return names
+
+
+def test_tab_reaches_every_control_of_the_window(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=pinned) as explorer:
+        for place, title in ((None, "Home"), (explorer.home / "Documents", "Documents")):
+            if place is not None:
+                explorer.go(place)
+            wait_title(explorer, title)
+            if place is not None:
+                assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+                select(explorer, "notes")
+            # a control that cannot be used now (Back with nowhere to go) takes no keyboard
+            usable = {
+                str(b["text"]) for b in explorer.boxes() if b["node"] == "button" and b["sensitive"] and b["text"]
+            }
+            named = {str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] in TAB_STOPS}
+            disabled = {"Back", "Forward", "Up"} | ({"Cut", "Copy", "Paste", "Rename", "Delete", "Properties"})
+            disabled = disabled if place is None else {"Back", "Forward", "Paste"}
+            reached = reached_by_tab(explorer)
+            assert usable <= named
+            assert named - reached - disabled == set(), f"{title}: Tab never reaches these"
+
+
+def test_menus_work_from_the_keyboard(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=pinned) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        select(explorer, "notes")
+        explorer.key("F10", "shift")
+        assert explorer.wait(lambda: focused(explorer)[1] == "Open")
+        names = [focused(explorer)[1]]
+        for _ in range(20):
+            explorer.key("Down")
+            names.append(focused(explorer)[1])
+            if names[-1] == "Open":
+                break
+        shown = [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "menu item"]
+        assert names[:-1] == shown, "Down goes through every item and round to the first"
+        explorer.key("Up")
+        assert focused(explorer)[1] == shown[-1]
+        explorer.key("Home")
+        explorer.key("Down")
+        assert focused(explorer)[1] == "Open with"
+        explorer.key("Right")
+        assert explorer.wait(lambda: focused(explorer)[1] not in shown), "Right opens the submenu, on its first item"
+        explorer.key("Left")
+        assert explorer.wait(lambda: focused(explorer)[1] == "Open with"), "Left goes back"
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item"))
+        # an action only a menu has: Add to Favorites
+        select(explorer, "notes")
+        explorer.key("F10", "shift")
+        assert explorer.wait(lambda: focused(explorer)[1] == "Open")
+        down_to(explorer, "Add to Favorites")
+        explorer.key("Return")
+        assert explorer.wait(lambda: explorer.has("notes.md", "list item")), "it is in the sidebar"
+        # the sidebar's own menu: unpin the folder
+        explorer.go("Home")
+        wait_title(explorer, "Home")
+        for _ in range(60):
+            if focused(explorer) == ("list item", "Music"):
+                break
+            explorer.key("Tab")
+        assert focused(explorer) == ("list item", "Music")
+        explorer.key("F10", "shift")
+        assert explorer.wait(lambda: explorer.has("Unpin from Sidebar", "menu item"))
+        down_to(explorer, "Unpin from Sidebar")
+        explorer.key("Return")
+        assert explorer.wait(lambda: not explorer.has("Music", "list item")), "unpinned"
+
+
+def test_sorting_and_the_window_from_the_keyboard(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=pinned) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+
+        def button(name: str) -> None:
+            for _ in range(60):
+                if focused(explorer)[1] == name:
+                    return
+                explorer.key("Tab")
+            msg = f"Tab does not reach {name}"
+            raise AssertionError(msg)
+
+        def choose(opener: str, item: str) -> None:
+            button(opener)
+            explorer.key("Return")
+            assert explorer.wait(lambda: shows(explorer, "explorer-menu-item"))
+            for _ in range(20):
+                if focused(explorer)[1] == item:
+                    break
+                explorer.key("Down")
+            assert focused(explorer)[1] == item
+            explorer.key("Return")
+            assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item"))
+
+        def rows() -> list[str]:
+            return [str(n["name"]).split(" ")[0] for n in explorer.shell.tree() if n["role"] == "table row"]
+
+        def selected() -> int:
+            nodes = explorer.shell.tree()
+            return sum(1 for n in nodes if n["role"] == "table row" and n.get("selected") and n["showing"])
+
+        header, folder, *names = rows()
+        choose("Sort", "Descending")
+        assert explorer.wait(lambda: rows() == [header, folder, *reversed(names)]), rows()
+        choose("Selection", "Select all")
+        assert explorer.wait(lambda: selected() == len(names) + 1), selected()
+        choose("Selection", "Invert selection")
+        assert explorer.wait(lambda: selected() == 0)
+        choose("Layout", "Grid")
+        assert explorer.wait(lambda: shows(explorer, "explorer-grid-tile"))
+        choose("New", "New file")
+        documents = explorer.home / "Documents"
+        assert explorer.wait(lambda: any(p.is_file() and "New" in p.name for p in documents.iterdir()))
+        explorer.key("Escape")
+        # Ctrl+F: search, and the results have the keyboard
+        explorer.key("f", "ctrl")
+        explorer.type("report")
+        explorer.key("Return")
+        wait_title(explorer, "Search results for `report`")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        select(explorer, "report")
+        explorer.key("Left", "alt")
+        wait_title(explorer, "Documents")
+        # Ctrl+B hides the sidebar, Ctrl+N opens a window, Ctrl+Z after Delete puts the file back (Core's own keys)
+        explorer.key("b", "ctrl")
+        assert explorer.wait(lambda: not shows(explorer, "explorer-sidebar"))
+        explorer.key("n", "ctrl")
+        assert explorer.wait(lambda: len(explorer.titles()) == 2)
+        button("Maximize")
+        explorer.key("Return")
 
 
 def test_core_actions_work_from_the_keyboard(tmp_path: Path) -> None:
@@ -214,16 +574,51 @@ def test_other_apps_show_folders_and_items_through_file_manager1(tmp_path: Path)
         )
         assert explorer.file_manager("ShowFolders", [(explorer.home / "Music").as_uri()]).returncode == 0
         wait_title(explorer, "Music")
-        # the viewer's "show in folder" goes through NeoDesk's launching.reveal (the launcher's Ctrl+Enter is the same
-        # call in neodesk-core): FileManager1's ShowItems
-        reveal = "from neodesk import launching; import sys; launching.reveal(sys.argv[1], lambda argv: sys.exit(argv))"
+
+
+def selected_in(explorer: Explorer, folder: str, item: str) -> bool:
+    """Whether a window shows ``folder`` with ``item`` selected."""
+    return window_titled(explorer, folder) and any(r.startswith(item) for r in explorer.selected_rows())
+
+
+@contextlib.contextmanager
+def beside(explorer: Explorer, *argv: str) -> Iterator[shell_driver.Shell]:
+    """Another NeoDesk program running in File Explorer's session (yielded: its tree and its socket)."""
+    process = subprocess.Popen(  # noqa: S603 - NeoDesk's own programs
+        argv, env=explorer.shell.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True
+    )
+    try:
+        yield dataclasses.replace(explorer.shell, process=process)
+    finally:
+        process.terminate()
+        process.wait(timeout=DIALOG_TIMEOUT_S)
+
+
+def test_the_launchers_ctrl_enter_shows_the_item_in_file_explorer(tmp_path: Path) -> None:
+    with running(tmp_path, open_window=False) as explorer:
+        photo = explorer.home / "Pictures" / "holiday.png"
+        photo.touch()
+        (explorer.home / ".cache" / "neodesk").mkdir(parents=True, exist_ok=True)
+        db = store.Store(explorer.home / ".cache" / "neodesk" / store.DB_NAME)
+        db.replace_all([walker.Entry(str(photo), photo.name, False, 0, 0)])
+        db.set_state(store.IndexState.READY)
+        db.close()
+        with beside(explorer, str(shell_driver.BINARY)) as shell:
+            assert explorer.wait(shell.answers), "neodesk-shell runs beside File Explorer"
+            shell.request("launcher", query="holiday")
+            assert explorer.wait(lambda: any("holiday.png" in str(n["name"]) for n in shell.tree() if n["showing"]))
+            explorer.key("Return", "ctrl")
+            assert explorer.wait(lambda: selected_in(explorer, "Pictures", "holiday.png")), explorer.titles()
+
+
+def test_the_viewers_show_in_folder_shows_the_picture_in_file_explorer(tmp_path: Path) -> None:
+    with running(tmp_path, open_window=False) as explorer:
         photo = explorer.home / "Pictures" / "photo.png"
-        shown = subprocess.run(  # noqa: S603 - our interpreter and NeoDesk's own module
-            [sys.executable, "-c", reveal, str(photo)], env=explorer.shell.env, timeout=GIO_TIMEOUT_S, check=False
-        )
-        assert shown.returncode == 0, "reveal reached FileManager1 (it did not fall back to opening the folder)"
-        wait_title(explorer, "Pictures")
-        assert explorer.wait(lambda: any(r.startswith("photo.png") for r in explorer.selected_rows()))
+        name = "Show in folder (Ctrl+Enter)"
+        with beside(explorer, sys.executable, "-m", "neodesk", "view", str(photo)) as viewer:
+            assert explorer.wait(lambda: viewer.showing(name)), "the viewer has the button"
+            assert viewer.act(name)
+            assert explorer.wait(lambda: selected_in(explorer, "Pictures", "photo.png")), explorer.titles()
 
 
 def test_the_command_and_xdg_open_reach_file_explorer(tmp_path: Path) -> None:

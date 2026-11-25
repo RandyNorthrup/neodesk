@@ -193,6 +193,18 @@ class ScreenshotsConfig:
     sound: str = _setting("none", "Sound a screen recording takes", choices=SCREENSHOT_SOUNDS)
 
 
+EXPLORER_THEMES = ("dark", "light")
+
+
+@dataclass(frozen=True)
+class ExplorerConfig:
+    """``[explorer]``: File Explorer (it remembers the choices made in it here)."""
+
+    theme: str = _setting("dark", "File Explorer's palette", choices=EXPLORER_THEMES)
+    show_hidden_items: bool = _setting(False, "Show items with the Hidden attribute in File Explorer")  # noqa: FBT003
+    show_dot_files: bool = _setting(False, "Show files whose name starts with a dot in File Explorer")  # noqa: FBT003
+
+
 @dataclass(frozen=True)
 class Config:
     """The whole config file."""
@@ -205,6 +217,7 @@ class Config:
     notifications: NotificationsConfig = field(default_factory=NotificationsConfig)
     bar: BarConfig = field(default_factory=BarConfig)
     screenshots: ScreenshotsConfig = field(default_factory=ScreenshotsConfig)
+    explorer: ExplorerConfig = field(default_factory=ExplorerConfig)
 
 
 def expand_home(value: str, home: Path) -> Path:

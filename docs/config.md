@@ -131,6 +131,16 @@ NetworkManager asks for every other secret.
 Click commands run through `sh -c`, as Waybar ran them. Each one gets `DROPDOWN_ANCHOR="x,width,bar_width"`, the
 clicked item's place on the bar in logical pixels, so a flyout can hang from the item it belongs to.
 
+## `[explorer]`
+
+File Explorer. It writes the choices made in it here, so its next start has them.
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `theme` | `"dark"` | `dark`, `light` | File Explorer's palette (Ctrl+Alt+T in it) |
+| `show_hidden_items` | `false` | `true`, `false` | Show items with the Hidden attribute (Ctrl+H) |
+| `show_dot_files` | `false` | `true`, `false` | Show files whose name starts with a dot |
+
 ## `[screenshots]`
 
 Screenshots and screen recording (docs/native/screenshots.md). The toolbar (Alt+Shift+Super+5 or Print Screen)

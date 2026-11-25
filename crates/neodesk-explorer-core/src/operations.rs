@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gio::prelude::*;
+use rustix::io::Errno;
 
 use crate::copy::{self, CopyError};
 use crate::history::Record;
@@ -49,11 +50,20 @@ pub const NEW_FOLDER: &str = "New folder";
 const UNIQUE_ATTEMPTS: u32 = 1024;
 /// Windows' unique names start counting at 2 (`CreationCollisionOption.GenerateUniqueName`).
 const FIRST_UNIQUE: u32 = 2;
-/// `errno` values that mean the device itself has gone or failed (a stick pulled out, a disk error).
-const EIO: i32 = 5;
-const ENXIO: i32 = 6;
-const ENODEV: i32 = 19;
-const GONE_DEVICE: [i32; 3] = [EIO, ENXIO, ENODEV];
+/// `errno` values that mean the device itself has gone or failed: a stick pulled out or a disk error (`EIO`, `ENXIO`,
+/// `ENODEV`), a FUSE filesystem whose program ended (`ENOTCONN`, `ECONNABORTED`), a lost server (`ESTALE`, `ETIMEDOUT`,
+/// `EHOSTDOWN`, `EHOSTUNREACH`).
+const GONE_DEVICE: [Errno; 9] = [
+    Errno::IO,
+    Errno::NXIO,
+    Errno::NODEV,
+    Errno::NOTCONN,
+    Errno::CONNABORTED,
+    Errno::STALE,
+    Errno::TIMEDOUT,
+    Errno::HOSTDOWN,
+    Errno::HOSTUNREACH,
+];
 const ATTRIBUTES: &str = "standard::type,standard::size,standard::display-name,standard::name,time::modified";
 const MODIFIED: &str = "time::modified";
 const NOFOLLOW: gio::FileQueryInfoFlags = gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS;
@@ -144,7 +154,7 @@ impl OpError {
             }
             io::ErrorKind::Unsupported => (ErrorKind::NotSupported, format!("{what}: {err}")),
             io::ErrorKind::Interrupted => (ErrorKind::Cancelled, MSG_CANCELLED.to_owned()),
-            _ if err.raw_os_error().is_some_and(|code| GONE_DEVICE.contains(&code)) => {
+            _ if Errno::from_io_error(err).is_some_and(|code| GONE_DEVICE.contains(&code)) => {
                 (ErrorKind::Unavailable, format!("{drive} is no longer available ({err})."))
             }
             _ => (ErrorKind::Other, format!("{what}: {err}")),
@@ -1437,8 +1447,10 @@ mod tests {
         let full = OpError::from_io(&io::Error::from(io::ErrorKind::StorageFull), "a", "USB Drive");
         assert_eq!(full.message, "There is not enough space on USB Drive.");
         assert!(full.is_fatal());
-        let pulled = OpError::from_io(&io::Error::from_raw_os_error(EIO), "a", "USB Drive");
-        assert_eq!(pulled.kind, ErrorKind::Unavailable);
+        for code in GONE_DEVICE {
+            let pulled = OpError::from_io(&code.into(), "a", "USB Drive");
+            assert_eq!(pulled.kind, ErrorKind::Unavailable, "{code:?}");
+        }
         let gone = OpError::from_io(&io::Error::from(io::ErrorKind::NotFound), "a", "d");
         assert!(!gone.is_fatal());
     }

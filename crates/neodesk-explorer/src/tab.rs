@@ -109,15 +109,18 @@ impl RowHost for Tab {
         self.renaming.borrow().clone()
     }
 
-    fn rename_done(&self, item: &Rc<Item>, name: Option<String>) {
+    fn rename_done(&self, item: &Rc<Item>, name: Option<String>, by_key: bool) {
         if self.renaming.borrow().as_deref() != Some(item.uri.as_str()) {
             return; // already ended (Enter, then the entry lost its focus)
         }
         self.renaming.replace(None);
         if let Some(position) = self.model.position_of(&item.uri) {
             self.model.refresh(position);
+            self.reselect(std::slice::from_ref(&item.uri)); // a row made again is no longer selected
         }
-        self.focus_view();
+        if by_key {
+            self.focus_view();
+        }
         if let Some(name) = name.filter(|n| *n != item.edit_name && !n.trim().is_empty()) {
             self.emit(Event::Rename(Rc::clone(item), name));
         }
@@ -573,9 +576,20 @@ impl Tab {
             self.upsert(&gio::File::for_uri(uri));
         }
         let Some(position) = self.model.position_of(uri) else { return };
+        self.page.set_visible_child_name("folder"); // the first item of an empty folder
         self.renaming.replace(Some(uri.to_owned()));
-        self.select_uris(&[uri.to_owned()]);
         self.model.refresh(position);
+        self.select_uris(&[uri.to_owned()]); // after: a row made again is no longer selected
+    }
+
+    /// The item at `old` was renamed to `new` here: shown so at once (the monitor may not have told yet), selected.
+    pub fn renamed(&self, old: &str, new: &str) {
+        if self.model.position_of(old).is_none() {
+            return; // another place is shown by now
+        }
+        let item = listing::item_at(&gio::File::for_uri(new)).ok().filter(|item| self.visible(item)).map(Rc::new);
+        self.model.apply(item.into_iter().collect(), &[old.to_owned()]);
+        self.select_uris(&[new.to_owned()]);
     }
 
     /// Start timing a listing or search.

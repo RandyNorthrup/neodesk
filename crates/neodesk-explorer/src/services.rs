@@ -41,6 +41,19 @@ pub enum Palette {
 }
 
 impl Palette {
+    /// The palette called `name` in the config.
+    fn named(name: &str) -> Self {
+        if name == Self::Light.name() { Self::Light } else { Self::Dark }
+    }
+
+    /// Its name in the config.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
     /// The CSS class that selects it (`fluent.css`).
     #[must_use]
     pub fn class(self) -> &'static str {
@@ -150,9 +163,9 @@ impl Services {
             drives: RefCell::default(),
             letters: RefCell::new(letters),
             monitor: gio::VolumeMonitor::get(),
-            show_hidden: Cell::new(false),
-            show_dot_files: Cell::new(false),
-            palette: Cell::new(Palette::Dark),
+            show_hidden: Cell::new(cfg.explorer.show_hidden_items),
+            show_dot_files: Cell::new(cfg.explorer.show_dot_files),
+            palette: Cell::new(Palette::named(&cfg.explorer.theme)),
             history: RefCell::default(),
             index,
             config: RefCell::new(cfg),
@@ -199,6 +212,40 @@ impl Services {
                 }
             });
             this.watches.borrow_mut().push(watch);
+        }
+    }
+
+    /// Change the palette, remembered for the next start (THEME-02).
+    pub fn set_palette(&self, palette: Palette) {
+        self.palette.set(palette);
+        self.remember("theme", &config::Value::Str(palette.name().to_owned()));
+        self.notify(Change::Theme);
+    }
+
+    /// Show items with the Hidden attribute or not (Ctrl+H), remembered for the next start.
+    pub fn set_show_hidden(&self, shown: bool) {
+        self.show_hidden.set(shown);
+        self.remember("show_hidden_items", &config::Value::Bool(shown));
+        self.notify(Change::View);
+    }
+
+    /// Show dot files or not, remembered for the next start.
+    pub fn set_show_dot_files(&self, shown: bool) {
+        self.show_dot_files.set(shown);
+        self.remember("show_dot_files", &config::Value::Bool(shown));
+        self.notify(Change::View);
+    }
+
+    /// Keep a choice in the config's `[explorer]` (as it is on disk now: Settings may have changed the rest). A config
+    /// that cannot be read is left as it is.
+    fn remember(&self, key: &str, value: &config::Value) {
+        let path = self.dirs.config_file();
+        let kept = config::load(&path)
+            .and_then(|cfg| cfg.with_value("explorer", key, value))
+            .map_err(|err| err.to_string())
+            .and_then(|cfg| config::write(&cfg, &path).map_err(|err| err.to_string()));
+        if let Err(err) = kept {
+            glib::g_warning!("neodesk-explorer", "[explorer] {key} is not remembered: {err}");
         }
     }
 

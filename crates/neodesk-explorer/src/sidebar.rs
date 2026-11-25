@@ -149,6 +149,13 @@ impl Sidebar {
         sidebar
     }
 
+    /// What the sidebar's row that is `widget` is, if one is.
+    #[must_use]
+    pub fn entry_of(&self, widget: &gtk::Widget) -> Option<Entry> {
+        let row = widget.downcast_ref::<gtk::ListBoxRow>().filter(|row| row.is_ancestor(&self.list))?;
+        self.entry_at(row)
+    }
+
     fn entry_at(&self, row: &gtk::ListBoxRow) -> Option<Entry> {
         let index = usize::try_from(row.index()).ok()?;
         self.entries.borrow().get(index).cloned().flatten()

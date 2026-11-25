@@ -186,7 +186,7 @@ class Viewer:
         edit = _button(_editor_icon(), "Edit in GIMP (E)", self.edit, label="Edit in GIMP")
         edit.add_css_class("edit")
         header.pack_end(edit)
-        header.pack_end(_button("folder-open-symbolic", "Show in Thunar (Ctrl+Enter)", self.reveal))
+        header.pack_end(_button("folder-open-symbolic", "Show in folder (Ctrl+Enter)", self.reveal))
         header.pack_end(_button("view-fullscreen-symbolic", "Full screen (F11)", self.toggle_fullscreen))
         self.zoom_label = Gtk.Label()
         self.zoom_label.add_css_class("zoom-label")

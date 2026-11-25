@@ -27,6 +27,12 @@ fn long_size(bytes: u64) -> String {
     size::long_size_string(i64::try_from(bytes).unwrap_or(i64::MAX), SIZE_UNIT)
 }
 
+/// Show `value` in `shown`, named for a screen reader with what it is a value of.
+fn set_value(shown: &gtk::Label, label: &str, value: &str) {
+    shown.set_text(value);
+    shown.update_property(&[gtk::accessible::Property::Label(&format!("{label} {value}"))]);
+}
+
 fn grid_row(grid: &gtk::Grid, row: i32, label: &str, value: &str) -> gtk::Label {
     let name = gtk::Label::new(Some(label));
     name.set_xalign(0.0);
@@ -37,7 +43,7 @@ fn grid_row(grid: &gtk::Grid, row: i32, label: &str, value: &str) -> gtk::Label 
     shown.set_wrap(true);
     shown.set_hexpand(true);
     shown.add_css_class("explorer-property-value");
-    shown.update_property(&[gtk::accessible::Property::Label(label)]);
+    set_value(&shown, label, value);
     grid.attach(&name, 0, row, 1, 1);
     grid.attach(&shown, 1, row, 1, 1);
     shown
@@ -230,12 +236,13 @@ fn count(
     glib::spawn_future_local(async move {
         while let Some(totals) = receiver.next().await {
             let (Some(size_label), Some(disk_label)) = (size_label.upgrade(), disk_label.upgrade()) else { return };
-            size_label.set_text(&long_size(totals.size));
-            disk_label.set_text(&long_size(totals.on_disk));
+            set_value(&size_label, strings::SIZE_LABEL, &long_size(totals.size));
+            set_value(&disk_label, strings::SIZE_ON_DISK, &long_size(totals.on_disk));
             if let Some(label) = contains.as_ref().and_then(glib::WeakRef::upgrade) {
                 let files = i64::try_from(totals.files).unwrap_or(i64::MAX);
                 let folders = i64::try_from(totals.folders).unwrap_or(i64::MAX);
-                label.set_text(&strings::format(strings::FILES_AND_FOLDERS, &[files, folders]));
+                let counted = strings::format(strings::FILES_AND_FOLDERS, &[files, folders]);
+                set_value(&label, strings::CONTAINS, &counted);
             }
         }
     });
@@ -265,7 +272,7 @@ pub fn show_drive(parent: &gtk::Window, drive: &DriveInfo) {
         bar.add_css_class(if usage.nearly_full { "explorer-drive-full" } else { "explorer-drive-bar" });
         grid.attach(&bar, 0, 5, 2, 1);
     }
-    content.append(&grid);
+    card(&content).append(&grid);
     window.set_child(Some(&content));
     window.present();
 }

@@ -67,19 +67,33 @@ fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRe
                 }
             });
             inner.set_position(gtk::PositionType::Right);
+            inner.add_css_class(SUBMENU);
             let shown = inner.downgrade();
             opener.connect_clicked(move |_| {
                 if let Some(inner) = shown.upgrade() {
                     inner.popup();
                 }
             });
-            // choosing in the submenu closes the whole menu
-            let outer = root.clone();
+            // choosing in the submenu closes the whole menu (its items say so themselves: see below); closing it
+            // alone (Left, Escape) gives the keyboard back to its item
+            let back = opener.downgrade();
             inner.connect_closed(move |_| {
-                if let Some(outer) = outer.upgrade() {
-                    outer.popdown();
+                let back = back.clone();
+                glib::idle_add_local_once(move || {
+                    // after GTK has moved the keyboard off the closed popover, if the menu itself is still open
+                    if let Some(opener) = back.upgrade().filter(WidgetExt::is_mapped) {
+                        opener.grab_focus();
+                    }
+                });
+            });
+            let shown = inner.downgrade();
+            inner.connect_map(move |_| {
+                let first = shown.upgrade().and_then(|m| m.child()).and_downcast::<gtk::Box>();
+                if let Some(first) = first.as_ref().map(choices).and_then(|items| items.into_iter().next()) {
+                    first.grab_focus();
                 }
             });
+            closes(&inner, root);
             list.append(&opener);
             continue;
         }
@@ -97,6 +111,75 @@ fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRe
     }
 }
 
+/// The items of a menu's `list` that can be chosen, in order.
+fn choices(list: &gtk::Box) -> Vec<gtk::Widget> {
+    std::iter::successors(list.first_child(), gtk::Widget::next_sibling)
+        .filter(|w| w.is::<gtk::Button>() && w.is_sensitive() && w.is_visible())
+        .collect()
+}
+
+/// Choosing anything in `inner` closes the whole menu `root`.
+fn closes(inner: &gtk::Popover, root: &glib::WeakRef<gtk::Popover>) {
+    let Some(list) = inner.child().and_downcast::<gtk::Box>() else { return };
+    for item in choices(&list) {
+        let root = root.clone();
+        if let Some(button) = item.downcast_ref::<gtk::Button>().filter(|_| !opens_submenu(&item)) {
+            button.connect_clicked(move |_| {
+                if let Some(root) = root.upgrade() {
+                    root.popdown();
+                }
+            });
+        }
+    }
+}
+
+/// A menu's keys, as Windows': Up and Down go round its items, Home and End to the first and last, Right opens a
+/// submenu and Left closes it (Enter and Space choose, as any button; Escape closes, as any popover).
+fn arrow_keys(list: &gtk::Box) {
+    let controller = gtk::EventControllerKey::new();
+    let weak = list.downgrade();
+    controller.connect_key_pressed(move |_, key, _, _| {
+        let Some(list) = weak.upgrade() else { return glib::Propagation::Proceed };
+        let items = choices(&list);
+        let Some(end) = items.len().checked_sub(1) else { return glib::Propagation::Proceed };
+        let here = items.iter().position(WidgetExt::has_focus);
+        let to = match key {
+            gdk::Key::Down | gdk::Key::KP_Down => here.map_or(0, |at| if at == end { 0 } else { at + 1 }),
+            gdk::Key::Up | gdk::Key::KP_Up => here.map_or(end, |at| at.checked_sub(1).unwrap_or(end)),
+            gdk::Key::Home | gdk::Key::KP_Home => 0,
+            gdk::Key::End | gdk::Key::KP_End => end,
+            gdk::Key::Right | gdk::Key::KP_Right => {
+                if let Some(item) = here.map(|at| &items[at]).filter(|item| opens_submenu(item)) {
+                    item.activate();
+                    return glib::Propagation::Stop;
+                }
+                return glib::Propagation::Proceed;
+            }
+            gdk::Key::Left | gdk::Key::KP_Left => {
+                let menu = list.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>();
+                let inner = menu.filter(|menu| menu.has_css_class(SUBMENU));
+                if let Some(inner) = inner {
+                    inner.popdown();
+                    return glib::Propagation::Stop;
+                }
+                return glib::Propagation::Proceed;
+            }
+            _ => return glib::Propagation::Proceed,
+        };
+        items[to].grab_focus();
+        glib::Propagation::Stop
+    });
+    list.add_controller(controller);
+}
+
+/// Whether the item `widget` opens a submenu.
+fn opens_submenu(widget: &gtk::Widget) -> bool {
+    std::iter::successors(widget.first_child(), gtk::Widget::next_sibling).any(|child| child.is::<gtk::Popover>())
+}
+
+/// The class of a submenu's popover.
+const SUBMENU: &str = "explorer-submenu";
+
 /// `model` as a popover of named items.
 #[must_use]
 pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys) -> gtk::Popover {
@@ -106,6 +189,7 @@ pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys) -> gtk::Popover {
     let menu = gtk::Popover::builder().child(&list).has_arrow(false).build();
     menu.add_css_class("explorer-menu-popover");
     fill(&list, model.upcast_ref(), keys, &menu.downgrade());
+    arrow_keys(&list);
     menu
 }
 

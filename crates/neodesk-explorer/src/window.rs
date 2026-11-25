@@ -605,7 +605,7 @@ impl Window {
                 Ok((renamed, record)) => {
                     jobs::record(&window.services, record);
                     if let Some(tab) = window.tab() {
-                        tab.select_uris(&[renamed.uri().to_owned()]);
+                        tab.renamed(&item.uri, renamed.uri());
                     }
                 }
                 Err(err) => dialogs::tell(window.window.upcast_ref(), strings::RENAME_FAILED, &err.message),
@@ -629,13 +629,7 @@ impl Window {
         match operations::new_folder(&Location::from_uri(&uri)) {
             Ok((made, record)) => {
                 jobs::record(&self.services, record);
-                // the monitor adds it; rename it in place once it is listed (Files starts renaming a new folder)
-                let (weak, target) = (Rc::downgrade(&tab), made.uri().to_owned());
-                glib::idle_add_local_once(move || {
-                    if let Some(tab) = weak.upgrade() {
-                        tab.begin_rename(&target);
-                    }
-                });
+                tab.begin_rename(made.uri()); // Files starts renaming a new folder
             }
             Err(err) => dialogs::tell(self.window.upcast_ref(), strings::NEW_FOLDER, &err.message),
         }
@@ -647,12 +641,7 @@ impl Window {
         match operations::new_file(&Location::from_uri(&uri), strings::NEW_FILE) {
             Ok((made, record)) => {
                 jobs::record(&self.services, record);
-                let (weak, target) = (Rc::downgrade(&tab), made.uri().to_owned());
-                glib::idle_add_local_once(move || {
-                    if let Some(tab) = weak.upgrade() {
-                        tab.begin_rename(&target);
-                    }
-                });
+                tab.begin_rename(made.uri());
             }
             Err(err) => dialogs::tell(self.window.upcast_ref(), strings::NEW_FILE, &err.message),
         }
@@ -1067,12 +1056,10 @@ impl Window {
             }
         });
         self.add_toggle("show-hidden", self.services.show_hidden.get(), |w, on| {
-            w.services.show_hidden.set(on);
-            w.services.notify(Change::View);
+            w.services.set_show_hidden(on);
         });
         self.add_toggle("show-dot-files", self.services.show_dot_files.get(), |w, on| {
-            w.services.show_dot_files.set(on);
-            w.services.notify(Change::View);
+            w.services.set_show_dot_files(on);
         });
         self.add_action("empty-bin", |w| {
             let weak = Rc::downgrade(w);
@@ -1106,8 +1093,7 @@ impl Window {
         });
         self.add_action("toggle-theme", |w| {
             let next = if w.services.palette.get() == Palette::Dark { Palette::Light } else { Palette::Dark };
-            w.services.palette.set(next);
-            w.services.notify(Change::Theme);
+            w.services.set_palette(next);
         });
         self.add_action("toggle-sidebar", |w| {
             if let Some(sidebar) = w.sidebar.borrow().as_ref() {
@@ -1124,6 +1110,18 @@ impl Window {
             }
         });
         self.add_action("context-menu", |w| {
+            // a sidebar item or a card of Home with the keyboard has its own menu
+            if let Some(focus) = GtkWindowExt::focus(&w.window) {
+                let sidebar = w.sidebar.borrow().as_ref().and_then(|s| s.entry_of(&focus));
+                let entry = sidebar.or_else(|| {
+                    let tabs = w.tabs.borrow();
+                    tabs.get(w.current.get()).and_then(|open| open.home.entry_of(&focus))
+                });
+                if let Some(entry) = entry {
+                    sidebar::Host::entry_menu(&**w, &entry, &focus, 0.0, f64::from(focus.height()));
+                    return;
+                }
+            }
             if let Some(tab) = w.tab() {
                 let item = tab.selected().into_iter().next();
                 w.item_menu(item.as_deref(), &tab.anchor(), 0.0, 0.0);
@@ -1224,6 +1222,7 @@ impl Window {
                 Place::Home => gio::File::for_path(&window.services.dirs.home).uri().to_string(),
             };
             tab.navigate(Place::Search { root, query });
+            tab.focus_view(); // the results have the keyboard, as a folder gone to has
         });
         for entry in [&omnibar.path, &omnibar.search] {
             let keys = gtk::EventControllerKey::new();
