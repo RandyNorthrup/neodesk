@@ -856,6 +856,19 @@ def with_icons(themes: Path, data: Path) -> None:
         (data / "icons" / name).symlink_to(themes / name)
 
 
+def without_icons(folder: Path) -> str:
+    """The system's data in ``folder``, but for the file icon theme, which this machine may have installed."""
+    (folder / "icons").mkdir(parents=True)
+    for entry in Path(explorer_driver.SYSTEM_DATA).iterdir():
+        if entry.name != "icons":
+            (folder / entry.name).symlink_to(entry)
+            continue
+        for theme in entry.iterdir():
+            if theme.name not in (FILE_ICONS, f"{FILE_ICONS}-dark"):
+                (folder / "icons" / theme.name).symlink_to(theme)
+    return str(folder)
+
+
 def windows_like(home: Path) -> None:
     """A user's folders and a file of each kind, as any home has them."""
     bookmarks = home / ".config" / "gtk-3.0" / "bookmarks"
@@ -942,7 +955,9 @@ def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed
 
     app = "[Desktop Entry]\nType=Application\nName=Texter\nExec=/usr/bin/true %f\nIcon=texter\nMimeType=text/plain;\n"
     listed = "[Added Associations]\ntext/plain=texter.desktop;\n"
-    with running(tmp_path, prepare=prepare, apps={"texter.desktop": app, "mimeapps.list": listed}) as explorer:
+    found_in = f"{data}{os.pathsep}{without_icons(tmp_path / 'system')}"
+    apps = {"texter.desktop": app, "mimeapps.list": listed}
+    with running(tmp_path, prepare=prepare, apps=apps, extra_env={"XDG_DATA_DIRS": found_in}) as explorer:
         explorer.go(explorer.home)
         wait_title(explorer, "home")
         assert explorer.wait(lambda: row(explorer, "Documents") is not None)

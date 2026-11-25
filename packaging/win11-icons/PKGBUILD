@@ -1,0 +1,28 @@
+# Built locally, not published: the file icons of NeoDesk's File Explorer (Q6, THEME-07).
+# Not the AUR's win11-icon-theme-git: that runs `install.sh -a`, which replaces the Windows 11 folders with "redesigned
+# MacOS" ones, follows the branch, and leaves Win11/preferences/22 pointing into the build folder.
+pkgname=win11-icon-theme-neodesk
+pkgver=2025.11.14
+pkgrel=1
+_commit=a5b460a407da143b32f19a503d7fcebb3edf2371
+pkgdesc="Windows 11-style icon theme (Win11 and Win11-dark)"
+arch=('any')
+url="https://github.com/yeyushengfan258/Win11-icon-theme"
+license=('GPL-3.0-only')
+depends=('hicolor-icon-theme')
+provides=('win11-icon-theme')
+conflicts=('win11-icon-theme')
+options=('!strip' '!debug')
+source=("$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
+sha256sums=('358479b3113a96604eecf6a94ee099f72e8d46431242c7766c80c51db8bc981a')
+
+package() {
+	cd "Win11-icon-theme-$_commit" || exit 1
+	install -d "$pkgdir/usr/share/icons"
+	# no -a (macOS folders), no -t (the yellow default); the caches are pacman's hook's to make
+	DESKTOP_SESSION=none ./install.sh -d "$pkgdir/usr/share/icons"
+	rm -f "$pkgdir"/usr/share/icons/Win11{,-dark}/icon-theme.cache
+	ln -sfn 32 "$pkgdir/usr/share/icons/Win11/preferences/22"
+	find "$pkgdir/usr/share/icons" -xtype l -delete
+	install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+}
