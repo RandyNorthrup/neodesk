@@ -227,6 +227,66 @@ def test_the_command_and_xdg_open_reach_file_explorer(tmp_path: Path) -> None:
         wait_title(explorer, "Music")
 
 
+def test_what_is_not_there_is_told_and_never_another_folder(tmp_path: Path) -> None:
+    """A path that does not exist, from every caller: the message, and no window on some other folder."""
+
+    def told(explorer: Explorer, path: Path) -> bool:
+        words = f"File Explorer can't find '{path}'. Check the spelling and try again."
+        return explorer.wait(lambda: explorer.has(words, "label"))
+
+    def dismissed(explorer: Explorer, titles: list[str]) -> bool:
+        explorer.key("Return")
+        return explorer.wait(lambda: sorted(explorer.titles()) == sorted(titles))
+
+    with running(tmp_path, open_window=False) as explorer:
+        gone = explorer.home / "nonexistent_folder"
+        # the command: told on screen, with no folder's window, and an error to whoever ran it
+        done = explorer.shell.neodesk("explorer", str(gone))
+        assert done.returncode != 0
+        assert "can't find" in done.stderr, done.stderr
+        assert told(explorer, gone)
+        assert explorer.titles() == ["File Explorer"], "the message alone"
+        assert dismissed(explorer, [])
+        # with a place that is there beside it, that place opens and the other is told over it
+        assert explorer.shell.neodesk("explorer", str(gone), str(explorer.home / "Music")).returncode != 0
+        assert told(explorer, gone)
+        wait_title(explorer, "Music")
+        assert dismissed(explorer, ["Music - File Explorer"])
+        # other apps: a folder that is gone is an error to them and told; nothing else is shown for it
+        for method in ("ShowFolders", "ShowItemProperties"):
+            assert explorer.file_manager(method, [gone.as_uri()]).returncode != 0, method
+            assert told(explorer, gone), method
+            assert dismissed(explorer, ["Music - File Explorer"]), method
+        inside = gone / "file.txt"
+        assert explorer.file_manager("ShowItems", [inside.as_uri()]).returncode != 0
+        assert told(explorer, inside)
+        assert dismissed(explorer, ["Music - File Explorer"])
+        # an item that is gone from a folder that is there: its folder, with the item told over it
+        missing = explorer.home / "Documents" / "gone.txt"
+        assert explorer.file_manager("ShowItems", [missing.as_uri()]).returncode == 0
+        assert told(explorer, missing)
+        wait_title(explorer, "Documents")
+        assert dismissed(explorer, ["Documents - File Explorer"])
+        # xdg-open's path (gio open) refuses by itself what is not there
+        opened = subprocess.run(  # noqa: S603 - gio with fixed arguments, in the test session
+            ["/usr/bin/gio", "open", str(gone)], env=explorer.shell.env, timeout=GIO_TIMEOUT_S, check=False
+        )
+        assert opened.returncode != 0
+        assert explorer.titles() == ["Documents - File Explorer"]
+        # typed in the address bar
+        explorer.go(gone)
+        assert explorer.wait(lambda: any("no longer there" in str(n["name"]) for n in explorer.shell.tree()))
+
+
+def test_a_first_start_on_a_missing_path_tells_it(tmp_path: Path) -> None:
+    gone = tmp_path / "gone"
+    command = [str(explorer_driver.BINARY), "--open", str(gone)]
+    with running(tmp_path, open_window=False, command=command) as explorer:
+        words = f"File Explorer can't find '{gone}'. Check the spelling and try again."
+        assert explorer.wait(lambda: explorer.has(words, "label"))
+        assert explorer.titles() == ["File Explorer"], "the message alone"
+
+
 # ── AC-FILES-1-9: Pin to Sidebar and Add to Favorites ─────────────────────────────────────────────────────────────
 
 DIALOG = """

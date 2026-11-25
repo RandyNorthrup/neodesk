@@ -13,6 +13,7 @@ use gtk::prelude::*;
 use gtk::{gio, glib};
 use neodesk_explorer_core::operations::{Conflict, Resolution};
 
+use crate::services::Palette;
 use crate::strings;
 
 const CHOICES: [&str; 3] = [strings::GENERATE_NEW_NAME, strings::REPLACE_EXISTING, strings::SKIP];
@@ -37,14 +38,25 @@ fn dialog(
     buttons: &[(&str, bool)],
     done: impl Fn(Option<usize>) + 'static,
 ) -> gtk::Window {
-    let window =
-        gtk::Window::builder().transient_for(parent).modal(true).title(title).default_width(DIALOG_WIDTH).build();
-    window.add_css_class("explorer-dialog");
+    let window = gtk::Window::builder().transient_for(parent).modal(true).title(title).build();
     for class in parent.css_classes() {
         if class.starts_with("fluent-") {
             window.add_css_class(&class);
         }
     }
+    fill(window, title, body, buttons, done)
+}
+
+/// Make `window` a dialog (see [`dialog`]) and show it.
+fn fill(
+    window: gtk::Window,
+    title: &str,
+    body: &gtk::Widget,
+    buttons: &[(&str, bool)],
+    done: impl Fn(Option<usize>) + 'static,
+) -> gtk::Window {
+    window.set_default_width(DIALOG_WIDTH);
+    window.add_css_class("explorer-dialog");
     window.add_css_class("explorer");
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.add_css_class("explorer-dialog-content");
@@ -204,11 +216,22 @@ pub fn ask(parent: &gtk::Window, title: &str, question: &str, done: impl Fn(bool
 
 /// A message with an OK button (a failure, explained).
 pub fn tell(parent: &gtk::Window, title: &str, message: &str) {
+    dialog(parent, title, message_body(message).upcast_ref(), &[(strings::OK, true)], |_| {});
+}
+
+/// [`tell`] with no File Explorer window to show it over (nothing asked for could be opened), in `palette`'s colours.
+pub fn tell_alone(app: &gtk::Application, palette: Palette, title: &str, message: &str) {
+    let window = gtk::Window::builder().application(app).title(title).build();
+    window.add_css_class(palette.class());
+    fill(window, title, message_body(message).upcast_ref(), &[(strings::OK, true)], |_| {});
+}
+
+fn message_body(message: &str) -> gtk::Label {
     let body = gtk::Label::new(Some(message));
     body.set_wrap(true);
     body.set_xalign(0.0);
     body.set_selectable(true);
-    dialog(parent, title, body.upcast_ref(), &[(strings::OK, true)], |_| {});
+    body
 }
 
 /// "Choose another app" (OPS-19): every app for `content_type`, and "Always use this app".

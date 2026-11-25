@@ -51,20 +51,58 @@ impl Owner for Explorer {
     }
 }
 
-/// What a path or URI given to File Explorer means: a folder to show, or an item to show selected in its folder.
-fn place_of(target: &str) -> (Place, Vec<String>) {
-    let file = if target.contains("://") || target.starts_with("trash:") {
+/// What a path or URI given to File Explorer means.
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    /// A folder to show (or somewhere that cannot be asked now: its page says why).
+    Folder(Place),
+    /// An item (by its URI) to show selected in its folder.
+    Item(Place, String),
+    /// Nothing is there. Its folder, when that is.
+    Missing(Option<Place>),
+}
+
+/// The file a path or URI names.
+fn file_of(target: &str) -> gio::File {
+    if !target.starts_with('/') && glib::uri_parse_scheme(target).is_some() {
         gio::File::for_uri(target)
     } else {
         gio::File::for_path(target)
-    };
-    let is_dir =
-        file.query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE) == gio::FileType::Directory;
-    if is_dir || file.parent().is_none() {
-        return (Place::Folder(file.uri().to_string()), Vec::new());
     }
-    let parent = file.parent().map_or_else(|| file.uri().to_string(), |p| p.uri().to_string());
-    (Place::Folder(parent), vec![file.uri().to_string()])
+}
+
+fn target_of(file: &gio::File) -> Target {
+    let folder = |f: &gio::File| Place::Folder(f.uri().to_string());
+    let kind = |f: &gio::File| {
+        f.query_info("standard::type", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE).map(|i| i.file_type())
+    };
+    match kind(file) {
+        Ok(gio::FileType::Directory | gio::FileType::Mountable | gio::FileType::Shortcut) => {
+            Target::Folder(folder(file))
+        }
+        Ok(_) => match file.parent() {
+            Some(parent) => Target::Item(folder(&parent), file.uri().to_string()),
+            None => Target::Folder(folder(file)),
+        },
+        Err(err) if err.matches(gio::IOErrorEnum::NotFound) || err.matches(gio::IOErrorEnum::NotDirectory) => {
+            // a link whose target went away is an item of its folder all the same
+            let link = file.query_file_type(gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS, gio::Cancellable::NONE);
+            let parent = file.parent().filter(|p| kind(p).is_ok_and(|k| k == gio::FileType::Directory));
+            match parent {
+                Some(parent) if link == gio::FileType::SymbolicLink => {
+                    Target::Item(folder(&parent), file.uri().to_string())
+                }
+                parent => Target::Missing(parent.map(|p| folder(&p))),
+            }
+        }
+        Err(_) => Target::Folder(folder(file)), // not mounted, not allowed, unreachable: the folder's page says it
+    }
+}
+
+/// "File Explorer can't find …", one line for each of `files`.
+fn cannot_find(files: &[gio::File]) -> String {
+    let line = |f: &gio::File| crate::strings::with_texts(crate::strings::CANNOT_FIND, &[f.parse_name().as_str()]);
+    files.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 impl Explorer {
@@ -133,62 +171,120 @@ impl Explorer {
 
     /// `neodesk explorer [PATH…]`: a new window (Windows' Win+E), showing the paths given; with nothing given and a
     /// window minimised, that window comes back instead (the taskbar button's click, as minimise is emulated).
-    pub fn open(&self, targets: &[String], started: Option<f64>) {
+    ///
+    /// # Errors
+    /// What is not there, as it was also told on screen; what is there was opened.
+    pub fn open(&self, targets: &[String], started: Option<f64>) -> Result<(), String> {
         if targets.is_empty() {
             let minimised = self.windows.borrow().iter().find(|w| w.is_minimised()).cloned();
             if let Some(window) = minimised {
                 window.restore();
-                return;
+                return Ok(());
             }
             self.open_window(Vec::new(), started);
-            return;
+            return Ok(());
         }
         let mut places = Vec::new();
-        let mut selections = Vec::new();
+        let mut missing = Vec::new();
         for target in targets {
-            let (place, select) = place_of(target);
-            places.push(place);
-            selections.push(select);
-        }
-        let window = self.open_window(Vec::new(), started);
-        // the first place replaces Home in the new window's tab; each further one is a tab of its own
-        if let Some(tab) = window.tab() {
-            tab.navigate_selecting(places[0].clone(), selections[0].clone());
-        }
-        for (place, select) in places.into_iter().zip(selections).skip(1) {
-            window.show_place(place, select);
-        }
-    }
-
-    /// `FileManager1`'s `ShowItems` / `ShowFolders`: in the open window (as a new tab, WIN-03), else a new window.
-    fn show(&self, uris: &[String], select_items: bool) {
-        let window = self.windows.borrow().last().cloned();
-        let window = window.unwrap_or_else(|| self.open_window(vec![Place::Home], None));
-        for uri in uris {
-            if select_items {
-                let file = gio::File::for_uri(uri);
-                let parent = file.parent().map_or_else(|| uri.clone(), |p| p.uri().to_string());
-                window.show_place(Place::Folder(parent), vec![uri.clone()]);
-            } else {
-                window.show_place(Place::Folder(uri.clone()), Vec::new());
+            let file = file_of(target);
+            match target_of(&file) {
+                Target::Folder(place) => places.push((place, Vec::new())),
+                Target::Item(place, uri) => places.push((place, vec![uri])),
+                Target::Missing(_) => missing.push(file),
             }
         }
-        if window.is_minimised() {
-            window.restore();
+        let mut places = places.into_iter();
+        let window = places.next().map(|(place, select)| {
+            let window = self.open_window(Vec::new(), started);
+            // the first place replaces Home in the new window's tab; each further one is a tab of its own
+            if let Some(tab) = window.tab() {
+                tab.navigate_selecting(place, select);
+            }
+            window
+        });
+        if let Some(window) = &window {
+            for (place, select) in places {
+                window.show_place(place, select);
+            }
         }
-        window.window.present();
+        self.tell_missing(&missing, window.as_ref())
     }
 
-    fn show_properties(&self, uris: &[String]) {
-        let window = self.windows.borrow().last().cloned().unwrap_or_else(|| self.open_window(Vec::new(), None));
-        let items: Vec<Rc<neodesk_explorer_core::item::Item>> = uris
-            .iter()
-            .filter_map(|u| neodesk_explorer_core::listing::item_at(&gio::File::for_uri(u)).ok())
-            .map(Rc::new)
-            .collect();
-        if !items.is_empty() {
-            crate::properties::show_items(window.window.upcast_ref(), &items);
+    /// Tell what is not there, over `window` (the one just opened, if any): never a silent other folder.
+    fn tell_missing(&self, missing: &[gio::File], window: Option<&Rc<Window>>) -> Result<(), String> {
+        if missing.is_empty() {
+            return Ok(());
         }
+        let message = cannot_find(missing);
+        let title = crate::strings::APP_NAME;
+        if let Some(window) = window {
+            crate::dialogs::tell(window.window.upcast_ref(), title, &message);
+        } else {
+            crate::dialogs::tell_alone(&self.app, self.services.palette.get(), title, &message);
+        }
+        Err(message)
+    }
+
+    /// `FileManager1`'s `ShowItems` / `ShowFolders`: in the open window (as a new tab, WIN-03), else a new window. An
+    /// item that is gone is told over its folder; a folder that is gone is told, and nothing else is shown for it.
+    fn show(&self, uris: &[String], select_items: bool) -> Result<(), String> {
+        let mut places = Vec::new();
+        let (mut told, mut gone) = (Vec::new(), false);
+        for uri in uris {
+            let file = gio::File::for_uri(uri);
+            match target_of(&file) {
+                Target::Item(place, uri) => places.push((place, vec![uri])),
+                Target::Folder(place) => match file.parent().filter(|_| select_items) {
+                    Some(parent) => places.push((Place::Folder(parent.uri().to_string()), vec![uri.clone()])),
+                    None => places.push((place, Vec::new())),
+                },
+                Target::Missing(folder) => {
+                    match folder.filter(|_| select_items) {
+                        Some(folder) => places.push((folder, Vec::new())),
+                        None => gone = true,
+                    }
+                    told.push(file);
+                }
+            }
+        }
+        let window = (!places.is_empty()).then(|| {
+            let window = self.windows.borrow().last().cloned();
+            window.unwrap_or_else(|| self.open_window(vec![Place::Home], None))
+        });
+        if let Some(window) = &window {
+            for (place, select) in places {
+                window.show_place(place, select);
+            }
+            if window.is_minimised() {
+                window.restore();
+            }
+            window.window.present();
+        }
+        let result = self.tell_missing(&told, window.as_ref());
+        // the caller is told of an error only when a place could not be shown at all (a caller told one opens the
+        // item's folder by itself)
+        if gone { result } else { Ok(()) }
+    }
+
+    fn show_properties(&self, uris: &[String]) -> Result<(), String> {
+        let (mut items, mut missing) = (Vec::new(), Vec::new());
+        for uri in uris {
+            let file = gio::File::for_uri(uri);
+            match neodesk_explorer_core::listing::item_at(&file) {
+                Ok(item) => items.push(Rc::new(item)),
+                Err(_) => missing.push(file),
+            }
+        }
+        let window = self.windows.borrow().last().cloned();
+        let window = if items.is_empty() {
+            window
+        } else {
+            let window = window.unwrap_or_else(|| self.open_window(Vec::new(), None));
+            crate::properties::show_items(window.window.upcast_ref(), &items);
+            Some(window)
+        };
+        self.tell_missing(&missing, window.as_ref())
     }
 
     /// The figures `stats` reports: how long Super+E took to draw a window, a listing and a search took to show, and
@@ -241,8 +337,7 @@ impl Explorer {
                     Some(Value::Number(n)) => n.as_f64(),
                     _ => None,
                 };
-                explorer.open(&paths, started);
-                Ok(json!({"opened": true}))
+                explorer.open(&paths, started).map(|()| json!({"opened": true}))
             }),
         );
         let weak = Rc::downgrade(self);
@@ -274,7 +369,7 @@ impl Explorer {
                             invocation.return_error(gio::IOErrorEnum::InvalidArgument, "expected (as, s)");
                             return;
                         };
-                        match method {
+                        let shown = match method {
                             "ShowFolders" => explorer.show(&uris, false),
                             "ShowItems" => explorer.show(&uris, true),
                             "ShowItemProperties" => explorer.show_properties(&uris),
@@ -282,8 +377,11 @@ impl Explorer {
                                 invocation.return_error(gio::IOErrorEnum::NotSupported, "no such method");
                                 return;
                             }
+                        };
+                        match shown {
+                            Ok(()) => invocation.return_value(None),
+                            Err(why) => invocation.return_error(gio::IOErrorEnum::NotFound, &why),
                         }
-                        invocation.return_value(None);
                     })
                     .build();
                 if let Ok(id) = result {
@@ -306,11 +404,25 @@ mod tests {
     fn a_file_is_shown_selected_in_its_folder() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.txt"), b"").unwrap();
-        let (place, select) = place_of(&dir.path().join("a.txt").to_string_lossy());
-        assert_eq!(place, Place::path(dir.path()));
-        assert_eq!(select, vec![gio::File::for_path(dir.path().join("a.txt")).uri().to_string()]);
-        let (place, select) = place_of(&dir.path().to_string_lossy());
-        assert_eq!((place, select), (Place::path(dir.path()), Vec::new()));
-        assert_eq!(place_of("trash:///").0, Place::Folder("trash:///".to_owned()));
+        let of = |path: &std::path::Path| target_of(&file_of(&path.to_string_lossy()));
+        let file = dir.path().join("a.txt");
+        let uri = gio::File::for_path(&file).uri().to_string();
+        assert_eq!(of(&file), Target::Item(Place::path(dir.path()), uri));
+        assert_eq!(of(dir.path()), Target::Folder(Place::path(dir.path())));
+        assert_eq!(target_of(&file_of("trash:///")), Target::Folder(Place::Folder("trash:///".to_owned())));
+    }
+
+    #[test]
+    fn what_is_not_there_is_never_another_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"").unwrap();
+        std::os::unix::fs::symlink("nowhere", dir.path().join("link")).unwrap();
+        let of = |name: &str| target_of(&gio::File::for_path(dir.path().join(name)));
+        assert_eq!(of("gone"), Target::Missing(Some(Place::path(dir.path()))));
+        assert_eq!(of("gone/deeper"), Target::Missing(None));
+        assert_eq!(of("a.txt/inside"), Target::Missing(None), "a file is no folder");
+        assert!(matches!(of("link"), Target::Item(..)), "a broken link is an item of its folder");
+        let told = cannot_find(&[gio::File::for_path("/no/such place")]);
+        assert_eq!(told, "File Explorer can't find '/no/such place'. Check the spelling and try again.");
     }
 }

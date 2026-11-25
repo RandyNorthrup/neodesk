@@ -68,9 +68,10 @@ fn main() -> ExitCode {
             if let Some(paths) = open {
                 let request =
                     ipc::Request::new("open").with("paths", paths).with("started", started.unwrap_or_default());
-                if ipc::call(&socket, &request, ipc::DEFAULT_TIMEOUT).is_ok() {
-                    return ExitCode::SUCCESS;
-                }
+                return match ipc::call(&socket, &request, ipc::DEFAULT_TIMEOUT) {
+                    Ok(_) => ExitCode::SUCCESS,
+                    Err(refused) => fail(&refused.to_string()),
+                };
             }
             return fail(&err.to_string());
         }
@@ -115,8 +116,10 @@ fn main() -> ExitCode {
     let opener = Rc::clone(&explorer);
     app.connect_activate(move |app| {
         held.replace(Some(app.hold())); // resident: stays with no window open
-        if let Some(paths) = first.take() {
-            opener.open(&paths, started);
+        if let Some(paths) = first.take()
+            && let Err(missing) = opener.open(&paths, started)
+        {
+            glib::g_warning!("neodesk-explorer", "{missing}"); // also told on screen; this process stays, resident
         }
     });
     let status = app.run_with_args::<&str>(&[]);
