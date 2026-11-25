@@ -1816,7 +1816,23 @@ fn keys_label(key: gdk::Key, modifiers: gdk::ModifierType) -> String {
         gdk::Key::Return | gdk::Key::KP_Enter => strings::KEY_ENTER.to_owned(),
         gdk::Key::Delete => strings::KEY_DELETE.to_owned(),
         gdk::Key::BackSpace => strings::KEY_BACK.to_owned(),
-        _ => digit.or_else(|| key.to_upper().name().map(|n| n.to_string())).unwrap_or_default(),
+        gdk::Key::space => strings::KEY_SPACE.to_owned(),
+        gdk::Key::Escape => strings::KEY_ESCAPE.to_owned(),
+        gdk::Key::Tab | gdk::Key::ISO_Left_Tab => strings::KEY_TAB.to_owned(),
+        gdk::Key::Insert => strings::KEY_INSERT.to_owned(),
+        gdk::Key::Left => strings::KEY_LEFT.to_owned(),
+        gdk::Key::Right => strings::KEY_RIGHT.to_owned(),
+        gdk::Key::Down => strings::KEY_DOWN.to_owned(),
+        gdk::Key::Up => strings::KEY_UP.to_owned(),
+        gdk::Key::Home => strings::KEY_HOME.to_owned(),
+        gdk::Key::End => strings::KEY_END.to_owned(),
+        gdk::Key::Page_Down => strings::KEY_PAGE_DOWN.to_owned(),
+        gdk::Key::Page_Up => strings::KEY_PAGE_UP.to_owned(),
+        // a key of a character is said as it (Files' `GetKeyCharacter`), a function key by its name
+        _ => digit
+            .or_else(|| key.to_upper().to_unicode().map(String::from))
+            .or_else(|| key.name().map(|n| n.to_string()))
+            .unwrap_or_default(),
     });
     parts.join("+")
 }
@@ -1838,6 +1854,12 @@ mod tests {
             (gdk::Key::t, M::CONTROL_MASK | M::ALT_MASK, "Alt+Ctrl+T"),
             (gdk::Key::exclam, M::CONTROL_MASK | M::SHIFT_MASK, "Ctrl+Shift+1"),
             (gdk::Key::F2, M::empty(), "F2"),
+            (gdk::Key::grave, M::CONTROL_MASK, "Ctrl+`"),
+            (gdk::Key::comma, M::CONTROL_MASK, "Ctrl+,"),
+            (gdk::Key::plus, M::CONTROL_MASK, "Ctrl++"),
+            (gdk::Key::Page_Up, M::CONTROL_MASK, "Ctrl+PageUp"),
+            (gdk::Key::ISO_Left_Tab, M::CONTROL_MASK | M::SHIFT_MASK, "Ctrl+Shift+Tab"),
+            (gdk::Key::Left, M::ALT_MASK, "Alt+Left"),
         ] {
             assert_eq!(keys_label(key, modifiers), label);
         }

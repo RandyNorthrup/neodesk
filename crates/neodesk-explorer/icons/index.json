@@ -622,6 +622,16 @@
    "size": "12",
    "source": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg"
   },
+  "explorer-glyph-chevrondown-symbolic.svg": {
+   "role": "chevrondown",
+   "size": "12",
+   "source": "assets/Chevron Down/SVG/ic_fluent_chevron_down_12_regular.svg"
+  },
+  "explorer-glyph-chevronup-symbolic.svg": {
+   "role": "chevronup",
+   "size": "12",
+   "source": "assets/Chevron Up/SVG/ic_fluent_chevron_up_12_regular.svg"
+  },
   "explorer-glyph-file-symbolic.svg": {
    "role": "file",
    "size": "16",

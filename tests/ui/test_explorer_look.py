@@ -92,6 +92,7 @@ TEXT_STARTS = 4  # how far into its label a text's first stroke may be
 TOOLTIP_AFTER_S = 6.0
 SCROLL_ENDS_S = 1.0  # a scroll is animated
 MENU_ICON = 16
+CHEVRON = 0.6  # of its box, at most: a square is all of it
 MENU_GAP = 12  # a menu's shadow and its distance from what it is of
 HYPHEN_RUN = 4  # pixels: an "l" is a stroke of 2, a hyphen is longer
 LONG_NAME = "l" * 120  # one word with no place to break
@@ -490,6 +491,20 @@ def ink(explorer: Explorer, label: Box, scale: int) -> float:
             if sum(abs(a - b) for a, b in zip(screen.at(x0 + x, y0 + y), back, strict=True)) >= SEEN:
                 return x / scale
     return label.w
+
+
+def drawn(explorer: Explorer, box: Box) -> float:
+    """How much of ``box`` is not what is behind it."""
+    left, top = origin(explorer, box.data["window"])
+    screen = explorer.shell.screen()
+    x0, y0, w, h = round(left + box.x), round(top + box.y), round(box.w), round(box.h)
+    back = screen.at(x0 - 1, y0 - 1)
+    seen = sum(
+        sum(abs(a - b) for a, b in zip(screen.at(x0 + x, y0 + y), back, strict=True)) >= SEEN
+        for x in range(w)
+        for y in range(h)
+    )
+    return seen / max(1, w * h)
 
 
 def tooltip(c: Check) -> None:
@@ -910,6 +925,7 @@ def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed
         plain_theme(data, "Desk", desktop)
         if installed:
             files = [name for name in desktop if name != "texter"]  # an app the file icon theme does not know
+            files += [f"pan-{way}-symbolic" for way in ("up", "down", "start", "end")]  # not the theme's to draw
             plain_theme(data, FILE_ICONS, dict.fromkeys(files, "#00ff00") | {"folder-documents": "#00ffff"})
             plain_theme(data, f"{FILE_ICONS}-dark", dict.fromkeys(files, "#ff00ff") | {"folder-documents": "#ffff00"})
         (home / ".config" / "gtk-4.0").mkdir(parents=True)
@@ -943,6 +959,17 @@ def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed
             assert found == wanted, f"a folder's icon is {found} ({theme})"
             found = middle(explorer, "Documents", "explorer-sidebar-item")
             assert found == (documents if installed else blue), f"Documents' icon is {found} ({theme})"
+        s = Screen(explorer)
+        chevrons = [s.below(s.one("explorer-sidebar-header"))[-1]]
+        chevrons += [b for b in s.boxes if b.data["node"] == "sort-indicator" and b.w > 0]
+        full = [b.data["node"] for b in chevrons if drawn(explorer, b) > CHEVRON]
+        explorer.go("Home")
+        wait_title(explorer, "Home")
+        time.sleep(SCROLL_ENDS_S)
+        expanders = [b for b in Screen(explorer).boxes if b.data["node"] == "expander"]
+        assert expanders, "Home's sections fold"
+        full += [b.data["node"] for b in expanders if drawn(explorer, b) > CHEVRON]
+        assert not full, f"the icon theme's own arrows: {full}"
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         select(explorer, "only")
@@ -1236,3 +1263,44 @@ def test_a_box_that_cannot_be_changed_looks_so(tmp_path: Path, theme: str) -> No
         c = Check(explorer, Spec(theme), 1)
         disabled_box(c)
         assert not c.wrong, "\n".join(c.wrong)
+
+
+@pytest.mark.parametrize(("pins", "size"), [(1, (1280, 800)), (6, (1280, 800)), (30, (1280, 800)), (6, (900, 2000))])
+def test_homes_cards_are_as_high_as_files_are(tmp_path: Path, pins: int, size: tuple[int, int]) -> None:
+    """QuickAccessWidget.xaml and DrivesWidget.xaml: 72 high, whatever the page's height; a Favorite is one line."""
+
+    def pinned(home: Path) -> None:
+        bookmarks = home / ".config" / "gtk-3.0" / "bookmarks"
+        bookmarks.parent.mkdir(parents=True)
+        folders = [home / f"pin-{i:02}" for i in range(pins)]
+        for folder in folders:
+            folder.mkdir()
+        bookmarks.write_text("".join(f"{folder.as_uri()}\n" for folder in folders), encoding="utf-8")
+        favorites = home / ".local" / "share" / "neodesk" / "explorer" / "favorites"
+        for place in (favorites, tmp_path / "data" / "neodesk" / "explorer" / "favorites"):
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_text((home / "Documents" / "report.txt").as_uri() + "\n", encoding="utf-8")
+
+    config = f"output HEADLESS-1 resolution {size[0]}x{size[1]} scale 1\n"
+    with running(tmp_path, prepare=pinned, sway_config=config) as explorer:
+        wait_title(explorer, "Home")
+        assert explorer.wait(lambda: explorer.has("Local Disk (C:)"))
+        time.sleep(SCROLL_ENDS_S)
+        s = Screen(explorer)
+        quick = [
+            b.h
+            for b in s.many("explorer-card-button")
+            if any("explorer-quick-card" in c.data["classes"] for c in s.below(b))
+        ]
+        drives = [
+            b.h
+            for b in s.many("explorer-card-button")
+            if any("explorer-drive-card" in c.data["classes"] for c in s.below(b))
+        ]
+        favorites = [b.h for b in s.many("explorer-favorite-button")]
+        assert len(quick) == pins
+        assert drives, "a drive is shown"
+        assert len(favorites) == 1, "the Favorite is shown"
+        wrong = [h for h in quick + drives if abs(h - DRIVE_CARD[1]) > TEXT_TOLERANCE]
+        assert not wrong, f"cards {sorted(set(wrong))} high, not {DRIVE_CARD[1]}"
+        assert favorites[0] <= DRIVE_CARD[1], f"a Favorite {favorites[0]:g} high"

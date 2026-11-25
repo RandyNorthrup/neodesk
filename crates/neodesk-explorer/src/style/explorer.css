@@ -111,6 +111,33 @@ window.explorer expander-widget {
   background: var(--window-background);
 }
 
+/* The chevrons are Fluent's, never the icon theme's (THEME-06): a choice's, a column's and a section's. */
+window.explorer dropdown arrow {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevrondown-symbolic");
+  -gtk-icon-size: 12px;
+}
+
+.explorer-details > header > button sort-indicator.ascending {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevronup-symbolic");
+  -gtk-icon-size: 12px;
+}
+
+.explorer-details > header > button sort-indicator.descending {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevrondown-symbolic");
+  -gtk-icon-size: 12px;
+}
+
+.explorer-home-widget > box > title > expander,
+.explorer-home-widget > title > expander {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevron-symbolic");
+  -gtk-icon-transform: none;
+}
+
+.explorer-home-widget > box > title > expander:checked,
+.explorer-home-widget > title > expander:checked {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevrondown-symbolic");
+}
+
 /* ── Title bar and tabs (TabBar.xaml, WinUI TabView) ───────────────────────────────────────────────────────────── */
 .explorer-titlebar {
   background: var(--tabbar-strip-background);

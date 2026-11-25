@@ -107,7 +107,7 @@ fn header(icon: &str, name: &'static str, folded: bool) -> gtk::ListBoxRow {
     let label = gtk::Label::new(Some(name));
     label.set_xalign(0.0);
     label.set_hexpand(true);
-    let chevron = gtk::Image::from_icon_name(if folded { "pan-end-symbolic" } else { "pan-down-symbolic" });
+    let chevron = gtk::Image::from_icon_name(&icons::name(if folded { "glyph.chevron" } else { "glyph.chevrondown" }));
     content.append(&label);
     content.append(&chevron);
     let row = gtk::ListBoxRow::builder().child(&content).selectable(false).build();
