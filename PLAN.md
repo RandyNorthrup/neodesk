@@ -332,8 +332,9 @@ Progress:
   a missing folder is told and exits 1. The nine defects found live on 60aef56 (message box, narrow
   tiles, initial keyboard, negative sizes, toolbar, menu keys, conflict dialog, selection mark, dropdown edges) are fixed in
   2fecf76 (agent: 64 of 64 drills, 1 432 unit, conformance and integration and 54 UI tests; four timing tests refused as
-  "machine busy"); eight checked live, light icons not fixed. Those six are fixed in 6c341f8
-  (agent: 84 of 84 drills); live on bfa00b1 (2026-11-25): small icons seen on light, the keyboard menu below its row,
+  "machine busy"); eight checked live, light icons not fixed. The six defects found live on 2fecf76 (light icons, stale
+  dates, the keyboard menu's place, added hyphens, Ctrl+B, dropdown edges) were worked on in 6c341f8 (agent: 84 of 84
+  drills), the dates only in part; live on bfa00b1 (2026-11-25): small icons seen on light, the keyboard menu below its row,
   Ctrl+B kept through narrowing, undo's unticked box uses the Recycle Bin, PSS 105 MB with two windows and flat over
   three 10 000-item folders, 79.7 MB with none open. Not looked at live: a name without hyphens, the dropdowns' edges,
   Properties' dates. **Open, blocking the switch:** Q6/THEME-07 (the agreed Windows 11-style icon theme) was never
@@ -341,8 +342,8 @@ Progress:
   patched the wrong icons and go when it is (the owner noticed, 2026-11-25); menu icons (CTX-01/02) missing; an audit of
   every Core row and decision runs. After a keyboard menu's Escape the list has no keyboard; dates of rows made off screen
   stay stale until the next minute; a disabled tick box is drawn as enabled; GTK's blue focus ring on tick boxes;
-  Shift+Tab in the undo prompt shows no focus; five drills in other crates no longer match their source. One labelled workaround (text redraw, `explorer.css`; agent: GTK's text node bounds, reproduced with one
-  label, upstream's code read, not run). Hardware (USB stick) and the owner's look decisions open.
+  Shift+Tab in the undo prompt shows no focus; five drills in other crates no longer match their source. One labelled
+  workaround (text redraw, `explorer.css`; agent: GTK's text node bounds, reproduced with one label, upstream's code read, not run). Hardware (USB stick) and the owner's look decisions open.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
   `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,
