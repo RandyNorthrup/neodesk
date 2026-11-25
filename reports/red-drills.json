@@ -4602,8 +4602,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 19.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 19.9,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-look-merge-order": {
       "name": "files-look-merge-order",
@@ -4626,8 +4626,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 3.3,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-provenance-mpl-marked-mit": {
       "name": "explorer-provenance-mpl-marked-mit",
@@ -4646,7 +4646,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 0.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-provenance-source-licence": {
       "name": "explorer-provenance-source-licence",
@@ -4669,8 +4669,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.3,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 3.2,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-natural-leading-zeros": {
       "name": "files-natural-leading-zeros",
@@ -4694,8 +4694,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 71.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 63.4,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-natural-dotnet-tailoring": {
       "name": "files-natural-dotnet-tailoring",
@@ -4719,8 +4719,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 3.3,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-cases-current": {
       "name": "files-cases-current",
@@ -4743,8 +4743,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 19.6,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 15.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-drive-letter-kept-on-replug": {
       "name": "explorer-drive-letter-kept-on-replug",
@@ -4767,8 +4767,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 9.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 8.5,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-drive-letter-state-rejects-duplicates": {
       "name": "explorer-drive-letter-state-rejects-duplicates",
@@ -4791,8 +4791,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 2.6,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 2.5,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-sort-untagged-last": {
       "name": "files-sort-untagged-last",
@@ -4816,8 +4816,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 7.0,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 7.1,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-sort-name-tie-direction": {
       "name": "files-sort-name-tie-direction",
@@ -4841,8 +4841,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 7.3,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 6.9,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-switch-rollback-removes-its-service": {
       "name": "explorer-switch-rollback-removes-its-service",
@@ -4866,7 +4866,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 3.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-switch-takes-every-thunar-key": {
       "name": "explorer-switch-takes-every-thunar-key",
@@ -4889,8 +4889,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 3.3,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-style-thickness-order": {
       "name": "files-style-thickness-order",
@@ -4913,8 +4913,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 3.6,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-style-current": {
       "name": "files-style-current",
@@ -4938,7 +4938,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 5.2,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-icons-fill-rule": {
       "name": "files-icons-fill-rule",
@@ -4961,8 +4961,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 3.3,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "files-icons-current": {
       "name": "files-icons-current",
@@ -4985,8 +4985,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 9.2,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 9.5,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-branding-about-files": {
       "name": "explorer-branding-about-files",
@@ -5005,8 +5005,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 1.6,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 1.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-copy-cancel-leaves-no-part": {
       "name": "explorer-copy-cancel-leaves-no-part",
@@ -5029,8 +5029,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 4.7,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 4.6,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-keep-both-uses-files-names": {
       "name": "explorer-keep-both-uses-files-names",
@@ -5053,8 +5053,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 5.3,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 4.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-full-drive-message": {
       "name": "explorer-full-drive-message",
@@ -5077,8 +5077,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.8,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 3.6,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "screenshot-region-pixel-exact": {
       "name": "screenshot-region-pixel-exact",
@@ -6099,8 +6099,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 6.0,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 2.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-type-name-fallback": {
       "name": "explorer-type-name-fallback",
@@ -6123,8 +6123,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 2.5,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-strings-are-files-own": {
       "name": "explorer-strings-are-files-own",
@@ -6145,8 +6145,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 3.1,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-show-items-selects": {
       "name": "explorer-show-items-selects",
@@ -6163,14 +6163,14 @@
       ],
       "expected": "ShowItems selects the item",
       "baseline_exit": 0,
-      "mutated_sha256": "f04253e72545a4b42f89ca715068c86d11d5647b4a7530aa6606685693fee779",
+      "mutated_sha256": "429c96cdfba3c9ad4de2bf31192362e9bacf98e4e7877e832962cfffdff00a4c",
       "mutated_exit": 1,
       "observed": "ShowItems selects the item",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 208.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 194.5,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-delete-recycles": {
       "name": "explorer-delete-recycles",
@@ -6187,14 +6187,14 @@
       ],
       "expected": "gio trash --list \\(other apps\\) sees it",
       "baseline_exit": 0,
-      "mutated_sha256": "da483a33c00c15b81e314ab378fbf932e8acc1bf0acaad850de3ed3b442d2906",
+      "mutated_sha256": "a654eb83ff8b6cf1bbd7d0edf8638d0ebe502570c8c7b4e675bf6a7f5ebd7c41",
       "mutated_exit": 1,
       "observed": "gio trash --list (other apps) sees it",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
       "seconds": 36.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-search-asks-the-index": {
       "name": "explorer-search-asks-the-index",
@@ -6217,8 +6217,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 54.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 54.6,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-look-nav-button-width": {
       "name": "explorer-look-nav-button-width",
@@ -6235,14 +6235,14 @@
       ],
       "expected": "nav button 0 width \\(nav-button-width\\): 32, spec 36",
       "baseline_exit": 0,
-      "mutated_sha256": "bd0b2f6e6a95f2aa43eeb395fe8d715e003bc0fe8b77fca461788c3f5daee9f2",
+      "mutated_sha256": "ab9ca8635d7648de0fcf5e802bab74284ef53f17a89e0fa7859df24f40dc1a9f",
       "mutated_exit": 1,
       "observed": "nav button 0 width (nav-button-width): 32, spec 36",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 58.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 234.4,
+      "source_revision": "1a2a50588a76ef49a83ba1c298b3750ae8107e55+uncommitted"
     },
     "explorer-buttons-are-named": {
       "name": "explorer-buttons-are-named",
@@ -6265,8 +6265,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 101.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 101.9,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-grid-columns-bounded": {
       "name": "explorer-grid-columns-bounded",
@@ -6283,14 +6283,14 @@
       ],
       "expected": "tiles made for 2000 items",
       "baseline_exit": 0,
-      "mutated_sha256": "2723aa1d01fe830b72515c8fe09988bddcb68b6082b8393d45f5dc1288acb336",
+      "mutated_sha256": "e82863615920808c598e01434a22bc653608de1de98afb11f2a1d2a45ce737cc",
       "mutated_exit": 1,
       "observed": "tiles made for 2000 items",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 34.2,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 33.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-row-objects-kept": {
       "name": "explorer-row-objects-kept",
@@ -6314,8 +6314,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 6.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 7.2,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-focus-rescued": {
       "name": "explorer-focus-rescued",
@@ -6332,14 +6332,14 @@
       ],
       "expected": "Ctrl\\+L reached the window every time",
       "baseline_exit": 0,
-      "mutated_sha256": "717034f14fde7740e1bc62afd4c3ae49c045dac465f24cfa98a897f021f590c7",
+      "mutated_sha256": "c5569a1e1d51029bf5c3bab52a9b64511c8e35e7fffbb2b26810f107a782e229",
       "mutated_exit": 1,
       "observed": "Ctrl+L reached the window every time",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 261.2,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 255.5,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-missing-path-told": {
       "name": "explorer-missing-path-told",
@@ -6356,14 +6356,14 @@
       ],
       "expected": "assert 0 != 0",
       "baseline_exit": 0,
-      "mutated_sha256": "9f57407e3fccec283ef4b0fd7b4665fffef8ea85b07c653f550a1a5f2b5da2ec",
+      "mutated_sha256": "a27c2603c2a60176f9bcf6665474ec7e3c8d7d5b4f99dad2eb9f98f1a4848f7c",
       "mutated_exit": 1,
       "observed": "assert 0 != 0",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 30.7,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 29.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "idle-screen-set-not-toggled": {
       "name": "idle-screen-set-not-toggled",
@@ -6474,14 +6474,14 @@
       ],
       "expected": "dialog padding: 0, spec 24",
       "baseline_exit": 0,
-      "mutated_sha256": "35092ba785566016da343964fe3aee8065fb78cc7eead9b16c8a78fba42ae2b3",
+      "mutated_sha256": "392efc3a27c673bc0535341f56c5fc045e64d9d068d7fc9e15fcefeb32ca3eae",
       "mutated_exit": 1,
       "observed": "dialog padding: 0, spec 24",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 58.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 61.8,
+      "source_revision": "1a2a50588a76ef49a83ba1c298b3750ae8107e55+uncommitted"
     },
     "explorer-look-selected-text": {
       "name": "explorer-look-selected-text",
@@ -6498,14 +6498,14 @@
       ],
       "expected": "selected row text \\(TextFillColorPrimaryBrush\\)",
       "baseline_exit": 0,
-      "mutated_sha256": "bc34cd1e83da5e93104454d6e5817c4ff7aba89eeb39d9ee92177b1e19b13b81",
+      "mutated_sha256": "e16f51507aab1083429af4ea20f08bfa5800291bd63edf141d315b4e680b9102",
       "mutated_exit": 1,
       "observed": "selected row text (TextFillColorPrimaryBrush)",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 308.4,
-      "source_revision": "1092b86d8d92b9842df553f67df192fb58ec8ca0"
+      "seconds": 61.9,
+      "source_revision": "1a2a50588a76ef49a83ba1c298b3750ae8107e55+uncommitted"
     },
     "explorer-menu-arrow-keys": {
       "name": "explorer-menu-arrow-keys",
@@ -6528,8 +6528,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 67.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 77.4,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-submenu-left-goes-back": {
       "name": "explorer-submenu-left-goes-back",
@@ -6552,8 +6552,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 105.7,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 115.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-grid-renames": {
       "name": "explorer-grid-renames",
@@ -6570,14 +6570,14 @@
       ],
       "expected": "F2 renames in place",
       "baseline_exit": 0,
-      "mutated_sha256": "57640226d9c82e42dda763f4e13d1425a6b4a0fcc3a302cf9b5378bf41503279",
+      "mutated_sha256": "6411a8fda2027005642263f02d0fbc97cd3d9d40e22e925d60e47eeb8ed67f84",
       "mutated_exit": 1,
       "observed": "F2 renames in place",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 102.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 102.4,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-renamed-selected": {
       "name": "explorer-renamed-selected",
@@ -6594,14 +6594,14 @@
       ],
       "expected": "it stays selected",
       "baseline_exit": 0,
-      "mutated_sha256": "ebeea1b6412a45a7bce091887877fb9a4b34e47fbdc31e1bc4bd69f46204ad17",
+      "mutated_sha256": "4bddcb50b685b756620cbcb7eca0d11992937abda22e5303827eab6bce85a3ae",
       "mutated_exit": 1,
       "observed": "it stays selected",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 127.3,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 128.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-empty-folder-first-item": {
       "name": "explorer-empty-folder-first-item",
@@ -6618,14 +6618,14 @@
       ],
       "expected": "renamed in place",
       "baseline_exit": 0,
-      "mutated_sha256": "20a8db91e704c39cd9360cd0b88b65ad495893221f75cd691e99ef03698e304d",
+      "mutated_sha256": "ee744ffd6c041273e0759791112815db677e084ff23ca9524312a49c2eab1a84",
       "mutated_exit": 1,
       "observed": "renamed in place",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
       "seconds": 49.8,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-choices-remembered": {
       "name": "explorer-choices-remembered",
@@ -6642,14 +6642,14 @@
       ],
       "expected": "\\{'theme': 'dark'\\} != \\{'theme': 'light'\\}",
       "baseline_exit": 0,
-      "mutated_sha256": "d8c9f3b2573b1caaa6bcc3937a7fbb03629401dee104c129989636ed4570caf2",
+      "mutated_sha256": "92467184f98a6ea4aa0dc6099e8a33e1e2e469c78fb2d86b47327eaa0965ce7a",
       "mutated_exit": 1,
       "observed": "{'theme': 'dark'} != {'theme': 'light'}",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 35.2,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 35.4,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-lost-fuse-is-gone": {
       "name": "explorer-lost-fuse-is-gone",
@@ -6672,8 +6672,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 3.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-ring-ends": {
       "name": "explorer-ring-ends",
@@ -6690,14 +6690,14 @@
       ],
       "expected": "the ring goes with the job",
       "baseline_exit": 0,
-      "mutated_sha256": "bfb21dc6bbdb92da4a323883d0dbdfc9a42ab27e06391ab40fa4149023d0a35e",
+      "mutated_sha256": "50c4bd5a3cd9071fd0c0d24b1920fa9d6d22d3afe2c52e1e42504cd2a9bbd029",
       "mutated_exit": 1,
       "observed": "the ring goes with the job",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
       "seconds": 183.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-message-floats": {
       "name": "explorer-message-floats",
@@ -6714,14 +6714,14 @@
       ],
       "expected": "it is a tile",
       "baseline_exit": 0,
-      "mutated_sha256": "635697800d4bea7b56607a346d2858ce7449a77b434ade8eed6d189c3da899c8",
+      "mutated_sha256": "bbf149d33676e9a44dd479eb0cf34e232607e8a112edc71b6228b11ce63289a5",
       "mutated_exit": 1,
       "observed": "it is a tile",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 13.7,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 13.1,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-one-message": {
       "name": "explorer-one-message",
@@ -6738,14 +6738,14 @@
       ],
       "expected": "one message",
       "baseline_exit": 0,
-      "mutated_sha256": "88a53ac3a8cc77e08d9ec29333947c373597cf343c345ed9f06ec74af1256950",
+      "mutated_sha256": "2163c63ed479b8279a1fa679ccb5cb98a50419404baacb7cf94c7d339be18c5a",
       "mutated_exit": 1,
       "observed": "one message",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 22.5,
-      "source_revision": "1092b86d8d92b9842df553f67df192fb58ec8ca0"
+      "seconds": 13.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-narrow-sidebar": {
       "name": "explorer-narrow-sidebar",
@@ -6762,14 +6762,14 @@
       ],
       "expected": "624x780: the content is",
       "baseline_exit": 0,
-      "mutated_sha256": "5156b07ce92a88f086ed570975fcaa895ae1d99d409e7b3702321c9dd84e7be1",
+      "mutated_sha256": "caa186ac330490ff62e315e08f80e7876eec37b1df4d9866a908a5df61d79414",
       "mutated_exit": 1,
       "observed": "624x780: the content is",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 166.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 166.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-narrow-navigation": {
       "name": "explorer-narrow-navigation",
@@ -6786,14 +6786,14 @@
       ],
       "expected": "navigation buttons, not 2",
       "baseline_exit": 0,
-      "mutated_sha256": "a9d80f3210000c1c53c61254889b1b7ae8a175c2461911fa7b510fee3aa536d7",
+      "mutated_sha256": "669dc414c10c56f14640b2a16bf0c32d434af95669f6fb397f6ac127cb732e30",
       "mutated_exit": 1,
       "observed": "navigation buttons, not 2",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 16.2,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 15.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-toolbar-overflows": {
       "name": "explorer-toolbar-overflows",
@@ -6816,8 +6816,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 15.5,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 15.3,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-list-has-keyboard": {
       "name": "explorer-list-has-keyboard",
@@ -6834,14 +6834,14 @@
       ],
       "expected": "the file list has no keyboard",
       "baseline_exit": 0,
-      "mutated_sha256": "f18ca0e992b4861756cf23001cdd3bb69e9ccabd53e7c8071db185f7ff632679",
+      "mutated_sha256": "a4275ec92715c6c952809a071ba66e2b2395c652bf854a257d1c83429403db2e",
       "mutated_exit": 1,
       "observed": "the file list has no keyboard",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 167.2,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 166.4,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-sidebar-marks-the-place": {
       "name": "explorer-sidebar-marks-the-place",
@@ -6864,8 +6864,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 244.0,
-      "source_revision": "1092b86d8d92b9842df553f67df192fb58ec8ca0"
+      "seconds": 138.2,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-sidebar-over-content": {
       "name": "explorer-sidebar-over-content",
@@ -6882,14 +6882,14 @@
       ],
       "expected": "a click beside it closes it",
       "baseline_exit": 0,
-      "mutated_sha256": "168593a20677329b41496d1e5a67cd0cb1254aa71159fad15ad19f48a5c5df4c",
+      "mutated_sha256": "d1cf2fb994135349bc17e45dafd8031494aef069b699af380170647516fcb14b",
       "mutated_exit": 1,
       "observed": "a click beside it closes it",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 64.3,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 64.5,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-no-layout-warnings": {
       "name": "explorer-no-layout-warnings",
@@ -6906,14 +6906,14 @@
       ],
       "expected": "GTK complained",
       "baseline_exit": 0,
-      "mutated_sha256": "1d84946b4032e3ea47b109855547346a4146a0c0b0bef281b6b218e0c985a418",
+      "mutated_sha256": "bea17dacd7238495b5d926d5956851d975ab944d70b15740c4dfa6b65223c727",
       "mutated_exit": 1,
       "observed": "GTK complained",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 38.8,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 39.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-properties-dates": {
       "name": "explorer-properties-dates",
@@ -6930,14 +6930,14 @@
       ],
       "expected": "ToShortLabel",
       "baseline_exit": 0,
-      "mutated_sha256": "f582692557fb1ed2c259e3593f34451ed8d984e525052ded294df6a6723095ac",
+      "mutated_sha256": "53d94092c9ae323897d901b3e311fe9f46719ae2f7e7b7cf9a467aa87650f815",
       "mutated_exit": 1,
       "observed": "ToShortLabel",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 13.9,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 15.7,
+      "source_revision": "1a2a50588a76ef49a83ba1c298b3750ae8107e55+uncommitted"
     },
     "explorer-keys-said": {
       "name": "explorer-keys-said",
@@ -6953,14 +6953,14 @@
       ],
       "expected": "keys_are_said_as_files_says_them \\.\\.\\. FAILED",
       "baseline_exit": 0,
-      "mutated_sha256": "b9eade1c8ed06d3dbfc39f28d655d585fb1f8922d204489cf2d07adc0f279313",
+      "mutated_sha256": "c86841f3cef16889777909538be6523802cbe30470b8ead2dad95da83ddd2dd5",
       "mutated_exit": 101,
       "observed": "keys_are_said_as_files_says_them ... FAILED",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 83.8,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 85.1,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-menu-padding": {
       "name": "explorer-menu-padding",
@@ -6977,14 +6977,14 @@
       ],
       "expected": "menu padding above the first item",
       "baseline_exit": 0,
-      "mutated_sha256": "6fd2db134fc2e63166a67a0953572c3e41f9eaeb4caff53ac8412907a8e3ccdb",
+      "mutated_sha256": "e497a0b83d70be38c5a87d1082f79c40637ea6a823947ddf917b21a76bb99670",
       "mutated_exit": 1,
       "observed": "menu padding above the first item",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 60.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 62.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-click-not-ringed": {
       "name": "explorer-click-not-ringed",
@@ -7001,14 +7001,14 @@
       ],
       "expected": "no keyboard ring",
       "baseline_exit": 0,
-      "mutated_sha256": "3671a2d8a029094ee564194a625e5ad918f5a017b7930462f5bdb215daf4e5e8",
+      "mutated_sha256": "67709bb9839894e615704d6d0fb811c6af3404e1ffffb6509656560bfbef2f47",
       "mutated_exit": 1,
       "observed": "no keyboard ring",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 58.4,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 61.5,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-label-centred": {
       "name": "explorer-label-centred",
@@ -7025,14 +7025,14 @@
       ],
       "expected": "toolbar label in the middle of its icon",
       "baseline_exit": 0,
-      "mutated_sha256": "715689fbc883b64b3b5e9901b8f59c9d7e926dc99e151ce55ab580a86d9b39b0",
+      "mutated_sha256": "d26ea7da2c500cf93950828abfcd5a1329fbe358715cb3841bc9ed02ec026419",
       "mutated_exit": 1,
       "observed": "toolbar label in the middle of its icon",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 58.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 61.0,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-conflict-gap": {
       "name": "explorer-conflict-gap",
@@ -7049,14 +7049,14 @@
       ],
       "expected": "end before the choice",
       "baseline_exit": 0,
-      "mutated_sha256": "271fc082053612d473a6bbe2e2358561f86d2d98bf28242f0125881292163325",
+      "mutated_sha256": "c79caeedef5c09632281ef0aa777c3a1bd69265fffd894146339851602512ecd",
       "mutated_exit": 1,
       "observed": "end before the choice",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 57.9,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 61.0,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-selection-pill": {
       "name": "explorer-selection-pill",
@@ -7073,14 +7073,14 @@
       ],
       "expected": "details, below its selection indicator",
       "baseline_exit": 0,
-      "mutated_sha256": "8618db3a3bd71620a313bc5f5b27bf48f01ef23625ed10d976605aaada0626ed",
+      "mutated_sha256": "467b4ed10e4391e833cec6c979f2865283b82c0a32b0fa205109c13733681eed",
       "mutated_exit": 1,
       "observed": "details, below its selection indicator",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 58.2,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 60.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-grid-border": {
       "name": "explorer-grid-border",
@@ -7097,14 +7097,14 @@
       ],
       "expected": "selected tile's border",
       "baseline_exit": 0,
-      "mutated_sha256": "3fa3557bc82c8ff3cd7eadd6dae72d0a2e3e7ffb48c66b7c0648d092fc0fe3aa",
+      "mutated_sha256": "7e79610607d0d418661c9b7bdf453eac8e904aee8d627f1617f53cc78f4409b3",
       "mutated_exit": 1,
       "observed": "selected tile's border",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 58.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 61.1,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-combobox-edge": {
       "name": "explorer-combobox-edge",
@@ -7121,14 +7121,14 @@
       ],
       "expected": "a ComboBox's edge can be seen",
       "baseline_exit": 0,
-      "mutated_sha256": "346d2b12915dc783b6697718c9deb452e859408ad4e88c00a711d240f7777184",
+      "mutated_sha256": "053c07236f5bb4b1b0f904086d37db9ddf039d29a81b6a17fc7b846b877a1bed",
       "mutated_exit": 1,
       "observed": "a ComboBox's edge can be seen",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 58.3,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 61.4,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-no-bin-asks": {
       "name": "explorer-no-bin-asks",
@@ -7139,20 +7139,20 @@
         "-p",
         "no:cacheprovider",
         "-q",
-        "tests/ui/test_explorer.py",
+        "tests/ui/test_explorer_operations.py",
         "-k",
-        "no_recycle_bin"
+        "bin_refuses"
       ],
       "expected": "it is offered to be deleted permanently",
       "baseline_exit": 0,
-      "mutated_sha256": "f93aa804e0276a8e8a9aff5d444ef47d5cf29c13b47933b19d4ab43af5b78875",
+      "mutated_sha256": "b8ccb1e69e4fea28c50f4582adfed11cd12b1a5fb068f04574dce0aadafb2dc8",
       "mutated_exit": 1,
       "observed": "it is offered to be deleted permanently",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 51.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 134.7,
+      "source_revision": "1a2a50588a76ef49a83ba1c298b3750ae8107e55+uncommitted"
     },
     "explorer-no-bin-found": {
       "name": "explorer-no-bin-found",
@@ -7163,9 +7163,9 @@
         "-p",
         "no:cacheprovider",
         "-q",
-        "tests/ui/test_explorer.py",
+        "tests/ui/test_explorer_operations.py",
         "-k",
-        "no_recycle_bin"
+        "bin_refuses"
       ],
       "expected": "it is offered to be deleted permanently",
       "baseline_exit": 0,
@@ -7175,8 +7175,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 53.1,
-      "source_revision": "9558ba81118ec6a394bd50d5741ed182996c042e"
+      "seconds": 135.2,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-icons-follow-palette": {
       "name": "explorer-icons-follow-palette",
@@ -7199,8 +7199,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 217.5,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1+uncommitted"
+      "seconds": 51.1,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "screenshot-gpu-urged-on": {
       "name": "screenshot-gpu-urged-on",
@@ -7295,8 +7295,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 56.1,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1+uncommitted"
+      "seconds": 53.9,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-small-folders-seen": {
       "name": "explorer-small-folders-seen",
@@ -7319,8 +7319,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 55.2,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1+uncommitted"
+      "seconds": 53.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-icons-outlined-on-light": {
       "name": "explorer-icons-outlined-on-light",
@@ -7343,8 +7343,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 46.8,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 45.7,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-dates-stay-true": {
       "name": "explorer-dates-stay-true",
@@ -7367,8 +7367,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 43.2,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 43.3,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-properties-dates-stay-true": {
       "name": "explorer-properties-dates-stay-true",
@@ -7391,8 +7391,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 46.5,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1+uncommitted"
+      "seconds": 46.4,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-keyboard-menu-at-item": {
       "name": "explorer-keyboard-menu-at-item",
@@ -7415,8 +7415,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 34.0,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 34.2,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-keyboard-menu-scrolls": {
       "name": "explorer-keyboard-menu-scrolls",
@@ -7439,8 +7439,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 39.8,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1+uncommitted"
+      "seconds": 40.2,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-no-hyphens": {
       "name": "explorer-no-hyphens",
@@ -7464,7 +7464,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 14.0,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-hidden-sidebar-stays": {
       "name": "explorer-hidden-sidebar-stays",
@@ -7487,8 +7487,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 22.6,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 22.5,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-conflict-edges": {
       "name": "explorer-conflict-edges",
@@ -7511,8 +7511,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 61.6,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 62.4,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-undo-recycles": {
       "name": "explorer-undo-recycles",
@@ -7535,8 +7535,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 66.3,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 66.1,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-no-bin-unticked": {
       "name": "explorer-no-bin-unticked",
@@ -7553,14 +7553,14 @@
       ],
       "expected": "cannot be unticked",
       "baseline_exit": 0,
-      "mutated_sha256": "3905d5981d59243098488976f141246ac4b4873a6f31002ccbf306fa2bda08ca",
+      "mutated_sha256": "61558adaabc8190fad55b1aea04532ff29863d75d16dbedf5d33f210d042e300",
       "mutated_exit": 1,
       "observed": "cannot be unticked",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 64.7,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 63.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-home-has-keyboard": {
       "name": "explorer-home-has-keyboard",
@@ -7583,8 +7583,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 18.3,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 18.4,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-header-place": {
       "name": "explorer-header-place",
@@ -7607,8 +7607,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 62.6,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 62.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-sizes-place": {
       "name": "explorer-sizes-place",
@@ -7631,8 +7631,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 62.5,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 62.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-tooltip-opaque": {
       "name": "explorer-tooltip-opaque",
@@ -7656,7 +7656,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 62.0,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-memory-handed-back": {
       "name": "explorer-memory-handed-back",
@@ -7679,8 +7679,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 109.0,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "seconds": 108.8,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-narrow-sidebar-escape": {
       "name": "explorer-narrow-sidebar-escape",
@@ -7704,7 +7704,7 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 57.5,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     },
     "explorer-narrow-sidebar-ctrl-b": {
       "name": "explorer-narrow-sidebar-ctrl-b",
@@ -7727,80 +7727,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 57.5,
-      "source_revision": "b520d3861ae0a45d912693ee19448db539cf3ce1"
-    },
-    "screenshot-copy-begun-is-traced": {
-      "name": "screenshot-copy-begun-is-traced",
-      "claim": "the trace says when the compositor began a copy, from the time its ready event carries",
-      "path": "crates/neodesk-shell/src/screenshot/wayland.rs",
-      "command": [
-        "/usr/bin/cargo",
-        "test",
-        "-p",
-        "neodesk-shell",
-        "--locked",
-        "--lib",
-        "screenshot"
-      ],
-      "expected": "the_time_a_copy_began_is_counted_from_its_asking",
-      "baseline_exit": 0,
-      "mutated_sha256": "86162c917d5274e8afd2fbb6bbd929dfa3234f71f2ea620e440d040492c4f2ea",
-      "mutated_exit": 101,
-      "observed": "the_time_a_copy_began_is_counted_from_its_asking",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 48.8,
-      "source_revision": "4dcb0e1e8912c1b355de1b658b8b4afe370c923b+uncommitted"
-    },
-    "screenshot-ready-time-cannot-overflow": {
-      "name": "screenshot-ready-time-cannot-overflow",
-      "claim": "no time a compositor sends with a ready event ends the capture thread",
-      "path": "crates/neodesk-shell/src/screenshot/wayland.rs",
-      "command": [
-        "/usr/bin/cargo",
-        "test",
-        "-p",
-        "neodesk-shell",
-        "--locked",
-        "--lib",
-        "screenshot"
-      ],
-      "expected": "overflow when adding durations",
-      "baseline_exit": 0,
-      "mutated_sha256": "a0336f3097eb41d374b611279088a28fc7b53b9601ea574a398cf67664a8d2ca",
-      "mutated_exit": 101,
-      "observed": "overflow when adding durations",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 17.1,
-      "source_revision": "4dcb0e1e8912c1b355de1b658b8b4afe370c923b+uncommitted"
-    },
-    "nest-waits-out-hyprlands-crash-at-exit": {
-      "name": "nest-waits-out-hyprlands-crash-at-exit",
-      "claim": "a nested Hyprland is stopped only once no share is running, and its crash fails the test",
-      "path": "tests/ui/hyprland_nest.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/ui/test_shell_screenshot.py",
-        "-k",
-        "right_after_a_copy"
-      ],
-      "expected": "the nested Hyprland crashed \\(signal 11\\)",
-      "baseline_exit": 0,
-      "mutated_sha256": "787b6eb8d29c3c8966023f583e9cea706268e5d8da2e5ef47653c393021710ee",
-      "mutated_exit": 1,
-      "observed": "the nested Hyprland crashed (signal 11)",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 384.5,
-      "source_revision": "4dcb0e1e8912c1b355de1b658b8b4afe370c923b+uncommitted"
+      "seconds": 57.6,
+      "source_revision": "a36bfd48173b3cd6a1b08ab25c59c6d2b16b1f1e"
     }
   }
 }

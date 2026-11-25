@@ -378,7 +378,8 @@ def home(c: Check) -> None:
     c.text("section", title, "home-header-foreground")
     card, name = s.one("explorer-card-button"), s.one("explorer-drive-name")
     body, space = s.one("explorer-drive-card"), s.one("explorer-drive-space")
-    icon, bar = s.node(body, "image"), s.one("explorer-drive-bar")
+    icon = s.node(body, "image")
+    bar = (s.many("explorer-drive-bar") + s.many("explorer-drive-full"))[0]  # as full as the test machine's disk is
     c.size("drive card width", card.w, DRIVE_CARD[0])
     c.size("drive card height", card.h, DRIVE_CARD[1], TEXT_TOLERANCE)
     c.size("drive card padding", icon.x - card.x, c.spec.sides("home-drive-padding")[3])
