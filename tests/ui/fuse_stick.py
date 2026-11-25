@@ -34,6 +34,7 @@ OUT = struct.Struct("<IiQ")
 ATTR = struct.Struct("<QQQQQQIIIIIIIIII")
 NO_REPLY = {2, 36, 42}  # FORGET, INTERRUPT, BATCH_FORGET
 MODE_VALID, SIZE_VALID = 1, 8  # SETATTR's valid bits
+BIG_WRITES, MAX_PAGES = 1 << 5, 1 << 22  # INIT's flags: more than a page at a time
 NO_REPLACE = 1  # RENAME2's flag
 OPENED = struct.pack("<QII", 0, 0, 0)
 
@@ -91,7 +92,9 @@ class Stick:
 
     def start(self, _node: int, body: bytes) -> bytes:
         major, _minor, readahead = struct.unpack_from("<III", body)
-        return struct.pack("<IIIIHHIIHHI28x", major, 31, readahead, 0, 1, 1, MAX_WRITE, 1, 0, 0, 0)
+        flags = BIG_WRITES | MAX_PAGES
+        pages = MAX_WRITE // BLOCK
+        return struct.pack("<IIIIHHIIHHI28x", major, 31, readahead, flags, 1, 1, MAX_WRITE, 1, pages, 0, 0)
 
     def lookup(self, node: int, body: bytes) -> bytes:
         found = self.nodes[node].children.get(body.rstrip(b"\0"))

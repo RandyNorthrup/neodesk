@@ -7,7 +7,6 @@
 //! status center shows each job's header ("Copying 5 items to "Documents""), how much is processed, its speed and a
 //! Cancel button; the finished job's record goes on the undo list.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -22,6 +21,7 @@ use neodesk_explorer_core::operations::{
 use neodesk_explorer_core::size;
 
 use crate::dialogs;
+use crate::ring::{Ring, Share};
 use crate::services::{Change, Services};
 use crate::strings;
 use crate::views::SIZE_UNIT;
@@ -47,13 +47,12 @@ enum Message {
 pub struct StatusCenter {
     /// The popover's list.
     pub list: gtk::Box,
-    progress: gtk::ProgressBar,
-    running: Cell<u32>,
+    ring: Rc<Ring>,
 }
 
 impl StatusCenter {
-    /// The status center shown by `button`, with `progress` as its ring.
-    pub fn new(button: &gtk::MenuButton, progress: &gtk::ProgressBar) -> Rc<Self> {
+    /// The status center shown by `button`, with `ring` as its picture.
+    pub fn new(button: &gtk::MenuButton, ring: &Rc<Ring>) -> Rc<Self> {
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list.add_css_class("explorer-status-center");
         let clear = gtk::Button::with_label(strings::CLEAR_COMPLETED);
@@ -73,7 +72,7 @@ impl StatusCenter {
         body.append(&gtk::ScrolledWindow::builder().child(&list).propagate_natural_height(true).build());
         let popover = gtk::Popover::builder().child(&body).has_arrow(false).halign(gtk::Align::End).build();
         button.set_popover(Some(&popover));
-        let center = Rc::new(Self { list, progress: progress.clone(), running: Cell::new(0) });
+        let center = Rc::new(Self { list, ring: Rc::clone(ring) });
         let weak = Rc::downgrade(&center);
         clear.connect_clicked(move |_| {
             if let Some(center) = weak.upgrade() {
@@ -88,18 +87,6 @@ impl StatusCenter {
         });
         center
     }
-
-    fn started(&self) {
-        self.running.set(self.running.get() + 1);
-        self.progress.set_visible(true);
-    }
-
-    fn ended(&self) {
-        self.running.set(self.running.get().saturating_sub(1));
-        if self.running.get() == 0 {
-            self.progress.set_visible(false);
-        }
-    }
 }
 
 /// One job's row.
@@ -110,6 +97,8 @@ struct Row {
     bar: gtk::ProgressBar,
     speed: gtk::Label,
     cancel: gtk::Button,
+    ring: Rc<Ring>,
+    share: Share,
 }
 
 fn sized(bytes: u64) -> String {
@@ -145,7 +134,9 @@ impl Row {
         widget.append(&speed);
         widget.append(&cancel);
         center.list.prepend(&widget);
-        Self { widget, header, detail, bar, speed, cancel }
+        let ring = Rc::clone(&center.ring);
+        let share = ring.started();
+        Self { widget, header, detail, bar, speed, cancel, ring, share }
     }
 
     fn show(&self, progress: &Progress, speed: Option<f64>) {
@@ -157,7 +148,9 @@ impl Row {
         } else {
             0.0
         };
-        self.bar.set_fraction(fraction.clamp(0.0, 1.0));
+        let fraction = fraction.clamp(0.0, 1.0);
+        self.bar.set_fraction(fraction);
+        self.ring.progressed(&self.share, fraction);
         let processed = if progress.total_bytes > 0 {
             strings::with_texts(strings::PROCESSED_SIZE, &[&sized(progress.done_bytes), &sized(progress.total_bytes)])
         } else {
@@ -172,6 +165,7 @@ impl Row {
     }
 
     fn finish(&self, text: &str) {
+        self.ring.ended(&self.share);
         self.header.set_text(text);
         self.cancel.set_visible(false);
         self.speed.set_text("");
@@ -238,7 +232,6 @@ pub fn run(
 ) {
     let job = Cancel::new();
     let row = Rc::new(Row::new(center, &job));
-    center.started();
     let operation = request.operation;
     let count = request.sources.len();
     let place = place_name(&request);
@@ -270,7 +263,6 @@ pub fn run(
                 Message::Planned(Err(err)) => {
                     row.finish(&format!("{} — {}", header(operation, Phase::Failed, count, &place), err.message));
                     finish_history(&services, purpose, StepResult::Gone);
-                    center.ended();
                     return;
                 }
                 Message::Planned(Ok(plan)) => {
@@ -317,7 +309,6 @@ pub fn run(
         // the worker stopped without an outcome: the clash dialog was cancelled
         row.finish(&header(operation, Phase::Cancelled, count, &place));
         finish_history(&services, purpose, StepResult::Cancelled);
-        center.ended();
     });
 }
 
@@ -349,7 +340,6 @@ fn finished(
         text = format!("{text} — {}: {why}", what.name());
     }
     row.finish(&text);
-    center.ended();
     match purpose {
         Purpose::New => {
             if let Some(record) = outcome.undo.clone() {

@@ -86,8 +86,16 @@ window.explorer flowboxchild:selected {
   background-image: linear-gradient(transparent, transparent);
 }
 
+/* The same WORKAROUND for text that changes in place (a job's progress): a shadow too faint to be seen widens what is
+   redrawn by the pixel. */
+.explorer-job label,
+.explorer-statusbar label {
+  text-shadow: 0 1px rgba(0, 0, 0, 0.005), 0 -1px rgba(0, 0, 0, 0.005);
+}
+
 window.explorer button:focus-visible,
-window.explorer row:focus-visible {
+window.explorer row:focus:focus-visible,
+window.explorer gridview > child:focus:focus-visible {
   outline: 2px solid var(--TextFillColorPrimaryBrush);
   outline-offset: -2px;
 }
@@ -437,9 +445,26 @@ button.explorer-appbar-labelled:disabled {
   padding-bottom: 0;
 }
 
-.explorer-name-cell > stack > label {
+.explorer-name-cell > label,
+.explorer-name-cell > entry {
   margin: var(--details-name-padding);
   font-size: var(--details-name-font-size);
+}
+
+/* The rename box: WinUI's TextBox with the keyboard, filled as Files fills it (no higher than its row in Details). */
+.explorer-rename {
+  color: var(--TextControlForegroundFocused);
+  background: var(--TextControlBackgroundFocused--files-DetailsLayoutPage);
+  border-style: solid;
+  border-width: var(--TextControlBorderThemeThicknessFocused);
+  border-image: var(--TextControlBorderBrushFocused) 1;
+  padding: var(--TextControlThemePadding);
+  min-height: 0;
+}
+
+.explorer-name-cell > .explorer-rename {
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 .explorer-detail-cell {
@@ -704,17 +729,37 @@ window.explorer popover button.text-button.explorer-status-clear {
 }
 
 .explorer-job > progressbar > trough,
-.explorer-job > progressbar > trough > progress,
-.explorer-status-progress > trough,
-.explorer-status-progress > trough > progress {
+.explorer-job > progressbar > trough > progress {
   min-height: var(--sidebar-item-indicator-width);
   border: none;
   background: var(--ControlStrongStrokeColorDefaultBrush);
 }
 
-.explorer-job > progressbar > trough > progress,
-.explorer-status-progress > trough > progress {
+.explorer-job > progressbar > trough > progress {
   background: var(--AccentFillColorDefaultBrush);
+}
+
+/* Files' own margin: the ring takes no more room than the icon it replaces. */
+.explorer-status-picture {
+  margin: -16px;
+}
+
+.explorer-status-ring {
+  color: var(--ProgressRingForegroundThemeBrush);
+}
+
+.explorer-status-badge {
+  min-width: var(--InfoBadgeMinWidth);
+  min-height: var(--InfoBadgeMinHeight);
+  padding: var(--ValueInfoBadgeTextMargin);
+  border-radius: var(--InfoBadgeMaxHeight);
+  background: var(--InfoBadgeBackground);
+  color: var(--InfoBadgeForeground);
+  font-size: var(--InfoBadgeValueFontSize);
+}
+
+window.explorer label.explorer-status-badge:backdrop {
+  color: var(--InfoBadgeForeground);
 }
 
 /* ── Home (HomePage.xaml and its widgets) ──────────────────────────────────────────────────────────────────────── */

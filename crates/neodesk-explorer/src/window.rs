@@ -132,7 +132,7 @@ impl Window {
         overlay.add_overlay(&root);
         overlay.set_measure_overlay(&root, true);
         window.set_child(Some(&overlay));
-        let center = StatusCenter::new(&nav.status, &nav.progress);
+        let center = StatusCenter::new(&nav.status, &nav.ring);
         let this = Rc::new(Self {
             window,
             services: Rc::clone(services),

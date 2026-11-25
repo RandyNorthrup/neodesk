@@ -274,6 +274,7 @@ fn rename_entry<H: RowHost>(label: &gtk::Label, list_item: &gtk::ListItem, host:
     entry.add_css_class("explorer-rename");
     entry.update_property(&[gtk::accessible::Property::Label(strings::RENAME)]);
     entry.set_hexpand(true);
+    EditableExt::set_alignment(&entry, if label.justify() == gtk::Justification::Center { 0.5 } else { 0.0 });
     if let Some(parent) = label.parent() {
         entry.insert_after(&parent, Some(label));
     }

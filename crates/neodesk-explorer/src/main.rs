@@ -19,6 +19,7 @@ mod menu;
 mod mica;
 mod model;
 mod properties;
+mod ring;
 mod services;
 mod sidebar;
 mod strings;

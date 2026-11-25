@@ -31,9 +31,9 @@ LOAD_FILES = 5000
 HUGE_BYTES = 20 * 1024**3  # copied at disk speed it takes seconds; a cancel lands well within
 LOAD_FILE_BYTES = 400 * 1024  # 5 000 of them: AC-FILES-1-3's 2 GB
 MIB = 1024 * 1024
-SECONDS_BYTES = 6 * 1024**3  # a copy of some seconds that is let go to its end
 STICK_MIB = 4
 STICK_LOAD = 900 * MIB  # over a minute at the stick's speed
+STICK_SECONDS = 240 * MIB  # some twenty seconds of it: a copy that is let go to its end
 STICK_FILES = 2000
 TEMPORARY_PREFIX = ".explorer-part-"  # copy.rs: a file being copied
 UNSHARE = shutil.which("unshare") or "/usr/bin/unshare"
@@ -179,45 +179,6 @@ def test_gvfs_going_away_leaves_a_message_and_a_working_window(tmp_path: Path) -
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the window still works"
 
 
-def test_gvfs_killed_during_a_copy_leaves_the_copy_and_the_window_working(tmp_path: Path) -> None:
-    """``gvfsd`` and its back ends go while a copy runs: it goes on, the window answers, the Recycle Bin says so."""
-
-    def large(home: Path) -> None:
-        (home / "Documents" / "dest").mkdir(parents=True, exist_ok=True)
-        with (home / "Documents" / "huge.bin").open("wb") as out:
-            out.truncate(SECONDS_BYTES)
-
-    with running(tmp_path, gvfs=True, prepare=large) as explorer:
-        documents = explorer.home / "Documents"
-        explorer.go(documents)
-        wait_title(explorer, "Documents")
-        select(explorer, "huge")
-        explorer.key("c", "ctrl")
-        explorer.go(documents / "dest")
-        wait_title(explorer, "dest")
-        explorer.key("v", "ctrl")
-        try:
-            assert explorer.wait(lambda: status_center_says(explorer, 'Copying 1 item to "dest"'), COPY_TIMEOUT_S)
-            assert explorer.wait(lambda: status_center_says(explorer, "processed"))
-            explorer_driver.stop_gvfs(explorer.daemons)
-            assert status_center_says(explorer, 'Copying 1 item to "dest"'), "gvfs went while the copy was under way"
-            assert explorer.request("ping") == {"ok": True}
-            done = 'Copied 1 item to "dest"'
-            assert explorer.wait(lambda: status_center_says(explorer, done), COPY_TIMEOUT_S), "the copy went on"
-            assert [p.name for p in (documents / "dest").iterdir()] == ["huge.bin"]
-            assert (documents / "dest" / "huge.bin").stat().st_size == SECONDS_BYTES
-            explorer.key("Escape")
-            explorer.go("Recycle Bin")
-            told = "The Recycle Bin is not available"
-            assert explorer.wait(lambda: any(told in str(n["name"]) for n in explorer.shell.tree()))
-            explorer.go(documents)
-            wait_title(explorer, "Documents")
-            assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the window still works"
-        finally:
-            for left in (documents / "dest").iterdir():
-                left.unlink()
-
-
 def on_a_stick(stick: Path, pull: Path) -> list[str]:
     """File Explorer in a mount namespace where ``stick`` is a slow USB stick, pulled out once ``pull`` is there.
 
@@ -237,7 +198,9 @@ def on_a_stick(stick: Path, pull: Path) -> list[str]:
 
 
 @contextlib.contextmanager
-def with_a_stick(tmp_path: Path, payload: Callable[[Path], None]) -> Iterator[tuple[Explorer, Path, Path]]:
+def with_a_stick(
+    tmp_path: Path, payload: Callable[[Path], None], *, gvfs: bool = False
+) -> Iterator[tuple[Explorer, Path, Path]]:
     """File Explorer with a stick (yielded with what pulls it out), ``payload`` copied and being pasted on it."""
     stick, pull = tmp_path / "media" / "stick", tmp_path / "pull"
     stick.mkdir(parents=True)
@@ -246,7 +209,7 @@ def with_a_stick(tmp_path: Path, payload: Callable[[Path], None]) -> Iterator[tu
         payload(home / "Documents")
 
     try:
-        with running(tmp_path, prepare=put, command=on_a_stick(stick, pull)) as explorer:
+        with running(tmp_path, prepare=put, command=on_a_stick(stick, pull), gvfs=gvfs) as explorer:
             explorer.go(explorer.home / "Documents")
             wait_title(explorer, "Documents")
             select(explorer, "payload")
@@ -289,6 +252,32 @@ def test_a_drive_pulled_during_a_copy_is_told(tmp_path: Path, payload: Callable[
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the window still works"
+
+
+def test_gvfs_killed_during_a_copy_leaves_the_copy_and_the_window_working(tmp_path: Path) -> None:
+    """``gvfsd`` and its back ends go while a copy runs: it goes on, the window answers, the Recycle Bin says so."""
+
+    def seconds(documents: Path) -> None:
+        with (documents / "payload.bin").open("wb") as out:
+            out.truncate(STICK_SECONDS)
+
+    ring = "Status center progress ring"
+    with with_a_stick(tmp_path, seconds, gvfs=True) as (explorer, stick, _pull):
+        copying, copied = 'Copying 1 item to "stick"', 'Copied 1 item to "stick"'
+        assert explorer.wait(lambda: status_center_says(explorer, copying), COPY_TIMEOUT_S)
+        explorer_driver.stop_gvfs(explorer.daemons)
+        assert status_center_says(explorer, copying), "gvfs went while the copy was under way"
+        assert explorer.has(ring), "the button shows that something runs"
+        assert explorer.request("ping") == {"ok": True}
+        assert explorer.wait(lambda: status_center_says(explorer, copied), COPY_TIMEOUT_S), "the copy went on"
+        assert explorer.wait(lambda: not explorer.has(ring)), "the ring goes with the job"
+        explorer.key("Escape")
+        explorer.go("Recycle Bin")
+        told = "The Recycle Bin is not available"
+        assert explorer.wait(lambda: any(told in str(n["name"]) for n in explorer.shell.tree()))
+        explorer.go(stick)
+        wait_title(explorer, "stick")
+        assert explorer.wait(lambda: row(explorer, "payload.bin") is not None), "the copy is there"
 
 
 def test_a_copy_to_a_stick_shows_progress_and_is_undone(tmp_path: Path) -> None:

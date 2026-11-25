@@ -7,11 +7,14 @@
 //! TB-04, TB-06, TB-07) and the status bar (STAT-01). Buttons run the window's actions (`win.*`), so the toolbar,
 //! the menus and the keys share one implementation.
 
+use std::rc::Rc;
+
 use gtk::gio;
 use gtk::prelude::*;
 
 use crate::icons;
 use crate::menu;
+use crate::ring::Ring;
 use crate::strings;
 use crate::window;
 
@@ -260,14 +263,14 @@ impl Omnibar {
             let step = gtk::Button::with_label(name);
             step.add_css_class("explorer-crumb");
             step.set_valign(gtk::Align::Center);
-            let go = std::rc::Rc::clone(on_step);
+            let go = Rc::clone(on_step);
             step.connect_clicked(move |_| go(index));
             self.crumbs.append(&step);
             let chevron = icon_button("glyph.chevron", name, None);
             chevron.add_css_class("explorer-crumb-chevron");
             chevron.set_tooltip_text(None);
             chevron.update_property(&[gtk::accessible::Property::Label(&format!("{name} ›"))]);
-            let open = std::rc::Rc::clone(on_chevron);
+            let open = Rc::clone(on_chevron);
             chevron.connect_clicked(move |button| open(index, button.upcast_ref()));
             self.crumbs.append(&chevron);
         }
@@ -275,9 +278,9 @@ impl Omnibar {
 }
 
 /// A breadcrumb step was clicked (its index).
-pub type StepClick = std::rc::Rc<dyn Fn(usize)>;
+pub type StepClick = Rc<dyn Fn(usize)>;
 /// A breadcrumb's chevron was clicked (its index, the chevron).
-pub type ChevronClick = std::rc::Rc<dyn Fn(usize, &gtk::Widget)>;
+pub type ChevronClick = Rc<dyn Fn(usize, &gtk::Widget)>;
 
 /// Breadcrumbs shown before the rest go under "…" (NAV-04).
 pub const MAX_STEPS: usize = 6;
@@ -294,8 +297,8 @@ pub struct NavBar {
     pub omnibar: Omnibar,
     /// The status center's button.
     pub status: gtk::MenuButton,
-    /// Its progress ring (a level bar drawn round by the style).
-    pub progress: gtk::ProgressBar,
+    /// Its picture: the icon, or the running operations' progress ring.
+    pub ring: Rc<Ring>,
 }
 
 impl NavBar {
@@ -314,19 +317,14 @@ impl NavBar {
         }
         let omnibar = Omnibar::new();
         widget.append(&omnibar.widget);
-        let progress = gtk::ProgressBar::new();
-        progress.add_css_class("explorer-status-progress");
-        progress.set_visible(false);
-        let status_content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        status_content.append(&gtk::Image::from_icon_name(&icons::name("StatusCenter")));
-        status_content.append(&progress);
-        let status = gtk::MenuButton::builder().child(&status_content).build();
+        let ring = Ring::new();
+        let status = gtk::MenuButton::builder().child(&ring.widget).build();
         status.add_css_class("explorer-nav-button");
         status.set_valign(gtk::Align::Center);
         status.set_tooltip_text(Some(strings::STATUS_CENTER));
         status.update_property(&[gtk::accessible::Property::Label(strings::STATUS_CENTER)]);
         widget.append(&status);
-        Self { widget, back, forward, omnibar, status, progress }
+        Self { widget, back, forward, omnibar, status, ring }
     }
 }
 

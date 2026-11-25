@@ -3564,6 +3564,15 @@ DRILLS = [
         r"AssertionError",
     ),
     Drill(
+        "explorer-ring-ends",
+        "the status center button's ring goes when its last operation ends",
+        "crates/neodesk-explorer/src/jobs.rs",
+        "        self.ring.ended(&self.share);\n",
+        "",
+        _pytest("tests/ui/test_explorer_operations.py", "-k", "gvfs_killed"),
+        r"the ring goes with the job",
+    ),
+    Drill(
         "explorer-missing-path-told",
         "a path that is not there is told, never shown as its parent folder",
         "crates/neodesk-explorer/src/app.rs",

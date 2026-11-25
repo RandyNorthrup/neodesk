@@ -25,6 +25,8 @@ pub const SEARCH_PLACEHOLDER: &str = "Search for files and folders..."; // resw:
 pub const PATH_PLACEHOLDER: &str = "Enter a path to navigate to..."; // resw: OmnibarPathModeTextPlaceholder
 pub const EDIT_PATH: &str = "Edit path"; // resw: EditPath
 pub const STATUS_CENTER: &str = "Status center"; // resw: StatusCenter
+/// The status center button's ring, for a screen reader.
+pub const STATUS_RING: &str = "Status center progress ring"; // resw: StatusCenterProgressRing
 pub const NEW_TAB: &str = "New tab"; // resw: NewTab
 pub const CLOSE_TAB: &str = "Close tab"; // resw: CloseTab
 pub const NEW_FOLDER: &str = "New folder"; // resw: NewFolder
