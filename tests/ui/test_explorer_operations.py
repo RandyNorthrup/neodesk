@@ -83,7 +83,7 @@ def load(home: Path) -> None:
         (folder / f"part-{i:04}.bin").write_bytes(data)
 
 
-def test_two_gigabytes_in_five_thousand_files_are_copied_with_progress_and_speed(tmp_path: Path) -> None:
+def test_two_gigabytes_in_five_thousand_files_are_copied_whole(tmp_path: Path) -> None:
     with running(tmp_path, prepare=load) as explorer:
         documents = explorer.home / "Documents"
         explorer.go(documents / "load")
@@ -121,6 +121,7 @@ def test_a_cancelled_copy_leaves_no_part_of_a_file(tmp_path: Path) -> None:
         try:
             assert explorer.wait(lambda: status_center_says(explorer, 'Copying 1 item to "dest"'), COPY_TIMEOUT_S)
             assert explorer.wait(lambda: status_center_says(explorer, "processed")), "progress is shown"
+            assert explorer.wait(lambda: status_center_says(explorer, "Speed: ")), "the speed is shown"
             assert explorer.act("Cancel")
             canceled = 'Canceled copying 1 item to "dest"'
             assert explorer.wait(lambda: status_center_says(explorer, canceled), COPY_TIMEOUT_S)
@@ -159,6 +160,10 @@ def test_gvfs_going_away_leaves_a_message_and_a_working_window(tmp_path: Path) -
         explorer_driver.stop_gvfs(explorer.daemons)
         explorer.key("F5")
         assert explorer.wait(lambda: explorer.request("ping") == {"ok": True})
+        told = "The Recycle Bin is not available"
+        assert explorer.wait(lambda: any(told in str(n["name"]) and n["showing"] for n in explorer.shell.tree())), (
+            f"the message: {sorted({str(n['name']) for n in explorer.shell.tree() if n['showing'] and n['name']})}"
+        )
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the window still works"

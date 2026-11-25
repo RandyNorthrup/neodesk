@@ -1221,27 +1221,6 @@
       "ok": true,
       "seconds": 10.5
     },
-    "test-keep-awake-released": {
-      "name": "test-keep-awake-released",
-      "claim": "AC-POWER-1: switching keep awake off releases logind's lock",
-      "path": "src/neodesk/settings/backends/power.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/integration/test_backend_power.py"
-      ],
-      "expected": "switching it off releases the lock: False",
-      "baseline_exit": 0,
-      "mutated_sha256": "da984130ee42cff3211b209e94ffa268902773433905272621588fa8bd1b9cc1",
-      "mutated_exit": 1,
-      "observed": "switching it off releases the lock: False",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 13.6
-    },
     "test-mako-precedence": {
       "name": "test-mako-precedence",
       "claim": "AC-NOTIFY-1: NeoDesk's notification position wins over the user's own global setting",
@@ -4290,31 +4269,6 @@
       "seconds": 7.7,
       "source_revision": "9d98715a5e78aaebe51fc7b38c9a5d8135b467c4+uncommitted"
     },
-    "settings-keep-awake-releases-the-lock": {
-      "name": "settings-keep-awake-releases-the-lock",
-      "claim": "switching Keep awake off closes logind's idle lock (a lock kept would keep the machine awake)",
-      "path": "crates/neodesk-shell/src/settings/system/backends/power.rs",
-      "command": [
-        "/usr/bin/cargo",
-        "test",
-        "-p",
-        "neodesk-shell",
-        "--locked",
-        "--test",
-        "settings_system_services",
-        "power_reads"
-      ],
-      "expected": "switching it off closes the lock",
-      "baseline_exit": 0,
-      "mutated_sha256": "3fe9fa3194bd1adfdf8323c813edc744887ebd16615e0d6c084e249d75ebbcb7",
-      "mutated_exit": 101,
-      "observed": "switching it off closes the lock",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 66.0,
-      "source_revision": "736d3fef8203cb79175904ab0aaecc9a5b13a789+uncommitted"
-    },
     "settings-agents-at-start": {
       "name": "settings-agents-at-start",
       "claim": "Settings' agents register as the process starts, not when the start-up queue reaches its overlay",
@@ -6145,8 +6099,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 14.2,
-      "source_revision": "42dd4b02551be873aee3c256de482df043f40cca"
+      "seconds": 12.4,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     },
     "explorer-type-name-fallback": {
       "name": "explorer-type-name-fallback",
@@ -6169,8 +6123,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 2.8,
-      "source_revision": "42dd4b02551be873aee3c256de482df043f40cca"
+      "seconds": 2.4,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     },
     "explorer-strings-are-files-own": {
       "name": "explorer-strings-are-files-own",
@@ -6191,8 +6145,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.9,
-      "source_revision": "42dd4b02551be873aee3c256de482df043f40cca"
+      "seconds": 3.3,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     },
     "explorer-show-items-selects": {
       "name": "explorer-show-items-selects",
@@ -6209,14 +6163,14 @@
       ],
       "expected": "ShowItems selects the item",
       "baseline_exit": 0,
-      "mutated_sha256": "4782b9d7e9e0aabff2c51d13678406bfa8304b29594e69e8c0d81bcb327762cc",
+      "mutated_sha256": "bdc95d24f678c65af7d0cc206fb14fceee4fa9646b28a5157a5205b6fb88e513",
       "mutated_exit": 1,
       "observed": "ShowItems selects the item",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 85.2,
-      "source_revision": "42dd4b02551be873aee3c256de482df043f40cca"
+      "seconds": 86.3,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     },
     "explorer-delete-recycles": {
       "name": "explorer-delete-recycles",
@@ -6239,8 +6193,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 76.2,
-      "source_revision": "42dd4b02551be873aee3c256de482df043f40cca+uncommitted"
+      "seconds": 41.7,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     },
     "explorer-search-asks-the-index": {
       "name": "explorer-search-asks-the-index",
@@ -6263,8 +6217,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 54.2,
-      "source_revision": "42dd4b02551be873aee3c256de482df043f40cca"
+      "seconds": 59.0,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     },
     "explorer-look-nav-button-width": {
       "name": "explorer-look-nav-button-width",
@@ -6287,8 +6241,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 63.7,
-      "source_revision": "42dd4b02551be873aee3c256de482df043f40cca"
+      "seconds": 68.3,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     },
     "explorer-buttons-are-named": {
       "name": "explorer-buttons-are-named",
@@ -6311,8 +6265,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 31.5,
-      "source_revision": "42dd4b02551be873aee3c256de482df043f40cca+uncommitted"
+      "seconds": 31.6,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     },
     "explorer-grid-columns-bounded": {
       "name": "explorer-grid-columns-bounded",
@@ -6329,14 +6283,14 @@
       ],
       "expected": "tiles made for 2000 items",
       "baseline_exit": 0,
-      "mutated_sha256": "c5c81c6cb03ef27f9c6f4e905f4fcb54db816fea588bfbc1e8352fa51603630a",
+      "mutated_sha256": "f5837a280faa31bd5e142f253fd008d9d2f91a4a0ba8efb975a16ad39c38ed9e",
       "mutated_exit": 1,
       "observed": "tiles made for 2000 items",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 69.9,
-      "source_revision": "472a55742dbb1711922f10b8e098ba1fc2807151+uncommitted"
+      "seconds": 44.1,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     },
     "explorer-row-objects-kept": {
       "name": "explorer-row-objects-kept",
@@ -6360,8 +6314,8 @@
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 12.1,
-      "source_revision": "472a55742dbb1711922f10b8e098ba1fc2807151+uncommitted"
+      "seconds": 20.4,
+      "source_revision": "868f2ceb3238f780d48fa88e2720e07c229e78b7+uncommitted"
     }
   }
 }

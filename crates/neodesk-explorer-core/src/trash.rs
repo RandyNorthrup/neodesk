@@ -13,13 +13,16 @@ use crate::operations::{Cancel, ErrorKind, OpError};
 
 /// The Recycle Bin's root.
 pub const ROOT: &str = "trash:///";
+/// Its URI scheme.
+pub const SCHEME: &str = "trash";
 /// What is read about each item.
 const ITEM_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::size,standard::type,\
                                standard::target-uri,trash::orig-path,trash::deletion-date";
 const ITEM_COUNT: &str = "trash::item-count";
 const NOFOLLOW: gio::FileQueryInfoFlags = gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS;
 const BIN: &str = "Recycle Bin";
-const MSG_UNAVAILABLE: &str = "The Recycle Bin is not available";
+/// What is said when the Recycle Bin cannot be read.
+pub const MSG_UNAVAILABLE: &str = "The Recycle Bin is not available";
 
 /// One item in the Recycle Bin.
 #[derive(Debug, Clone, PartialEq, Eq)]

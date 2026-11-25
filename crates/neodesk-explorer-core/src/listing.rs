@@ -8,6 +8,7 @@
 use gio::prelude::*;
 
 use crate::item::{Item, LIST_ATTRIBUTES};
+use crate::trash;
 
 /// Items per later chunk: a 10 000-item folder arrives in a handful.
 pub const CHUNK: i32 = 2000;
@@ -21,6 +22,9 @@ pub enum ListError {
     Denied(String),
     /// It is not a folder.
     NotAFolder(String),
+    /// The Recycle Bin cannot be read (its back end, `GVfs`, is not running or went away): GIO's message names a D-Bus
+    /// service, which says nothing to the person reading it.
+    RecycleBin,
     /// Anything else, with GIO's message: an unreachable location, a back end that went away.
     Unavailable(String),
     /// The listing was cancelled.
@@ -33,6 +37,7 @@ impl std::fmt::Display for ListError {
             Self::NotFound(what) => write!(f, "{what} is no longer there."),
             Self::Denied(_) => f.write_str("You don't have permission to access this folder."),
             Self::NotAFolder(what) => write!(f, "{what} is not a folder."),
+            Self::RecycleBin => f.write_str(trash::MSG_UNAVAILABLE),
             Self::Unavailable(why) => write!(f, "This location is unavailable: {why}"),
             Self::Cancelled => f.write_str("Cancelled"),
         }
@@ -48,6 +53,7 @@ fn list_error(folder: &gio::File, err: &glib::Error) -> ListError {
         Some(gio::IOErrorEnum::PermissionDenied) => ListError::Denied(what),
         Some(gio::IOErrorEnum::NotDirectory) => ListError::NotAFolder(what),
         Some(gio::IOErrorEnum::Cancelled) => ListError::Cancelled,
+        _ if folder.has_uri_scheme(trash::SCHEME) => ListError::RecycleBin,
         _ => ListError::Unavailable(err.message().to_owned()),
     }
 }
@@ -115,6 +121,14 @@ mod tests {
         assert!(chunks.len() >= 3, "{chunks:?}");
         assert_eq!(chunks[0], FIRST, "the first chunk is the size asked for (a screenful)");
         assert_eq!(chunks[1], usize::try_from(CHUNK).unwrap());
+    }
+
+    #[test]
+    fn a_recycle_bin_without_its_back_end_is_told_in_the_recycle_bins_words() {
+        let gone = glib::Error::new(gio::DBusError::ServiceUnknown, "The name org.gtk.vfs.Daemon was not provided");
+        let told = list_error(&gio::File::for_uri(trash::ROOT), &gone).to_string();
+        assert_eq!(told, "The Recycle Bin is not available");
+        assert!(matches!(list_error(&gio::File::for_path("/somewhere"), &gone), ListError::Unavailable(_)));
     }
 
     #[test]

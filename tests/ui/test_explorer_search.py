@@ -93,6 +93,7 @@ def test_indexed_folders_answer_from_the_index_and_others_by_walking(tmp_path: P
             stats = explorer.stats()
         finally:
             vault.chmod(OPEN)
+    print(f"a new file appeared in the results after {appeared_s:.2f} s, load {idle.load():.2f}")
     if idle.busy() is None:
         assert appeared_s <= LIVE_S, f"a new file appeared after {appeared_s:.2f} s"
     search_times = stats["search"]
