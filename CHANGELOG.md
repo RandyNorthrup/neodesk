@@ -107,6 +107,12 @@ All notable changes to NeoDesk are recorded here. The format follows
   deletes it on a swipe; record the screen, a window or a portion with no sound, the system's, the microphone or both
   (`[screenshots] sound`), stopped from the bar's indicator or the toolbar key.
 
+- File Explorer (`neodesk explorer`, `neodesk-explorer.service`; not the default yet): tabs, address bar with drive
+  letters, sidebar, Home, Details and Grid, search through the file index and a live walk, copy, move, rename and delete
+  with progress, cancel, conflicts and undo, the shared Recycle Bin, Properties, "Show in folder", dark and light. A
+  missing location is told. `neodesk migrate --explorer` puts it in Thunar's place and `--rollback` puts everything
+  back; Thunar stays installed.
+
 ### Changed
 - Settings runs inside the native desktop process; the Python helper is gone. Opening and switching pages are about
   four times faster.
