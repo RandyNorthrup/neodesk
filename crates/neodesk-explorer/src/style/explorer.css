@@ -77,19 +77,10 @@ window.explorer flowboxchild:selected {
   color: var(--TextFillColorPrimaryBrush);
 }
 
-/* WORKAROUND for GTK 4.24: what it redraws when a text goes is the text's ink box, a pixel short of what it drew, so
-   the top of a page's text stayed on screen after the page changed (gone with GSK_DEBUG=full-redraw). A page with a
-   drawn (invisible) background is redrawn whole. */
-.explorer-home,
-.explorer-layout,
-.explorer-message {
-  background-image: linear-gradient(transparent, transparent);
-}
-
-/* The same WORKAROUND for text that changes in place (a job's progress): a shadow too faint to be seen widens what is
-   redrawn by the pixel. */
-.explorer-job label,
-.explorer-statusbar label {
+/* WORKAROUND for GTK 4.24: what it redraws when a text changes or goes is the text's ink box, a pixel short of what it
+   drew, so the top of the old text stayed on screen (gone with GSK_DEBUG=full-redraw). A shadow too faint to be seen
+   widens what is redrawn by the pixel. */
+window.explorer label {
   text-shadow: 0 1px alpha(currentColor, 0.01), 0 -1px alpha(currentColor, 0.01);
 }
 
