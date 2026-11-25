@@ -1,0 +1,45 @@
+# File Explorer: what Phase 1 still lacks
+
+Phase 1 (`files-port.md`, "Phases") is every Core row. An audit of all 161 Core rows and Q1–Q28 on 2026-11-25 (by an
+independent reader; about a dozen entries checked again by the author of the code, the rest not) found the rows below
+not built or different. A row is struck from here only when it is built as written, tested, and seen working on the
+owner's screen. The switch-over (`neodesk migrate --explorer`) waits until none is left or the owner says otherwise.
+
+## Round 5A: files, views, menus, sidebar (daily use)
+
+- Operations: OPS-16 (no drag and drop), OPS-18 (programs do not run), OPS-01 (paste into the selected folder), OPS-04
+  (confirmation policy), OPS-09/KEY-06, OPS-12 (Windows' name rules on every drive; only FAT, exFAT and NTFS should),
+  OPS-14, OPS-22 (fixed to kitty, not the default terminal).
+- Views: VIEW-17 (selection, rubber band), VIEW-18 (no rename by click), VIEW-19, VIEW-12 (cached thumbnails only),
+  VIEW-02/05 (one size each), VIEW-08/KEY-25, VIEW-09 (layout per folder), VIEW-25 (no arrow drawn), COL-03, COL-04
+  (named "Original path"), SORT-05, STAT-01, STAT-04.
+- Menus: CTX-02 lacks Paste and Open in Terminal; Cut, Copy, Rename, Delete and Properties are rows, where Files has
+  its primary row of icons (`IsPrimary`); TB-01/KEY-10 (thin New menu), TB-04/06 (no check marks, no size slider).
+- Sidebar and Home: SB-02, SB-04 (no reordering), SB-05 (the Recycle Bin cannot be unpinned), SB-12, SB-13, HOME-01,
+  HOME-07, FIRST-01; chevrons on the right with no indent and no 12 px section gap (Files: left); Home's cards do not
+  stretch and go 12 in a row (Files: `ItemsStretch=Fill`, 6).
+- Navigation and windows: NAV-05 (no suggestions or history), WIN-08 (session restore), WIN-02/Q17 (dock and switcher
+  cannot bring a minimised window back), WIN-03 (opens a window, not a tab), KEY-20.
+- Properties: PROP-01/02 (no pages, the name cannot be changed, OK instead of Save, OK on a mixed selection clears the
+  attributes), PROP-03/Q12 (no real Hidden attribute), PROP-04 (no Clean up or Format, a bar instead of a chart);
+  DRV-01 (Eject where it does nothing).
+- Pictures Files shows and this does not: EmptySidebar, EmptyShelf, `error.png`, `ExtensionIcon`, `FolderIcon.png`.
+
+## Round 5B: Settings and look
+
+- Settings: SET-00, KEY-34, SB-15 (no Settings at all); Q8 (three keys only); SET-GEN-02/03/04/06, SET-APP-02/10,
+  SET-LAY-01/02/03/05, SET-FLD-05/06/08/10/11/13, SET-ADV-03.
+- Look: Q5/THEME-10 (the text face), Q4/SET-APP-02/THEME-03 (Mica Alt only; Mica wrong on a second monitor; Acrylic a
+  solid tint), THEME-02/Q2 (no "System default"), THEME-04 (accent not live), THEME-05 (layered icons in menus only),
+  THEME-08 (no animations), A11Y-03 (sizes in pixels).
+- A home without `user-dirs.dirs` (the owner's): Downloads, Pictures and the others have a plain folder's icon, where
+  Windows has their own.
+- Small: the sort arrow touches "Name"; a dot above the waiting status ring.
+- Licence: no Selawik OFL in NOTICE, `chrome.rs` says "translated" without a source line, the crate says MIT where it
+  is "MIT AND MPL-2.0"; no cargo-deny or mutants set-up.
+
+## Phase 1's own checks still open
+
+- AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.
+- The contrast test of the file icons (`test_file_icons_can_be_seen_on_both_palettes`) is a strict expected failure:
+  yellow folders and white pages are below 3:1 on light in every Windows-like theme. The owner decides.

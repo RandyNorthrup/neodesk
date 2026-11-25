@@ -337,12 +337,13 @@ Progress:
   drills), the dates only in part; live on bfa00b1 (2026-11-25): small icons seen on light, the keyboard menu below its row,
   Ctrl+B kept through narrowing, undo's unticked box uses the Recycle Bin, PSS 105 MB with two windows and flat over
   three 10 000-item folders, 79.7 MB with none open. Not looked at live: a name without hyphens, the dropdowns' edges,
-  Properties' dates. **Open, blocking the switch:** Q6/THEME-07 (the agreed Windows 11-style icon theme) was never
-  built and Files' own colour icons (`Assets/FluentIcons`) were not ported: the RoseGold-on-light copy and the 50 % edge
-  patched the wrong icons and go when it is (the owner noticed, 2026-11-25); menu icons (CTX-01/02) missing; an audit of
-  every Core row and decision runs. After a keyboard menu's Escape the list has no keyboard; dates of rows made off screen
-  stay stale until the next minute; a disabled tick box is drawn as enabled; GTK's blue focus ring on tick boxes;
-  Shift+Tab in the undo prompt shows no focus; five drills in other crates no longer match their source. One labelled
+  Properties' dates. Round 4 (a230ff8, d209e39; 2026-11-25):
+  Q6 built (Win11 icons, `packaging/win11-icons`, installed), Files' own section pictures (MIT), menu icons, defects G–N;
+  full gate and 91 of 93 drills, the two others fixed and caught; live on d209e39: icons seen on both palettes, the list
+  has the keyboard after a menu, rows scrolled to say the right time, PSS 66 MB after two windows. **Open, blocking the
+  switch:** Phase 1 is every Core row and an audit of all 161 found many not built: `docs/native/files-port-gaps.md`
+  (no drag and drop, programs do not run, no Settings …). K not reproduced since (Shift+Tab as keyboards send it works).
+  The owner decides the icons' look (strict expected failure of the contrast test). One labelled
   workaround (text redraw, `explorer.css`; agent: GTK's text node bounds, reproduced with one label, upstream's code read, not run). Hardware (USB stick) and the owner's look decisions open.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
