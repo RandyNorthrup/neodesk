@@ -228,6 +228,11 @@ def still(shell: Shell, output: str) -> Screen:
     return last[-1]
 
 
+def modes(shell: Shell) -> dict[str, tuple[int, int]]:
+    """Each output's size in pixels, as Hyprland reports it."""
+    return {m["name"]: (m["width"], m["height"]) for m in json.loads(shell.hyprctl("monitors", "-j"))}
+
+
 def spares(shell: Shell) -> object:
     """How many outputs have a GPU buffer ready for their next copy (``status``)."""
     return status(shell)["spares"]
@@ -250,16 +255,7 @@ def test_each_output_keeps_a_spare_gpu_buffer_and_drops_it_with_the_output(tmp_p
             assert shell.hyprctl("eval", rule).strip() == "ok"
             width, height = (int(v) for v in mode.split("x"))
             size = (width, height)
-            assert wait_for(
-                lambda size=size: (
-                    [  # type: ignore[misc]
-                        [m["width"], m["height"]]
-                        for m in json.loads(shell.hyprctl("monitors", "-j"))
-                        if m["name"] == "NEST-2"
-                    ]
-                    == [size]
-                )
-            )
+            assert wait_for(lambda size=size: modes(shell).get("NEST-2") == size), modes(shell)  # type: ignore[misc]
             at = (W + size[0] // 2, size[1] // 2)  # on the second output: the one captured
             assert shell.hyprctl("dispatch", f"hl.dsp.cursor.move({{ x = {at[0]}, y = {at[1]} }})").strip() == "ok"
             before = still(shell, "NEST-2")
@@ -548,6 +544,7 @@ def test_the_toolbar_names_every_control_takes_the_whole_screen_and_remembers_th
         shell.key("Down", "Down", "space")
         assert wait_for(lambda: 'sound = "microphone"' in shell.config_file.read_text(encoding="utf-8"))
         shell.key("Escape")  # closes the menu
+        assert wait_for(lambda: not shell.showing("Sound: None")), "the menu stays"
         assert shell.act("Capture Entire Screen")
         assert shell.act("Capture")
         [path] = saved(shell, 1)
@@ -853,6 +850,7 @@ def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path
         shell.key("Down", "Down", "Down", "Down", "Down", "space")
         assert wait_for(lambda: shell.showing("Screens: all screens")[0]["checked"]), "all screens is not chosen"
         shell.key("Escape")  # closes the menu
+        assert wait_for(lambda: not shell.showing("Sound: None")), "the menu stays"
         assert shell.act("Capture Entire Screen")
         assert shell.act("Capture")
         paths = saved(shell, 2)

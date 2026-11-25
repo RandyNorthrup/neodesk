@@ -209,10 +209,10 @@ Built in the desktop process (`crates/neodesk-shell/src/screenshot`) to the desi
   start that finds them bound changes nothing and does not reload Hyprland.
 * **The frozen screen**: a key copies every output at once with wlr-screencopy on a connection and thread of the
   process's own (`wayland.rs`; no `grim`), without the pointer, while the windows and the pointer are asked of
-  Hyprland beside it (`windows.rs`). The copy goes into a buffer on the GPU (`gpu.rs`: libgbm allocates a linear
+  Hyprland beside it (`windows.rs`). The copy goes into a buffer on the GPU (`gpu.rs`: libgbm allocates a
   buffer, exported as a DMA-BUF and handed to the compositor through linux-dmabuf) and GTK shows that buffer as it is
   (`GdkDmabufTextureBuilder`): the compositor blits instead of reading the screen back, nothing is read or uploaded
-  on the key's path, and the pixels are read back (a mapping of the DMA-BUF) only on the save worker. Where there is
+  on the key's path, and the pixels are read back only on the save worker. Where there is
   no GPU buffer (no linux-dmabuf, no render node, a compositor rendering in software, a turned output, a buffer the
   compositor or GTK will not take) the copy goes into shared memory as before. One overlay layer surface per output
   shows its picture as a texture drawn one texture pixel to one device pixel: the screen looks exactly as it did (0
@@ -262,24 +262,46 @@ Measured 2026-11-23, before the copy was kept on the GPU: key to the overlay's f
 over the 50 ms budget; one opening was the compositor copying the output into shared memory (42 ms: its read back
 from the GPU), reading that copy (13 ms) and GTK's first frame uploading the 16 MB picture (19 ms).
 
-Measured 2026-11-24 (`python -m tests.ui.screenshot_measure [--outputs 2]`, release build, the headless compositor on
-this machine's GPU, 20 openings alternating selection and toolbar, then the toolbar once more after 20 s without a
-key; reports/screenshot-measurements.json and screenshot-measurements-2.json), every copy kept on the GPU:
+Measured 2026-11-24 on the final build (`python -m tests.ui.screenshot_measure [--outputs 2 | --hyprland]`, release, this
+machine's GPU, 20 openings alternating selection and toolbar, then the toolbar once more after 20 s without a key;
+reports/screenshot-measurements{,-2,-hyprland}.json), every copy kept on the GPU:
 
-| Outputs | Load | First key | Median | p95 | Worst (the key after the pause included) |
+| Compositor, outputs | Load | First key | Median | p95 | Worst |
 |---|---|---|---|---|---|
-| 2560 x 1600 at 2 | 1.36 to 1.49 | 7.6 ms | 17.6 ms | 22.7 ms | 29.2 ms |
-| that and 1920 x 1080 at 1 (the owner's) | 1.33 to 1.47 | 7.3 ms | 25.0 ms | 32.0 ms | 34.0 ms |
+| Sway, 2560 x 1600 at 2 | 1.14 to 1.49 | 5.1 ms | 16.8 ms | 19.9 ms | 22.4 ms |
+| Sway, that and 1920 x 1080 at 1 | 0.72 to 1.23 | 5.1 ms | 24.1 ms | 33.1 ms | 35.0 ms |
+| Hyprland (nested, the owner's blur), 2560 x 1600 at 2 | 1.36 to 1.45 | 16.6 ms | 24.6 ms | 41.6 ms | 43.5 ms |
 
-Traced, an opening is now: the compositor's offer (0.1 to 0.8 ms), the GPU buffer allocated (1.6 to 2 ms, up to 8 ms
-under load), the compositor's blit at its next frame (up to a refresh, 16.7 ms at 60 Hz), the overlay presented
-(1 to 2 ms, the toolbar 4 to 6) and its first frame (0.5 to 3 ms, the toolbar 2 to 8 in the test compositor, which
-blurs the glass in GTK; Hyprland blurs it itself). A key more than 15 s after the last had been 60 to 100 ms: GTK's
-renderer drops what it made and has not used for 15 s, its GL programs too, so the toolbar's first frame made seven
-again (`GSK_DEBUG=shaders`); the process now has it keep them an hour (`memory.rs`, `GSK_CACHE_TIMEOUT`; textures
-whose `GdkTexture` is gone are still collected before the next frame). At rest the capture thread made 0 wakeups in
-10 s before and after 41 captures. Memory: 41 captures leave the anonymous memory within 3 MB of where it was (58.2 MB
-before, 61.0 after; the pictures are on the GPU and freed with their textures).
+**What a copy costs on Hyprland** (0.57.1's source, and `examples/copy_probe.rs`). A share ends 500 ms after its last
+copy, so every key's is a first one: Hyprland damages the whole monitor, schedules a frame, draws all of it again (blur
+included), and only then, as that frame is committed, draws the copy; it says `ready` when the GPU has done both
+(`ScreenshareFrame::share`, `ScreenshareManager::onOutputCommit`, `GLRenderer::endRender`). `copy_with_damage` and
+ext-image-copy-capture go through the same `share()`. A copy kept warm would have to be repeated every 500 ms, which
+would capture without a key. What is ours to choose is where the copy is drawn: 12 copies a way, request to `ready`,
+nested, load 1.4:
+
+| Way | Median | Range |
+|---|---|---|
+| shared memory | 38.3 ms | 31.2 to 63.1 |
+| GPU, linear, allocated at the key | 21.9 | 19.0 to 25.4 |
+| GPU, linear, spare | 18.9 | 13.0 to 26.9 |
+| **GPU, tiled (X or Y), spare** | **10.8** | 9.1 to 12.6 |
+| `copy_with_damage`, linear, spare | 19.3 | 14.8 to 21.8 |
+| ext-image-copy-capture, linear, spare | 20.0 | 16.9 to 20.9 |
+| `copy`, linear, spare, the last one 200 ms ago | 19.8 | 19.2 to 20.8 |
+
+So the buffer is tiled, in a single-plane layout both the compositor and GTK take (linear when they share none), and is
+read back through `gbm_bo_map`, where the driver turns it into rows. Each output keeps a spare of its size (allocating
+16 MB at the key took 2 to 12 ms), made again 500 ms after a copy used it, replaced when the output's mode changes and
+dropped with the output (about 16 MB for 2560 x 1600, 8 for 1920 x 1080, on the GPU). Once a copy has shown the
+format, Hyprland is sent `copy` with the capture request, without waiting for its offer. The GPU's clock: a linear copy
+took it from 300 to 1000 MHz; a tiled one was done at 300 to 550, before the clock had risen. Nothing an ordinary client
+may do raises it sooner.
+
+A key more than 15 s after the last had been 60 to 100 ms: GTK's renderer drops what it made and has not used for 15 s,
+its GL programs too, so the toolbar's first frame made seven again (`GSK_DEBUG=shaders`); the process now has it keep
+them an hour (`memory.rs`, `GSK_CACHE_TIMEOUT`). At rest the capture thread made 0 wakeups in 10 s before and after 41
+captures, which left the anonymous memory within 3.5 MB of where it was.
 
 ## Wave 3 follow-up: four defects and the resting orb (2026-11-23)
 
@@ -313,7 +335,7 @@ before, 61.0 after; the pictures are on the GPU and freed with their textures).
   lock notifier (hyprlock tells logind nothing: its `LockedHint` stays false), fullscreen windows from Hyprland's
   events (a window made fullscreen, a workspace shown, a window opened, closed or moved: its windows and outputs
   read once after each). Only the dock's own output counts. On the nested Hyprland (`tests/ui/test_shell_orb_unseen.py`,
-  `python -m tests.ui.orb_unseen_measure`, release, load 1.36 to 1.48, 15 s each; reports/orb-unseen-measurements.json):
-  seen 3.2 % CPU, 98 wakeups a second, 20 frames a second; screen off 0.27 %, 0.7 wakeups, no frame; locked 0.07 %,
-  0.7, none; under a fullscreen window 0.07 %, 1.1, none; seen again 2.1 %, 102, 19.9 frames a second. The Python dock
+  `python -m tests.ui.orb_unseen_measure`, release, load 0.71 to 0.92, 15 s each; reports/orb-unseen-measurements.json):
+  seen 5.3 % CPU, 87 wakeups a second, 20 frames a second; screen off 0.2 %, 0.6 wakeups, no frame; locked 0.13 %,
+  0.9, none; under a fullscreen window 0.07 %, 0.7, none; seen again 2.1 %, 102, 20 frames a second. The Python dock
   (the reference) keeps drawing: following these states needs Wayland protocols PyGObject does not reach.
