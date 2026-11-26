@@ -3993,7 +3993,7 @@ DRILLS = [
         "    view.set_show_row_separators(false);\n    view.set_enable_rubberband(true);",
         "    view.set_show_row_separators(false);\n    view.set_enable_rubberband(false);",
         _pytest("tests/ui/test_explorer_commands.py", "-k", "rectangle and Details"),
-        r"FAILED .*test_a_rectangle_and_ctrl_space_select\\[Details\\]",
+        r"FAILED .*test_a_rectangle_and_ctrl_space_select\[Details\]",
     ),
     Drill(
         "explorer-sidebar-bin-unpins",
