@@ -13,7 +13,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::launching;
-use neodesk_explorer_core::address::{self, Place};
+use neodesk_explorer_core::address::{self, Place, TRASH_URI};
+use neodesk_explorer_core::drives::DriveKind;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::new_items;
@@ -1013,14 +1014,20 @@ impl Window {
                 .find(|i| i.is_dir)
                 .and_then(|i| Location::from_uri(i.target_uri.as_ref().unwrap_or(&i.uri)).path())
         };
-        let Some(folder) = folder else { return };
+        if let Some(folder) = folder {
+            self.open_terminal_in(&folder);
+        }
+    }
+
+    /// Start the desktop's terminal in `folder` (OPS-22).
+    fn open_terminal_in(&self, folder: &std::path::Path) {
         let Some(terminal) = launching::default_terminal(&self.services.dirs.config_home) else {
             dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, strings::NO_TERMINAL);
             return;
         };
         let entry = terminal.filename().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
         let argv = vec!["gio".to_owned(), "launch".to_owned(), entry];
-        if let Err(err) = launching::spawn_in(&argv, &folder) {
+        if let Err(err) = launching::spawn_in(&argv, folder) {
             dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, &err.to_string());
         }
     }
@@ -1776,14 +1783,22 @@ impl sidebar::Host for Window {
         };
         match entry {
             Entry::Home => return,
+            // SidebarViewModel.GetLocationItemMenuItems, with PinnedFoldersManager's and DriveItem's options
             Entry::Pinned(uri) => {
                 menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", uri));
-                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", uri));
+                menu.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", uri));
                 menu.append_item(&target(strings::PROPERTIES, "win.entry-properties", uri));
+                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", uri));
+                let terminal = gio::Menu::new();
+                terminal.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", uri));
+                menu.append_section(None, &terminal);
             }
             Entry::RecycleBin => {
                 menu.append(Some(strings::EMPTY_RECYCLE_BIN), Some("win.empty-bin"));
                 menu.append(Some(strings::RESTORE_ALL), Some("win.restore-all"));
+                menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", TRASH_URI));
+                menu.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", TRASH_URI));
+                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", TRASH_URI));
             }
             Entry::Favorite(uri) => {
                 menu.append_item(&target(strings::OPEN_FILE_LOCATION, "win.entry-location", uri));
@@ -1795,11 +1810,21 @@ impl sidebar::Host for Window {
                 let Some(drive) = drive else { return };
                 if let Some(root) = &drive.root {
                     menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", root));
-                }
-                if drive.can_eject {
-                    menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));
+                    menu.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", root));
                 }
                 menu.append_item(&target(strings::PROPERTIES, "win.entry-drive-properties", &index.to_string()));
+                if let Some(root) = drive.root.as_ref().filter(|r| !self.services.pins.is_pinned(r).unwrap_or(true)) {
+                    menu.append_item(&target(strings::PIN_TO_SIDEBAR, "win.entry-pin", root));
+                }
+                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01): a fixed disk's Eject would do nothing
+                if drive.kind == DriveKind::Removable && drive.can_eject {
+                    menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));
+                }
+                if let Some(root) = &drive.root {
+                    let terminal = gio::Menu::new();
+                    terminal.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", root));
+                    menu.append_section(None, &terminal);
+                }
             }
         }
         self.ensure_entry_actions();
@@ -1813,8 +1838,29 @@ impl Window {
             return;
         }
         self.add_with_text("entry-new-tab", |w, uri| w.add_tab(Place::Folder(uri), false));
+        self.add_with_text("entry-new-window", |w, uri| {
+            if let Some(owner) = w.owner.upgrade() {
+                owner.new_window(vec![Place::Folder(uri)]);
+            }
+        });
+        self.add_with_text("entry-pin", |w, uri| {
+            if let Err(err) = w.services.pins.pin(&uri) {
+                dialogs::tell(w.window.upcast_ref(), strings::PIN_TO_SIDEBAR, &err.to_string());
+            }
+            w.services.notify(Change::Pins);
+        });
+        self.add_with_text("entry-terminal", |w, uri| {
+            if let Some(path) = gio::File::for_uri(&uri).path() {
+                w.open_terminal_in(&path);
+            }
+        });
         self.add_with_text("entry-unpin", |w, uri| {
-            if let Err(err) = w.services.pins.unpin(&uri) {
+            let unpinned = if uri == TRASH_URI {
+                w.services.pins.set_recycle_bin_pinned(false)
+            } else {
+                w.services.pins.unpin(&uri)
+            };
+            if let Err(err) = unpinned {
                 dialogs::tell(w.window.upcast_ref(), strings::UNPIN_FROM_SIDEBAR, &err.to_string());
             }
             w.services.notify(Change::Pins);

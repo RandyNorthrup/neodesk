@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.ui.explorer_driver import Explorer, explorer_built, running
-from tests.ui.test_explorer import row, select, shows, wait_title
+from tests.ui.test_explorer import row, select, shows, tab_to, wait_title
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
@@ -201,6 +201,37 @@ def test_a_rectangle_and_ctrl_space_select(tmp_path: Path, layout: str) -> None:
         explorer.key("Right" if layout == "4" else "Down", "ctrl")  # the keyboard moves on, the selection stays
         explorer.key("space", "ctrl")
         assert explorer.wait(lambda: chosen(explorer) == ["notes.md", "report.txt"]), explorer.selected_rows()
+
+
+def sidebar_menu(explorer: Explorer, name: str) -> list[str]:
+    """Open the sidebar item ``name``'s menu from the keyboard; its items."""
+    tab_to(explorer, name)
+    explorer.key("F10", "shift")
+    assert explorer.wait(lambda: shows(explorer, "explorer-menu-item"))
+    return menu_items(explorer)
+
+
+def test_the_sidebar_menus_are_files_and_the_recycle_bin_unpins(tmp_path: Path) -> None:
+    """SB-13, SB-05, DRV-01: each item's menu as Files has it; the Recycle Bin unpins; no Eject on a fixed disk."""
+    with running(tmp_path) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        drive = sidebar_menu(explorer, "Local Disk (C:)")
+        assert drive[:3] == ["Open in new tab", "Open in new window", "Properties"], drive
+        assert "Eject" not in drive, "a fixed disk's Eject would do nothing (DriveItem.IsRemovable)"
+        assert drive[-1] == "Open in Terminal", drive
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item"))
+        assert sidebar_menu(explorer, "Recycle Bin") == [
+            "Empty Recycle Bin",
+            "Restore All Items",
+            "Open in new tab",
+            "Open in new window",
+            "Unpin from Sidebar",
+        ]
+        assert explorer.act("Unpin from Sidebar", "menu item")
+        assert explorer.wait(lambda: not explorer.has("Recycle Bin", "list item")), "unpinned"
+        assert list(tmp_path.rglob("recycle-bin-unpinned")), "and it stays so"
 
 
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:

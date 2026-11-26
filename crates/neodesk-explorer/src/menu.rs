@@ -31,8 +31,8 @@ fn icon_of(action: &str) -> Option<String> {
         "open" => "OpenFile",
         "choose-app" => "OpenWith",
         "open-new-tab" | "entry-new-tab" => "OpenInTab",
-        "open-new-window" => "OpenInWindow",
-        "pin" => "FavoritePin",
+        "open-new-window" | "entry-new-window" => "OpenInWindow",
+        "pin" | "entry-pin" => "FavoritePin",
         "unpin" | "entry-unpin" => "FavoritePinRemove",
         "add-favorite" => "FavoriteAdd",
         "remove-favorite" | "entry-unfavorite" => "Favorite",
@@ -47,7 +47,7 @@ fn icon_of(action: &str) -> Option<String> {
         "new-folder" => return Some(icons::name("glyph.folder")),
         "new-file" => return Some(icons::name("glyph.file")),
         "open-location" | "entry-location" => return Some(icons::name("glyph.openlocation")),
-        "open-terminal" => return Some(icons::name("glyph.terminal")),
+        "open-terminal" | "entry-terminal" => return Some(icons::name("glyph.terminal")),
         _ => return None,
     };
     Some(icons::layered(key))

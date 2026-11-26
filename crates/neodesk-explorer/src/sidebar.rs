@@ -240,7 +240,10 @@ impl Sidebar {
                 let icon = icons::of_folder(&pin.uri);
                 add(row(&icon, &name, Some(&file.parse_name())), Some(Entry::Pinned(pin.uri)));
             }
-            add(row(&themed(&["user-trash", "user-trash-full"]), strings::RECYCLE_BIN, None), Some(Entry::RecycleBin));
+            if services.pins.recycle_bin_pinned() {
+                let bin = row(&themed(&["user-trash", "user-trash-full"]), strings::RECYCLE_BIN, None);
+                add(bin, Some(Entry::RecycleBin));
+            }
         }
         let favorites = services.pins.favorites().unwrap_or_default();
         if !favorites.is_empty() {

@@ -19,6 +19,7 @@ use neodesk_core::paths::{self, XdgDirs};
 
 const BOOKMARKS: [&str; 2] = ["gtk-3.0", "bookmarks"];
 const FAVORITES: [&str; 3] = ["neodesk", "explorer", "favorites"];
+const BIN_UNPINNED: [&str; 3] = ["neodesk", "explorer", "recycle-bin-unpinned"];
 
 /// A pinned folder: its URI and the label the bookmark gives it (None: its own name).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub struct Pins {
     pub bookmarks: PathBuf,
     /// File Explorer's favorites file.
     pub favorites: PathBuf,
+    /// There when the Recycle Bin was unpinned from the sidebar (SB-05): it is pinned unless the user unpins it.
+    pub recycle_bin_unpinned: PathBuf,
 }
 
 fn read_lines(path: &Path) -> io::Result<Vec<String>> {
@@ -75,6 +78,7 @@ impl Pins {
         Self {
             bookmarks: BOOKMARKS.iter().fold(dirs.config_home.clone(), |p, part| p.join(part)),
             favorites: FAVORITES.iter().fold(dirs.data_home.clone(), |p, part| p.join(part)),
+            recycle_bin_unpinned: BIN_UNPINNED.iter().fold(dirs.data_home.clone(), |p, part| p.join(part)),
         }
     }
 
@@ -168,6 +172,27 @@ impl Pins {
         write_lines(&self.favorites, &list)
     }
 
+    /// Whether the Recycle Bin is pinned to the sidebar (Files pins it on first run).
+    #[must_use]
+    pub fn recycle_bin_pinned(&self) -> bool {
+        !self.recycle_bin_unpinned.exists()
+    }
+
+    /// Pin or unpin the Recycle Bin.
+    ///
+    /// # Errors
+    /// The mark cannot be written or removed.
+    pub fn set_recycle_bin_pinned(&self, pinned: bool) -> io::Result<()> {
+        if pinned {
+            match std::fs::remove_file(&self.recycle_bin_unpinned) {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+                _ => Ok(()),
+            }
+        } else {
+            write_lines(&self.recycle_bin_unpinned, &[])
+        }
+    }
+
     /// "Remove from Favorites".
     ///
     /// # Errors
@@ -187,7 +212,22 @@ mod tests {
     use super::*;
 
     fn pins(dir: &Path) -> Pins {
-        Pins { bookmarks: dir.join("gtk-3.0/bookmarks"), favorites: dir.join("neodesk/explorer/favorites") }
+        Pins {
+            bookmarks: dir.join("gtk-3.0/bookmarks"),
+            favorites: dir.join("neodesk/explorer/favorites"),
+            recycle_bin_unpinned: dir.join("neodesk/explorer/recycle-bin-unpinned"),
+        }
+    }
+
+    #[test]
+    fn the_recycle_bin_is_pinned_until_unpinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let pins = pins(dir.path());
+        assert!(pins.recycle_bin_pinned());
+        pins.set_recycle_bin_pinned(false).unwrap();
+        assert!(!pins.recycle_bin_pinned());
+        pins.set_recycle_bin_pinned(true).unwrap();
+        assert!(pins.recycle_bin_pinned());
     }
 
     #[test]
