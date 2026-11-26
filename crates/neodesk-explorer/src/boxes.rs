@@ -60,6 +60,7 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
             "color": [color.red(), color.green(), color.blue(), color.alpha()],
             "opacity": widget.opacity(),
             "icon_px": widget.downcast_ref::<gtk::Image>().map(gtk::Image::pixel_size),
+            "icon_name": widget.downcast_ref::<gtk::Image>().and_then(gtk::Image::icon_name).map(|n| n.to_string()),
             "selected": widget.state_flags().contains(gtk::StateFlags::SELECTED),
             "sensitive": widget.is_sensitive(),
         }));

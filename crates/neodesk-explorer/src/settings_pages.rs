@@ -356,7 +356,7 @@ const SAMPLE_HOUR: i32 = 14;
 const SAMPLE_MINUTE: i32 = 30;
 
 /// The control of `control`, following its key.
-fn control_of(services: &Rc<Services>, control: Control, refreshers: &Refreshers) -> Option<gtk::Widget> {
+fn control_of(services: &Rc<Services>, control: Control, header: &str, refreshers: &Refreshers) -> Option<gtk::Widget> {
     match control {
         Control::Nothing => None,
         Control::Toggle(key) => {
@@ -366,6 +366,7 @@ fn control_of(services: &Rc<Services>, control: Control, refreshers: &Refreshers
             let state = gtk::Label::new(None);
             let switch = gtk::Switch::new();
             switch.set_valign(gtk::Align::Center);
+            switch.update_property(&[gtk::accessible::Property::Label(header)]);
             row.append(&state);
             row.append(&switch);
             let on = |services: &Services| matches!(option(services, key), Some(Value::Bool(true)));
@@ -400,6 +401,7 @@ fn control_of(services: &Rc<Services>, control: Control, refreshers: &Refreshers
             let names: Vec<&str> = choices.iter().map(|(_, name)| *name).collect();
             let choice = gtk::DropDown::from_strings(&names);
             choice.set_valign(gtk::Align::Center);
+            choice.update_property(&[gtk::accessible::Property::Label(header)]);
             let index = move |services: &Services| {
                 let value = option(services, key);
                 choices.iter().position(|(v, _)| matches!(&value, Some(Value::Str(found)) if found == v))
@@ -430,6 +432,7 @@ fn control_of(services: &Rc<Services>, control: Control, refreshers: &Refreshers
         }
         Control::State(state) => {
             let switch = gtk::Switch::builder().active(state()).sensitive(false).valign(gtk::Align::Center).build();
+            switch.update_property(&[gtk::accessible::Property::Label(header)]);
             let words = gtk::Label::new(Some(if state() { s::TOGGLE_ON } else { s::TOGGLE_OFF }));
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             row.add_css_class("explorer-settings-toggle");
@@ -479,8 +482,7 @@ fn card_row(services: &Rc<Services>, card: &Card, class: &str, refreshers: &Refr
         }
     }
     row.append(&text);
-    if let Some(control) = control_of(services, card.control, refreshers) {
-        control.update_property(&[gtk::accessible::Property::Label(card.header)]);
+    if let Some(control) = control_of(services, card.control, card.header, refreshers) {
         if let Some(enabled) = card.enabled {
             let target = control.clone();
             let header = text.clone();

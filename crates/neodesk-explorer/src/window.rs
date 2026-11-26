@@ -462,6 +462,10 @@ impl Window {
         self.enable("forward", forward);
         self.enable("up", tab.can_go_up());
         self.command.in_recycle_bin(place.is_trash());
+        // NavigationToolbarViewModel.OmnibarSearchModePlaceholder: Settings' search finds settings
+        let searching =
+            if matches!(place, Place::Settings) { strings::SEARCH_SETTINGS } else { strings::SEARCH_PLACEHOLDER };
+        self.nav.omnibar.search.set_placeholder_text(Some(searching));
         self.show_breadcrumbs(&place);
         if let Some(sidebar) = self.sidebar.borrow().as_ref() {
             sidebar.select(&place);
@@ -1902,7 +1906,13 @@ impl Window {
     /// Its tabs' places and the one shown (what the session keeps).
     #[must_use]
     pub fn places(&self) -> (Vec<Place>, usize) {
-        (self.tabs.borrow().iter().map(|open| open.tab.place()).collect(), self.current.get())
+        let places: Vec<Place> = self.tabs.borrow().iter().map(|open| open.tab.place()).collect();
+        if places.is_empty() {
+            // the window closes as its last tab does: that tab is the session, as Files closes it with the window
+            let last = self.closed.borrow().last().cloned();
+            return (last.into_iter().collect(), 0);
+        }
+        (places, self.current.get())
     }
 
     /// Show the tab at `index`, if there is one.

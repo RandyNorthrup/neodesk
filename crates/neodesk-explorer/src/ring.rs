@@ -55,7 +55,8 @@ impl Ring {
         let widget = gtk::Stack::new();
         widget.set_hhomogeneous(false);
         widget.set_vhomogeneous(false);
-        widget.add_named(&gtk::Image::from_icon_name(&icons::name("StatusCenter")), Some(IDLE));
+        // NavigationToolbar.xaml's ThemedIcon, of the default type: in its layers (THEME-05)
+        widget.add_named(&gtk::Image::from_icon_name(&icons::layered("StatusCenter")), Some(IDLE));
         widget.add_named(&busy, Some(BUSY));
         let ring = Rc::new(Self { widget, area, badge, running: RefCell::default() });
         let weak = Rc::downgrade(&ring);

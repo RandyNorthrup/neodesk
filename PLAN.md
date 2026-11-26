@@ -145,9 +145,9 @@ rule has no reason below.
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
 | `E402` | 176 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 51 more |
+| `FBT003` | 26 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
 | `PLC0415` | 20 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
-| `FBT003` | 12 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
 | `PLR2004` | 5 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `bar/tray.py`, `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
 | `attr-defined` | 5 | an attribute PyGObject adds at run time | `dock/window.py`, `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py` and 1 more |
@@ -345,6 +345,22 @@ Progress:
   (no drag and drop, programs do not run, no Settings …). K not reproduced since (Shift+Tab as keyboards send it works).
   The owner decides the icons' look (strict expected failure of the contrast test). One labelled
   workaround (text redraw, `explorer.css`; agent: GTK's text node bounds, reproduced with one label, upstream's code read, not run). Hardware (USB stick) and the owner's look decisions open.
+- **File Explorer, round 5B: Settings and look** (2026-11-25, agent; `docs/native/files-port-gaps.md` says row by row
+  what is built): Settings in a tab (`settings.rs`, MPL-2.0 from `SettingsPage.xaml`; `settings_pages.rs`, the five
+  pages as data, drawn as the Community Toolkit's cards and searched as `SettingsSearchIndexer`), Ctrl+, and the
+  sidebar's footer; 27 keys of `[explorer]` in both config schemas (conformance cases regenerated), followed from the
+  file (`Services::reload`), so the accent and the wallpaper are taken at once too; Selawik 1.01 shipped
+  (`crates/neodesk-explorer/fonts`, OFL in NOTICE.md and PROVENANCE.toml; Files ships no face, Segoe is Windows');
+  five backdrops (`mica.rs`: the monitor's origin, its own picture and the wallpaper's fit; Acrylic by
+  `backdrop-filter`); "Use system setting" from GTK's `gtk-interface-color-scheme`; the toolbar's ThemedIcons layered;
+  WinUI's brush, caret, expander and switch timings and reduced motion; `chrome.rs` names its seven sources
+  (`BreadcrumbBar.xaml` is MPL-2.0), so the crate is `MIT AND MPL-2.0`; `crates/neodesk-explorer/deny.toml` and
+  `.cargo/mutants.toml` (`just deny-explorer`, `just mutants-explorer`; cargo-deny and cargo-mutants are not
+  installed). Suppression (Rust): `too_many_lines` on `settings_pages::pages` (the five pages as data). Tests:
+  `tests/ui/test_explorer_settings.py` (a settings-portal stand-in, `tests/ui/fake_portal.py`), the special folders,
+  the caret and the ring in `test_explorer_look.py`, `tests/unit/test_explorer_deny.py`; drills `explorer-settings-*`,
+  `explorer-*` per setting. **Open:** SET-LAY-01 (needs VIEW-09), the Adaptive layout, A11Y-03, THEME-08's menu and
+  page transitions, Mica on two monitors under nested Hyprland, and everything seen on the owner's screen.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
   `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,

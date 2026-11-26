@@ -288,7 +288,8 @@ impl Services {
     /// Change a setting at once, in every window, and keep it in the config for the next start.
     pub fn set_option(&self, key: &str, value: &config::Value) {
         let before = self.options().clone();
-        match self.config.borrow().with_value("explorer", key, value) {
+        let changed = self.config.borrow().with_value("explorer", key, value); // the borrow ends here
+        match changed {
             Ok(changed) => {
                 self.config.replace(changed);
             }

@@ -176,6 +176,7 @@ pub const SETTINGS: &str = "Settings"; // resw: Settings
 pub const APPEARANCE: &str = "Appearance"; // resw: Appearance
 pub const FILES_AND_FOLDERS_PAGE: &str = "Files & folders"; // resw: FilesAndFolders
 pub const ADVANCED: &str = "Advanced"; // resw: Advanced
+pub const SEARCH_SETTINGS: &str = "Search settings..."; // resw: SearchSettings
 pub const NO_SETTINGS_FOUND: &str = "No settings match your search."; // resw: NoSearchResults
 pub const DATE_FORMAT: &str = "Date format"; // resw: DateFormat
 pub const DATE_FORMAT_SAMPLE: &str = "ex: {0}, {1}"; // resw: DateFormatSample

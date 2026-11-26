@@ -46,12 +46,13 @@ pub fn icon_button(icon_key: &str, label: &str, action: Option<&str>) -> gtk::Bu
     button
 }
 
-/// A toolbar button with icon and label (`AppBarButton` with a label).
+/// A toolbar button with icon and label (`AppBarButton` with a label). A toolbar's icons are Files' `ThemedIcon`s in
+/// their layers (THEME-05: `ThemedIcon`'s default type, which the toolbar keeps).
 #[must_use]
 pub fn labelled_button(icon_key: &str, label: &str, action: &str) -> gtk::Button {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     content.add_css_class("explorer-appbar-content");
-    content.append(&gtk::Image::from_icon_name(&icons::name(icon_key)));
+    content.append(&gtk::Image::from_icon_name(&icons::layered(icon_key)));
     content.append(&gtk::Label::new(Some(label)));
     let button = gtk::Button::builder().child(&content).action_name(action).build();
     button.update_property(&[gtk::accessible::Property::Label(label)]);
@@ -63,7 +64,7 @@ pub fn labelled_button(icon_key: &str, label: &str, action: &str) -> gtk::Button
 pub fn menu_button(icon_key: &str, label: &str, menu: &gio::Menu, show_label: bool) -> gtk::MenuButton {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     content.add_css_class("explorer-appbar-content");
-    content.append(&gtk::Image::from_icon_name(&icons::name(icon_key)));
+    content.append(&gtk::Image::from_icon_name(&icons::layered(icon_key)));
     if show_label {
         content.append(&gtk::Label::new(Some(label)));
     }
@@ -503,6 +504,7 @@ impl CommandBar {
             ("Properties", strings::PROPERTIES, "win.properties"),
         ] {
             let button = icon_button(key, label, Some(action));
+            button.set_icon_name(&icons::layered(key)); // a toolbar's ThemedIcon: in its layers (THEME-05)
             button.add_css_class("explorer-appbar");
             items.push((button.upcast(), InMenu::Action(label, action)));
         }

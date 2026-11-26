@@ -143,9 +143,9 @@ button.explorer-settings-card:active,
   background: var(--CardBackgroundFillColorDefaultBrush);
 }
 
+/* The last one's bottom corners are the card's (ControlCornerRadius, 4: the token holds all four corners). */
 .explorer-settings-items > :last-child {
-  border-bottom-left-radius: var(--ControlCornerRadius);
-  border-bottom-right-radius: var(--ControlCornerRadius);
+  border-radius: 0 0 4px 4px;
 }
 
 /* An ItemsHeader (the startup pages): Padding 8 on the card's fill, its rows (Padding 12,0) with a Remove button. */
