@@ -4077,6 +4077,15 @@ DRILLS = [
         r"FAILED .*test_the_first_run_pins_the_default_folders",
     ),
     Drill(
+        "explorer-status-files-and-folders",
+        "STAT-01: the status bar counts files and folders apart when asked",
+        "crates/neodesk-explorer/src/window.rs",
+        "            self.services.count_files_and_folders.then(",
+        "            false.then(",
+        _pytest("tests/ui/test_explorer_commands.py", "-k", "counts_files"),
+        r"files and folders apart",
+    ),
+    Drill(
         "explorer-dates-stay-true",
         "a date that says how long ago is said again when it changes",
         "crates/neodesk-explorer/src/clock.rs",
