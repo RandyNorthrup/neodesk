@@ -4068,6 +4068,15 @@ DRILLS = [
         r"FAILED .*test_home_quick_access_fills_six_to_a_line",
     ),
     Drill(
+        "explorer-first-run-pins",
+        "FIRST-01: the first run pins the default folders",
+        "crates/neodesk-explorer-core/src/pins.rs",
+        "        if self.first_run_done.exists() {",
+        "        if true {",
+        _pytest("tests/ui/test_explorer_commands.py", "-k", "first_run"),
+        r"FAILED .*test_the_first_run_pins_the_default_folders",
+    ),
+    Drill(
         "explorer-dates-stay-true",
         "a date that says how long ago is said again when it changes",
         "crates/neodesk-explorer/src/clock.rs",

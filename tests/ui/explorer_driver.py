@@ -225,6 +225,9 @@ def explorer_built() -> None:
     )
 
 
+FIRST_RUN_DONE = Path("neodesk/explorer/first-run-done")  # in XDG_DATA_HOME (the test's "data")
+
+
 def lay_out_home(home: Path, files: dict[str, str] | None = None) -> None:
     """The fixture tree in ``home``."""
     for relative, text in (files if files is not None else FIXTURE).items():
@@ -271,6 +274,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     sway_config: str = SWAY_CONFIG,
     apps: dict[str, str] | None = None,
     run_launched: bool = False,
+    first_run: bool = False,
 ) -> Iterator[Explorer]:
     """Start File Explorer in a headless Sway with the fixture tree in its home (and a window, unless not asked).
 
@@ -280,6 +284,10 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     home = tmp_path / "home"
     home.mkdir(parents=True, exist_ok=True)
     lay_out_home(home, files)
+    if not first_run:  # File Explorer's first run pins the default folders (FIRST-01): a scenario pins what it needs
+        done = tmp_path / "data" / FIRST_RUN_DONE
+        done.parent.mkdir(parents=True, exist_ok=True)
+        done.touch()
     if prepare is not None:
         prepare(home)
     command = command or ([str(BINARY), "--open"] if open_window else [str(BINARY)])

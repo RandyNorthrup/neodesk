@@ -20,6 +20,7 @@ use neodesk_core::paths::{self, XdgDirs};
 const BOOKMARKS: [&str; 2] = ["gtk-3.0", "bookmarks"];
 const FAVORITES: [&str; 3] = ["neodesk", "explorer", "favorites"];
 const BIN_UNPINNED: [&str; 3] = ["neodesk", "explorer", "recycle-bin-unpinned"];
+const FIRST_RUN: [&str; 3] = ["neodesk", "explorer", "first-run-done"];
 
 /// A pinned folder: its URI and the label the bookmark gives it (None: its own name).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +40,8 @@ pub struct Pins {
     pub favorites: PathBuf,
     /// There when the Recycle Bin was unpinned from the sidebar (SB-05): it is pinned unless the user unpins it.
     pub recycle_bin_unpinned: PathBuf,
+    /// There once File Explorer has run: its first run pins the default folders (FIRST-01).
+    pub first_run_done: PathBuf,
 }
 
 fn read_lines(path: &Path) -> io::Result<Vec<String>> {
@@ -79,6 +82,7 @@ impl Pins {
             bookmarks: BOOKMARKS.iter().fold(dirs.config_home.clone(), |p, part| p.join(part)),
             favorites: FAVORITES.iter().fold(dirs.data_home.clone(), |p, part| p.join(part)),
             recycle_bin_unpinned: BIN_UNPINNED.iter().fold(dirs.data_home.clone(), |p, part| p.join(part)),
+            first_run_done: FIRST_RUN.iter().fold(dirs.data_home.clone(), |p, part| p.join(part)),
         }
     }
 
@@ -172,6 +176,25 @@ impl Pins {
         write_lines(&self.favorites, &list)
     }
 
+    /// The first run (FIRST-01): pin `folders` (Windows' Quick access defaults that exist here), after the bookmarks
+    /// already there and each once; the Recycle Bin is pinned already (`QuickAccessManager`). Whether it was the first.
+    ///
+    /// # Errors
+    /// The bookmarks or the mark cannot be written.
+    pub fn pin_defaults_once(&self, folders: &[PathBuf]) -> io::Result<bool> {
+        if self.first_run_done.exists() {
+            return Ok(false);
+        }
+        for folder in folders.iter().filter(|f| f.is_dir()) {
+            let uri = gio::File::for_path(folder).uri().to_string();
+            if !self.is_pinned(&uri)? {
+                self.pin(&uri)?;
+            }
+        }
+        write_lines(&self.first_run_done, &[])?;
+        Ok(true)
+    }
+
     /// Whether the Recycle Bin is pinned to the sidebar (Files pins it on first run).
     #[must_use]
     pub fn recycle_bin_pinned(&self) -> bool {
@@ -216,7 +239,26 @@ mod tests {
             bookmarks: dir.join("gtk-3.0/bookmarks"),
             favorites: dir.join("neodesk/explorer/favorites"),
             recycle_bin_unpinned: dir.join("neodesk/explorer/recycle-bin-unpinned"),
+            first_run_done: dir.join("neodesk/explorer/first-run-done"),
         }
+    }
+
+    #[test]
+    fn the_first_run_pins_the_defaults_after_the_bookmarks_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let pins = pins(dir.path());
+        let (music, pictures) = (dir.path().join("Music"), dir.path().join("Pictures"));
+        std::fs::create_dir(&music).unwrap();
+        std::fs::create_dir(&pictures).unwrap();
+        pins.pin(&gio::File::for_path(&music).uri()).unwrap();
+        let missing = dir.path().join("Videos");
+        assert!(pins.pin_defaults_once(&[pictures.clone(), music.clone(), missing]).unwrap());
+        let uris: Vec<String> = pins.folders().unwrap().into_iter().map(|p| p.uri).collect();
+        let uri = |p: &Path| gio::File::for_path(p).uri().to_string();
+        assert_eq!(uris, [uri(&music), uri(&pictures)]);
+        pins.unpin(&uri(&pictures)).unwrap();
+        assert!(!pins.pin_defaults_once(&[pictures]).unwrap(), "once");
+        assert_eq!(pins.folders().unwrap().len(), 1);
     }
 
     #[test]

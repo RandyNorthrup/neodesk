@@ -163,7 +163,7 @@ impl Services {
             .ok()
             .map(|rules| (dirs.cache_dir().join(neodesk_indexer::store::DB_NAME), rules));
         let services = Rc::new(Self {
-            pins: Pins::of(&dirs),
+            pins: first_run(Pins::of(&dirs)),
             drives: RefCell::default(),
             letters: RefCell::new(letters),
             monitor: gio::VolumeMonitor::get(),
@@ -331,4 +331,28 @@ fn sections_of(cfg: &config::ExplorerConfig) -> (Vec<&'static str>, Vec<&'static
     let names = SECTIONS.map(|(name, _, _)| name);
     let pick = |flags: [bool; 3]| names.iter().zip(flags).filter(|(_, on)| !on).map(|(n, _)| *n).collect();
     (pick(expanded), pick(shown))
+}
+
+/// Windows' Quick access defaults (FIRST-01): Desktop, Downloads, Documents, Pictures, Music and Videos, each the
+/// user's folder (`user-dirs.dirs`) or the home's folder of that name.
+const DEFAULT_PINS: [(glib::UserDirectory, &str); 6] = [
+    (glib::UserDirectory::Desktop, "Desktop"),
+    (glib::UserDirectory::Downloads, "Downloads"),
+    (glib::UserDirectory::Documents, "Documents"),
+    (glib::UserDirectory::Pictures, "Pictures"),
+    (glib::UserDirectory::Music, "Music"),
+    (glib::UserDirectory::Videos, "Videos"),
+];
+
+/// `pins`, with the default folders pinned on File Explorer's first run.
+fn first_run(pins: Pins) -> Pins {
+    let home = glib::home_dir();
+    let folders: Vec<PathBuf> = DEFAULT_PINS
+        .iter()
+        .map(|(dir, name)| glib::user_special_dir(*dir).filter(|d| *d != home).unwrap_or_else(|| home.join(name)))
+        .collect();
+    if let Err(err) = pins.pin_defaults_once(&folders) {
+        glib::g_warning!("neodesk-explorer", "the default folders are not pinned: {err}");
+    }
+    pins
 }

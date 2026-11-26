@@ -308,6 +308,20 @@ def test_home_quick_access_fills_six_to_a_line(tmp_path: Path) -> None:
         assert all(abs(b[2] - width) <= 1 for b in first_line), "all alike (a pixel's rounding)"
 
 
+def sidebar_names(explorer: Explorer) -> list[str]:
+    return [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "list item"]
+
+
+def test_the_first_run_pins_the_default_folders(tmp_path: Path) -> None:
+    """FIRST-01: the first run pins Windows' Quick access defaults that exist here, in its order, and the bin."""
+    with running(tmp_path, first_run=True) as explorer:
+        explorer.go("Home")
+        wait_title(explorer, "Home")
+        pinned = ["Documents", "Pictures", "Music", "Recycle Bin"]  # Desktop, Downloads and Videos are not there
+        names = sidebar_names(explorer)
+        assert explorer.wait(lambda: sidebar_names(explorer)[1:6] == ["Pinned", *pinned]), names
+
+
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
     """CloseAllTabsAction: every tab closes; with the last, the window."""
     with running(tmp_path) as explorer:
