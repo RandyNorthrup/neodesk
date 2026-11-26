@@ -260,7 +260,8 @@ fn rename_checks_names_and_undoes() {
     fs::write(dir.path().join("b.txt"), b"b").unwrap();
     let a = at(&dir.path().join("a.txt"));
     assert_eq!(operations::rename(&a, "b.txt").unwrap_err().kind, ErrorKind::Exists);
-    assert_eq!(operations::rename(&a, "x?.txt").unwrap_err().kind, ErrorKind::InvalidName);
+    // OPS-12: a Linux folder refuses only "/" (Windows' rules are FAT's, exFAT's and NTFS's: filesystems.rs)
+    assert_eq!(operations::rename(&a, "x/y.txt").unwrap_err().kind, ErrorKind::InvalidName);
     let gone = operations::rename(&at(&dir.path().join("none")), "c").unwrap_err();
     assert_eq!(gone.kind, ErrorKind::NotFound);
     assert!(gone.message.starts_with("The item you're attempting to rename no longer exists"));
@@ -285,7 +286,8 @@ fn new_folders_and_files_take_windows_names_and_undo() {
     let (again, _) = operations::new_file(&here, "New Text Document.txt").unwrap();
     assert_eq!(again.name(), "New Text Document (2).txt");
     assert!(text.path().unwrap().is_file());
-    assert_eq!(operations::new_file(&here, "a|b").unwrap_err().kind, ErrorKind::InvalidName);
+    assert_eq!(operations::new_file(&here, "a/b").unwrap_err().kind, ErrorKind::InvalidName);
+    assert!(operations::new_file(&here, "a|b").is_ok(), "Windows' reserved characters are names on Linux (OPS-12)");
     let mut history = History::new();
     history.push(record);
     let step = history.undo().unwrap();
