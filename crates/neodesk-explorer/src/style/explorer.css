@@ -572,6 +572,13 @@ button.explorer-appbar-labelled:disabled {
   font-size: var(--details-name-font-size);
 }
 
+/* RectangleSelection's rectangle (DetailsLayoutPage.xaml's SelectionRectangle): the accent at half opacity, edged
+   with its first light shade. */
+window.explorer rubberband {
+  background: alpha(var(--details-rubber-band-fill), var(--details-rubber-band-opacity));
+  border: 1px solid var(--details-rubber-band-stroke);
+}
+
 /* The rename box: WinUI's TextBox with the keyboard, filled as Files fills it (no higher than its row in Details). */
 .explorer-rename {
   color: var(--TextControlForegroundFocused);

@@ -3987,6 +3987,15 @@ DRILLS = [
         r"not a name",
     ),
     Drill(
+        "explorer-rectangle-selection",
+        "VIEW-17: a rectangle drawn from empty space selects what it crosses",
+        "crates/neodesk-explorer/src/views.rs",
+        "    view.set_show_row_separators(false);\n    view.set_enable_rubberband(true);",
+        "    view.set_show_row_separators(false);\n    view.set_enable_rubberband(false);",
+        _pytest("tests/ui/test_explorer_commands.py", "-k", "rectangle and Details"),
+        r"FAILED .*test_a_rectangle_and_ctrl_space_select\\[Details\\]",
+    ),
+    Drill(
         "explorer-dates-stay-true",
         "a date that says how long ago is said again when it changes",
         "crates/neodesk-explorer/src/clock.rs",

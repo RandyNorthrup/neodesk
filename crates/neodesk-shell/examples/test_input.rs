@@ -283,6 +283,11 @@ fn main() {
                 }
                 true
             }),
+            // a modifier held (for a drag: Shift moves, Ctrl copies, Alt links) until "hold none"
+            ["hold", name] => {
+                keyboard.modifiers(if *name == "none" { 0 } else { held(name) }, 0, 0, 0);
+                true
+            }
             ["press" | "release", name] => button(name).is_some_and(|code| {
                 let state = if words[0] == "press" {
                     wl_pointer::ButtonState::Pressed

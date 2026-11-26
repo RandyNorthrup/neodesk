@@ -128,7 +128,11 @@ def paste_button(explorer: Explorer) -> dict[str, object]:
     return next(n for n in explorer.shell.tree() if n["name"] == "Paste to selected folder" and n["showing"])
 
 
-BACKGROUND = (700, 600)  # empty space below the list, in the test pointer's coordinates
+BACKGROUND = (700, 600)
+FAR_CORNER = (
+    1200,
+    700,
+)  # empty space at the right and below the items  # empty space below the list, in the test pointer's coordinates
 
 
 def a_template(home: Path) -> None:
@@ -174,6 +178,29 @@ def test_the_new_menu_and_create_a_new_item(tmp_path: Path) -> None:
         assert explorer.wait(lambda: create_button(explorer)["sensitive"])
         explorer.key("Return")
         assert explorer.wait((documents / "Fresh").is_dir), "a folder by that name"
+
+
+def chosen(explorer: Explorer) -> list[str]:
+    """The items selected, sorted (a Details row's cells are selected with it)."""
+    return sorted({r.split(" ")[0] for r in explorer.selected_rows()} & {"Projects", "notes.md", "report.txt"})
+
+
+@pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
+def test_a_rectangle_and_ctrl_space_select(tmp_path: Path, layout: str) -> None:
+    """VIEW-17: a rectangle drawn from empty space selects what it crosses (RectangleSelection); Ctrl+Space adds."""
+    with running(tmp_path) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        explorer.key(layout, "ctrl-shift")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        explorer.shell.drag(FAR_CORNER, (BACKGROUND[0] - 600, 120))  # up and left over every item
+        assert explorer.wait(lambda: chosen(explorer) == ["Projects", "notes.md", "report.txt"]), (
+            explorer.selected_rows()
+        )
+        select(explorer, "notes")
+        explorer.key("Right" if layout == "4" else "Down", "ctrl")  # the keyboard moves on, the selection stays
+        explorer.key("space", "ctrl")
+        assert explorer.wait(lambda: chosen(explorer) == ["notes.md", "report.txt"]), explorer.selected_rows()
 
 
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
