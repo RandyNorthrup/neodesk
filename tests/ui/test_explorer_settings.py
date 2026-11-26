@@ -92,6 +92,13 @@ def tabs(explorer: Explorer) -> list[str]:
     return [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "page tab"]
 
 
+def column_titles(explorer: Explorer) -> list[str]:
+    """The titles of the Details view's columns."""
+    s = Screen(explorer)
+    header = s.node(s.one("explorer-details"), "header")
+    return [str(b.data["text"]) for b in s.below(header) if b.data["text"]]
+
+
 def files_shown(home: Path) -> None:
     (home / "Documents" / "big.bin").write_bytes(b"x" * SIZE_BYTES)
 
@@ -122,7 +129,9 @@ def test_a_card_changes_its_setting_at_once_and_keeps_it(tmp_path: Path) -> None
         open_settings(explorer)
         go_page(explorer, "Files & folders")
         click_switch(explorer, "Show extensions for known file types")
-        assert explorer.wait(lambda: kept(explorer).get("show_file_extensions") is False), kept(explorer)
+        assert explorer.wait(lambda: kept(explorer).get("show_file_extensions") is False), (
+            f"show_file_extensions kept: {kept(explorer).get('show_file_extensions')}"
+        )
         explorer.key("Tab", "ctrl-shift")  # back to the folder's tab
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: row(explorer, "report") is not None and row(explorer, "report.txt") is None)
@@ -134,6 +143,7 @@ def test_a_change_to_the_file_is_taken_at_once(tmp_path: Path) -> None:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: explorer.has("1.95 KiB"))
+        assert "Type" in column_titles(explorer), "the Type column is shown by default"
         configure(
             explorer,
             '[explorer]\ndate_format = "universal"\nsize_format = "decimal"\nshow_type_column = false\n'
@@ -144,7 +154,9 @@ def test_a_change_to_the_file_is_taken_at_once(tmp_path: Path) -> None:
         assert explorer.wait(
             lambda: any(UNIVERSAL.fullmatch(str(n["name"])) for n in explorer.shell.tree() if n["showing"])
         ), f"universal dates: {labels[:40]}"
-        assert not explorer.has("Type", "table column header"), "the Type column is gone"
+        assert explorer.wait(lambda: "Type" not in column_titles(explorer)), (
+            f"the Type column is gone: {column_titles(explorer)}"
+        )
         assert explorer.wait(lambda: explorer.has("3 files, 1 folder")), "Documents: three files and Projects"
         configure(explorer, "[explorer]\nshow_status_bar = false\n")
         assert explorer.wait(lambda: not explorer.has("3 files, 1 folder") and not explorer.has("4 items"))
@@ -337,7 +349,8 @@ def test_the_backdrop_is_the_one_chosen(tmp_path: Path, backdrop: str) -> None:
         time.sleep(SCROLL_ENDS_S)
         s = Screen(explorer)
         area = next(b for b in s.boxes if b.data["kind"] == "NeodeskExplorerMica")
-        assert ("explorer-acrylic" in area.data["classes"]) == (backdrop == "acrylic"), area.data["classes"]
+        asked = "explorer-acrylic" in area.data["classes"]
+        assert asked == (backdrop == "acrylic"), f"the compositor's blur asked for: {asked}"
         left, top = origin(explorer, area.data["window"])
         status = s.one("explorer-statusbar") if s.many("explorer-statusbar") else None
         y = round(top + (status.y + 2 if status else area.bottom - 4))
