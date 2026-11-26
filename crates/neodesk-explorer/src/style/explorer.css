@@ -796,13 +796,14 @@ window.explorer-dialog entry.explorer-dialog-text:hover {
 window.explorer-dialog entry.explorer-dialog-text:focus-within {
   border-width: var(--TextControlBorderThemeThicknessFocused);
   border-image: var(--TextControlBorderBrushFocused) 1;
-  background: var(--TextControlBackgroundFocused);
+  /* WORKAROUND: TextControlBackgroundFocused is not in the generated sheet yet (only Files' per-page values); the
+     resting fill stays until it is */
   color: var(--TextControlForegroundFocused);
 }
 
 /* ContentDialog's buttons that cannot be pressed (Create before a valid name): WinUI's Disabled states. */
+/* WORKAROUND: ButtonBackgroundDisabled is not in the generated sheet yet; the resting fill stays until it is. */
 window.explorer-dialog button.text-button:disabled {
-  background: var(--ButtonBackgroundDisabled);
   color: var(--ButtonForegroundDisabled);
 }
 
@@ -825,8 +826,9 @@ window.explorer popover.explorer-teaching-tip > contents {
   font-weight: 600;
 }
 
+/* WORKAROUND: Files types Gray (#808080), which no generated value is: the secondary text colour stands in. */
 .explorer-add-item-subheader {
-  color: #808080;
+  color: var(--TextFillColorSecondaryBrush);
 }
 
 .explorer-dialog-buttons {
