@@ -4059,6 +4059,15 @@ DRILLS = [
         r"hidden",
     ),
     Drill(
+        "explorer-home-cards-fill",
+        "Home: Quick access cards stretch, six to a line (ItemsStretch=Fill)",
+        "crates/neodesk-explorer/src/home.rs",
+        "const QUICK_PER_LINE: u32 = 6;",
+        "const QUICK_PER_LINE: u32 = 12;",
+        _pytest("tests/ui/test_explorer_commands.py", "-k", "six_to_a_line"),
+        r"FAILED .*test_home_quick_access_fills_six_to_a_line",
+    ),
+    Drill(
         "explorer-dates-stay-true",
         "a date that says how long ago is said again when it changes",
         "crates/neodesk-explorer/src/clock.rs",

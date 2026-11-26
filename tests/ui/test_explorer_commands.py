@@ -274,6 +274,40 @@ def test_the_sidebars_sections_fold_hide_and_line_up_as_files(tmp_path: Path) ->
         assert explorer.wait(lambda: "show_drives_section = false" in config_text(tmp_path))
 
 
+QUICK_PER_LINE = 6  # QuickAccessWidget.xaml: MaximumRowsOrColumns
+QUICK_MIN_WIDTH = 100  # and MinItemWidth
+
+
+def card_boxes(explorer: Explorer) -> list[list[float]]:
+    return [list(b["box"]) for b in explorer.boxes() if "explorer-card-button" in b["classes"]]
+
+
+def seven_pins(home: Path) -> None:
+    uris = []
+    for n in range(QUICK_PER_LINE + 1):
+        folder = home / f"Pinned {n}"
+        folder.mkdir()
+        uris.append(folder.as_uri())
+    bookmarks = home / ".config" / "gtk-3.0" / "bookmarks"
+    bookmarks.parent.mkdir(parents=True, exist_ok=True)
+    bookmarks.write_text("\n".join(uris) + "\n", encoding="utf-8")
+
+
+def test_home_quick_access_fills_six_to_a_line(tmp_path: Path) -> None:
+    """Home's Quick access cards stretch to fill the width, six to a line (ItemsStretch=Fill)."""
+    with running(tmp_path, prepare=seven_pins) as explorer:
+        explorer.go("Home")
+        wait_title(explorer, "Home")
+        assert explorer.wait(lambda: len(card_boxes(explorer)) >= QUICK_PER_LINE + 1)
+        quick = sorted(card_boxes(explorer), key=lambda b: (b[1], b[0]))[: QUICK_PER_LINE + 1]
+        first_line = [b for b in quick if b[1] == quick[0][1]]
+        assert len(first_line) == QUICK_PER_LINE, quick
+        assert quick[QUICK_PER_LINE][1] > quick[0][1], "the seventh starts a line"
+        width = first_line[0][2]
+        assert width > QUICK_MIN_WIDTH * 1.4, f"stretched: {width}"
+        assert all(abs(b[2] - width) <= 1 for b in first_line), "all alike (a pixel's rounding)"
+
+
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
     """CloseAllTabsAction: every tab closes; with the last, the window."""
     with running(tmp_path) as explorer:
