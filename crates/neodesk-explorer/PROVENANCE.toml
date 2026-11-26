@@ -178,6 +178,10 @@ path = "crates/neodesk-explorer-core/src/drives.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/filesystems.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/grouping.rs"
 licence = "MIT"
 [[file.source]]
@@ -272,6 +276,10 @@ licence = "MIT"
 upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/Helpers/NaturalStringComparer.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/new_items.rs"
 licence = "MIT"
 
 [[file]]

@@ -344,9 +344,10 @@ def windows_apart(home: Path) -> None:
     config.write_text("[explorer]\nopen_tab_in_existing_window = false\n", encoding="utf-8")
 
 
-@pytest.mark.parametrize("in_tab", [True, False], ids=["a tab", "a window"])
-def test_a_folder_opened_from_elsewhere_is_a_new_tab(tmp_path: Path, in_tab: bool) -> None:  # noqa: FBT001
+@pytest.mark.parametrize("way", ["a tab", "a window"])
+def test_a_folder_opened_from_elsewhere_is_a_new_tab(tmp_path: Path, way: str) -> None:
     """WIN-03 (OpenTabInExistingInstance, on unless turned off): `neodesk-explorer PATH` adds a tab."""
+    in_tab = way == "a tab"
     with running(tmp_path, prepare=None if in_tab else windows_apart) as explorer:
         wait_title(explorer, "Home")
         explorer.open(str(explorer.home / "Documents"))
