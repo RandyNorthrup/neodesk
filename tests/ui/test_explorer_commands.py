@@ -1,4 +1,4 @@
-"""File Explorer's commands as Files has them: copy path, paste into a folder, close all tabs, Open in Terminal.
+"""File Explorer's commands as Files has them: copy path, paste into a folder, close all tabs, Open in Terminal, menus.
 
 Copy path with or without quotes, paste into the selected folder, close all tabs, and Open in Terminal with the
 desktop's terminal (round 5A).
@@ -71,6 +71,64 @@ def test_ctrl_shift_v_pastes_into_the_selected_folder(tmp_path: Path) -> None:
         explorer.key("v", "ctrl-shift")
         assert explorer.wait((documents / "Projects" / "report.txt").exists), "pasted into Projects"
         assert not (documents / "report (1).txt").exists(), "not into the folder shown"
+
+
+PRIMARY = ["Cut", "Copy", "Paste to selected folder", "Rename", "Delete", "Properties"]
+
+
+def primary_names(explorer: Explorer) -> list[str]:
+    """The names of the open menu's primary row: buttons one level inside the menu (the toolbar has buttons too)."""
+    nodes = [n for n in explorer.shell.tree() if n["showing"]]
+    items = [int(str(n["depth"])) for n in nodes if n["role"] == "menu item"]
+    if not items:
+        return []
+    inside = min(items) + 1  # the menu's list > the row > its buttons
+    return [str(n["name"]) for n in nodes if n["role"] == "button" and n["depth"] == inside and n["name"] in PRIMARY]
+
+
+def test_the_menus_have_files_primary_row_paste_and_open_in_terminal(tmp_path: Path) -> None:
+    """CTX-02: Cut, Copy, Paste, Rename, Delete and Properties as a row of icons on top; Paste into the folder."""
+    with running(tmp_path) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        explorer.shell.click(BACKGROUND[0], BACKGROUND[1], "right")
+        assert explorer.wait(lambda: "Properties" in primary_names(explorer))
+        assert not paste_button(explorer)["sensitive"], "nothing to paste (App.AppModel.IsPasteEnabled)"
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item"))
+        select(explorer, "notes")
+        explorer.key("c", "ctrl")
+        select(explorer, "Projects")
+        explorer.key("F10", "shift")
+        assert explorer.wait(lambda: primary_names(explorer) == PRIMARY), primary_names(explorer)
+        assert explorer.has("Open in Terminal", "menu item"), "a folder's menu opens it in the terminal"
+        assert not explorer.has("Cut", "menu item"), "not also as rows"
+        assert explorer.act("Paste to selected folder", "button")
+        assert explorer.wait((documents / "Projects" / "notes.md").exists), "pasted into the folder"
+        assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item")), "the menu closes"
+        # a file's menu: no Open in Terminal; Paste is there but cannot be chosen
+        select(explorer, "report")
+        explorer.key("F10", "shift")
+        assert explorer.wait(lambda: primary_names(explorer) == PRIMARY)
+        assert not explorer.has("Open in Terminal", "menu item")
+        assert not paste_button(explorer)["sensitive"], "not into a file"
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item"))
+        # the folder's own menu: Paste and Properties in the row, Open in Terminal last
+        explorer.shell.click(BACKGROUND[0], BACKGROUND[1], "right")
+        assert explorer.wait(lambda: primary_names(explorer) == ["Paste to selected folder", "Properties"])
+        items = [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "menu item"]
+        assert items[-1] == "Open in Terminal", items
+        explorer.key("Escape")
+
+
+def paste_button(explorer: Explorer) -> dict[str, object]:
+    return next(n for n in explorer.shell.tree() if n["name"] == "Paste to selected folder" and n["showing"])
+
+
+BACKGROUND = (700, 600)  # empty space below the list, in the test pointer's coordinates
 
 
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:

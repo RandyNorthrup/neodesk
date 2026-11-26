@@ -572,18 +572,24 @@ def test_menus_work_from_the_keyboard(tmp_path: Path) -> None:
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
         select(explorer, "notes")
         explorer.key("F10", "shift")
-        assert explorer.wait(lambda: focused(explorer)[1] == "Open")
+        # the primary row of icons is the first item: its first button has the keyboard (FastContextFlyout)
+        assert explorer.wait(lambda: focused(explorer) == ("button", "Cut")), focused(explorer)
+        explorer.key("Right")
+        assert explorer.wait(lambda: focused(explorer) == ("button", "Copy")), "Right goes along the row"
+        explorer.key("Left")
+        assert explorer.wait(lambda: focused(explorer) == ("button", "Cut"))
         names = [focused(explorer)[1]]
         for _ in range(20):
             explorer.key("Down")
             names.append(focused(explorer)[1])
-            if names[-1] == "Open":
+            if names[-1] == "Cut":
                 break
         shown = [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "menu item"]
-        assert names[:-1] == shown, "Down goes through every item and round to the first"
+        assert names[1:-1] == shown, "Down goes through every item and round to the row"
         explorer.key("Up")
         assert focused(explorer)[1] == shown[-1]
         explorer.key("Home")
+        explorer.key("Down")
         explorer.key("Down")
         assert focused(explorer)[1] == "Open with"
         explorer.key("Right")
@@ -595,7 +601,7 @@ def test_menus_work_from_the_keyboard(tmp_path: Path) -> None:
         # an action only a menu has: Add to Favorites
         select(explorer, "notes")
         explorer.key("F10", "shift")
-        assert explorer.wait(lambda: focused(explorer)[1] == "Open")
+        assert explorer.wait(lambda: focused(explorer)[1] == "Cut")
         down_to(explorer, "Add to Favorites")
         explorer.key("Return")
         assert explorer.wait(lambda: explorer.has("notes.md", "list item")), "it is in the sidebar"

@@ -669,6 +669,34 @@ window.explorer button.explorer-menu-item:disabled {
   color: var(--MenuFlyoutItemKeyboardAcceleratorTextForeground);
 }
 
+/* FastContextFlyout's primary row: PrimaryCommandMenuFlyoutItemTemplate's Margin="4,2"; PrimaryCommandButtonStyle
+   (38 by 38, corner 4, transparent; the menu item's pointer-over and pressed fills; Opacity 0.4 when disabled). */
+.explorer-menu-primary {
+  margin: 2px 4px;
+}
+
+window.explorer button.explorer-menu-primary-button {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--MenuFlyoutItemForeground);
+}
+
+window.explorer button.explorer-menu-primary-button:hover,
+window.explorer button.explorer-menu-primary-button:focus-visible {
+  background: var(--MenuFlyoutItemBackgroundPointerOver);
+}
+
+window.explorer button.explorer-menu-primary-button:active {
+  background: var(--MenuFlyoutItemBackgroundPressed);
+}
+
+window.explorer button.explorer-menu-primary-button:disabled {
+  opacity: 0.4;
+}
+
 .explorer-menu-separator {
   background: var(--MenuFlyoutSeparatorBackground);
   margin: var(--MenuFlyoutSeparatorThemePadding);

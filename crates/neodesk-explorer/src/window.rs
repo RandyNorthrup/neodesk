@@ -92,6 +92,8 @@ pub struct Window {
     steps: RefCell<Vec<Place>>,
     shown: RefCell<Option<Place>>,
     mica: Rc<Mica>,
+    /// The clipboard holds files (`App.AppModel.IsPasteEnabled`): Paste can be chosen.
+    pastable: Cell<bool>,
     me: RefCell<Weak<Window>>,
 }
 
@@ -172,6 +174,7 @@ impl Window {
             steps: RefCell::default(),
             shown: RefCell::default(),
             mica,
+            pastable: Cell::new(false),
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
@@ -192,6 +195,7 @@ impl Window {
         this.install_keys();
         this.connect_omnibar();
         this.follow();
+        this.follow_clipboard();
         if places.is_empty() {
             this.add_tab(Place::Home, true);
         }
@@ -199,6 +203,23 @@ impl Window {
             this.add_tab(place, index == 0);
         }
         this
+    }
+
+    /// Follow whether the clipboard holds files (`App.AppModel.IsPasteEnabled`, from the clipboard's `ContentChanged`).
+    fn follow_clipboard(&self) {
+        let clipboard = self.window.clipboard();
+        let holds_files = |clipboard: &gdk::Clipboard| {
+            let formats = clipboard.formats();
+            formats.contain_mime_type(COPIED_FILES) || formats.contain_mime_type(URI_LIST)
+        };
+        self.pastable.set(holds_files(&clipboard));
+        let weak = self.me.borrow().clone();
+        clipboard.connect_changed(move |clipboard| {
+            if let Some(window) = weak.upgrade() {
+                window.pastable.set(holds_files(clipboard));
+                window.selection_changed();
+            }
+        });
     }
 
     /// Follow what is shared between windows, and being maximised.
@@ -494,13 +515,15 @@ impl Window {
         }
         let folder_shown = matches!(place, Place::Folder(_)) && !place.is_trash();
         let one_folder = matches!(selected.as_slice(), [item] if item.is_dir);
-        self.enable("paste-to-selection", folder_shown && (selected.is_empty() || one_folder));
+        let pastable = self.pastable.get(); // App.AppModel.IsPasteEnabled
+        self.enable("paste-to-selection", pastable && folder_shown && (selected.is_empty() || one_folder));
         self.enable("open-terminal", folder_shown && (selected.is_empty() || selected.iter().any(|i| i.is_dir)));
         self.enable("rename", on_items && selected.len() == 1 && !place.is_trash());
         self.enable("properties", any || matches!(place, Place::Folder(_)));
         self.enable("restore", place.is_trash() && any);
-        for name in ["paste", "new-folder", "new-file"] {
-            self.enable(name, matches!(place, Place::Folder(_)) && !place.is_trash());
+        self.enable("paste", pastable && folder_shown);
+        for name in ["new-folder", "new-file"] {
+            self.enable(name, folder_shown);
         }
         let history = self.services.history.borrow();
         let (undo, redo) = (history.can_undo(), history.can_redo());
@@ -948,24 +971,27 @@ impl Window {
             }
             part
         };
+        // ContentPageContextFlyoutFactory's IsPrimary commands, shown as FastContextFlyout's row of icons on top
+        let primary = |items: &[(&str, &str)]| {
+            let row = gio::MenuItem::new_section(None, &section(items));
+            row.set_attribute_value("display-hint", Some(&menu::HORIZONTAL.to_variant()));
+            menu.append_item(&row);
+        };
         match item {
             Some(_) if place.is_trash() => {
-                menu.append_section(
-                    None,
-                    &section(&[(strings::RESTORE, "win.restore"), (strings::DELETE, "win.delete")]),
-                );
-                menu.append_section(None, &section(&[(strings::PROPERTIES, "win.properties")]));
+                primary(&[(strings::DELETE, "win.delete"), (strings::PROPERTIES, "win.properties")]);
+                menu.append_section(None, &section(&[(strings::RESTORE, "win.restore")]));
             }
             Some(item) => {
+                primary(&[
+                    (strings::CUT, "win.cut"),
+                    (strings::COPY, "win.copy"),
+                    (strings::PASTE_TO_SELECTED_FOLDER, "win.paste-to-selection"),
+                    (strings::RENAME, "win.rename"),
+                    (strings::DELETE, "win.delete"),
+                    (strings::PROPERTIES, "win.properties"),
+                ]);
                 menu.append_section(None, &open_section(item, &place));
-                menu.append_section(
-                    None,
-                    &section(&[
-                        (strings::CUT, "win.cut"),
-                        (strings::COPY, "win.copy"),
-                        (strings::COPY_PATH, "win.copy-path"),
-                    ]),
-                );
                 let pinned = self.services.pins.is_pinned(&item.uri).unwrap_or(false);
                 let favorite = self.services.pins.is_favorite(&item.uri).unwrap_or(false);
                 let pin = match (item.is_dir, pinned, favorite) {
@@ -974,12 +1000,7 @@ impl Window {
                     (false, _, true) => (strings::REMOVE_FROM_FAVORITES, "win.remove-favorite"),
                     (false, _, false) => (strings::ADD_TO_FAVORITES, "win.add-favorite"),
                 };
-                menu.append_section(None, &section(&[pin]));
-                menu.append_section(
-                    None,
-                    &section(&[(strings::RENAME, "win.rename"), (strings::DELETE, "win.delete")]),
-                );
-                menu.append_section(None, &section(&[(strings::PROPERTIES, "win.properties")]));
+                menu.append_section(None, &section(&[(strings::COPY_PATH, "win.copy-path"), pin]));
                 // ContentPageContextFlyoutFactory: Open in Terminal when every item selected is a folder
                 if tab.selected().iter().all(|i| i.is_dir) {
                     menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
@@ -996,6 +1017,11 @@ impl Window {
                 menu.append_section(None, &section(&[(strings::REFRESH, "win.refresh")]));
             }
             None => {
+                // FastContextFlyout.Build: the primary row is the menu's first
+                primary(&[
+                    (strings::PASTE_TO_SELECTED_FOLDER, "win.paste-to-selection"),
+                    (strings::PROPERTIES, "win.properties"),
+                ]);
                 let layout = section(&[(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]);
                 let sort = section(&[
                     (strings::NAME, "win.sort-by::name"),
@@ -1010,18 +1036,11 @@ impl Window {
                 menu.append_section(None, &view);
                 let new = section(&[(strings::FOLDER, "win.new-folder"), (strings::NEW_FILE, "win.new-file")]);
                 let edit = gio::Menu::new();
-                edit.append(Some(strings::PASTE), Some("win.paste"));
                 edit.append(Some(strings::UNDO), Some("win.undo"));
                 edit.append(Some(strings::REDO), Some("win.redo"));
                 edit.append_item(&submenu(strings::NEW, &icons::layered("New.Item"), &new));
                 menu.append_section(None, &edit);
-                menu.append_section(
-                    None,
-                    &section(&[
-                        (strings::OPEN_IN_TERMINAL, "win.open-terminal"),
-                        (strings::PROPERTIES, "win.properties"),
-                    ]),
-                );
+                menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
             }
         }
         popup(&menu, widget, Some((x, y)));

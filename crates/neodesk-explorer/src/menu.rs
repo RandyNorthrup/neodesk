@@ -22,7 +22,7 @@ fn icon_of(action: &str) -> Option<String> {
     let key = match action.strip_prefix("win.")?.split("::").next()? {
         "cut" => "Cut",
         "copy" => "Copy",
-        "paste" => "Paste",
+        "paste" | "paste-to-selection" => "Paste",
         "copy-path" => "CopyAsPath",
         "rename" => "Rename",
         "delete" | "empty-bin" => "Delete",
@@ -120,6 +120,18 @@ fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRe
     };
     for index in 0..model.n_items() {
         if let Some(section) = model.item_link(index, "section") {
+            let hint = attribute(model, index, "display-hint").and_then(|v| v.str().map(str::to_owned));
+            if hint.as_deref() == Some(HORIZONTAL) {
+                if section.n_items() > 0 {
+                    if list.first_child().is_some() {
+                        let line = gtk::Separator::new(gtk::Orientation::Horizontal);
+                        line.add_css_class("explorer-menu-separator");
+                        list.append(&line);
+                    }
+                    list.append(&primary_row(&section, root));
+                }
+                continue;
+            }
             if list.first_child().is_some() {
                 let line = gtk::Separator::new(gtk::Orientation::Horizontal);
                 line.add_css_class("explorer-menu-separator");
@@ -168,7 +180,7 @@ fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRe
             inner.connect_map(move |_| {
                 let first = shown.upgrade().and_then(|m| m.child()).and_downcast::<gtk::Box>();
                 if let Some(first) = first.as_ref().map(choices).and_then(|items| items.into_iter().next()) {
-                    first.grab_focus();
+                    focus(&first);
                 }
             });
             closes(&inner, root);
@@ -190,11 +202,76 @@ fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRe
     }
 }
 
-/// The items of a menu's `list` that can be chosen, in order.
+/// The items of a menu's `list` that can be chosen, in order (the primary row is one, when a button of it can be).
 fn choices(list: &gtk::Box) -> Vec<gtk::Widget> {
     std::iter::successors(list.first_child(), gtk::Widget::next_sibling)
-        .filter(|w| w.is::<gtk::Button>() && w.is_sensitive() && w.is_visible())
+        .filter(|w| {
+            w.is_visible()
+                && if w.has_css_class(PRIMARY) {
+                    row_buttons(w).next().is_some()
+                } else {
+                    w.is::<gtk::Button>() && w.is_sensitive()
+                }
+        })
         .collect()
+}
+
+/// The buttons of the primary row `row` that can be chosen.
+fn row_buttons(row: &gtk::Widget) -> impl Iterator<Item = gtk::Widget> {
+    std::iter::successors(row.first_child(), gtk::Widget::next_sibling).filter(|b| b.is_sensitive() && b.is_visible())
+}
+
+/// Give the keyboard to the item `item`: the primary row's first button that can be chosen
+/// (`FastContextFlyout`: the row's host forwards its focus).
+fn focus(item: &gtk::Widget) {
+    if item.has_css_class(PRIMARY) {
+        if let Some(first) = row_buttons(item).next() {
+            first.grab_focus();
+        }
+    } else {
+        item.grab_focus();
+    }
+}
+
+/// Whether the item `item` has the keyboard (a button of it, for the primary row).
+fn has_keyboard(item: &gtk::Widget) -> bool {
+    item.has_focus() || (item.has_css_class(PRIMARY) && item.focus_child().is_some())
+}
+
+/// The class of the primary row (`IsPrimary`).
+const PRIMARY: &str = "explorer-menu-primary";
+/// GTK's own hint for a section drawn as a row of buttons; here, Files' primary commands.
+pub const HORIZONTAL: &str = "horizontal-buttons";
+/// `PrimaryCommandButtonStyle`: 38 by 38; the row's `Spacing="2"`.
+const PRIMARY_BUTTON: i32 = 38;
+const PRIMARY_SPACING: i32 = 2;
+
+/// Files' primary commands (`FastContextFlyout.BuildPrimaryCommandRow`): a row of icon buttons, each named and with
+/// its name as its tooltip; choosing one closes the menu.
+fn primary_row(model: &gio::MenuModel, root: &glib::WeakRef<gtk::Popover>) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, PRIMARY_SPACING);
+    row.add_css_class(PRIMARY);
+    for index in 0..model.n_items() {
+        let label = attribute(model, index, "label").and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
+        let image = icon_at(model, index).map_or_else(gtk::Image::new, |icon| gtk::Image::from_gicon(&icon));
+        image.set_pixel_size(ICON_SIZE);
+        let button = gtk::Button::builder().child(&image).tooltip_text(&label).build();
+        button.set_size_request(PRIMARY_BUTTON, PRIMARY_BUTTON);
+        button.add_css_class("explorer-menu-primary-button");
+        button.update_property(&[gtk::accessible::Property::Label(&label)]);
+        if let Some(action) = attribute(model, index, "action").and_then(|v| v.str().map(str::to_owned)) {
+            button.set_action_name(Some(&action));
+            button.set_action_target_value(attribute(model, index, "target").as_ref());
+        }
+        let close = root.clone();
+        button.connect_clicked(move |_| {
+            if let Some(menu) = close.upgrade() {
+                menu.popdown();
+            }
+        });
+        row.append(&button);
+    }
+    row
 }
 
 /// Choosing anything in `inner` closes the whole menu `root`.
@@ -221,7 +298,23 @@ fn arrow_keys(list: &gtk::Box) {
         let Some(list) = weak.upgrade() else { return glib::Propagation::Proceed };
         let items = choices(&list);
         let Some(end) = items.len().checked_sub(1) else { return glib::Propagation::Proceed };
-        let here = items.iter().position(WidgetExt::has_focus);
+        let here = items.iter().position(has_keyboard);
+        // in the primary row Left and Right go along its buttons (`XYFocusKeyboardNavigation`)
+        if let Some(row) = here.map(|at| &items[at]).filter(|item| item.has_css_class(PRIMARY)) {
+            let buttons: Vec<gtk::Widget> = row_buttons(row).collect();
+            let at = buttons.iter().position(WidgetExt::has_focus);
+            let next = match key {
+                gdk::Key::Right | gdk::Key::KP_Right => at.map(|at| at + 1).filter(|n| *n < buttons.len()),
+                gdk::Key::Left | gdk::Key::KP_Left => at.and_then(|at| at.checked_sub(1)),
+                _ => None,
+            };
+            if matches!(key, gdk::Key::Right | gdk::Key::KP_Right | gdk::Key::Left | gdk::Key::KP_Left) {
+                if let Some(next) = next {
+                    buttons[next].grab_focus();
+                }
+                return glib::Propagation::Stop;
+            }
+        }
         let to = match key {
             gdk::Key::Down | gdk::Key::KP_Down => here.map_or(0, |at| if at == end { 0 } else { at + 1 }),
             gdk::Key::Up | gdk::Key::KP_Up => here.map_or(end, |at| at.checked_sub(1).unwrap_or(end)),
@@ -245,7 +338,7 @@ fn arrow_keys(list: &gtk::Box) {
             }
             _ => return glib::Propagation::Proceed,
         };
-        items[to].grab_focus();
+        focus(&items[to]);
         glib::Propagation::Stop
     });
     list.add_controller(controller);
@@ -309,7 +402,9 @@ pub fn popup(model: &impl IsA<gio::MenuModel>, keys: Keys, widget: &gtk::Widget,
         }
     });
     menu.popup();
-    if let Some(first) = menu.child().and_then(|c| c.first_child()) {
-        first.grab_focus();
+    if let Some(first) =
+        menu.child().and_downcast::<gtk::Box>().as_ref().map(choices).and_then(|i| i.into_iter().next())
+    {
+        focus(&first);
     }
 }
