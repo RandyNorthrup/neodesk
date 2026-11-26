@@ -146,6 +146,7 @@ File Explorer. It writes the choices made in it here, so its next start has them
 | `pinned_section_expanded` | `true` | `true`, `false` | The sidebar's Pinned section is open (a click on its header folds it) |
 | `favorites_section_expanded` | `true` | `true`, `false` | The sidebar's Favorites section is open |
 | `drives_section_expanded` | `true` | `true`, `false` | The sidebar's Drives section is open |
+| `status_bar_item_count` | `"total"` | `total`, `files_and_folders` | The status bar's count: "5 items", or "3 files, 2 folders" |
 
 ## `[screenshots]`
 

@@ -194,6 +194,7 @@ class ScreenshotsConfig:
 
 
 EXPLORER_THEMES = ("dark", "light")
+ITEM_COUNT_FORMATS = ("total", "files_and_folders")  # Files' StatusBarItemCountFormat
 
 
 @dataclass(frozen=True)
@@ -211,6 +212,11 @@ class ExplorerConfig:
         True, "The Favorites section is open in File Explorer's sidebar"
     )
     drives_section_expanded: bool = _setting(True, "The Drives section is open in File Explorer's sidebar")  # noqa: FBT003
+    status_bar_item_count: str = _setting(
+        "total",
+        "What File Explorer's status bar counts: all items, or files and folders",
+        choices=ITEM_COUNT_FORMATS,
+    )
 
 
 @dataclass(frozen=True)

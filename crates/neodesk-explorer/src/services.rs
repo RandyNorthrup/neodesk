@@ -124,6 +124,8 @@ pub struct Services {
     pub show_dot_files: Cell<bool>,
     /// The sidebar's sections that are folded, and hidden (`Is*SectionExpanded`, `Show*Section`), by name.
     pub sections: RefCell<(Vec<&'static str>, Vec<&'static str>)>,
+    /// The status bar counts files and folders apart (`StatusBarItemCountFormat.FilesAndFolders`), or all items.
+    pub count_files_and_folders: bool,
     /// The palette.
     pub palette: Cell<Palette>,
     /// The undo history (OPS-05).
@@ -170,6 +172,7 @@ impl Services {
             show_hidden: Cell::new(cfg.explorer.show_hidden_items),
             show_dot_files: Cell::new(cfg.explorer.show_dot_files),
             sections: RefCell::new(sections_of(&cfg.explorer)),
+            count_files_and_folders: cfg.explorer.status_bar_item_count == "files_and_folders",
             palette: Cell::new(Palette::named(&cfg.explorer.theme)),
             history: RefCell::default(),
             index,

@@ -611,9 +611,19 @@ impl StatusBar {
     }
 
     /// Show `items` items, `chosen` selected of `size` bytes (None: folders among them, so no size).
-    pub fn show(&self, items: usize, chosen: usize, size: Option<String>) {
+    /// `folders`: how many of the items are folders, when they are counted apart (`UpdateStatusBarItemCount`; an empty
+    /// folder is counted in all).
+    pub fn show(&self, items: usize, folders: Option<usize>, chosen: usize, size: Option<String>) {
         let n = i64::try_from(items).unwrap_or(i64::MAX);
-        self.count.set_text(&format!("{} {}", strings::grouped(n), strings::format(strings::ITEMS, &[n])));
+        match folders.filter(|_| items > 0) {
+            Some(folders) => {
+                let folders = i64::try_from(folders).unwrap_or(i64::MAX);
+                self.count.set_text(&strings::format(strings::FILES_AND_FOLDERS, &[n - folders, folders]));
+            }
+            None => {
+                self.count.set_text(&format!("{} {}", strings::grouped(n), strings::format(strings::ITEMS, &[n])));
+            }
+        }
         if chosen == 0 {
             self.selected.set_text("");
         } else {

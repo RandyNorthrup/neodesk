@@ -322,6 +322,22 @@ def test_the_first_run_pins_the_default_folders(tmp_path: Path) -> None:
         assert explorer.wait(lambda: sidebar_names(explorer)[1:6] == ["Pinned", *pinned]), names
 
 
+def counting_apart(home: Path) -> None:
+    config = home / ".config" / "neodesk" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('[explorer]\nstatus_bar_item_count = "files_and_folders"\n', encoding="utf-8")
+
+
+def test_the_status_bar_counts_files_and_folders_when_asked(tmp_path: Path) -> None:
+    """STAT-01: StatusBarItemCountFormat.FilesAndFolders: "2 files, 1 folder"; the selection as before."""
+    with running(tmp_path, prepare=counting_apart) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: explorer.has("2 files, 1 folder")), "files and folders apart"
+        select(explorer, "notes")
+        assert explorer.wait(lambda: explorer.has("1 item selected, 8 B"))
+
+
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
     """CloseAllTabsAction: every tab closes; with the last, the window."""
     with running(tmp_path) as explorer:

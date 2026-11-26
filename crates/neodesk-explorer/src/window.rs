@@ -510,7 +510,9 @@ impl Window {
         let place = tab.place();
         let on_items = !matches!(place, Place::Home);
         self.status.widget.set_visible(on_items);
-        self.status.show(tab.model.len(), selected.len(), size);
+        let folders =
+            self.services.count_files_and_folders.then(|| tab.model.all().iter().filter(|i| i.is_dir).count());
+        self.status.show(tab.model.len(), folders, selected.len(), size);
         let any = !selected.is_empty();
         for name in ["cut", "copy", "delete", "delete-permanently", "copy-path", "copy-path-quoted", "open"] {
             self.enable(name, on_items && any);

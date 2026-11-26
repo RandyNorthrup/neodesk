@@ -447,6 +447,9 @@ section! {
     }
 }
 
+/// `[explorer] status_bar_item_count` (Files' `StatusBarItemCountFormat`).
+pub const ITEM_COUNT_FORMATS: &[&str] = &["total", "files_and_folders"];
+
 section! {
     /// `[explorer]`: File Explorer (it remembers the choices made in it here).
     ExplorerConfig = "explorer" {
@@ -459,6 +462,8 @@ section! {
         pinned_section_expanded: bool = true, Kind::Bool, "The Pinned section is open in File Explorer's sidebar";
         favorites_section_expanded: bool = true, Kind::Bool, "The Favorites section is open in File Explorer's sidebar";
         drives_section_expanded: bool = true, Kind::Bool, "The Drives section is open in File Explorer's sidebar";
+        status_bar_item_count: String = s("total"), Kind::Str(Some(ITEM_COUNT_FORMATS)),
+            "What File Explorer's status bar counts: all items, or files and folders";
     }
 }
 
