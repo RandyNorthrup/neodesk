@@ -1,10 +1,23 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Files Community
 // Copyright (c) 2026 Randy Northrup
+//
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was
+// not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Translated from files-community/Files 802ee68: src/Files.App/Views/MainPage.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/UserControls/TabBar/TabBar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/UserControls/NavigationToolbar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/UserControls/Toolbar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/UserControls/StatusBar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App.Controls/Omnibar/Omnibar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App.Controls/BreadcrumbBar/BreadcrumbBar.xaml (MPL-2.0)
 
 //! The window's frame, translated from Files' `MainPage.xaml`, `TabBar.xaml`, `NavigationToolbar.xaml`,
-//! `Toolbar.xaml` and `StatusBar.xaml`: the tab strip drawn in the title bar with the caption buttons (WIN-01,
-//! WIN-02, TAB-01), the navigation toolbar with the Omnibar (NAV-01…05, NAV-09), the command toolbar (TB-02,
-//! TB-04, TB-06, TB-07) and the status bar (STAT-01). Buttons run the window's actions (`win.*`), so the toolbar,
+//! `Toolbar.xaml`, `StatusBar.xaml`, `Omnibar.xaml` and `BreadcrumbBar.xaml` (the breadcrumbs' root, ellipsis and
+//! items): the tab strip drawn in the title bar with the caption buttons (WIN-01, WIN-02, TAB-01), the navigation
+//! toolbar with the Omnibar (NAV-01…05, NAV-09), the command toolbar (TB-02, TB-04, TB-06, TB-07) and the status bar
+//! (STAT-01). Buttons run the window's actions (`win.*`), so the toolbar,
 //! the menus and the keys share one implementation.
 
 use std::cell::RefCell;
@@ -598,6 +611,13 @@ impl StatusBar {
         widget.append(&count);
         widget.append(&selected);
         Self { widget, count, selected }
+    }
+
+    /// Say `items` as files and folders ("8 files, 4 folders": Settings' "Separate file and folder counts").
+    pub fn show_split(&self, items: usize, folders: usize) {
+        let as_number = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+        let files = as_number(items.saturating_sub(folders));
+        self.count.set_text(&strings::format(strings::FILES_AND_FOLDERS, &[files, as_number(folders)]));
     }
 
     /// Show `items` items, `chosen` selected of `size` bytes (None: folders among them, so no size).

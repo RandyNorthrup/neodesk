@@ -2,8 +2,12 @@
 // Copyright (c) 2026 Randy Northrup
 
 //! What every File Explorer window shares in the one resident process: the pins and Favorites, the drives and
-//! their letters, the undo history, the view settings and the file index's location. Windows subscribe to changes
+//! their letters, the undo history, the settings and the file index's location. Windows subscribe to changes
 //! (a pin added in one window shows in every sidebar; a drive plugged in shows everywhere, DRV-04).
+//!
+//! The settings are `[explorer]` of NeoDesk's config (Q8): Settings and the keys change them through
+//! [`Services::set_option`], which writes the file; the file is followed, so a change made there by hand or by NeoDesk
+//! (its theme's accent, the wallpaper Mica is made from: THEME-04) takes effect in every window at once.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -29,6 +33,53 @@ pub enum Change {
     Theme,
     /// The undo history.
     History,
+    /// A setting of `[explorer]` (Settings, or the config file changed).
+    Options,
+    /// NeoDesk's look that File Explorer takes: its theme's accent (Q3) and the wallpaper (Q4).
+    Look,
+}
+
+/// What `[explorer] theme` asks for (SET-APP-01, THEME-02, Q2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeMode {
+    /// "Use system setting": the desktop's colour-scheme preference.
+    System,
+    /// Fluent's light palette.
+    Light,
+    /// Fluent's dark palette.
+    Dark,
+}
+
+impl ThemeMode {
+    /// The mode called `name` in the config.
+    #[must_use]
+    pub fn named(name: &str) -> Self {
+        match name {
+            "default" => Self::System,
+            "light" => Self::Light,
+            _ => Self::Dark,
+        }
+    }
+
+    /// Its name in the config.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "default",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// The palette shown, the desktop preferring a light (`Some(true)`), a dark (`Some(false)`) or no colour scheme.
+    /// With no preference File Explorer is dark, its own default (Q2: the desktop is dark).
+    #[must_use]
+    pub fn palette(self, desktop_light: Option<bool>) -> Palette {
+        match (self, desktop_light) {
+            (Self::Light, _) | (Self::System, Some(true)) => Palette::Light,
+            (Self::Dark | Self::System, _) => Palette::Dark,
+        }
+    }
 }
 
 /// Light or dark (Q2: dark by default).
@@ -41,19 +92,6 @@ pub enum Palette {
 }
 
 impl Palette {
-    /// The palette called `name` in the config.
-    fn named(name: &str) -> Self {
-        if name == Self::Light.name() { Self::Light } else { Self::Dark }
-    }
-
-    /// Its name in the config.
-    fn name(self) -> &'static str {
-        match self {
-            Self::Dark => "dark",
-            Self::Light => "light",
-        }
-    }
-
     /// The CSS class that selects it (`fluent.css`).
     #[must_use]
     pub fn class(self) -> &'static str {
@@ -120,8 +158,10 @@ pub struct Services {
     pub show_hidden: Cell<bool>,
     /// "Show dot files" (Q12: off).
     pub show_dot_files: Cell<bool>,
-    /// The palette.
+    /// The palette shown.
     pub palette: Cell<Palette>,
+    /// The desktop's colour-scheme preference: light, dark, or none (GTK's `gtk-interface-color-scheme`).
+    desktop_light: Cell<Option<bool>>,
     /// The undo history (OPS-05).
     pub history: RefCell<neodesk_explorer_core::history::History>,
     /// The file index (`neodesk-indexer`'s database) and its rules, when the config can be read.
@@ -165,7 +205,8 @@ impl Services {
             monitor: gio::VolumeMonitor::get(),
             show_hidden: Cell::new(cfg.explorer.show_hidden_items),
             show_dot_files: Cell::new(cfg.explorer.show_dot_files),
-            palette: Cell::new(Palette::named(&cfg.explorer.theme)),
+            palette: Cell::new(ThemeMode::named(&cfg.explorer.theme).palette(None)),
+            desktop_light: Cell::default(),
             history: RefCell::default(),
             index,
             config: RefCell::new(cfg),
@@ -175,9 +216,113 @@ impl Services {
             watches: RefCell::default(),
             dirs,
         });
+        crate::display::set(&services.config.borrow().explorer);
         services.refresh_drives();
         Self::follow(&services);
+        Self::follow_config(&services);
         services
+    }
+
+    /// Follow the config file: a change made to it elsewhere (by hand, by NeoDesk's Settings or theme) is taken.
+    fn follow_config(this: &Rc<Self>) {
+        let Ok(watch) = gio::File::for_path(this.dirs.config_file())
+            .monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        else {
+            return;
+        };
+        let weak = Rc::downgrade(this);
+        on_change(&watch, move |_, _, event| {
+            if matches!(
+                event,
+                gio::FileMonitorEvent::ChangesDoneHint
+                    | gio::FileMonitorEvent::Created
+                    | gio::FileMonitorEvent::Renamed
+                    | gio::FileMonitorEvent::MovedIn
+            ) && let Some(services) = weak.upgrade()
+            {
+                services.reload();
+            }
+        });
+        this.watches.borrow_mut().push(watch);
+    }
+
+    /// Take the config file as it is now. A file that cannot be read leaves the settings as they are (and says why).
+    fn reload(&self) {
+        let cfg = match config::load(&self.dirs.config_file()) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                glib::g_warning!("neodesk-explorer", "the config is not taken: {err}");
+                return;
+            }
+        };
+        let old = self.config.replace(cfg.clone());
+        let look = old.appearance != cfg.appearance || old.wallpaper != cfg.wallpaper;
+        if old.explorer != cfg.explorer {
+            self.options_changed(&old.explorer, &cfg.explorer);
+        }
+        if look {
+            self.notify(Change::Look);
+        }
+    }
+
+    /// `[explorer]` is `now` where it was `before`: tell what changed.
+    fn options_changed(&self, before: &config::ExplorerConfig, now: &config::ExplorerConfig) {
+        crate::display::set(now);
+        self.show_hidden.set(now.show_hidden_items);
+        self.show_dot_files.set(now.show_dot_files);
+        self.notify(Change::Options);
+        if before.show_hidden_items != now.show_hidden_items || before.show_dot_files != now.show_dot_files {
+            self.notify(Change::View);
+        }
+        if before.theme != now.theme {
+            self.show_palette();
+        }
+    }
+
+    /// The settings (`[explorer]`).
+    #[must_use]
+    pub fn options(&self) -> std::cell::Ref<'_, config::ExplorerConfig> {
+        std::cell::Ref::map(self.config.borrow(), |cfg| &cfg.explorer)
+    }
+
+    /// Change a setting at once, in every window, and keep it in the config for the next start.
+    pub fn set_option(&self, key: &str, value: &config::Value) {
+        let before = self.options().clone();
+        match self.config.borrow().with_value("explorer", key, value) {
+            Ok(changed) => {
+                self.config.replace(changed);
+            }
+            Err(err) => {
+                glib::g_warning!("neodesk-explorer", "[explorer] {key}: {err}");
+                return;
+            }
+        }
+        self.remember(key, value);
+        let now = self.options().clone();
+        if before != now {
+            self.options_changed(&before, &now);
+        }
+    }
+
+    /// The theme setting.
+    #[must_use]
+    pub fn theme_mode(&self) -> ThemeMode {
+        ThemeMode::named(&self.options().theme)
+    }
+
+    /// The desktop prefers a light (`Some(true)`) or a dark colour scheme, or has no preference.
+    pub fn set_desktop_scheme(&self, light: Option<bool>) {
+        if self.desktop_light.replace(light) != light {
+            self.show_palette();
+        }
+    }
+
+    /// Show the palette the theme setting and the desktop make.
+    fn show_palette(&self) {
+        let palette = self.theme_mode().palette(self.desktop_light.get());
+        if self.palette.replace(palette) != palette {
+            self.notify(Change::Theme);
+        }
     }
 
     fn follow(this: &Rc<Self>) {
@@ -215,25 +360,20 @@ impl Services {
         }
     }
 
-    /// Change the palette, remembered for the next start (THEME-02).
-    pub fn set_palette(&self, palette: Palette) {
-        self.palette.set(palette);
-        self.remember("theme", &config::Value::Str(palette.name().to_owned()));
-        self.notify(Change::Theme);
+    /// Ctrl+Alt+T (`ToggleAppThemeAction`): the other of light and dark, from the palette shown, as a choice of its own.
+    pub fn toggle_palette(&self) {
+        let next = if self.palette.get() == Palette::Dark { ThemeMode::Light } else { ThemeMode::Dark };
+        self.set_option("theme", &config::Value::Str(next.name().to_owned()));
     }
 
     /// Show items with the Hidden attribute or not (Ctrl+H), remembered for the next start.
     pub fn set_show_hidden(&self, shown: bool) {
-        self.show_hidden.set(shown);
-        self.remember("show_hidden_items", &config::Value::Bool(shown));
-        self.notify(Change::View);
+        self.set_option("show_hidden_items", &config::Value::Bool(shown));
     }
 
     /// Show dot files or not, remembered for the next start.
     pub fn set_show_dot_files(&self, shown: bool) {
-        self.show_dot_files.set(shown);
-        self.remember("show_dot_files", &config::Value::Bool(shown));
-        self.notify(Change::View);
+        self.set_option("show_dot_files", &config::Value::Bool(shown));
     }
 
     /// Keep a choice in the config's `[explorer]` (as it is on disk now: Settings may have changed the rest). A config

@@ -113,6 +113,8 @@ pub struct Tab {
     settling: RefCell<Option<glib::SourceId>>,
     rerun: RefCell<Option<glib::SourceId>>,
     services: Rc<Services>,
+    /// Settings, once the tab has shown it.
+    settings: RefCell<Option<Rc<crate::settings::SettingsPage>>>,
     events: RefCell<Option<EventHandler>>,
     me: RefCell<Weak<Tab>>,
 }
@@ -204,10 +206,12 @@ impl Tab {
             settling: RefCell::default(),
             rerun: RefCell::default(),
             services: Rc::clone(services),
+            settings: RefCell::default(),
             events: RefCell::default(),
             me: RefCell::default(),
         });
         tab.me.replace(Rc::downgrade(&tab));
+        tab.take_defaults();
         let weak = Rc::downgrade(&tab);
         tab.selection.connect_selection_changed(move |_, _, _| {
             if let Some(tab) = weak.upgrade() {
@@ -359,7 +363,7 @@ impl Tab {
     #[must_use]
     pub fn can_go_up(&self) -> bool {
         match self.place() {
-            Place::Home => false,
+            Place::Home | Place::Settings => false,
             Place::Search { .. } => true,
             Place::Folder(uri) => !Place::Folder(uri.clone()).is_trash() && gio::File::for_uri(&uri).parent().is_some(),
         }
@@ -399,6 +403,7 @@ impl Tab {
                 self.emit(Event::Moved);
                 self.give_keys();
             }
+            Place::Settings => self.show_settings(),
             Place::Folder(uri) => {
                 let kind = if place.is_trash() { Columns::RecycleBin } else { Columns::Folder };
                 self.use_columns(kind);
@@ -531,11 +536,13 @@ impl Tab {
                     }
                 });
             }
+            self.open_with_one_click(view.upcast_ref());
             self.details.replace(Some((view, columns, kind)));
             self.show_sort_indicator();
         }
         if self.grid.borrow().is_none() {
             let grid = views::grid(&me, &self.selection);
+            self.open_with_one_click(grid.upcast_ref());
             let weak = Rc::downgrade(&me);
             grid.connect_activate(move |_, position| {
                 if let Some(tab) = weak.upgrade() {
@@ -1150,6 +1157,7 @@ impl Tab {
     pub fn title(&self) -> String {
         match self.place() {
             Place::Home => strings::HOME.to_owned(),
+            Place::Settings => strings::SETTINGS.to_owned(),
             Place::Search { query, .. } => strings::with_texts(strings::SEARCH_RESULTS_FOR, &[&query]),
             place if place.is_trash() => strings::RECYCLE_BIN.to_owned(),
             Place::Folder(uri) => {
@@ -1178,6 +1186,140 @@ impl Tab {
         }
     }
 }
+
+// ── Settings (SET-00, SET-LAY-02/03/05) ──────────────────────────────────────────────────────────────────────────
+
+/// `[explorer] default_sort` as Files' `SortOption`.
+fn sort_option(name: &str) -> SortOption {
+    match name {
+        "date-modified" => SortOption::DateModified,
+        "date-created" => SortOption::DateCreated,
+        "size" => SortOption::Size,
+        "type" => SortOption::FileType,
+        _ => SortOption::Name,
+    }
+}
+
+/// The layout and order a new tab starts with: Settings › Layout's (`LayoutSettingsService.Default*`).
+#[must_use]
+pub fn default_view(options: &neodesk_core::config::ExplorerConfig) -> (Layout, SortSettings) {
+    let layout = if options.default_layout == "grid" { Layout::Grid } else { Layout::Details };
+    let direction = if options.default_sort_descending { SortDirection::Descending } else { SortDirection::Ascending };
+    let sort = SortSettings {
+        option: sort_option(&options.default_sort),
+        direction,
+        alongside: options.default_sort_priority == "together",
+        files_first: options.default_sort_priority == "files-first",
+    };
+    (layout, sort)
+}
+
+impl Tab {
+    /// Start in the default layout and order.
+    fn take_defaults(&self) {
+        let (layout, sort) = default_view(&self.services.options());
+        self.layout.set(layout);
+        self.model.resort(sort);
+    }
+
+    /// Show Settings in this tab (`SettingsPage.OnNavigatedTo`), made the first time.
+    fn show_settings(&self) {
+        let made = self.settings.borrow().clone();
+        let settings = made.unwrap_or_else(|| {
+            let settings = crate::settings::SettingsPage::new(&self.services);
+            self.page.add_named(&settings.widget, Some(SETTINGS_PAGE));
+            self.settings.replace(Some(Rc::clone(&settings)));
+            settings
+        });
+        settings.apply_search("");
+        self.page.set_visible_child_name(SETTINGS_PAGE);
+        self.complete.set(true);
+        self.emit(Event::Moved);
+    }
+
+    /// What the Omnibar's search finds when Settings is shown: settings. Whether it was shown.
+    pub fn settings_search(&self, query: &str) -> bool {
+        if !matches!(self.place(), Place::Settings) {
+            return false;
+        }
+        if let Some(settings) = self.settings.borrow().as_ref() {
+            settings.apply_search(query);
+        }
+        true
+    }
+
+    /// A setting changed: what is shown follows it at once (`ShellViewModel`'s `RefreshItems` for the folder
+    /// settings; the columns are made again with the Details settings). The layout and order a tab has are its own,
+    /// as in Files with per-folder preferences; a new tab takes the new defaults.
+    pub fn options_changed(&self) {
+        if matches!(self.place(), Place::Home | Place::Settings) {
+            return;
+        }
+        self.details.replace(None);
+        self.refresh();
+    }
+}
+
+/// Files' `SingleClickOpenMode.ShouldOpenWithSingleClick`: whether one click (or tap) on an item opens it.
+#[must_use]
+pub fn opens_with_one_click(mode: &str, touch: bool) -> bool {
+    match mode {
+        "always" => true,
+        "mouse" => !touch, // a mouse, a pen, or a device not known
+        "touch" => touch,
+        _ => false,
+    }
+}
+
+impl Tab {
+    /// SET-FLD-08: a click (a tap) that selects one item opens it, when Settings › Files & folders says so for files
+    /// or for folders; with Ctrl or Shift it only selects, as in Files.
+    fn open_with_one_click(&self, view: &gtk::Widget) {
+        let click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
+        let weak = self.me.borrow().clone();
+        click.connect_released(move |gesture, presses, x, y| {
+            let Some(tab) = weak.upgrade() else { return };
+            let held = gesture.current_event_state();
+            if presses != 1
+                || held.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK)
+            {
+                return;
+            }
+            // on an item, not on the empty space or the header
+            let on_item = gesture
+                .widget()
+                .and_then(|view| view.pick(x, y, gtk::PickFlags::DEFAULT))
+                .is_some_and(|picked| is_row(&picked));
+            let selected = tab.selected();
+            let ([item], true) = (selected.as_slice(), on_item) else { return };
+            let item = Rc::clone(item);
+            let touch = gesture
+                .current_event_device()
+                .is_some_and(|device| device.source() == gtk::gdk::InputSource::Touchscreen);
+            let options = tab.services.options();
+            let mode = if item.is_dir {
+                &options.open_folders_with_single_click
+            } else {
+                &options.open_files_with_single_click
+            };
+            if opens_with_one_click(mode, touch) {
+                drop(options);
+                tab.emit(Event::Activated(item));
+            }
+        });
+        view.add_controller(click);
+    }
+}
+
+/// Whether `widget` is (inside) a row or a tile of a list or a grid.
+fn is_row(widget: &gtk::Widget) -> bool {
+    std::iter::successors(Some(widget.clone()), gtk::Widget::parent).any(|w| {
+        matches!(w.css_name().as_str(), "row" | "child") && w.parent().is_some_and(|p| p.css_name() != "header")
+    })
+}
+
+/// The name of the tab's Settings page in its stack.
+const SETTINGS_PAGE: &str = "settings";
 
 impl Drop for Tab {
     fn drop(&mut self) {

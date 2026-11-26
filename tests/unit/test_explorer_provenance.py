@@ -127,3 +127,29 @@ def test_the_package_installs_the_licence_texts(tmp_path: Path) -> None:
         assert (installed / name).read_bytes() == (folder / name).read_bytes(), name
     assert "Mozilla Public License Version 2.0" in (installed / "LICENSE-MPL").read_text(encoding="utf-8")
     assert "Copyright (c) 2018 - present Files Community" in (installed / "LICENSE-MIT").read_text(encoding="utf-8")
+
+
+def test_a_shipped_face_needs_its_licence_and_notice(tmp_path: Path) -> None:
+    """Selawik (OFL-1.1) is listed as a font, and is a problem without its licence beside it or in NOTICE.md."""
+    tree = make_tree(tmp_path, {"lib.rs": OWN})
+    fonts = tree / provenance.FONTS
+    fonts.mkdir(parents=True)
+    (fonts / "selawk.ttf").write_bytes(b"\0")
+    licence = "Copyright 2015, Microsoft Corporation\n\nSIL OPEN FONT LICENSE Version 1.1 - 26 February 2007\n"
+    (tree / provenance.NOTICE).write_text("# Third-party notices\n", encoding="utf-8")
+    found = problems(tree)
+    assert f"{provenance.FONTS}: the faces are shipped without the SIL Open Font License in OFL.txt" in found
+    (fonts / provenance.FONT_LICENCE_FILE).write_text(licence, encoding="utf-8")
+    assert problems(tree) == [f"{provenance.NOTICE}: no '## Selawik' section with the faces' licence"]
+    (tree / provenance.NOTICE).write_text(f"# Notices\n\n## Selawik\n\n```\n{licence}```\n", encoding="utf-8")
+    assert problems(tree) == []
+    _, table = provenance.check(tree)
+    assert '[[font]]\npath = "crates/neodesk-explorer/fonts/selawk.ttf"\nlicence = "OFL-1.1"' in table
+
+
+def test_the_repository_ships_selawik_with_its_licence() -> None:
+    _, table = provenance.check(ROOT)
+    faces = sorted(path.name for path in (ROOT / provenance.FONTS).glob("*.ttf"))
+    assert faces == ["selawk.ttf", "selawkb.ttf", "selawkl.ttf", "selawksb.ttf"]
+    assert table.count("[[font]]") == len(faces)
+    assert "Reserved Font Name Selawik" in (ROOT / provenance.NOTICE).read_text(encoding="utf-8")

@@ -117,14 +117,17 @@ window.explorer dropdown arrow {
   -gtk-icon-size: 12px;
 }
 
-.explorer-details > header > button sort-indicator.ascending {
-  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevronup-symbolic");
+/* DataGridHeader.xaml: the sort caret (EDDB, CaretUpSolid8) is at the header's end, in the tertiary text colour, and
+   turns half round in 0.2 s when the order turns (its SortStates' DoubleAnimation). */
+.explorer-details > header > button sort-indicator {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-caretup-symbolic");
   -gtk-icon-size: 12px;
+  -gtk-icon-transform: rotate(0deg);
+  transition: -gtk-icon-transform 200ms linear;
 }
 
 .explorer-details > header > button sort-indicator.descending {
-  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevrondown-symbolic");
-  -gtk-icon-size: 12px;
+  -gtk-icon-transform: rotate(-180deg);
 }
 
 .explorer-home-widget > box > title > expander,
@@ -505,9 +508,11 @@ button.explorer-appbar-labelled:disabled {
 }
 
 /* DataGridHeader.xaml: its title is 12 in and semi-bold in the tertiary text colour, and the header's margin is -4
-   (DetailsLayoutPage.xaml): 8 in, where a cell's text is 10 in (DetailsLayoutRowPanel.cs's Padding). */
+   (DetailsLayoutPage.xaml): 8 in, where a cell's text is 10 in (DetailsLayoutRowPanel.cs's Padding); its sort caret
+   ends 12 from the header's end (the Button's Padding 12,12,12,0). */
 .explorer-details > header > button {
   padding-left: 8px;
+  padding-right: 12px;
   color: var(--TextFillColorTertiaryBrush);
   font-weight: 600;
 }

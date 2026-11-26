@@ -60,6 +60,15 @@ def test_the_package_installs_the_program_unit_and_entry() -> None:
     assert 'const INSTALLED: &str = "../share/neodesk/explorer/icons";' in icons
     assert '"$pkgdir/usr/share/neodesk/explorer/icons/hicolor/scalable/actions"' in text
     assert "find hicolor -name '*.png'" in text, "the sections' pictures, at their sizes"
+    # the text face, where the program looks for it, with its licence beside it
+    fonts = (ROOT / "crates" / "neodesk-explorer" / "src" / "fonts.rs").read_text(encoding="utf-8")
+    assert 'pub const INSTALLED: &str = "../share/neodesk/explorer/fonts";' in fonts
+    shipped = [line for line in fonts.splitlines() if line.startswith("pub const FACES:")]
+    assert shipped, "fonts.rs names its faces"
+    for face in re.findall(r'"([^"]+\.ttf)"', shipped[0]):
+        assert (ROOT / "crates" / "neodesk-explorer" / "fonts" / face).is_file(), f"{face} is not in the crate"
+    assert '-t "$pkgdir/usr/share/neodesk/explorer/fonts" crates/neodesk-explorer/fonts/*.ttf' in text
+    assert "crates/neodesk-explorer/fonts/OFL.txt" in text, "the faces' licence goes with them"
 
 
 def test_the_package_claims_no_file_manager_service() -> None:

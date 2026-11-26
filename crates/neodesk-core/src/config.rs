@@ -41,8 +41,28 @@ pub const NOTIFICATION_POSITIONS: &[&str] =
 pub const PREVIEW_FITS: &[&str] = &["fill", "fit", "center", "stretch"];
 /// `[screenshots] sound`: what a screen recording hears (`neodesk.config.SCREENSHOT_SOUNDS`).
 pub const SCREENSHOT_SOUNDS: &[&str] = &["none", "system", "microphone", "both"];
-/// `[explorer] theme`: File Explorer's palette (`neodesk.config.EXPLORER_THEMES`).
-pub const EXPLORER_THEMES: &[&str] = &["dark", "light"];
+/// `[explorer] theme`: File Explorer's palette; "default" follows the desktop's colour scheme (`neodesk.config.EXPLORER_THEMES`).
+pub const EXPLORER_THEMES: &[&str] = &["default", "light", "dark"];
+/// `[explorer] date_format`: how File Explorer says dates (Files' `DateTimeFormats`) (`neodesk.config.EXPLORER_DATE_FORMATS`).
+pub const EXPLORER_DATE_FORMATS: &[&str] = &["application", "system", "universal"];
+/// `[explorer] startup`: what a File Explorer window opened with nothing given shows (`neodesk.config.EXPLORER_STARTUPS`).
+pub const EXPLORER_STARTUPS: &[&str] = &["new-tab", "continue", "pages"];
+/// `[explorer] backdrop`: File Explorer's window backdrop (Files' `BackdropMaterialType`) (`neodesk.config.EXPLORER_BACKDROPS`).
+pub const EXPLORER_BACKDROPS: &[&str] = &["solid", "acrylic", "thin-acrylic", "mica", "mica-alt"];
+/// `[explorer] status_bar_item_count`: how the status bar counts a folder's items (`neodesk.config.EXPLORER_ITEM_COUNTS`).
+pub const EXPLORER_ITEM_COUNTS: &[&str] = &["total", "files-and-folders"];
+/// `[explorer] default_layout`: the layout a folder opens in (`neodesk.config.EXPLORER_LAYOUTS`).
+pub const EXPLORER_LAYOUTS: &[&str] = &["details", "grid"];
+/// `[explorer] default_sort`: what a folder's items are sorted by (`neodesk.config.EXPLORER_SORTS`).
+pub const EXPLORER_SORTS: &[&str] = &["name", "date-modified", "date-created", "size", "type"];
+/// `[explorer] default_sort_priority`: where folders go among files (`neodesk.config.EXPLORER_SORT_PRIORITIES`).
+pub const EXPLORER_SORT_PRIORITIES: &[&str] = &["folders-first", "files-first", "together"];
+/// `[explorer] open_*_with_single_click`: when one click opens (Files' `SingleClickOpenMode`) (`neodesk.config.EXPLORER_SINGLE_CLICKS`).
+pub const EXPLORER_SINGLE_CLICKS: &[&str] = &["never", "touch", "mouse", "always"];
+/// `[explorer] delete_confirmation`: when deleting asks first (`neodesk.config.EXPLORER_DELETE_CONFIRMATIONS`).
+pub const EXPLORER_DELETE_CONFIRMATIONS: &[&str] = &["always", "permanent-only", "never"];
+/// `[explorer] size_format`: sizes in binary (KiB) or decimal (kB) units (`neodesk.config.EXPLORER_SIZE_FORMATS`).
+pub const EXPLORER_SIZE_FORMATS: &[&str] = &["binary", "decimal"];
 
 const FILE_HEADER: &str = "# NeoDesk configuration. NeoDesk Settings rewrites this file; values you edit are kept.";
 /// The lowest glass blur proven to frost (`tests/ui/test_glass.py`, GTK 4.24.1 on Hyprland 0.57.1): 9 px and below
@@ -450,9 +470,45 @@ section! {
 section! {
     /// `[explorer]`: File Explorer (it remembers the choices made in it here).
     ExplorerConfig = "explorer" {
-        theme: String = s("dark"), Kind::Str(Some(EXPLORER_THEMES)), "File Explorer's palette";
+        theme: String = s("dark"), Kind::Str(Some(EXPLORER_THEMES)),
+            "File Explorer's palette (default: the desktop's colour scheme)";
         show_hidden_items: bool = false, Kind::Bool, "Show items with the Hidden attribute in File Explorer";
         show_dot_files: bool = false, Kind::Bool, "Show files whose name starts with a dot in File Explorer";
+        date_format: String = s("application"), Kind::Str(Some(EXPLORER_DATE_FORMATS)), "How File Explorer says dates";
+        startup: String = s("continue"), Kind::Str(Some(EXPLORER_STARTUPS)),
+            "What a File Explorer window opened with nothing given shows";
+        startup_pages: Vec<String> = Vec::new(), Kind::List(None),
+            "The pages it shows then, when startup is 'pages' (folders, or Home)";
+        open_tab_in_existing_window: bool = true, Kind::Bool,
+            "Folders opened from other apps open as tabs of the File Explorer window";
+        show_quick_access_widget: bool = true, Kind::Bool, "Show Quick access on File Explorer's Home";
+        show_drives_widget: bool = true, Kind::Bool, "Show Drives on File Explorer's Home";
+        show_favorites_widget: bool = true, Kind::Bool, "Show Favorites on File Explorer's Home";
+        backdrop: String = s("mica-alt"), Kind::Str(Some(EXPLORER_BACKDROPS)), "File Explorer's window backdrop";
+        show_status_bar: bool = true, Kind::Bool, "Show File Explorer's status bar";
+        status_bar_item_count: String = s("total"), Kind::Str(Some(EXPLORER_ITEM_COUNTS)),
+            "How the status bar counts items";
+        default_layout: String = s("details"), Kind::Str(Some(EXPLORER_LAYOUTS)),
+            "The layout File Explorer opens folders in";
+        default_sort: String = s("name"), Kind::Str(Some(EXPLORER_SORTS)), "What File Explorer sorts items by";
+        default_sort_descending: bool = false, Kind::Bool, "Sort in descending order";
+        default_sort_priority: String = s("folders-first"), Kind::Str(Some(EXPLORER_SORT_PRIORITIES)),
+            "Where folders go among files";
+        details_auto_size_columns: bool = false, Kind::Bool, "Fit Details' columns to their content";
+        show_size_column: bool = true, Kind::Bool, "Show Details' Size column";
+        show_type_column: bool = true, Kind::Bool, "Show Details' Type column";
+        show_date_column: bool = true, Kind::Bool, "Show Details' Date modified column";
+        show_date_created_column: bool = false, Kind::Bool, "Show Details' Date created column";
+        show_file_extensions: bool = true, Kind::Bool, "Show extensions for known file types";
+        show_thumbnails: bool = true, Kind::Bool, "Show thumbnails in File Explorer";
+        open_files_with_single_click: String = s("touch"), Kind::Str(Some(EXPLORER_SINGLE_CLICKS)),
+            "When one click opens a file";
+        open_folders_with_single_click: String = s("touch"), Kind::Str(Some(EXPLORER_SINGLE_CLICKS)),
+            "When one click opens a folder";
+        delete_confirmation: String = s("always"), Kind::Str(Some(EXPLORER_DELETE_CONFIRMATIONS)),
+            "When deleting asks first";
+        show_file_extension_warning: bool = true, Kind::Bool, "Warn before a file's extension is changed";
+        size_format: String = s("binary"), Kind::Str(Some(EXPLORER_SIZE_FORMATS)), "Sizes in binary or decimal units";
     }
 }
 

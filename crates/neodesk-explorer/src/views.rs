@@ -10,10 +10,10 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use neodesk_explorer_core::dates::{self, Moment};
+use neodesk_explorer_core::dates::Moment;
 use neodesk_explorer_core::item::{Item, THUMBNAIL_ATTRIBUTES, thumbnail_path};
 use neodesk_explorer_core::options::SortOption;
-use neodesk_explorer_core::size::{self, SizeUnit};
+use neodesk_explorer_core::size;
 
 use crate::clock::{self, Clock};
 use crate::model::item_of;
@@ -35,8 +35,6 @@ pub const SMALLEST_ROW: i32 = 32;
 pub const GRID_TILE_WIDTH: i32 = 220;
 /// The width the Grid is taken to have before it is sized.
 const GRID_WIDTH_UNSIZED: i32 = 1024;
-/// The size unit Files shows by default (Settings › Files & folders: binary).
-pub const SIZE_UNIT: SizeUnit = SizeUnit::Binary;
 
 /// Which columns a folder shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,13 +75,17 @@ pub fn wraps(label: &gtk::Label) {
 }
 
 fn date(value: Option<i64>, now: Moment) -> String {
-    value.map(|v| dates::short_label(now, Moment::local(v))).unwrap_or_default()
+    value.map(|v| crate::display::date(now, Moment::local(v))).unwrap_or_default()
 }
 
 /// Files' Size column: empty for folders.
 #[must_use]
 pub fn size_text(item: &Item) -> String {
-    if item.is_dir { String::new() } else { size::size_string(i64::try_from(item.size).unwrap_or(i64::MAX), SIZE_UNIT) }
+    if item.is_dir {
+        String::new()
+    } else {
+        size::size_string(i64::try_from(item.size).unwrap_or(i64::MAX), crate::display::size_unit())
+    }
 }
 
 const NAME_WIDTH: i32 = 280;
@@ -98,7 +100,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
     let name = Column {
         title: strings::NAME,
         sort: SortOption::Name,
-        text: |i, _| i.name.clone(),
+        text: |i, _| crate::display::name(i),
         when: None,
         expand: true,
         width: NAME_WIDTH,
@@ -255,9 +257,9 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
         } else {
             image.remove_css_class("explorer-shortcut");
         }
-        label.set_text(&item.name);
+        label.set_text(&crate::display::name(&item));
         cell.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
-        list_item.set_accessible_label(&item.name);
+        list_item.set_accessible_label(&crate::display::name(&item));
         rename_in_place(&label, list_item, &weak, &item);
     });
     factory
@@ -389,20 +391,45 @@ pub fn details<H: RowHost>(
     view.set_show_row_separators(false);
     view.update_property(&[gtk::accessible::Property::Label(strings::DETAILS)]);
     let mut made = Vec::new();
-    for (index, column) in columns(kind).into_iter().enumerate() {
+    let shown = crate::display::now();
+    let (dates, types, sizes) = shown.columns;
+    let wanted = |column: &Column| match column.sort {
+        SortOption::DateModified => dates,
+        SortOption::FileType => types,
+        SortOption::Size => sizes,
+        _ => true,
+    };
+    for (index, column) in columns(kind).into_iter().filter(wanted).enumerate() {
         let factory =
             if index == 0 { name_factory(host, DETAILS_ICON) } else { text_factory(host, column.text, column.when) };
         let made_column = gtk::ColumnViewColumn::new(Some(column.title), Some(factory));
         made_column.set_resizable(true);
-        made_column.set_expand(column.expand);
-        made_column.set_fixed_width(column.width);
+        // fitted, a column is as wide as what it shows (-1: its content's width), the name's too
+        made_column.set_expand(column.expand && !shown.fit_columns);
+        made_column.set_fixed_width(if shown.fit_columns { -1 } else { column.width });
         // A sorter makes the header clickable; the order itself is Files' and comes from the model.
         made_column.set_sorter(Some(&gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal)));
         view.append_column(&made_column);
         made.push((made_column, column.sort));
     }
+    titles_fill_their_headers(&view);
     (view, made)
 }
+
+/// `DataGridHeader.xaml`: a column's title takes the header's width (its `*` column) and the sort caret its end (an
+/// `Auto` column). GTK's column title packs its text and caret together at the start, the caret touching the text.
+fn titles_fill_their_headers(view: &gtk::ColumnView) {
+    let Some(header) = view.first_child() else { return };
+    for title in std::iter::successors(header.first_child(), gtk::Widget::next_sibling) {
+        let Some(row) = title.first_child() else { continue };
+        for part in std::iter::successors(row.first_child(), gtk::Widget::next_sibling) {
+            part.set_hexpand(part.css_name() != SORT_CARET);
+        }
+    }
+}
+
+/// GTK's name for a column title's sort caret.
+const SORT_CARET: &str = "sort-indicator";
 
 /// The most Grid columns `width` holds. GTK keeps 30 rows of `max_columns` tiles made around the visible place whatever
 /// the real number of columns, so this must be a real bound: unbounded, the Grid made a tile for every item of a
@@ -467,12 +494,12 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
         let Some(image) = tile.first_child().and_downcast::<gtk::Image>() else { return };
         let Some(label) = image.next_sibling().and_downcast::<gtk::Label>() else { return };
         image.set_from_gicon(&icon_for(&item));
-        if !item.is_dir {
+        if !item.is_dir && crate::display::thumbnails() {
             show_thumbnail(&image, list_item, &item);
         }
-        label.set_text(&item.name);
+        label.set_text(&crate::display::name(&item));
         tile.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
-        list_item.set_accessible_label(&item.name);
+        list_item.set_accessible_label(&crate::display::name(&item));
         rename_in_place(&label, list_item, &weak, &item);
     });
     let view = gtk::GridView::new(Some(selection.clone()), Some(factory));

@@ -85,13 +85,15 @@ CAPTIONS = {
     "close": "assets/Dismiss/SVG/ic_fluent_dismiss_16_regular.svg",
 }
 # Segoe glyphs Files' controls draw beside the caption buttons: the breadcrumb chevron (E76C) and ellipsis (E712), the
-# chevrons of a section, a column and a choice (E70D, E70E), and
+# chevrons of a section and a choice (E70D, E70E), a column's sort caret (DataGridHeader.xaml's EDDB, CaretUpSolid8,
+# turned half round when descending), and
 # the menu commands' that have no ThemedIcon: Refresh (E72C), Folder (E8B7), File (E7C3), Open file location (E8DA),
 # Open in Terminal (E756) and Layout (E8A9).
 GLYPHS = {
     "chevron": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg",
     "chevrondown": "assets/Chevron Down/SVG/ic_fluent_chevron_down_12_regular.svg",
     "chevronup": "assets/Chevron Up/SVG/ic_fluent_chevron_up_12_regular.svg",
+    "caretup": "assets/Caret Up/SVG/ic_fluent_caret_up_12_filled.svg",
     "more": "assets/More Horizontal/SVG/ic_fluent_more_horizontal_16_regular.svg",
     "refresh": "assets/Arrow Clockwise/SVG/ic_fluent_arrow_clockwise_16_regular.svg",
     "folder": "assets/Folder/SVG/ic_fluent_folder_16_regular.svg",
