@@ -447,12 +447,25 @@ section! {
     }
 }
 
+/// `[explorer] status_bar_item_count` (Files' `StatusBarItemCountFormat`).
+pub const ITEM_COUNT_FORMATS: &[&str] = &["total", "files_and_folders"];
+
 section! {
     /// `[explorer]`: File Explorer (it remembers the choices made in it here).
     ExplorerConfig = "explorer" {
         theme: String = s("dark"), Kind::Str(Some(EXPLORER_THEMES)), "File Explorer's palette";
         show_hidden_items: bool = false, Kind::Bool, "Show items with the Hidden attribute in File Explorer";
         show_dot_files: bool = false, Kind::Bool, "Show files whose name starts with a dot in File Explorer";
+        show_pinned_section: bool = true, Kind::Bool, "Show the Pinned section in File Explorer's sidebar";
+        show_favorites_section: bool = true, Kind::Bool, "Show the Favorites section in File Explorer's sidebar";
+        show_drives_section: bool = true, Kind::Bool, "Show the Drives section in File Explorer's sidebar";
+        pinned_section_expanded: bool = true, Kind::Bool, "The Pinned section is open in File Explorer's sidebar";
+        favorites_section_expanded: bool = true, Kind::Bool, "The Favorites section is open in File Explorer's sidebar";
+        drives_section_expanded: bool = true, Kind::Bool, "The Drives section is open in File Explorer's sidebar";
+        status_bar_item_count: String = s("total"), Kind::Str(Some(ITEM_COUNT_FORMATS)),
+            "What File Explorer's status bar counts: all items, or files and folders";
+        open_tab_in_existing_window: bool = true, Kind::Bool,
+            "A folder opened from elsewhere is a new tab in File Explorer's window, not a new window";
     }
 }
 

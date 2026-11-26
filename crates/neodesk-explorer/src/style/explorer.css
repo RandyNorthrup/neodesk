@@ -475,9 +475,14 @@ button.explorer-appbar-labelled:disabled {
   font-weight: var(--sidebar-section-label-weight);
 }
 
-.explorer-sidebar-header > image:last-child {
+.explorer-sidebar-header > .explorer-sidebar-chevron {
   -gtk-icon-size: var(--sidebar-item-chevron-size);
   color: var(--sidebar-item-chevron-foreground);
+}
+
+/* FlatSidebarItem.SectionGapMargin: 12 more above a section that follows an open one. */
+.explorer-sidebar > row.explorer-sidebar-gap {
+  margin-top: 14px;
 }
 
 /* ── Details and Grid (DetailsLayoutPage.xaml, GridLayoutPage.xaml) ─────────────────────────────────────────────── */
@@ -570,6 +575,13 @@ button.explorer-appbar-labelled:disabled {
 .explorer-name-cell > entry {
   margin: var(--details-name-padding);
   font-size: var(--details-name-font-size);
+}
+
+/* RectangleSelection's rectangle (DetailsLayoutPage.xaml's SelectionRectangle): the accent at half opacity, edged
+   with its first light shade. */
+window.explorer rubberband {
+  background: alpha(var(--details-rubber-band-fill), var(--details-rubber-band-opacity));
+  border: 1px solid var(--details-rubber-band-stroke);
 }
 
 /* The rename box: WinUI's TextBox with the keyboard, filled as Files fills it (no higher than its row in Details). */
@@ -669,6 +681,34 @@ window.explorer button.explorer-menu-item:disabled {
   color: var(--MenuFlyoutItemKeyboardAcceleratorTextForeground);
 }
 
+/* FastContextFlyout's primary row: PrimaryCommandMenuFlyoutItemTemplate's Margin="4,2"; PrimaryCommandButtonStyle
+   (38 by 38, corner 4, transparent; the menu item's pointer-over and pressed fills; Opacity 0.4 when disabled). */
+.explorer-menu-primary {
+  margin: 2px 4px;
+}
+
+window.explorer button.explorer-menu-primary-button {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--MenuFlyoutItemForeground);
+}
+
+window.explorer button.explorer-menu-primary-button:hover,
+window.explorer button.explorer-menu-primary-button:focus-visible {
+  background: var(--MenuFlyoutItemBackgroundPointerOver);
+}
+
+window.explorer button.explorer-menu-primary-button:active {
+  background: var(--MenuFlyoutItemBackgroundPressed);
+}
+
+window.explorer button.explorer-menu-primary-button:disabled {
+  opacity: 0.4;
+}
+
 .explorer-menu-separator {
   background: var(--MenuFlyoutSeparatorBackground);
   margin: var(--MenuFlyoutSeparatorThemePadding);
@@ -720,6 +760,75 @@ window.explorer-dialog {
 
 .explorer-dialog-body {
   border-spacing: var(--ContentDialogButtonSpacing);
+}
+
+/* AddItemDialog.xaml: the list is the ListView's (no fill of its own); each kind's second line Foreground="Gray". */
+.explorer-add-item-list {
+  background: transparent;
+}
+
+.explorer-add-item-list > row {
+  border-radius: var(--ControlCornerRadius);
+  padding: 0 12px;
+}
+
+.explorer-add-item-list > row:hover {
+  background: var(--SubtleFillColorSecondaryBrush);
+}
+
+/* GetFor_CreateItemDialog's TextBox: WinUI's TextBox (fill, corner, elevation border; the accent line with the
+   keyboard). */
+window.explorer-dialog entry.explorer-dialog-text {
+  min-height: var(--TextControlThemeMinHeight);
+  padding: var(--TextControlThemePadding);
+  border-radius: var(--ControlCornerRadius);
+  border-style: solid;
+  border-width: var(--TextControlBorderThemeThickness);
+  border-image: var(--TextControlElevationBorderBrush) 1;
+  background: var(--TextControlBackground);
+  color: var(--TextControlForeground);
+}
+
+window.explorer-dialog entry.explorer-dialog-text:hover {
+  background: var(--TextControlBackgroundPointerOver);
+}
+
+window.explorer-dialog entry.explorer-dialog-text:focus-within {
+  border-width: var(--TextControlBorderThemeThicknessFocused);
+  border-image: var(--TextControlBorderBrushFocused) 1;
+  /* WORKAROUND: TextControlBackgroundFocused is not in the generated sheet yet (only Files' per-page values); the
+     resting fill stays until it is */
+  color: var(--TextControlForegroundFocused);
+}
+
+/* ContentDialog's buttons that cannot be pressed (Create before a valid name): WinUI's Disabled states. */
+/* WORKAROUND: ButtonBackgroundDisabled is not in the generated sheet yet; the resting fill stays until it is. */
+window.explorer-dialog button.text-button:disabled {
+  color: var(--ButtonForegroundDisabled);
+}
+
+window.explorer-dialog button.text-button.suggested-action:disabled {
+  background: var(--AccentButtonBackgroundDisabled);
+  color: var(--AccentButtonForegroundDisabled);
+}
+
+/* The invalid-name TeachingTip (GetFor_CreateItemDialog): its title alone, below the name box. */
+window.explorer popover.explorer-teaching-tip > contents,
+window.explorer popover.explorer-teaching-tip > arrow {
+  background: var(--TeachingTipBackgroundBrush);
+  border: var(--TeachingTipBorderThickness) solid var(--TeachingTipBorderBrush);
+}
+
+window.explorer popover.explorer-teaching-tip > contents {
+  border-radius: var(--OverlayCornerRadius);
+  padding: var(--TeachingTipContentMargin);
+  color: var(--TeachingTipTitleForegroundBrush);
+  font-weight: 600;
+}
+
+/* WORKAROUND: Files types Gray (#808080), which no generated value is: the secondary text colour stands in. */
+.explorer-add-item-subheader {
+  color: var(--TextFillColorSecondaryBrush);
 }
 
 .explorer-dialog-buttons {

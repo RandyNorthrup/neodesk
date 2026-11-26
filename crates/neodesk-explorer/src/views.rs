@@ -387,6 +387,7 @@ pub fn details<H: RowHost>(
     view.set_reorderable(true);
     view.set_show_column_separators(false);
     view.set_show_row_separators(false);
+    view.set_enable_rubberband(true); // RectangleSelection (VIEW-17)
     view.update_property(&[gtk::accessible::Property::Label(strings::DETAILS)]);
     let mut made = Vec::new();
     for (index, column) in columns(kind).into_iter().enumerate() {
@@ -477,6 +478,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
     });
     let view = gtk::GridView::new(Some(selection.clone()), Some(factory));
     view.add_css_class("explorer-grid");
+    view.set_enable_rubberband(true); // RectangleSelection (VIEW-17)
     view.set_max_columns(columns_that_fit(GRID_WIDTH_UNSIZED)); // until it is sized (Tab::fit_columns)
     view.update_property(&[gtk::accessible::Property::Label(strings::GRID)]);
     view

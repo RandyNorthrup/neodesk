@@ -309,6 +309,189 @@ pub fn tell(parent: &gtk::Window, title: &str, message: &str) {
     let _ = message_over(parent, title, message); // it closes itself
 }
 
+/// One kind of new item in "Create a new item": its icon, name and what it makes.
+pub struct NewKind {
+    /// Its icon.
+    pub icon: gio::Icon,
+    /// Its name ("Folder", "Text Document").
+    pub header: String,
+    /// What it makes ("Creates an empty folder", ".txt").
+    pub subheader: String,
+}
+
+/// `AddItemDialog.xaml` (Ctrl+Shift+I): "Create a new item", "Choose a type for this new item below", then a list
+/// 400 wide of the kinds, each 50 high (a 24 px icon, its name, and in grey what it makes); choosing one closes it.
+pub fn add_item(parent: &gtk::Window, kinds: &[NewKind], done: impl Fn(usize) + 'static) {
+    let body = gtk::Box::new(gtk::Orientation::Vertical, ADD_ROW_SPACING);
+    let description = gtk::Label::new(Some(strings::CHOOSE_A_TYPE));
+    description.set_xalign(0.0);
+    body.append(&description);
+    let list = gtk::ListBox::new();
+    list.add_css_class("explorer-add-item-list");
+    list.set_size_request(ADD_LIST_WIDTH, -1);
+    list.set_halign(gtk::Align::Start);
+    list.set_activate_on_single_click(true);
+    for kind in kinds {
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        line.set_size_request(-1, ADD_ROW_HEIGHT);
+        let image = gtk::Image::from_gicon(&kind.icon);
+        image.set_pixel_size(ADD_ICON);
+        image.set_margin_end(ADD_ICON_GAP);
+        line.append(&image);
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        words.set_valign(gtk::Align::Center);
+        let header = gtk::Label::new(Some(&kind.header));
+        header.set_xalign(0.0);
+        let subheader = gtk::Label::new(Some(&kind.subheader));
+        subheader.set_xalign(0.0);
+        subheader.add_css_class("explorer-add-item-subheader");
+        words.append(&header);
+        words.append(&subheader);
+        line.append(&words);
+        let row = gtk::ListBoxRow::builder().child(&line).build();
+        row.update_property(&[gtk::accessible::Property::Label(&kind.header)]);
+        list.append(&row);
+    }
+    let window = dialog(parent, strings::CREATE_A_NEW_ITEM, body.upcast_ref(), &[(strings::CANCEL, false)], |_| {});
+    body.append(&list);
+    let closing = window.downgrade();
+    list.connect_row_activated(move |_, row| {
+        let Ok(index) = usize::try_from(row.index()) else { return };
+        if let Some(window) = closing.upgrade() {
+            window.close();
+        }
+        done(index);
+    });
+    // AddItemDialog_Loaded: the list has the keyboard
+    if let Some(first) = list.row_at_index(0) {
+        first.grab_focus();
+    }
+}
+
+/// `AddItemDialog.xaml`'s list: 400 wide, rows 50 high, 24 px icons 10 from the text; the grid's `RowSpacing` 25.
+const ADD_LIST_WIDTH: i32 = 400;
+const ADD_ROW_HEIGHT: i32 = 50;
+const ADD_ICON: i32 = 24;
+const ADD_ICON_GAP: i32 = 10;
+const ADD_ROW_SPACING: i32 = 25;
+/// `DynamicDialog.xaml`: `RowSpacing` 20; `GetFor_CreateItemDialog`'s box: `MinWidth` 300.
+const NAME_ROW_SPACING: i32 = 20;
+const NAME_WIDTH: i32 = 300;
+
+/// `DynamicDialogFactory.GetFor_CreateItemDialog`: "Create new {kind}", "Enter an item name", and a name box; Create
+/// can be pressed only for a name `valid` allows, and an invalid one is pointed out (its `TeachingTip`).
+pub fn name_item(
+    parent: &gtk::Window,
+    kind: &str,
+    valid: impl Fn(&str) -> bool + 'static,
+    done: impl Fn(String) + 'static,
+) {
+    let body = gtk::Box::new(gtk::Orientation::Vertical, NAME_ROW_SPACING);
+    let subtitle = gtk::Label::new(Some(strings::ENTER_AN_ITEM_NAME));
+    subtitle.set_xalign(0.0);
+    body.append(&subtitle);
+    let entry = gtk::Entry::builder().placeholder_text(strings::ENTER_AN_ITEM_NAME).build();
+    entry.set_size_request(NAME_WIDTH, -1);
+    entry.add_css_class("explorer-dialog-text");
+    entry.update_property(&[gtk::accessible::Property::Label(strings::ENTER_AN_ITEM_NAME)]);
+    body.append(&entry);
+    let warning = gtk::Popover::builder().autohide(false).has_arrow(true).position(gtk::PositionType::Bottom).build();
+    warning.set_child(Some(&gtk::Label::new(Some(strings::INVALID_FILENAME))));
+    warning.add_css_class("explorer-teaching-tip");
+    warning.set_parent(&entry);
+    let title = strings::with_texts(strings::CREATE_NEW_ITEM, &[kind]);
+    let typed = entry.downgrade();
+    let window = dialog(
+        parent,
+        &title,
+        body.upcast_ref(),
+        &[(strings::CREATE, true), (strings::CANCEL, false)],
+        move |pressed| {
+            if pressed == Some(0)
+                && let Some(entry) = typed.upgrade()
+            {
+                done(entry.text().to_string());
+            }
+        },
+    );
+    let create = button_labelled(&window, strings::CREATE);
+    let valid = Rc::new(valid);
+    let check = {
+        let (create, warning, valid) = (create.clone(), warning.downgrade(), Rc::clone(&valid));
+        move |entry: &gtk::Entry| {
+            let text = entry.text();
+            let ok = valid(&text);
+            if let Some(create) = &create {
+                create.set_sensitive(ok);
+            }
+            if let Some(warning) = warning.upgrade() {
+                if !ok && !text.is_empty() { warning.popup() } else { warning.popdown() }
+            }
+        }
+    };
+    check(&entry);
+    entry.connect_changed(check);
+    entry.connect_activate(move |_| {
+        if let Some(create) = create.as_ref().filter(|c| c.is_sensitive()) {
+            create.emit_clicked();
+        }
+    });
+    let weak = warning.downgrade();
+    entry.connect_destroy(move |_| {
+        if let Some(warning) = weak.upgrade() {
+            warning.unparent();
+        }
+    });
+    // DisplayControlOnLoaded: the name box has the keyboard, after the default button took it
+    let focus = entry.downgrade();
+    window.connect_map(move |_| {
+        if let Some(entry) = focus.upgrade() {
+            entry.grab_focus();
+        }
+    });
+    entry.grab_focus();
+}
+
+/// The button of the dialog `window` labelled `label`.
+fn button_labelled(window: &gtk::Window, label: &str) -> Option<gtk::Button> {
+    let mut stack: Vec<gtk::Widget> = window.child().into_iter().collect();
+    while let Some(widget) = stack.pop() {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>().filter(|b| b.label().as_deref() == Some(label)) {
+            return Some(button.clone());
+        }
+        stack.extend(std::iter::successors(widget.first_child(), gtk::Widget::next_sibling));
+    }
+    None
+}
+
+/// `FileTooLargeDialog.xaml`: `title`, and the paths in a list (300 high at most), with an OK button.
+pub fn tell_paths(parent: &gtk::Window, title: &str, paths: &[String]) {
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    list.add_css_class("explorer-dialog-paths");
+    for path in paths {
+        let line = message_body(path);
+        line.add_css_class("explorer-dialog-path");
+        // the TextBlock's Padding="4" (a label has no padding of its own outside the stylesheet)
+        line.set_margin_top(PATH_PADDING);
+        line.set_margin_bottom(PATH_PADDING);
+        line.set_margin_start(PATH_PADDING);
+        line.set_margin_end(PATH_PADDING);
+        list.append(&line);
+    }
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(PATHS_HIGH)
+        .child(&list)
+        .build();
+    let _ = dialog(parent, title, scroller.upcast_ref(), &[(strings::OK, true)], |_| {});
+}
+
+/// `FileTooLargeDialog.xaml`'s list: `MaxHeight="300"`.
+const PATHS_HIGH: i32 = 300;
+/// `FileTooLargeDialog.xaml`'s lines: `Padding="4"`.
+const PATH_PADDING: i32 = 4;
+
 /// [`tell`], the message kept so that it can say something else.
 pub fn message_over(parent: &gtk::Window, title: &str, message: &str) -> Message {
     let body = message_body(message);

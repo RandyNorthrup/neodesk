@@ -35,6 +35,7 @@ BUS_LAUNCHER = "/usr/lib/at-spi-bus-launcher"
 REGISTRY = "/usr/lib/at-spi2-registryd"
 GRIM, SWAYMSG, HYPRCTL = "/usr/bin/grim", "/usr/bin/swaymsg", "/usr/bin/hyprctl"
 INPUT = BINARY.parent / "examples" / "test_input"  # one virtual keyboard and pointer for the whole session
+DRAG_STEP_S = 0.03  # between the moves of a drag: GTK sees each as motion
 READY_TIMEOUT_S = 15.0
 REQUEST_TIMEOUT_S = 10.0
 POLL_S = 0.05
@@ -224,6 +225,22 @@ class Shell:
         self.pointer(x, y)
         self._input(f"press {button}")
         self._input(f"release {button}")
+
+    def drag(self, start: tuple[float, float], end: tuple[float, float], steps: int = 8, held: str = "") -> None:
+        """Press the left button at ``start``, move to ``end`` in ``steps`` and let go.
+
+        ``held`` (ctrl, shift, alt…) is held all along.
+        """
+        self.pointer(*start)
+        if held:
+            self._input(f"hold {held}")
+        self._input("press left")
+        for step in range(1, steps + 1):
+            self.pointer(start[0] + (end[0] - start[0]) * step / steps, start[1] + (end[1] - start[1]) * step / steps)
+            time.sleep(DRAG_STEP_S)
+        self._input("release left")
+        if held:
+            self._input("hold none")
 
     def _input(self, line: str) -> None:
         assert self.input.stdin is not None

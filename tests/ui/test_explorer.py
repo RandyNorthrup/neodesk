@@ -225,7 +225,8 @@ def test_the_palette_and_hidden_items_are_remembered(tmp_path: Path) -> None:
         assert explorer.act("Show dot files", "menu item")
         assert explorer.wait(lambda: row(explorer, ".dotted") is not None)
         kept = tomllib.loads((explorer.home / config).read_text(encoding="utf-8"))["explorer"]
-        assert kept == {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
+        chosen = {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
+        assert {key: kept[key] for key in chosen} == chosen
         home = explorer.home
     again = tmp_path / "again"
     (again / "home" / config.parent).mkdir(parents=True)
@@ -259,8 +260,8 @@ def test_renaming_in_place_works_in_every_layout(tmp_path: Path, layout: str) ->
         )
         for made, way in (("New file", "Return"), ("Second", "Escape")):
             assert explorer.act("New")
-            assert explorer.wait(lambda: explorer.has("New file", "menu item"))
-            assert explorer.act("New file", "menu item")
+            assert explorer.wait(lambda: explorer.has("File", "menu item"))
+            assert explorer.act("File", "menu item")
             assert explorer.wait(lambda: explorer.editing("New file")), "the new file is renamed in place"
             time.sleep(FOCUS_SETTLES_S)  # the closing menu does not take the keyboard from it
             assert explorer.editing("New file")
@@ -572,18 +573,24 @@ def test_menus_work_from_the_keyboard(tmp_path: Path) -> None:
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
         select(explorer, "notes")
         explorer.key("F10", "shift")
-        assert explorer.wait(lambda: focused(explorer)[1] == "Open")
+        # the primary row of icons is the first item: its first button has the keyboard (FastContextFlyout)
+        assert explorer.wait(lambda: focused(explorer) == ("button", "Cut")), focused(explorer)
+        explorer.key("Right")
+        assert explorer.wait(lambda: focused(explorer) == ("button", "Copy")), "Right goes along the row"
+        explorer.key("Left")
+        assert explorer.wait(lambda: focused(explorer) == ("button", "Cut"))
         names = [focused(explorer)[1]]
         for _ in range(20):
             explorer.key("Down")
             names.append(focused(explorer)[1])
-            if names[-1] == "Open":
+            if names[-1] == "Cut":
                 break
         shown = [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "menu item"]
-        assert names[:-1] == shown, "Down goes through every item and round to the first"
+        assert names[1:-1] == shown, "Down goes through every item and round to the row"
         explorer.key("Up")
         assert focused(explorer)[1] == shown[-1]
         explorer.key("Home")
+        explorer.key("Down")
         explorer.key("Down")
         assert focused(explorer)[1] == "Open with"
         explorer.key("Right")
@@ -595,7 +602,7 @@ def test_menus_work_from_the_keyboard(tmp_path: Path) -> None:
         # an action only a menu has: Add to Favorites
         select(explorer, "notes")
         explorer.key("F10", "shift")
-        assert explorer.wait(lambda: focused(explorer)[1] == "Open")
+        assert explorer.wait(lambda: focused(explorer)[1] == "Cut")
         down_to(explorer, "Add to Favorites")
         explorer.key("Return")
         assert explorer.wait(lambda: explorer.has("notes.md", "list item")), "it is in the sidebar"
@@ -704,7 +711,7 @@ def test_sorting_and_the_window_from_the_keyboard(tmp_path: Path) -> None:
         assert explorer.wait(lambda: selected() == 0)
         choose("Layout", "Grid")
         assert explorer.wait(lambda: shows(explorer, "explorer-grid-tile"))
-        choose("New", "New file")
+        choose("New", "File")
         documents = explorer.home / "Documents"
         assert explorer.wait(lambda: any(p.is_file() and "New" in p.name for p in documents.iterdir()))
         explorer.key("Escape")

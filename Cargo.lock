@@ -1210,6 +1210,7 @@ name = "neodesk-explorer-core"
 version = "0.1.0-dev.0"
 dependencies = [
  "gio",
+ "gio-unix",
  "glib",
  "icu_casemap",
  "icu_collator",

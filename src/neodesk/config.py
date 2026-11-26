@@ -194,6 +194,7 @@ class ScreenshotsConfig:
 
 
 EXPLORER_THEMES = ("dark", "light")
+ITEM_COUNT_FORMATS = ("total", "files_and_folders")  # Files' StatusBarItemCountFormat
 
 
 @dataclass(frozen=True)
@@ -203,6 +204,22 @@ class ExplorerConfig:
     theme: str = _setting("dark", "File Explorer's palette", choices=EXPLORER_THEMES)
     show_hidden_items: bool = _setting(False, "Show items with the Hidden attribute in File Explorer")  # noqa: FBT003
     show_dot_files: bool = _setting(False, "Show files whose name starts with a dot in File Explorer")  # noqa: FBT003
+    show_pinned_section: bool = _setting(default=True, doc="Show the Pinned section in File Explorer's sidebar")
+    show_favorites_section: bool = _setting(default=True, doc="Show the Favorites section in File Explorer's sidebar")
+    show_drives_section: bool = _setting(default=True, doc="Show the Drives section in File Explorer's sidebar")
+    pinned_section_expanded: bool = _setting(default=True, doc="The Pinned section is open in File Explorer's sidebar")
+    favorites_section_expanded: bool = _setting(
+        default=True, doc="The Favorites section is open in File Explorer's sidebar"
+    )
+    drives_section_expanded: bool = _setting(default=True, doc="The Drives section is open in File Explorer's sidebar")
+    status_bar_item_count: str = _setting(
+        "total",
+        "What File Explorer's status bar counts: all items, or files and folders",
+        choices=ITEM_COUNT_FORMATS,
+    )
+    open_tab_in_existing_window: bool = _setting(
+        default=True, doc="A folder opened from elsewhere is a new tab in File Explorer's window, not a new window"
+    )
 
 
 @dataclass(frozen=True)

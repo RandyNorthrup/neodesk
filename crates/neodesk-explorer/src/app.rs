@@ -198,6 +198,15 @@ impl Explorer {
                 Target::Missing(_) => missing.push(file),
             }
         }
+        // OpenTabInExistingInstance (WIN-03): each is a new tab of the last window, brought forward
+        let existing = self.services.open_in_existing.then(|| self.windows.borrow().last().cloned()).flatten();
+        if let Some(window) = existing.filter(|_| !places.is_empty()) {
+            for (place, select) in places {
+                window.show_place(place, select);
+            }
+            window.restore();
+            return self.tell_missing(&missing, Some(&window));
+        }
         let mut places = places.into_iter();
         let window = places.next().map(|(place, select)| {
             let window = self.open_window(Vec::new(), started);
