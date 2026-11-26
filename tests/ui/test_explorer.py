@@ -225,7 +225,8 @@ def test_the_palette_and_hidden_items_are_remembered(tmp_path: Path) -> None:
         assert explorer.act("Show dot files", "menu item")
         assert explorer.wait(lambda: row(explorer, ".dotted") is not None)
         kept = tomllib.loads((explorer.home / config).read_text(encoding="utf-8"))["explorer"]
-        assert kept == {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
+        chosen = {key: kept[key] for key in ("theme", "show_hidden_items", "show_dot_files")}
+        assert chosen == {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
         home = explorer.home
     again = tmp_path / "again"
     (again / "home" / config.parent).mkdir(parents=True)

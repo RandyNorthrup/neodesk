@@ -120,10 +120,14 @@ window.explorer dropdown arrow {
 /* DataGridHeader.xaml: the sort caret (EDDB, CaretUpSolid8) is at the header's end, in the tertiary text colour, and
    turns half round in 0.2 s when the order turns (its SortStates' DoubleAnimation). */
 .explorer-details > header > button sort-indicator {
-  -gtk-icon-source: -gtk-icontheme("explorer-glyph-caretup-symbolic");
   -gtk-icon-size: 12px;
   -gtk-icon-transform: rotate(0deg);
   transition: -gtk-icon-transform 200ms linear;
+}
+
+.explorer-details > header > button sort-indicator.ascending,
+.explorer-details > header > button sort-indicator.descending {
+  -gtk-icon-source: -gtk-icontheme("explorer-glyph-caretup-symbolic");
 }
 
 .explorer-details > header > button sort-indicator.descending {

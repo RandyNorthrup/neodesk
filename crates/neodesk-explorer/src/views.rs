@@ -424,6 +424,12 @@ fn titles_fill_their_headers(view: &gtk::ColumnView) {
         let Some(row) = title.first_child() else { continue };
         for part in std::iter::successors(row.first_child(), gtk::Widget::next_sibling) {
             part.set_hexpand(part.css_name() != SORT_CARET);
+            // the title at the start of the width it now takes, as the header's TextBlock is
+            if let Some(label) = part.downcast_ref::<gtk::Label>() {
+                label.set_xalign(0.0);
+            } else if let Some(inscription) = part.downcast_ref::<gtk::Inscription>() {
+                inscription.set_xalign(0.0);
+            }
         }
     }
 }

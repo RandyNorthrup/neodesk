@@ -378,7 +378,8 @@ def sidebar(c: Check) -> None:
     margin = c.spec.sides("sidebar-items-margin")
     c.size("sidebar items' margin", items.x - pane.x, margin[3])
     c.size("sidebar padding", items.y - pane.y, c.spec.sides("sidebar-scroller-padding")[0])
-    rows = [b for b in s.boxes if b.data["node"] == "row" and b.x < pane.right]
+    footer = s.one("explorer-sidebar-footer")  # Settings, below the scrolled list (SB-15)
+    rows = [b for b in s.boxes if b.data["node"] == "row" and b.x < pane.right and b.y < footer.y]
     pitch = c.spec.px("sidebar-item-height") + sum(c.spec.sides("sidebar-item-margin")[::2])
     for a, b in pairwise(rows):
         c.px("sidebar row height", a.h, "sidebar-item-height")
@@ -455,6 +456,7 @@ def details(c: Check) -> None:
     sorted_by = s.node(header, "button")
     caret = next(b for b in s.below(sorted_by) if b.data["node"] == "sort-indicator" and b.w > 0)
     c.size("the sort caret at its header's end, not touching the title", sorted_by.right - caret.right, HEADER_END)
+    c.size("a title's text at its start, as wide as its header is", ink(c.explorer, title, c.scale), 0, TEXT_STARTS)
     line = [b for b in s.many("explorer-detail-cell") if abs(b.y - name.y) < DETAILS_ROW / 2]
     for column_title, text in zip(("Date modified", "Type", "Size"), line, strict=True):
         c.size(f"header over {column_title}", s.label(header, column_title).x, text.x - HEADER_BEFORE)

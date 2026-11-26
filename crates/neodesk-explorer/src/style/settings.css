@@ -123,11 +123,15 @@ button.explorer-settings-card:active,
   padding: 0;
   border-radius: var(--ControlCornerRadius);
   -gtk-icon-size: 16px;
+}
+
+/* The chevron turns up as the expander opens (WinUI's AnimatedChevronUpDownSmall, in the expander's 333/167 ms). */
+.explorer-settings-chevron > image {
   -gtk-icon-transform: rotate(0deg);
   transition: -gtk-icon-transform 167ms ease-in;
 }
 
-.explorer-settings-expander.expanded .explorer-settings-chevron {
+.explorer-settings-expander.expanded .explorer-settings-chevron > image {
   -gtk-icon-transform: rotate(-180deg);
   transition: -gtk-icon-transform 333ms ease-out;
 }

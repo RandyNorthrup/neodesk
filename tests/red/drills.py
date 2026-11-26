@@ -4032,6 +4032,15 @@ DRILLS = [
         r"the sort caret at its header's end, not touching the title",
     ),
     Drill(
+        "explorer-header-title-at-start",
+        "a column's title starts where its header does, the caret at the end (it was centred when it took the width)",
+        "crates/neodesk-explorer/src/views.rs",
+        "                label.set_xalign(0.0);\n",
+        "",
+        _pytest("tests/ui/test_explorer_look.py", "-k", "spec and 1-dark"),
+        r"a title's text at its start",
+    ),
+    Drill(
         "explorer-waiting-ring-no-dot",
         "a ring at 0 % draws no arc (its round cap was a dot above the badge)",
         "crates/neodesk-explorer/src/ring.rs",
