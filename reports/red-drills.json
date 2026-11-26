@@ -8360,17 +8360,16 @@
         "-k",
         "rectangle and Details"
       ],
-      "expected": "FAILED .*test_a_rectangle_and_ctrl_space_select\\\\[Details\\\\]",
+      "expected": "FAILED .*test_a_rectangle_and_ctrl_space_select\\[Details\\]",
       "baseline_exit": 0,
       "mutated_sha256": "8f79d3122aa9f0920123a5fac7e43f59b72644ba59e92b721017cd59bc90e950",
       "mutated_exit": 1,
-      "observed": null,
+      "observed": "FAILED tests/ui/test_explorer_commands.py::test_a_rectangle_and_ctrl_space_select[Details]",
       "restored_exit": 0,
       "restored_identical": true,
-      "ok": false,
-      "output": "F                                                                        [100%]\n=================================== FAILURES ===================================\n_______________ test_a_rectangle_and_ctrl_space_select[Details] ________________\n\ntmp_path = PosixPath('/home/randy/.cache/neodesk-tests/pytest-of-randy/pytest-137/test_a_rectangle_and_ctrl_spac0')\nlayout = '1'\n\n    @pytest.mark.parametrize(\"layout\", [\"1\", \"4\"], ids=[\"Details\", \"Grid\"])\n    def test_a_rectangle_and_ctrl_space_select(tmp_path: Path, layout: str) -> None:\n        \"\"\"VIEW-17: a rectangle drawn from empty space selects what it crosses (RectangleSelection); Ctrl+Space adds.\"\"\"\n        with running(tmp_path) as explorer:\n            explorer.go(explorer.home / \"Documents\")\n            wait_title(explorer, \"Documents\")\n            explorer.key(layout, \"ctrl-shift\")\n            assert explorer.wait(lambda: row(explorer, \"report.txt\") is not None)\n            explorer.shell.drag(FAR_CORNER, (BACKGROUND[0] - 600, 120))  # up and left over every item\n>           assert explorer.wait(lambda: chosen(explorer) == [\"Projects\", \"notes.md\", \"report.txt\"]), (\n                explorer.selected_rows()\n            )\nE           AssertionError: []\nE           assert False\nE            +  where False = wait(<function test_a_rectangle_and_ctrl_space_select.<locals>.<lambda> at 0x7f87b10d6400>)\nE            +    where wait = Explorer(shell=Shell(session=Session(env={'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'COLORTERM': 'truecol...uardedPopen: returncode: None args: ['/usr/bin/setpriv', '--pdeathsig', 'K...>], started=755289.700733182), daemons=[]).wait\n\ntests/ui/test_explorer_commands.py:197: AssertionError\n----------------------------- Captured stdout call -----------------------------\nSpiRegistry daemon is running with well-known name - org.a11y.atspi.Registry\n=========================== short test summary info ============================\nFAILED tests/ui/test_explorer_commands.py::test_a_rectangle_and_ctrl_space_select[Details]\n1 failed, 8 deselected in 39.94s\n",
-      "seconds": 248.6,
-      "source_revision": "f9d11de8e7e4b09b09279c1aaf54d2cf7add8352+uncommitted"
+      "ok": true,
+      "seconds": 326.7,
+      "source_revision": "bde6305caab0b0714d9b94612982d52caf1308d6+uncommitted"
     },
     "explorer-sidebar-bin-unpins": {
       "name": "explorer-sidebar-bin-unpins",
@@ -8443,6 +8442,150 @@
       "ok": true,
       "seconds": 251.9,
       "source_revision": "f9d11de8e7e4b09b09279c1aaf54d2cf7add8352+uncommitted"
+    },
+    "explorer-sidebar-section-gap": {
+      "name": "explorer-sidebar-section-gap",
+      "claim": "The sidebar: 12 px more above a section that follows an open one",
+      "path": "crates/neodesk-explorer/src/sidebar.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_commands.py",
+        "-k",
+        "sections_fold"
+      ],
+      "expected": "Drives follows open Pinned",
+      "baseline_exit": 0,
+      "mutated_sha256": "e7e3114c8923d56244a611415d659c0989012d026eb016be3a95d834fc368605",
+      "mutated_exit": 1,
+      "observed": "Drives follows open Pinned",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 250.6,
+      "source_revision": "bde6305caab0b0714d9b94612982d52caf1308d6+uncommitted"
+    },
+    "explorer-sidebar-chevron-left": {
+      "name": "explorer-sidebar-chevron-left",
+      "claim": "The sidebar: a section's chevron is on the left",
+      "path": "crates/neodesk-explorer/src/sidebar.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_commands.py",
+        "-k",
+        "sections_fold"
+      ],
+      "expected": "FAILED .*test_the_sidebars_sections_fold",
+      "baseline_exit": 0,
+      "mutated_sha256": "73879f359dd7d99bd194e5e6ff857b52a074cb30d5236c2397cad8e24b1c6c00",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/ui/test_explorer_commands.py::test_the_sidebars_sections_fold",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 224.0,
+      "source_revision": "bde6305caab0b0714d9b94612982d52caf1308d6+uncommitted"
+    },
+    "explorer-sidebar-fold-remembered": {
+      "name": "explorer-sidebar-fold-remembered",
+      "claim": "SB-12: a section's fold is remembered",
+      "path": "crates/neodesk-explorer/src/services.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_commands.py",
+        "-k",
+        "sections_fold"
+      ],
+      "expected": "and remembered",
+      "baseline_exit": 0,
+      "mutated_sha256": "0ca6e5d7bd3cd4b67fc5ccec380fb151b6253ac7f7362d646abd5a71330cf694",
+      "mutated_exit": 1,
+      "observed": "and remembered",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 330.6,
+      "source_revision": "bde6305caab0b0714d9b94612982d52caf1308d6+uncommitted"
+    },
+    "explorer-sidebar-hide-section": {
+      "name": "explorer-sidebar-hide-section",
+      "claim": "SB-12: a section can be hidden from its header's menu",
+      "path": "crates/neodesk-explorer/src/window.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_commands.py",
+        "-k",
+        "sections_fold"
+      ],
+      "expected": "hidden",
+      "baseline_exit": 0,
+      "mutated_sha256": "bd50a7103fdb837c18a08c29d3fc15374aa7dec8ab629edb8851965799aa72d4",
+      "mutated_exit": 1,
+      "observed": "hidden",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 432.8,
+      "source_revision": "bde6305caab0b0714d9b94612982d52caf1308d6+uncommitted"
+    },
+    "explorer-home-cards-fill": {
+      "name": "explorer-home-cards-fill",
+      "claim": "Home: Quick access cards stretch, six to a line (ItemsStretch=Fill)",
+      "path": "crates/neodesk-explorer/src/home.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_commands.py",
+        "-k",
+        "six_to_a_line"
+      ],
+      "expected": "FAILED .*test_home_quick_access_fills_six_to_a_line",
+      "baseline_exit": 0,
+      "mutated_sha256": "8858b5451db632e2ecfb87384e1394cbb39d08172450b95448673ce6bb953e5b",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/ui/test_explorer_commands.py::test_home_quick_access_fills_six_to_a_line",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 22.7,
+      "source_revision": "bde6305caab0b0714d9b94612982d52caf1308d6+uncommitted"
+    },
+    "explorer-first-run-pins": {
+      "name": "explorer-first-run-pins",
+      "claim": "FIRST-01: the first run pins the default folders",
+      "path": "crates/neodesk-explorer-core/src/pins.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_commands.py",
+        "-k",
+        "first_run"
+      ],
+      "expected": "FAILED .*test_the_first_run_pins_the_default_folders",
+      "baseline_exit": 0,
+      "mutated_sha256": "b97d7fad18388a543b5be630e97868bbdbaad0a146991dd35b598b50be30afc2",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/ui/test_explorer_commands.py::test_the_first_run_pins_the_default_folders",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 58.7,
+      "source_revision": "bde6305caab0b0714d9b94612982d52caf1308d6+uncommitted"
     }
   }
 }

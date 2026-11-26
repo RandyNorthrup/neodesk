@@ -225,7 +225,8 @@ def test_the_palette_and_hidden_items_are_remembered(tmp_path: Path) -> None:
         assert explorer.act("Show dot files", "menu item")
         assert explorer.wait(lambda: row(explorer, ".dotted") is not None)
         kept = tomllib.loads((explorer.home / config).read_text(encoding="utf-8"))["explorer"]
-        assert kept == {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
+        chosen = {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
+        assert {key: kept[key] for key in chosen} == chosen
         home = explorer.home
     again = tmp_path / "again"
     (again / "home" / config.parent).mkdir(parents=True)
@@ -710,7 +711,7 @@ def test_sorting_and_the_window_from_the_keyboard(tmp_path: Path) -> None:
         assert explorer.wait(lambda: selected() == 0)
         choose("Layout", "Grid")
         assert explorer.wait(lambda: shows(explorer, "explorer-grid-tile"))
-        choose("New", "New file")
+        choose("New", "File")
         documents = explorer.home / "Documents"
         assert explorer.wait(lambda: any(p.is_file() and "New" in p.name for p in documents.iterdir()))
         explorer.key("Escape")
