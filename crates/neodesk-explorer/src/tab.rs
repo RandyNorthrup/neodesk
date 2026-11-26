@@ -701,6 +701,14 @@ impl Tab {
         self.select_uris(&[uri.to_owned()]); // after: a row made again is no longer selected
     }
 
+    /// Select the item made at `uri` (shown at once: the monitor may not have told yet).
+    pub fn select_made(&self, uri: &str) {
+        if self.model.position_of(uri).is_none() {
+            self.upsert(&gio::File::for_uri(uri));
+        }
+        self.select_uris(&[uri.to_owned()]);
+    }
+
     /// The item at `old` was renamed to `new` here: shown so at once (the monitor may not have told yet), selected.
     pub fn renamed(&self, old: &str, new: &str) {
         if self.model.position_of(old).is_none() {

@@ -476,8 +476,18 @@ impl CommandBar {
     pub fn new() -> Self {
         let widget = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         widget.add_css_class("explorer-toolbar");
-        let new_menu = menu(&[(strings::FOLDER, "win.new-folder"), (strings::NEW_FILE, "win.new-file")]);
+        let new_menu = window::new_menu();
         let new = menu_button("New.Item", strings::NEW, &new_menu, true);
+        // Toolbar.PopulateGroupFlyoutAsync: the kinds of new file are read as the menu opens (~/Templates changes)
+        let shown = new_menu.clone();
+        new.set_create_popup_func(move |button| {
+            let fresh = window::new_menu();
+            shown.remove_all();
+            for index in 0..fresh.n_items() {
+                shown.append_item(&gio::MenuItem::from_model(&fresh, index));
+            }
+            button.set_popover(Some(&menu::popover(&shown, window::menu_keys)));
+        });
         new.add_css_class("explorer-appbar-labelled");
         let mut items =
             vec![(new.upcast(), InMenu::Menu(strings::NEW, new_menu)), (separator().upcast(), InMenu::Nothing)];

@@ -16,6 +16,7 @@ use neodesk_core::launching;
 use neodesk_explorer_core::address::{self, Place};
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::location::Location;
+use neodesk_explorer_core::new_items;
 use neodesk_explorer_core::operations::{self, Operation, Request};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::size;
@@ -522,7 +523,7 @@ impl Window {
         self.enable("properties", any || matches!(place, Place::Folder(_)));
         self.enable("restore", place.is_trash() && any);
         self.enable("paste", pastable && folder_shown);
-        for name in ["new-folder", "new-file"] {
+        for name in ["new-folder", "new-file", "add-item", "new-entry"] {
             self.enable(name, folder_shown);
         }
         let history = self.services.history.borrow();
@@ -843,6 +844,73 @@ impl Window {
         }
     }
 
+    /// Ctrl+Shift+I (`AddItemAction`): "Create a new item", then its name.
+    fn add_item(&self) {
+        let entries = new_items::entries(templates().as_deref());
+        let mut kinds = vec![
+            dialogs::NewKind {
+                icon: gio::ThemedIcon::new(&icons::name("glyph.folder")).upcast(),
+                header: strings::FOLDER.to_owned(),
+                subheader: strings::CREATES_AN_EMPTY_FOLDER.to_owned(),
+            },
+            dialogs::NewKind {
+                icon: gio::ThemedIcon::new(&icons::name("glyph.file")).upcast(),
+                header: strings::FILE.to_owned(),
+                subheader: strings::CREATES_AN_EMPTY_FILE.to_owned(),
+            },
+        ];
+        kinds.extend(entries.iter().map(|entry| dialogs::NewKind {
+            icon: entry_icon(entry),
+            header: entry.name.clone(),
+            subheader: entry.extension.clone(),
+        }));
+        let weak = self.me.borrow().clone();
+        dialogs::add_item(self.window.upcast_ref(), &kinds, move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let kind = match index {
+                0 => Kind::Folder,
+                1 => Kind::File,
+                _ => match entries.get(index - 2) {
+                    Some(entry) => Kind::Entry(entry.clone()),
+                    None => return,
+                },
+            };
+            // after the dialog has gone (ContentDialogs show one at a time)
+            glib::idle_add_local_once(move || window.name_new(kind));
+        });
+    }
+
+    /// `CreateFileFromDialogResultTypeAsync`: ask for the name ("Create new folder"), make it, and select it.
+    fn name_new(&self, kind: Kind) {
+        let Some(tab) = self.tab() else { return };
+        let Place::Folder(uri) = tab.place() else { return };
+        let parent = Location::from_uri(&uri);
+        let word = match &kind {
+            Kind::Folder => strings::FOLDER.to_lowercase(),
+            Kind::File | Kind::Entry(_) => strings::FILE.to_lowercase(),
+        };
+        let folder = parent.path();
+        let valid = move |name: &str| operations::check_name(name, folder.as_deref()).is_ok();
+        let weak = self.me.borrow().clone();
+        dialogs::name_item(self.window.upcast_ref(), &word, valid, move |name| {
+            let Some(window) = weak.upgrade() else { return };
+            let made = match &kind {
+                Kind::Folder => operations::new_folder_named(&parent, &name),
+                Kind::File => operations::new_file(&parent, &name),
+                Kind::Entry(entry) => new_items::make(&parent, entry, &name),
+            };
+            match made {
+                Ok((made, record)) => {
+                    jobs::record(&window.services, record);
+                    if let Some(tab) = window.tab() {
+                        tab.select_made(made.uri());
+                    }
+                }
+                Err(err) => dialogs::tell(window.window.upcast_ref(), strings::CREATE_A_NEW_ITEM, &err.message),
+            }
+        });
+    }
+
     fn new_file(&self) {
         let Some(tab) = self.tab() else { return };
         let Place::Folder(uri) = tab.place() else { return };
@@ -1034,7 +1102,7 @@ impl Window {
                 view.append_item(&submenu(strings::SORT, &icons::layered("Sorting"), &sort));
                 view.append(Some(strings::REFRESH), Some("win.refresh"));
                 menu.append_section(None, &view);
-                let new = section(&[(strings::FOLDER, "win.new-folder"), (strings::NEW_FILE, "win.new-file")]);
+                let new = new_menu();
                 let edit = gio::Menu::new();
                 edit.append(Some(strings::UNDO), Some("win.undo"));
                 edit.append(Some(strings::REDO), Some("win.redo"));
@@ -1194,6 +1262,17 @@ impl Window {
         });
         self.add_action("new-folder", |w| w.new_folder());
         self.add_action("new-file", |w| w.new_file());
+        self.add_action("add-item", |w| w.add_item());
+        let entry = gio::SimpleAction::new("new-entry", Some(glib::VariantTy::STRING));
+        let weak = self.me.borrow().clone();
+        entry.connect_activate(move |_, key| {
+            let key = key.and_then(|k| k.str().map(str::to_owned)).unwrap_or_default();
+            let found = new_items::entries(templates().as_deref()).into_iter().find(|e| entry_key(e) == key);
+            if let (Some(window), Some(found)) = (weak.upgrade(), found) {
+                window.name_new(Kind::Entry(found));
+            }
+        });
+        self.actions.add_action(&entry);
         self.add_action("cut", |w| w.to_clipboard(true));
         self.add_action("copy", |w| w.to_clipboard(false));
         self.add_action("paste", |w| w.paste(false));
@@ -1593,6 +1672,7 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control>y", "redo"),
     ("<Control>a", "select-all"),
     ("<Control><Shift>n", "new-folder"),
+    ("<Control><Shift>i", "add-item"),
     ("<Alt>Return", "properties"),
     ("<Control>f", "search"),
     ("F3", "search"),
@@ -1824,6 +1904,47 @@ fn open_section(item: &Item, place: &Place) -> gio::Menu {
         open.append(Some(strings::OPEN_FILE_LOCATION), Some("win.open-location"));
     }
     open
+}
+
+/// What "Create a new item" makes.
+enum Kind {
+    Folder,
+    File,
+    Entry(new_items::NewEntry),
+}
+
+/// The XDG templates folder (`~/Templates` when the user's folders do not name one): TB-01's `ShellNew` list.
+fn templates() -> Option<std::path::PathBuf> {
+    glib::user_special_dir(glib::UserDirectory::Templates).or_else(|| Some(glib::home_dir().join("Templates")))
+}
+
+fn entry_key(entry: &new_items::NewEntry) -> String {
+    format!("{}{}", entry.name, entry.extension)
+}
+
+/// A kind of new file's icon: its type's.
+fn entry_icon(entry: &new_items::NewEntry) -> gio::Icon {
+    let (kind, _) = gio::content_type_guess(Some(&format!("a{}", entry.extension)), None);
+    gio::content_type_get_icon(&kind)
+}
+
+/// The "New" menu (`NewItemCommandGroup` and `GetNewItemItems`): Folder, File, then the kinds of new file.
+#[must_use]
+pub fn new_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let fixed = gio::Menu::new();
+    fixed.append(Some(strings::FOLDER), Some("win.new-folder"));
+    fixed.append(Some(strings::FILE), Some("win.new-file"));
+    menu.append_section(None, &fixed);
+    let kinds = gio::Menu::new();
+    for entry in new_items::entries(templates().as_deref()) {
+        let item = gio::MenuItem::new(Some(&entry.name), None);
+        item.set_action_and_target_value(Some("win.new-entry"), Some(&entry_key(&entry).to_variant()));
+        item.set_icon(&entry_icon(&entry));
+        kinds.append_item(&item);
+    }
+    menu.append_section(None, &kinds);
+    menu
 }
 
 /// Read the clipboard's text: GNOME's copied-files form ("copy" or "cut", then URIs) or a URI list (a copy).

@@ -259,8 +259,8 @@ def test_renaming_in_place_works_in_every_layout(tmp_path: Path, layout: str) ->
         )
         for made, way in (("New file", "Return"), ("Second", "Escape")):
             assert explorer.act("New")
-            assert explorer.wait(lambda: explorer.has("New file", "menu item"))
-            assert explorer.act("New file", "menu item")
+            assert explorer.wait(lambda: explorer.has("File", "menu item"))
+            assert explorer.act("File", "menu item")
             assert explorer.wait(lambda: explorer.editing("New file")), "the new file is renamed in place"
             time.sleep(FOCUS_SETTLES_S)  # the closing menu does not take the keyboard from it
             assert explorer.editing("New file")

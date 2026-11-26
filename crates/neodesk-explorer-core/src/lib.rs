@@ -25,6 +25,7 @@ pub mod listing;
 pub mod location;
 pub mod names;
 pub mod natural;
+pub mod new_items;
 pub mod operations;
 pub mod options;
 pub mod pins;

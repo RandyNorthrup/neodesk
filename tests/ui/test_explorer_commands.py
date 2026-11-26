@@ -131,6 +131,51 @@ def paste_button(explorer: Explorer) -> dict[str, object]:
 BACKGROUND = (700, 600)  # empty space below the list, in the test pointer's coordinates
 
 
+def a_template(home: Path) -> None:
+    (home / "Templates").mkdir(exist_ok=True)
+    (home / "Templates" / "Letter.odt").write_bytes(b"dear")
+
+
+def menu_items(explorer: Explorer) -> list[str]:
+    return [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "menu item"]
+
+
+def create_button(explorer: Explorer) -> dict[str, object]:
+    return next(n for n in explorer.shell.tree() if n["name"] == "Create" and n["showing"])
+
+
+def test_the_new_menu_and_create_a_new_item(tmp_path: Path) -> None:
+    """TB-01/KEY-10: New offers Folder, File and the kinds of new file (~/Templates too); Ctrl+Shift+I asks."""
+    with running(tmp_path, prepare=a_template) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        assert explorer.act("New")
+        kinds = ["Folder", "File", "Compressed (zipped) Folder", "Letter", "Text Document"]
+        assert explorer.wait(lambda: menu_items(explorer) == kinds), menu_items(explorer)
+        assert explorer.act("Letter", "menu item")
+        assert explorer.wait(lambda: "Create new file" in explorer.titles()), explorer.titles()
+        explorer.type("Mine")
+        explorer.key("Return")
+        assert explorer.wait((documents / "Mine.odt").exists), "made from its template"
+        assert explorer.wait(lambda: (documents / "Mine.odt").read_bytes() == b"dear"), "a copy of the template"
+        assert explorer.wait(lambda: any(r.startswith("Mine.odt") for r in explorer.selected_rows()))
+        # Ctrl+Shift+I: "Create a new item", then the name
+        explorer.key("i", "ctrl-shift")
+        assert explorer.wait(lambda: "Create a new item" in explorer.titles()), explorer.titles()
+        assert explorer.has("Creates an empty folder")
+        explorer.key("Return")  # the list has the keyboard, on Folder
+        assert explorer.wait(lambda: "Create new folder" in explorer.titles()), explorer.titles()
+        explorer.type("a/b")
+        assert explorer.wait(lambda: not create_button(explorer)["sensitive"]), "not a name"
+        assert explorer.has("The item name specified is invalid")
+        explorer.key("a", "ctrl")
+        explorer.type("Fresh")
+        assert explorer.wait(lambda: create_button(explorer)["sensitive"])
+        explorer.key("Return")
+        assert explorer.wait((documents / "Fresh").is_dir), "a folder by that name"
+
+
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
     """CloseAllTabsAction: every tab closes; with the last, the window."""
     with running(tmp_path) as explorer:

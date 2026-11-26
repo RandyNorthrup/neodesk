@@ -1394,6 +1394,15 @@ pub fn new_folder(parent: &Location) -> Result<(Location, Record), OpError> {
     new_item(parent, NEW_FOLDER, true)
 }
 
+/// Make a new folder called `name` in `parent` (Windows' free form of it when taken): "Create a new item" (TB-01).
+///
+/// # Errors
+/// The name is not allowed, or the folder cannot be written to.
+pub fn new_folder_named(parent: &Location, name: &str) -> Result<(Location, Record), OpError> {
+    check_name(name, parent.path().as_deref())?;
+    new_item(parent, name, true)
+}
+
 /// Make a new empty file called `name` in `parent` (Windows' free form of it when taken).
 ///
 /// # Errors
