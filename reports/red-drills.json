@@ -8586,6 +8586,78 @@
       "ok": true,
       "seconds": 58.7,
       "source_revision": "bde6305caab0b0714d9b94612982d52caf1308d6+uncommitted"
+    },
+    "explorer-status-files-and-folders": {
+      "name": "explorer-status-files-and-folders",
+      "claim": "STAT-01: the status bar counts files and folders apart when asked",
+      "path": "crates/neodesk-explorer/src/window.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_commands.py",
+        "-k",
+        "counts_files"
+      ],
+      "expected": "files and folders apart",
+      "baseline_exit": 0,
+      "mutated_sha256": "a2f021265475f471bd6207019fb1c65279e303a57fe1794ba765adfc2deee8e6",
+      "mutated_exit": 1,
+      "observed": "files and folders apart",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 265.7,
+      "source_revision": "9c69c7260255672ba25d70350f82e1e9c2a537b4"
+    },
+    "explorer-open-adds-a-tab": {
+      "name": "explorer-open-adds-a-tab",
+      "claim": "WIN-03: a folder opened from elsewhere is a new tab of the window",
+      "path": "crates/neodesk-explorer/src/app.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_commands.py",
+        "-k",
+        "opened_from_elsewhere and tab"
+      ],
+      "expected": "FAILED .*test_a_folder_opened_from_elsewhere_is_a_new_tab",
+      "baseline_exit": 0,
+      "mutated_sha256": "434a9758f7ee5d5725ddf0c2a422bc903010c8ff3077c609f3b905c207f6c419",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/ui/test_explorer_commands.py::test_a_folder_opened_from_elsewhere_is_a_new_tab",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 66.2,
+      "source_revision": "9c69c7260255672ba25d70350f82e1e9c2a537b4"
+    },
+    "explorer-programs-run": {
+      "name": "explorer-programs-run",
+      "claim": "OPS-18: a program runs; a launcher starts its app",
+      "path": "crates/neodesk-explorer/src/window.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_explorer_commands.py",
+        "-k",
+        "program_runs"
+      ],
+      "expected": "it ran",
+      "baseline_exit": 0,
+      "mutated_sha256": "1afc70c3bcc671dfed4c34685558901c1ab837604ae5b95bbe217a9130d2e17b",
+      "mutated_exit": 1,
+      "observed": "it ran",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 61.9,
+      "source_revision": "9c69c7260255672ba25d70350f82e1e9c2a537b4"
     }
   }
 }
