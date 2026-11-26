@@ -168,6 +168,7 @@ pub const RESTORE_DOWN: &str = "Restore Down"; // explorer: Windows' caption but
 pub const CLOSE_WINDOW: &str = "Close"; // explorer: Windows' caption button tooltip (WinUI)
 pub const CANNOT_RECYCLE: &str = "These items can't be moved to the Recycle Bin. Delete them permanently?"; // explorer: TRASH-06, Windows' wording (no resw key)
 pub const OPEN_IN_TERMINAL: &str = "Open in Terminal"; // explorer: resw OpenTerminal says "Open in Windows Terminal"; OPS-22 opens the desktop's terminal
+pub const FILE_TOO_LARGE: &str = "The following items are too large to be copied to this drive"; // resw: CopyFailureFileToLarge
 pub const NO_TERMINAL: &str = "No terminal is installed."; // explorer: Windows always has one (cmd.exe)
 pub const CANNOT_FIND: &str = "File Explorer can't find '{0}'. Check the spelling and try again."; // explorer: Windows' "Windows can't find …" (explorer.exe given a path that is not there)
 pub const ALWAYS_USE: &str = "Always use this app"; // explorer: OPS-19, Windows' "Open with" picker wording

@@ -157,6 +157,7 @@ fn character(c: char) -> Option<(u32, bool)> {
         '^' => (7, true),
         '%' => (6, true),
         '#' => (4, true),
+        ':' => (39, true),
         _ => return None,
     })
 }

@@ -15,6 +15,7 @@ icu_collator.workspace = true
 icu_properties.workspace = true
 icu_casemap.workspace = true
 gio.workspace = true
+gio-unix.workspace = true
 glib.workspace = true
 rustix.workspace = true
 

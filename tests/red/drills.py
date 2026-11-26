@@ -3885,7 +3885,7 @@ DRILLS = [
         'format!("\\"{}\\"", i.location)',
         "i.location.clone()",
         _pytest("tests/ui/test_explorer_commands.py", "-k", "copy_path"),
-        r'AssertionError: "',
+        r"AssertionError: /\S+/notes\.md",  # the paths, unquoted
     ),
     Drill(
         "explorer-paste-to-selection",
@@ -3922,6 +3922,24 @@ DRILLS = [
         "                gtk::ListScrollFlags::FOCUS\n",
         _pytest("tests/ui/test_explorer_commands.py", "-k", "copy_path"),
         r"Projects",
+    ),
+    Drill(
+        "explorer-windows-names-only-on-windows-drives",
+        "OPS-12: Windows' name rules only on FAT, exFAT and NTFS",
+        "crates/neodesk-explorer-core/src/operations.rs",
+        "    if !folder.is_some_and(crate::filesystems::windows_names) {",
+        "    if folder.is_some_and(crate::filesystems::windows_names) {",
+        _pytest("tests/ui/test_explorer_operations.py", "-k", "windows_names"),
+        r"FAILED .*test_windows_names_only_on_windows_drives",
+    ),
+    Drill(
+        "explorer-file-too-large-for-fat",
+        "OPS-14: a file over FAT's 4 GiB is listed in FileTooLargeDialog",
+        "crates/neodesk-explorer/src/jobs.rs",
+        "    if !outcome.too_large.is_empty()\n",
+        "    if false && !outcome.too_large.is_empty()\n",
+        _pytest("tests/ui/test_explorer_operations.py", "-k", "too_large"),
+        r"FAILED .*test_a_file_too_large_for_a_fat_drive_is_listed",
     ),
     Drill(
         "explorer-dates-stay-true",

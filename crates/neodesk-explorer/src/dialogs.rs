@@ -309,6 +309,34 @@ pub fn tell(parent: &gtk::Window, title: &str, message: &str) {
     let _ = message_over(parent, title, message); // it closes itself
 }
 
+/// `FileTooLargeDialog.xaml`: `title`, and the paths in a list (300 high at most), with an OK button.
+pub fn tell_paths(parent: &gtk::Window, title: &str, paths: &[String]) {
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    list.add_css_class("explorer-dialog-paths");
+    for path in paths {
+        let line = message_body(path);
+        line.add_css_class("explorer-dialog-path");
+        // the TextBlock's Padding="4" (a label has no padding of its own outside the stylesheet)
+        line.set_margin_top(PATH_PADDING);
+        line.set_margin_bottom(PATH_PADDING);
+        line.set_margin_start(PATH_PADDING);
+        line.set_margin_end(PATH_PADDING);
+        list.append(&line);
+    }
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(PATHS_HIGH)
+        .child(&list)
+        .build();
+    let _ = dialog(parent, title, scroller.upcast_ref(), &[(strings::OK, true)], |_| {});
+}
+
+/// `FileTooLargeDialog.xaml`'s list: `MaxHeight="300"`.
+const PATHS_HIGH: i32 = 300;
+/// `FileTooLargeDialog.xaml`'s lines: `Padding="4"`.
+const PATH_PADDING: i32 = 4;
+
 /// [`tell`], the message kept so that it can say something else.
 pub fn message_over(parent: &gtk::Window, title: &str, message: &str) -> Message {
     let body = message_body(message);

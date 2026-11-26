@@ -17,6 +17,7 @@ pub mod dotnet_collation;
 pub mod dotnet_format;
 pub mod drive_letters;
 pub mod drives;
+pub mod filesystems;
 pub mod grouping;
 pub mod history;
 pub mod item;
