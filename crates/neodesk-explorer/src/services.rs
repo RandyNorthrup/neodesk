@@ -126,6 +126,8 @@ pub struct Services {
     pub sections: RefCell<(Vec<&'static str>, Vec<&'static str>)>,
     /// The status bar counts files and folders apart (`StatusBarItemCountFormat.FilesAndFolders`), or all items.
     pub count_files_and_folders: bool,
+    /// A folder opened from elsewhere is a tab of the last window (`OpenTabInExistingInstance`).
+    pub open_in_existing: bool,
     /// The palette.
     pub palette: Cell<Palette>,
     /// The undo history (OPS-05).
@@ -173,6 +175,7 @@ impl Services {
             show_dot_files: Cell::new(cfg.explorer.show_dot_files),
             sections: RefCell::new(sections_of(&cfg.explorer)),
             count_files_and_folders: cfg.explorer.status_bar_item_count == "files_and_folders",
+            open_in_existing: cfg.explorer.open_tab_in_existing_window,
             palette: Cell::new(Palette::named(&cfg.explorer.theme)),
             history: RefCell::default(),
             index,

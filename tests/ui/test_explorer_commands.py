@@ -338,6 +338,26 @@ def test_the_status_bar_counts_files_and_folders_when_asked(tmp_path: Path) -> N
         assert explorer.wait(lambda: explorer.has("1 item selected, 8 B"))
 
 
+def windows_apart(home: Path) -> None:
+    config = home / ".config" / "neodesk" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("[explorer]\nopen_tab_in_existing_window = false\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("in_tab", [True, False], ids=["a tab", "a window"])
+def test_a_folder_opened_from_elsewhere_is_a_new_tab(tmp_path: Path, in_tab: bool) -> None:  # noqa: FBT001
+    """WIN-03 (OpenTabInExistingInstance, on unless turned off): `neodesk-explorer PATH` adds a tab."""
+    with running(tmp_path, prepare=None if in_tab else windows_apart) as explorer:
+        wait_title(explorer, "Home")
+        explorer.open(str(explorer.home / "Documents"))
+        wait_title(explorer, "Documents")
+        windows = ["Documents - File Explorer"] if in_tab else ["Home - File Explorer", "Documents - File Explorer"]
+        assert explorer.wait(lambda: sorted(explorer.titles()) == sorted(windows)), explorer.titles()
+        if in_tab:
+            tabs = [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "page tab"]
+            assert any("Home" in t for t in tabs), f"Home is still a tab: {tabs}"
+
+
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
     """CloseAllTabsAction: every tab closes; with the last, the window."""
     with running(tmp_path) as explorer:

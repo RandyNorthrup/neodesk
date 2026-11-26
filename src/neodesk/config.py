@@ -217,6 +217,9 @@ class ExplorerConfig:
         "What File Explorer's status bar counts: all items, or files and folders",
         choices=ITEM_COUNT_FORMATS,
     )
+    open_tab_in_existing_window: bool = _setting(  # noqa: FBT003
+        True, "A folder opened from elsewhere is a new tab in File Explorer's window, not a new window"
+    )
 
 
 @dataclass(frozen=True)

@@ -4086,6 +4086,15 @@ DRILLS = [
         r"files and folders apart",
     ),
     Drill(
+        "explorer-open-adds-a-tab",
+        "WIN-03: a folder opened from elsewhere is a new tab of the window",
+        "crates/neodesk-explorer/src/app.rs",
+        "        if let Some(window) = existing.filter(|_| !places.is_empty()) {",
+        "        if let Some(window) = existing.filter(|_| false) {",
+        _pytest("tests/ui/test_explorer_commands.py", "-k", "opened_from_elsewhere and tab"),
+        r"FAILED .*test_a_folder_opened_from_elsewhere_is_a_new_tab",
+    ),
+    Drill(
         "explorer-dates-stay-true",
         "a date that says how long ago is said again when it changes",
         "crates/neodesk-explorer/src/clock.rs",
