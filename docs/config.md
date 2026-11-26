@@ -140,6 +140,12 @@ File Explorer. It writes the choices made in it here, so its next start has them
 | `theme` | `"dark"` | `dark`, `light` | File Explorer's palette (Ctrl+Alt+T in it) |
 | `show_hidden_items` | `false` | `true`, `false` | Show items with the Hidden attribute (Ctrl+H) |
 | `show_dot_files` | `false` | `true`, `false` | Show files whose name starts with a dot |
+| `show_pinned_section` | `true` | `true`, `false` | Show the sidebar's Pinned section ("Hide Pinned section" in its menu) |
+| `show_favorites_section` | `true` | `true`, `false` | Show the sidebar's Favorites section |
+| `show_drives_section` | `true` | `true`, `false` | Show the sidebar's Drives section |
+| `pinned_section_expanded` | `true` | `true`, `false` | The sidebar's Pinned section is open (a click on its header folds it) |
+| `favorites_section_expanded` | `true` | `true`, `false` | The sidebar's Favorites section is open |
+| `drives_section_expanded` | `true` | `true`, `false` | The sidebar's Drives section is open |
 
 ## `[screenshots]`
 

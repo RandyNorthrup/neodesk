@@ -16,6 +16,8 @@ use neodesk_core::paths::XdgDirs;
 use neodesk_explorer_core::drives::{self, DriveInfo, LetterBook};
 use neodesk_explorer_core::pins::Pins;
 
+use crate::strings;
+
 /// Something shared changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
@@ -120,6 +122,8 @@ pub struct Services {
     pub show_hidden: Cell<bool>,
     /// "Show dot files" (Q12: off).
     pub show_dot_files: Cell<bool>,
+    /// The sidebar's sections that are folded, and hidden (`Is*SectionExpanded`, `Show*Section`), by name.
+    pub sections: RefCell<(Vec<&'static str>, Vec<&'static str>)>,
     /// The palette.
     pub palette: Cell<Palette>,
     /// The undo history (OPS-05).
@@ -165,6 +169,7 @@ impl Services {
             monitor: gio::VolumeMonitor::get(),
             show_hidden: Cell::new(cfg.explorer.show_hidden_items),
             show_dot_files: Cell::new(cfg.explorer.show_dot_files),
+            sections: RefCell::new(sections_of(&cfg.explorer)),
             palette: Cell::new(Palette::named(&cfg.explorer.theme)),
             history: RefCell::default(),
             index,
@@ -236,6 +241,27 @@ impl Services {
         self.notify(Change::View);
     }
 
+    /// Fold or open the sidebar's section `name` in every window, remembered (`Is*SectionExpanded`).
+    pub fn set_folded(&self, name: &'static str, folded: bool) {
+        let Some((_, key, _)) = SECTIONS.iter().find(|(n, _, _)| *n == name) else { return };
+        let mut sections = self.sections.borrow_mut();
+        sections.0.retain(|n| *n != name);
+        if folded {
+            sections.0.push(name);
+        }
+        drop(sections);
+        self.remember(key, &config::Value::Bool(!folded));
+        self.notify(Change::Pins);
+    }
+
+    /// Hide the sidebar's section `name` ("Hide {0} section"; Settings shows it again: `Show*Section`).
+    pub fn hide_section(&self, name: &'static str) {
+        let Some((_, _, key)) = SECTIONS.iter().find(|(n, _, _)| *n == name) else { return };
+        self.sections.borrow_mut().1.push(name);
+        self.remember(key, &config::Value::Bool(false));
+        self.notify(Change::Pins);
+    }
+
     /// Keep a choice in the config's `[explorer]` (as it is on disk now: Settings may have changed the rest). A config
     /// that cannot be read is left as it is.
     fn remember(&self, key: &str, value: &config::Value) {
@@ -289,4 +315,20 @@ impl Services {
         let (db, rules) = self.index.as_ref()?;
         neodesk_explorer_core::search::indexed(folder, rules).then(|| db.clone())
     }
+}
+
+/// The sidebar's sections: name, the key that says it is open, the key that says it is shown.
+const SECTIONS: [(&str, &str, &str); 3] = [
+    (strings::PINNED, "pinned_section_expanded", "show_pinned_section"),
+    (strings::FAVORITES, "favorites_section_expanded", "show_favorites_section"),
+    (strings::DRIVES, "drives_section_expanded", "show_drives_section"),
+];
+
+/// The sections folded and hidden, as `[explorer]` says.
+fn sections_of(cfg: &config::ExplorerConfig) -> (Vec<&'static str>, Vec<&'static str>) {
+    let expanded = [cfg.pinned_section_expanded, cfg.favorites_section_expanded, cfg.drives_section_expanded];
+    let shown = [cfg.show_pinned_section, cfg.show_favorites_section, cfg.show_drives_section];
+    let names = SECTIONS.map(|(name, _, _)| name);
+    let pick = |flags: [bool; 3]| names.iter().zip(flags).filter(|(_, on)| !on).map(|(n, _)| *n).collect();
+    (pick(expanded), pick(shown))
 }

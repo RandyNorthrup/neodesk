@@ -475,9 +475,14 @@ button.explorer-appbar-labelled:disabled {
   font-weight: var(--sidebar-section-label-weight);
 }
 
-.explorer-sidebar-header > image:last-child {
+.explorer-sidebar-header > .explorer-sidebar-chevron {
   -gtk-icon-size: var(--sidebar-item-chevron-size);
   color: var(--sidebar-item-chevron-foreground);
+}
+
+/* FlatSidebarItem.SectionGapMargin: 12 more above a section that follows an open one. */
+.explorer-sidebar > row.explorer-sidebar-gap {
+  margin-top: 14px;
 }
 
 /* ── Details and Grid (DetailsLayoutPage.xaml, GridLayoutPage.xaml) ─────────────────────────────────────────────── */

@@ -1783,6 +1783,11 @@ impl sidebar::Host for Window {
         };
         match entry {
             Entry::Home => return,
+            // SidebarViewModel: a section's header offers to hide it (ShowHideSection)
+            Entry::Section(name) => {
+                let label = strings::with_texts(strings::HIDE_SECTION, &[name]);
+                menu.append_item(&target(&label, "win.entry-hide-section", name));
+            }
             // SidebarViewModel.GetLocationItemMenuItems, with PinnedFoldersManager's and DriveItem's options
             Entry::Pinned(uri) => {
                 menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", uri));
@@ -1838,6 +1843,12 @@ impl Window {
             return;
         }
         self.add_with_text("entry-new-tab", |w, uri| w.add_tab(Place::Folder(uri), false));
+        self.add_with_text("entry-hide-section", |w, name| {
+            let known = [strings::PINNED, strings::FAVORITES, strings::DRIVES].into_iter().find(|n| *n == name);
+            if let Some(name) = known {
+                w.services.hide_section(name);
+            }
+        });
         self.add_with_text("entry-new-window", |w, uri| {
             if let Some(owner) = w.owner.upgrade() {
                 owner.new_window(vec![Place::Folder(uri)]);

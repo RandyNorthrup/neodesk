@@ -169,6 +169,7 @@ pub const CLOSE_WINDOW: &str = "Close"; // explorer: Windows' caption button too
 pub const CANNOT_RECYCLE: &str = "These items can't be moved to the Recycle Bin. Delete them permanently?"; // explorer: TRASH-06, Windows' wording (no resw key)
 pub const OPEN_IN_TERMINAL: &str = "Open in Terminal"; // explorer: resw OpenTerminal says "Open in Windows Terminal"; OPS-22 opens the desktop's terminal
 pub const FILE: &str = "File"; // resw: File
+pub const HIDE_SECTION: &str = "Hide {0} section"; // resw: SideBarHideSectionFromSideBarText
 pub const CREATE_A_NEW_ITEM: &str = "Create a new item"; // resw: AddDialog.Title
 pub const CHOOSE_A_TYPE: &str = "Choose a type for this new item below"; // resw: AddDialogDescription.Text
 pub const CREATES_AN_EMPTY_FOLDER: &str = "Creates an empty folder"; // resw: AddDialogListFolderSubHeader

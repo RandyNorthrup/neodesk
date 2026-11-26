@@ -234,6 +234,46 @@ def test_the_sidebar_menus_are_files_and_the_recycle_bin_unpins(tmp_path: Path) 
         assert list(tmp_path.rglob("recycle-bin-unpinned")), "and it stays so"
 
 
+def box_of(explorer: Explorer, cls: str, index: int = 0) -> list[float]:
+    """The window box of the ``index``-th node with the class ``cls``."""
+    found = [b for b in explorer.boxes() if cls in b["classes"]]
+    return list(found[index]["box"])
+
+
+INDENT = 16  # SidebarItem: NestingLevel * 16
+
+
+def config_text(tmp_path: Path) -> str:
+    return "".join(p.read_text(encoding="utf-8") for p in tmp_path.rglob("config.toml"))
+
+
+def test_the_sidebars_sections_fold_hide_and_line_up_as_files(tmp_path: Path) -> None:
+    """SB-12 and the sections' look: chevron on the left, items indented 16, 12 more after an open section.
+
+    A fold is remembered, and a section can be hidden from its header's menu.
+    """
+    with running(tmp_path) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        chevron, picture = (
+            box_of(explorer, "explorer-sidebar-chevron"),
+            box_of(explorer, "explorer-sidebar-section-icon"),
+        )
+        assert chevron[0] < picture[0], "the chevron is left of the section's picture (SidebarStyles.xaml)"
+        labels = {b["text"]: b["box"] for b in explorer.boxes() if b["node"] == "label"}
+        assert labels["Recycle Bin"][0] - labels["Home"][0] == INDENT, "an item in a section is indented 16"
+        assert any("explorer-sidebar-gap" in b["classes"] for b in explorer.boxes()), "Drives follows open Pinned"
+        tab_to(explorer, "Pinned")
+        explorer.key("Return")
+        assert explorer.wait(lambda: not explorer.has("Recycle Bin", "list item")), "folded"
+        assert explorer.wait(lambda: "pinned_section_expanded = false" in config_text(tmp_path)), "and remembered"
+        assert not any("explorer-sidebar-gap" in b["classes"] for b in explorer.boxes()), "no gap after a folded one"
+        assert sidebar_menu(explorer, "Drives") == ["Hide Drives section"]
+        assert explorer.act("Hide Drives section", "menu item")
+        assert explorer.wait(lambda: not explorer.has("Drives", "list item")), "hidden"
+        assert explorer.wait(lambda: "show_drives_section = false" in config_text(tmp_path))
+
+
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
     """CloseAllTabsAction: every tab closes; with the last, the window."""
     with running(tmp_path) as explorer:
