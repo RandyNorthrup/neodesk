@@ -4095,6 +4095,15 @@ DRILLS = [
         r"FAILED .*test_a_folder_opened_from_elsewhere_is_a_new_tab",
     ),
     Drill(
+        "explorer-programs-run",
+        "OPS-18: a program runs; a launcher starts its app",
+        "crates/neodesk-explorer/src/window.rs",
+        '    let runs = info.boolean("access::can-execute") && gio::content_type_can_be_executable(&kind);',
+        '    let runs = false && info.boolean("access::can-execute");',
+        _pytest("tests/ui/test_explorer_commands.py", "-k", "program_runs"),
+        r"it ran",
+    ),
+    Drill(
         "explorer-dates-stay-true",
         "a date that says how long ago is said again when it changes",
         "crates/neodesk-explorer/src/clock.rs",

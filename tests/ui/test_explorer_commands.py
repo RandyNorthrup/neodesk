@@ -358,6 +358,32 @@ def test_a_folder_opened_from_elsewhere_is_a_new_tab(tmp_path: Path, in_tab: boo
             assert any("Home" in t for t in tabs), f"Home is still a tab: {tabs}"
 
 
+def test_a_program_runs_and_a_launcher_starts_its_app(tmp_path: Path) -> None:
+    """OPS-18 (OpenItemAction): a program that may run runs in its folder; a launcher starts its app; not opened."""
+    ran, started = tmp_path / "ran-in", tmp_path / "launched"
+
+    def programs(home: Path) -> None:
+        tool = home / "Documents" / "tool.sh"
+        tool.write_text(f"#!/bin/sh\npwd > {ran}\n", encoding="utf-8")
+        tool.chmod(0o755)
+        launcher = home / "Documents" / "app.desktop"
+        launcher.write_text(
+            f"[Desktop Entry]\nType=Application\nName=App\nExec=sh -c 'touch {started}'\n", encoding="utf-8"
+        )
+
+    with running(tmp_path, prepare=programs, run_launched=True) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        select(explorer, "tool")
+        explorer.key("Return")
+        assert explorer.wait(ran.exists), f"it ran: {explorer.shell.launches()}"
+        assert ran.read_text(encoding="utf-8").strip() == str(documents), "in its folder"
+        select(explorer, "app")
+        explorer.key("Return")
+        assert explorer.wait(started.exists), f"its app started: {explorer.shell.launches()}"
+
+
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
     """CloseAllTabsAction: every tab closes; with the last, the window."""
     with running(tmp_path) as explorer:

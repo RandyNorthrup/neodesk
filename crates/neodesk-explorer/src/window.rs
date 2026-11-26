@@ -750,8 +750,21 @@ impl Window {
         }
     }
 
+    /// Open a file (OPS-18, `OpenItemAction` → `NavigationHelpers.OpenPath`): a program runs (in its folder), a
+    /// launcher starts its app, anything else opens with its default app.
     fn open_file(&self, uri: &str) {
-        if let Err(err) = launching::open_target(uri, &mut launching::spawn_here) {
+        let file = gio::File::for_uri(uri);
+        let result = match (file.path(), program_kind(&file)) {
+            (Some(path), Some(Program::Launcher)) => {
+                launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &[])
+            }
+            (Some(path), Some(Program::Runs)) => {
+                let folder = path.parent().map_or_else(|| std::path::PathBuf::from("/"), std::path::Path::to_owned);
+                launching::spawn_in(&[path.to_string_lossy().into_owned()], &folder)
+            }
+            _ => launching::open_target(uri, &mut launching::spawn_here),
+        };
+        if let Err(err) = result {
             dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string());
         }
     }
@@ -1964,6 +1977,32 @@ fn open_section(item: &Item, place: &Place) -> gio::Menu {
     }
     open
 }
+
+/// How a file that is a program is opened.
+enum Program {
+    /// It runs: an executable (ELF, a script with its `#!`) that may be run.
+    Runs,
+    /// A launcher (`.desktop`): its app starts.
+    Launcher,
+}
+
+/// Whether `file` is a program (`IsExecutable`, `.lnk`'s launcher counterpart), and how it opens.
+fn program_kind(file: &gio::File) -> Option<Program> {
+    let info = file
+        .query_info("standard::content-type,access::can-execute,standard::type", NOFOLLOW_NONE, gio::Cancellable::NONE)
+        .ok()?;
+    if info.file_type() != gio::FileType::Regular {
+        return None;
+    }
+    let kind = info.content_type()?;
+    if gio::content_type_is_a(&kind, "application/x-desktop") {
+        return Some(Program::Launcher);
+    }
+    let runs = info.boolean("access::can-execute") && gio::content_type_can_be_executable(&kind);
+    runs.then_some(Program::Runs)
+}
+
+const NOFOLLOW_NONE: gio::FileQueryInfoFlags = gio::FileQueryInfoFlags::NONE;
 
 /// What "Create a new item" makes.
 enum Kind {
