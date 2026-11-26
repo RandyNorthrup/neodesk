@@ -102,6 +102,7 @@ fn named(name: &str) -> Option<u32> {
         "3" => 4,
         "BackSpace" => 14,
         "Tab" => 15,
+        "grave" => 41,
         "Return" => 28,
         "space" => 57,
         "F1" => 59,

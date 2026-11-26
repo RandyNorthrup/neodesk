@@ -35,8 +35,6 @@ use crate::strings;
 use crate::tab::{self, Layout, Tab};
 use crate::views::SIZE_UNIT;
 
-/// Kitty: the terminal OPS-22 opens ("Open in Terminal").
-const TERMINAL: &str = "kitty";
 const COPIED_FILES: &str = "x-special/gnome-copied-files";
 const URI_LIST: &str = "text/uri-list";
 const CLIPBOARD_LIMIT: usize = 4 * 1024 * 1024;
@@ -491,9 +489,13 @@ impl Window {
         self.status.widget.set_visible(on_items);
         self.status.show(tab.model.len(), selected.len(), size);
         let any = !selected.is_empty();
-        for name in ["cut", "copy", "delete", "delete-permanently", "copy-path", "open"] {
+        for name in ["cut", "copy", "delete", "delete-permanently", "copy-path", "copy-path-quoted", "open"] {
             self.enable(name, on_items && any);
         }
+        let folder_shown = matches!(place, Place::Folder(_)) && !place.is_trash();
+        let one_folder = matches!(selected.as_slice(), [item] if item.is_dir);
+        self.enable("paste-to-selection", folder_shown && (selected.is_empty() || one_folder));
+        self.enable("open-terminal", folder_shown && (selected.is_empty() || selected.iter().any(|i| i.is_dir)));
         self.enable("rename", on_items && selected.len() == 1 && !place.is_trash());
         self.enable("properties", any || matches!(place, Place::Folder(_)));
         self.enable("restore", place.is_trash() && any);
@@ -848,9 +850,19 @@ impl Window {
         let _ = self.window.clipboard().set_content(Some(&provider)); // a refused clipboard keeps what it had
     }
 
-    fn paste(&self) {
+    /// Paste into the folder shown (Ctrl+V), or into the selected folder (Ctrl+Shift+V: `PasteItemToSelectionAction`).
+    fn paste(&self, to_selection: bool) {
         let Some(tab) = self.tab() else { return };
-        let Place::Folder(destination) = tab.place() else { return };
+        let Place::Folder(here) = tab.place() else { return };
+        let selected = tab.selected();
+        let destination = match selected.as_slice() {
+            [folder] if to_selection && folder.is_dir => {
+                folder.target_uri.clone().unwrap_or_else(|| folder.uri.clone())
+            }
+            [] => here,
+            _ if to_selection => return,
+            _ => here,
+        };
         let clipboard = self.window.clipboard();
         let weak = self.me.borrow().clone();
         glib::spawn_future_local(async move {
@@ -883,10 +895,43 @@ impl Window {
         });
     }
 
-    fn copy_path(&self) {
+    /// Copy the selected items' paths, a line each (`CopyItemPathAction`), or each in quotes
+    /// (`CopyItemPathWithQuotesAction`); with nothing selected, the folder's.
+    fn copy_path(&self, quoted: bool) {
         let Some(tab) = self.tab() else { return };
-        let text = tab.selected().iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n");
+        let selected = tab.selected();
+        let text = if selected.is_empty() {
+            tab.place().file().map(|f| f.parse_name().to_string()).unwrap_or_default()
+        } else if quoted {
+            selected.iter().map(|i| format!("\"{}\"", i.location)).collect::<Vec<_>>().join("\n")
+        } else {
+            selected.iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n")
+        };
         self.window.clipboard().set_text(&text);
+    }
+
+    /// Open the desktop's terminal (OPS-22) in the selected folder, or in the folder shown (`OpenTerminalAction`).
+    fn open_terminal(&self) {
+        let Some(tab) = self.tab() else { return };
+        let selected = tab.selected();
+        let folder = if selected.is_empty() {
+            tab.place().file().and_then(|f| f.path())
+        } else {
+            selected
+                .iter()
+                .find(|i| i.is_dir)
+                .and_then(|i| Location::from_uri(i.target_uri.as_ref().unwrap_or(&i.uri)).path())
+        };
+        let Some(folder) = folder else { return };
+        let Some(terminal) = launching::default_terminal(&self.services.dirs.config_home) else {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, strings::NO_TERMINAL);
+            return;
+        };
+        let entry = terminal.filename().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let argv = vec!["gio".to_owned(), "launch".to_owned(), entry];
+        if let Err(err) = launching::spawn_in(&argv, &folder) {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, &err.to_string());
+        }
     }
 
     // ── Menus ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -935,6 +980,10 @@ impl Window {
                     &section(&[(strings::RENAME, "win.rename"), (strings::DELETE, "win.delete")]),
                 );
                 menu.append_section(None, &section(&[(strings::PROPERTIES, "win.properties")]));
+                // ContentPageContextFlyoutFactory: Open in Terminal when every item selected is a folder
+                if tab.selected().iter().all(|i| i.is_dir) {
+                    menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
+                }
             }
             None if place.is_trash() => {
                 menu.append_section(
@@ -1128,8 +1177,17 @@ impl Window {
         self.add_action("new-file", |w| w.new_file());
         self.add_action("cut", |w| w.to_clipboard(true));
         self.add_action("copy", |w| w.to_clipboard(false));
-        self.add_action("paste", |w| w.paste());
-        self.add_action("copy-path", |w| w.copy_path());
+        self.add_action("paste", |w| w.paste(false));
+        self.add_action("paste-to-selection", |w| w.paste(true));
+        self.add_action("copy-path", |w| w.copy_path(false));
+        self.add_action("copy-path-quoted", |w| w.copy_path(true));
+        self.add_action("close-all-tabs", |w| {
+            // CloseAllTabsAction: every tab, and with the last the window
+            let all: Vec<Rc<Tab>> = w.tabs.borrow().iter().map(|open| Rc::clone(&open.tab)).collect();
+            for tab in all {
+                w.close_tab_of(&tab);
+            }
+        });
         self.add_action("rename", |w| {
             if let Some(tab) = w.tab()
                 && let [item] = tab.selected().as_slice()
@@ -1294,15 +1352,7 @@ impl Window {
                 }
             }
         });
-        self.add_action("open-terminal", |w| {
-            let folder = w.tab().and_then(|t| t.place().file()).and_then(|f| f.path());
-            if let Some(folder) = folder {
-                let argv = vec![TERMINAL.to_owned(), "--directory".to_owned(), folder.to_string_lossy().into_owned()];
-                if let Err(err) = launching::spawn_here(&argv) {
-                    dialogs::tell(w.window.upcast_ref(), strings::OPEN_IN_TERMINAL, &err.to_string());
-                }
-            }
-        });
+        self.add_action("open-terminal", |w| w.open_terminal());
         self.add_action("context-menu", |w| {
             // a sidebar item or a card of Home with the keyboard has its own menu
             if let Some(focus) = GtkWindowExt::focus(&w.window) {
@@ -1514,6 +1564,9 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control>c", "copy"),
     ("<Control>v", "paste"),
     ("<Control><Shift>c", "copy-path"),
+    ("<Control><Alt>c", "copy-path-quoted"),
+    ("<Control><Shift>v", "paste-to-selection"),
+    ("<Control><Shift>w", "close-all-tabs"),
     ("Delete", "delete"),
     ("<Control>d", "delete"),
     ("<Shift>Delete", "delete-permanently"),

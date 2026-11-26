@@ -646,7 +646,13 @@ impl Tab {
     /// Select the items at `uris` (and scroll to the first).
     pub fn select_uris(&self, uris: &[String]) {
         if let Some(first) = self.reselect(uris) {
-            self.scroll_to(first, gtk::ListScrollFlags::FOCUS);
+            // the list's own selecting: Shift with an arrow then goes on from this item, as it does from a click
+            let flags = if uris.len() == 1 {
+                gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT
+            } else {
+                gtk::ListScrollFlags::FOCUS
+            };
+            self.scroll_to(first, flags);
         }
     }
 

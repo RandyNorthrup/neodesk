@@ -1,0 +1,117 @@
+"""File Explorer's commands as Files has them: copy path, paste into a folder, close all tabs, Open in Terminal.
+
+Copy path with or without quotes, paste into the selected folder, close all tabs, and Open in Terminal with the
+desktop's terminal (round 5A).
+
+Each scenario runs in the headless test compositor with a private home (tests/ui/explorer_driver.py); the clipboard is
+read with ``wl-paste`` on the test session, and a started program is the test's own.
+"""
+
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from tests.ui.explorer_driver import Explorer, explorer_built, running
+from tests.ui.test_explorer import row, select, shows, wait_title
+
+pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
+__all__ = ["explorer_built"]
+
+WL_PASTE = "/usr/bin/wl-paste"
+PASTE_TIMEOUT_S = 5.0
+SETTLES_S = 0.5
+
+
+def clipboard(explorer: Explorer) -> str:
+    """The clipboard's text, as another program reads it."""
+    done = subprocess.run(  # noqa: S603 - the system's wl-paste on the test session
+        [WL_PASTE, "--no-newline", "--type", "text/plain"],
+        env=explorer.shell.env,
+        capture_output=True,
+        text=True,
+        timeout=PASTE_TIMEOUT_S,
+        check=False,
+    )
+    return done.stdout
+
+
+def selected_both(explorer: Explorer) -> None:
+    select(explorer, "notes")
+    explorer.key("Down", "shift")
+
+
+def test_copy_path_with_and_without_quotes(tmp_path: Path) -> None:
+    """Ctrl+Shift+C: a line per item (CopyItemPathAction); Ctrl+Alt+C: each in quotes (CopyItemPathWithQuotesAction)."""
+    with running(tmp_path) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        selected_both(explorer)
+        explorer.key("c", "ctrl-shift")
+        both = f"{documents / 'notes.md'}\n{documents / 'report.txt'}"
+        assert explorer.wait(lambda: clipboard(explorer) == both), clipboard(explorer)
+        explorer.key("c", "ctrl-alt")
+        quoted = f'"{documents / "notes.md"}"\n"{documents / "report.txt"}"'
+        assert explorer.wait(lambda: clipboard(explorer) == quoted), clipboard(explorer)
+
+
+def test_ctrl_shift_v_pastes_into_the_selected_folder(tmp_path: Path) -> None:
+    """PasteItemToSelectionAction: into the one folder selected; with none selected, into the folder shown."""
+    with running(tmp_path) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        select(explorer, "report")
+        explorer.key("c", "ctrl")
+        select(explorer, "Projects")
+        explorer.key("v", "ctrl-shift")
+        assert explorer.wait((documents / "Projects" / "report.txt").exists), "pasted into Projects"
+        assert not (documents / "report (1).txt").exists(), "not into the folder shown"
+
+
+def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
+    """CloseAllTabsAction: every tab closes; with the last, the window."""
+    with running(tmp_path) as explorer:
+        wait_title(explorer, "Home")
+        explorer.key("t", "ctrl")
+        explorer.key("t", "ctrl")
+        assert explorer.wait(lambda: len([n for n in explorer.shell.tree() if n["role"] == "page tab"]) == 3)
+        explorer.key("w", "ctrl-shift")
+        assert explorer.wait(lambda: explorer.titles() == []), explorer.titles()
+        assert explorer.request("ping") == {"ok": True}, "File Explorer itself goes on"
+
+
+def test_open_in_terminal_starts_the_desktops_terminal_there(tmp_path: Path) -> None:
+    """OPS-22: the terminal the desktop chose (xdg-terminals.list), started in the folder; not a fixed one."""
+    where = tmp_path / "terminal-was-in"
+    script = tmp_path / "fake-term"
+    script.write_text(f"#!/bin/sh\npwd > {where}\n", encoding="utf-8")
+    script.chmod(0o755)
+    entry = f"[Desktop Entry]\nType=Application\nName=Fake Term\nExec={script}\nCategories=System;TerminalEmulator;\n"
+    other = "[Desktop Entry]\nType=Application\nName=Another Term\nExec=/bin/false\nCategories=TerminalEmulator;\n"
+
+    def chosen(home: Path) -> None:
+        (home / ".config").mkdir(parents=True, exist_ok=True)
+        (home / ".config" / "xdg-terminals.list").write_text("fake-term.desktop\n", encoding="utf-8")
+
+    apps = {"fake-term.desktop": entry, "another-term.desktop": other}
+    with running(tmp_path, apps=apps, prepare=chosen, run_launched=True) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        explorer.key("grave", "ctrl")
+        assert explorer.wait(where.exists), f"started: {explorer.shell.launches()}"
+        assert where.read_text(encoding="utf-8").strip() == str(documents), "in the folder shown"
+        where.unlink()
+        select(explorer, "Projects")
+        explorer.key("F10", "shift")
+        assert explorer.wait(lambda: shows(explorer, "explorer-menu-item"))
+        assert explorer.act("Open in Terminal")
+        assert explorer.wait(where.exists)
+        assert where.read_text(encoding="utf-8").strip() == str(documents / "Projects"), "in the selected folder"
+        time.sleep(SETTLES_S)

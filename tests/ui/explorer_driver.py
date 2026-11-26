@@ -270,6 +270,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     command: list[str] | None = None,
     sway_config: str = SWAY_CONFIG,
     apps: dict[str, str] | None = None,
+    run_launched: bool = False,
 ) -> Iterator[Explorer]:
     """Start File Explorer in a headless Sway with the fixture tree in its home (and a window, unless not asked).
 
@@ -302,6 +303,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
             prepare=with_gvfs,
             sway_config=sway_config,
             apps=apps,
+            run_launched=run_launched,
         ) as shell:
             explorer = Explorer(shell, daemons)
             if not wait_for(explorer.answers, shell_driver.READY_TIMEOUT_S):
