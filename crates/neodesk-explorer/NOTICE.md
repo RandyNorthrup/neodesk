@@ -152,8 +152,9 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 
 ## Files' pictures
 
-The pictures of Home, Pinned and Drives (`crates/neodesk-explorer/icons/hicolor/*/actions/explorer-section-*.png`) are
-Files' own, copied from `src/Files.App/Assets/FluentIcons/SidebarSections` at commit
+The pictures of Home, Pinned and Drives (`crates/neodesk-explorer/icons/hicolor/*/actions/explorer-section-*.png`) and
+of the empty sidebar (`crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-*.svg`) are Files'
+own, copied from `src/Files.App/Assets/FluentIcons/SidebarSections` and `src/Files.App/Assets/Sidebar` at commit
 802ee6831f6882880c5d0613ddab67bd17d3965f. Files' repository is under the MIT License (`LICENSE-MIT` beside this file;
 `LICENSE-MPL` covers the files that say so). No separate notice is given for each picture, there or in Files'
 `.github/NOTICE.md`.

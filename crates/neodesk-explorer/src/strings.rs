@@ -225,6 +225,8 @@ pub const ITEM_COUNT_FORMAT: &str = "Item count format"; // resw: ItemCountForma
 pub const TOTAL_COUNT: &str = "Total count"; // resw: TotalCount
 pub const SEPARATE_COUNTS: &str = "Separate file and folder counts"; // resw: SeparateFileAndFolderCounts
 pub const SYNC_FOLDER_PREFERENCES: &str = "Sync layout and sorting preferences across directories"; // resw: SyncFolderPreferencesAcrossDirectories
+pub const SECTIONS_HIDDEN_MESSAGE: &str =
+    "You can add sections to the sidebar by right-clicking and selecting the sections you want to add"; // resw: SectionsHiddenMessage
 pub const LAYOUT_TYPE: &str = "Layout type"; // resw: LayoutType
 pub const SORTING_AND_GROUPING: &str = "Sorting and grouping"; // resw: SortingAndGrouping
 pub const SORT_BY: &str = "Sort by"; // resw: SortBy

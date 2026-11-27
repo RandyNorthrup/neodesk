@@ -700,6 +700,54 @@ revision = "802ee68"
 source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-400.png"
 notice = "LICENSE-MIT of the repository; none is given for the picture itself"
 
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-100-dark.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_100_ThemeDark.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-100-light.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_100_ThemeLight.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-200-dark.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_200_ThemeDark.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-200-light.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_200_ThemeLight.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-48-dark.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_48_ThemeDark.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-48-light.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_48_ThemeLight.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
 [[font]]
 path = "crates/neodesk-explorer/fonts/selawk.ttf"
 licence = "OFL-1.1"

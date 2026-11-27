@@ -110,6 +110,12 @@ PICTURE_SCALES = {100: 16, 125: 20, 150: 24, 200: 32, 400: 64}
 PICTURE_FILE = "hicolor/{size}x{size}/actions/explorer-section-{name}.png"
 PICTURE_LICENCE = "MIT"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# The sidebar's picture when every section is hidden (MainPage.xaml's EmptySidebarImage), at its three heights and in
+# both themes, as it is (an SVG of colours: never recoloured, so not "-symbolic").
+EMPTY_SIDEBAR = "src/Files.App/Assets/Sidebar/EmptySidebar_{size}_Theme{theme}.svg"
+EMPTY_SIDEBAR_SIZES = (48, 100, 200)
+EMPTY_SIDEBAR_THEMES = ("Light", "Dark")
+EMPTY_SIDEBAR_FILE = "hicolor/scalable/actions/explorer-emptysidebar-{size}-{theme}.svg"
 SECTIONS = {"favorites": "assets/Star/SVG/ic_fluent_star_32_color.svg"}
 SECTION_NAME = "explorer-section-{role}.svg"
 SVG = "http://www.w3.org/2000/svg"
@@ -402,7 +408,7 @@ def section_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
 
 
 def pictures(files: Path) -> dict[str, tuple[bytes, dict[str, str]]]:
-    """Files' own pictures of the sidebar's sections: path below ``icons`` → (the file, its index entry)."""
+    """Files' own pictures of the sidebar (its sections', the empty one's): path below ``icons`` → (file, entry)."""
     found: dict[str, tuple[bytes, dict[str, str]]] = {}
     for name in PICTURE_NAMES:
         for scale, size in PICTURE_SCALES.items():
@@ -414,6 +420,13 @@ def pictures(files: Path) -> dict[str, tuple[bytes, dict[str, str]]]:
                 raise IconError(msg)
             entry = {"source": source, "licence": PICTURE_LICENCE, "size": str(size)}
             found[PICTURE_FILE.format(size=size, name=name.lower())] = (data, entry)
+    for size in EMPTY_SIDEBAR_SIZES:
+        for theme in EMPTY_SIDEBAR_THEMES:
+            source = EMPTY_SIDEBAR.format(size=size, theme=theme)
+            data = (files / source).read_bytes()
+            _parse(data)  # an SVG, without declarations
+            entry = {"source": source, "licence": PICTURE_LICENCE, "size": str(size)}
+            found[EMPTY_SIDEBAR_FILE.format(size=size, theme=theme.lower())] = (data, entry)
     return found
 
 

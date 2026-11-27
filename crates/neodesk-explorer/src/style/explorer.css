@@ -1363,3 +1363,14 @@ window.explorer switch.explorer-layout-switch:checked > slider {
 window.explorer switch.explorer-layout-switch > image {
   opacity: 0;
 }
+
+/* MainPage.xaml's SidebarContent, every section hidden: Padding 16,0; the message in Caption, the tertiary text
+   colour, centred. */
+.explorer-sidebar-empty {
+  padding: 0 16px;
+}
+
+.explorer-sidebar-empty-message {
+  font-size: var(--CaptionTextBlockFontSize);
+  color: var(--TextFillColorTertiaryBrush);
+}

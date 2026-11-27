@@ -8,7 +8,7 @@
 //! Files pins the Recycle Bin into Quick access on first run; here it is shown at the end of Pinned without being
 //! written into GTK's bookmarks, which other apps' dialogs share (a `trash:///` bookmark there would be a surprise).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -17,7 +17,7 @@ use gtk::prelude::*;
 use neodesk_explorer_core::address::{Place, TRASH_URI};
 
 use crate::icons;
-use crate::services::Services;
+use crate::services::{Palette, Services};
 use crate::strings;
 
 /// A sidebar item's icon (the look spec's `sidebar-item-icon-size`).
@@ -63,7 +63,22 @@ pub struct Sidebar {
     entries: RefCell<Vec<Option<Entry>>>,
     services: RefCell<Option<Rc<Services>>>,
     place: RefCell<Option<Place>>,
+    /// What shows when every section is hidden (`MainPage.xaml`'s `SidebarContent`), its picture, and the room it has:
+    /// the sidebar's width and whether the window is tall enough for the picture.
+    empty: gtk::Box,
+    empty_picture: gtk::Image,
+    room: Cell<(i32, bool)>,
 }
+
+/// `MainPage.xaml.cs`' `SidebarWidthStates`: the empty sidebar's picture is 200 high above 360 wide, 100 above 280, else
+/// 48 (`EmptySidebar.200`, `.100`, `.48`) …
+const EMPTY_PICTURES: [(i32, i32); 2] = [(360, 200), (280, 100)];
+const EMPTY_PICTURE_SMALL: i32 = 48;
+/// … and shown in a window at least this high (`SmallHeightAdaptiveTrigger`).
+pub const EMPTY_PICTURE_FROM_HEIGHT: i32 = 440;
+/// `SidebarContent`: Padding 16,0, Spacing 16; the message at most 240 wide.
+const EMPTY_SPACING: i32 = 16;
+const EMPTY_MESSAGE_CHARS: i32 = 40;
 
 /// Files has no Favorites section: Fluent's star.
 const FAVORITES_ICON: &str = "explorer-section-favorites";
@@ -167,8 +182,28 @@ impl Sidebar {
         list.add_css_class("explorer-sidebar");
         list.update_property(&[gtk::accessible::Property::Label("Sidebar")]);
         list.set_selection_mode(gtk::SelectionMode::None); // moving the keyboard goes nowhere; Enter and a click do
-        let scroller =
-            gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
+        let empty = gtk::Box::new(gtk::Orientation::Vertical, EMPTY_SPACING);
+        empty.add_css_class("explorer-sidebar-empty");
+        empty.set_vexpand(true);
+        empty.set_valign(gtk::Align::Center);
+        let empty_picture = gtk::Image::new();
+        empty_picture.set_accessible_role(gtk::AccessibleRole::Presentation);
+        let message = gtk::Label::new(Some(strings::SECTIONS_HIDDEN_MESSAGE));
+        crate::views::wraps(&message);
+        message.set_justify(gtk::Justification::Center);
+        message.set_max_width_chars(EMPTY_MESSAGE_CHARS);
+        message.add_css_class("explorer-sidebar-empty-message");
+        empty.append(&empty_picture);
+        empty.append(&message);
+        empty.set_visible(false);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&list);
+        content.append(&empty);
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&content)
+            .build();
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.add_css_class("explorer-sidebar-pane");
         widget.append(&scroller);
@@ -179,6 +214,9 @@ impl Sidebar {
             entries: RefCell::default(),
             services: RefCell::default(),
             place: RefCell::default(),
+            empty,
+            empty_picture,
+            room: Cell::new((0, true)),
         });
         let (weak, host_weak) = (Rc::downgrade(&sidebar), Rc::downgrade(host));
         sidebar.list.connect_row_activated(move |_, row| {
@@ -329,6 +367,28 @@ impl Sidebar {
         }
         self.entries.replace(entries);
         self.mark();
+        // SidebarViewModel.AreSectionsHidden: every section hidden
+        self.empty.set_visible([strings::PINNED, strings::FAVORITES, strings::DRIVES].iter().all(|s| !shown(s)));
+        self.show_empty_picture();
+    }
+
+    /// The sidebar is `width` wide in a window `height` high: the empty sidebar's picture follows.
+    pub fn set_room(&self, width: i32, height: i32) {
+        let room = (width, height >= EMPTY_PICTURE_FROM_HEIGHT);
+        if self.room.replace(room) != room {
+            self.show_empty_picture();
+        }
+    }
+
+    /// The empty sidebar's picture for the room it has and the palette (`EmptySidebar.*` of the light or dark theme).
+    pub fn show_empty_picture(&self) {
+        let (width, tall) = self.room.get();
+        let size = EMPTY_PICTURES.iter().find(|(above, _)| width > *above).map_or(EMPTY_PICTURE_SMALL, |(_, s)| *s);
+        let light = self.services.borrow().as_ref().is_some_and(|s| s.palette.get() == Palette::Light);
+        let theme = if light { "light" } else { "dark" };
+        self.empty_picture.set_icon_name(Some(&format!("explorer-emptysidebar-{size}-{theme}")));
+        self.empty_picture.set_pixel_size(size);
+        self.empty_picture.set_visible(tall);
     }
 
     /// Show `place` as the current item.

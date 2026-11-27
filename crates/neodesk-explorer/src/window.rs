@@ -96,6 +96,8 @@ pub struct Window {
     mica: Rc<Mica>,
     /// The clipboard holds files (`App.AppModel.IsPasteEnabled`): Paste can be chosen.
     pastable: Cell<bool>,
+    /// The window's height, for what the sidebar shows (`WindowHeightStates`).
+    window_height: Cell<i32>,
     me: RefCell<Weak<Window>>,
 }
 
@@ -177,6 +179,7 @@ impl Window {
             shown: RefCell::default(),
             mica,
             pastable: Cell::new(false),
+            window_height: Cell::new(DEFAULT_HEIGHT),
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
@@ -185,11 +188,7 @@ impl Window {
         let sidebar = Sidebar::new(services, &this);
         sidebar.widget.set_size_request(SIDEBAR_MIN, -1);
         this.paned.set_start_child(Some(&sidebar.widget));
-        this.paned.connect_position_notify(|paned| {
-            if paned.position() > SIDEBAR_MAX {
-                paned.set_position(SIDEBAR_MAX); // SB-01: 180 to 480 px
-            }
-        });
+        this.follow_sidebar_width();
         this.history_menus();
         this.sidebar.replace(Some(sidebar));
         this.follow_width(&sizer);
@@ -249,13 +248,15 @@ impl Window {
     /// Adapt to the width `sizer` (as wide as the window) is given, as Files' adaptive triggers do.
     fn follow_width(&self, sizer: &gtk::DrawingArea) {
         let weak = self.me.borrow().clone();
-        sizer.connect_resize(move |_, width, _| {
+        sizer.connect_resize(move |_, width, height| {
             let weak = weak.clone();
             // after the layout that told the width: what is shown cannot change inside it
             glib::idle_add_local_full(glib::Priority::HIGH, move || {
                 if let Some(window) = weak.upgrade() {
                     window.nav.set_narrow(width < BUTTONS_FROM);
                     window.set_minimal(width < SIDEBAR_FROM);
+                    window.window_height.set(height);
+                    window.sidebar_room();
                 }
                 glib::ControlFlow::Break
             });
@@ -287,6 +288,26 @@ impl Window {
                 window.show_sidebar(button.is_active());
             }
         });
+    }
+
+    /// The sidebar is 180 to 480 wide (SB-01), and is told its width.
+    fn follow_sidebar_width(&self) {
+        let weak = self.me.borrow().clone();
+        self.paned.connect_position_notify(move |paned| {
+            if paned.position() > SIDEBAR_MAX {
+                paned.set_position(SIDEBAR_MAX);
+            }
+            if let Some(window) = weak.upgrade() {
+                window.sidebar_room();
+            }
+        });
+    }
+
+    /// Tell the sidebar the room it has: its width (`SidebarWidth`) and the window's height.
+    fn sidebar_room(&self) {
+        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+            sidebar.set_room(self.paned.position(), self.window_height.get());
+        }
     }
 
     /// Keep the sidebar beside the content, or over it and closed (Files' `SidebarDisplayMode.Minimal`).
@@ -773,6 +794,9 @@ impl Window {
                 self.window.remove_css_class(Palette::Dark.class());
                 self.window.remove_css_class(Palette::Light.class());
                 self.window.add_css_class(palette.class());
+                if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+                    sidebar.show_empty_picture();
+                }
             }
             Change::History => self.selection_changed(),
             Change::Size => {
