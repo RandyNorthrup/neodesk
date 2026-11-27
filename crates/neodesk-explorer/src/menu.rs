@@ -55,6 +55,13 @@ fn icon_of(action: &str) -> Option<String> {
 
 /// The attribute of a submenu's item that names its icon.
 pub const ICON: &str = "neodesk-icon";
+/// The attribute of an item that shows whether it is chosen: [`RADIO`] (`RadioMenuFlyoutItem`, a bullet) or [`TOGGLE`]
+/// (`ToggleMenuFlyoutItem`, a check mark). Its action's state says whether it is.
+pub const CHECK: &str = "neodesk-check";
+/// One of a group, its bullet shown when it is the one chosen.
+pub const RADIO: &str = "radio";
+/// On or off, its check mark shown when it is on.
+pub const TOGGLE: &str = "toggle";
 
 /// The icon of the item at `index`.
 fn icon_at(model: &gio::MenuModel, index: i32) -> Option<gio::Icon> {
@@ -91,8 +98,55 @@ fn attribute(model: &gio::MenuModel, index: i32, name: &str) -> Option<glib::Var
     model.item_attribute_value(index, name, None)
 }
 
-fn item(label: &str, action: Option<&str>, target: Option<&glib::Variant>, keys: Option<String>) -> gtk::Button {
+/// What an item shows at its start: whether it is chosen (`CheckGlyph`), or the place of that (`WinUI`'s
+/// `CheckPlaceholder` state, in a menu with such items), or nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Check {
+    Radio,
+    Toggle,
+    Placeholder,
+    None,
+}
+
+/// The check glyph of an item (`WinUI`: `FontIcon` 12 px, 16 before the text, `MenuFlyoutSubItemChevron`'s colour,
+/// shown when the item is chosen). A radio's bullet (E915) is drawn by the style; a toggle's is Fluent's check mark.
+fn check_glyph(check: Check) -> gtk::Image {
+    let glyph = if check == Check::Toggle {
+        gtk::Image::from_icon_name(&icons::name("glyph.checkmark"))
+    } else {
+        gtk::Image::new()
+    };
+    glyph.set_pixel_size(CHECK_SIZE);
+    glyph.add_css_class("explorer-menu-check");
+    if check == Check::Radio {
+        glyph.add_css_class("explorer-menu-radio");
+    }
+    glyph.set_accessible_role(gtk::AccessibleRole::Presentation);
+    glyph
+}
+
+const CHECK_SIZE: i32 = 12;
+
+/// Whether an item of `model` (not of its submenus) shows whether it is chosen.
+fn has_checks(model: &gio::MenuModel) -> bool {
+    (0..model.n_items()).any(|index| {
+        model
+            .item_link(index, "section")
+            .map_or_else(|| attribute(model, index, CHECK).is_some(), |section| has_checks(&section))
+    })
+}
+
+fn item(
+    label: &str,
+    action: Option<&str>,
+    target: Option<&glib::Variant>,
+    keys: Option<String>,
+    check: Check,
+) -> gtk::Button {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    if check != Check::None {
+        content.append(&check_glyph(check));
+    }
     let text = gtk::Label::new(Some(label));
     text.set_xalign(0.0);
     text.set_hexpand(true);
@@ -102,7 +156,26 @@ fn item(label: &str, action: Option<&str>, target: Option<&glib::Variant>, keys:
         shown.add_css_class("explorer-menu-keys");
         content.append(&shown);
     }
-    let button = gtk::Button::builder().child(&content).accessible_role(gtk::AccessibleRole::MenuItem).build();
+    let button: gtk::Button = match check {
+        Check::Radio | Check::Toggle => {
+            let role = if check == Check::Radio {
+                gtk::AccessibleRole::MenuItemRadio
+            } else {
+                gtk::AccessibleRole::MenuItemCheckbox
+            };
+            // a toggle button follows its action's state: chosen when the state is its target (or true)
+            let toggle = gtk::ToggleButton::builder().child(&content).accessible_role(role).build();
+            toggle.connect_active_notify(|toggle| {
+                let checked =
+                    if toggle.is_active() { gtk::AccessibleTristate::True } else { gtk::AccessibleTristate::False };
+                toggle.update_state(&[gtk::accessible::State::Checked(checked)]);
+            });
+            toggle.upcast()
+        }
+        Check::Placeholder | Check::None => {
+            gtk::Button::builder().child(&content).accessible_role(gtk::AccessibleRole::MenuItem).build()
+        }
+    };
     button.add_css_class("explorer-menu-item");
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     if let Some(action) = action {
@@ -112,11 +185,25 @@ fn item(label: &str, action: Option<&str>, target: Option<&glib::Variant>, keys:
     button
 }
 
-fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRef<gtk::Popover>, pictures: bool) {
+fn fill(
+    list: &gtk::Box,
+    model: &gio::MenuModel,
+    keys: Keys,
+    root: &glib::WeakRef<gtk::Popover>,
+    (pictures, checks): (bool, bool),
+) {
     let with_icon = |button: &gtk::Button, index: i32| {
         if let Some(content) = button.child().and_downcast::<gtk::Box>().filter(|_| pictures) {
-            content.prepend(&picture(icon_at(model, index).as_ref()));
+            // after the check glyph, when there is one (WinUI: the check's column, then the icon's)
+            let glyph = content.first_child().filter(|c| c.has_css_class("explorer-menu-check"));
+            content.insert_child_after(&picture(icon_at(model, index).as_ref()), glyph.as_ref());
         }
+    };
+    let check_of = |index: i32| match attribute(model, index, CHECK).and_then(|v| v.str().map(str::to_owned)) {
+        Some(kind) if kind == RADIO => Check::Radio,
+        Some(_) => Check::Toggle,
+        None if checks => Check::Placeholder,
+        None => Check::None,
     };
     for index in 0..model.n_items() {
         if let Some(section) = model.item_link(index, "section") {
@@ -137,12 +224,12 @@ fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRe
                 line.add_css_class("explorer-menu-separator");
                 list.append(&line);
             }
-            fill(list, &section, keys, root, pictures);
+            fill(list, &section, keys, root, (pictures, checks));
             continue;
         }
         let label = attribute(model, index, "label").and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
         if let Some(submenu) = model.item_link(index, "submenu") {
-            let opener = item(&label, None, None, None);
+            let opener = item(&label, None, None, None, check_of(index));
             with_icon(&opener, index);
             if let Some(content) = opener.child().and_downcast::<gtk::Box>() {
                 content.append(&gtk::Image::from_icon_name(&icons::name("glyph.chevron")));
@@ -190,7 +277,7 @@ fn fill(list: &gtk::Box, model: &gio::MenuModel, keys: Keys, root: &glib::WeakRe
         let action = attribute(model, index, "action").and_then(|v| v.str().map(str::to_owned));
         let target = attribute(model, index, "target");
         let shown_keys = action.as_deref().and_then(|a| keys(a, target.as_ref()));
-        let button = item(&label, action.as_deref(), target.as_ref(), shown_keys);
+        let button = item(&label, action.as_deref(), target.as_ref(), shown_keys, check_of(index));
         with_icon(&button, index);
         let close = root.clone();
         button.connect_clicked(move |_| {
@@ -274,10 +361,11 @@ fn primary_row(model: &gio::MenuModel, root: &glib::WeakRef<gtk::Popover>) -> gt
     row
 }
 
-/// Choosing anything in `inner` closes the whole menu `root`.
+/// Choosing anything in `inner` closes the whole menu `root`. Every item is wired, not only those that can be chosen
+/// now: an item whose action is not found yet (the menu is not in a window while it is made) cannot be chosen yet.
 fn closes(inner: &gtk::Popover, root: &glib::WeakRef<gtk::Popover>) {
     let Some(list) = inner.child().and_downcast::<gtk::Box>() else { return };
-    for item in choices(&list) {
+    for item in std::iter::successors(list.first_child(), gtk::Widget::next_sibling) {
         let root = root.clone();
         if let Some(button) = item.downcast_ref::<gtk::Button>().filter(|_| !opens_submenu(&item)) {
             button.connect_clicked(move |_| {
@@ -361,7 +449,7 @@ pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys) -> gtk::Popover {
     let menu = gtk::Popover::builder().child(&list).has_arrow(false).build();
     menu.add_css_class("explorer-menu-popover");
     let model = model.upcast_ref();
-    fill(&list, model, keys, &menu.downgrade(), has_icons(model));
+    fill(&list, model, keys, &menu.downgrade(), (has_icons(model), has_checks(model)));
     arrow_keys(&list);
     menu
 }

@@ -617,6 +617,11 @@
    "size": "16",
    "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
   },
+  "explorer-glyph-checkmark-symbolic.svg": {
+   "role": "checkmark",
+   "size": "12",
+   "source": "assets/Checkmark/SVG/ic_fluent_checkmark_12_regular.svg"
+  },
   "explorer-glyph-chevron-symbolic.svg": {
    "role": "chevron",
    "size": "12",

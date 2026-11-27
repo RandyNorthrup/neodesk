@@ -470,6 +470,7 @@ impl Window {
             tab::Event::NewTab(place) => self.add_tab(place, false),
             tab::Event::Menu(item, widget, x, y) => self.item_menu(item.as_deref(), &widget, x, y),
             tab::Event::Rename(item, name) => self.rename(&item, &name),
+            tab::Event::Resize(larger) => self.resize_layout(larger),
         }
     }
 
@@ -528,6 +529,9 @@ impl Window {
         self.enable("paste", pastable && folder_shown);
         for name in ["new-folder", "new-file", "add-item", "new-entry"] {
             self.enable(name, folder_shown);
+        }
+        for name in ["size-up", "size-down"] {
+            self.enable(name, on_items);
         }
         let history = self.services.history.borrow();
         let (undo, redo) = (history.can_undo(), history.can_redo());
@@ -682,7 +686,50 @@ impl Window {
             "folders"
         };
         self.set_state("sort-folders", folders);
-        self.set_state("layout", if tab.layout.get() == Layout::Grid { "grid" } else { "details" });
+        let grid = tab.layout.get() == Layout::Grid;
+        self.set_state("layout", if grid { "grid" } else { "details" });
+        let (details_size, grid_size) = (self.services.details_size.get(), self.services.grid_size.get());
+        self.set_size_state("details-size", details_size);
+        self.set_size_state("grid-size", grid_size);
+        self.command.show_layout(grid, details_size, grid_size);
+    }
+
+    fn set_size_state(&self, name: &str, size: usize) {
+        if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_state(&i32::try_from(size).unwrap_or(0).to_variant());
+        }
+    }
+
+    /// Ctrl+plus or Ctrl+minus, or Ctrl and the wheel (`LayoutIncreaseSizeAction`, `LayoutDecreaseSizeAction`): the
+    /// layout shown a size larger or smaller, every window's; past its largest or smallest, the next layout at its
+    /// smallest or the one before at its largest (`LayoutCycler`, over the layouts File Explorer has).
+    fn resize_layout(&self, larger: bool) {
+        let Some(tab) = self.tab() else { return };
+        if matches!(tab.place(), Place::Home) {
+            return; // IsExecutable: not on Home
+        }
+        let services = &self.services;
+        let (size, last) = match tab.layout.get() {
+            Layout::Details => (services.details_size.get(), crate::views::DETAILS_SIZES.len() - 1),
+            Layout::Grid => (services.grid_size.get(), crate::views::GRID_WIDTHS.len() - 1),
+        };
+        let stepped = if larger { (size < last).then_some(size + 1) } else { size.checked_sub(1) };
+        let set = |layout: Layout, size: usize| match layout {
+            Layout::Details => services.set_details_size(size),
+            Layout::Grid => services.set_grid_size(size),
+        };
+        if let Some(size) = stepped {
+            set(tab.layout.get(), size);
+            return;
+        }
+        let next = if tab.layout.get() == Layout::Details { Layout::Grid } else { Layout::Details };
+        let last_of_next = match next {
+            Layout::Details => crate::views::DETAILS_SIZES.len() - 1,
+            Layout::Grid => crate::views::GRID_WIDTHS.len() - 1,
+        };
+        set(next, if larger { 0 } else { last_of_next });
+        self.actions
+            .activate_action("layout", Some(&(if next == Layout::Grid { "grid" } else { "details" }).to_variant()));
     }
 
     fn set_state(&self, name: &str, value: &str) {
@@ -722,6 +769,12 @@ impl Window {
                 self.window.add_css_class(palette.class());
             }
             Change::History => self.selection_changed(),
+            Change::Size => {
+                for open in self.tabs.borrow().iter() {
+                    open.tab.resized();
+                }
+                self.sync_sort_state();
+            }
         }
     }
 
@@ -1120,16 +1173,21 @@ impl Window {
                     (strings::PASTE_TO_SELECTED_FOLDER, "win.paste-to-selection"),
                     (strings::PROPERTIES, "win.properties"),
                 ]);
-                let layout = section(&[(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]);
-                let sort = section(&[
-                    (strings::NAME, "win.sort-by::name"),
-                    (strings::DATE_MODIFIED, "win.sort-by::modified"),
-                    (strings::TYPE, "win.sort-by::type"),
-                    (strings::SIZE, "win.sort-by::size"),
-                ]);
+                // ContentPageContextFlyoutFactory: Layout's commands are toggles; Sort by, its options and direction
+                let layout = gio::Menu::new();
+                for (label, action) in [(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]
+                {
+                    let item = gio::MenuItem::new(Some(label), Some(action));
+                    item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
+                    layout.append_item(&item);
+                }
                 let view = gio::Menu::new();
                 view.append_item(&submenu(strings::LAYOUT, &icons::name("glyph.viewall"), &layout));
-                view.append_item(&submenu(strings::SORT, &icons::layered("Sorting"), &sort));
+                view.append_item(&submenu(
+                    strings::SORT_BY,
+                    &icons::layered("Sorting"),
+                    &crate::chrome::sort_by_menu(),
+                ));
                 view.append(Some(strings::REFRESH), Some("win.refresh"));
                 menu.append_section(None, &view);
                 let new = new_menu();
@@ -1427,8 +1485,25 @@ impl Window {
         self.add_choice("layout", "details", |w, l| {
             if let Some(tab) = w.tab() {
                 tab.set_layout(if l == "grid" { Layout::Grid } else { Layout::Details });
+                w.sync_sort_state(); // the Layout button and its flyout follow
             }
         });
+        self.add_action("size-up", |w| w.resize_layout(true));
+        self.add_action("size-down", |w| w.resize_layout(false));
+        for (name, size) in
+            [("details-size", self.services.details_size.get()), ("grid-size", self.services.grid_size.get())]
+        {
+            let initial = i32::try_from(size).unwrap_or(0).to_variant();
+            let action = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::INT32), &initial);
+            let (weak, grid) = (self.me.borrow().clone(), name == "grid-size");
+            action.connect_activate(move |_, value| {
+                let size = value.and_then(glib::Variant::get::<i32>).and_then(|n| usize::try_from(n).ok());
+                if let (Some(window), Some(size)) = (weak.upgrade(), size) {
+                    if grid { window.services.set_grid_size(size) } else { window.services.set_details_size(size) }
+                }
+            });
+            self.actions.add_action(&action);
+        }
         self.add_toggle("show-hidden", self.services.show_hidden.get(), |w, on| {
             w.services.set_show_hidden(on);
         });
@@ -1726,6 +1801,11 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control><Shift>1", "layout::details"),
     ("<Control><Shift>dollar", "layout::grid"),
     ("<Control><Shift>4", "layout::grid"),
+    ("<Control>plus", "size-up"),
+    ("<Control>equal", "size-up"),
+    ("<Control>KP_Add", "size-up"),
+    ("<Control>minus", "size-down"),
+    ("<Control>KP_Subtract", "size-down"),
     ("<Control>h", "show-hidden"),
     ("<Control>b", "toggle-sidebar"),
     ("<Control>grave", "open-terminal"),

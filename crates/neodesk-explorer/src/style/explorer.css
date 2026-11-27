@@ -1189,3 +1189,168 @@ window.explorer label.explorer-status-badge:backdrop {
 .explorer-drive-full > trough > block.filled {
   background: var(--SystemFillColorCriticalBrush);
 }
+
+/* ══ Round 5A, part 2 (VIEW-*, TB-04, TB-06 …): rules of these rows only, kept together for the merge ══════════════ */
+
+/* RadioMenuFlyoutItem / ToggleMenuFlyoutItem: the CheckGlyph (12, 16 before the text, MenuFlyoutSubItemChevron's
+   colour) shows only when the item is chosen; a menu with such items keeps its place in the others
+   (CheckPlaceholder). A chosen item is not filled otherwise: GTK's own look for a pressed toggle is not WinUI's. */
+.explorer-menu-check {
+  min-width: 12px;
+  min-height: 12px;
+  margin-right: 16px;
+  opacity: 0;
+  color: var(--MenuFlyoutSubItemChevron);
+}
+
+window.explorer button.explorer-menu-item:checked .explorer-menu-check {
+  opacity: 1;
+}
+
+/* E915 (RadioBullet) at 12 px: a dot half as wide as the glyph's box. */
+.explorer-menu-check.explorer-menu-radio {
+  background-image: radial-gradient(circle at center, var(--MenuFlyoutSubItemChevron) 3px, transparent 3px);
+}
+
+window.explorer button.explorer-menu-item:checked {
+  background: var(--MenuFlyoutItemBackground);
+  color: var(--MenuFlyoutItemForeground);
+}
+
+window.explorer button.explorer-menu-item:checked:hover,
+window.explorer button.explorer-menu-item:checked:focus-visible {
+  background: var(--MenuFlyoutItemBackgroundPointerOver);
+  color: var(--MenuFlyoutItemForegroundPointerOver);
+}
+
+/* Toolbar.xaml's LayoutFlyout: a Flyout (FlyoutContentPadding 16,15,16,17), headings in medium weight, dividers
+   across it (Margin -20,0, clipped at its edges), the layouts as toggle buttons (Local.RadioToggleButtonStyle). */
+.explorer-layout-flyout {
+  padding: 15px 0 17px 0;
+}
+
+.explorer-layout-flyout > :not(separator) {
+  margin: 0 16px;
+}
+
+.explorer-layout-heading {
+  font-weight: 500;
+}
+
+.explorer-layout-divider {
+  background: var(--DividerStrokeColorDefaultBrush);
+  min-height: 1px;
+}
+
+/* The elevation border is a gradient (ControlElevationBorderBrush): drawn as a background under the fill, which keeps
+   the corners round (a border-image would not). */
+window.explorer button.explorer-layout-button {
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ControlCornerRadius);
+  background-image: linear-gradient(var(--ToggleButtonBackground), var(--ToggleButtonBackground)),
+    var(--ToggleButtonBorderBrush);
+  background-clip: padding-box, border-box;
+  background-origin: border-box;
+  color: var(--ToggleButtonForeground);
+}
+
+window.explorer button.explorer-layout-button:hover {
+  background-image: linear-gradient(var(--ToggleButtonBackgroundPointerOver), var(--ToggleButtonBackgroundPointerOver)),
+    var(--ToggleButtonBorderBrushPointerOver);
+}
+
+window.explorer button.explorer-layout-button:checked {
+  background-image: linear-gradient(var(--ToggleButtonBackgroundChecked--winui-themeresources),
+      var(--ToggleButtonBackgroundChecked--winui-themeresources)),
+    var(--ToggleButtonBorderBrushChecked--winui-themeresources);
+  color: var(--ToggleButtonForegroundChecked--winui-themeresources);
+}
+
+window.explorer button.explorer-layout-button:checked:hover {
+  background-image: linear-gradient(var(--ToggleButtonBackgroundCheckedPointerOver--winui-themeresources),
+      var(--ToggleButtonBackgroundCheckedPointerOver--winui-themeresources)),
+    var(--ToggleButtonBorderBrushCheckedPointerOver--winui-themeresources);
+}
+
+.explorer-layout-name {
+  font-size: 12px;
+}
+
+/* WinUI's Slider: a 4 px track (SliderTrackFill), the value's part in the accent, a round thumb (SliderOuterThumb
+   with its inner accent thumb), ticks below (TickPlacement BottomRight, SliderTickBarFill). */
+.explorer-size-slider {
+  margin: 0 4px;
+}
+
+.explorer-size-slider trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background: var(--SliderTrackFill);
+}
+
+.explorer-size-slider highlight {
+  border-radius: 2px;
+  background: var(--SliderTrackValueFill);
+}
+
+.explorer-size-slider slider {
+  min-width: 18px;
+  min-height: 18px;
+  margin: -8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-image: radial-gradient(circle at center, var(--SliderThumbBackground) 6px, transparent 6px),
+    linear-gradient(var(--SliderOuterThumbBackground), var(--SliderOuterThumbBackground)),
+    var(--SliderThumbBorderBrush);
+  background-clip: padding-box, padding-box, border-box;
+  background-origin: border-box;
+}
+
+.explorer-size-slider marks indicator {
+  min-height: 4px;
+  min-width: 1px;
+  color: var(--SliderTickBarFill);
+}
+
+/* WinUI's ToggleSwitch: a 40 by 20 pill (stroked when off, the accent when on) and a 12 px knob, 4 from its end. */
+window.explorer switch.explorer-layout-switch {
+  min-width: 38px;
+  min-height: 18px;
+  padding: 0;
+  border: 1px solid var(--ToggleSwitchStrokeOff);
+  border-radius: 10px;
+  background: var(--ToggleSwitchFillOff);
+  box-shadow: none;
+}
+
+window.explorer switch.explorer-layout-switch:hover {
+  background: var(--ToggleSwitchFillOffPointerOver);
+}
+
+window.explorer switch.explorer-layout-switch:checked {
+  border-color: var(--ToggleSwitchStrokeOn);
+  background: var(--ToggleSwitchFillOn);
+}
+
+window.explorer switch.explorer-layout-switch:checked:hover {
+  background: var(--ToggleSwitchFillOnPointerOver);
+}
+
+window.explorer switch.explorer-layout-switch > slider {
+  min-width: 12px;
+  min-height: 12px;
+  margin: 3px;
+  border: none;
+  border-radius: 6px;
+  background: var(--ToggleSwitchKnobFillOff);
+  box-shadow: none;
+}
+
+window.explorer switch.explorer-layout-switch:checked > slider {
+  background: var(--ToggleSwitchKnobFillOn);
+}
+
+window.explorer switch.explorer-layout-switch > image {
+  opacity: 0;
+}

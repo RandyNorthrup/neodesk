@@ -21,18 +21,39 @@ use crate::strings;
 
 /// Files' dimmed opacity for hidden items (`Constants.UI.DimItemOpacity`, VIEW-14).
 pub const DIM_OPACITY: f64 = 0.4;
-/// The Details icon size at Files' default "Medium" size (`LayoutSizeKindHelper`: 16/16/20/24/32).
-pub const DETAILS_ICON: i32 = 16;
-/// A Details row's height (Files' default, `GetDetailsViewRowHeight(DetailsViewSizeKind.Small)`).
-const DETAILS_ROW: i32 = 36;
-/// The Grid icon size at Files' default grid size.
-pub const GRID_ICON: i32 = 128;
+/// Files' Details sizes (`DetailsViewSizeKind`, VIEW-02), smallest first: the icon (`LayoutSizeKindHelper.GetIconSize`)
+/// and the row's height (`GetDetailsViewRowHeight`).
+pub const DETAILS_SIZES: [(i32, i32); 5] = [(16, 28), (16, 36), (20, 40), (24, 44), (32, 48)];
+/// Files' default Details size (`LayoutSettingsService.DetailsViewSize`: Small).
+pub const DETAILS_DEFAULT: usize = 1;
+/// Files' twelve Grid sizes (`GridViewSizeKind`, VIEW-05), smallest first: a tile's width (`GetGridViewItemWidth`); its
+/// picture is as high.
+pub const GRID_WIDTHS: [i32; 12] = [80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300];
+/// Files' default Grid size (`GridViewSizeKind.Large`).
+pub const GRID_DEFAULT: usize = 7;
+/// `GetIconSize` for the Grid: 96 at Small, 128 up to Large, 256 above.
+const GRID_ICONS: [(usize, i32); 2] = [(0, 96), (7, 128)];
+const GRID_ICON_LARGEST: i32 = 256;
+/// The picture's margin in a tile (`GridLayoutPage.xaml`'s `PictureBorder` Margin 12, at each side).
+const GRID_PICTURE_MARGINS: i32 = 24;
 const GRID_LABEL_LINES: i32 = 2;
-/// The least height a Details row has (a row is 32 px at the compact spacing, more at the others).
-pub const SMALLEST_ROW: i32 = 32;
-/// A Grid tile's width: Files' default (`GridViewSizeKind.Large`, `LayoutSizeKindHelper.GetGridViewItemWidth`); its
-/// picture is as high, its icon `GetIconSize`'s 128.
-pub const GRID_TILE_WIDTH: i32 = 220;
+/// The least height a Details row has (Compact's).
+pub const SMALLEST_ROW: i32 = DETAILS_SIZES[0].1;
+
+/// The Grid's tile width at size `size` (an index of [`GRID_WIDTHS`]).
+#[must_use]
+pub fn grid_width(size: usize) -> i32 {
+    GRID_WIDTHS[size.min(GRID_WIDTHS.len() - 1)]
+}
+
+/// The icon a Grid tile of size `size` shows: Files' icon size, made smaller where the picture's place is (its `Image`
+/// is `Stretch="Uniform"` within the tile less its margins).
+#[must_use]
+pub fn grid_icon(size: usize) -> i32 {
+    let wanted = GRID_ICONS.iter().find(|(upto, _)| size <= *upto).map_or(GRID_ICON_LARGEST, |(_, icon)| *icon);
+    wanted.min(grid_width(size) - GRID_PICTURE_MARGINS)
+}
+
 /// The width the Grid is taken to have before it is sized.
 const GRID_WIDTH_UNSIZED: i32 = 1024;
 /// The size unit Files shows by default (Settings › Files & folders: binary).
@@ -279,15 +300,15 @@ fn row_gestures<H: RowHost>(
     widget.add_controller(primary);
 }
 
-/// The Name cell: icon and name (or the rename box).
-fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItemFactory {
+/// The Name cell: icon and name (or the rename box), with the icon and row height of the Details size.
+fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(host);
     factory.connect_setup(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         cell.add_css_class("explorer-name-cell");
-        cell.set_size_request(-1, DETAILS_ROW);
+        cell.set_size_request(-1, row_height);
         let image = gtk::Image::new();
         image.set_pixel_size(icon_size);
         image.add_css_class("explorer-item-icon");
@@ -435,12 +456,15 @@ fn text_factory<H: RowHost>(
     factory
 }
 
-/// A Details view over `selection` with the columns of `kind`; header clicks only report (the model sorts).
+/// A Details view over `selection` with the columns of `kind`, at the Details size `size` (an index of
+/// [`DETAILS_SIZES`]); header clicks only report (the model sorts).
 pub fn details<H: RowHost>(
     host: &Rc<H>,
     selection: &gtk::MultiSelection,
     kind: Columns,
+    size: usize,
 ) -> (gtk::ColumnView, Vec<(gtk::ColumnViewColumn, SortOption)>) {
+    let (icon, row) = DETAILS_SIZES[size.min(DETAILS_SIZES.len() - 1)];
     let view = gtk::ColumnView::new(Some(selection.clone()));
     view.add_css_class("explorer-details");
     view.set_reorderable(true);
@@ -451,7 +475,7 @@ pub fn details<H: RowHost>(
     let mut made = Vec::new();
     for (index, column) in columns(kind).into_iter().enumerate() {
         let factory =
-            if index == 0 { name_factory(host, DETAILS_ICON) } else { text_factory(host, column.text, column.when) };
+            if index == 0 { name_factory(host, icon, row) } else { text_factory(host, column.text, column.when) };
         let made_column = gtk::ColumnViewColumn::new(Some(column.title), Some(factory));
         made_column.set_resizable(true);
         made_column.set_expand(column.expand);
@@ -468,8 +492,8 @@ pub fn details<H: RowHost>(
 /// the real number of columns, so this must be a real bound: unbounded, the Grid made a tile for every item of a
 /// 10 000-item folder (each announced to screen readers, which took minutes).
 #[must_use]
-pub fn columns_that_fit(width: i32) -> u32 {
-    u32::try_from(width / GRID_TILE_WIDTH).unwrap_or(1).max(1)
+pub fn columns_that_fit(width: i32, tile: i32) -> u32 {
+    u32::try_from(width / tile.max(1)).unwrap_or(1).max(1)
 }
 
 /// Put `item`'s cached thumbnail, if it has one, in place of its icon, once it is found (by then the tile may show
@@ -492,20 +516,21 @@ fn show_thumbnail(image: &gtk::Image, list_item: &gtk::ListItem, item: &Rc<Item>
     );
 }
 
-/// A Grid view over `selection`.
-pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::GridView {
+/// A Grid view over `selection`, at the Grid size `size` (an index of [`GRID_WIDTHS`]).
+pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usize) -> gtk::GridView {
+    let (width, icon) = (grid_width(size), grid_icon(size));
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(host);
     factory.connect_setup(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let tile = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tile.add_css_class("explorer-grid-tile");
-        tile.set_size_request(GRID_TILE_WIDTH, -1);
+        tile.set_size_request(width, -1);
         tile.set_halign(gtk::Align::Center);
         let image = gtk::Image::new();
-        image.set_pixel_size(GRID_ICON);
+        image.set_pixel_size(icon);
         image.add_css_class("explorer-grid-picture");
-        image.set_size_request(GRID_TILE_WIDTH, GRID_TILE_WIDTH); // with its margin (`explorer.css`)
+        image.set_size_request(width, width); // with its margin (`explorer.css`)
         let label = gtk::Label::new(None);
         wraps(&label);
         label.set_lines(GRID_LABEL_LINES);
@@ -538,7 +563,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
     let view = gtk::GridView::new(Some(selection.clone()), Some(factory));
     view.add_css_class("explorer-grid");
     view.set_enable_rubberband(true); // RectangleSelection (VIEW-17)
-    view.set_max_columns(columns_that_fit(GRID_WIDTH_UNSIZED)); // until it is sized (Tab::fit_columns)
+    view.set_max_columns(columns_that_fit(GRID_WIDTH_UNSIZED, width)); // until it is sized (Tab::fit_columns)
     view.update_property(&[gtk::accessible::Property::Label(strings::GRID)]);
     view
 }
@@ -554,5 +579,19 @@ mod tests {
         assert_eq!(titles(Columns::RecycleBin), ["Name", "Original path", "Date deleted", "Type", "Size"]);
         assert_eq!(titles(Columns::Search), ["Name", "Path", "Date modified", "Type", "Size"]);
         assert_eq!(parent_of("/home/u/a.txt"), "/home/u");
+    }
+
+    #[test]
+    fn the_sizes_are_files() {
+        // LayoutSizeKindHelper: Details icons 16/16/20/24/32 on rows 28/36/40/44/48
+        assert_eq!(DETAILS_SIZES.map(|(icon, _)| icon), [16, 16, 20, 24, 32]);
+        assert_eq!(DETAILS_SIZES.map(|(_, row)| row), [28, 36, 40, 44, 48]);
+        // Grid: tiles 80 to 300 by 20; icons 96, 128 up to Large, 256 above, within the tile less its margins
+        assert_eq!((grid_width(0), grid_width(7), grid_width(11)), (80, 220, 300));
+        let icons: Vec<i32> = (0..GRID_WIDTHS.len()).map(grid_icon).collect();
+        assert_eq!(icons, [56, 76, 96, 116, 128, 128, 128, 128, 216, 236, 256, 256]);
+        assert_eq!((DETAILS_SIZES[DETAILS_DEFAULT], grid_width(GRID_DEFAULT)), ((16, 36), 220));
+        assert_eq!(columns_that_fit(1000, 220), 4);
+        assert_eq!(columns_that_fit(50, 220), 1);
     }
 }

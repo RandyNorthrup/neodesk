@@ -152,3 +152,131 @@ def test_the_delete_confirmation_policy(tmp_path: Path, policy: str) -> None:
             explorer.key("Return")
         assert explorer.wait(lambda: not (documents / "report.txt").exists())
         assert "report.txt" not in gio(explorer, "trash", "--list"), "deleted for good, not recycled"
+
+
+def row_size(explorer: Explorer) -> tuple[int, int]:
+    """The Details rows' height and their icons' size."""
+    screen = Screen(explorer)
+    cell = screen.one("explorer-name-cell")
+    icon = screen.node(cell, "image")
+    return cell.h, int(icon.data["icon_px"])
+
+
+def tile_size(explorer: Explorer) -> tuple[int, int]:
+    """The Grid tiles' width and their pictures' icon size."""
+    screen = Screen(explorer)
+    return screen.one("explorer-grid-tile").w, int(screen.one("explorer-grid-picture").data["icon_px"])
+
+
+def layout_shown(explorer: Explorer) -> str:
+    """Which layout shows the items."""
+    classes = {c for b in explorer.boxes() for c in b["classes"]}
+    return "grid" if "explorer-grid" in classes else "details" if "explorer-details" in classes else ""
+
+
+def written(explorer: Explorer) -> str:
+    return (explorer.home / ".config" / "neodesk" / "config.toml").read_text(encoding="utf-8")
+
+
+def test_ctrl_plus_minus_and_the_wheel_resize_through_files_sizes(tmp_path: Path) -> None:
+    """VIEW-02, VIEW-05, VIEW-08/KEY-25: Ctrl+plus, Ctrl+minus and Ctrl with the wheel step through Files' sizes.
+
+    Details: icons 16/16/20/24/32 on rows 28/36/40/44/48; past the largest, Grid at its smallest (`LayoutCycler`);
+    Grid tiles 80 to 300 wide. Every size is remembered (`[explorer] details_view_size`, `grid_view_size`).
+    """
+    with running(tmp_path, prepare=config("")) as explorer:
+        in_documents(explorer)
+        assert explorer.wait(lambda: row_size(explorer) == (36, 16)), row_size(explorer)  # Files' default, Small
+        explorer.key("-", "ctrl")
+        assert explorer.wait(lambda: row_size(explorer) == (28, 16)), row_size(explorer)  # Compact
+        for expected in ((36, 16), (40, 20), (44, 24), (48, 32)):
+            explorer.key("=", "ctrl")
+            assert explorer.wait(lambda e=expected: row_size(explorer) == e), (expected, row_size(explorer))
+        assert explorer.wait(lambda: 'details_view_size = "extra_large"' in written(explorer)), written(explorer)
+        explorer.key("=", "ctrl")  # past the largest: the next layout, at its smallest
+        assert explorer.wait(lambda: layout_shown(explorer) == "grid"), "Grid shown"
+        assert explorer.wait(lambda: tile_size(explorer) == (80, 56)), tile_size(explorer)
+        box = name_box(explorer, "notes.md")
+        left, top = origin(explorer, box.data["window"])
+        explorer.shell.pointer(left + box.x, top + box.y)
+        explorer.shell.scroll(-1, held="ctrl")  # the wheel turned up: larger
+        assert explorer.wait(lambda: tile_size(explorer) == (100, 76)), tile_size(explorer)
+        assert explorer.wait(lambda: 'grid_view_size = "medium"' in written(explorer)), written(explorer)
+        explorer.shell.scroll(1, held="ctrl")
+        explorer.shell.scroll(1, held="ctrl")  # past the smallest: the layout before, at its largest
+        assert explorer.wait(lambda: layout_shown(explorer) == "details"), "Details shown"
+        assert explorer.wait(lambda: row_size(explorer) == (48, 32)), row_size(explorer)
+
+
+def test_a_grid_size_from_the_config_is_shown(tmp_path: Path) -> None:
+    """VIEW-05: Files' twelve Grid sizes; "nine" is 240 wide, its icon 256 made to fit the picture's place (216)."""
+    with running(tmp_path, prepare=config('[explorer]\ngrid_view_size = "nine"\n')) as explorer:
+        in_documents(explorer)
+        explorer.key("4", "ctrl-shift")
+        assert explorer.wait(lambda: tile_size(explorer) == (240, 216)), tile_size(explorer)
+
+
+def chosen_in_menu(explorer: Explorer) -> dict[str, bool]:
+    """The open menus' items that show whether they are chosen (`RadioMenuFlyoutItem`, `ToggleMenuFlyoutItem`)."""
+    roles = {"radio menu item", "check menu item"}
+    return {str(n["name"]): bool(n["checked"]) for n in explorer.shell.tree() if n["showing"] and n["role"] in roles}
+
+
+def flyout(explorer: Explorer) -> dict[str, object]:
+    """The Layout flyout's layout buttons (pressed or not) and its size slider's value."""
+    nodes = [n for n in explorer.shell.tree() if n["showing"]]
+    found: dict[str, object] = {str(n["name"]): bool(n["checked"]) for n in nodes if n["role"] == "toggle button"}
+    slider = next((n for n in nodes if n["role"] == "slider" and n["name"] == "Size"), None)
+    if slider is not None:
+        found["slider"] = slider.get("value")
+    return found
+
+
+def focused(explorer: Explorer) -> str:
+    return next((str(n["name"]) for n in explorer.shell.tree() if n["focused"]), "")
+
+
+def test_the_sort_menu_and_the_layout_flyout_show_what_is_chosen(tmp_path: Path) -> None:
+    """TB-04: Files' Sort menu, "Sort by" and its direction as RadioMenuFlyoutItems with the chosen one's bullet.
+
+    TB-06: the Layout flyout, its layouts as toggle buttons (the shown one pressed) over the shown layout's size slider,
+    which sets the size.
+    """
+    with running(tmp_path) as explorer:
+        in_documents(explorer)
+        assert explorer.act("Sort")
+        assert explorer.wait(lambda: explorer.has("Sort by", "menu item"))
+        assert explorer.act("Sort by", "menu item")
+        assert explorer.wait(lambda: chosen_in_menu(explorer).get("Size") is False), chosen_in_menu(explorer)
+        menu = chosen_in_menu(explorer)
+        assert menu["Name"], menu
+        assert menu["Ascending"], menu
+        assert not menu["Descending"], menu
+        assert menu["Sort folders first"], menu
+        assert explorer.act("Size", "radio menu item")
+        assert explorer.wait(lambda: not chosen_in_menu(explorer)), chosen_in_menu(explorer)
+        assert explorer.act("Sort")
+        assert explorer.act("Sort by", "menu item")
+        assert explorer.wait(lambda: chosen_in_menu(explorer).get("Size") is True), chosen_in_menu(explorer)
+        assert not chosen_in_menu(explorer)["Name"]
+        explorer.key("Escape")
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not chosen_in_menu(explorer))
+        # the Layout flyout
+        assert explorer.act("Layout")
+        assert explorer.wait(lambda: flyout(explorer).get("Details") is True), flyout(explorer)
+        assert flyout(explorer)["Grid"] is False
+        assert flyout(explorer)["slider"] == 1, "Details at Small"
+        assert explorer.act("Grid", "toggle button")
+        assert explorer.wait(lambda: layout_shown(explorer) == "grid"), "Grid shown"
+        assert explorer.wait(lambda: "Details" not in flyout(explorer)), "the flyout closed"
+        assert explorer.act("Layout")
+        assert explorer.wait(lambda: flyout(explorer).get("Grid") is True), flyout(explorer)
+        assert flyout(explorer)["slider"] == 7, "Grid at Large"
+        for _ in range(3):  # the keyboard goes from the shown layout's button to the slider
+            if focused(explorer) == "Size":
+                break
+            explorer.key("Tab")
+        assert explorer.wait(lambda: focused(explorer) == "Size"), focused(explorer)
+        explorer.key("Right")
+        assert explorer.wait(lambda: tile_size(explorer) == (240, 216)), tile_size(explorer)

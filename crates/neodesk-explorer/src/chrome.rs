@@ -14,6 +14,7 @@ use gtk::gio;
 use gtk::prelude::*;
 
 use crate::icons;
+use crate::layout_flyout::LayoutFlyout;
 use crate::menu;
 use crate::overflow::{self, Fitting, Keep};
 use crate::ring::Ring;
@@ -460,6 +461,10 @@ pub struct CommandBar {
     pub recycle_bin: gtk::Box,
     /// The ordinary buttons (hidden in the Recycle Bin, as Files' context sections replace them).
     pub ordinary: gtk::Box,
+    /// The Layout button's flyout (TB-06).
+    pub layout: LayoutFlyout,
+    /// The Layout button's icon: the layout shown's (`ViewModel.LayoutThemedIcon`).
+    layout_icon: gtk::Image,
 }
 
 fn menu(items: &[(&str, &str)]) -> gio::Menu {
@@ -468,6 +473,42 @@ fn menu(items: &[(&str, &str)]) -> gio::Menu {
         menu.append(Some(label), Some(action));
     }
     menu
+}
+
+/// A menu of `RadioMenuFlyoutItem`s (one of them chosen: the bullet shows which).
+#[must_use]
+pub fn radio_menu(items: &[(&str, &str)]) -> gio::Menu {
+    let radios = gio::Menu::new();
+    for (label, action) in items {
+        let item = gio::MenuItem::new(Some(label), Some(action));
+        item.set_attribute_value(menu::CHECK, Some(&menu::RADIO.to_variant()));
+        radios.append_item(&item);
+    }
+    radios
+}
+
+/// Files' "Sort by" submenu (`SortByMenu`, `GetSortMenuItems`): the sort options, then the direction.
+#[must_use]
+pub fn sort_by_menu() -> gio::Menu {
+    let by = gio::Menu::new();
+    by.append_section(
+        None,
+        &radio_menu(&[
+            (strings::NAME, "win.sort-by::name"),
+            (strings::DATE_MODIFIED, "win.sort-by::modified"),
+            (strings::DATE_CREATED, "win.sort-by::created"),
+            (strings::TYPE, "win.sort-by::type"),
+            (strings::SIZE, "win.sort-by::size"),
+        ]),
+    );
+    by.append_section(
+        None,
+        &radio_menu(&[
+            (strings::ASCENDING, "win.sort-direction::ascending"),
+            (strings::DESCENDING, "win.sort-direction::descending"),
+        ]),
+    );
+    by
 }
 
 impl CommandBar {
@@ -523,43 +564,31 @@ impl CommandBar {
             (strings::INVERT_SELECTION, "win.invert-selection"),
             (strings::CLEAR_SELECTION, "win.clear-selection"),
         ]);
+        // Toolbar.xaml's sort MenuFlyout: Sort by (its options and direction), then where folders go
         let sort = gio::Menu::new();
-        let by = menu(&[
-            (strings::NAME, "win.sort-by::name"),
-            (strings::DATE_MODIFIED, "win.sort-by::modified"),
-            (strings::DATE_CREATED, "win.sort-by::created"),
-            (strings::TYPE, "win.sort-by::type"),
-            (strings::SIZE, "win.sort-by::size"),
-        ]);
-        sort.append_section(None, &by);
+        let by = gio::MenuItem::new_submenu(Some(strings::SORT_BY), &sort_by_menu());
+        let options = gio::Menu::new();
+        options.append_item(&by);
+        sort.append_section(None, &options);
         sort.append_section(
             None,
-            &menu(&[
-                (strings::ASCENDING, "win.sort-direction::ascending"),
-                (strings::DESCENDING, "win.sort-direction::descending"),
-            ]),
-        );
-        sort.append_section(
-            None,
-            &menu(&[
+            &radio_menu(&[
                 (strings::SORT_FOLDERS_FIRST, "win.sort-folders::folders"),
                 (strings::SORT_FILES_FIRST, "win.sort-folders::files"),
                 (strings::SORT_TOGETHER, "win.sort-folders::together"),
             ]),
         );
-        let layout = gio::Menu::new();
-        layout.append_section(
-            None,
-            &menu(&[(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]),
-        );
-        layout.append_section(
-            None,
-            &menu(&[(strings::HIDDEN_ITEMS, "win.show-hidden"), (strings::SHOW_DOT_FILES, "win.show-dot-files")]),
-        );
+        let layout = LayoutFlyout::new(window::menu_keys);
+        let layout_icon = gtk::Image::from_icon_name(&icons::name(LAYOUT_ICONS[0]));
+        let layout_content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        layout_content.add_css_class("explorer-appbar-content");
+        layout_content.append(&layout_icon);
+        let layout_button = gtk::MenuButton::builder().child(&layout_content).popover(&layout.popover).build();
+        layout_button.set_tooltip_text(Some(strings::LAYOUT));
+        layout_button.update_property(&[gtk::accessible::Property::Label(strings::LAYOUT)]);
         // Files shows these without their labels (Toolbar.xaml: LabelPosition="Collapsed", MinWidth 46)
         let selection_button = menu_button("SelectMultiple", strings::SELECTION, &selection, false);
         let sort_button = menu_button("Sorting", strings::SORT, &sort, false);
-        let layout_button = menu_button("IconLayout.Details", strings::LAYOUT, &layout, false);
         for button in [&selection_button, &sort_button, &layout_button] {
             button.add_css_class("explorer-appbar-labelled");
             button.add_css_class("explorer-appbar-options");
@@ -570,7 +599,13 @@ impl CommandBar {
         widget.append(&selection_button);
         widget.append(&sort_button);
         widget.append(&layout_button);
-        Self { widget, recycle_bin, ordinary }
+        Self { widget, recycle_bin, ordinary, layout, layout_icon }
+    }
+
+    /// Follow the layout shown (Details or Grid) and the sizes chosen: the button's icon and the flyout.
+    pub fn show_layout(&self, grid: bool, details_size: usize, grid_size: usize) {
+        self.layout_icon.set_icon_name(Some(&icons::name(LAYOUT_ICONS[usize::from(grid)])));
+        self.layout.show(grid, details_size, grid_size);
     }
 
     /// Show the Recycle Bin's buttons (in the Recycle Bin) or the ordinary ones.
@@ -579,6 +614,9 @@ impl CommandBar {
         self.ordinary.set_visible(!inside);
     }
 }
+
+/// The Layout button's icons: Details', Grid's (`LayoutThemedIcon`).
+const LAYOUT_ICONS: [&str; 2] = ["IconLayout.Details", "IconLayout.Grid"];
 
 fn separator() -> gtk::Separator {
     let separator = gtk::Separator::new(gtk::Orientation::Vertical);

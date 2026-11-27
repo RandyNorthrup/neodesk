@@ -16,6 +16,7 @@ mod dialogs;
 mod home;
 mod icons;
 mod jobs;
+mod layout_flyout;
 mod menu;
 mod mica;
 mod model;

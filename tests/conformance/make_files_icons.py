@@ -87,7 +87,7 @@ CAPTIONS = {
 # Segoe glyphs Files' controls draw beside the caption buttons: the breadcrumb chevron (E76C) and ellipsis (E712), the
 # chevrons of a section, a column and a choice (E70D, E70E), and
 # the menu commands' that have no ThemedIcon: Refresh (E72C), Folder (E8B7), File (E7C3), Open file location (E8DA),
-# Open in Terminal (E756) and Layout (E8A9).
+# Open in Terminal (E756) and Layout (E8A9); a ToggleMenuFlyoutItem's check mark (E73E).
 GLYPHS = {
     "chevron": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg",
     "chevrondown": "assets/Chevron Down/SVG/ic_fluent_chevron_down_12_regular.svg",
@@ -99,6 +99,7 @@ GLYPHS = {
     "openlocation": "assets/Folder Open/SVG/ic_fluent_folder_open_16_regular.svg",
     "terminal": "assets/Window Console/SVG/ic_fluent_window_console_20_regular.svg",
     "viewall": "assets/Grid/SVG/ic_fluent_grid_16_regular.svg",
+    "checkmark": "assets/Checkmark/SVG/ic_fluent_checkmark_12_regular.svg",
 }
 # The sidebar's sections: Files' pictures at each of its scales (percent: pixels of a 16 px one), and Fluent's star.
 PICTURES = "src/Files.App/Assets/FluentIcons/SidebarSections/{name}.scale-{scale}.png"

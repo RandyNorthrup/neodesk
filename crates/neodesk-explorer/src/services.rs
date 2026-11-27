@@ -17,6 +17,7 @@ use neodesk_explorer_core::drives::{self, DriveInfo, LetterBook};
 use neodesk_explorer_core::pins::Pins;
 
 use crate::strings;
+use crate::views::{DETAILS_DEFAULT, GRID_DEFAULT};
 
 /// Something shared changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,8 @@ pub enum Change {
     Theme,
     /// The undo history.
     History,
+    /// The Details or Grid size (VIEW-02, VIEW-05).
+    Size,
 }
 
 /// Light or dark (Q2: dark by default).
@@ -201,6 +204,10 @@ pub struct Services {
     pub open_folders: SingleClick,
     /// When deleting asks first (`DeleteConfirmationPolicy`).
     pub delete_confirmation: DeleteConfirmation,
+    /// The Details size (`DetailsViewSize`), an index of `views::DETAILS_SIZES` …
+    pub details_size: Cell<usize>,
+    /// … and the Grid's (`GridViewSize`), of `views::GRID_WIDTHS`: every window's.
+    pub grid_size: Cell<usize>,
     /// The palette.
     pub palette: Cell<Palette>,
     /// The undo history (OPS-05).
@@ -252,6 +259,12 @@ impl Services {
             open_files: SingleClick::named(&cfg.explorer.open_files_with_single_click),
             open_folders: SingleClick::named(&cfg.explorer.open_folders_with_single_click),
             delete_confirmation: DeleteConfirmation::named(&cfg.explorer.delete_confirmation),
+            details_size: Cell::new(size_index(
+                config::DETAILS_VIEW_SIZES,
+                &cfg.explorer.details_view_size,
+                DETAILS_DEFAULT,
+            )),
+            grid_size: Cell::new(size_index(config::GRID_VIEW_SIZES, &cfg.explorer.grid_view_size, GRID_DEFAULT)),
             palette: Cell::new(Palette::named(&cfg.explorer.theme)),
             history: RefCell::default(),
             index,
@@ -321,6 +334,24 @@ impl Services {
         self.show_dot_files.set(shown);
         self.remember("show_dot_files", &config::Value::Bool(shown));
         self.notify(Change::View);
+    }
+
+    /// Give the Details layout the size `size` (an index of `views::DETAILS_SIZES`), in every window, remembered.
+    pub fn set_details_size(&self, size: usize) {
+        if let Some(name) = config::DETAILS_VIEW_SIZES.get(size).filter(|_| size != self.details_size.get()) {
+            self.details_size.set(size);
+            self.remember("details_view_size", &config::Value::Str((*name).to_owned()));
+            self.notify(Change::Size);
+        }
+    }
+
+    /// Give the Grid layout the size `size` (an index of `views::GRID_WIDTHS`), in every window, remembered.
+    pub fn set_grid_size(&self, size: usize) {
+        if let Some(name) = config::GRID_VIEW_SIZES.get(size).filter(|_| size != self.grid_size.get()) {
+            self.grid_size.set(size);
+            self.remember("grid_view_size", &config::Value::Str((*name).to_owned()));
+            self.notify(Change::Size);
+        }
     }
 
     /// Fold or open the sidebar's section `name` in every window, remembered (`Is*SectionExpanded`).
@@ -397,6 +428,11 @@ impl Services {
         let (db, rules) = self.index.as_ref()?;
         neodesk_explorer_core::search::indexed(folder, rules).then(|| db.clone())
     }
+}
+
+/// Where `name` is in `names` (a size's place in Files' order), or `default`.
+fn size_index(names: &[&str], name: &str, default: usize) -> usize {
+    names.iter().position(|n| *n == name).unwrap_or(default)
 }
 
 /// The sidebar's sections: name, the key that says it is open, the key that says it is shown.

@@ -259,9 +259,13 @@ class Shell:
             msg = f"the test input could not do {line!r}: {answer!r}"
             raise RuntimeError(msg)
 
-    def scroll(self, steps: int) -> None:
-        """Turn the wheel ``steps`` notches (down when positive) where the pointer is."""
+    def scroll(self, steps: int, held: str = "") -> None:
+        """Turn the wheel ``steps`` notches (down when positive) where the pointer is, ``held`` (ctrl…) held."""
+        if held:
+            self._input(f"hold {held}")
         self._input(f"scroll {steps}")
+        if held:
+            self._input("hold none")
 
     def key(self, *names: str, modifier: str = "") -> None:
         """Press keys by name (Escape, Return, Down…), with Ctrl or Shift when ``modifier`` says so."""

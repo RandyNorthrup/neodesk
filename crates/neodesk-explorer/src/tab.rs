@@ -78,6 +78,8 @@ pub enum Event {
     Menu(Option<Rc<Item>>, gtk::Widget, f64, f64),
     /// Renaming in place ended with a new name.
     Rename(Rc<Item>, String),
+    /// Ctrl and the wheel: the layout's size up (true) or down (`PointerWheelChanged`, VIEW-08).
+    Resize(bool),
 }
 
 /// The Details view, its columns with the sort option each sets, and which set of columns it shows.
@@ -290,7 +292,36 @@ impl Tab {
         });
         tab.background_menu();
         tab.type_ahead();
+        tab.wheel_resizes();
         tab
+    }
+
+    /// Ctrl and the wheel make the layout larger or smaller (`BaseLayoutViewModel.PointerWheelChanged`).
+    fn wheel_resizes(&self) {
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.me.borrow().clone();
+        wheel.connect_scroll(move |wheel, _, dy| {
+            let ctrl = wheel.current_event_state().contains(gtk::gdk::ModifierType::CONTROL_MASK);
+            match weak.upgrade() {
+                Some(tab) if ctrl && dy != 0.0 => {
+                    tab.emit(Event::Resize(dy < 0.0)); // the wheel turned up: larger
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        self.scroller.add_controller(wheel);
+    }
+
+    /// The Details or Grid size changed: the views are made again at it, the selection kept and shown.
+    pub fn resized(&self) {
+        let kind = self.details.borrow().as_ref().map(|(_, _, kind)| *kind);
+        self.details.replace(None);
+        self.grid.replace(None);
+        if let Some(kind) = kind {
+            self.use_columns(kind);
+        }
     }
 
     /// Let the Grid have as many columns as the page is wide, and no more ([`views::columns_that_fit`]).
@@ -299,7 +330,7 @@ impl Tab {
         if width > 0
             && let Some(grid) = self.grid.borrow().as_ref()
         {
-            grid.set_max_columns(views::columns_that_fit(width));
+            grid.set_max_columns(views::columns_that_fit(width, views::grid_width(self.services.grid_size.get())));
         }
     }
 
@@ -564,7 +595,7 @@ impl Tab {
         let Some(me) = self.me.borrow().upgrade() else { return };
         let current = self.details.borrow().as_ref().map(|(_, _, k)| *k);
         if current != Some(kind) {
-            let (view, columns) = views::details(&me, &self.selection, kind);
+            let (view, columns) = views::details(&me, &self.selection, kind, self.services.details_size.get());
             let weak = Rc::downgrade(&me);
             view.connect_activate(move |_, position| {
                 if let Some(tab) = weak.upgrade() {
@@ -583,7 +614,7 @@ impl Tab {
             self.show_sort_indicator();
         }
         if self.grid.borrow().is_none() {
-            let grid = views::grid(&me, &self.selection);
+            let grid = views::grid(&me, &self.selection, self.services.grid_size.get());
             let weak = Rc::downgrade(&me);
             grid.connect_activate(move |_, position| {
                 if let Some(tab) = weak.upgrade() {
@@ -940,7 +971,10 @@ impl Tab {
         let fit = |length: i32, step: i32| usize::try_from(length / step + 1).unwrap_or(1);
         match self.layout.get() {
             Layout::Details => fit(height, views::SMALLEST_ROW),
-            Layout::Grid => fit(width, views::GRID_TILE_WIDTH) * fit(height, views::GRID_ICON),
+            Layout::Grid => {
+                let tile = views::grid_width(self.services.grid_size.get());
+                fit(width, tile) * fit(height, tile)
+            }
         }
     }
 
