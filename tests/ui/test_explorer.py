@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -106,6 +107,11 @@ def unnamed(explorer: Explorer, surface: str) -> list[str]:
     return [f"{surface}: a {role} without a name" for role in nameless] + [f"{surface}: {name!r}" for name in branded]
 
 
+def hides(explorer: Explorer, cls: str) -> bool:
+    """Whether no widget of the style class ``cls`` is showing."""
+    return not shows(explorer, cls)
+
+
 def shows(explorer: Explorer, cls: str) -> bool:
     """Whether a widget of the style class ``cls`` is showing."""
     return any(cls in b["classes"] for b in explorer.boxes())
@@ -134,10 +140,10 @@ def test_every_control_is_named_and_nothing_says_files(tmp_path: Path) -> None:
             # the Layout button opens a flyout (Toolbar.xaml's LayoutFlyout), the others menus
             shown = "explorer-layout-flyout" if opener == "Layout" else "explorer-menu-item"
             assert explorer.act(opener), opener
-            assert explorer.wait(lambda s=shown: shows(explorer, s)), opener
+            assert explorer.wait(partial(shows, explorer, shown)), opener
             wrong += unnamed(explorer, f"{opener}'s menu")
             explorer.key("Escape")
-            assert explorer.wait(lambda s=shown: not shows(explorer, s)), opener
+            assert explorer.wait(partial(hides, explorer, shown)), opener
         select(explorer, "a")
         explorer.key("F10", "shift")
         assert explorer.wait(lambda: shows(explorer, "explorer-menu-item"))

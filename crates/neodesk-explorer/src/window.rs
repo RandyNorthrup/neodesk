@@ -495,8 +495,17 @@ impl Window {
         }
     }
 
+    /// Keep the tabs for a crash (WIN-08: `SaveSessionTabs` runs as tabs change, so a crash finds them).
+    fn keep_session(&self) {
+        let (places, shown) = self.places();
+        if !places.is_empty() {
+            crate::session::save(&self.services.dirs.state_home, &places, shown);
+        }
+    }
+
     /// The current tab moved: title, breadcrumbs, buttons, sidebar.
     fn moved(&self) {
+        self.keep_session();
         let Some(tab) = self.tab() else { return };
         let place = tab.place();
         self.window.set_title(Some(&format!("{} - {}", tab.title(), strings::APP_NAME)));

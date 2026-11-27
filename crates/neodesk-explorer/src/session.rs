@@ -17,6 +17,11 @@ use neodesk_explorer_core::address::{HOME_NAME, Place, SETTINGS_NAME};
 
 /// The state file, below `$XDG_STATE_HOME`.
 const FILE: &str = "neodesk/explorer/session";
+/// While the process runs, this file is there (WIN-08): found at a start, the run before ended without closing (it
+/// crashed, or was killed).
+const RUNNING: &str = "neodesk/explorer/running";
+/// The tabs restored after the last crash (`LastCrashedTabList`): the same tabs crashing again are not restored again.
+const CRASHED: &str = "neodesk/explorer/crashed-session";
 /// Its first line: the tab that was shown.
 const SHOWN: &str = "shown=";
 
@@ -80,6 +85,39 @@ pub fn save(state_home: &Path, places: &[Place], shown: usize) {
     }
 }
 
+/// The process starts (`App.OnLaunched`): the tabs to restore when the run before crashed (`AppLifecycleHelper`'s
+/// unhandled-exception path: `RestoreTabsOnStartup` with `LastSessionTabList`, unless they are `LastCrashedTabList`,
+/// which keeps a session that crashes File Explorer from being restored over and over).
+#[must_use]
+pub fn begin(state_home: &Path) -> Option<(Vec<Place>, usize)> {
+    let running = state_home.join(RUNNING);
+    let crashed = running.exists();
+    let mark = running
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| neodesk_core::paths::write_atomic(&running, &std::process::id().to_string()));
+    if let Err(err) = mark {
+        gtk::glib::g_warning!("neodesk-explorer", "{}: a crash will not be noticed: {err}", running.display());
+    }
+    if !crashed {
+        return None;
+    }
+    let session = std::fs::read_to_string(file(state_home)).ok()?;
+    let last_crash = state_home.join(CRASHED);
+    if std::fs::read_to_string(&last_crash).ok().as_deref() == Some(session.as_str()) {
+        return None; // these tabs crashed it before: not again
+    }
+    if let Err(err) = neodesk_core::paths::write_atomic(&last_crash, &session) {
+        gtk::glib::g_warning!("neodesk-explorer", "{}: {err}", last_crash.display());
+    }
+    parse(&session)
+}
+
+/// The process ends cleanly: the next start is not a crash's.
+pub fn end(state_home: &Path) {
+    let _ = std::fs::remove_file(state_home.join(RUNNING)); // not there: nothing to say
+}
+
 /// What a window opened with nothing given shows: its tabs and the one shown (`MainPageViewModel.OnNavigatedToAsync`).
 #[must_use]
 pub fn startup(options: &ExplorerConfig, state_home: &Path) -> (Vec<Place>, usize) {
@@ -97,6 +135,22 @@ pub fn startup(options: &ExplorerConfig, state_home: &Path) -> (Vec<Place>, usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crash_restores_the_session_once() {
+        let state = tempfile::tempdir().unwrap();
+        let places = vec![Place::Home, Place::Folder("file:///srv".to_owned())];
+        assert_eq!(begin(state.path()), None, "a first start");
+        save(state.path(), &places, 1);
+        end(state.path());
+        assert_eq!(begin(state.path()), None, "after a clean end");
+        // it crashed: the next start restores the tabs
+        assert_eq!(begin(state.path()), Some((places.clone(), 1)));
+        // and crashed again with the same tabs: they are not restored again
+        assert_eq!(begin(state.path()), None);
+        save(state.path(), &places[..1], 0);
+        assert_eq!(begin(state.path()), Some((places[..1].to_vec(), 0)), "other tabs are");
+    }
 
     #[test]
     fn a_session_is_kept_and_read_back() {

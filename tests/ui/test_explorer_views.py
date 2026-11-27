@@ -9,6 +9,7 @@ test pointer and keyboard; where an item is on screen comes from the window's ow
 
 import shutil
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -155,7 +156,7 @@ def test_the_delete_confirmation_policy(tmp_path: Path, policy: str) -> None:
         assert "report.txt" not in gio(explorer, "trash", "--list"), "deleted for good, not recycled"
 
 
-def row_size(explorer: Explorer) -> tuple[int, int]:
+def row_size(explorer: Explorer) -> tuple[float, int]:
     """The Details rows' height and their icons' size."""
     screen = Screen(explorer)
     cell = screen.one("explorer-name-cell")
@@ -163,7 +164,11 @@ def row_size(explorer: Explorer) -> tuple[int, int]:
     return cell.h, int(icon.data["icon_px"])
 
 
-def tile_size(explorer: Explorer) -> tuple[int, int]:
+def sized(explorer: Explorer, expected: tuple[float, int]) -> bool:
+    return row_size(explorer) == expected
+
+
+def tile_size(explorer: Explorer) -> tuple[float, int]:
     """The Grid tiles' width and their pictures' icon size."""
     screen = Screen(explorer)
     return screen.one("explorer-grid-tile").w, int(screen.one("explorer-grid-picture").data["icon_px"])
@@ -192,7 +197,7 @@ def test_ctrl_plus_minus_and_the_wheel_resize_through_files_sizes(tmp_path: Path
         assert explorer.wait(lambda: row_size(explorer) == (28, 16)), row_size(explorer)  # Compact
         for expected in ((36, 16), (40, 20), (44, 24), (48, 32)):
             explorer.key("=", "ctrl")
-            assert explorer.wait(lambda e=expected: row_size(explorer) == e), (expected, row_size(explorer))
+            assert explorer.wait(partial(sized, explorer, expected)), (expected, row_size(explorer))
         assert explorer.wait(lambda: 'details_view_size = "extra-large"' in written(explorer)), written(explorer)
         explorer.key("=", "ctrl")  # past the largest: the next layout, at its smallest
         assert explorer.wait(lambda: layout_shown(explorer) == "grid"), "Grid shown"
