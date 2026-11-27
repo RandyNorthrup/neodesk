@@ -22,6 +22,7 @@ use neodesk_explorer_core::operations::{self, Operation, Request};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::size;
 use neodesk_explorer_core::sorting::SortSettings;
+use neodesk_explorer_core::suggestions;
 
 use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
 use crate::dialogs;
@@ -98,6 +99,10 @@ pub struct Window {
     pastable: Cell<bool>,
     /// The window's height, for what the sidebar shows (`WindowHeightStates`).
     window_height: Cell<i32>,
+    /// The address bar's suggestions (NAV-05): their list, its popover, and where each goes.
+    suggestions: gtk::ListBox,
+    suggestions_popover: gtk::Popover,
+    shown_suggestions: RefCell<Vec<suggestions::Suggestion>>,
     me: RefCell<Weak<Window>>,
 }
 
@@ -180,6 +185,9 @@ impl Window {
             mica,
             pastable: Cell::new(false),
             window_height: Cell::new(DEFAULT_HEIGHT),
+            suggestions: gtk::ListBox::new(),
+            suggestions_popover: suggestions_popover(),
+            shown_suggestions: RefCell::default(),
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
@@ -1391,6 +1399,7 @@ impl Window {
         self.add_action("edit-path", |w| w.edit_path());
         self.add_action("search", |w| w.start_search());
         self.add_action("escape", |w| {
+            w.suggestions_popover.popdown();
             w.nav.omnibar.mode.set_visible_child_name("crumbs");
             if let Some(tab) = w.tab() {
                 tab.focus_view();
@@ -1698,15 +1707,107 @@ impl Window {
         self.window.add_controller(buttons);
     }
 
+    /// The address bar's suggestions (NAV-05, `PathModeSuggestionItems`): a list under it while a path is typed, which
+    /// the keys move in (Up, Down) and a click or Enter goes to; the entry keeps the keyboard.
+    fn connect_suggestions(&self) {
+        let entry = &self.nav.omnibar.path;
+        self.suggestions.add_css_class("explorer-suggestions");
+        self.suggestions.update_property(&[gtk::accessible::Property::Label(strings::EDIT_PATH)]);
+        self.suggestions_popover.set_child(Some(&self.suggestions));
+        self.suggestions_popover.set_parent(entry);
+        let weak = self.me.borrow().clone();
+        entry.connect_changed(move |entry| {
+            if let Some(window) = weak.upgrade().filter(|_| entry.has_focus() || entry.focus_child().is_some()) {
+                window.suggest(&entry.text());
+            }
+        });
+        let weak = self.me.borrow().clone();
+        self.suggestions.connect_row_activated(move |_, row| {
+            if let Some(window) = weak.upgrade()
+                && let Some(path) = window.suggested_path(row)
+            {
+                window.nav.omnibar.path.set_text(&path);
+                window.suggestions.unselect_all();
+                window.nav.omnibar.path.emit_activate();
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.me.borrow().clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let Some(window) = weak.upgrade().filter(|w| w.suggestions_popover.is_visible()) else {
+                return glib::Propagation::Proceed;
+            };
+            let count = i32::try_from(window.shown_suggestions.borrow().len()).unwrap_or(0);
+            let at = window.suggestions.selected_row().map_or(-1, |row| row.index());
+            let to = match key {
+                gdk::Key::Down => (at + 1).min(count - 1),
+                gdk::Key::Up => at - 1,
+                _ => return glib::Propagation::Proceed,
+            };
+            match window.suggestions.row_at_index(to) {
+                Some(row) => window.suggestions.select_row(Some(&row)),
+                None => window.suggestions.unselect_all(),
+            }
+            glib::Propagation::Stop
+        });
+        entry.add_controller(keys);
+    }
+
+    /// Show what `typed` suggests (`PopulateOmnibarSuggestionsForPathMode`), or nothing.
+    fn suggest(&self, typed: &str) {
+        let Some(tab) = self.tab() else { return };
+        let resolved = address::resolve(typed, &tab.place(), &self.services.drives.borrow(), &self.services.dirs.home);
+        let path = resolved.and_then(|place| place.file()).and_then(|f| f.path());
+        let history = suggestions::history(&self.services.dirs.state_home);
+        let found = suggestions::suggest(typed, path.as_deref(), &history);
+        while let Some(child) = self.suggestions.first_child() {
+            self.suggestions.remove(&child);
+        }
+        for suggestion in &found {
+            let label = gtk::Label::new(Some(&suggestion.shown));
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            label.add_css_class("explorer-suggestion");
+            self.suggestions.append(&label);
+        }
+        let shown = !found.is_empty();
+        self.shown_suggestions.replace(found);
+        if shown {
+            self.suggestions_popover.set_size_request(self.nav.omnibar.path.width(), -1);
+            self.suggestions_popover.popup();
+            self.suggestions_popover.present(); // a shown popover takes its new list's height only when presented again
+        } else {
+            self.suggestions_popover.popdown();
+        }
+    }
+
+    /// Where the suggestion at `row` goes.
+    fn suggested_path(&self, row: &gtk::ListBoxRow) -> Option<String> {
+        let index = usize::try_from(row.index()).ok()?;
+        self.shown_suggestions.borrow().get(index).map(|s| s.path.to_string_lossy().into_owned())
+    }
+
     fn connect_omnibar(&self) {
+        self.connect_suggestions();
         let omnibar = &self.nav.omnibar;
         let weak = self.me.borrow().clone();
         omnibar.path.connect_activate(move |entry| {
             let Some(window) = weak.upgrade() else { return };
             let Some(tab) = window.tab() else { return };
-            let typed = entry.text().to_string();
+            // a suggestion chosen with the keys is where Enter goes
+            let chosen = window.suggestions.selected_row().and_then(|row| window.suggested_path(&row));
+            let typed = chosen.unwrap_or_else(|| entry.text().to_string());
+            window.suggestions_popover.popdown();
             match address::resolve(&typed, &tab.place(), &window.services.drives.borrow(), &window.services.dirs.home) {
                 Some(place) => {
+                    // SavePathToHistory: a path gone to from the bar is suggested again
+                    if let Some(path) = place.file().and_then(|f| f.path())
+                        && let Err(err) =
+                            suggestions::remember(&window.services.dirs.state_home, &path.to_string_lossy())
+                    {
+                        glib::g_warning!("neodesk-explorer", "the address bar's history is not kept: {err}");
+                    }
                     window.nav.omnibar.mode.set_visible_child_name("crumbs");
                     tab.navigate(place);
                     tab.focus_view();
@@ -1815,6 +1916,16 @@ impl Window {
 
 /// A Home widget's toggle: its action, its `[explorer]` key, and whether the options show it.
 type WidgetSwitch = (&'static str, &'static str, fn(&neodesk_core::config::ExplorerConfig) -> bool);
+
+/// The address bar's suggestions' popover: under it, leaving it the keyboard, closed only with it.
+fn suggestions_popover() -> gtk::Popover {
+    gtk::Popover::builder()
+        .autohide(false)
+        .has_arrow(false)
+        .can_focus(false)
+        .position(gtk::PositionType::Bottom)
+        .build()
+}
 
 /// Mouse buttons 8 and 9 (back and forward).
 const MOUSE_BACK: u32 = 8;

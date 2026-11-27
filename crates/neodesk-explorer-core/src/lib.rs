@@ -34,5 +34,6 @@ pub mod properties;
 pub mod search;
 pub mod size;
 pub mod sorting;
+pub mod suggestions;
 pub mod trash;
 pub mod workers;

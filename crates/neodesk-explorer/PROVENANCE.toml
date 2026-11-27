@@ -565,6 +565,15 @@ path = "src/Files.App/Helpers/NaturalStringComparer.cs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/suggestions.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/trash.rs"
 licence = "MIT"
 

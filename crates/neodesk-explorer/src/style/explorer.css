@@ -1374,3 +1374,23 @@ window.explorer switch.explorer-layout-switch > image {
   font-size: var(--CaptionTextBlockFontSize);
   color: var(--TextFillColorTertiaryBrush);
 }
+
+/* The Omnibar's path suggestions (OmnibarPathModeSuggestionModel in the Omnibar's list): rows as a menu's items. */
+.explorer-suggestions {
+  background: transparent;
+  padding: 2px 0;
+}
+
+.explorer-suggestions > row {
+  min-height: 0;
+  padding: var(--MenuFlyoutItemThemePaddingNarrow);
+  margin: var(--MenuFlyoutItemMargin);
+  border-radius: var(--ControlCornerRadius);
+  color: var(--MenuFlyoutItemForeground);
+}
+
+.explorer-suggestions > row:hover,
+.explorer-suggestions > row:selected {
+  background: var(--MenuFlyoutItemBackgroundPointerOver);
+  color: var(--MenuFlyoutItemForegroundPointerOver);
+}

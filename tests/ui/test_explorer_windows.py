@@ -50,3 +50,32 @@ def test_the_tabs_come_back_after_a_crash(tmp_path: Path) -> None:
         shutil.copytree(again / "home" / ".local" / "state", third / "home" / ".local" / "state")
     with running(third, prepare=config(NEW_TAB), open_window=False) as explorer:
         assert not explorer.wait(explorer.titles, timeout=3.0), "… and are not restored again"
+
+
+def suggestions(explorer: Explorer) -> list[str]:
+    """The address bar's suggestions shown."""
+    return [str(b["text"]) for b in explorer.boxes() if "explorer-suggestion" in b["classes"]]
+
+
+def test_the_address_bar_suggests_folders_and_its_history(tmp_path: Path) -> None:
+    """NAV-05 (`PopulateOmnibarSuggestionsForPathMode`): folders that begin as typed, and the bar's history.
+
+    Down and Enter go to a suggestion; with nothing typed, the paths gone to from the bar before are suggested.
+    """
+    with running(tmp_path) as explorer:
+        home = explorer.home
+        explorer.key("l", "ctrl")
+        assert explorer.wait(explorer.address_bar_has_keys)
+        explorer.key("a", "ctrl")
+        explorer.type(f"{home}/Do")
+        assert explorer.wait(lambda: suggestions(explorer)[:1] == [f"{home}/Documents"]), suggestions(explorer)
+        assert "Documents/Projects" in suggestions(explorer), "then the first one's folders"
+        explorer.key("Down")
+        explorer.key("Return")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: not suggestions(explorer)), "gone with the address bar"
+        explorer.key("l", "ctrl")
+        assert explorer.wait(explorer.address_bar_has_keys)
+        explorer.key("a", "ctrl")
+        explorer.key("BackSpace")
+        assert explorer.wait(lambda: suggestions(explorer) == [f"{home}/Documents"]), suggestions(explorer)
