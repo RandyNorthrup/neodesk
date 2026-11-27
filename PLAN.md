@@ -358,8 +358,11 @@ Progress:
   `.cargo/mutants.toml` (`just deny-explorer`, `just mutants-explorer`; cargo-deny and cargo-mutants are not
   installed). Suppression (Rust): `too_many_lines` on `settings_pages::pages` (the five pages as data). Tests:
   `tests/ui/test_explorer_settings.py` (a settings-portal stand-in, `tests/ui/fake_portal.py`), the special folders,
-  the caret and the ring in `test_explorer_look.py`, `tests/unit/test_explorer_deny.py`; drills `explorer-settings-*`,
-  `explorer-*` per setting. **Open:** SET-LAY-01 (needs VIEW-09), the Adaptive layout, A11Y-03, THEME-08's menu and
+  the caret and the ring in `test_explorer_look.py`, `tests/unit/test_explorer_deny.py`; each seen failing with its
+  feature taken out (31 in a drill run before the owner stopped drills, 7 more by hand; no drill entries kept). The
+  sort caret on unsorted columns (fixed after a screenshot) has no test: the pixel checks tried could not tell it.
+  Merged with round 5A, whose `status_bar_item_count` and `open_tab_in_existing_window` Settings now changes live.
+  **Open:** SET-LAY-01 (needs VIEW-09), the Adaptive layout, A11Y-03, THEME-08's menu and
   page transitions, Mica on two monitors under nested Hyprland, and everything seen on the owner's screen.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
