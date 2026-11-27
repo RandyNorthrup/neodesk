@@ -389,6 +389,25 @@ path = "crates/neodesk-explorer-core/src/item.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/layouts.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Layout/LayoutPreferencesDatabase.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Layout/LayoutPreferencesDatabaseItem.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Layout/LayoutPreferencesManager.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/lib.rs"
 licence = "MIT"
 

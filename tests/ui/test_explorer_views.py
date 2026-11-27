@@ -7,6 +7,7 @@ Each scenario runs in the headless test compositor with a private home (tests/ui
 test pointer and keyboard; where an item is on screen comes from the window's own widget boxes.
 """
 
+import shutil
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -304,3 +305,39 @@ def test_the_users_own_folders_have_their_own_icons_in_the_list(tmp_path: Path) 
         assert list_icon(explorer, "Documents")[:1] == ["folder-documents"], list_icon(explorer, "Documents")
         assert list_icon(explorer, "Projects")[:1] != ["folder-download"]
         assert "folder" in list_icon(explorer, "Projects"), "an ordinary folder's is a folder's"
+
+
+def shown_in(explorer: Explorer, folder: Path, title: str) -> str:
+    explorer.go(folder)
+    wait_title(explorer, title)
+    assert explorer.wait(lambda: layout_shown(explorer) != ""), "items shown"
+    time.sleep(SETTLES_S)
+    return layout_shown(explorer)
+
+
+def test_each_folder_keeps_its_own_layout(tmp_path: Path) -> None:
+    """VIEW-09 (`LayoutPreferencesManager`): a folder keeps the layout chosen in it, after a restart and a move."""
+    with running(tmp_path) as explorer:
+        documents, music = explorer.home / "Documents", explorer.home / "Music"
+        assert shown_in(explorer, documents, "Documents") == "details"
+        explorer.key("4", "ctrl-shift")
+        assert explorer.wait(lambda: layout_shown(explorer) == "grid")
+        assert shown_in(explorer, music, "Music") == "details", "another folder has its own (the default)"
+        assert shown_in(explorer, documents, "Documents") == "grid", "Documents kept Grid"
+    # the next start's session has a home of its own: the folders moved there are found by their device and inode
+    again = tmp_path / "again"
+    again.mkdir()
+    shutil.move(tmp_path / "home", again / "home")
+    with running(again) as explorer:
+        assert shown_in(explorer, explorer.home / "Documents", "Documents") == "grid", "kept after a restart"
+        assert shown_in(explorer, explorer.home / "Music", "Music") == "details"
+
+
+def test_one_layout_for_every_folder_when_synced(tmp_path: Path) -> None:
+    """VIEW-09, SET-LAY-01 (`SyncFolderPreferencesAcrossDirectories`): a layout chosen anywhere is every folder's."""
+    with running(tmp_path, prepare=config("[explorer]\nsync_folder_preferences = true\n")) as explorer:
+        assert shown_in(explorer, explorer.home / "Documents", "Documents") == "details"
+        explorer.key("4", "ctrl-shift")
+        assert explorer.wait(lambda: layout_shown(explorer) == "grid")
+        assert shown_in(explorer, explorer.home / "Music", "Music") == "grid", "every folder's"
+        assert explorer.wait(lambda: 'default_layout = "grid"' in written(explorer)), written(explorer)

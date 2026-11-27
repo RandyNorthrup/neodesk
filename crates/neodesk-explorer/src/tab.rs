@@ -19,6 +19,9 @@ use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::search::Search;
 use neodesk_explorer_core::sorting::SortSettings;
 
+use neodesk_core::config::Value;
+use neodesk_explorer_core::layouts::{Mode, Prefs};
+
 use crate::clock::Clock;
 use crate::model::ItemModel;
 use crate::services::{Services, on_change};
@@ -484,6 +487,7 @@ impl Tab {
             }
             Place::Settings => self.show_settings(),
             Place::Folder(uri) => {
+                self.take_folder_prefs(uri);
                 let kind = if place.is_trash() { Columns::RecycleBin } else { Columns::Folder };
                 self.use_columns(kind);
                 self.model.set(Vec::new());
@@ -663,9 +667,13 @@ impl Tab {
 
     /// Show the items as Details or Grid (Ctrl+Shift+1 / Ctrl+Shift+4).
     pub fn set_layout(&self, layout: Layout) {
+        let changed = self.layout.get() != layout;
         self.layout.set(layout);
         self.show_view();
         self.focus_view();
+        if changed {
+            self.keep_folder_prefs();
+        }
     }
 
     fn header_sorted(&self, sorter: &gtk::Sorter) {
@@ -685,12 +693,14 @@ impl Tab {
         let settings = SortSettings { option, direction, ..self.model.sort_settings() };
         if settings != self.model.sort_settings() {
             self.model.resort(settings);
+            self.keep_folder_prefs();
         }
     }
 
     /// Sort with `settings` (the Sort menu), showing it in the column headers.
     pub fn sort(&self, settings: SortSettings) {
         self.model.resort(settings);
+        self.keep_folder_prefs();
         self.show_sort_indicator();
     }
 
@@ -1352,6 +1362,56 @@ fn sort_option(name: &str) -> SortOption {
     }
 }
 
+/// A layout and sort as a folder's preferences.
+fn prefs_of((layout, sort): (Layout, SortSettings)) -> Prefs {
+    Prefs {
+        mode: if layout == Layout::Grid { Mode::Grid } else { Mode::Details },
+        sort: sort.option as u8,
+        descending: sort.direction == SortDirection::Descending,
+        alongside: sort.alongside,
+        files_first: sort.files_first,
+    }
+}
+
+/// A folder's preferences as a layout and sort.
+fn view_of(prefs: Prefs) -> (Layout, SortSettings) {
+    let option = [
+        SortOption::Name,
+        SortOption::DateModified,
+        SortOption::DateCreated,
+        SortOption::Size,
+        SortOption::FileType,
+        SortOption::SyncStatus,
+        SortOption::FileTag,
+        SortOption::OriginalFolder,
+        SortOption::DateDeleted,
+        SortOption::Path,
+    ]
+    .into_iter()
+    .find(|o| *o as u8 == prefs.sort)
+    .unwrap_or(SortOption::Name);
+    let layout = if prefs.mode == Mode::Grid { Layout::Grid } else { Layout::Details };
+    let direction = if prefs.descending { SortDirection::Descending } else { SortDirection::Ascending };
+    (layout, SortSettings { option, direction, alongside: prefs.alongside, files_first: prefs.files_first })
+}
+
+/// `[explorer] default_layout`'s name of `layout`.
+fn layout_name(layout: Layout) -> &'static str {
+    if layout == Layout::Grid { "grid" } else { "details" }
+}
+
+/// `[explorer] default_sort`'s name of `option`, for those that may be every folder's.
+fn sort_name(option: SortOption) -> Option<&'static str> {
+    Some(match option {
+        SortOption::Name => "name",
+        SortOption::DateModified => "date-modified",
+        SortOption::DateCreated => "date-created",
+        SortOption::Size => "size",
+        SortOption::FileType => "type",
+        _ => return None,
+    })
+}
+
 /// The layout and order a new tab starts with: Settings › Layout's (`LayoutSettingsService.Default*`).
 #[must_use]
 pub fn default_view(options: &neodesk_core::config::ExplorerConfig) -> (Layout, SortSettings) {
@@ -1367,6 +1427,62 @@ pub fn default_view(options: &neodesk_core::config::ExplorerConfig) -> (Layout, 
 }
 
 impl Tab {
+    /// The folder at `uri`'s own layout and sort (`LayoutPreferencesManager.GetLayoutPreferencesForPath`): the
+    /// defaults when every folder shares them (`SyncFolderPreferencesAcrossDirectories`) or it has none of its own.
+    fn take_folder_prefs(&self, uri: &str) {
+        let prefs = {
+            let options = self.services.options();
+            let defaults = prefs_of(default_view(&options));
+            let own = (!options.sync_folder_preferences)
+                .then(|| gio::File::for_uri(uri).path())
+                .flatten()
+                .zip(self.services.layouts.as_ref())
+                .and_then(|(path, book)| book.get(&path, defaults));
+            own.unwrap_or(defaults)
+        };
+        let (layout, sort) = view_of(prefs);
+        self.layout.set(layout);
+        if self.model.sort_settings() != sort {
+            self.model.resort(sort);
+        }
+        self.show_sort_indicator();
+    }
+
+    /// Keep the layout and sort shown as the folder's own (`SetLayoutPreferencesForPath`), or as every folder's.
+    fn keep_folder_prefs(&self) {
+        let Place::Folder(uri) = self.place() else { return };
+        let prefs = prefs_of((self.layout.get(), self.model.sort_settings()));
+        let (sync, defaults) = {
+            let options = self.services.options();
+            (options.sync_folder_preferences, prefs_of(default_view(&options)))
+        };
+        if sync {
+            // every folder's: Settings' defaults (Path, Original folder and Date deleted are not kept as every folder's)
+            let (layout, sort) = view_of(prefs);
+            self.services.set_option("default_layout", &Value::Str(layout_name(layout).to_owned()));
+            if let Some(name) = sort_name(sort.option) {
+                self.services.set_option("default_sort", &Value::Str(name.to_owned()));
+            }
+            self.services
+                .set_option("default_sort_descending", &Value::Bool(sort.direction == SortDirection::Descending));
+            let priority = if sort.alongside {
+                "together"
+            } else if sort.files_first {
+                "files-first"
+            } else {
+                "folders-first"
+            };
+            self.services.set_option("default_sort_priority", &Value::Str(priority.to_owned()));
+            return;
+        }
+        let (Some(book), Some(path)) = (self.services.layouts.as_ref(), gio::File::for_uri(&uri).path()) else {
+            return;
+        };
+        if let Err(err) = book.set(&path, prefs, defaults) {
+            glib::g_warning!("neodesk-explorer", "{}: its layout is not kept: {err}", path.display());
+        }
+    }
+
     /// Start in the default layout and order.
     fn take_defaults(&self) {
         let (layout, sort) = default_view(&self.services.options());

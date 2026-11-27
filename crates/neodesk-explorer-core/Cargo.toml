@@ -18,6 +18,7 @@ gio.workspace = true
 gio-unix.workspace = true
 glib.workspace = true
 rustix.workspace = true
+rusqlite.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

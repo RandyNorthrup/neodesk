@@ -179,6 +179,8 @@ pub struct Services {
     pub timings: Cell<Timings>,
     /// A problem found while starting (a garbled state file): shown once, never fatal.
     pub problems: RefCell<Vec<String>>,
+    /// Each folder's own layout and sort (VIEW-09), when its database can be opened.
+    pub layouts: Option<neodesk_explorer_core::layouts::Book>,
     listeners: RefCell<Vec<Listener>>,
     watches: RefCell<Vec<gio::FileMonitor>>,
 }
@@ -205,6 +207,9 @@ impl Services {
         let index = neodesk_indexer::walker::rules_from(&cfg, &dirs.home)
             .ok()
             .map(|rules| (dirs.cache_dir().join(neodesk_indexer::store::DB_NAME), rules));
+        let layouts = neodesk_explorer_core::layouts::Book::open(&dirs.state_home)
+            .map_err(|err| problems.push(format!("folder layouts: {err}; each folder takes the defaults")))
+            .ok();
         let services = Rc::new(Self {
             pins: first_run(Pins::of(&dirs)),
             drives: RefCell::default(),
@@ -220,6 +225,7 @@ impl Services {
             config: RefCell::new(cfg),
             timings: Cell::default(),
             problems: RefCell::new(problems),
+            layouts,
             listeners: RefCell::default(),
             watches: RefCell::default(),
             dirs,

@@ -21,6 +21,7 @@ pub mod filesystems;
 pub mod grouping;
 pub mod history;
 pub mod item;
+pub mod layouts;
 pub mod listing;
 pub mod location;
 pub mod names;
