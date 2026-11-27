@@ -122,7 +122,7 @@ mod tests {
         );
         let all = suggest("x/", Some(home.path()), &[]);
         assert_eq!(all.len(), 5, "a folder's own: its folders, then the first one's ({all:?})");
-        assert!(suggest("x/zz", Some(&home.path().join("zz")), &[]).is_empty());
+        assert_eq!(suggest("x/zz", Some(&home.path().join("zz")), &[]), Vec::new());
     }
 
     #[test]
