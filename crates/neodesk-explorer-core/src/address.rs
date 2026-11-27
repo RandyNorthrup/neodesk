@@ -20,6 +20,8 @@ use crate::drives::{DriveInfo, drive_of};
 pub const TRASH_URI: &str = "trash:///";
 /// Files' name for the Home page (`Strings.Home`).
 pub const HOME_NAME: &str = "Home";
+/// Settings' name in the address bar and its tab (Files' `Settings` path).
+pub const SETTINGS_NAME: &str = "Settings";
 /// Files' breadcrumb for search results (`Strings.SearchResultsFor`).
 pub const SEARCH_RESULTS_FOR: &str = "Search results for `{0}`";
 /// Files' name for the Recycle Bin (`Strings.RecycleBin`).
@@ -30,6 +32,8 @@ pub const RECYCLE_BIN_NAME: &str = "Recycle Bin";
 pub enum Place {
     /// The Home page (HOME).
     Home,
+    /// Settings (SET-00: Files navigates a tab to its "Settings" path).
+    Settings,
     /// A folder (any GIO location, the Recycle Bin included).
     Folder(String),
     /// Search results: what was typed, in a folder and everything below it (SRCH-01).
@@ -52,7 +56,7 @@ impl Place {
     #[must_use]
     pub fn file(&self) -> Option<gio::File> {
         match self {
-            Self::Home | Self::Search { .. } => None,
+            Self::Home | Self::Settings | Self::Search { .. } => None,
             Self::Folder(uri) => Some(gio::File::for_uri(uri)),
         }
     }
@@ -61,7 +65,7 @@ impl Place {
     #[must_use]
     pub fn uri(&self) -> String {
         match self {
-            Self::Home => String::new(),
+            Self::Home | Self::Settings => String::new(),
             Self::Folder(uri) | Self::Search { root: uri, .. } => uri.clone(),
         }
     }
@@ -91,6 +95,7 @@ fn last_name(file: &gio::File) -> String {
 pub fn steps(place: &Place, drives: &[DriveInfo]) -> Vec<Step> {
     let uri = match place {
         Place::Home => return vec![Step { name: HOME_NAME.to_owned(), place: Place::Home }],
+        Place::Settings => return vec![Step { name: SETTINGS_NAME.to_owned(), place: Place::Settings }],
         Place::Search { root, query } => {
             let mut found = steps(&Place::Folder(root.clone()), drives);
             found.push(Step { name: SEARCH_RESULTS_FOR.replace("{0}", query), place: place.clone() });
@@ -136,6 +141,7 @@ pub fn steps(place: &Place, drives: &[DriveInfo]) -> Vec<Step> {
 pub fn text(place: &Place, drives: &[DriveInfo]) -> String {
     match place {
         Place::Home => HOME_NAME.to_owned(),
+        Place::Settings => SETTINGS_NAME.to_owned(),
         Place::Search { root, .. } => text(&Place::Folder(root.clone()), drives),
         Place::Folder(_) if place.is_trash() => RECYCLE_BIN_NAME.to_owned(),
         Place::Folder(uri) => {

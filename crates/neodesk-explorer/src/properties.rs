@@ -11,21 +11,21 @@ use std::rc::Rc;
 use futures_util::StreamExt;
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use neodesk_explorer_core::dates::{self, Moment};
+use neodesk_explorer_core::dates::Moment;
 use neodesk_explorer_core::drives::{self, DriveInfo};
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::properties::{self, Totals};
 use neodesk_explorer_core::size;
 
 use crate::clock::Clock;
+use crate::display;
 use crate::strings;
-use crate::views::SIZE_UNIT;
 
 const WIDTH: i32 = 420;
 const ICON: i32 = 48;
 
 fn long_size(bytes: u64) -> String {
-    size::long_size_string(i64::try_from(bytes).unwrap_or(i64::MAX), SIZE_UNIT)
+    size::long_size_string(i64::try_from(bytes).unwrap_or(i64::MAX), display::size_unit())
 }
 
 /// Show `value` in `shown`, named for a screen reader with what it is a value of.
@@ -114,9 +114,9 @@ fn date_rows(window: &gtk::Window, grid: &gtk::Grid, item: &Item, next: &mut imp
         [(strings::CREATED, item.created), (strings::MODIFIED, item.modified), (strings::ACCESSED, item.accessed)]
     {
         let Some(moment) = value.map(Moment::local) else { continue };
-        let shown = grid_row(grid, next(), label, &dates::short_label(now, moment));
+        let shown = grid_row(grid, next(), label, &display::date(now, moment));
         clock.keep(&shown, move |shown, now| {
-            let text = dates::short_label(now, moment);
+            let text = display::date(now, moment);
             if shown.text() != text {
                 set_value(shown, label, &text);
             }

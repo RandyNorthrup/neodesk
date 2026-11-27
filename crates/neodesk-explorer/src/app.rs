@@ -134,6 +134,9 @@ impl Explorer {
         let closing = Rc::downgrade(&window);
         window.window.connect_close_request(move |_| {
             if let (Some(explorer), Some(window)) = (weak.upgrade(), closing.upgrade()) {
+                // App.Window_Closed: the tabs are kept for "Continue where you left off" (SET-GEN-03)
+                let (places, shown) = window.places();
+                crate::session::save(&explorer.services.dirs.state_home, &places, shown);
                 explorer.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &window));
                 neodesk_core::memory::settle();
             }
@@ -185,7 +188,10 @@ impl Explorer {
                 window.restore();
                 return Ok(());
             }
-            self.open_window(Vec::new(), started);
+            // Settings › General › Startup settings (SET-GEN-03)
+            let (places, shown) = crate::session::startup(&self.services.options(), &self.services.dirs.state_home);
+            let window = self.open_window(places, started);
+            window.select(shown);
             return Ok(());
         }
         let mut places = Vec::new();
@@ -199,7 +205,7 @@ impl Explorer {
             }
         }
         // OpenTabInExistingInstance (WIN-03): each is a new tab of the last window, brought forward
-        let existing = self.services.open_in_existing.then(|| self.windows.borrow().last().cloned()).flatten();
+        let existing = self.services.open_in_existing().then(|| self.windows.borrow().last().cloned()).flatten();
         if let Some(window) = existing.filter(|_| !places.is_empty()) {
             for (place, select) in places {
                 window.show_place(place, select);

@@ -1,0 +1,38 @@
+# cargo-deny for File Explorer (docs/native/files-port.md, "Licensing and attribution": "cargo-deny allows MPL-2.0 for
+# this crate"): `cargo deny --manifest-path crates/neodesk-explorer/Cargo.toml check` (`just deny-explorer`).
+#
+# The licences File Explorer's dependency graph holds today (cargo metadata, 2026-11-25): MIT, Apache-2.0 (also with
+# the LLVM exception), Unicode-3.0 (ICU4X's data), ISC, Zlib and Unlicense, each alone or as a choice. MPL-2.0 is
+# File Explorer's own and its core's, for the files translated from Files' MPL-2.0 sources (PROVENANCE.toml); no
+# dependency may bring it, or any licence not listed, in.
+
+[graph]
+all-features = false
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "Unicode-3.0", "ISC", "Zlib", "Unlicense"]
+confidence-threshold = 0.93
+exceptions = [
+  { allow = ["MPL-2.0"], crate = "neodesk-explorer" },
+  { allow = ["MPL-2.0"], crate = "neodesk-explorer-core" },
+]
+
+[licenses.private]
+# NeoDesk's own crates are checked as any other (they are not published)
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# the workspace's own crates are path dependencies without a version
+allow-wildcard-paths = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1201,6 +1201,8 @@ dependencies = [
  "neodesk-indexer",
  "neodesk-services",
  "nix",
+ "pango",
+ "pangocairo",
  "serde_json",
  "tempfile",
 ]

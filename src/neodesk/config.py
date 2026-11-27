@@ -193,7 +193,16 @@ class ScreenshotsConfig:
     sound: str = _setting("none", "Sound a screen recording takes", choices=SCREENSHOT_SOUNDS)
 
 
-EXPLORER_THEMES = ("dark", "light")
+EXPLORER_THEMES = ("default", "light", "dark")
+EXPLORER_DATE_FORMATS = ("application", "system", "universal")
+EXPLORER_STARTUPS = ("new-tab", "continue", "pages")
+EXPLORER_BACKDROPS = ("solid", "acrylic", "thin-acrylic", "mica", "mica-alt")
+EXPLORER_LAYOUTS = ("details", "grid")
+EXPLORER_SORTS = ("name", "date-modified", "date-created", "size", "type")
+EXPLORER_SORT_PRIORITIES = ("folders-first", "files-first", "together")
+EXPLORER_SINGLE_CLICKS = ("never", "touch", "mouse", "always")
+EXPLORER_DELETE_CONFIRMATIONS = ("always", "permanent-only", "never")
+EXPLORER_SIZE_FORMATS = ("binary", "decimal")
 ITEM_COUNT_FORMATS = ("total", "files_and_folders")  # Files' StatusBarItemCountFormat
 
 
@@ -201,9 +210,40 @@ ITEM_COUNT_FORMATS = ("total", "files_and_folders")  # Files' StatusBarItemCount
 class ExplorerConfig:
     """``[explorer]``: File Explorer (it remembers the choices made in it here)."""
 
-    theme: str = _setting("dark", "File Explorer's palette", choices=EXPLORER_THEMES)
+    theme: str = _setting(
+        "dark", "File Explorer's palette (default: the desktop's colour scheme)", choices=EXPLORER_THEMES
+    )
     show_hidden_items: bool = _setting(False, "Show items with the Hidden attribute in File Explorer")  # noqa: FBT003
     show_dot_files: bool = _setting(False, "Show files whose name starts with a dot in File Explorer")  # noqa: FBT003
+    date_format: str = _setting("application", "How File Explorer says dates", choices=EXPLORER_DATE_FORMATS)
+    startup: str = _setting(
+        "continue", "What a File Explorer window opened with nothing given shows", choices=EXPLORER_STARTUPS
+    )
+    startup_pages: tuple[str, ...] = _setting((), "The pages it shows then, when startup is 'pages' (folders, or Home)")
+    show_quick_access_widget: bool = _setting(True, "Show Quick access on File Explorer's Home")  # noqa: FBT003
+    show_drives_widget: bool = _setting(True, "Show Drives on File Explorer's Home")  # noqa: FBT003
+    show_favorites_widget: bool = _setting(True, "Show Favorites on File Explorer's Home")  # noqa: FBT003
+    backdrop: str = _setting("mica-alt", "File Explorer's window backdrop", choices=EXPLORER_BACKDROPS)
+    show_status_bar: bool = _setting(True, "Show File Explorer's status bar")  # noqa: FBT003
+    default_layout: str = _setting("details", "The layout File Explorer opens folders in", choices=EXPLORER_LAYOUTS)
+    default_sort: str = _setting("name", "What File Explorer sorts items by", choices=EXPLORER_SORTS)
+    default_sort_descending: bool = _setting(False, "Sort in descending order")  # noqa: FBT003
+    default_sort_priority: str = _setting(
+        "folders-first", "Where folders go among files", choices=EXPLORER_SORT_PRIORITIES
+    )
+    details_auto_size_columns: bool = _setting(False, "Fit Details' columns to their content")  # noqa: FBT003
+    show_size_column: bool = _setting(True, "Show Details' Size column")  # noqa: FBT003
+    show_type_column: bool = _setting(True, "Show Details' Type column")  # noqa: FBT003
+    show_date_column: bool = _setting(True, "Show Details' Date modified column")  # noqa: FBT003
+    show_file_extensions: bool = _setting(True, "Show extensions for known file types")  # noqa: FBT003
+    show_thumbnails: bool = _setting(True, "Show thumbnails in File Explorer")  # noqa: FBT003
+    open_files_with_single_click: str = _setting("touch", "When one click opens a file", choices=EXPLORER_SINGLE_CLICKS)
+    open_folders_with_single_click: str = _setting(
+        "touch", "When one click opens a folder", choices=EXPLORER_SINGLE_CLICKS
+    )
+    delete_confirmation: str = _setting("always", "When deleting asks first", choices=EXPLORER_DELETE_CONFIRMATIONS)
+    show_file_extension_warning: bool = _setting(True, "Warn before a file's extension is changed")  # noqa: FBT003
+    size_format: str = _setting("binary", "Sizes in binary or decimal units", choices=EXPLORER_SIZE_FORMATS)
     show_pinned_section: bool = _setting(default=True, doc="Show the Pinned section in File Explorer's sidebar")
     show_favorites_section: bool = _setting(default=True, doc="Show the Favorites section in File Explorer's sidebar")
     show_drives_section: bool = _setting(default=True, doc="Show the Drives section in File Explorer's sidebar")

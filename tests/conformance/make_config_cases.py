@@ -52,6 +52,11 @@ TEXTS = [
     '[explorer]\ntheme = "light"\nshow_hidden_items = true\nshow_dot_files = true\n',
     '[explorer]\ntheme = "blue"\n',
     '[explorer]\nshow_hidden_items = "yes"\n',
+    '[explorer]\ntheme = "default"\nbackdrop = "acrylic"\ndate_format = "universal"\nsize_format = "decimal"\n',
+    '[explorer]\nstartup = "pages"\nstartup_pages = ["Home", "/home/u/Documents"]\n',
+    '[explorer]\nbackdrop = "glass"\n',
+    '[explorer]\nstartup_pages = "Home"\n',
+    '[explorer]\ndelete_confirmation = "permanent-only"\nopen_files_with_single_click = "always"\n',
     # glass_blur's raised minimum: below it the glass was clear (owner, 2026-11-23: "minimum blur, not 0")
     "[appearance]\nglass_blur = 0\n",
     f"[appearance]\nglass_blur = {config.GLASS_BLUR_MIN - 1}\n",
@@ -90,6 +95,10 @@ def main() -> int:
         ("screenshots", "sound", "quiet"),
         ("explorer", "theme", "light"),
         ("explorer", "show_hidden_items", True),
+        ("explorer", "theme", "default"),
+        ("explorer", "default_sort", "size"),
+        ("explorer", "default_layout", "adaptive"),
+        ("explorer", "startup_pages", ["Home"]),
     ]
     edited = []
     for section, key, value in edits:
