@@ -273,12 +273,14 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     command: list[str] | None = None,
     sway_config: str = SWAY_CONFIG,
     apps: dict[str, str] | None = None,
+    services: Callable[[dict[str, str]], list[subprocess.Popen[bytes]]] | None = None,
     run_launched: bool = False,
     first_run: bool = False,
 ) -> Iterator[Explorer]:
     """Start File Explorer in a headless Sway with the fixture tree in its home (and a window, unless not asked).
 
-    With ``gvfs``, a private GVfs runs on the session's bus first, as in the real session, for the Recycle Bin.
+    With ``gvfs``, a private GVfs runs on the session's bus first, as in the real session, for the Recycle Bin;
+    ``services`` starts other stand-ins there first (given the session's environment), stopped as GVfs is.
     ``command`` runs File Explorer another way (inside a private mount namespace).
     """
     home = tmp_path / "home"
@@ -299,6 +301,8 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
         if gvfs:
             gvfs_env = session.env | {"HOME": str(home), "XDG_DATA_HOME": str(tmp_path / "data")} | env
             daemons.extend(_start_gvfs(gvfs_env))
+        if services is not None:  # stand-ins on the session's bus, before File Explorer starts
+            daemons.extend(services(session.env | {"HOME": str(home)} | env))
 
     try:
         with shell_driver.running(

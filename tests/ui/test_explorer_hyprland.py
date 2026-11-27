@@ -267,9 +267,7 @@ def test_every_tile_shows_a_usable_window(tmp_path: Path) -> None:
         assert wait_for(lambda: client(nest) is not None)
         send(nest, "open", paths=[str(tmp_path / "home" / "Documents")])
         assert wait_for(lambda: any(c["title"].startswith("Documents") for c in clients(nest)))
-        home = next(c for c in clients(nest) if c["title"].startswith("Home"))
-        dispatch(nest, f'hl.dsp.window.close({{ window = "address:{home["address"]}" }})')
-        assert wait_for(lambda: len(clients(nest)) == 1)
+        assert wait_for(lambda: len(clients(nest)) == 1), "a tab of the open window (SET-GEN-04)"
         wrong = []
         for width, height in TILES:
             tile(nest, width, height)

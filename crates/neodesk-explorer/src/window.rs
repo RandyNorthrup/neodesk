@@ -25,6 +25,7 @@ use neodesk_explorer_core::sorting::SortSettings;
 
 use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
 use crate::dialogs;
+use crate::display;
 use crate::home::HomePage;
 use crate::icons;
 use crate::jobs::{self, Purpose, StatusCenter};
@@ -35,7 +36,6 @@ use crate::services::{Change, Palette, Services};
 use crate::sidebar::{self, Entry, Sidebar};
 use crate::strings;
 use crate::tab::{self, Layout, Tab};
-use crate::views::SIZE_UNIT;
 
 const COPIED_FILES: &str = "x-special/gnome-copied-files";
 const URI_LIST: &str = "text/uri-list";
@@ -484,6 +484,10 @@ impl Window {
         self.enable("forward", forward);
         self.enable("up", tab.can_go_up());
         self.command.in_recycle_bin(place.is_trash());
+        // NavigationToolbarViewModel.OmnibarSearchModePlaceholder: Settings' search finds settings
+        let searching =
+            if matches!(place, Place::Settings) { strings::SEARCH_SETTINGS } else { strings::SEARCH_PLACEHOLDER };
+        self.nav.omnibar.search.set_placeholder_text(Some(searching));
         self.show_breadcrumbs(&place);
         if let Some(sidebar) = self.sidebar.borrow().as_ref() {
             sidebar.select(&place);
@@ -505,14 +509,15 @@ impl Window {
         let size = (!selected.is_empty() && selected.iter().all(|i| !i.is_dir)).then(|| {
             size::size_string(
                 i64::try_from(selected.iter().map(|i| i.size).sum::<u64>()).unwrap_or(i64::MAX),
-                SIZE_UNIT,
+                display::size_unit(),
             )
         });
         let place = tab.place();
-        let on_items = !matches!(place, Place::Home);
-        self.status.widget.set_visible(on_items);
+        let on_items = !matches!(place, Place::Home | Place::Settings);
+        let shown = self.services.options().show_status_bar; // SET-APP-10
+        self.status.widget.set_visible(on_items && shown);
         let folders =
-            self.services.count_files_and_folders.then(|| tab.model.all().iter().filter(|i| i.is_dir).count());
+            self.services.count_files_and_folders().then(|| tab.model.all().iter().filter(|i| i.is_dir).count());
         self.status.show(tab.model.len(), folders, selected.len(), size);
         let any = !selected.is_empty();
         for name in ["cut", "copy", "delete", "delete-permanently", "copy-path", "copy-path-quoted", "open"] {
@@ -598,6 +603,7 @@ impl Window {
     fn place_icon(&self, place: &Place) -> gio::Icon {
         match place {
             Place::Home => gio::ThemedIcon::new(icons::HOME).upcast(),
+            Place::Settings => gio::ThemedIcon::new(&icons::name("Settings")).upcast(),
             p if p.is_trash() => gio::ThemedIcon::new("user-trash").upcast(),
             Place::Folder(uri) | Place::Search { root: uri, .. } => {
                 let drives = self.services.drives.borrow();
@@ -688,7 +694,7 @@ impl Window {
         self.set_state("sort-folders", folders);
         let grid = tab.layout.get() == Layout::Grid;
         self.set_state("layout", if grid { "grid" } else { "details" });
-        let (details_size, grid_size) = (self.services.details_size.get(), self.services.grid_size.get());
+        let (details_size, grid_size) = (self.services.details_size(), self.services.grid_size());
         self.set_size_state("details-size", details_size);
         self.set_size_state("grid-size", grid_size);
         self.command.show_layout(grid, details_size, grid_size);
@@ -710,8 +716,8 @@ impl Window {
         }
         let services = &self.services;
         let (size, last) = match tab.layout.get() {
-            Layout::Details => (services.details_size.get(), crate::views::DETAILS_SIZES.len() - 1),
-            Layout::Grid => (services.grid_size.get(), crate::views::GRID_WIDTHS.len() - 1),
+            Layout::Details => (services.details_size(), crate::views::DETAILS_SIZES.len() - 1),
+            Layout::Grid => (services.grid_size(), crate::views::GRID_WIDTHS.len() - 1),
         };
         let stepped = if larger { (size < last).then_some(size + 1) } else { size.checked_sub(1) };
         let set = |layout: Layout, size: usize| match layout {
@@ -775,6 +781,8 @@ impl Window {
                 }
                 self.sync_sort_state();
             }
+            Change::Options => self.options_changed(),
+            Change::Look => self.mica.look_changed(),
         }
     }
 
@@ -857,11 +865,17 @@ impl Window {
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let sources = Self::locations(&items);
         let deleted = sources.clone();
-        // OPS-04 (`DeleteItemsAsync`): asked always, only before deleting for good, or never; unasked, an item that
-        // cannot go to a Recycle Bin is deleted for good
+        // OPS-04 (`FilesystemHelpers.DeleteItemsAsync`): asked always, only before deleting for good, or never;
+        // unasked, an item that cannot go to a Recycle Bin is deleted for good
         let to_bin = !in_bin && sources.first().is_some_and(can_go_to_bin);
-        if !self.services.delete_confirmation.asks(permanently || !to_bin) {
-            let operation = if permanently || !to_bin { Operation::DeletePermanently } else { Operation::Trash };
+        let permanent = permanently || !to_bin;
+        let asked = match self.services.options().delete_confirmation.as_str() {
+            "never" => false,
+            "permanent-only" => permanent,
+            _ => true,
+        };
+        if !asked {
+            let operation = if permanent { Operation::DeletePermanently } else { Operation::Trash };
             self.run(Request::new(operation, deleted, None));
             return;
         }
@@ -898,7 +912,8 @@ impl Window {
             }
         };
         // SET-FLD-11: Files asks before an extension changes
-        if !is_dir && !old_extension.eq_ignore_ascii_case(&new_extension) {
+        let warn = self.services.options().show_file_extension_warning;
+        if warn && !is_dir && !old_extension.eq_ignore_ascii_case(&new_extension) {
             dialogs::ask(self.window.upcast_ref(), strings::RENAME, strings::EXTENSION_CHANGE, move |yes| {
                 if yes {
                     go();
@@ -1490,9 +1505,7 @@ impl Window {
         });
         self.add_action("size-up", |w| w.resize_layout(true));
         self.add_action("size-down", |w| w.resize_layout(false));
-        for (name, size) in
-            [("details-size", self.services.details_size.get()), ("grid-size", self.services.grid_size.get())]
-        {
+        for (name, size) in [("details-size", self.services.details_size()), ("grid-size", self.services.grid_size())] {
             let initial = i32::try_from(size).unwrap_or(0).to_variant();
             let action = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::INT32), &initial);
             let (weak, grid) = (self.me.borrow().clone(), name == "grid-size");
@@ -1540,10 +1553,7 @@ impl Window {
                 w.run(Request::new(Operation::Restore, items, None));
             }
         });
-        self.add_action("toggle-theme", |w| {
-            let next = if w.services.palette.get() == Palette::Dark { Palette::Light } else { Palette::Dark };
-            w.services.set_palette(next);
-        });
+        self.add_action("toggle-theme", |w| w.services.toggle_palette());
         self.add_action("toggle-sidebar", |w| {
             if let Some(sidebar) = w.sidebar.borrow().as_ref() {
                 let shown = !sidebar.widget.is_visible();
@@ -1580,6 +1590,7 @@ impl Window {
             }
         });
         self.add_action("minimise", |w| w.minimise());
+        self.install_settings_actions();
         self.add_action("toggle-maximised", |w| {
             if w.window.is_maximized() {
                 w.window.unmaximize();
@@ -1665,10 +1676,14 @@ impl Window {
             let Some(window) = weak.upgrade() else { return };
             let Some(tab) = window.tab() else { return };
             let query = entry.text().trim().to_owned();
+            if tab.settings_search(&query) {
+                return; // Settings' Omnibar finds settings (SettingsPage.ApplySearchQuery)
+            }
             if query.is_empty() {
                 return;
             }
             let root = match tab.place() {
+                Place::Settings => return,
                 Place::Search { root, .. } => root,
                 Place::Folder(uri) => uri,
                 Place::Home => gio::File::for_path(&window.services.dirs.home).uri().to_string(),
@@ -1810,6 +1825,9 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control>b", "toggle-sidebar"),
     ("<Control>grave", "open-terminal"),
     ("<Control><Alt>t", "toggle-theme"),
+    ("<Control>comma", "settings"),
+    ("<Control><Shift>less", "settings-file"),
+    ("<Control><Shift>comma", "settings-file"),
     ("Menu", "context-menu"),
     ("<Shift>F10", "context-menu"),
 ];
@@ -1829,6 +1847,11 @@ fn ring_for_keys_only(window: &gtk::ApplicationWindow) {
 const FLOATING: &str = "explorer-sidebar-floating";
 
 impl sidebar::Host for Window {
+    fn open_settings(&self) {
+        self.sidebar_used();
+        self.add_tab(Place::Settings, true);
+    }
+
     fn open(&self, place: Place, new_tab: bool) {
         self.sidebar_used();
         if new_tab {
@@ -2237,6 +2260,70 @@ fn keys_label(key: gdk::Key, modifiers: gdk::ModifierType) -> String {
 
 /// The digit keys with Shift, as a US keyboard reports them.
 const DIGIT_KEYS: [(gdk::Key, &str); 2] = [(gdk::Key::exclam, "1"), (gdk::Key::dollar, "4")];
+
+// ── Settings (SET-00, KEY-34, SB-15) ─────────────────────────────────────────────────────────────────────────────
+
+impl Window {
+    fn install_settings_actions(&self) {
+        // OpenSettingsAction: Settings in a new tab
+        self.add_action("settings", |w| w.add_tab(Place::Settings, true));
+        // OpenSettingsFileAction: the settings file in its app (here NeoDesk's config, whose [explorer] they are)
+        self.add_action("settings-file", |w| {
+            let file = gio::File::for_path(w.services.dirs.config_file());
+            w.open_file(&file.uri());
+        });
+        // GeneralViewModel.AddPageCommand: Home, or a folder chosen
+        self.add_with_text("settings-add-page", |w, page| w.add_startup_page(page));
+        self.add_action("settings-browse-page", |w| {
+            let dialog = gtk::FileDialog::builder().modal(true).build();
+            let weak = Rc::downgrade(w);
+            dialog.select_folder(Some(&w.window), gio::Cancellable::NONE, move |chosen| {
+                if let (Some(window), Ok(folder)) = (weak.upgrade(), chosen)
+                    && let Some(path) = folder.path()
+                {
+                    window.add_startup_page(path.to_string_lossy().into_owned());
+                }
+            });
+        });
+    }
+
+    /// Its tabs' places and the one shown (what the session keeps).
+    #[must_use]
+    pub fn places(&self) -> (Vec<Place>, usize) {
+        let places: Vec<Place> = self.tabs.borrow().iter().map(|open| open.tab.place()).collect();
+        if places.is_empty() {
+            // the window closes as its last tab does: that tab is the session, as Files closes it with the window
+            let last = self.closed.borrow().last().cloned();
+            return (last.into_iter().collect(), 0);
+        }
+        (places, self.current.get())
+    }
+
+    /// Show the tab at `index`, if there is one.
+    pub fn select(&self, index: usize) {
+        if index < self.tabs.borrow().len() {
+            self.select_tab(index);
+        }
+    }
+
+    fn add_startup_page(&self, page: String) {
+        let mut pages = self.services.options().startup_pages.clone();
+        pages.push(page);
+        self.services.set_option("startup_pages", &neodesk_core::config::Value::List(pages));
+    }
+
+    /// A setting changed: every tab, Home and the status bar follow it, and the backdrop (SET-APP-02).
+    fn options_changed(&self) {
+        if let Some(me) = self.me() {
+            for open in self.tabs.borrow().iter() {
+                open.tab.options_changed();
+                open.home.rebuild(&self.services, &me);
+            }
+        }
+        self.mica.options_changed();
+        self.selection_changed();
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -133,13 +133,35 @@ clicked item's place on the bar in logical pixels, so a flyout can hang from the
 
 ## `[explorer]`
 
-File Explorer. It writes the choices made in it here, so its next start has them.
+File Explorer. Its Settings (Ctrl+, or the sidebar's Settings button) and its keys write here, so its next start has
+the same; a change made here by hand takes effect in File Explorer at once. The names follow Files' own settings
+(docs/native/files-port.md, section 25).
 
 | Key | Default | Values | Meaning |
 |---|---|---|---|
-| `theme` | `"dark"` | `dark`, `light` | File Explorer's palette (Ctrl+Alt+T in it) |
+| `theme` | `"dark"` | `default`, `light`, `dark` | File Explorer's palette (Ctrl+Alt+T in it); `default` follows the desktop's colour scheme |
 | `show_hidden_items` | `false` | `true`, `false` | Show items with the Hidden attribute (Ctrl+H) |
 | `show_dot_files` | `false` | `true`, `false` | Show files whose name starts with a dot |
+| `date_format` | `"application"` | `application`, `system`, `universal` | Dates: "5 minutes ago" within a week; the locale's date and time; `2026-11-25 15:04:55` |
+| `startup` | `"continue"` | `new-tab`, `continue`, `pages` | What a window opened with nothing given shows: Home, the tabs open when the last window closed, or `startup_pages` |
+| `startup_pages` | `[]` | folders (absolute paths), `Home` | The pages `startup = "pages"` opens, one tab each |
+| `show_quick_access_widget` | `true` | `true`, `false` | Show Quick access on Home |
+| `show_drives_widget` | `true` | `true`, `false` | Show Drives on Home |
+| `show_favorites_widget` | `true` | `true`, `false` | Show Favorites on Home |
+| `backdrop` | `"mica-alt"` | `solid`, `acrylic`, `thin-acrylic`, `mica`, `mica-alt` | The window's backdrop: none, the compositor's blur of what is behind, or the wallpaper (Mica) |
+| `show_status_bar` | `true` | `true`, `false` | Show the status bar |
+| `default_layout` | `"details"` | `details`, `grid` | The layout folders open in |
+| `default_sort` | `"name"` | `name`, `date-modified`, `date-created`, `size`, `type` | What items are sorted by |
+| `default_sort_descending` | `false` | `true`, `false` | Sort in descending order |
+| `default_sort_priority` | `"folders-first"` | `folders-first`, `files-first`, `together` | Where folders go among files |
+| `details_auto_size_columns` | `false` | `true`, `false` | Fit Details' columns to their content |
+| `show_size_column`, `show_type_column`, `show_date_column` | `true` | `true`, `false` | Details' Size, Type and Date modified columns |
+| `show_file_extensions` | `true` | `true`, `false` | Show extensions for known file types |
+| `show_thumbnails` | `true` | `true`, `false` | Show pictures' thumbnails in place of their icons |
+| `open_files_with_single_click`, `open_folders_with_single_click` | `"touch"` | `never`, `touch`, `mouse`, `always` | When one click (a tap, or a mouse click) opens |
+| `delete_confirmation` | `"always"` | `always`, `permanent-only`, `never` | When deleting asks first |
+| `show_file_extension_warning` | `true` | `true`, `false` | Warn before a file's extension is changed |
+| `size_format` | `"binary"` | `binary`, `decimal` | Sizes in KiB, MiB … (1 024) or KB, MB … (1 000) |
 | `show_pinned_section` | `true` | `true`, `false` | Show the sidebar's Pinned section ("Hide Pinned section" in its menu) |
 | `show_favorites_section` | `true` | `true`, `false` | Show the sidebar's Favorites section |
 | `show_drives_section` | `true` | `true`, `false` | Show the sidebar's Drives section |
@@ -148,17 +170,9 @@ File Explorer. It writes the choices made in it here, so its next start has them
 | `drives_section_expanded` | `true` | `true`, `false` | The sidebar's Drives section is open |
 | `open_tab_in_existing_window` | `true` | `true`, `false` | A folder opened from elsewhere (a file manager request, `neodesk-explorer PATH`) is a new tab in the last window, not a window of its own |
 | `status_bar_item_count` | `"total"` | `total`, `files_and_folders` | The status bar's count: "5 items", or "3 files, 2 folders" |
-| `open_files_with_single_click` | `"only_for_touch"` | `never`, `only_for_touch`, `only_for_mouse`, `always` | When one click (or tap) opens a file; otherwise it takes two |
-| `open_folders_with_single_click` | `"only_for_touch"` | `never`, `only_for_touch`, `only_for_mouse`, `always` | When one click (or tap) opens a folder |
-| `delete_confirmation` | `"always"` | `always`, `permanent_only`, `never` | When File Explorer asks before deleting: always, only before deleting for good, or never |
-| `details_view_size` | `"small"` | `compact`, `small`, `medium`, `large`, `extra_large` | The Details layout's size (the Layout menu's slider, Ctrl+plus/minus) |
-| `grid_view_size` | `"large"` | `small`, `medium`, `three` … `eleven`, `extra_large` | The Grid layout's size, one of twelve |
+| `details_view_size` | `"small"` | `compact`, `small`, `medium`, `large`, `extra-large` | The Details layout's size (the Layout menu's slider, Ctrl+plus/minus) |
+| `grid_view_size` | `"large"` | `small`, `medium`, `three` … `seven`, `large`, `nine` … `eleven`, `extra-large` | The Grid layout's size, one of twelve |
 | `sync_folder_preferences` | `false` | `true`, `false` | Every folder has the same layout and sort; otherwise each folder remembers its own |
-| `default_layout` | `"details"` | `details`, `grid` | The layout of a folder that has none of its own |
-| `default_sort_option` | `"name"` | `name`, `date_modified`, `date_created`, `size`, `file_type` | What a folder that has no sort of its own is sorted by |
-| `default_sort_direction` | `"ascending"` | `ascending`, `descending` | Its direction |
-| `default_sort_directories_alongside_files` | `false` | `true`, `false` | Folders are sorted among the files there |
-| `default_sort_files_first` | `false` | `true`, `false` | Files come before folders there |
 
 ## `[screenshots]`
 

@@ -17,7 +17,6 @@ use neodesk_explorer_core::size;
 use crate::services::Services;
 use crate::sidebar::{Entry, Host};
 use crate::strings;
-use crate::views;
 
 const CARD_ICON: i32 = 32;
 /// Files' widgets lay their cards out in a uniform grid (`MinItemWidth`, `MinItemHeight`, `MinColumnSpacing` of
@@ -191,14 +190,18 @@ impl HomePage {
             with_menu(&self.cards, &button, Entry::Pinned(pin.uri.clone()), host);
             append(&quick, &button);
         }
-        self.content.append(&section(strings::QUICK_ACCESS, &quick));
+        let options = services.options().clone();
+        if options.show_quick_access_widget {
+            self.content.append(&section(strings::QUICK_ACCESS, &quick));
+        }
         let drive_cards = flow(DRIVES_PER_LINE, false);
         for (index, drive) in services.drives.borrow().iter().enumerate() {
             let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
             names.push("drive-harddisk");
             let usage = drive.root.as_ref().and_then(|r| drives::usage(&gio::File::for_uri(r)));
             let free = usage.map(|u| {
-                let text = |b: u64| size::size_string(i64::try_from(b).unwrap_or(i64::MAX), views::SIZE_UNIT);
+                let text =
+                    |b: u64| size::size_string(i64::try_from(b).unwrap_or(i64::MAX), crate::display::size_unit());
                 strings::with_texts(strings::FREE_OF, &[&text(u.free), &text(u.total)])
             });
             #[allow(clippy::cast_precision_loss)] // a ratio
@@ -213,7 +216,9 @@ impl HomePage {
             with_menu(&self.cards, &button, Entry::Drive(index), host);
             append(&drive_cards, &button);
         }
-        self.content.append(&section(strings::DRIVES, &drive_cards));
+        if options.show_drives_widget {
+            self.content.append(&section(strings::DRIVES, &drive_cards));
+        }
         let favorites = gtk::Box::new(gtk::Orientation::Vertical, 0);
         favorites.add_css_class("explorer-favorites");
         for uri in services.pins.favorites().unwrap_or_default() {
@@ -248,7 +253,7 @@ impl HomePage {
             with_menu(&self.cards, &button, Entry::Favorite(uri.clone()), host);
             favorites.append(&button);
         }
-        if favorites.first_child().is_some() {
+        if options.show_favorites_widget && favorites.first_child().is_some() {
             self.content.append(&section(strings::FAVORITES, &favorites));
         }
     }

@@ -11,7 +11,7 @@ use std::rc::{Rc, Weak};
 
 use gtk::glib;
 use gtk::prelude::*;
-use neodesk_explorer_core::dates::{self, Moment};
+use neodesk_explorer_core::dates::Moment;
 
 /// Says a label's date at a moment; the moment it is the date of, if it has one.
 type Say = Box<dyn Fn(&gtk::Label, Moment) -> Option<Moment>>;
@@ -82,7 +82,7 @@ impl Clock {
         let mut soonest = None;
         for dated in self.shown.borrow().iter() {
             let Some(label) = dated.label.upgrade().filter(WidgetExt::is_mapped) else { continue };
-            let change = (dated.say)(&label, now).and_then(|moment| dates::next_change(now, moment));
+            let change = (dated.say)(&label, now).and_then(|moment| crate::display::date_changes(now, moment));
             soonest = [soonest, change].into_iter().flatten().min();
         }
         let Some(wait) = soonest else { return };

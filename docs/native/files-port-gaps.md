@@ -38,6 +38,26 @@ owner's screen. The switch-over (`neodesk migrate --explorer`) waits until none 
 - Licence: no Selawik OFL in NOTICE, `chrome.rs` says "translated" without a source line, the crate says MIT where it
   is "MIT AND MPL-2.0"; no cargo-deny or mutants set-up.
 
+Round 5B's work (2026-11-25, agent; tested in the test session, not yet seen on the owner's screen, so nothing above
+is struck):
+
+- Built and tested: SET-00 (Settings in a tab: General, Appearance, Layout, Files & folders, Advanced; Settings'
+  search), KEY-34 (Ctrl+, and Ctrl+Shift+, for the settings file), SB-15, Q8 (27 keys of `[explorer]`, both schemas),
+  SET-GEN-02/03/04/06, SET-APP-01/02/10, SET-LAY-02/03/05, SET-FLD-05/06/08/10/11/13, SET-ADV-03 (the state, read-only;
+  the migration sets it), Q5/THEME-10 (Selawik shipped and given to the process's font map), Q4/THEME-03 (five
+  backdrops; Mica takes its monitor's origin, picture and fit; Acrylic asks the compositor's blur), THEME-02/Q2,
+  THEME-04, THEME-05 (the command bar's and status center's icons layered), the special folders, the sort caret, the
+  waiting ring, the licence items and the cargo-deny/cargo-mutants configuration (the tools themselves are not
+  installed).
+- Not built: SET-LAY-01 (one layout for all folders or per folder) waits for VIEW-09 (per-folder layouts, round 5A);
+  Settings' Actions, Tags and Developer tools pages hold only optional rows whose features are not built, so they are
+  not shown; the Adaptive layout (`FolderLayoutModes.Adaptive`, Files' default) is not offered (no adaptive layout
+  yet: Details is the default); A11Y-03 (sizes in the text scale) needs the generated stylesheet in text-relative
+  units (`make_files_style.py`), not done; THEME-08 only in part: WinUI's 83 ms brush transitions, the sort caret's
+  0.2 s turn, the expander's 333/167 ms, the switch's, and reduced motion; menus' and pages' transitions are in WinUI's
+  C++ (not in the fetched sources) and are not built. Mica on a second monitor is tested by its arithmetic only (no
+  two-monitor nested Hyprland yet).
+
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.

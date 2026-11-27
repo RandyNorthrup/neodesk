@@ -1,0 +1,264 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 Randy Northrup */
+/* Settings (SET-00): Files' SettingsPage.xaml and its pages, built of the Windows Community Toolkit's SettingsCard and
+   SettingsExpander (CommunityToolkit/Windows v8.2.251219, a6b4dc4: components/SettingsControls/src). Colours, fonts
+   and radii are Fluent's tokens (fluent.css); the numbers are those the XAML sets, each named where it is used:
+   XAML counts borders and padding inside an element's height, GTK outside min-height, so a fixed height here is the
+   XAML's less its padding and border. */
+
+/* MainPage.xaml's SidebarView.Footer: Padding 0,2,0,2, Spacing 2; a 1 px line (Margin 4,0,4,0) in the control
+   stroke above the Settings item. */
+.explorer-sidebar-footer {
+  padding: 2px 0;
+  border-spacing: 2px;
+}
+
+.explorer-sidebar-footer-line {
+  min-height: 1px;
+  margin: 0 4px;
+  background: var(--ControlStrokeColorDefaultBrush);
+}
+
+/* SettingsPage.xaml: the SidebarView's pane (OpenPaneLength 240) and its "Settings" header (Margin 16,12,0,4). */
+.explorer-settings-pane {
+  min-width: 240px;
+}
+
+.explorer-settings-header {
+  margin: 12px 0 4px 16px;
+  font-size: var(--SubtitleTextBlockFontSize);
+  font-weight: 600;
+}
+
+/* The page's ScrollViewer: Padding 24,12,24,24. */
+.explorer-settings-content {
+  padding: 12px 24px 24px 24px;
+}
+
+/* Each page: a StackPanel of Spacing 4; its title (App.Theme.SubtitleTextBlockStyle, Padding 0,0,0,12) and its
+   sections' titles (FontSize 16, Medium, Padding 0,16,0,4). */
+.explorer-settings-page {
+  border-spacing: 4px;
+}
+
+.explorer-settings-title {
+  padding: 0 0 12px 0;
+  font-size: var(--SubtitleTextBlockFontSize);
+  font-weight: 600;
+}
+
+.explorer-settings-section {
+  padding: 16px 0 4px 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+/* SettingsCard: MinHeight 68, Padding 16, BorderThickness 1, ControlCornerRadius, the card's fill and stroke; its
+   fill changes in 83 ms (BrushTransition). */
+.explorer-settings-card {
+  min-height: calc(68px - 2 * 16px - 2 * 1px);
+  padding: 16px;
+  border: 1px solid var(--CardStrokeColorDefaultBrush);
+  border-radius: var(--ControlCornerRadius);
+  background: var(--CardBackgroundFillColorDefaultBrush);
+  color: var(--TextFillColorPrimaryBrush);
+  transition: background-color 83ms linear;
+}
+
+button.explorer-settings-card:hover,
+.explorer-settings-expander-header:hover {
+  background: var(--ControlFillColorSecondaryBrush);
+}
+
+button.explorer-settings-card:active,
+.explorer-settings-expander-header:active {
+  background: var(--ControlFillColorTertiaryBrush);
+}
+
+/* SettingsCardHeaderIconMaxSize 20, SettingsCardHeaderIconMargin 2,0,20,0; the header panel's Margin 0,0,24,0. */
+.explorer-settings-card-icon {
+  -gtk-icon-size: 20px;
+  margin: 0 20px 0 2px;
+}
+
+.explorer-settings-card-text {
+  margin-right: 24px;
+}
+
+.explorer-settings-card-header {
+  font-size: var(--ControlContentThemeFontSize);
+}
+
+/* SettingsCardDescriptionFontSize 12, TextFillColorSecondaryBrush. */
+.explorer-settings-card-description {
+  font-size: var(--CaptionTextBlockFontSize);
+  color: var(--TextFillColorSecondaryBrush);
+}
+
+/* The card's own ComboBox is MinWidth 120 (its implicit style). */
+.explorer-settings-card dropdown,
+.explorer-settings-item dropdown {
+  min-width: 120px;
+}
+
+/* SettingsExpander: the header is a card of Padding 16,16,4,16 with the chevron's button (32 by 32, Margin 0,0,8,0) at
+   its end; an open expander's header has no rounded corners below. */
+.explorer-settings-expander {
+  border-radius: var(--ControlCornerRadius);
+}
+
+.explorer-settings-expander > .explorer-settings-expander-header {
+  padding: 16px 4px 16px 16px;
+}
+
+.explorer-settings-expander.expanded > .explorer-settings-expander-header {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.explorer-settings-chevron {
+  min-width: 32px;
+  min-height: 32px;
+  margin-right: 8px;
+  padding: 0;
+  border-radius: var(--ControlCornerRadius);
+  -gtk-icon-size: 16px;
+}
+
+/* The chevron turns up as the expander opens (WinUI's AnimatedChevronUpDownSmall, in the expander's 333/167 ms). */
+.explorer-settings-chevron > image {
+  -gtk-icon-transform: rotate(0deg);
+  transition: -gtk-icon-transform 167ms ease-in;
+}
+
+.explorer-settings-expander.expanded .explorer-settings-chevron > image {
+  -gtk-icon-transform: rotate(-180deg);
+  transition: -gtk-icon-transform 333ms ease-out;
+}
+
+/* Its items: MinHeight 52, Padding 58,8,44,8 (16 in, past the header's 20 icon and its margins), no rounded corners
+   but the last one's, a 1 px line above each (BorderThickness 0,1,0,0 in the card's stroke). */
+.explorer-settings-item {
+  min-height: calc(52px - 2 * 8px - 1px);
+  padding: 8px 44px 8px 58px;
+  border: 1px solid var(--CardStrokeColorDefaultBrush);
+  border-top-width: 1px;
+  border-radius: 0;
+  background: var(--CardBackgroundFillColorDefaultBrush);
+}
+
+/* The last one's bottom corners are the card's (ControlCornerRadius, 4: the token holds all four corners). */
+.explorer-settings-items > :last-child {
+  border-radius: 0 0 4px 4px;
+}
+
+/* An ItemsHeader (the startup pages): Padding 8 on the card's fill, its rows (Padding 12,0) with a Remove button. */
+.explorer-settings-items-header {
+  padding: 8px;
+  border: 1px solid var(--CardStrokeColorDefaultBrush);
+  border-top-width: 0;
+  background: var(--CardBackgroundFillColorDefaultBrush);
+  border-spacing: 4px;
+}
+
+.explorer-settings-items-header > button {
+  margin-left: 12px;
+}
+
+.explorer-settings-startup-page {
+  padding: 0 12px;
+  min-height: 40px;
+}
+
+/* WinUI's ToggleSwitch: a 40 by 20 track, a knob of 12 (14 under the pointer), On/Off before it. */
+window.explorer switch {
+  min-width: 40px;
+  min-height: 20px;
+  padding: 0;
+  margin: 0;
+  border-radius: 10px;
+  border: 1px solid var(--ToggleSwitchStrokeOff);
+  background: var(--ToggleSwitchFillOff);
+  box-shadow: none;
+  transition: background-color 83ms linear;
+}
+
+window.explorer switch:hover {
+  background: var(--ToggleSwitchFillOffPointerOver);
+}
+
+window.explorer switch:checked {
+  border-color: var(--ToggleSwitchStrokeOn);
+  background: var(--ToggleSwitchFillOn);
+}
+
+window.explorer switch:checked:hover {
+  background: var(--ToggleSwitchFillOnPointerOver);
+}
+
+window.explorer switch > image {
+  color: transparent;
+}
+
+window.explorer switch > slider {
+  min-width: 12px;
+  min-height: 12px;
+  margin: 3px;
+  border: none;
+  border-radius: 6px;
+  background: var(--ToggleSwitchKnobFillOff);
+  box-shadow: none;
+  transition: margin 167ms ease-out, min-width 83ms linear, min-height 83ms linear;
+}
+
+window.explorer switch:checked > slider {
+  background: var(--ToggleSwitchKnobFillOn);
+}
+
+window.explorer switch:disabled {
+  border-color: var(--ToggleSwitchStrokeOffDisabled);
+  background: var(--ToggleSwitchFillOffDisabled);
+}
+
+window.explorer switch:checked:disabled {
+  background: var(--ToggleSwitchFillOnDisabled);
+}
+
+window.explorer switch:disabled > slider {
+  background: var(--ToggleSwitchKnobFillOffDisabled);
+}
+
+window.explorer switch:checked:disabled > slider {
+  background: var(--ToggleSwitchKnobFillOnDisabled);
+}
+
+.explorer-settings-toggle {
+  border-spacing: 12px;
+}
+
+.explorer-settings-toggle > label {
+  color: var(--ToggleSwitchContentForeground);
+}
+
+.explorer-settings-results-heading {
+  padding: 0 0 12px 0;
+  font-size: var(--SubtitleTextBlockFontSize);
+  font-weight: 600;
+}
+
+.explorer-settings-no-results {
+  color: var(--TextFillColorSecondaryBrush);
+}
+
+/* THEME-08: WinUI's Button, AppBarButton, ToggleButton and RepeatButton change their fill in 83 ms
+   (BrushTransition, ControlFasterAnimationDuration); GTK leaves every transition out when animations are off (NeoDesk's
+   reduced motion, main.rs). */
+window.explorer button {
+  transition: background-color 83ms linear;
+}
+
+/* Settings › Appearance › Backdrop, Acrylic and Thin Acrylic (mica.rs): the compositor blurs what is behind the
+   window (DesktopAcrylicController's blur; Hyprland's own radius, GTK hands any of 10 px and more to it). */
+.explorer-acrylic {
+  backdrop-filter: blur(30px);
+}

@@ -67,7 +67,7 @@ def in_documents(explorer: Explorer) -> None:
     assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
 
 
-@pytest.mark.parametrize("mode", ["only_for_touch", "always"])
+@pytest.mark.parametrize("mode", ["touch", "always"])
 def test_one_click_opens_a_folder_only_when_the_setting_says_so(tmp_path: Path, mode: str) -> None:
     """VIEW-19: Files' default opens with one tap of a finger and two clicks of a mouse; "Always", one click."""
     with running(tmp_path, prepare=config(f'[explorer]\nopen_folders_with_single_click = "{mode}"\n')) as explorer:
@@ -131,7 +131,7 @@ def asking(explorer: Explorer) -> bool:
     return any(t == DELETE_TITLE for t in explorer.titles())
 
 
-@pytest.mark.parametrize("policy", ["never", "permanent_only"])
+@pytest.mark.parametrize("policy", ["never", "permanent-only"])
 def test_the_delete_confirmation_policy(tmp_path: Path, policy: str) -> None:
     """OPS-04 (`DeleteConfirmationPolicies`): "Never" asks nothing, "PermanentOnly" only before deleting for good.
 
@@ -147,7 +147,7 @@ def test_the_delete_confirmation_policy(tmp_path: Path, policy: str) -> None:
         assert explorer.wait(lambda: str(documents / "notes.md") in gio(explorer, "trash", "--list")), "recycled"
         select(explorer, "report")
         explorer.key("Delete", "shift")
-        if policy == "permanent_only":
+        if policy == "permanent-only":
             assert explorer.wait(lambda: asking(explorer)), "asked before deleting for good"
             explorer.key("Return")
         assert explorer.wait(lambda: not (documents / "report.txt").exists())
@@ -192,7 +192,7 @@ def test_ctrl_plus_minus_and_the_wheel_resize_through_files_sizes(tmp_path: Path
         for expected in ((36, 16), (40, 20), (44, 24), (48, 32)):
             explorer.key("=", "ctrl")
             assert explorer.wait(lambda e=expected: row_size(explorer) == e), (expected, row_size(explorer))
-        assert explorer.wait(lambda: 'details_view_size = "extra_large"' in written(explorer)), written(explorer)
+        assert explorer.wait(lambda: 'details_view_size = "extra-large"' in written(explorer)), written(explorer)
         explorer.key("=", "ctrl")  # past the largest: the next layout, at its smallest
         assert explorer.wait(lambda: layout_shown(explorer) == "grid"), "Grid shown"
         assert explorer.wait(lambda: tile_size(explorer) == (80, 56)), tile_size(explorer)
@@ -280,3 +280,27 @@ def test_the_sort_menu_and_the_layout_flyout_show_what_is_chosen(tmp_path: Path)
         assert explorer.wait(lambda: focused(explorer) == "Size"), focused(explorer)
         explorer.key("Right")
         assert explorer.wait(lambda: tile_size(explorer) == (240, 216)), tile_size(explorer)
+
+
+def list_icon(explorer: Explorer, name: str) -> list[str]:
+    """The names of the icon the list shows for the item ``name`` (the first the theme has is drawn)."""
+    screen = Screen(explorer)
+    for cell in screen.many("explorer-name-cell"):
+        if any(b.data["text"] == name for b in screen.below(cell)):
+            return list(screen.node(cell, "image").data["icon_names"] or [])
+    return []
+
+
+def test_the_users_own_folders_have_their_own_icons_in_the_list(tmp_path: Path) -> None:
+    """Windows gives Files Downloads' and Documents' own icons in the list too; a home without user-dirs.dirs."""
+    files = {"Downloads/setup.txt": "", "Documents/report.txt": "", "Projects/plan.txt": ""}
+    with running(tmp_path, files=files) as explorer:
+        assert not (explorer.home / ".config" / "user-dirs.dirs").exists()
+        explorer.go(explorer.home)
+        assert explorer.wait(lambda: row(explorer, "Downloads") is not None)
+        assert explorer.wait(lambda: list_icon(explorer, "Downloads")[:1] == ["folder-download"]), list_icon(
+            explorer, "Downloads"
+        )
+        assert list_icon(explorer, "Documents")[:1] == ["folder-documents"], list_icon(explorer, "Documents")
+        assert list_icon(explorer, "Projects")[:1] != ["folder-download"]
+        assert "folder" in list_icon(explorer, "Projects"), "an ordinary folder's is a folder's"

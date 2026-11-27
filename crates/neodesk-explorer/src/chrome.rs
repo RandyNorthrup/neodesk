@@ -1,10 +1,23 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Files Community
 // Copyright (c) 2026 Randy Northrup
+//
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was
+// not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Translated from files-community/Files 802ee68: src/Files.App/Views/MainPage.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/UserControls/TabBar/TabBar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/UserControls/NavigationToolbar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/UserControls/Toolbar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/UserControls/StatusBar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App.Controls/Omnibar/Omnibar.xaml (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App.Controls/BreadcrumbBar/BreadcrumbBar.xaml (MPL-2.0)
 
 //! The window's frame, translated from Files' `MainPage.xaml`, `TabBar.xaml`, `NavigationToolbar.xaml`,
-//! `Toolbar.xaml` and `StatusBar.xaml`: the tab strip drawn in the title bar with the caption buttons (WIN-01,
-//! WIN-02, TAB-01), the navigation toolbar with the Omnibar (NAV-01…05, NAV-09), the command toolbar (TB-02,
-//! TB-04, TB-06, TB-07) and the status bar (STAT-01). Buttons run the window's actions (`win.*`), so the toolbar,
+//! `Toolbar.xaml`, `StatusBar.xaml`, `Omnibar.xaml` and `BreadcrumbBar.xaml` (the breadcrumbs' root, ellipsis and
+//! items): the tab strip drawn in the title bar with the caption buttons (WIN-01, WIN-02, TAB-01), the navigation
+//! toolbar with the Omnibar (NAV-01…05, NAV-09), the command toolbar (TB-02, TB-04, TB-06, TB-07) and the status bar
+//! (STAT-01). Buttons run the window's actions (`win.*`), so the toolbar,
 //! the menus and the keys share one implementation.
 
 use std::cell::RefCell;
@@ -34,12 +47,13 @@ pub fn icon_button(icon_key: &str, label: &str, action: Option<&str>) -> gtk::Bu
     button
 }
 
-/// A toolbar button with icon and label (`AppBarButton` with a label).
+/// A toolbar button with icon and label (`AppBarButton` with a label). A toolbar's icons are Files' `ThemedIcon`s in
+/// their layers (THEME-05: `ThemedIcon`'s default type, which the toolbar keeps).
 #[must_use]
 pub fn labelled_button(icon_key: &str, label: &str, action: &str) -> gtk::Button {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     content.add_css_class("explorer-appbar-content");
-    content.append(&gtk::Image::from_icon_name(&icons::name(icon_key)));
+    content.append(&gtk::Image::from_icon_name(&icons::layered(icon_key)));
     content.append(&gtk::Label::new(Some(label)));
     let button = gtk::Button::builder().child(&content).action_name(action).build();
     button.update_property(&[gtk::accessible::Property::Label(label)]);
@@ -51,7 +65,7 @@ pub fn labelled_button(icon_key: &str, label: &str, action: &str) -> gtk::Button
 pub fn menu_button(icon_key: &str, label: &str, menu: &gio::Menu, show_label: bool) -> gtk::MenuButton {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     content.add_css_class("explorer-appbar-content");
-    content.append(&gtk::Image::from_icon_name(&icons::name(icon_key)));
+    content.append(&gtk::Image::from_icon_name(&icons::layered(icon_key)));
     if show_label {
         content.append(&gtk::Label::new(Some(label)));
     }
@@ -541,6 +555,7 @@ impl CommandBar {
             ("Properties", strings::PROPERTIES, "win.properties"),
         ] {
             let button = icon_button(key, label, Some(action));
+            button.set_icon_name(&icons::layered(key)); // a toolbar's ThemedIcon: in its layers (THEME-05)
             button.add_css_class("explorer-appbar");
             items.push((button.upcast(), InMenu::Action(label, action)));
         }

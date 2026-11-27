@@ -26,25 +26,39 @@ pub fn name(key: &str) -> String {
     format!("explorer-{}-symbolic", key.replace('.', "-").to_lowercase())
 }
 
+/// The theme name of Files' icon `key` filled (a `ThemedIcon` with `IsFilled`: the page shown in Settings' sidebar).
+#[must_use]
+pub fn filled(key: &str) -> String {
+    format!("explorer-{}-filled-symbolic", key.replace('.', "-").to_lowercase())
+}
+
 /// The theme name of Files' icon `key` in its layers (how a `ThemedIcon` is drawn unless it is asked for an outline).
 #[must_use]
 pub fn layered(key: &str) -> String {
     format!("explorer-{}-layered-symbolic", key.replace('.', "-").to_lowercase())
 }
 
-/// Make the icons findable on `display`.
-pub fn register(display: &gtk::gdk::Display) {
-    let theme = gtk::IconTheme::for_display(display);
+/// Where File Explorer's own files of a kind are: `installed` relative to the program's folder, and in a development
+/// build the crate's own folder `in_crate` too. Only folders that are there.
+#[must_use]
+pub fn asset_folders(installed: &str, in_crate: &str) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe()
         && let Some(bin) = exe.parent()
     {
-        folders.push(bin.join(INSTALLED));
+        folders.push(bin.join(installed));
     }
     if cfg!(debug_assertions) {
-        folders.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("icons"));
+        folders.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(in_crate));
     }
-    for folder in folders.into_iter().filter(|f| f.is_dir()) {
+    folders.retain(|folder| folder.is_dir());
+    folders
+}
+
+/// Make the icons findable on `display`.
+pub fn register(display: &gtk::gdk::Display) {
+    let theme = gtk::IconTheme::for_display(display);
+    for folder in asset_folders(INSTALLED, "icons") {
         theme.add_search_path(folder);
     }
 }
@@ -107,29 +121,52 @@ pub fn of_app(icon: &gio::Icon) -> gio::Icon {
 const APP_ICON: i32 = 16;
 const APP_ICON_SCALE: i32 = 2;
 
+/// A user's own folders: each with its icon and its name in a home that has not named them (xdg-user-dirs'
+/// `user-dirs.defaults`, which are also the names of Windows' known folders in a profile).
+const SPECIAL_FOLDERS: [(glib::UserDirectory, &str, &str); 8] = [
+    (glib::UserDirectory::Desktop, "user-desktop", "Desktop"),
+    (glib::UserDirectory::Documents, "folder-documents", "Documents"),
+    (glib::UserDirectory::Downloads, "folder-download", "Downloads"),
+    (glib::UserDirectory::Music, "folder-music", "Music"),
+    (glib::UserDirectory::Pictures, "folder-pictures", "Pictures"),
+    (glib::UserDirectory::PublicShare, "folder-publicshare", "Public"),
+    (glib::UserDirectory::Templates, "folder-templates", "Templates"),
+    (glib::UserDirectory::Videos, "folder-videos", "Videos"),
+];
+
+/// The file in which a user names their own folders (`$XDG_CONFIG_HOME/user-dirs.dirs`).
+const USER_DIRS: &str = "user-dirs.dirs";
+
+/// Where a user's own folder of `kind` is. Named in `user-dirs.dirs`, it is there (or nowhere: a folder named as the
+/// home folder itself is not set up); in a home without that file (xdg-user-dirs never ran, as on the owner's), it
+/// is the one of the default name in the home, as every Windows profile has Documents and Downloads.
+fn special_folder(kind: glib::UserDirectory, default_name: &str, home: &Path, config_home: &Path) -> Option<PathBuf> {
+    if config_home.join(USER_DIRS).is_file() {
+        glib::user_special_dir(kind).filter(|path| path != home)
+    } else {
+        Some(home.join(default_name))
+    }
+}
+
 /// The icon of the folder at `uri`: Documents, Downloads and the other folders of a user's own have their own, as in
 /// Windows.
 #[must_use]
 pub fn of_folder(uri: &str) -> gio::Icon {
-    use glib::UserDirectory as Dir;
-    let path = gio::File::for_uri(uri).path();
-    let special = [
-        (Dir::Desktop, "user-desktop"),
-        (Dir::Documents, "folder-documents"),
-        (Dir::Downloads, "folder-download"),
-        (Dir::Music, "folder-music"),
-        (Dir::Pictures, "folder-pictures"),
-        (Dir::PublicShare, "folder-publicshare"),
-        (Dir::Templates, "folder-templates"),
-        (Dir::Videos, "folder-videos"),
-    ];
-    let home = glib::home_dir();
-    let name = path.filter(|path| *path != home).and_then(|path| {
-        // a folder of these that is not set up is the home folder
-        special.into_iter().find(|(dir, _)| glib::user_special_dir(*dir).as_ref() == Some(&path)).map(|(_, name)| name)
-    });
-    let names: Vec<&str> = name.into_iter().chain(["folder"]).collect();
+    let names: Vec<&str> = special_folder_icon(uri).into_iter().chain(["folder"]).collect();
     gio::ThemedIcon::from_names(&names).upcast()
+}
+
+/// The icon of the user's own folder at `uri` (Documents, Downloads …), when it is one.
+#[must_use]
+pub fn special_folder_icon(uri: &str) -> Option<&'static str> {
+    let path = gio::File::for_uri(uri).path();
+    let (home, config_home) = (glib::home_dir(), glib::user_config_dir());
+    path.filter(|path| *path != home).and_then(|path| {
+        SPECIAL_FOLDERS
+            .into_iter()
+            .find(|(kind, _, default)| special_folder(*kind, default, &home, &config_home).as_ref() == Some(&path))
+            .map(|(_, icon, _)| icon)
+    })
 }
 
 /// Files' Home picture (`SidebarSectionIcons.For(SectionType.Home)`).
@@ -159,6 +196,21 @@ mod tests {
         assert_eq!(has(true).as_deref(), Some("Win11"));
         assert_eq!(has(false).as_deref(), Some("Win11-dark"));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_home_without_user_dirs_has_the_default_folders() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config");
+        for (kind, _, default) in super::SPECIAL_FOLDERS {
+            let found = super::special_folder(kind, default, home.path(), &config);
+            assert_eq!(found, Some(home.path().join(default)), "{kind:?}");
+        }
+        assert_eq!(
+            super::SPECIAL_FOLDERS.map(|(_, _, name)| name),
+            ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Public", "Templates", "Videos"],
+            "xdg-user-dirs' default names"
+        );
     }
 
     #[test]

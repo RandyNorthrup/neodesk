@@ -51,12 +51,14 @@ pub trait Host: 'static {
     fn mount_drive(&self, index: usize, new_tab: bool);
     /// The menu of `entry` at a point of `widget`.
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64);
+    /// Open Settings (SB-15: the sidebar's footer).
+    fn open_settings(&self);
 }
 
 /// The sidebar.
 pub struct Sidebar {
-    /// The scrolled list.
-    pub widget: gtk::ScrolledWindow,
+    /// The scrolled list and the footer below it.
+    pub widget: gtk::Box,
     list: gtk::ListBox,
     entries: RefCell<Vec<Option<Entry>>>,
     services: RefCell<Option<Rc<Services>>>,
@@ -110,6 +112,28 @@ fn themed(names: &[&str]) -> gio::Icon {
     gio::ThemedIcon::from_names(names).upcast()
 }
 
+/// The footer (`MainPage.xaml`'s `SidebarView.Footer`): a line, then Settings.
+fn footer<H: Host>(host: &Rc<H>) -> gtk::Box {
+    let footer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    footer.add_css_class("explorer-sidebar-footer");
+    let line = gtk::Separator::new(gtk::Orientation::Horizontal);
+    line.add_css_class("explorer-sidebar-footer-line");
+    footer.append(&line);
+    let list = gtk::ListBox::new();
+    list.add_css_class("explorer-sidebar");
+    list.set_selection_mode(gtk::SelectionMode::None);
+    let icon = gio::ThemedIcon::new(&icons::name("Settings")).upcast();
+    list.append(&row(&icon, strings::SETTINGS, None, 0));
+    let weak = Rc::downgrade(host);
+    list.connect_row_activated(move |_, _| {
+        if let Some(host) = weak.upgrade() {
+            host.open_settings();
+        }
+    });
+    footer.append(&list);
+    footer
+}
+
 /// A section's header: its chevron (right, down when open: `ExpandCollapseChevron`), picture (Files'
 /// `SidebarSectionIcons`) and name; `gap` when a section open above it ends (`FlatSidebarItem.SectionGapMargin`).
 fn header(icon: &str, name: &'static str, folded: bool, gap: bool) -> gtk::ListBoxRow {
@@ -143,8 +167,12 @@ impl Sidebar {
         list.add_css_class("explorer-sidebar");
         list.update_property(&[gtk::accessible::Property::Label("Sidebar")]);
         list.set_selection_mode(gtk::SelectionMode::None); // moving the keyboard goes nowhere; Enter and a click do
-        let widget = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list).build();
+        let scroller =
+            gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
+        let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.add_css_class("explorer-sidebar-pane");
+        widget.append(&scroller);
+        widget.append(&footer(host));
         let sidebar = Rc::new(Self {
             widget,
             list,
@@ -315,7 +343,7 @@ impl Sidebar {
             Some(Place::Home) => Some(Entry::Home),
             Some(p) if p.is_trash() => Some(Entry::RecycleBin),
             Some(Place::Folder(uri)) => Some(Entry::Pinned(uri.clone())),
-            Some(Place::Search { .. }) | None => None,
+            Some(Place::Search { .. } | Place::Settings) | None => None,
         };
         let entries = self.entries.borrow();
         let current = wanted.and_then(|w| entries.iter().position(|e| e.as_ref() == Some(&w)));

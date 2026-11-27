@@ -617,6 +617,11 @@
    "size": "16",
    "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
   },
+  "explorer-glyph-caretup-symbolic.svg": {
+   "role": "caretup",
+   "size": "12",
+   "source": "assets/Caret Up/SVG/ic_fluent_caret_up_12_filled.svg"
+  },
   "explorer-glyph-checkmark-symbolic.svg": {
    "role": "checkmark",
    "size": "12",

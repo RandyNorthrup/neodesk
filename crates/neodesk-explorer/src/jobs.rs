@@ -21,10 +21,10 @@ use neodesk_explorer_core::operations::{
 use neodesk_explorer_core::size;
 
 use crate::dialogs;
+use crate::display;
 use crate::ring::{Ring, Share};
 use crate::services::{Change, Services};
 use crate::strings;
-use crate::views::SIZE_UNIT;
 
 /// What a job is for: a new operation (its record goes on the undo list), or an undo or redo (the history is told).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +102,7 @@ struct Row {
 }
 
 fn sized(bytes: u64) -> String {
-    size::size_string(i64::try_from(bytes).unwrap_or(i64::MAX), SIZE_UNIT)
+    size::size_string(i64::try_from(bytes).unwrap_or(i64::MAX), display::size_unit())
 }
 
 impl Row {

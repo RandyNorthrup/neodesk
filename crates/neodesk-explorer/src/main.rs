@@ -13,6 +13,8 @@ mod boxes;
 mod chrome;
 mod clock;
 mod dialogs;
+mod display;
+mod fonts;
 mod home;
 mod icons;
 mod jobs;
@@ -24,6 +26,9 @@ mod overflow;
 mod properties;
 mod ring;
 mod services;
+mod session;
+mod settings;
+mod settings_pages;
 mod sidebar;
 mod strings;
 mod style;
@@ -45,10 +50,54 @@ use neodesk_core::paths;
 /// The application id (the branding rule: `org.neodesk.FileExplorer`).
 const APP_ID: &str = "org.neodesk.FileExplorer";
 const OPEN: &str = "--open";
+/// `[appearance] animations` at which File Explorer animates (`reduced` and `off` turn its animations off).
+const FULL_MOTION: &str = "full";
 
 fn fail(message: &str) -> ExitCode {
     glib::g_critical!("neodesk-explorer", "{message}");
     ExitCode::FAILURE
+}
+
+/// "Use system setting" (THEME-02): the desktop's colour-scheme preference, as GTK has it from the settings portal (or
+/// `org.gnome.desktop.interface color-scheme` without one), followed while File Explorer runs.
+fn follow_colour_scheme(settings: &gtk::Settings, services: &Rc<services::Services>) {
+    let tell = |settings: &gtk::Settings, services: &services::Services| {
+        services.set_desktop_scheme(match settings.gtk_interface_color_scheme() {
+            gtk::InterfaceColorScheme::Light => Some(true),
+            gtk::InterfaceColorScheme::Dark => Some(false),
+            _ => None,
+        });
+    };
+    tell(settings, services);
+    let weak = Rc::downgrade(services);
+    settings.connect_gtk_interface_color_scheme_notify(move |settings| {
+        if let Some(services) = weak.upgrade() {
+            tell(settings, &services);
+        }
+    });
+}
+
+/// File Explorer's icons, and NeoDesk's look that File Explorer takes, followed while it runs: the colour scheme, the accent (THEME-04: at once
+/// when NeoDesk's theme changes) and reduced motion (THEME-08, A11Y-04: `WinUI`'s animations, off when NeoDesk's are
+/// reduced or off).
+fn follow_desktop(display: &gtk::gdk::Display, services: &Rc<services::Services>, accent: gtk::CssProvider) {
+    icons::register(display);
+    let settings = gtk::Settings::for_display(display);
+    follow_colour_scheme(&settings, services);
+    let motion = |settings: &gtk::Settings, services: &services::Services| {
+        settings.set_gtk_enable_animations(services.config.borrow().appearance.animations == FULL_MOTION);
+    };
+    motion(&settings, services);
+    let shared = Rc::downgrade(services);
+    services.listen(move |change| {
+        if change == services::Change::Look
+            && let Some(services) = shared.upgrade()
+        {
+            accent.load_from_string(&style::accent_css(&services.accent()));
+            motion(&settings, &services);
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 fn main() -> ExitCode {
@@ -108,10 +157,10 @@ fn main() -> ExitCode {
             app.quit();
         }
     });
+    fonts::register(&pangocairo::FontMap::default()); // GTK lays text out with this thread's default font map
     let services = services::Services::new(dirs);
-    let accent = services.accent();
-    style::install(&display, &accent);
-    icons::register(&display);
+    let accent = style::install(&display, &services.accent());
+    follow_desktop(&display, &services, accent);
     // text that can be selected is not selected by going to it, as in Windows
     gtk::Settings::for_display(&display).set_gtk_label_select_on_focus(false);
     let (shown, shared) = (display.clone(), Rc::downgrade(&services));

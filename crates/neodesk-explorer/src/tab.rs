@@ -129,6 +129,8 @@ pub struct Tab {
     settling: RefCell<Option<glib::SourceId>>,
     rerun: RefCell<Option<glib::SourceId>>,
     services: Rc<Services>,
+    /// Settings, once the tab has shown it.
+    settings: RefCell<Option<Rc<crate::settings::SettingsPage>>>,
     events: RefCell<Option<EventHandler>>,
     me: RefCell<Weak<Tab>>,
 }
@@ -253,10 +255,12 @@ impl Tab {
             settling: RefCell::default(),
             rerun: RefCell::default(),
             services: Rc::clone(services),
+            settings: RefCell::default(),
             events: RefCell::default(),
             me: RefCell::default(),
         });
         tab.me.replace(Rc::downgrade(&tab));
+        tab.take_defaults();
         let weak = Rc::downgrade(&tab);
         tab.selection.connect_selection_changed(move |_, _, _| {
             if let Some(tab) = weak.upgrade() {
@@ -330,7 +334,7 @@ impl Tab {
         if width > 0
             && let Some(grid) = self.grid.borrow().as_ref()
         {
-            grid.set_max_columns(views::columns_that_fit(width, views::grid_width(self.services.grid_size.get())));
+            grid.set_max_columns(views::columns_that_fit(width, views::grid_width(self.services.grid_size())));
         }
     }
 
@@ -438,7 +442,7 @@ impl Tab {
     #[must_use]
     pub fn can_go_up(&self) -> bool {
         match self.place() {
-            Place::Home => false,
+            Place::Home | Place::Settings => false,
             Place::Search { .. } => true,
             Place::Folder(uri) => !Place::Folder(uri.clone()).is_trash() && gio::File::for_uri(&uri).parent().is_some(),
         }
@@ -478,6 +482,7 @@ impl Tab {
                 self.emit(Event::Moved);
                 self.give_keys();
             }
+            Place::Settings => self.show_settings(),
             Place::Folder(uri) => {
                 let kind = if place.is_trash() { Columns::RecycleBin } else { Columns::Folder };
                 self.use_columns(kind);
@@ -595,7 +600,7 @@ impl Tab {
         let Some(me) = self.me.borrow().upgrade() else { return };
         let current = self.details.borrow().as_ref().map(|(_, _, k)| *k);
         if current != Some(kind) {
-            let (view, columns) = views::details(&me, &self.selection, kind, self.services.details_size.get());
+            let (view, columns) = views::details(&me, &self.selection, kind, self.services.details_size());
             let weak = Rc::downgrade(&me);
             view.connect_activate(move |_, position| {
                 if let Some(tab) = weak.upgrade() {
@@ -614,7 +619,7 @@ impl Tab {
             self.show_sort_indicator();
         }
         if self.grid.borrow().is_none() {
-            let grid = views::grid(&me, &self.selection, self.services.grid_size.get());
+            let grid = views::grid(&me, &self.selection, self.services.grid_size());
             let weak = Rc::downgrade(&me);
             grid.connect_activate(move |_, position| {
                 if let Some(tab) = weak.upgrade() {
@@ -782,8 +787,10 @@ impl Tab {
 
     /// Whether one click opens `item` (`OpenFilesWithSingleClick`, `OpenFoldersWithSingleClick`).
     fn opens_with_one_click(&self, item: &Item, touch: bool) -> bool {
-        let mode = if item.is_dir { self.services.open_folders } else { self.services.open_files };
-        mode.opens(touch)
+        let options = self.services.options();
+        let mode =
+            if item.is_dir { &options.open_folders_with_single_click } else { &options.open_files_with_single_click };
+        opens_with_one_click(mode, touch)
     }
 
     /// The selection changed: the item now selected alone is the one a second click renames (`SelectedItems`).
@@ -972,7 +979,7 @@ impl Tab {
         match self.layout.get() {
             Layout::Details => fit(height, views::SMALLEST_ROW),
             Layout::Grid => {
-                let tile = views::grid_width(self.services.grid_size.get());
+                let tile = views::grid_width(self.services.grid_size());
                 fit(width, tile) * fit(height, tile)
             }
         }
@@ -1302,6 +1309,7 @@ impl Tab {
     pub fn title(&self) -> String {
         match self.place() {
             Place::Home => strings::HOME.to_owned(),
+            Place::Settings => strings::SETTINGS.to_owned(),
             Place::Search { query, .. } => strings::with_texts(strings::SEARCH_RESULTS_FOR, &[&query]),
             place if place.is_trash() => strings::RECYCLE_BIN.to_owned(),
             Place::Folder(uri) => {
@@ -1330,6 +1338,93 @@ impl Tab {
         }
     }
 }
+
+// ── Settings (SET-00, SET-LAY-02/03/05) ──────────────────────────────────────────────────────────────────────────
+
+/// `[explorer] default_sort` as Files' `SortOption`.
+fn sort_option(name: &str) -> SortOption {
+    match name {
+        "date-modified" => SortOption::DateModified,
+        "date-created" => SortOption::DateCreated,
+        "size" => SortOption::Size,
+        "type" => SortOption::FileType,
+        _ => SortOption::Name,
+    }
+}
+
+/// The layout and order a new tab starts with: Settings › Layout's (`LayoutSettingsService.Default*`).
+#[must_use]
+pub fn default_view(options: &neodesk_core::config::ExplorerConfig) -> (Layout, SortSettings) {
+    let layout = if options.default_layout == "grid" { Layout::Grid } else { Layout::Details };
+    let direction = if options.default_sort_descending { SortDirection::Descending } else { SortDirection::Ascending };
+    let sort = SortSettings {
+        option: sort_option(&options.default_sort),
+        direction,
+        alongside: options.default_sort_priority == "together",
+        files_first: options.default_sort_priority == "files-first",
+    };
+    (layout, sort)
+}
+
+impl Tab {
+    /// Start in the default layout and order.
+    fn take_defaults(&self) {
+        let (layout, sort) = default_view(&self.services.options());
+        self.layout.set(layout);
+        self.model.resort(sort);
+    }
+
+    /// Show Settings in this tab (`SettingsPage.OnNavigatedTo`), made the first time.
+    fn show_settings(&self) {
+        let made = self.settings.borrow().clone();
+        let settings = made.unwrap_or_else(|| {
+            let settings = crate::settings::SettingsPage::new(&self.services);
+            self.page.add_named(&settings.widget, Some(SETTINGS_PAGE));
+            self.settings.replace(Some(Rc::clone(&settings)));
+            settings
+        });
+        settings.apply_search("");
+        self.page.set_visible_child_name(SETTINGS_PAGE);
+        self.complete.set(true);
+        self.emit(Event::Moved);
+    }
+
+    /// What the Omnibar's search finds when Settings is shown: settings. Whether it was shown.
+    pub fn settings_search(&self, query: &str) -> bool {
+        if !matches!(self.place(), Place::Settings) {
+            return false;
+        }
+        if let Some(settings) = self.settings.borrow().as_ref() {
+            settings.apply_search(query);
+        }
+        true
+    }
+
+    /// A setting changed: what is shown follows it at once (`ShellViewModel`'s `RefreshItems` for the folder
+    /// settings; the columns are made again with the Details settings). The layout and order a tab has are its own,
+    /// as in Files with per-folder preferences; a new tab takes the new defaults.
+    pub fn options_changed(&self) {
+        if matches!(self.place(), Place::Home | Place::Settings) {
+            return;
+        }
+        self.details.replace(None);
+        self.refresh();
+    }
+}
+
+/// Files' `SingleClickOpenMode.ShouldOpenWithSingleClick`: whether one click (or tap) on an item opens it.
+#[must_use]
+pub fn opens_with_one_click(mode: &str, touch: bool) -> bool {
+    match mode {
+        "always" => true,
+        "mouse" => !touch, // a mouse, a pen, or a device not known
+        "touch" => touch,
+        _ => false,
+    }
+}
+
+/// The name of the tab's Settings page in its stack.
+const SETTINGS_PAGE: &str = "settings";
 
 impl Drop for Tab {
     fn drop(&mut self) {

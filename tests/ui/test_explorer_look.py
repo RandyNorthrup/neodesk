@@ -86,6 +86,7 @@ ICON_SEEN = 60  # pixels (of 32 by 32) that have it: an outline or a fill
 ICON_OUTLINE = 0.5  # how much of the icon's width and height what is seen spans
 ICONS_LOOKED_AT = 50
 APPBAR_OPTIONS = 46  # Toolbar.xaml's MinWidth
+HEADER_END = 12  # DataGridHeader.xaml's Button: Padding 12,12,12,0, the sort caret in its last (Auto) column
 HEADER_BEFORE = 2  # a column's title is 8 in (12, and the header's margin of -4), its cells' text 10 in
 SEMIBOLD = 600
 TEXT_STARTS = 4  # how far into its label a text's first stroke may be
@@ -382,7 +383,8 @@ def sidebar(c: Check) -> None:
     margin = c.spec.sides("sidebar-items-margin")
     c.size("sidebar items' margin", items.x - pane.x, margin[3])
     c.size("sidebar padding", items.y - pane.y, c.spec.sides("sidebar-scroller-padding")[0])
-    rows = [b for b in s.boxes if b.data["node"] == "row" and b.x < pane.right]
+    footer = s.one("explorer-sidebar-footer")  # Settings, below the scrolled list (SB-15)
+    rows = [b for b in s.boxes if b.data["node"] == "row" and b.x < pane.right and b.y < footer.y]
     pitch = c.spec.px("sidebar-item-height") + sum(c.spec.sides("sidebar-item-margin")[::2])
     for a, b in pairwise(rows):
         c.px("sidebar row height", a.h, "sidebar-item-height")
@@ -459,6 +461,11 @@ def details(c: Check) -> None:
     c.size("header weight (SemiBold)", title.data["font_weight"], SEMIBOLD)
     c.text("header", title, "TextFillColorTertiaryBrush")
     c.size("header over the names", title.x, name.x - HEADER_BEFORE)
+    # DataGridHeader.xaml: the title fills the header (*) and the sort caret is at its end (Auto), inside its padding
+    sorted_by = s.node(header, "button")
+    caret = next(b for b in s.below(sorted_by) if b.data["node"] == "sort-indicator" and b.w > 0)
+    c.size("the sort caret at its header's end, not touching the title", sorted_by.right - caret.right, HEADER_END)
+    c.size("a title's text at its start, as wide as its header is (xalign)", title.data["xalign"], 0)
     line = [b for b in s.many("explorer-detail-cell") if abs(b.y - name.y) < DETAILS_ROW / 2]
     for column_title, text in zip(("Date modified", "Type", "Size"), line, strict=True):
         c.size(f"header over {column_title}", s.label(header, column_title).x, text.x - HEADER_BEFORE)
@@ -878,8 +885,8 @@ def without_icons(folder: Path) -> str:
     return str(folder)
 
 
-def windows_like(home: Path) -> None:
-    """A user's folders and a file of each kind, as any home has them."""
+def windows_like(home: Path, *, named: bool = True) -> None:
+    """A user's folders and a file of each kind, as any home has them (``named``: in ``user-dirs.dirs`` too)."""
     bookmarks = home / ".config" / "gtk-3.0" / "bookmarks"
     bookmarks.parent.mkdir(parents=True, exist_ok=True)
     dirs = {
@@ -891,7 +898,8 @@ def windows_like(home: Path) -> None:
     }
     dirs |= {"DESKTOP": "Desktop"}
     lines = [f'XDG_{key}_DIR="$HOME/{name}"' for key, name in dirs.items()]
-    (home / ".config" / "user-dirs.dirs").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if named:
+        (home / ".config" / "user-dirs.dirs").write_text("\n".join(lines) + "\n", encoding="utf-8")
     for name in dirs.values():
         (home / name).mkdir(exist_ok=True)
     bookmarks.write_text("".join(f"{(home / name).as_uri()}\n" for name in dirs.values()), encoding="utf-8")
@@ -1011,6 +1019,41 @@ def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed
         assert said != installed, "the log says when it is not"
         settings = (explorer.home / ".config" / "gtk-4.0" / "settings.ini").read_text(encoding="utf-8")
         assert "gtk-icon-theme-name=Desk\n" in settings, "the desktop's choice is as it was"
+
+
+SPECIAL_ICONS = {  # each of a user's own folders and its icon (icons.rs), as Windows gives each its own
+    "Desktop": "user-desktop",
+    "Documents": "folder-documents",
+    "Downloads": "folder-download",
+    "Music": "folder-music",
+    "Pictures": "folder-pictures",
+    "Videos": "folder-videos",
+}
+
+
+def test_a_home_that_never_named_its_folders_still_has_their_icons(tmp_path: Path) -> None:
+    """With no ``user-dirs.dirs`` (the owner's home), Documents, Downloads and the others have their own icons."""
+    data = tmp_path / "data"
+    colours = {icon: f"#{index * 40:02x}{255 - index * 40:02x}80" for index, icon in enumerate(SPECIAL_ICONS.values())}
+
+    def prepare(home: Path) -> None:
+        windows_like(home, named=False)
+        plain_theme(data, f"{FILE_ICONS}-dark", {"folder": "#ff00ff"} | colours)
+
+    found_in = f"{data}{os.pathsep}{without_icons(tmp_path / 'system')}"
+    with running(tmp_path, prepare=prepare, extra_env={"XDG_DATA_DIRS": found_in}) as explorer:
+        assert not (explorer.home / ".config" / "user-dirs.dirs").exists()
+        assert explorer.wait(lambda: explorer.has("Downloads"))
+        explorer.shell.pointer(1270, 790)
+        s = Screen(explorer)
+        screen = explorer.shell.screen()
+        for name, icon in SPECIAL_ICONS.items():
+            item = next(b for b in s.many("explorer-sidebar-item") if any(n.data["text"] == name for n in s.below(b)))
+            image = s.node(item, "image")
+            left, top = origin(explorer, image.data["window"])
+            colour = screen.at(round(left + image.x + image.w / 2), round(top + image.y + image.h / 2))
+            wanted = tuple(int(colours[icon][at : at + 2], 16) for at in (1, 3, 5))
+            assert colour == wanted, f"{name}'s icon is {colour}, not {icon}'s {wanted}"
 
 
 @pytest.mark.skipif(not (FILE_ICON_THEMES / FILE_ICONS).is_dir(), reason="the file icon theme is not installed")
@@ -1329,3 +1372,36 @@ def test_homes_cards_are_as_high_as_files_are(tmp_path: Path, pins: int, size: t
         wrong = [h for h in quick + drives if abs(h - DRIVE_CARD[1]) > TEXT_TOLERANCE]
         assert not wrong, f"cards {sorted(set(wrong))} high, not {DRIVE_CARD[1]}"
         assert favorites[0] <= DRIVE_CARD[1], f"a Favorite {favorites[0]:g} high"
+
+
+def test_a_waiting_ring_draws_nothing_but_its_badge(tmp_path: Path) -> None:
+    """A copy waiting on its clash dialog is at 0 %: WinUI's ring shows no arc, where a dot was drawn at its top."""
+
+    def clash(home: Path) -> None:
+        (home / "Documents" / "dest").mkdir()
+        (home / "Documents" / "dest" / "report.txt").write_text("already here\n", encoding="utf-8")
+
+    with running(tmp_path, prepare=clash) as explorer:
+        explorer.shell.pointer(1270, 790)
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        select(explorer, "report")
+        explorer.key("c", "ctrl")
+        explorer.go(explorer.home / "Documents" / "dest")
+        wait_title(explorer, "dest")
+        explorer.key("v", "ctrl")
+        assert explorer.wait(lambda: "Conflicting file name" in explorer.titles())
+        time.sleep(SCROLL_ENDS_S)
+        s = Screen(explorer)
+        ring = s.one("explorer-status-ring")
+        badge = s.one("explorer-status-badge")
+        left, top = origin(explorer, ring.data["window"])
+        screen = explorer.shell.screen()
+        back = screen.at(round(left + ring.x) - 1, round(top + ring.y) - 1)
+        seen = [
+            (x, y)
+            for x in range(round(ring.x), round(ring.right))
+            for y in range(round(ring.y), round(badge.y))
+            if sum(abs(a - b) for a, b in zip(screen.at(round(left) + x, round(top) + y), back, strict=True)) >= SEEN
+        ]
+        assert not seen, f"the ring at 0 % draws {len(seen)} pixels above its badge, from {seen[0]}"

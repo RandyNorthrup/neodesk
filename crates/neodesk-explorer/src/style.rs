@@ -12,6 +12,7 @@ use neodesk_core::theme::model::Rgb;
 const FLUENT: &str = include_str!("style/fluent.css");
 const PALETTE: &str = include_str!("../icons/palette.css");
 const STRUCTURE: &str = include_str!("style/explorer.css");
+const SETTINGS: &str = include_str!("style/settings.css");
 /// How far each of Fluent's three lighter and darker accent shades moves toward white or black. Windows derives
 /// its shades from the accent by luminosity steps; these steps reproduce Windows' default blue family
 /// (#0078D4 → Light1 #429CE3 … Dark3 #002642) within a few levels.
@@ -36,7 +37,7 @@ pub fn accent_css(accent: &str) -> String {
 /// Install the stylesheets for `display` (once per process); returns the accent's provider to update it later.
 pub fn install(display: &gdk::Display, accent: &str) -> gtk::CssProvider {
     // Above the user's own gtk.css (NeoDesk's theme writes one): File Explorer looks like Files, whatever the theme.
-    for (sheet, priority) in [(FLUENT, 1), (PALETTE, 1), (STRUCTURE, 2)] {
+    for (sheet, priority) in [(FLUENT, 1), (PALETTE, 1), (STRUCTURE, 2), (SETTINGS, 2)] {
         let provider = gtk::CssProvider::new();
         provider.load_from_string(sheet);
         gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_USER + priority);
@@ -69,7 +70,7 @@ mod tests {
     fn the_structure_only_places_generated_values() {
         // every var() the structure uses is defined by the generated sheets or the accent
         let defined: String = [FLUENT, PALETTE, &accent_css("#0078D4")].concat();
-        for used in STRUCTURE.split("var(--").skip(1) {
+        for used in [STRUCTURE, SETTINGS].concat().split("var(--").skip(1) {
             let name: String = used.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
             assert!(
                 defined.contains(&format!("--{name}:")),
@@ -77,8 +78,9 @@ mod tests {
             );
         }
         // and it types no colour of its own
+        let sheets = [STRUCTURE, SETTINGS].concat();
         let without_comments: String =
-            STRUCTURE.split("/*").map(|part| part.split_once("*/").map_or(part, |(_, rest)| rest)).collect();
+            sheets.split("/*").map(|part| part.split_once("*/").map_or(part, |(_, rest)| rest)).collect();
         let hex_colour = without_comments
             .match_indices('#')
             .any(|(at, _)| without_comments[at + 1..].chars().take_while(char::is_ascii_hexdigit).count() >= 3);
