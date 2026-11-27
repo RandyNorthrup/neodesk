@@ -76,6 +76,12 @@ const MSG_RENAME_GONE: &str = "The item you're attempting to rename no longer ex
                                of the item you need to rename.";
 const MSG_RESTRICTED_CHARACTERS: &str = "The name must not contain the following characters: \\ / : * ? \" < > |";
 const MSG_RESTRICTED_NAME: &str = "Using this name is not allowed!";
+/// The rule of a folder that is not on one of Windows' filesystems: Linux forbids only these.
+const MSG_RESTRICTED_LINUX: &str = "The name must not contain the following character: /";
+/// Windows' copy engine (`COPYENGINE_E_FILE_TOO_LARGE`), for the status center; the dialog lists them (OPS-14).
+const MSG_TOO_LARGE: &str = "The file is too large for the destination file system.";
+/// `errno` for a file larger than the filesystem holds.
+const EFBIG: i32 = 27;
 const MSG_ACCESS_DENIED: &str = "You don't have permission to access this folder.";
 const MSG_CREATE_DENIED: &str = "We weren't able to create this item";
 const MSG_DELETE_DENIED: &str = "We weren't able to delete this item";
@@ -101,6 +107,8 @@ pub enum ErrorKind {
     NotSupported,
     /// The device has gone, failed, or is read-only.
     Unavailable,
+    /// The file is larger than the destination's filesystem holds (FAT's four gibibytes).
+    TooLarge,
     /// Stopped by the user.
     Cancelled,
     /// The request itself is not one File Explorer makes (a copy without a destination).
@@ -154,6 +162,7 @@ impl OpError {
             }
             io::ErrorKind::Unsupported => (ErrorKind::NotSupported, format!("{what}: {err}")),
             io::ErrorKind::Interrupted => (ErrorKind::Cancelled, MSG_CANCELLED.to_owned()),
+            _ if err.raw_os_error() == Some(EFBIG) => (ErrorKind::TooLarge, format!("{what}: {MSG_TOO_LARGE}")),
             _ if Errno::from_io_error(err).is_some_and(|code| GONE_DEVICE.contains(&code)) => {
                 (ErrorKind::Unavailable, format!("{drive} is no longer available ({err})."))
             }
@@ -407,6 +416,8 @@ pub struct Outcome {
     pub failures: Vec<(Location, String)>,
     /// Items the Recycle Bin refused (system mounts): the window offers to delete them permanently.
     pub not_trashable: Vec<Location>,
+    /// Files too large for the destination's filesystem: the window lists them (`FileTooLargeDialog`).
+    pub too_large: Vec<Location>,
     /// The history record of what was done, for Ctrl+Z.
     pub undo: Option<Record>,
 }
@@ -693,6 +704,7 @@ struct Job<'a> {
     cancel: &'a Cancel,
     reporter: Reporter<'a>,
     failures: Vec<(Location, String)>,
+    too_large: Vec<Location>,
     drive: String,
     /// The folder the current item goes into: when it is gone, the drive was pulled.
     into: Option<PathBuf>,
@@ -710,6 +722,14 @@ struct Job<'a> {
 }
 
 impl Job<'_> {
+    /// `location` failed, and the job goes on.
+    fn fail(&mut self, location: Location, err: OpError) {
+        if err.kind == ErrorKind::TooLarge {
+            self.too_large.push(location.clone());
+        }
+        self.failures.push((location, err.message));
+    }
+
     fn fault_io(&self, err: &io::Error, path: &Path) -> Fault {
         let error = OpError::from_io(err, &name_of(path), &self.drive);
         if error.is_fatal() || self.destination_gone() {
@@ -784,7 +804,7 @@ impl Job<'_> {
             Err(CopyError::Io(err)) => self.fault_io(&err, &work.target),
         };
         match fault {
-            Fault::Item(err) => self.failures.push((Location::from_path(&work.source), err.message)),
+            Fault::Item(err) => self.fail(Location::from_path(&work.source), err),
             Fault::Stop(err) => {
                 if let Some(pool) = &self.pool {
                     pool.stop();
@@ -840,7 +860,7 @@ impl Job<'_> {
                 let child_kind = child.file_type().map_err(|e| self.fault_io(&e, &from))?;
                 match self.copy_kind(&from, &target.join(child.file_name()), child_kind, merge, inside) {
                     Ok(()) => {}
-                    Err(Fault::Item(err)) => self.failures.push((Location::from_path(&from), err.message)),
+                    Err(Fault::Item(err)) => self.fail(Location::from_path(&from), err),
                     Err(stop) => return Err(stop),
                 }
             }
@@ -895,7 +915,7 @@ impl Job<'_> {
                 let (from, to) = (source.child(child.name()), target.child(child.name()));
                 match self.copy_gio(&from, &to, merge) {
                     Ok(()) => {}
-                    Err(Fault::Item(err)) => self.failures.push((Location(from.uri().to_string()), err.message)),
+                    Err(Fault::Item(err)) => self.fail(Location(from.uri().to_string()), err),
                     Err(stop) => return Err(stop),
                 }
             }
@@ -1066,6 +1086,7 @@ pub fn execute(
             callback: progress,
         },
         failures: Vec::new(),
+        too_large: Vec::new(),
         drive,
         into: None,
         counting_deletes: true,
@@ -1099,7 +1120,7 @@ pub fn execute(
         match result {
             Ok(Some(target)) => done.push((index, entry.source.clone(), target)),
             Ok(None) => {}
-            Err(Fault::Item(err)) => job.failures.push((entry.source.clone(), err.message)),
+            Err(Fault::Item(err)) => job.fail(entry.source.clone(), err),
             Err(Fault::Stop(err)) => {
                 status = Status::stopped_by(err);
                 break;
@@ -1116,7 +1137,7 @@ pub fn execute(
     done.sort_by_key(|(index, _, _)| *index); // as they were planned, whichever was copied first
     let mut done: Vec<(Location, Location)> = done.into_iter().map(|(_, source, target)| (source, target)).collect();
     let undo = record_of(plan.request.operation, &mut done, cancel);
-    Outcome { status, done, failures: job.failures, not_trashable, undo }
+    Outcome { status, done, failures: job.failures, not_trashable, too_large: job.too_large, undo }
 }
 
 /// Hand a file that nothing is in the way of to the workers (it is recorded once it is copied).
@@ -1193,7 +1214,7 @@ fn rename_into_place(job: &mut Job, source: &Location, target: &Location, merge:
                 let (a, b) = (Location::from_path(&child.path()), Location::from_path(&to.join(child.file_name())));
                 match rename_into_place(job, &a, &b, true) {
                     Ok(()) => {}
-                    Err(Fault::Item(err)) => job.failures.push((a, err.message)),
+                    Err(Fault::Item(err)) => job.fail(a, err),
                     Err(stop) => return Err(stop),
                 }
             }
@@ -1295,11 +1316,21 @@ fn record_of(operation: Operation, done: &mut [(Location, Location)], cancel: &C
     })
 }
 
-/// Whether `name` may be given to an item; the message says why not.
+/// Whether `name` may be given to an item in `folder` (`FilesystemHelpers.IsValidForFilename`): Windows' rules where
+/// its filesystem is one of Windows' (OPS-12), elsewhere Linux's; the message says why not.
 ///
 /// # Errors
-/// The name is blank, has one of Windows' reserved characters (or a NUL), or is a device name.
-pub fn check_name(name: &str) -> Result<(), OpError> {
+/// The name is blank, or has a character its filesystem forbids, or is one of Windows' device names there.
+pub fn check_name(name: &str, folder: Option<&Path>) -> Result<(), OpError> {
+    if !folder.is_some_and(crate::filesystems::windows_names) {
+        if name.trim().is_empty() || name == "." || name == ".." {
+            return Err(OpError::new(ErrorKind::InvalidName, MSG_RESTRICTED_NAME));
+        }
+        if name.contains('/') || name.contains('\0') {
+            return Err(OpError::new(ErrorKind::InvalidName, MSG_RESTRICTED_LINUX));
+        }
+        return Ok(());
+    }
     if names::contains_restricted_characters(name, false) || name.contains('\0') {
         return Err(OpError::new(ErrorKind::InvalidName, MSG_RESTRICTED_CHARACTERS));
     }
@@ -1314,7 +1345,7 @@ pub fn check_name(name: &str) -> Result<(), OpError> {
 /// # Errors
 /// The name is not allowed or taken, the item is gone, or the filesystem refused.
 pub fn rename(location: &Location, new_name: &str) -> Result<(Location, Record), OpError> {
-    check_name(new_name)?;
+    check_name(new_name, location.parent().and_then(|folder| folder.path()).as_deref())?;
     let what = location.name();
     let renamed = location.file().set_display_name(new_name, gio::Cancellable::NONE).map_err(|err| {
         if err.matches(gio::IOErrorEnum::NotFound) {
@@ -1363,12 +1394,21 @@ pub fn new_folder(parent: &Location) -> Result<(Location, Record), OpError> {
     new_item(parent, NEW_FOLDER, true)
 }
 
+/// Make a new folder called `name` in `parent` (Windows' free form of it when taken): "Create a new item" (TB-01).
+///
+/// # Errors
+/// The name is not allowed, or the folder cannot be written to.
+pub fn new_folder_named(parent: &Location, name: &str) -> Result<(Location, Record), OpError> {
+    check_name(name, parent.path().as_deref())?;
+    new_item(parent, name, true)
+}
+
 /// Make a new empty file called `name` in `parent` (Windows' free form of it when taken).
 ///
 /// # Errors
 /// The name is not allowed, or the folder cannot be written to.
 pub fn new_file(parent: &Location, name: &str) -> Result<(Location, Record), OpError> {
-    check_name(name)?;
+    check_name(name, parent.path().as_deref())?;
     new_item(parent, name, false)
 }
 
@@ -1436,10 +1476,14 @@ mod tests {
 
     #[test]
     fn names_are_checked_with_files_messages() {
-        assert_eq!(check_name("a:b").unwrap_err().message, MSG_RESTRICTED_CHARACTERS);
-        assert_eq!(check_name("CON").unwrap_err().message, MSG_RESTRICTED_NAME);
-        assert_eq!(check_name("  ").unwrap_err().kind, ErrorKind::InvalidName);
-        assert!(check_name("report.txt").is_ok());
+        // Windows' rules are a FAT, exFAT or NTFS folder's (filesystems.rs); a Linux folder's are Linux's
+        let linux = std::env::temp_dir();
+        assert_eq!(check_name("a:b", Some(&linux)), Ok(()));
+        assert_eq!(check_name("CON", Some(&linux)), Ok(()));
+        assert_eq!(check_name("a/b", Some(&linux)).unwrap_err().message, MSG_RESTRICTED_LINUX);
+        assert_eq!(check_name("  ", Some(&linux)).unwrap_err().kind, ErrorKind::InvalidName);
+        assert_eq!(check_name("..", None).unwrap_err().kind, ErrorKind::InvalidName);
+        assert!(check_name("report.txt", None).is_ok());
     }
 
     #[test]

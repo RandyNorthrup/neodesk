@@ -147,7 +147,7 @@ def test_a_change_to_the_file_is_taken_at_once(tmp_path: Path) -> None:
         configure(
             explorer,
             '[explorer]\ndate_format = "universal"\nsize_format = "decimal"\nshow_type_column = false\n'
-            'status_bar_item_count = "files-and-folders"\n',
+            'status_bar_item_count = "files_and_folders"\n',
         )
         assert explorer.wait(lambda: explorer.has("2 KB")), "decimal sizes"
         labels = [str(n["name"]) for n in explorer.shell.tree() if n["showing"]]

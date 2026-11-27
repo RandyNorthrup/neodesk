@@ -135,7 +135,7 @@ const BACKDROPS: &[(&str, &str)] = &[
     ("mica", s::MICA),
     ("mica-alt", s::MICA_ALT),
 ];
-const ITEM_COUNTS: &[(&str, &str)] = &[("total", s::TOTAL_COUNT), ("files-and-folders", s::SEPARATE_COUNTS)];
+const ITEM_COUNTS: &[(&str, &str)] = &[("total", s::TOTAL_COUNT), ("files_and_folders", s::SEPARATE_COUNTS)];
 /// The layouts File Explorer has of Files' `FolderLayoutModes` (List, Cards, Columns and Adaptive are not built).
 const LAYOUTS: &[(&str, &str)] = &[("details", s::DETAILS), ("grid", s::GRID)];
 const SORTS: &[(&str, &str)] = &[

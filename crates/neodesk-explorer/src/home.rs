@@ -25,7 +25,10 @@ const DRIVE_CARD: (i32, i32) = (240, 72);
 const QUICK_CARD: (i32, i32) = (100, 72);
 const CARD_SPACING: u32 = 8;
 const FAVORITE_ICON: i32 = 24;
-const CARDS_PER_LINE: u32 = 12;
+/// `QuickAccessWidget.xaml`: `UniformGridLayout` with `ItemsStretch="Fill"` and `MaximumRowsOrColumns="6"`.
+const QUICK_PER_LINE: u32 = 6;
+/// `DrivesWidget.xaml`: `ItemsStretch="None"`, as many in a line as fit (the layout's own maximum is unbounded).
+const DRIVES_PER_LINE: u32 = 64;
 
 /// The page's cards and what each is, for their menus.
 type Cards = RefCell<Vec<(glib::WeakRef<gtk::Button>, Entry)>>;
@@ -171,7 +174,7 @@ impl HomePage {
             self.content.remove(&child);
         }
         self.cards.borrow_mut().clear();
-        let quick = flow();
+        let quick = flow(QUICK_PER_LINE, true);
         for pin in services.pins.folders().unwrap_or_default() {
             let file = gio::File::for_uri(&pin.uri);
             let name = pin.label.clone().unwrap_or_else(|| {
@@ -191,7 +194,7 @@ impl HomePage {
         if options.show_quick_access_widget {
             self.content.append(&section(strings::QUICK_ACCESS, &quick));
         }
-        let drive_cards = flow();
+        let drive_cards = flow(DRIVES_PER_LINE, false);
         for (index, drive) in services.drives.borrow().iter().enumerate() {
             let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
             names.push("drive-harddisk");
@@ -262,12 +265,14 @@ fn append(flow: &gtk::FlowBox, card: &gtk::Button) {
     flow.append(&cell);
 }
 
-fn flow() -> gtk::FlowBox {
+/// A widget's cards: `stretch`ed to fill the width (Quick access) or each at its own size (Drives).
+fn flow(per_line: u32, stretch: bool) -> gtk::FlowBox {
     let flow = gtk::FlowBox::new();
     flow.set_selection_mode(gtk::SelectionMode::None);
-    flow.set_max_children_per_line(CARDS_PER_LINE);
+    flow.set_max_children_per_line(per_line);
     flow.set_homogeneous(true);
-    flow.set_halign(gtk::Align::Start);
+    flow.set_halign(if stretch { gtk::Align::Fill } else { gtk::Align::Start });
+    flow.set_hexpand(stretch);
     flow.set_column_spacing(CARD_SPACING);
     flow.set_row_spacing(CARD_SPACING);
     flow.add_css_class("explorer-cards");

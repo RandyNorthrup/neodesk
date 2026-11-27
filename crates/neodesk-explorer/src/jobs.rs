@@ -350,6 +350,13 @@ fn finished(
         }
         Purpose::Undo | Purpose::Redo => finish_history(services, purpose, StepResult::of(outcome)),
     }
+    // ShellFilesystemOperations.CopyItemsAsync: files too large for the drive are listed (OPS-14)
+    if !outcome.too_large.is_empty()
+        && let Some(parent) = window.upgrade()
+    {
+        let paths: Vec<String> = outcome.too_large.iter().map(|l| l.file().parse_name().to_string()).collect();
+        dialogs::tell_paths(&parent, strings::FILE_TOO_LARGE, &paths);
+    }
     if !outcome.not_trashable.is_empty()
         && let Some(parent) = window.upgrade()
     {

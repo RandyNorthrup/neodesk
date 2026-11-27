@@ -49,8 +49,6 @@ pub const EXPLORER_DATE_FORMATS: &[&str] = &["application", "system", "universal
 pub const EXPLORER_STARTUPS: &[&str] = &["new-tab", "continue", "pages"];
 /// `[explorer] backdrop`: File Explorer's window backdrop (Files' `BackdropMaterialType`) (`neodesk.config.EXPLORER_BACKDROPS`).
 pub const EXPLORER_BACKDROPS: &[&str] = &["solid", "acrylic", "thin-acrylic", "mica", "mica-alt"];
-/// `[explorer] status_bar_item_count`: how the status bar counts a folder's items (`neodesk.config.EXPLORER_ITEM_COUNTS`).
-pub const EXPLORER_ITEM_COUNTS: &[&str] = &["total", "files-and-folders"];
 /// `[explorer] default_layout`: the layout a folder opens in (`neodesk.config.EXPLORER_LAYOUTS`).
 pub const EXPLORER_LAYOUTS: &[&str] = &["details", "grid"];
 /// `[explorer] default_sort`: what a folder's items are sorted by (`neodesk.config.EXPLORER_SORTS`).
@@ -467,6 +465,9 @@ section! {
     }
 }
 
+/// `[explorer] status_bar_item_count` (Files' `StatusBarItemCountFormat`).
+pub const ITEM_COUNT_FORMATS: &[&str] = &["total", "files_and_folders"];
+
 section! {
     /// `[explorer]`: File Explorer (it remembers the choices made in it here).
     ExplorerConfig = "explorer" {
@@ -479,15 +480,11 @@ section! {
             "What a File Explorer window opened with nothing given shows";
         startup_pages: Vec<String> = Vec::new(), Kind::List(None),
             "The pages it shows then, when startup is 'pages' (folders, or Home)";
-        open_tab_in_existing_window: bool = true, Kind::Bool,
-            "Folders opened from other apps open as tabs of the File Explorer window";
         show_quick_access_widget: bool = true, Kind::Bool, "Show Quick access on File Explorer's Home";
         show_drives_widget: bool = true, Kind::Bool, "Show Drives on File Explorer's Home";
         show_favorites_widget: bool = true, Kind::Bool, "Show Favorites on File Explorer's Home";
         backdrop: String = s("mica-alt"), Kind::Str(Some(EXPLORER_BACKDROPS)), "File Explorer's window backdrop";
         show_status_bar: bool = true, Kind::Bool, "Show File Explorer's status bar";
-        status_bar_item_count: String = s("total"), Kind::Str(Some(EXPLORER_ITEM_COUNTS)),
-            "How the status bar counts items";
         default_layout: String = s("details"), Kind::Str(Some(EXPLORER_LAYOUTS)),
             "The layout File Explorer opens folders in";
         default_sort: String = s("name"), Kind::Str(Some(EXPLORER_SORTS)), "What File Explorer sorts items by";
@@ -498,7 +495,6 @@ section! {
         show_size_column: bool = true, Kind::Bool, "Show Details' Size column";
         show_type_column: bool = true, Kind::Bool, "Show Details' Type column";
         show_date_column: bool = true, Kind::Bool, "Show Details' Date modified column";
-        show_date_created_column: bool = false, Kind::Bool, "Show Details' Date created column";
         show_file_extensions: bool = true, Kind::Bool, "Show extensions for known file types";
         show_thumbnails: bool = true, Kind::Bool, "Show thumbnails in File Explorer";
         open_files_with_single_click: String = s("touch"), Kind::Str(Some(EXPLORER_SINGLE_CLICKS)),
@@ -509,6 +505,16 @@ section! {
             "When deleting asks first";
         show_file_extension_warning: bool = true, Kind::Bool, "Warn before a file's extension is changed";
         size_format: String = s("binary"), Kind::Str(Some(EXPLORER_SIZE_FORMATS)), "Sizes in binary or decimal units";
+        show_pinned_section: bool = true, Kind::Bool, "Show the Pinned section in File Explorer's sidebar";
+        show_favorites_section: bool = true, Kind::Bool, "Show the Favorites section in File Explorer's sidebar";
+        show_drives_section: bool = true, Kind::Bool, "Show the Drives section in File Explorer's sidebar";
+        pinned_section_expanded: bool = true, Kind::Bool, "The Pinned section is open in File Explorer's sidebar";
+        favorites_section_expanded: bool = true, Kind::Bool, "The Favorites section is open in File Explorer's sidebar";
+        drives_section_expanded: bool = true, Kind::Bool, "The Drives section is open in File Explorer's sidebar";
+        status_bar_item_count: String = s("total"), Kind::Str(Some(ITEM_COUNT_FORMATS)),
+            "What File Explorer's status bar counts: all items, or files and folders";
+        open_tab_in_existing_window: bool = true, Kind::Bool,
+            "A folder opened from elsewhere is a new tab in File Explorer's window, not a new window";
     }
 }
 

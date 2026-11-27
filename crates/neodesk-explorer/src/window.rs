@@ -13,9 +13,11 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::launching;
-use neodesk_explorer_core::address::{self, Place};
+use neodesk_explorer_core::address::{self, Place, TRASH_URI};
+use neodesk_explorer_core::drives::DriveKind;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::location::Location;
+use neodesk_explorer_core::new_items;
 use neodesk_explorer_core::operations::{self, Operation, Request};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::size;
@@ -35,8 +37,6 @@ use crate::sidebar::{self, Entry, Sidebar};
 use crate::strings;
 use crate::tab::{self, Layout, Tab};
 
-/// Kitty: the terminal OPS-22 opens ("Open in Terminal").
-const TERMINAL: &str = "kitty";
 const COPIED_FILES: &str = "x-special/gnome-copied-files";
 const URI_LIST: &str = "text/uri-list";
 const CLIPBOARD_LIMIT: usize = 4 * 1024 * 1024;
@@ -94,6 +94,8 @@ pub struct Window {
     steps: RefCell<Vec<Place>>,
     shown: RefCell<Option<Place>>,
     mica: Rc<Mica>,
+    /// The clipboard holds files (`App.AppModel.IsPasteEnabled`): Paste can be chosen.
+    pastable: Cell<bool>,
     me: RefCell<Weak<Window>>,
 }
 
@@ -174,6 +176,7 @@ impl Window {
             steps: RefCell::default(),
             shown: RefCell::default(),
             mica,
+            pastable: Cell::new(false),
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
@@ -194,6 +197,7 @@ impl Window {
         this.install_keys();
         this.connect_omnibar();
         this.follow();
+        this.follow_clipboard();
         if places.is_empty() {
             this.add_tab(Place::Home, true);
         }
@@ -201,6 +205,23 @@ impl Window {
             this.add_tab(place, index == 0);
         }
         this
+    }
+
+    /// Follow whether the clipboard holds files (`App.AppModel.IsPasteEnabled`, from the clipboard's `ContentChanged`).
+    fn follow_clipboard(&self) {
+        let clipboard = self.window.clipboard();
+        let holds_files = |clipboard: &gdk::Clipboard| {
+            let formats = clipboard.formats();
+            formats.contain_mime_type(COPIED_FILES) || formats.contain_mime_type(URI_LIST)
+        };
+        self.pastable.set(holds_files(&clipboard));
+        let weak = self.me.borrow().clone();
+        clipboard.connect_changed(move |clipboard| {
+            if let Some(window) = weak.upgrade() {
+                window.pastable.set(holds_files(clipboard));
+                window.selection_changed();
+            }
+        });
     }
 
     /// Follow what is shared between windows, and being maximised.
@@ -492,25 +513,26 @@ impl Window {
         });
         let place = tab.place();
         let on_items = !matches!(place, Place::Home | Place::Settings);
-        let (shown, split) = {
-            let options = self.services.options();
-            (options.show_status_bar, options.status_bar_item_count == "files-and-folders")
-        };
+        let shown = self.services.options().show_status_bar; // SET-APP-10
         self.status.widget.set_visible(on_items && shown);
-        self.status.show(tab.model.len(), selected.len(), size);
-        if split && tab.model.len() > 0 {
-            // BaseShellPage: an empty folder says "0 items" whatever the format
-            self.status.show_split(tab.model.len(), tab.model.all().iter().filter(|i| i.is_dir).count());
-        }
+        let folders =
+            self.services.count_files_and_folders().then(|| tab.model.all().iter().filter(|i| i.is_dir).count());
+        self.status.show(tab.model.len(), folders, selected.len(), size);
         let any = !selected.is_empty();
-        for name in ["cut", "copy", "delete", "delete-permanently", "copy-path", "open"] {
+        for name in ["cut", "copy", "delete", "delete-permanently", "copy-path", "copy-path-quoted", "open"] {
             self.enable(name, on_items && any);
         }
+        let folder_shown = matches!(place, Place::Folder(_)) && !place.is_trash();
+        let one_folder = matches!(selected.as_slice(), [item] if item.is_dir);
+        let pastable = self.pastable.get(); // App.AppModel.IsPasteEnabled
+        self.enable("paste-to-selection", pastable && folder_shown && (selected.is_empty() || one_folder));
+        self.enable("open-terminal", folder_shown && (selected.is_empty() || selected.iter().any(|i| i.is_dir)));
         self.enable("rename", on_items && selected.len() == 1 && !place.is_trash());
         self.enable("properties", any || matches!(place, Place::Folder(_)));
         self.enable("restore", place.is_trash() && any);
-        for name in ["paste", "new-folder", "new-file"] {
-            self.enable(name, matches!(place, Place::Folder(_)) && !place.is_trash());
+        self.enable("paste", pastable && folder_shown);
+        for name in ["new-folder", "new-file", "add-item", "new-entry"] {
+            self.enable(name, folder_shown);
         }
         let history = self.services.history.borrow();
         let (undo, redo) = (history.can_undo(), history.can_redo());
@@ -736,8 +758,21 @@ impl Window {
         }
     }
 
+    /// Open a file (OPS-18, `OpenItemAction` → `NavigationHelpers.OpenPath`): a program runs (in its folder), a
+    /// launcher starts its app, anything else opens with its default app.
     fn open_file(&self, uri: &str) {
-        if let Err(err) = launching::open_target(uri, &mut launching::spawn_here) {
+        let file = gio::File::for_uri(uri);
+        let result = match (file.path(), program_kind(&file)) {
+            (Some(path), Some(Program::Launcher)) => {
+                launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &[])
+            }
+            (Some(path), Some(Program::Runs)) => {
+                let folder = path.parent().map_or_else(|| std::path::PathBuf::from("/"), std::path::Path::to_owned);
+                launching::spawn_in(&[path.to_string_lossy().into_owned()], &folder)
+            }
+            _ => launching::open_target(uri, &mut launching::spawn_here),
+        };
+        if let Err(err) = result {
             dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string());
         }
     }
@@ -845,6 +880,73 @@ impl Window {
         }
     }
 
+    /// Ctrl+Shift+I (`AddItemAction`): "Create a new item", then its name.
+    fn add_item(&self) {
+        let entries = new_items::entries(templates().as_deref());
+        let mut kinds = vec![
+            dialogs::NewKind {
+                icon: gio::ThemedIcon::new(&icons::name("glyph.folder")).upcast(),
+                header: strings::FOLDER.to_owned(),
+                subheader: strings::CREATES_AN_EMPTY_FOLDER.to_owned(),
+            },
+            dialogs::NewKind {
+                icon: gio::ThemedIcon::new(&icons::name("glyph.file")).upcast(),
+                header: strings::FILE.to_owned(),
+                subheader: strings::CREATES_AN_EMPTY_FILE.to_owned(),
+            },
+        ];
+        kinds.extend(entries.iter().map(|entry| dialogs::NewKind {
+            icon: entry_icon(entry),
+            header: entry.name.clone(),
+            subheader: entry.extension.clone(),
+        }));
+        let weak = self.me.borrow().clone();
+        dialogs::add_item(self.window.upcast_ref(), &kinds, move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let kind = match index {
+                0 => Kind::Folder,
+                1 => Kind::File,
+                _ => match entries.get(index - 2) {
+                    Some(entry) => Kind::Entry(entry.clone()),
+                    None => return,
+                },
+            };
+            // after the dialog has gone (ContentDialogs show one at a time)
+            glib::idle_add_local_once(move || window.name_new(kind));
+        });
+    }
+
+    /// `CreateFileFromDialogResultTypeAsync`: ask for the name ("Create new folder"), make it, and select it.
+    fn name_new(&self, kind: Kind) {
+        let Some(tab) = self.tab() else { return };
+        let Place::Folder(uri) = tab.place() else { return };
+        let parent = Location::from_uri(&uri);
+        let word = match &kind {
+            Kind::Folder => strings::FOLDER.to_lowercase(),
+            Kind::File | Kind::Entry(_) => strings::FILE.to_lowercase(),
+        };
+        let folder = parent.path();
+        let valid = move |name: &str| operations::check_name(name, folder.as_deref()).is_ok();
+        let weak = self.me.borrow().clone();
+        dialogs::name_item(self.window.upcast_ref(), &word, valid, move |name| {
+            let Some(window) = weak.upgrade() else { return };
+            let made = match &kind {
+                Kind::Folder => operations::new_folder_named(&parent, &name),
+                Kind::File => operations::new_file(&parent, &name),
+                Kind::Entry(entry) => new_items::make(&parent, entry, &name),
+            };
+            match made {
+                Ok((made, record)) => {
+                    jobs::record(&window.services, record);
+                    if let Some(tab) = window.tab() {
+                        tab.select_made(made.uri());
+                    }
+                }
+                Err(err) => dialogs::tell(window.window.upcast_ref(), strings::CREATE_A_NEW_ITEM, &err.message),
+            }
+        });
+    }
+
     fn new_file(&self) {
         let Some(tab) = self.tab() else { return };
         let Place::Folder(uri) = tab.place() else { return };
@@ -875,9 +977,19 @@ impl Window {
         let _ = self.window.clipboard().set_content(Some(&provider)); // a refused clipboard keeps what it had
     }
 
-    fn paste(&self) {
+    /// Paste into the folder shown (Ctrl+V), or into the selected folder (Ctrl+Shift+V: `PasteItemToSelectionAction`).
+    fn paste(&self, to_selection: bool) {
         let Some(tab) = self.tab() else { return };
-        let Place::Folder(destination) = tab.place() else { return };
+        let Place::Folder(here) = tab.place() else { return };
+        let selected = tab.selected();
+        let destination = match selected.as_slice() {
+            [folder] if to_selection && folder.is_dir => {
+                folder.target_uri.clone().unwrap_or_else(|| folder.uri.clone())
+            }
+            [] => here,
+            _ if to_selection => return,
+            _ => here,
+        };
         let clipboard = self.window.clipboard();
         let weak = self.me.borrow().clone();
         glib::spawn_future_local(async move {
@@ -910,10 +1022,49 @@ impl Window {
         });
     }
 
-    fn copy_path(&self) {
+    /// Copy the selected items' paths, a line each (`CopyItemPathAction`), or each in quotes
+    /// (`CopyItemPathWithQuotesAction`); with nothing selected, the folder's.
+    fn copy_path(&self, quoted: bool) {
         let Some(tab) = self.tab() else { return };
-        let text = tab.selected().iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n");
+        let selected = tab.selected();
+        let text = if selected.is_empty() {
+            tab.place().file().map(|f| f.parse_name().to_string()).unwrap_or_default()
+        } else if quoted {
+            selected.iter().map(|i| format!("\"{}\"", i.location)).collect::<Vec<_>>().join("\n")
+        } else {
+            selected.iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n")
+        };
         self.window.clipboard().set_text(&text);
+    }
+
+    /// Open the desktop's terminal (OPS-22) in the selected folder, or in the folder shown (`OpenTerminalAction`).
+    fn open_terminal(&self) {
+        let Some(tab) = self.tab() else { return };
+        let selected = tab.selected();
+        let folder = if selected.is_empty() {
+            tab.place().file().and_then(|f| f.path())
+        } else {
+            selected
+                .iter()
+                .find(|i| i.is_dir)
+                .and_then(|i| Location::from_uri(i.target_uri.as_ref().unwrap_or(&i.uri)).path())
+        };
+        if let Some(folder) = folder {
+            self.open_terminal_in(&folder);
+        }
+    }
+
+    /// Start the desktop's terminal in `folder` (OPS-22).
+    fn open_terminal_in(&self, folder: &std::path::Path) {
+        let Some(terminal) = launching::default_terminal(&self.services.dirs.config_home) else {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, strings::NO_TERMINAL);
+            return;
+        };
+        let entry = terminal.filename().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let argv = vec!["gio".to_owned(), "launch".to_owned(), entry];
+        if let Err(err) = launching::spawn_in(&argv, folder) {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, &err.to_string());
+        }
     }
 
     // ── Menus ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -930,24 +1081,27 @@ impl Window {
             }
             part
         };
+        // ContentPageContextFlyoutFactory's IsPrimary commands, shown as FastContextFlyout's row of icons on top
+        let primary = |items: &[(&str, &str)]| {
+            let row = gio::MenuItem::new_section(None, &section(items));
+            row.set_attribute_value("display-hint", Some(&menu::HORIZONTAL.to_variant()));
+            menu.append_item(&row);
+        };
         match item {
             Some(_) if place.is_trash() => {
-                menu.append_section(
-                    None,
-                    &section(&[(strings::RESTORE, "win.restore"), (strings::DELETE, "win.delete")]),
-                );
-                menu.append_section(None, &section(&[(strings::PROPERTIES, "win.properties")]));
+                primary(&[(strings::DELETE, "win.delete"), (strings::PROPERTIES, "win.properties")]);
+                menu.append_section(None, &section(&[(strings::RESTORE, "win.restore")]));
             }
             Some(item) => {
+                primary(&[
+                    (strings::CUT, "win.cut"),
+                    (strings::COPY, "win.copy"),
+                    (strings::PASTE_TO_SELECTED_FOLDER, "win.paste-to-selection"),
+                    (strings::RENAME, "win.rename"),
+                    (strings::DELETE, "win.delete"),
+                    (strings::PROPERTIES, "win.properties"),
+                ]);
                 menu.append_section(None, &open_section(item, &place));
-                menu.append_section(
-                    None,
-                    &section(&[
-                        (strings::CUT, "win.cut"),
-                        (strings::COPY, "win.copy"),
-                        (strings::COPY_PATH, "win.copy-path"),
-                    ]),
-                );
                 let pinned = self.services.pins.is_pinned(&item.uri).unwrap_or(false);
                 let favorite = self.services.pins.is_favorite(&item.uri).unwrap_or(false);
                 let pin = match (item.is_dir, pinned, favorite) {
@@ -956,12 +1110,11 @@ impl Window {
                     (false, _, true) => (strings::REMOVE_FROM_FAVORITES, "win.remove-favorite"),
                     (false, _, false) => (strings::ADD_TO_FAVORITES, "win.add-favorite"),
                 };
-                menu.append_section(None, &section(&[pin]));
-                menu.append_section(
-                    None,
-                    &section(&[(strings::RENAME, "win.rename"), (strings::DELETE, "win.delete")]),
-                );
-                menu.append_section(None, &section(&[(strings::PROPERTIES, "win.properties")]));
+                menu.append_section(None, &section(&[(strings::COPY_PATH, "win.copy-path"), pin]));
+                // ContentPageContextFlyoutFactory: Open in Terminal when every item selected is a folder
+                if tab.selected().iter().all(|i| i.is_dir) {
+                    menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
+                }
             }
             None if place.is_trash() => {
                 menu.append_section(
@@ -974,6 +1127,11 @@ impl Window {
                 menu.append_section(None, &section(&[(strings::REFRESH, "win.refresh")]));
             }
             None => {
+                // FastContextFlyout.Build: the primary row is the menu's first
+                primary(&[
+                    (strings::PASTE_TO_SELECTED_FOLDER, "win.paste-to-selection"),
+                    (strings::PROPERTIES, "win.properties"),
+                ]);
                 let layout = section(&[(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]);
                 let sort = section(&[
                     (strings::NAME, "win.sort-by::name"),
@@ -986,20 +1144,13 @@ impl Window {
                 view.append_item(&submenu(strings::SORT, &icons::layered("Sorting"), &sort));
                 view.append(Some(strings::REFRESH), Some("win.refresh"));
                 menu.append_section(None, &view);
-                let new = section(&[(strings::FOLDER, "win.new-folder"), (strings::NEW_FILE, "win.new-file")]);
+                let new = new_menu();
                 let edit = gio::Menu::new();
-                edit.append(Some(strings::PASTE), Some("win.paste"));
                 edit.append(Some(strings::UNDO), Some("win.undo"));
                 edit.append(Some(strings::REDO), Some("win.redo"));
                 edit.append_item(&submenu(strings::NEW, &icons::layered("New.Item"), &new));
                 menu.append_section(None, &edit);
-                menu.append_section(
-                    None,
-                    &section(&[
-                        (strings::OPEN_IN_TERMINAL, "win.open-terminal"),
-                        (strings::PROPERTIES, "win.properties"),
-                    ]),
-                );
+                menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
             }
         }
         popup(&menu, widget, Some((x, y)));
@@ -1153,10 +1304,30 @@ impl Window {
         });
         self.add_action("new-folder", |w| w.new_folder());
         self.add_action("new-file", |w| w.new_file());
+        self.add_action("add-item", |w| w.add_item());
+        let entry = gio::SimpleAction::new("new-entry", Some(glib::VariantTy::STRING));
+        let weak = self.me.borrow().clone();
+        entry.connect_activate(move |_, key| {
+            let key = key.and_then(|k| k.str().map(str::to_owned)).unwrap_or_default();
+            let found = new_items::entries(templates().as_deref()).into_iter().find(|e| entry_key(e) == key);
+            if let (Some(window), Some(found)) = (weak.upgrade(), found) {
+                window.name_new(Kind::Entry(found));
+            }
+        });
+        self.actions.add_action(&entry);
         self.add_action("cut", |w| w.to_clipboard(true));
         self.add_action("copy", |w| w.to_clipboard(false));
-        self.add_action("paste", |w| w.paste());
-        self.add_action("copy-path", |w| w.copy_path());
+        self.add_action("paste", |w| w.paste(false));
+        self.add_action("paste-to-selection", |w| w.paste(true));
+        self.add_action("copy-path", |w| w.copy_path(false));
+        self.add_action("copy-path-quoted", |w| w.copy_path(true));
+        self.add_action("close-all-tabs", |w| {
+            // CloseAllTabsAction: every tab, and with the last the window
+            let all: Vec<Rc<Tab>> = w.tabs.borrow().iter().map(|open| Rc::clone(&open.tab)).collect();
+            for tab in all {
+                w.close_tab_of(&tab);
+            }
+        });
         self.add_action("rename", |w| {
             if let Some(tab) = w.tab()
                 && let [item] = tab.selected().as_slice()
@@ -1318,15 +1489,7 @@ impl Window {
                 }
             }
         });
-        self.add_action("open-terminal", |w| {
-            let folder = w.tab().and_then(|t| t.place().file()).and_then(|f| f.path());
-            if let Some(folder) = folder {
-                let argv = vec![TERMINAL.to_owned(), "--directory".to_owned(), folder.to_string_lossy().into_owned()];
-                if let Err(err) = launching::spawn_here(&argv) {
-                    dialogs::tell(w.window.upcast_ref(), strings::OPEN_IN_TERMINAL, &err.to_string());
-                }
-            }
-        });
+        self.add_action("open-terminal", |w| w.open_terminal());
         self.add_action("context-menu", |w| {
             // a sidebar item or a card of Home with the keyboard has its own menu
             if let Some(focus) = GtkWindowExt::focus(&w.window) {
@@ -1543,6 +1706,9 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control>c", "copy"),
     ("<Control>v", "paste"),
     ("<Control><Shift>c", "copy-path"),
+    ("<Control><Alt>c", "copy-path-quoted"),
+    ("<Control><Shift>v", "paste-to-selection"),
+    ("<Control><Shift>w", "close-all-tabs"),
     ("Delete", "delete"),
     ("<Control>d", "delete"),
     ("<Shift>Delete", "delete-permanently"),
@@ -1550,6 +1716,7 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control>y", "redo"),
     ("<Control>a", "select-all"),
     ("<Control><Shift>n", "new-folder"),
+    ("<Control><Shift>i", "add-item"),
     ("<Alt>Return", "properties"),
     ("<Control>f", "search"),
     ("F3", "search"),
@@ -1661,14 +1828,27 @@ impl sidebar::Host for Window {
         };
         match entry {
             Entry::Home => return,
+            // SidebarViewModel: a section's header offers to hide it (ShowHideSection)
+            Entry::Section(name) => {
+                let label = strings::with_texts(strings::HIDE_SECTION, &[name]);
+                menu.append_item(&target(&label, "win.entry-hide-section", name));
+            }
+            // SidebarViewModel.GetLocationItemMenuItems, with PinnedFoldersManager's and DriveItem's options
             Entry::Pinned(uri) => {
                 menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", uri));
-                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", uri));
+                menu.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", uri));
                 menu.append_item(&target(strings::PROPERTIES, "win.entry-properties", uri));
+                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", uri));
+                let terminal = gio::Menu::new();
+                terminal.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", uri));
+                menu.append_section(None, &terminal);
             }
             Entry::RecycleBin => {
                 menu.append(Some(strings::EMPTY_RECYCLE_BIN), Some("win.empty-bin"));
                 menu.append(Some(strings::RESTORE_ALL), Some("win.restore-all"));
+                menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", TRASH_URI));
+                menu.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", TRASH_URI));
+                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", TRASH_URI));
             }
             Entry::Favorite(uri) => {
                 menu.append_item(&target(strings::OPEN_FILE_LOCATION, "win.entry-location", uri));
@@ -1680,11 +1860,21 @@ impl sidebar::Host for Window {
                 let Some(drive) = drive else { return };
                 if let Some(root) = &drive.root {
                     menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", root));
-                }
-                if drive.can_eject {
-                    menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));
+                    menu.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", root));
                 }
                 menu.append_item(&target(strings::PROPERTIES, "win.entry-drive-properties", &index.to_string()));
+                if let Some(root) = drive.root.as_ref().filter(|r| !self.services.pins.is_pinned(r).unwrap_or(true)) {
+                    menu.append_item(&target(strings::PIN_TO_SIDEBAR, "win.entry-pin", root));
+                }
+                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01): a fixed disk's Eject would do nothing
+                if drive.kind == DriveKind::Removable && drive.can_eject {
+                    menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));
+                }
+                if let Some(root) = &drive.root {
+                    let terminal = gio::Menu::new();
+                    terminal.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", root));
+                    menu.append_section(None, &terminal);
+                }
             }
         }
         self.ensure_entry_actions();
@@ -1698,8 +1888,35 @@ impl Window {
             return;
         }
         self.add_with_text("entry-new-tab", |w, uri| w.add_tab(Place::Folder(uri), false));
+        self.add_with_text("entry-hide-section", |w, name| {
+            let known = [strings::PINNED, strings::FAVORITES, strings::DRIVES].into_iter().find(|n| *n == name);
+            if let Some(name) = known {
+                w.services.hide_section(name);
+            }
+        });
+        self.add_with_text("entry-new-window", |w, uri| {
+            if let Some(owner) = w.owner.upgrade() {
+                owner.new_window(vec![Place::Folder(uri)]);
+            }
+        });
+        self.add_with_text("entry-pin", |w, uri| {
+            if let Err(err) = w.services.pins.pin(&uri) {
+                dialogs::tell(w.window.upcast_ref(), strings::PIN_TO_SIDEBAR, &err.to_string());
+            }
+            w.services.notify(Change::Pins);
+        });
+        self.add_with_text("entry-terminal", |w, uri| {
+            if let Some(path) = gio::File::for_uri(&uri).path() {
+                w.open_terminal_in(&path);
+            }
+        });
         self.add_with_text("entry-unpin", |w, uri| {
-            if let Err(err) = w.services.pins.unpin(&uri) {
+            let unpinned = if uri == TRASH_URI {
+                w.services.pins.set_recycle_bin_pinned(false)
+            } else {
+                w.services.pins.unpin(&uri)
+            };
+            if let Err(err) = unpinned {
                 dialogs::tell(w.window.upcast_ref(), strings::UNPIN_FROM_SIDEBAR, &err.to_string());
             }
             w.services.notify(Change::Pins);
@@ -1789,6 +2006,73 @@ fn open_section(item: &Item, place: &Place) -> gio::Menu {
         open.append(Some(strings::OPEN_FILE_LOCATION), Some("win.open-location"));
     }
     open
+}
+
+/// How a file that is a program is opened.
+enum Program {
+    /// It runs: an executable (ELF, a script with its `#!`) that may be run.
+    Runs,
+    /// A launcher (`.desktop`): its app starts.
+    Launcher,
+}
+
+/// Whether `file` is a program (`IsExecutable`, `.lnk`'s launcher counterpart), and how it opens.
+fn program_kind(file: &gio::File) -> Option<Program> {
+    let info = file
+        .query_info("standard::content-type,access::can-execute,standard::type", NOFOLLOW_NONE, gio::Cancellable::NONE)
+        .ok()?;
+    if info.file_type() != gio::FileType::Regular {
+        return None;
+    }
+    let kind = info.content_type()?;
+    if gio::content_type_is_a(&kind, "application/x-desktop") {
+        return Some(Program::Launcher);
+    }
+    let runs = info.boolean("access::can-execute") && gio::content_type_can_be_executable(&kind);
+    runs.then_some(Program::Runs)
+}
+
+const NOFOLLOW_NONE: gio::FileQueryInfoFlags = gio::FileQueryInfoFlags::NONE;
+
+/// What "Create a new item" makes.
+enum Kind {
+    Folder,
+    File,
+    Entry(new_items::NewEntry),
+}
+
+/// The XDG templates folder (`~/Templates` when the user's folders do not name one): TB-01's `ShellNew` list.
+fn templates() -> Option<std::path::PathBuf> {
+    glib::user_special_dir(glib::UserDirectory::Templates).or_else(|| Some(glib::home_dir().join("Templates")))
+}
+
+fn entry_key(entry: &new_items::NewEntry) -> String {
+    format!("{}{}", entry.name, entry.extension)
+}
+
+/// A kind of new file's icon: its type's.
+fn entry_icon(entry: &new_items::NewEntry) -> gio::Icon {
+    let (kind, _) = gio::content_type_guess(Some(&format!("a{}", entry.extension)), None);
+    gio::content_type_get_icon(&kind)
+}
+
+/// The "New" menu (`NewItemCommandGroup` and `GetNewItemItems`): Folder, File, then the kinds of new file.
+#[must_use]
+pub fn new_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let fixed = gio::Menu::new();
+    fixed.append(Some(strings::FOLDER), Some("win.new-folder"));
+    fixed.append(Some(strings::FILE), Some("win.new-file"));
+    menu.append_section(None, &fixed);
+    let kinds = gio::Menu::new();
+    for entry in new_items::entries(templates().as_deref()) {
+        let item = gio::MenuItem::new(Some(&entry.name), None);
+        item.set_action_and_target_value(Some("win.new-entry"), Some(&entry_key(&entry).to_variant()));
+        item.set_icon(&entry_icon(&entry));
+        kinds.append_item(&item);
+    }
+    menu.append_section(None, &kinds);
+    menu
 }
 
 /// Read the clipboard's text: GNOME's copied-files form ("copy" or "cut", then URIs) or a URI list (a copy).

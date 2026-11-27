@@ -264,9 +264,12 @@ def on_a_stick(stick: Path, pull: Path) -> list[str]:
 
 @contextlib.contextmanager
 def with_a_stick(
-    tmp_path: Path, payload: Callable[[Path], None], *, gvfs: bool = False
+    tmp_path: Path, payload: Callable[[Path], None], *, gvfs: bool = False, kind: str = "fuse"
 ) -> Iterator[tuple[Explorer, Path, Path]]:
-    """File Explorer with a stick (yielded with what pulls it out), ``payload`` copied and being pasted on it."""
+    """File Explorer with a stick (yielded with what pulls it out), ``payload`` copied and being pasted on it.
+
+    ``kind`` is the stick's type in the mount table: "fuse.vfat" makes it a FAT drive.
+    """
     stick, pull = tmp_path / "media" / "stick", tmp_path / "pull"
     stick.mkdir(parents=True)
 
@@ -274,7 +277,8 @@ def with_a_stick(
         payload(home / "Documents")
 
     try:
-        with running(tmp_path, prepare=put, command=on_a_stick(stick, pull), gvfs=gvfs) as explorer:
+        env = {fuse_stick.KIND: kind}
+        with running(tmp_path, prepare=put, command=on_a_stick(stick, pull), gvfs=gvfs, extra_env=env) as explorer:
             explorer.go(explorer.home / "Documents")
             wait_title(explorer, "Documents")
             select(explorer, "payload")
@@ -286,6 +290,68 @@ def with_a_stick(
     finally:
         pull.touch()  # the stick's process ends
         wait_for(lambda: not stick.exists(), DIALOG_TIMEOUT_S)
+
+
+FAT_LARGEST = 2**32 - 1  # filesystems.rs: four gibibytes less a byte
+
+
+def too_large_for_fat(documents: Path) -> None:
+    folder = documents / "payload"
+    folder.mkdir()
+    with (folder / "film.bin").open("wb") as out:
+        out.truncate(FAT_LARGEST + 1)  # sparse: nothing is written until it is copied
+    (folder / "note.txt").write_text("small\n", encoding="utf-8")
+
+
+def test_a_file_too_large_for_a_fat_drive_is_listed(tmp_path: Path) -> None:
+    """OPS-14: FileTooLargeDialog lists what FAT cannot hold; the rest is copied."""
+    with with_a_stick(tmp_path, too_large_for_fat, kind="fuse.vfat") as (explorer, stick, _pull):
+        title = "The following items are too large to be copied to this drive"
+        assert explorer.wait(lambda: title in explorer.titles(), COPY_TIMEOUT_S), explorer.titles()
+        payload = explorer.home / "Documents" / "payload"
+        assert explorer.has(str(payload / "film.bin")), "the file is listed by its path"
+        assert not explorer.has(str(payload / "note.txt")), "only what is too large"
+        explorer.key("Return")
+        assert explorer.wait(lambda: title not in explorer.titles())
+        explorer.go(stick / "payload")  # the stick is File Explorer's alone (its mount namespace)
+        wait_title(explorer, "payload")
+        assert explorer.wait(lambda: row(explorer, "note.txt") is not None), "the rest is copied"
+        assert row(explorer, "film.bin") is None
+
+
+def one_folder(documents: Path) -> None:
+    (documents / "payload").mkdir()
+    (documents / "payload" / "inside.txt").write_text("x\n", encoding="utf-8")
+
+
+def rename_to(explorer: Explorer, name: str, typed: str) -> None:
+    select(explorer, name)
+    explorer.key("F2")
+    assert explorer.wait(lambda: explorer.editing(name))
+    explorer.key("a", "ctrl")
+    explorer.type(typed)
+    explorer.key("Return")
+
+
+def test_windows_names_only_on_windows_drives(tmp_path: Path) -> None:
+    """OPS-12: "a:b" is a name on a Linux drive; on a FAT one Files' rule refuses it."""
+    with with_a_stick(tmp_path, one_folder, kind="fuse.vfat") as (explorer, stick, _pull):
+        assert explorer.wait(lambda: status_center_says(explorer, 'Copied 1 item to "stick"'), COPY_TIMEOUT_S)
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not explorer.has("Clear completed")), "the status center closes"
+        explorer.go(stick)
+        wait_title(explorer, "stick")
+        assert explorer.wait(lambda: row(explorer, "payload") is not None)
+        rename_to(explorer, "payload", "a:b")
+        said = "The name must not contain the following characters"
+        assert explorer.wait(lambda: any(said in str(n["name"]) for n in explorer.shell.tree()), DIALOG_TIMEOUT_S)
+        explorer.key("Return")
+        assert explorer.wait(lambda: row(explorer, "payload") is not None), "not renamed"
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        rename_to(explorer, "payload", "a:b")
+        assert explorer.wait((documents / "a:b").exists), "a Linux drive takes it"
 
 
 def small_files(documents: Path) -> None:

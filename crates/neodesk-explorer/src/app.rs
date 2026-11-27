@@ -204,17 +204,13 @@ impl Explorer {
                 Target::Missing(_) => missing.push(file),
             }
         }
-        // "Open tab in existing instance when opening File Explorer from another app" (SET-GEN-04, WIN-03)
-        let existing =
-            self.windows.borrow().last().cloned().filter(|_| self.services.options().open_tab_in_existing_window);
+        // OpenTabInExistingInstance (WIN-03): each is a new tab of the last window, brought forward
+        let existing = self.services.open_in_existing().then(|| self.windows.borrow().last().cloned()).flatten();
         if let Some(window) = existing.filter(|_| !places.is_empty()) {
             for (place, select) in places {
                 window.show_place(place, select);
             }
-            if window.is_minimised() {
-                window.restore();
-            }
-            window.window.present();
+            window.restore();
             return self.tell_missing(&missing, Some(&window));
         }
         let mut places = places.into_iter();

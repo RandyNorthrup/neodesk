@@ -97,7 +97,12 @@ CHEVRON = 0.3  # of its box, at most: a chevron is a thin line, a square 12 px w
 MENU_GAP = 12  # a menu's shadow and its distance from what it is of
 HYPHEN_RUN = 4  # pixels: an "l" is a stroke of 2, a hyphen is longer
 LONG_NAME = "l" * 120  # one word with no place to break
-MENU_KEYS = ["Ctrl+X", "Ctrl+C", "Ctrl+Shift+C", "F2", "Del", "Alt+Enter"]
+# the rows' keys: Cut, Copy, Rename, Delete and Properties are the primary row's icons, whose keys are not shown
+# (FastContextFlyout: KeyboardAcceleratorPlacementMode.Hidden)
+MENU_KEYS = ["Ctrl+Shift+C"]
+PRIMARY_ROW_MARGIN = 2  # PrimaryCommandMenuFlyoutItemTemplate: Margin="4,2"
+SIDEBAR_CHEVRON_COLUMN = 16  # SidebarStyles.xaml: ChevronColumnDefinition Width="16", kept on every item
+SECTION_GAP = 12  # FlatSidebarItem.SectionGapMargin: above a section that follows an open one
 PRESENTER_PADDING = 2  # WinUI's MenuFlyoutPresenterThemePadding (a style's, not a token)
 
 Rgb = tuple[int, int, int]
@@ -383,11 +388,12 @@ def sidebar(c: Check) -> None:
     pitch = c.spec.px("sidebar-item-height") + sum(c.spec.sides("sidebar-item-margin")[::2])
     for a, b in pairwise(rows):
         c.px("sidebar row height", a.h, "sidebar-item-height")
-        c.size("sidebar rows' pitch", b.y - a.y, pitch)
+        gap = SECTION_GAP if "explorer-sidebar-gap" in b.data["classes"] else 0
+        c.size("sidebar rows' pitch", b.y - a.y, pitch + gap)
     item = s.one("explorer-sidebar-item")
     icon, label = s.node(item, "image"), s.label(item)
     left = c.spec.sides("sidebar-item-padding")[3] + c.spec.sides("sidebar-item-icon-margin")[3]
-    c.size("sidebar icon's place", icon.x - rows[0].x, left)
+    c.size("sidebar icon's place", icon.x - rows[0].x, left + SIDEBAR_CHEVRON_COLUMN)
     c.px("sidebar icon", icon.w, "sidebar-item-icon-size")
     c.size("sidebar label's place", label.x - icon.right, c.spec.sides("sidebar-item-label-margin")[3])
     c.font("sidebar item", label, "BodyTextBlockFontSize")
@@ -395,8 +401,11 @@ def sidebar(c: Check) -> None:
     header = s.one("explorer-sidebar-header")
     weight = float(c.spec.value("sidebar-section-label-weight"))
     c.size("sidebar header weight", s.label(header).data["font_weight"], weight)
-    icon, label = s.node(header, "image"), s.label(header)
-    c.size("sidebar header's icon's place", icon.x - header.x, left - c.spec.sides("sidebar-item-padding")[3])
+    icon, label = s.one("explorer-sidebar-section-icon"), s.label(header)
+    chevron = s.one("explorer-sidebar-chevron")
+    c.size("sidebar header's chevron's place", chevron.x - header.x, 0)
+    place = left - c.spec.sides("sidebar-item-padding")[3] + SIDEBAR_CHEVRON_COLUMN
+    c.size("sidebar header's icon's place", icon.x - header.x, place)
     c.px("sidebar header's icon", icon.w, "sidebar-item-icon-size")
     c.size("sidebar header's place", label.x - icon.right, c.spec.sides("sidebar-section-label-margin")[3])
     c.fill("backdrop", rows[0], (6, rows[0].h * 2 + 8))
@@ -597,8 +606,8 @@ def menu(c: Check) -> None:
     c.size("menu items' spacing", item.y - s.many("explorer-menu-item")[0].bottom, margin[0] + margin[2])
     c.font("menu item", label, "ControlContentThemeFontSize")
     c.text("menu item", label, "MenuFlyoutItemForeground")
-    first = s.many("explorer-menu-item")[0]
-    c.size("menu padding above the first item", first.y - contents.y, PRESENTER_PADDING + margin[0])
+    first = s.one("explorer-menu-primary")
+    c.size("menu padding above the primary row", first.y - contents.y, PRESENTER_PADDING + PRIMARY_ROW_MARGIN)
     keys_said = [b.data["text"] for b in s.many("explorer-menu-keys")]
     c.equal("menu keys (Files' HotKey)", keys_said, MENU_KEYS)
     line = s.one("explorer-menu-separator")
@@ -983,7 +992,7 @@ def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed
             found = middle(explorer, "Documents", "explorer-sidebar-item")
             assert found == (documents if installed else blue), f"Documents' icon is {found} ({theme})"
         s = Screen(explorer)
-        chevrons = [s.below(s.one("explorer-sidebar-header"))[-1]]
+        chevrons = [s.one("explorer-sidebar-chevron")]
         chevrons += [b for b in s.boxes if b.data["node"] == "sort-indicator" and b.w > 0]
         full = [b.data["node"] for b in chevrons if drawn(explorer, b) > CHEVRON]
         explorer.go("Home")
@@ -998,6 +1007,7 @@ def test_files_and_folders_have_the_windows_like_icons(tmp_path: Path, installed
         select(explorer, "only")
         explorer.key("F10", "shift")
         assert explorer.wait(lambda: any("explorer-menu-item" in b["classes"] for b in explorer.boxes()))
+        explorer.key("Down")  # from the primary row to Open
         explorer.key("Down")
         explorer.key("Right")
         assert explorer.wait(lambda: explorer.has("Texter"))

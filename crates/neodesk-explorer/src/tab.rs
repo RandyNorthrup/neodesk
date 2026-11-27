@@ -653,7 +653,13 @@ impl Tab {
     /// Select the items at `uris` (and scroll to the first).
     pub fn select_uris(&self, uris: &[String]) {
         if let Some(first) = self.reselect(uris) {
-            self.scroll_to(first, gtk::ListScrollFlags::FOCUS);
+            // the list's own selecting: Shift with an arrow then goes on from this item, as it does from a click
+            let flags = if uris.len() == 1 {
+                gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT
+            } else {
+                gtk::ListScrollFlags::FOCUS
+            };
+            self.scroll_to(first, flags);
         }
     }
 
@@ -700,6 +706,14 @@ impl Tab {
         self.renaming.replace(Some(uri.to_owned()));
         self.model.refresh(position);
         self.select_uris(&[uri.to_owned()]); // after: a row made again is no longer selected
+    }
+
+    /// Select the item made at `uri` (shown at once: the monitor may not have told yet).
+    pub fn select_made(&self, uri: &str) {
+        if self.model.position_of(uri).is_none() {
+            self.upsert(&gio::File::for_uri(uri));
+        }
+        self.select_uris(&[uri.to_owned()]);
     }
 
     /// The item at `old` was renamed to `new` here: shown so at once (the monitor may not have told yet), selected.

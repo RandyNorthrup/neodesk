@@ -77,6 +77,60 @@ pub fn spawn_here(argv: &[String]) -> io::Result<()> {
     spawn::<std::hash::RandomState>(argv, None)
 }
 
+/// [`spawn`] in `folder` (with NeoDesk's own environment): what starts in it, a terminal, works there.
+///
+/// # Errors
+/// As [`spawn`].
+pub fn spawn_in(argv: &[String], folder: &Path) -> io::Result<()> {
+    let program = find_program(SYSTEMD_RUN[0], std::env::var_os("PATH"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{} cannot be found", SYSTEMD_RUN[0])))?;
+    let mut child = Command::new(program)
+        .args(&SYSTEMD_RUN[1..])
+        .args(argv)
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    std::thread::Builder::new().name("neodesk-reaper".to_owned()).spawn(move || {
+        let _ = child.wait(); // holds the process until it ends, then collects it
+    })?;
+    Ok(())
+}
+
+/// The desktop-entry category of terminals.
+pub const TERMINAL_CATEGORY: &str = "TerminalEmulator";
+/// xdg-terminal-exec's list of preferred terminals (Settings > Default apps writes it).
+pub const TERMINALS_LIST: &str = "xdg-terminals.list";
+
+/// The preferred terminal: the first entry of xdg-terminals.list in `config_home`, or "".
+#[must_use]
+pub fn preferred_terminal(config_home: &Path) -> String {
+    let Ok(text) = std::fs::read_to_string(config_home.join(TERMINALS_LIST)) else { return String::new() };
+    crate::pyrepr::splitlines(&text)
+        .into_iter()
+        .find(|line| !crate::pyrepr::strip(line).is_empty() && !line.starts_with('#'))
+        .map(|line| crate::pyrepr::strip(line).to_owned())
+        .unwrap_or_default()
+}
+
+/// The desktop's terminal, as the dock's `@terminal` finds it: the preferred one if installed, else the first
+/// terminal installed.
+#[must_use]
+pub fn default_terminal(config_home: &Path) -> Option<gio_unix::DesktopAppInfo> {
+    let chosen = preferred_terminal(config_home);
+    let shown = |info: &gio_unix::DesktopAppInfo| info.should_show();
+    if let Some(info) = gio_unix::DesktopAppInfo::new(&chosen).filter(shown) {
+        return Some(info);
+    }
+    let mut all: Vec<gio_unix::DesktopAppInfo> =
+        gio::AppInfo::all().into_iter().filter_map(|app| app.downcast::<gio_unix::DesktopAppInfo>().ok()).collect();
+    all.sort_by_cached_key(|info| info.name().to_lowercase()); // the order the dock lists apps in
+    all.into_iter().find(|info| {
+        shown(info) && info.categories().is_some_and(|c| c.split(';').any(|category| category == TERMINAL_CATEGORY))
+    })
+}
+
 fn strings(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| (*s).to_owned()).collect()
 }

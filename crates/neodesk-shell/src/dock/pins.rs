@@ -1,6 +1,5 @@
 //! The dock's pinned apps: configured ids or role tokens, resolved to installed apps.
 
-use std::fs;
 use std::path::Path;
 
 use gio::prelude::*;
@@ -8,14 +7,12 @@ use neodesk_core::desktop_entries::App;
 
 use super::layout::MAX_PINS;
 
-/// Terminals carry this category.
-pub const TERMINAL_CATEGORY: &str = "TerminalEmulator";
+pub use neodesk_core::launching::{TERMINAL_CATEGORY, TERMINALS_LIST, preferred_terminal};
+
 /// Text editors carry this category.
 pub const TEXT_EDITOR_CATEGORY: &str = "TextEditor";
 /// The role tokens a pin may name instead of an app.
 pub const ROLE_TOKENS: [&str; 4] = ["@file-manager", "@web-browser", "@terminal", "@text-editor"];
-/// xdg-terminal-exec's list of preferred terminals (Settings > Default apps writes it).
-pub const TERMINALS_LIST: &str = "xdg-terminals.list";
 
 /// The last part of a path as Python's `Path(text).name` gives it.
 fn file_name(text: &str) -> String {
@@ -46,17 +43,6 @@ fn default_for_scheme(apps: &[App], scheme: &str) -> Option<String> {
 
 fn first_with_category(apps: &[App], category: &str) -> Option<String> {
     apps.iter().find(|a| a.categories.iter().any(|c| c == category)).map(|a| a.id.clone())
-}
-
-/// The preferred terminal: the first entry of xdg-terminals.list in `config_home`, or "".
-#[must_use]
-pub fn preferred_terminal(config_home: &Path) -> String {
-    let Ok(text) = fs::read_to_string(config_home.join(TERMINALS_LIST)) else { return String::new() };
-    neodesk_core::pyrepr::splitlines(&text)
-        .into_iter()
-        .find(|line| !neodesk_core::pyrepr::strip(line).is_empty() && !line.starts_with('#'))
-        .map(|line| neodesk_core::pyrepr::strip(line).to_owned())
-        .unwrap_or_default()
 }
 
 /// Where role tokens are resolved: the installed apps and the user's preferred terminal's folder.
@@ -163,7 +149,7 @@ mod tests {
     fn the_preferred_terminal_is_the_first_listed_line() {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(preferred_terminal(home.path()), "");
-        fs::write(home.path().join(TERMINALS_LIST), "# comment\n\n  kitty.desktop \nfoot.desktop\n").unwrap();
+        std::fs::write(home.path().join(TERMINALS_LIST), "# comment\n\n  kitty.desktop \nfoot.desktop\n").unwrap();
         assert_eq!(preferred_terminal(home.path()), "kitty.desktop");
     }
 }

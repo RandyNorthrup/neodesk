@@ -197,13 +197,13 @@ EXPLORER_THEMES = ("default", "light", "dark")
 EXPLORER_DATE_FORMATS = ("application", "system", "universal")
 EXPLORER_STARTUPS = ("new-tab", "continue", "pages")
 EXPLORER_BACKDROPS = ("solid", "acrylic", "thin-acrylic", "mica", "mica-alt")
-EXPLORER_ITEM_COUNTS = ("total", "files-and-folders")
 EXPLORER_LAYOUTS = ("details", "grid")
 EXPLORER_SORTS = ("name", "date-modified", "date-created", "size", "type")
 EXPLORER_SORT_PRIORITIES = ("folders-first", "files-first", "together")
 EXPLORER_SINGLE_CLICKS = ("never", "touch", "mouse", "always")
 EXPLORER_DELETE_CONFIRMATIONS = ("always", "permanent-only", "never")
 EXPLORER_SIZE_FORMATS = ("binary", "decimal")
+ITEM_COUNT_FORMATS = ("total", "files_and_folders")  # Files' StatusBarItemCountFormat
 
 
 @dataclass(frozen=True)
@@ -220,16 +220,11 @@ class ExplorerConfig:
         "continue", "What a File Explorer window opened with nothing given shows", choices=EXPLORER_STARTUPS
     )
     startup_pages: tuple[str, ...] = _setting((), "The pages it shows then, when startup is 'pages' (folders, or Home)")
-    open_tab_in_existing_window: bool = _setting(
-        True,  # noqa: FBT003
-        "Folders opened from other apps open as tabs of the File Explorer window",
-    )
     show_quick_access_widget: bool = _setting(True, "Show Quick access on File Explorer's Home")  # noqa: FBT003
     show_drives_widget: bool = _setting(True, "Show Drives on File Explorer's Home")  # noqa: FBT003
     show_favorites_widget: bool = _setting(True, "Show Favorites on File Explorer's Home")  # noqa: FBT003
     backdrop: str = _setting("mica-alt", "File Explorer's window backdrop", choices=EXPLORER_BACKDROPS)
     show_status_bar: bool = _setting(True, "Show File Explorer's status bar")  # noqa: FBT003
-    status_bar_item_count: str = _setting("total", "How the status bar counts items", choices=EXPLORER_ITEM_COUNTS)
     default_layout: str = _setting("details", "The layout File Explorer opens folders in", choices=EXPLORER_LAYOUTS)
     default_sort: str = _setting("name", "What File Explorer sorts items by", choices=EXPLORER_SORTS)
     default_sort_descending: bool = _setting(False, "Sort in descending order")  # noqa: FBT003
@@ -240,7 +235,6 @@ class ExplorerConfig:
     show_size_column: bool = _setting(True, "Show Details' Size column")  # noqa: FBT003
     show_type_column: bool = _setting(True, "Show Details' Type column")  # noqa: FBT003
     show_date_column: bool = _setting(True, "Show Details' Date modified column")  # noqa: FBT003
-    show_date_created_column: bool = _setting(False, "Show Details' Date created column")  # noqa: FBT003
     show_file_extensions: bool = _setting(True, "Show extensions for known file types")  # noqa: FBT003
     show_thumbnails: bool = _setting(True, "Show thumbnails in File Explorer")  # noqa: FBT003
     open_files_with_single_click: str = _setting("touch", "When one click opens a file", choices=EXPLORER_SINGLE_CLICKS)
@@ -250,6 +244,22 @@ class ExplorerConfig:
     delete_confirmation: str = _setting("always", "When deleting asks first", choices=EXPLORER_DELETE_CONFIRMATIONS)
     show_file_extension_warning: bool = _setting(True, "Warn before a file's extension is changed")  # noqa: FBT003
     size_format: str = _setting("binary", "Sizes in binary or decimal units", choices=EXPLORER_SIZE_FORMATS)
+    show_pinned_section: bool = _setting(default=True, doc="Show the Pinned section in File Explorer's sidebar")
+    show_favorites_section: bool = _setting(default=True, doc="Show the Favorites section in File Explorer's sidebar")
+    show_drives_section: bool = _setting(default=True, doc="Show the Drives section in File Explorer's sidebar")
+    pinned_section_expanded: bool = _setting(default=True, doc="The Pinned section is open in File Explorer's sidebar")
+    favorites_section_expanded: bool = _setting(
+        default=True, doc="The Favorites section is open in File Explorer's sidebar"
+    )
+    drives_section_expanded: bool = _setting(default=True, doc="The Drives section is open in File Explorer's sidebar")
+    status_bar_item_count: str = _setting(
+        "total",
+        "What File Explorer's status bar counts: all items, or files and folders",
+        choices=ITEM_COUNT_FORMATS,
+    )
+    open_tab_in_existing_window: bool = _setting(
+        default=True, doc="A folder opened from elsewhere is a new tab in File Explorer's window, not a new window"
+    )
 
 
 @dataclass(frozen=True)
