@@ -341,3 +341,32 @@ def test_one_layout_for_every_folder_when_synced(tmp_path: Path) -> None:
         assert explorer.wait(lambda: layout_shown(explorer) == "grid")
         assert shown_in(explorer, explorer.home / "Music", "Music") == "grid", "every folder's"
         assert explorer.wait(lambda: 'default_layout = "grid"' in written(explorer)), written(explorer)
+
+
+def arrows(explorer: Explorer) -> list[str]:
+    """The items shown with the shortcut arrow, and the arrows' sizes."""
+    screen = Screen(explorer)
+    found = []
+    for holder in ("explorer-name-cell", "explorer-grid-tile"):
+        for cell in screen.many(holder):
+            below = screen.below(cell)
+            arrow = [b for b in below if "explorer-shortcut-arrow" in b.data["classes"]]
+            name = next((b.data["text"] for b in below if b.data["text"]), "")
+            if arrow:
+                found.append(f"{name} {arrow[0].data['icon_px']}")
+    return sorted(found)
+
+
+def shortcuts(home: Path) -> None:
+    (home / "Documents" / "notes link").symlink_to(home / "Documents" / "notes.md")
+    (home / "Documents" / "Editor.desktop").write_text("[Desktop Entry]\nType=Application\nName=Editor\nExec=true\n")
+
+
+@pytest.mark.parametrize(("layout", "size"), [("1", 10), ("4", 16)])
+def test_shortcuts_have_the_arrow(tmp_path: Path, layout: str, size: int) -> None:
+    """VIEW-25: a link and a launcher (Windows' shortcuts) have Files' arrow on their icon; other items do not."""
+    with running(tmp_path, prepare=shortcuts) as explorer:
+        in_documents(explorer)
+        explorer.key(layout, "ctrl-shift")
+        expected = [f"Editor.desktop {size}", f"notes link {size}"]
+        assert explorer.wait(lambda: arrows(explorer) == expected), arrows(explorer)

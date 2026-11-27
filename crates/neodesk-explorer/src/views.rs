@@ -305,6 +305,45 @@ fn row_gestures<H: RowHost>(
     widget.add_controller(primary);
 }
 
+/// Files' shortcut arrow (`ShortcutGlyphElement`, `App.ThemedIcons.Shortcut`): 10 px at the icon's bottom left in
+/// Details; in Grid 16 px (its 12 px icon in a 16 px `Viewbox`), 14 in from the picture's square's bottom left.
+const DETAILS_ARROW: (i32, i32) = (10, 0);
+const GRID_ARROW: (i32, i32) = (16, 14);
+
+/// Whether `item` is a shortcut (VIEW-25, `ListedItem.IsShortcut`): a symbolic link, or a launcher (a `.desktop`
+/// file, Windows' `.lnk`: OPS-08, Q15).
+#[must_use]
+pub fn is_shortcut(item: &Item) -> bool {
+    item.is_symlink || gio::content_type_is_a(&item.content_type, "application/x-desktop")
+}
+
+/// `picture` with the shortcut arrow over it (`(size, inset)`), shown for a shortcut only.
+fn with_arrow(picture: &gtk::Image, (size, inset): (i32, i32)) -> gtk::Overlay {
+    let arrow = gtk::Image::from_icon_name(&crate::icons::layered("Shortcut"));
+    arrow.set_pixel_size(size);
+    arrow.set_halign(gtk::Align::Start);
+    arrow.set_valign(gtk::Align::End);
+    arrow.set_margin_start(inset);
+    arrow.set_margin_bottom(inset);
+    arrow.set_can_target(false);
+    arrow.set_visible(false);
+    arrow.add_css_class("explorer-shortcut-arrow");
+    // as large as the picture (Details' IconBox), so the arrow is at its corner, not the row's
+    let overlay = gtk::Overlay::builder().child(picture).valign(gtk::Align::Center).build();
+    overlay.add_overlay(&arrow);
+    overlay
+}
+
+/// The picture of an item's overlay, and its arrow, shown when `item` is a shortcut.
+fn picture_of(overlay: &gtk::Overlay, item: &Item) -> Option<gtk::Image> {
+    if let Some(arrow) =
+        overlay.last_child().and_downcast::<gtk::Image>().filter(|a| a.has_css_class("explorer-shortcut-arrow"))
+    {
+        arrow.set_visible(is_shortcut(item));
+    }
+    overlay.child().and_downcast::<gtk::Image>()
+}
+
 /// The Name cell: icon and name (or the rename box), with the icon and row height of the Details size.
 fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
@@ -321,7 +360,7 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gt
         label.set_hexpand(true);
         label.set_xalign(0.0);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        cell.append(&image);
+        cell.append(&with_arrow(&image, DETAILS_ARROW));
         cell.append(&label);
         row_gestures(cell.upcast_ref(), list_item, &weak, Some(&label));
         list_item.set_child(Some(&cell));
@@ -332,14 +371,10 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gt
         let (Some(item), Some(cell)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Box>()) else {
             return;
         };
-        let Some(image) = cell.first_child().and_downcast::<gtk::Image>() else { return };
-        let Some(label) = image.next_sibling().and_downcast::<gtk::Label>() else { return };
+        let Some(overlay) = cell.first_child().and_downcast::<gtk::Overlay>() else { return };
+        let Some(image) = picture_of(&overlay, &item) else { return };
+        let Some(label) = overlay.next_sibling().and_downcast::<gtk::Label>() else { return };
         image.set_from_gicon(&icon_for(&item));
-        if item.is_symlink {
-            image.add_css_class("explorer-shortcut");
-        } else {
-            image.remove_css_class("explorer-shortcut");
-        }
         label.set_text(&crate::display::name(&item));
         cell.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
         list_item.set_accessible_label(&crate::display::name(&item));
@@ -572,7 +607,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usi
         label.set_justify(gtk::Justification::Center);
         label.set_valign(gtk::Align::Start);
         label.add_css_class("explorer-grid-name");
-        tile.append(&image);
+        tile.append(&with_arrow(&image, GRID_ARROW));
         tile.append(&label);
         row_gestures(tile.upcast_ref(), list_item, &weak, Some(&label));
         list_item.set_child(Some(&tile));
@@ -583,8 +618,9 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usi
         let (Some(item), Some(tile)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Box>()) else {
             return;
         };
-        let Some(image) = tile.first_child().and_downcast::<gtk::Image>() else { return };
-        let Some(label) = image.next_sibling().and_downcast::<gtk::Label>() else { return };
+        let Some(overlay) = tile.first_child().and_downcast::<gtk::Overlay>() else { return };
+        let Some(image) = picture_of(&overlay, &item) else { return };
+        let Some(label) = overlay.next_sibling().and_downcast::<gtk::Label>() else { return };
         image.set_from_gicon(&icon_for(&item));
         if !item.is_dir && crate::display::thumbnails() {
             show_thumbnail(&image, list_item, &item);
