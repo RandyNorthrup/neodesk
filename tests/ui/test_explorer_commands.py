@@ -371,6 +371,7 @@ def test_a_program_runs_and_a_launcher_starts_its_app(tmp_path: Path) -> None:
         launcher.write_text(
             f"[Desktop Entry]\nType=Application\nName=App\nExec=sh -c 'touch {started}'\n", encoding="utf-8"
         )
+        launcher.chmod(0o755)
 
     with running(tmp_path, prepare=programs, run_launched=True) as explorer:
         documents = explorer.home / "Documents"
@@ -383,6 +384,33 @@ def test_a_program_runs_and_a_launcher_starts_its_app(tmp_path: Path) -> None:
         select(explorer, "app")
         explorer.key("Return")
         assert explorer.wait(started.exists), f"its app started: {explorer.shell.launches()}"
+
+
+def test_text_and_an_unmarked_launcher_open_and_do_not_run(tmp_path: Path) -> None:
+    """OPS-18's limit: an executable .txt and a launcher without the execute bit open with their app; neither runs."""
+    ran, started = tmp_path / "ran", tmp_path / "launched"
+
+    def files(home: Path) -> None:
+        notes = home / "Documents" / "script.txt"
+        notes.write_text(f"#!/bin/sh\ntouch {ran}\n", encoding="utf-8")
+        notes.chmod(0o755)
+        (home / "Documents" / "app.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=App\nExec=sh -c 'touch {started}'\n", encoding="utf-8"
+        )
+
+    def opened(name: str) -> bool:
+        return any(cmd[-3:-1] == ["gio", "open"] and cmd[-1].endswith(name) for cmd in explorer.shell.launches())
+
+    with running(tmp_path, prepare=files, run_launched=True) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        for name in ("script", "app"):
+            select(explorer, name)
+            explorer.key("Return")
+        assert explorer.wait(lambda: opened("script.txt") and opened("app.desktop")), [
+            c[6:] for c in explorer.shell.launches()
+        ]
+        assert not explorer.wait(lambda: ran.exists() or started.exists(), 3), "neither ran"
 
 
 def test_ctrl_shift_w_closes_every_tab_and_the_window(tmp_path: Path) -> None:
