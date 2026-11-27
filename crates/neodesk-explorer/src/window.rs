@@ -1527,6 +1527,16 @@ impl Window {
                 w.sync_sort_state(); // the Layout button and its flyout follow
             }
         });
+        let widgets: [WidgetSwitch; 3] = [
+            ("show-quick-access-widget", "show_quick_access_widget", |o| o.show_quick_access_widget),
+            ("show-drives-widget", "show_drives_widget", |o| o.show_drives_widget),
+            ("show-favorites-widget", "show_favorites_widget", |o| o.show_favorites_widget),
+        ];
+        for (name, key, shown) in widgets {
+            self.add_toggle(name, shown(&self.services.options()), move |w, on| {
+                w.services.set_option(key, &neodesk_core::config::Value::Bool(on));
+            });
+        }
         self.add_action("size-up", |w| w.resize_layout(true));
         self.add_action("size-down", |w| w.resize_layout(false));
         for (name, size) in [("details-size", self.services.details_size()), ("grid-size", self.services.grid_size())] {
@@ -1794,6 +1804,9 @@ impl Window {
     }
 }
 
+/// A Home widget's toggle: its action, its `[explorer]` key, and whether the options show it.
+type WidgetSwitch = (&'static str, &'static str, fn(&neodesk_core::config::ExplorerConfig) -> bool);
+
 /// Mouse buttons 8 and 9 (back and forward).
 const MOUSE_BACK: u32 = 8;
 const MOUSE_FORWARD: u32 = 9;
@@ -1922,6 +1935,24 @@ impl sidebar::Host for Window {
                 Err(err) => dialogs::tell(window.window.upcast_ref(), &drive.display_name(), err.message()),
             }
         });
+    }
+
+    /// `HomePageContextMenu`: Widgets, the widgets File Explorer has, each shown or not (`Show*Widget`); Network
+    /// locations, File tags and Recent files are optional rows not built, and Split pane is PANE's.
+    fn home_menu(&self, widget: &gtk::Widget, x: f64, y: f64) {
+        let widgets = gio::Menu::new();
+        for (label, action) in [
+            (strings::QUICK_ACCESS, "win.show-quick-access-widget"),
+            (strings::DRIVES, "win.show-drives-widget"),
+            (strings::FAVORITES, "win.show-favorites-widget"),
+        ] {
+            let item = gio::MenuItem::new(Some(label), Some(action));
+            item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
+            widgets.append_item(&item);
+        }
+        let shown = gio::Menu::new();
+        shown.append_item(&submenu(strings::WIDGETS, &icons::layered("Settings.General.Widgets"), &widgets));
+        popup(&shown, widget, Some((x, y)));
     }
 
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64) {
@@ -2345,6 +2376,16 @@ impl Window {
             }
         }
         self.mica.options_changed();
+        let options = self.services.options().clone();
+        for (name, shown) in [
+            ("show-quick-access-widget", options.show_quick_access_widget),
+            ("show-drives-widget", options.show_drives_widget),
+            ("show-favorites-widget", options.show_favorites_widget),
+        ] {
+            if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_state(&shown.to_variant());
+            }
+        }
         self.selection_changed();
     }
 }

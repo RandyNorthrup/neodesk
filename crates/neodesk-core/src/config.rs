@@ -526,6 +526,9 @@ section! {
             "The size of File Explorer's Grid layout";
         sync_folder_preferences: bool = false, Kind::Bool,
             "Every folder has the same layout and sort in File Explorer, not its own";
+        quick_access_widget_expanded: bool = true, Kind::Bool, "Quick access is open on File Explorer's Home";
+        drives_widget_expanded: bool = true, Kind::Bool, "Drives is open on File Explorer's Home";
+        favorites_widget_expanded: bool = true, Kind::Bool, "Favorites is open on File Explorer's Home";
     }
 }
 

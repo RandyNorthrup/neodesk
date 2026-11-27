@@ -173,6 +173,7 @@ the same; a change made here by hand takes effect in File Explorer at once. The 
 | `details_view_size` | `"small"` | `compact`, `small`, `medium`, `large`, `extra-large` | The Details layout's size (the Layout menu's slider, Ctrl+plus/minus) |
 | `grid_view_size` | `"large"` | `small`, `medium`, `three` … `seven`, `large`, `nine` … `eleven`, `extra-large` | The Grid layout's size, one of twelve |
 | `sync_folder_preferences` | `false` | `true`, `false` | Every folder has the same layout and sort; otherwise each folder remembers its own |
+| `quick_access_widget_expanded`, `drives_widget_expanded`, `favorites_widget_expanded` | `true` | `true`, `false` | Home's widgets are open (a click on a widget's header folds it) |
 
 ## `[screenshots]`
 

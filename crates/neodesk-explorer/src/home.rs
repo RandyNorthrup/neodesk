@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use neodesk_core::config;
 use neodesk_explorer_core::address::Place;
 use neodesk_explorer_core::drives;
 use neodesk_explorer_core::size;
@@ -39,13 +40,32 @@ pub struct HomePage {
     pub widget: gtk::ScrolledWindow,
     content: gtk::Box,
     cards: Cards,
+    /// Its menu (`HomePageContextMenu`) is wired.
+    menu: std::cell::Cell<bool>,
 }
 
-fn section(title: &str, body: &impl IsA<gtk::Widget>) -> gtk::Expander {
+/// A widget of Home, open or folded as `key` of `[explorer]` says, which a fold keeps (`FoldersWidgetExpanded`,
+/// `DrivesWidgetExpanded`, HOME-01).
+fn section(
+    title: &str,
+    body: &impl IsA<gtk::Widget>,
+    services: &Rc<Services>,
+    (key, open): (&'static str, bool),
+) -> gtk::Expander {
     let label = gtk::Label::new(Some(title));
     label.add_css_class("explorer-home-header");
-    let expander = gtk::Expander::builder().label_widget(&label).expanded(true).child(body).build();
+    let expander = gtk::Expander::builder().label_widget(&label).expanded(open).child(body).build();
     expander.add_css_class("explorer-home-widget");
+    let services = Rc::downgrade(services);
+    expander.connect_expanded_notify(move |expander| {
+        let (services, open) = (services.clone(), expander.is_expanded());
+        // after the click: keeping it tells every window, whose Home is not made again for it
+        glib::idle_add_local_once(move || {
+            if let Some(services) = services.upgrade() {
+                services.set_option(key, &config::Value::Bool(open));
+            }
+        });
+    });
     expander
 }
 
@@ -140,7 +160,7 @@ impl HomePage {
         content.add_css_class("explorer-home");
         let widget = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&content).build();
         widget.update_property(&[gtk::accessible::Property::Label(strings::HOME)]);
-        Self { widget, content, cards: RefCell::default() }
+        Self { widget, content, cards: RefCell::default(), menu: std::cell::Cell::new(false) }
     }
 
     /// What the card that is `widget` is, if one is.
@@ -161,12 +181,34 @@ impl HomePage {
 
     /// Fill it from the pins, drives and Favorites; the card with the keyboard keeps it.
     pub fn rebuild<H: Host>(&self, services: &Rc<Services>, host: &Rc<H>) {
+        if !self.menu.replace(true) {
+            // HomePage.xaml's HomePageContextMenu, on the page (a card has its own)
+            let secondary = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+            let (weak, page) = (Rc::downgrade(host), self.widget.downgrade());
+            secondary.connect_pressed(move |gesture, _, x, y| {
+                if let (Some(host), Some(page)) = (weak.upgrade(), page.upgrade()) {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    host.home_menu(page.upcast_ref(), x, y);
+                }
+            });
+            self.widget.add_controller(secondary);
+        }
         let focused = self.widget.root().and_then(|root| root.focus()).and_then(|focus| self.entry_of(&focus));
         self.fill(services, host);
         if let Some(entry) = focused {
             let kept = self.cards.borrow().iter().find(|(_, e)| *e == entry).and_then(|(card, _)| card.upgrade());
             kept.map_or_else(|| self.take_keys(), |card| _ = card.grab_focus()); // or it is gone: the first
         }
+    }
+
+    fn add_widget(
+        &self,
+        title: &str,
+        body: &impl IsA<gtk::Widget>,
+        services: &Rc<Services>,
+        fold: (&'static str, bool),
+    ) {
+        self.content.append(&section(title, body, services, fold));
     }
 
     fn fill<H: Host>(&self, services: &Rc<Services>, host: &Rc<H>) {
@@ -192,7 +234,12 @@ impl HomePage {
         }
         let options = services.options().clone();
         if options.show_quick_access_widget {
-            self.content.append(&section(strings::QUICK_ACCESS, &quick));
+            self.add_widget(
+                strings::QUICK_ACCESS,
+                &quick,
+                services,
+                ("quick_access_widget_expanded", options.quick_access_widget_expanded),
+            );
         }
         let drive_cards = flow(DRIVES_PER_LINE, false);
         for (index, drive) in services.drives.borrow().iter().enumerate() {
@@ -217,46 +264,62 @@ impl HomePage {
             append(&drive_cards, &button);
         }
         if options.show_drives_widget {
-            self.content.append(&section(strings::DRIVES, &drive_cards));
+            self.add_widget(
+                strings::DRIVES,
+                &drive_cards,
+                services,
+                ("drives_widget_expanded", options.drives_widget_expanded),
+            );
         }
         let favorites = gtk::Box::new(gtk::Orientation::Vertical, 0);
         favorites.add_css_class("explorer-favorites");
         for uri in services.pins.favorites().unwrap_or_default() {
-            let file = gio::File::for_uri(&uri);
-            let name = file.basename().map_or_else(|| uri.clone(), |b| b.to_string_lossy().into_owned());
-            let info = file.query_info("standard::icon", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE).ok();
-            let icon = info.and_then(|i| i.icon()).unwrap_or_else(|| themed(&["text-x-generic"]));
-            let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            line.add_css_class("explorer-favorite");
-            let image = gtk::Image::from_gicon(&icon);
-            image.set_pixel_size(FAVORITE_ICON);
-            let label = gtk::Label::new(Some(&name));
-            label.set_xalign(0.0);
-            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            let location = gtk::Label::new(file.parent().map(|p| p.parse_name().to_string()).as_deref());
-            location.add_css_class("explorer-card-detail");
-            location.set_hexpand(true);
-            location.set_xalign(0.0);
-            location.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-            line.append(&image);
-            line.append(&label);
-            line.append(&location);
-            let button = gtk::Button::builder().child(&line).build();
-            button.add_css_class("explorer-favorite-button");
-            button.update_property(&[gtk::accessible::Property::Label(&name)]);
-            let (weak, target) = (Rc::downgrade(host), uri.clone());
-            button.connect_clicked(move |_| {
-                if let Some(host) = weak.upgrade() {
-                    host.open_file(&target);
-                }
-            });
+            let button = favorite_line(&uri, host);
             with_menu(&self.cards, &button, Entry::Favorite(uri.clone()), host);
             favorites.append(&button);
         }
         if options.show_favorites_widget && favorites.first_child().is_some() {
-            self.content.append(&section(strings::FAVORITES, &favorites));
+            self.add_widget(
+                strings::FAVORITES,
+                &favorites,
+                services,
+                ("favorites_widget_expanded", options.favorites_widget_expanded),
+            );
         }
     }
+}
+
+/// A Favorite's line on Home (the file at `uri`: its icon, name and folder), opening it with its app.
+fn favorite_line<H: Host>(uri: &str, host: &Rc<H>) -> gtk::Button {
+    let file = gio::File::for_uri(uri);
+    let name = file.basename().map_or_else(|| uri.to_owned(), |b| b.to_string_lossy().into_owned());
+    let info = file.query_info("standard::icon", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE).ok();
+    let icon = info.and_then(|i| i.icon()).unwrap_or_else(|| themed(&["text-x-generic"]));
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    line.add_css_class("explorer-favorite");
+    let image = gtk::Image::from_gicon(&icon);
+    image.set_pixel_size(FAVORITE_ICON);
+    let label = gtk::Label::new(Some(&name));
+    label.set_xalign(0.0);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let location = gtk::Label::new(file.parent().map(|p| p.parse_name().to_string()).as_deref());
+    location.add_css_class("explorer-card-detail");
+    location.set_hexpand(true);
+    location.set_xalign(0.0);
+    location.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    line.append(&image);
+    line.append(&label);
+    line.append(&location);
+    let button = gtk::Button::builder().child(&line).build();
+    button.add_css_class("explorer-favorite-button");
+    button.update_property(&[gtk::accessible::Property::Label(&name)]);
+    let (weak, target) = (Rc::downgrade(host), uri.to_owned());
+    button.connect_clicked(move |_| {
+        if let Some(host) = weak.upgrade() {
+            host.open_file(&target);
+        }
+    });
+    button
 }
 
 /// Add `card` to `flow`; the card takes the keyboard, not the cell it is in.

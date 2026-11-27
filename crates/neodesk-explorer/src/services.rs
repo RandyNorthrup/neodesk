@@ -294,6 +294,10 @@ impl Services {
             |options: &config::ExplorerConfig| (options.details_view_size.clone(), options.grid_view_size.clone());
         let mut the_rest = (before.clone(), now.clone());
         (the_rest.0.details_view_size, the_rest.0.grid_view_size) = sized(now);
+        // nor does a Home widget folded or opened by a click there
+        the_rest.0.quick_access_widget_expanded = now.quick_access_widget_expanded;
+        the_rest.0.drives_widget_expanded = now.drives_widget_expanded;
+        the_rest.0.favorites_widget_expanded = now.favorites_widget_expanded;
         if sized(before) != sized(now) {
             self.notify(Change::Size);
         }

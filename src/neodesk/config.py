@@ -282,6 +282,9 @@ class ExplorerConfig:
     sync_folder_preferences: bool = _setting(
         default=False, doc="Every folder has the same layout and sort in File Explorer, not its own"
     )
+    quick_access_widget_expanded: bool = _setting(default=True, doc="Quick access is open on File Explorer's Home")
+    drives_widget_expanded: bool = _setting(default=True, doc="Drives is open on File Explorer's Home")
+    favorites_widget_expanded: bool = _setting(default=True, doc="Favorites is open on File Explorer's Home")
 
 
 @dataclass(frozen=True)

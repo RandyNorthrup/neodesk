@@ -53,6 +53,8 @@ pub trait Host: 'static {
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64);
     /// Open Settings (SB-15: the sidebar's footer).
     fn open_settings(&self);
+    /// Home's own menu (`HomePageContextMenu`) at a point of `widget`.
+    fn home_menu(&self, widget: &gtk::Widget, x: f64, y: f64);
 }
 
 /// The sidebar.

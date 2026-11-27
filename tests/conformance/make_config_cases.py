@@ -59,6 +59,7 @@ TEXTS = [
     '[explorer]\ndelete_confirmation = "permanent-only"\nopen_files_with_single_click = "always"\n',
     '[explorer]\ngrid_view_size = "nine"\ndetails_view_size = "extra-large"\nsync_folder_preferences = true\n',
     "[explorer]\ngrid_view_size = 9\n",
+    "[explorer]\ndrives_widget_expanded = false\n",
     '[explorer]\ndetails_view_size = "extra_large"\n',
     # glass_blur's raised minimum: below it the glass was clear (owner, 2026-11-23: "minimum blur, not 0")
     "[appearance]\nglass_blur = 0\n",
