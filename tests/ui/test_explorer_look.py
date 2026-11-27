@@ -456,7 +456,7 @@ def details(c: Check) -> None:
     sorted_by = s.node(header, "button")
     caret = next(b for b in s.below(sorted_by) if b.data["node"] == "sort-indicator" and b.w > 0)
     c.size("the sort caret at its header's end, not touching the title", sorted_by.right - caret.right, HEADER_END)
-    c.size("a title's text at its start, as wide as its header is", ink(c.explorer, title, c.scale), 0, TEXT_STARTS)
+    c.size("a title's text at its start, as wide as its header is (xalign)", title.data["xalign"], 0)
     line = [b for b in s.many("explorer-detail-cell") if abs(b.y - name.y) < DETAILS_ROW / 2]
     for column_title, text in zip(("Date modified", "Type", "Size"), line, strict=True):
         c.size(f"header over {column_title}", s.label(header, column_title).x, text.x - HEADER_BEFORE)

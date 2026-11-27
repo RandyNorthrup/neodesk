@@ -427,8 +427,6 @@ fn titles_fill_their_headers(view: &gtk::ColumnView) {
             // the title at the start of the width it now takes, as the header's TextBlock is
             if let Some(label) = part.downcast_ref::<gtk::Label>() {
                 label.set_xalign(0.0);
-            } else if let Some(inscription) = part.downcast_ref::<gtk::Inscription>() {
-                inscription.set_xalign(0.0);
             }
         }
     }

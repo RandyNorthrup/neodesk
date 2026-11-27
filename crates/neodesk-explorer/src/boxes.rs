@@ -54,6 +54,7 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
                 f64::from(bounds.width()), f64::from(bounds.height()),
             ],
             "text": label.map(|l| l.text().to_string()),
+            "xalign": label.map(gtk::Label::xalign),
             "font_px": font.as_ref().map(|(size, _, _)| *size),
             "font_weight": font.as_ref().map(|(_, weight, _)| *weight),
             "font_face": font.and_then(|(_, _, face)| face),
