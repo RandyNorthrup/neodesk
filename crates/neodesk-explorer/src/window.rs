@@ -1987,18 +1987,26 @@ enum Program {
 }
 
 /// Whether `file` is a program (`IsExecutable`, `.lnk`'s launcher counterpart), and how it opens.
+///
+/// Only a file someone made executable is one: its execute bit is set, on a filesystem that keeps the bit (on FAT,
+/// exFAT and NTFS every file has it). Plain text never runs (GIO counts every `text/*` as possibly a script), and a
+/// launcher without the bit opens as the text it is, as file managers do with a `.desktop` downloaded.
 fn program_kind(file: &gio::File) -> Option<Program> {
     let info = file
         .query_info("standard::content-type,access::can-execute,standard::type", NOFOLLOW_NONE, gio::Cancellable::NONE)
         .ok()?;
-    if info.file_type() != gio::FileType::Regular {
+    if info.file_type() != gio::FileType::Regular || !info.boolean("access::can-execute") {
+        return None;
+    }
+    let folder = file.parent().and_then(|parent| parent.path())?;
+    if !neodesk_explorer_core::filesystems::keeps_execute_bits(&folder) {
         return None;
     }
     let kind = info.content_type()?;
     if gio::content_type_is_a(&kind, "application/x-desktop") {
         return Some(Program::Launcher);
     }
-    let runs = info.boolean("access::can-execute") && gio::content_type_can_be_executable(&kind);
+    let runs = gio::content_type_can_be_executable(&kind) && !gio::content_type_equals(&kind, "text/plain");
     runs.then_some(Program::Runs)
 }
 

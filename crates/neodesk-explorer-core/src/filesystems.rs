@@ -60,6 +60,13 @@ pub fn windows_names(path: &Path) -> bool {
     }
 }
 
+/// Whether the execute bit of a file in the folder at `path` was set by someone: false on Windows' filesystems,
+/// where the mount's `fmask` gives every file the same bits (usually all executable).
+#[must_use]
+pub fn keeps_execute_bits(path: &Path) -> bool {
+    !windows_names(path)
+}
+
 /// The largest file the folder at `path` holds, when its filesystem has a limit a file may reach (FAT's).
 #[must_use]
 pub fn largest_file(path: &Path) -> Option<u64> {
