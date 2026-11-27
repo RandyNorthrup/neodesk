@@ -148,6 +148,17 @@ File Explorer. It writes the choices made in it here, so its next start has them
 | `drives_section_expanded` | `true` | `true`, `false` | The sidebar's Drives section is open |
 | `open_tab_in_existing_window` | `true` | `true`, `false` | A folder opened from elsewhere (a file manager request, `neodesk-explorer PATH`) is a new tab in the last window, not a window of its own |
 | `status_bar_item_count` | `"total"` | `total`, `files_and_folders` | The status bar's count: "5 items", or "3 files, 2 folders" |
+| `open_files_with_single_click` | `"only_for_touch"` | `never`, `only_for_touch`, `only_for_mouse`, `always` | When one click (or tap) opens a file; otherwise it takes two |
+| `open_folders_with_single_click` | `"only_for_touch"` | `never`, `only_for_touch`, `only_for_mouse`, `always` | When one click (or tap) opens a folder |
+| `delete_confirmation` | `"always"` | `always`, `permanent_only`, `never` | When File Explorer asks before deleting: always, only before deleting for good, or never |
+| `details_view_size` | `"small"` | `compact`, `small`, `medium`, `large`, `extra_large` | The Details layout's size (the Layout menu's slider, Ctrl+plus/minus) |
+| `grid_view_size` | `"large"` | `small`, `medium`, `three` … `eleven`, `extra_large` | The Grid layout's size, one of twelve |
+| `sync_folder_preferences` | `false` | `true`, `false` | Every folder has the same layout and sort; otherwise each folder remembers its own |
+| `default_layout` | `"details"` | `details`, `grid` | The layout of a folder that has none of its own |
+| `default_sort_option` | `"name"` | `name`, `date_modified`, `date_created`, `size`, `file_type` | What a folder that has no sort of its own is sorted by |
+| `default_sort_direction` | `"ascending"` | `ascending`, `descending` | Its direction |
+| `default_sort_directories_alongside_files` | `false` | `true`, `false` | Folders are sorted among the files there |
+| `default_sort_files_first` | `false` | `true`, `false` | Files come before folders there |
 
 ## `[screenshots]`
 

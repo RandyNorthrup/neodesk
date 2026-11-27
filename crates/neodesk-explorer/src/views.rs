@@ -179,6 +179,17 @@ pub fn icon_for(item: &Item) -> gio::Icon {
     gio::ThemedIcon::from_names(&names).upcast()
 }
 
+/// A primary click on a row or tile, let go (Files' `FileList_ItemTapped`).
+#[derive(Debug, Clone, Copy)]
+pub struct Tap {
+    /// On the item's name (Files' `ItemName` text): a second, slow click there renames it (VIEW-18).
+    pub on_name: bool,
+    /// With a finger (`PointerDeviceType.Touch`), not a mouse or pen (VIEW-19).
+    pub touch: bool,
+    /// With Ctrl or Shift held: the click only selects.
+    pub modified: bool,
+}
+
 /// What a bound row needs from its owner.
 pub trait RowHost: 'static {
     /// Keeps the dates shown true.
@@ -192,13 +203,30 @@ pub trait RowHost: 'static {
     fn row_menu(&self, position: u32, widget: &gtk::Widget, x: f64, y: f64);
     /// A middle click on the row at `position`.
     fn row_middle(&self, position: u32);
+    /// A primary click on the row at `position` was let go.
+    fn row_tapped(&self, position: u32, tap: Tap);
+    /// The second press of a double click on the row at `position` (`touch`: with a finger). True when the item was
+    /// opened by the first click already (VIEW-19), so the double click must not open it again.
+    fn row_double_pressed(&self, position: u32, touch: bool) -> bool;
 }
 
 fn bound_item(list_item: &gtk::ListItem) -> Option<Rc<Item>> {
     list_item.item().as_ref().and_then(item_of)
 }
 
-fn row_gestures<H: RowHost>(widget: &gtk::Widget, list_item: &gtk::ListItem, host: &std::rc::Weak<H>) {
+/// Whether the event `gesture` is handling comes from a touchscreen.
+fn by_touch(gesture: &gtk::GestureClick) -> bool {
+    gesture.current_event_device().is_some_and(|device| device.source() == gtk::gdk::InputSource::Touchscreen)
+}
+
+/// The gestures of a row's (or tile's) `widget`: its menu, the middle click, and the primary click Files' layouts
+/// read (`FileList_ItemTapped`, `FileList_DoubleTapped`); `name` is the item's name, where a slow second click renames.
+fn row_gestures<H: RowHost>(
+    widget: &gtk::Widget,
+    list_item: &gtk::ListItem,
+    host: &std::rc::Weak<H>,
+    name: Option<&gtk::Label>,
+) {
     let secondary = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
     let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
     let target = widget.downgrade();
@@ -218,6 +246,37 @@ fn row_gestures<H: RowHost>(widget: &gtk::Widget, list_item: &gtk::ListItem, hos
         }
     });
     widget.add_controller(middle);
+    // Before the list's own click (the list item, an ancestor): it selects as the button is let go, after this.
+    let primary = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
+    let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
+    primary.connect_pressed(move |gesture, presses, _, _| {
+        if presses == 2
+            && let (Some(item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
+            && host.row_double_pressed(item.position(), by_touch(gesture))
+        {
+            gesture.set_state(gtk::EventSequenceState::Claimed); // the list must not open it a second time
+        }
+    });
+    let (weak_item, weak_host, target) = (list_item.downgrade(), host.clone(), widget.downgrade());
+    let name = name.map(gtk::Label::downgrade);
+    primary.connect_released(move |gesture, presses, x, y| {
+        let (Some(item), Some(host), Some(target)) = (weak_item.upgrade(), weak_host.upgrade(), target.upgrade())
+        else {
+            return;
+        };
+        if presses != 1 {
+            return;
+        }
+        let picked = target.pick(x, y, gtk::PickFlags::DEFAULT);
+        let on_name = name.as_ref().and_then(glib::WeakRef::upgrade).is_some_and(|name| {
+            picked.is_some_and(|p| p == name.clone().upcast::<gtk::Widget>() || p.is_ancestor(&name))
+        });
+        let modified = gesture
+            .current_event_state()
+            .intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK);
+        host.row_tapped(item.position(), Tap { on_name, touch: by_touch(gesture), modified });
+    });
+    widget.add_controller(primary);
 }
 
 /// The Name cell: icon and name (or the rename box).
@@ -238,7 +297,7 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         cell.append(&image);
         cell.append(&label);
-        row_gestures(cell.upcast_ref(), list_item, &weak);
+        row_gestures(cell.upcast_ref(), list_item, &weak, Some(&label));
         list_item.set_child(Some(&cell));
     });
     let weak = Rc::downgrade(host);
@@ -350,7 +409,7 @@ fn text_factory<H: RowHost>(
         label.set_xalign(0.0); // Files' columns all are, sizes too (DetailsLayoutRowPanel.cs: a TextBlock's default)
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.add_css_class("explorer-detail-cell");
-        row_gestures(label.upcast_ref(), list_item, &weak);
+        row_gestures(label.upcast_ref(), list_item, &weak, None);
         list_item.set_child(Some(&label));
         if let Some(when) = when {
             let weak_item = list_item.downgrade();
@@ -456,7 +515,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
         label.add_css_class("explorer-grid-name");
         tile.append(&image);
         tile.append(&label);
-        row_gestures(tile.upcast_ref(), list_item, &weak);
+        row_gestures(tile.upcast_ref(), list_item, &weak, Some(&label));
         list_item.set_child(Some(&tile));
     });
     let weak = Rc::downgrade(host);

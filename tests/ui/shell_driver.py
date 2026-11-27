@@ -226,6 +226,13 @@ class Shell:
         self._input(f"press {button}")
         self._input(f"release {button}")
 
+    def double_click(self, x: float, y: float) -> None:
+        """Click twice at (x, y), as fast as a double click."""
+        self.pointer(x, y)
+        for _ in range(2):
+            self._input("press left")
+            self._input("release left")
+
     def drag(self, start: tuple[float, float], end: tuple[float, float], steps: int = 8, held: str = "") -> None:
         """Press the left button at ``start``, move to ``end`` in ``steps`` and let go.
 

@@ -195,6 +195,26 @@ class ScreenshotsConfig:
 
 EXPLORER_THEMES = ("dark", "light")
 ITEM_COUNT_FORMATS = ("total", "files_and_folders")  # Files' StatusBarItemCountFormat
+SINGLE_CLICK_MODES = ("never", "only_for_touch", "only_for_mouse", "always")  # Files' SingleClickOpenMode
+DELETE_CONFIRMATIONS = ("always", "permanent_only", "never")  # Files' DeleteConfirmationPolicies
+DETAILS_VIEW_SIZES = ("compact", "small", "medium", "large", "extra_large")  # Files' DetailsViewSizeKind
+GRID_VIEW_SIZES = (  # Files' GridViewSizeKind, smallest to largest
+    "small",
+    "medium",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "large",
+    "nine",
+    "ten",
+    "eleven",
+    "extra_large",
+)
+EXPLORER_LAYOUTS = ("details", "grid")  # Files' FolderLayoutModes that File Explorer has
+EXPLORER_SORT_OPTIONS = ("name", "date_modified", "date_created", "size", "file_type")  # every folder's SortOptions
+SORT_DIRECTIONS = ("ascending", "descending")  # Files' SortDirection
 
 
 @dataclass(frozen=True)
@@ -219,6 +239,35 @@ class ExplorerConfig:
     )
     open_tab_in_existing_window: bool = _setting(
         default=True, doc="A folder opened from elsewhere is a new tab in File Explorer's window, not a new window"
+    )
+    open_files_with_single_click: str = _setting(
+        "only_for_touch", "When one click opens a file in File Explorer", choices=SINGLE_CLICK_MODES
+    )
+    open_folders_with_single_click: str = _setting(
+        "only_for_touch", "When one click opens a folder in File Explorer", choices=SINGLE_CLICK_MODES
+    )
+    delete_confirmation: str = _setting(
+        "always", "When File Explorer asks before deleting", choices=DELETE_CONFIRMATIONS
+    )
+    details_view_size: str = _setting("small", "The size of File Explorer's Details layout", choices=DETAILS_VIEW_SIZES)
+    grid_view_size: str = _setting("large", "The size of File Explorer's Grid layout", choices=GRID_VIEW_SIZES)
+    sync_folder_preferences: bool = _setting(
+        default=False, doc="Every folder has the same layout and sort in File Explorer, not its own"
+    )
+    default_layout: str = _setting(
+        "details", "The layout of a folder File Explorer has no layout for", choices=EXPLORER_LAYOUTS
+    )
+    default_sort_option: str = _setting(
+        "name", "What a folder File Explorer has no sort for is sorted by", choices=EXPLORER_SORT_OPTIONS
+    )
+    default_sort_direction: str = _setting(
+        "ascending", "The direction a folder File Explorer has no sort for is sorted in", choices=SORT_DIRECTIONS
+    )
+    default_sort_directories_alongside_files: bool = _setting(
+        default=False, doc="Folders are sorted among the files in a folder File Explorer has no sort for"
+    )
+    default_sort_files_first: bool = _setting(
+        default=False, doc="Files come before folders in a folder File Explorer has no sort for"
     )
 
 

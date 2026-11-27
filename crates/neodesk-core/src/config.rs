@@ -449,6 +449,21 @@ section! {
 
 /// `[explorer] status_bar_item_count` (Files' `StatusBarItemCountFormat`).
 pub const ITEM_COUNT_FORMATS: &[&str] = &["total", "files_and_folders"];
+/// `[explorer] open_*_with_single_click` (Files' `SingleClickOpenMode`).
+pub const SINGLE_CLICK_MODES: &[&str] = &["never", "only_for_touch", "only_for_mouse", "always"];
+/// `[explorer] delete_confirmation` (Files' `DeleteConfirmationPolicies`).
+pub const DELETE_CONFIRMATIONS: &[&str] = &["always", "permanent_only", "never"];
+/// `[explorer] details_view_size` (Files' `DetailsViewSizeKind`).
+pub const DETAILS_VIEW_SIZES: &[&str] = &["compact", "small", "medium", "large", "extra_large"];
+/// `[explorer] grid_view_size` (Files' `GridViewSizeKind`, smallest to largest).
+pub const GRID_VIEW_SIZES: &[&str] =
+    &["small", "medium", "three", "four", "five", "six", "seven", "large", "nine", "ten", "eleven", "extra_large"];
+/// `[explorer] default_layout` (Files' `FolderLayoutModes` that File Explorer has).
+pub const EXPLORER_LAYOUTS: &[&str] = &["details", "grid"];
+/// `[explorer] default_sort_option` (Files' `SortOption`s that may be every folder's).
+pub const EXPLORER_SORT_OPTIONS: &[&str] = &["name", "date_modified", "date_created", "size", "file_type"];
+/// `[explorer] default_sort_direction` (Files' `SortDirection`).
+pub const SORT_DIRECTIONS: &[&str] = &["ascending", "descending"];
 
 section! {
     /// `[explorer]`: File Explorer (it remembers the choices made in it here).
@@ -466,6 +481,27 @@ section! {
             "What File Explorer's status bar counts: all items, or files and folders";
         open_tab_in_existing_window: bool = true, Kind::Bool,
             "A folder opened from elsewhere is a new tab in File Explorer's window, not a new window";
+        open_files_with_single_click: String = s("only_for_touch"), Kind::Str(Some(SINGLE_CLICK_MODES)),
+            "When one click opens a file in File Explorer";
+        open_folders_with_single_click: String = s("only_for_touch"), Kind::Str(Some(SINGLE_CLICK_MODES)),
+            "When one click opens a folder in File Explorer";
+        delete_confirmation: String = s("always"), Kind::Str(Some(DELETE_CONFIRMATIONS)),
+            "When File Explorer asks before deleting";
+        details_view_size: String = s("small"), Kind::Str(Some(DETAILS_VIEW_SIZES)),
+            "The size of File Explorer's Details layout";
+        grid_view_size: String = s("large"), Kind::Str(Some(GRID_VIEW_SIZES)), "The size of File Explorer's Grid layout";
+        sync_folder_preferences: bool = false, Kind::Bool,
+            "Every folder has the same layout and sort in File Explorer, not its own";
+        default_layout: String = s("details"), Kind::Str(Some(EXPLORER_LAYOUTS)),
+            "The layout of a folder File Explorer has no layout for";
+        default_sort_option: String = s("name"), Kind::Str(Some(EXPLORER_SORT_OPTIONS)),
+            "What a folder File Explorer has no sort for is sorted by";
+        default_sort_direction: String = s("ascending"), Kind::Str(Some(SORT_DIRECTIONS)),
+            "The direction a folder File Explorer has no sort for is sorted in";
+        default_sort_directories_alongside_files: bool = false, Kind::Bool,
+            "Folders are sorted among the files in a folder File Explorer has no sort for";
+        default_sort_files_first: bool = false, Kind::Bool,
+            "Files come before folders in a folder File Explorer has no sort for";
     }
 }
 

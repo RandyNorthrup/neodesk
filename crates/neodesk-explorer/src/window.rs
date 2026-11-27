@@ -804,6 +804,14 @@ impl Window {
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let sources = Self::locations(&items);
         let deleted = sources.clone();
+        // OPS-04 (`DeleteItemsAsync`): asked always, only before deleting for good, or never; unasked, an item that
+        // cannot go to a Recycle Bin is deleted for good
+        let to_bin = !in_bin && sources.first().is_some_and(can_go_to_bin);
+        if !self.services.delete_confirmation.asks(permanently || !to_bin) {
+            let operation = if permanently || !to_bin { Operation::DeletePermanently } else { Operation::Trash };
+            self.run(Request::new(operation, deleted, None));
+            return;
+        }
         let weak = self.me.borrow().clone();
         dialogs::confirm_delete(
             self.window.upcast_ref(),
@@ -2011,6 +2019,17 @@ fn program_kind(file: &gio::File) -> Option<Program> {
 }
 
 const NOFOLLOW_NONE: gio::FileQueryInfoFlags = gio::FileQueryInfoFlags::NONE;
+
+/// Whether `item` can go to a Recycle Bin (`StorageTrashBinService.CanGoTrashBin`): GIO knows, and says it can.
+fn can_go_to_bin(item: &Location) -> bool {
+    item.file()
+        .query_info(
+            gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            gio::Cancellable::NONE,
+        )
+        .is_ok_and(|info| info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH))
+}
 
 /// What "Create a new item" makes.
 enum Kind {

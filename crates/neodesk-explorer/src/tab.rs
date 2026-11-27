@@ -23,7 +23,7 @@ use crate::clock::Clock;
 use crate::model::ItemModel;
 use crate::services::{Services, on_change};
 use crate::strings;
-use crate::views::{self, Columns, RowHost};
+use crate::views::{self, Columns, RowHost, Tap};
 
 /// A search is run again this long after the index or the searched folder last changed (a file created
 /// meanwhile appears in well under a second, AC-FILES-1-5).
@@ -43,6 +43,15 @@ const FOLLOW_SETTLE: Duration = Duration::from_millis(50);
 
 /// How long typed letters add up to one name to jump to (VIEW-16), as Windows' type-ahead.
 const TYPE_AHEAD: Duration = Duration::from_secs(1);
+/// An item that has just become the only one selected is the one a second click renames this long after
+/// (`BaseLayoutPage.SelectedItems`: "Tapped event must be executed first").
+const SELECTED_SETTLES: Duration = Duration::from_millis(50);
+/// A click on the item being renamed this soon after its renaming started by a click is a double click's second, which
+/// opens it instead (`Constants.UI.RenameDoubleClickGuardDurationMs`).
+const RENAME_GUARD: Duration = Duration::from_millis(150);
+
+/// GTK's own double-click time, when its settings cannot be read.
+const DOUBLE_CLICK_MS: i32 = 400;
 
 /// Details or Grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +107,11 @@ pub struct Tab {
     loading: RefCell<Option<gio::Cancellable>>,
     monitor: RefCell<Option<gio::FileMonitor>>,
     renaming: RefCell<Option<String>>,
+    /// The item a second click on its name renames (Files' `preRenamingItem`), and the wait for a double click.
+    pre_renaming: RefCell<Option<String>>,
+    rename_wait: RefCell<Option<glib::SourceId>>,
+    /// When renaming last started from a click (Files' `renameGuardStartTime`).
+    renamed_by_click: Cell<Option<Instant>>,
     select_after: RefCell<Vec<String>>,
     typed: RefCell<(String, Option<Instant>)>,
     /// Whether the listing is complete.
@@ -158,6 +172,36 @@ impl RowHost for Tab {
             self.emit(Event::NewTab(Place::Folder(item.target_uri.clone().unwrap_or_else(|| item.uri.clone()))));
         }
     }
+
+    /// `FileList_ItemTapped`: one click opens an item when its setting says so (VIEW-19); otherwise a second click on
+    /// the name of the item already selected renames it (VIEW-18), and one that soon after that renaming started is a
+    /// double click's second, which cancels the renaming and opens the item.
+    fn row_tapped(&self, position: u32, tap: Tap) {
+        let Some(item) = self.model.get(position) else { return };
+        if tap.modified {
+            return; // Ctrl and Shift select
+        }
+        if self.opens_with_one_click(&item, tap.touch) {
+            self.reset_rename_click();
+            self.emit(Event::Activated(item));
+            return;
+        }
+        let renaming = self.renaming.borrow().as_deref() == Some(item.uri.as_str());
+        if renaming && self.renamed_by_click.get().is_some_and(|at| at.elapsed() <= RENAME_GUARD) {
+            self.rename_done(&item, None, true);
+            self.reset_rename_click();
+            self.emit(Event::Activated(item));
+        } else if tap.on_name {
+            self.check_rename_click(&item);
+        }
+    }
+
+    /// `FileList_DoubleTapped`: a double click ends a renaming a click is about to start; it opens the item, unless
+    /// one click opened it already.
+    fn row_double_pressed(&self, position: u32, touch: bool) -> bool {
+        self.reset_rename_click();
+        self.model.get(position).is_some_and(|item| self.opens_with_one_click(&item, touch))
+    }
 }
 
 impl Tab {
@@ -192,6 +236,9 @@ impl Tab {
             loading: RefCell::default(),
             monitor: RefCell::default(),
             renaming: RefCell::default(),
+            pre_renaming: RefCell::default(),
+            rename_wait: RefCell::default(),
+            renamed_by_click: Cell::default(),
             select_after: RefCell::default(),
             typed: RefCell::default(),
             complete: Cell::new(true),
@@ -211,6 +258,7 @@ impl Tab {
         let weak = Rc::downgrade(&tab);
         tab.selection.connect_selection_changed(move |_, _, _| {
             if let Some(tab) = weak.upgrade() {
+                tab.selected_for_rename();
                 tab.emit(Event::Selection);
             }
         });
@@ -699,6 +747,62 @@ impl Tab {
         self.renaming.replace(Some(uri.to_owned()));
         self.model.refresh(position);
         self.select_uris(&[uri.to_owned()]); // after: a row made again is no longer selected
+    }
+
+    /// Whether one click opens `item` (`OpenFilesWithSingleClick`, `OpenFoldersWithSingleClick`).
+    fn opens_with_one_click(&self, item: &Item, touch: bool) -> bool {
+        let mode = if item.is_dir { self.services.open_folders } else { self.services.open_files };
+        mode.opens(touch)
+    }
+
+    /// The selection changed: the item now selected alone is the one a second click renames (`SelectedItems`).
+    fn selected_for_rename(&self) {
+        if self.selection.selection().size() != 1 {
+            self.reset_rename_click();
+            return;
+        }
+        let weak = self.me.borrow().clone();
+        glib::timeout_add_local_once(SELECTED_SETTLES, move || {
+            if let Some(tab) = weak.upgrade()
+                && let [item] = tab.selected().as_slice()
+            {
+                tab.pre_renaming.replace(Some(item.uri.clone()));
+            }
+        });
+    }
+
+    /// `CheckRenameDoubleClick`: a click on the name of the item a second click renames waits out the double-click
+    /// time (a double click opens it instead), then renames it; a click on another item's name makes it the one.
+    fn check_rename_click(&self, item: &Item) {
+        if let Some(id) = self.rename_wait.take() {
+            id.remove();
+        }
+        if self.pre_renaming.borrow().as_deref() != Some(item.uri.as_str()) {
+            self.pre_renaming.replace(Some(item.uri.clone()));
+            return;
+        }
+        if self.renaming.borrow().as_deref() == Some(item.uri.as_str()) {
+            return;
+        }
+        let wait = gtk::Settings::default().map_or(DOUBLE_CLICK_MS, |s| s.gtk_double_click_time());
+        let (weak, uri) = (self.me.borrow().clone(), item.uri.clone());
+        let id = glib::timeout_add_local_once(Duration::from_millis(u64::try_from(wait).unwrap_or(0)), move || {
+            let Some(tab) = weak.upgrade() else { return };
+            tab.rename_wait.replace(None);
+            if tab.pre_renaming.borrow().as_deref() == Some(uri.as_str()) && tab.renaming.borrow().is_none() {
+                tab.renamed_by_click.set(Some(Instant::now()));
+                tab.begin_rename(&uri);
+            }
+        });
+        self.rename_wait.replace(Some(id));
+    }
+
+    /// `ResetRenameDoubleClick`.
+    fn reset_rename_click(&self) {
+        self.pre_renaming.replace(None);
+        if let Some(id) = self.rename_wait.take() {
+            id.remove();
+        }
     }
 
     /// Select the item made at `uri` (shown at once: the monitor may not have told yet).

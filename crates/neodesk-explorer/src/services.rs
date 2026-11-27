@@ -66,6 +66,73 @@ impl Palette {
     }
 }
 
+/// When one click opens an item (Files' `SingleClickOpenMode`, VIEW-19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SingleClick {
+    /// Two clicks always.
+    Never,
+    /// One tap of a finger; two clicks of a mouse (Files' default).
+    OnlyForTouch,
+    /// One click of a mouse or pen; two taps.
+    OnlyForMouse,
+    /// One click or tap.
+    Always,
+}
+
+impl SingleClick {
+    /// The mode called `name` in the config.
+    fn named(name: &str) -> Self {
+        match name {
+            "never" => Self::Never,
+            "only_for_mouse" => Self::OnlyForMouse,
+            "always" => Self::Always,
+            _ => Self::OnlyForTouch,
+        }
+    }
+
+    /// Whether one click opens (`ShouldOpenWithSingleClick`): `touch` when it is a finger's.
+    #[must_use]
+    pub fn opens(self, touch: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::OnlyForMouse => !touch,
+            Self::OnlyForTouch => touch,
+            Self::Never => false,
+        }
+    }
+}
+
+/// When deleting asks first (Files' `DeleteConfirmationPolicies`, OPS-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteConfirmation {
+    /// Always (Files' default).
+    Always,
+    /// Only before deleting for good (Shift+Delete, the Recycle Bin, or where there is no Recycle Bin).
+    PermanentOnly,
+    /// Never.
+    Never,
+}
+
+impl DeleteConfirmation {
+    fn named(name: &str) -> Self {
+        match name {
+            "permanent_only" => Self::PermanentOnly,
+            "never" => Self::Never,
+            _ => Self::Always,
+        }
+    }
+
+    /// Whether to ask before a deletion that is `permanent` (`FilesystemHelpers.DeleteItemsAsync`).
+    #[must_use]
+    pub fn asks(self, permanent: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::PermanentOnly => permanent,
+            Self::Never => false,
+        }
+    }
+}
+
 /// Follow `monitor`'s changes. GIO may report a change without a file (the Recycle Bin's monitor does, when the
 /// bin changes as a whole), which gio-rs' typed `connect_changed` takes as never happening and aborts on; the signal
 /// is read here with the file optional.
@@ -128,6 +195,12 @@ pub struct Services {
     pub count_files_and_folders: bool,
     /// A folder opened from elsewhere is a tab of the last window (`OpenTabInExistingInstance`).
     pub open_in_existing: bool,
+    /// When one click opens a file (`OpenFilesWithSingleClick`) …
+    pub open_files: SingleClick,
+    /// … and a folder (`OpenFoldersWithSingleClick`).
+    pub open_folders: SingleClick,
+    /// When deleting asks first (`DeleteConfirmationPolicy`).
+    pub delete_confirmation: DeleteConfirmation,
     /// The palette.
     pub palette: Cell<Palette>,
     /// The undo history (OPS-05).
@@ -176,6 +249,9 @@ impl Services {
             sections: RefCell::new(sections_of(&cfg.explorer)),
             count_files_and_folders: cfg.explorer.status_bar_item_count == "files_and_folders",
             open_in_existing: cfg.explorer.open_tab_in_existing_window,
+            open_files: SingleClick::named(&cfg.explorer.open_files_with_single_click),
+            open_folders: SingleClick::named(&cfg.explorer.open_folders_with_single_click),
+            delete_confirmation: DeleteConfirmation::named(&cfg.explorer.delete_confirmation),
             palette: Cell::new(Palette::named(&cfg.explorer.theme)),
             history: RefCell::default(),
             index,
