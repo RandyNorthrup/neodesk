@@ -28,7 +28,7 @@ Source = "https://github.com/RandyNorthrup/neodesk"
 dev = [
     "bandit==1.9.4",
     "deptry==0.25.1",
-    "hypothesis==6.170.15",
+    "hypothesis==6.170.17",
     "mutmut==3.8.1",
     "mypy==2.4.0",
     "pip-audit==2.10.1",
