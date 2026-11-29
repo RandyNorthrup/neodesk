@@ -392,3 +392,45 @@ def test_the_toolbar_and_status_icons_are_drawn_in_their_layers(tmp_path: Path) 
         for key in ("cut", "copy", "paste", "rename", "delete", "properties", "new-item", "sorting", "statuscenter"):
             assert f"explorer-{key}-layered-symbolic" in names, f"{key}: {sorted(n for n in names if key in n)}"
         assert "explorer-navback-symbolic" in names, "the navigation buttons keep their glyphs"
+
+
+NARROW = (624, 750)  # the owner's window beside a terminal on half the screen
+
+
+@pytest.mark.parametrize("page", ["General", "Appearance", "Layout", "Files & folders", "Advanced"])
+def test_settings_fit_a_narrow_window(tmp_path: Path, page: str) -> None:
+    """SettingsPage narrowed to 624 px: its header and every card lie inside the window, and no command toolbar.
+
+    SettingsCard wraps its control below its header under SettingsCardWrapThreshold; MainPageViewModel.ShowToolbar.
+    """
+    with running(tmp_path) as explorer:
+        open_settings(explorer)
+        go_page(explorer, page)
+        explorer.shell.resize_screen(*NARROW)  # narrowed while shown, as a window tiled beside another is
+        assert explorer.wait(lambda: Screen(explorer).one("explorer-settings").w <= NARROW[0])
+        time.sleep(SCROLL_ENDS_S)
+        s = Screen(explorer)
+        width = s.one("explorer-settings").w
+        if shows(explorer, "explorer-settings-header"):
+            header = s.one("explorer-settings-header")
+            assert header.x >= 0, f"the header starts outside the window: {header.x}"
+        cards = s.many("explorer-settings-card")
+        assert cards
+        outside = [(b.x, b.w) for b in cards if b.x < 0 or b.x + b.w > width]
+        assert not outside, f"cards outside the window's {width} px: {outside}"
+        assert not shows(explorer, "explorer-toolbar"), "no command toolbar on Settings"
+        shot = explorer.shell.screen()
+        save_png(shot.width, shot.height, shot.pixels, tmp_path / "settings-narrow.png")
+
+
+def test_home_has_no_command_toolbar(tmp_path: Path) -> None:
+    """MainPageViewModel.ShowToolbar: no command toolbar on Home (nor Settings); a folder has it."""
+    with running(tmp_path) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: shows(explorer, "explorer-toolbar")), "a folder has the toolbar"
+        explorer.key("l", "ctrl")
+        explorer.type("Home")
+        explorer.key("Return")
+        wait_title(explorer, "Home")
+        assert explorer.wait(lambda: not shows(explorer, "explorer-toolbar")), "Home has none"

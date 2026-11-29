@@ -58,6 +58,15 @@ is struck):
   C++ (not in the fetched sources) and are not built. Mica on a second monitor is tested by its arithmetic only (no
   two-monitor nested Hyprland yet).
 
+## Found in the live check of 7ad5d56 (2026-11-27)
+
+- Fixed in the commit after it: the command toolbar showed on Home and Settings (Files: `ShowToolbar` hides it); the
+  Settings page was cut off in a half-screen window (Files' cards wrap below 476 px and its sidebar is compact below
+  600 px: `card_layout.rs`).
+- Given to round 5A part 2: the file list shows the plain folder icon for Downloads, Pictures and the others.
+- Test driver: on a sway output other than 1280x800, `origin()` puts clicks about one row off (the narrow Settings test
+  chooses its page at 1280x800, then narrows the screen).
+
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.

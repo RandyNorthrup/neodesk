@@ -28,8 +28,6 @@ use crate::services::Services;
 use crate::settings_pages::{self, Drawn, Kind, Page, Part};
 use crate::strings;
 
-/// `SettingsPage.xaml.cs`'s `UpdateSidebarVisualState`: the sidebar shows its names from this page width.
-const EXPANDED_FROM: i32 = 600;
 /// `SettingsSearchResult.DisplayPath`'s separator.
 const PATH_SEPARATOR: &str = " \u{203a} ";
 /// How far into the view a found setting is brought (`VerticalAlignmentRatio` 0.2).
@@ -119,6 +117,7 @@ impl SettingsPage {
         let entries = index(&pages);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.add_css_class("explorer-settings");
+        row.set_layout_manager(Some(crate::card_layout::PageLayout::new())); // the sidebar 240 or 56 by the width
         row.update_property(&[gtk::accessible::Property::Label(strings::SETTINGS)]);
         let widget = gtk::Overlay::builder().child(&row).hexpand(true).vexpand(true).build();
         let pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -127,6 +126,7 @@ impl SettingsPage {
         let title = gtk::Label::new(Some(strings::SETTINGS));
         title.add_css_class("explorer-settings-header");
         title.set_xalign(0.0);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End); // the compact sidebar is narrower than its text
         pane.append(&title);
         let nav = gtk::ListBox::new();
         nav.add_css_class("explorer-sidebar");
@@ -179,6 +179,7 @@ impl SettingsPage {
             image.set_pixel_size(NAV_ICON);
             let label = gtk::Label::new(Some(page.title));
             label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End); // the compact sidebar is narrower than its text
             content.append(&image);
             content.append(&label);
             let row = gtk::ListBoxRow::builder().child(&content).build();
@@ -214,7 +215,7 @@ impl SettingsPage {
             let weak = weak.clone();
             glib::idle_add_local_full(glib::Priority::HIGH, move || {
                 if let Some(page) = weak.upgrade() {
-                    page.set_compact(width < EXPANDED_FROM);
+                    page.set_compact(width < crate::card_layout::EXPANDED_FROM);
                 }
                 glib::ControlFlow::Break
             });

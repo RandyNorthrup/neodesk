@@ -483,6 +483,8 @@ impl Window {
         self.enable("forward", forward);
         self.enable("up", tab.can_go_up());
         self.command.in_recycle_bin(place.is_trash());
+        // MainPageViewModel.ShowToolbar: no command toolbar on Home or Settings
+        self.command.widget.set_visible(!matches!(place, Place::Home | Place::Settings));
         // NavigationToolbarViewModel.OmnibarSearchModePlaceholder: Settings' search finds settings
         let searching =
             if matches!(place, Place::Settings) { strings::SEARCH_SETTINGS } else { strings::SEARCH_PLACEHOLDER };

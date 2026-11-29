@@ -780,13 +780,14 @@ def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: st
             explorer.key("t", "ctrl-alt")  # Ctrl+Alt+T: the other palette (THEME-02)
         c = Check(explorer, Spec(theme), scale)
         assert explorer.wait(lambda: _themed(explorer, theme)), "the palette is shown"
-        for surface in (tab_bar, toolbar, sidebar, home):
+        for surface in (tab_bar, sidebar, home):  # Home has no command toolbar (MainPageViewModel.ShowToolbar)
             surface(c)
         navigation_bar(c, crumbs=True)
         documents = explorer.home / "Documents"
         explorer.go(documents)
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        toolbar(c)  # a folder's, nothing selected
         select(explorer, "notes")
         navigation_bar(c, crumbs=True)
         details(c)
