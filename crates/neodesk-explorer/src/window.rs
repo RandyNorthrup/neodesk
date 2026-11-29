@@ -103,6 +103,7 @@ pub struct Window {
     suggestions: gtk::ListBox,
     suggestions_popover: gtk::Popover,
     shown_suggestions: RefCell<Vec<suggestions::Suggestion>>,
+    asking: RefCell<suggestions::Asking>,
     me: RefCell<Weak<Window>>,
 }
 
@@ -188,6 +189,7 @@ impl Window {
             suggestions: gtk::ListBox::new(),
             suggestions_popover: suggestions_popover(),
             shown_suggestions: RefCell::default(),
+            asking: RefCell::default(),
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
@@ -1763,13 +1765,31 @@ impl Window {
         entry.add_controller(keys);
     }
 
-    /// Show what `typed` suggests (`PopulateOmnibarSuggestionsForPathMode`), or nothing.
+    /// Show what `typed` suggests (`PopulateOmnibarSuggestionsForPathMode`), or nothing: listed on a worker, shown when
+    /// it comes if `typed` is still what is typed.
     fn suggest(&self, typed: &str) {
         let Some(tab) = self.tab() else { return };
         let resolved = address::resolve(typed, &tab.place(), &self.services.drives.borrow(), &self.services.dirs.home);
         let path = resolved.and_then(|place| place.file()).and_then(|f| f.path());
-        let history = suggestions::history(&self.services.dirs.state_home);
-        let found = suggestions::suggest(typed, path.as_deref(), &history);
+        let state_home = self.services.dirs.state_home.clone();
+        let ticket = self.asking.borrow_mut().ask(typed);
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        let asked = typed.to_owned();
+        std::thread::spawn(move || {
+            let history = suggestions::history(&state_home);
+            let _ = sender.send(suggestions::suggest(&asked, path.as_deref(), &history)); // the window went
+        });
+        let weak = self.me.borrow().clone();
+        glib::spawn_future_local(async move {
+            let (Ok(found), Some(window)) = (receiver.await, weak.upgrade()) else { return };
+            let current = window.asking.borrow().answer(&ticket, found);
+            if let Some(found) = current {
+                window.show_suggestions(found);
+            }
+        });
+    }
+
+    fn show_suggestions(&self, found: Vec<suggestions::Suggestion>) {
         while let Some(child) = self.suggestions.first_child() {
             self.suggestions.remove(&child);
         }
@@ -1780,7 +1800,7 @@ impl Window {
             label.add_css_class("explorer-suggestion");
             self.suggestions.append(&label);
         }
-        let shown = !found.is_empty();
+        let shown = !found.is_empty() && self.nav.omnibar.path.is_mapped();
         self.shown_suggestions.replace(found);
         if shown {
             self.suggestions_popover.set_size_request(self.nav.omnibar.path.width(), -1);

@@ -73,6 +73,32 @@ pub fn suggest(typed: &str, typed_path: Option<&Path>, history: &[String]) -> Ve
     found
 }
 
+/// The suggestions asked for while typing, listed on a worker (a slow folder: a network share, a sleeping disk, must
+/// not stop the window): an answer is shown only when what it was asked for is still what is typed
+/// (`PopulateOmnibarSuggestionsForPathMode` drops results superseded by a newer input).
+#[derive(Debug, Default)]
+pub struct Asking {
+    typed: String,
+}
+
+/// What one ask was for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ticket(String);
+
+impl Asking {
+    /// Suggestions are asked for `typed`, which is what is typed now.
+    pub fn ask(&mut self, typed: &str) -> Ticket {
+        typed.clone_into(&mut self.typed);
+        Ticket(typed.to_owned())
+    }
+
+    /// The answer to `ticket`, when it is still the current one; None when the text has changed since.
+    #[must_use]
+    pub fn answer(&self, ticket: &Ticket, found: Vec<Suggestion>) -> Option<Vec<Suggestion>> {
+        (ticket.0 == self.typed).then_some(found)
+    }
+}
+
 /// The history kept in `state_home` (none when there is none, or it cannot be read).
 #[must_use]
 pub fn history(state_home: &Path) -> Vec<String> {
@@ -81,11 +107,15 @@ pub fn history(state_home: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `SavePathToHistory`: `path` first in the history, once; ten kept.
+/// `SavePathToHistory`: `path` first in the history, once; ten kept. A path with a line break in its name is not
+/// kept: the history has a path a line.
 ///
 /// # Errors
 /// The history cannot be written.
 pub fn remember(state_home: &Path, path: &str) -> std::io::Result<()> {
+    if path.contains(['\n', '\r']) {
+        return Ok(());
+    }
     let mut kept = history(state_home);
     kept.retain(|p| p != path);
     kept.insert(0, path.to_owned());
@@ -126,6 +156,18 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_to_what_is_no_longer_typed_is_dropped() {
+        let mut asking = Asking::default();
+        let found = vec![Suggestion { path: PathBuf::from("/srv"), shown: "/srv".to_owned() }];
+        let first = asking.ask("/s");
+        let second = asking.ask("/sr");
+        assert_eq!(asking.answer(&first, found.clone()), None, "typed on since: dropped");
+        assert_eq!(asking.answer(&second, found.clone()), Some(found.clone()));
+        let _ = asking.ask("/s"); // typed back to the first text: its answer is the current one again
+        assert_eq!(asking.answer(&first, found.clone()), Some(found));
+    }
+
+    #[test]
     fn the_history_is_ten_the_latest_first() {
         let state = tempfile::tempdir().unwrap();
         for n in 0..12 {
@@ -135,6 +177,8 @@ mod tests {
         let kept = history(state.path());
         assert_eq!(kept.len(), MAX);
         assert_eq!(&kept[..3], ["/p5", "/p11", "/p10"]);
+        remember(state.path(), "/a\nb").unwrap();
+        assert_eq!(history(state.path())[0], "/p5", "a name with a line break is not kept");
         let shown = suggest("", None, &kept);
         assert_eq!(shown.first().map(|s| s.shown.as_str()), Some("/p5"), "nothing typed: the history");
     }
