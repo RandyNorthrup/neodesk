@@ -32,8 +32,9 @@ def windows_of(explorer: Explorer, process: subprocess.Popen[bytes]) -> list[str
 
 
 def test_the_tabs_come_back_after_a_crash(tmp_path: Path) -> None:
-    """WIN-08: killed, File Explorer's next start in the same desktop session shows its tabs, whatever the startup
-    setting; once (a new desktop session restoring nothing is the unit tests' of `session::begin`).
+    """WIN-08: killed, File Explorer's next start in the same desktop session shows its tabs, once.
+
+    Whatever the startup setting. A new desktop session restoring nothing is tested by `session::begin`'s unit tests.
     """
     with running(tmp_path, prepare=config(NEW_TAB)) as explorer:
         explorer.go(explorer.home / "Documents")
