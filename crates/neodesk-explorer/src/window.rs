@@ -1715,6 +1715,13 @@ impl Window {
         self.suggestions.update_property(&[gtk::accessible::Property::Label(strings::EDIT_PATH)]);
         self.suggestions_popover.set_child(Some(&self.suggestions));
         self.suggestions_popover.set_parent(entry);
+        // a popover is not a child GTK takes down with its parent: the window closing takes it off first
+        let popover = self.suggestions_popover.downgrade();
+        entry.connect_destroy(move |_| {
+            if let Some(popover) = popover.upgrade() {
+                popover.unparent();
+            }
+        });
         let weak = self.me.borrow().clone();
         entry.connect_changed(move |entry| {
             if let Some(window) = weak.upgrade().filter(|_| entry.has_focus() || entry.focus_child().is_some()) {
