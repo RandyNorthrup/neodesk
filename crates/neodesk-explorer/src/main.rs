@@ -10,6 +10,7 @@
 
 mod app;
 mod boxes;
+mod card_layout;
 mod chrome;
 mod clock;
 mod dialogs;

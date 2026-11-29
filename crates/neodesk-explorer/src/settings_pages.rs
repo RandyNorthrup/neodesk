@@ -459,14 +459,15 @@ fn control_of(services: &Rc<Services>, control: Control, header: &str, refresher
 fn card_row(services: &Rc<Services>, card: &Card, class: &str, refreshers: &Refreshers) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     row.add_css_class(class);
+    row.set_layout_manager(Some(crate::card_layout::CardLayout::new())); // SettingsCard's wrapping by width
     if let Some(icon) = card.icon {
         let image = gtk::Image::from_icon_name(&icons::name(icon));
-        image.add_css_class("explorer-settings-card-icon");
+        image.add_css_class(crate::card_layout::ICON);
         image.set_valign(gtk::Align::Center);
         row.append(&image);
     }
     let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    text.add_css_class("explorer-settings-card-text");
+    text.add_css_class(crate::card_layout::TEXT);
     text.set_hexpand(true);
     text.set_valign(gtk::Align::Center);
     text.append(&label(card.header, "explorer-settings-card-header"));
@@ -574,7 +575,7 @@ fn expander(
     let header = card_row(services, header_card, "explorer-settings-card", refreshers);
     header.add_css_class("explorer-settings-expander-header");
     let chevron = gtk::Button::from_icon_name(&icons::name("glyph.chevrondown"));
-    chevron.add_css_class("explorer-settings-chevron");
+    chevron.add_css_class(crate::card_layout::CHEVRON);
     chevron.set_valign(gtk::Align::Center);
     chevron.set_tooltip_text(Some(SHOW_ALL));
     chevron.update_property(&[gtk::accessible::Property::Label(header_card.header)]);

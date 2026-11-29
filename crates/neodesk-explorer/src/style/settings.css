@@ -20,8 +20,9 @@
 }
 
 /* SettingsPage.xaml: the SidebarView's pane (OpenPaneLength 240) and its "Settings" header (Margin 16,12,0,4). */
+/* The sidebar's width, 240 or 56, is the page layout's (card_layout.rs), not the window sidebar's. */
 .explorer-settings-pane {
-  min-width: 240px;
+  min-width: 0;
 }
 
 .explorer-settings-header {
@@ -75,14 +76,11 @@ button.explorer-settings-card:active,
   background: var(--ControlFillColorTertiaryBrush);
 }
 
-/* SettingsCardHeaderIconMaxSize 20, SettingsCardHeaderIconMargin 2,0,20,0; the header panel's Margin 0,0,24,0. */
+/* SettingsCardHeaderIconMaxSize 20, SettingsCardHeaderIconMargin 2,0,20,0; the header panel's Margin 0,0,24,0 is the
+   card layout's (card_layout.rs: 0 once the control wraps below). */
 .explorer-settings-card-icon {
   -gtk-icon-size: 20px;
   margin: 0 20px 0 2px;
-}
-
-.explorer-settings-card-text {
-  margin-right: 24px;
 }
 
 .explorer-settings-card-header {
@@ -261,4 +259,9 @@ window.explorer button {
    window (DesktopAcrylicController's blur; Hyprland's own radius, GTK hands any of 10 px and more to it). */
 .explorer-acrylic {
   backdrop-filter: blur(30px);
+}
+
+/* A search result is a card without a control: HeaderPanel keeps its Margin 0,0,24,0. */
+button.explorer-settings-card > .explorer-settings-card-text {
+  margin-right: 24px;
 }

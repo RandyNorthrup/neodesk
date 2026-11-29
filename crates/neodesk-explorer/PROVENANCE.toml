@@ -19,6 +19,15 @@ path = "crates/neodesk-explorer/src/boxes.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/card_layout.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "CommunityToolkit/Windows"
+revision = "a784bad"
+path = "components/SettingsControls/src/SettingsCard/SettingsCard.xaml"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/chrome.rs"
 licence = "MPL-2.0"
 [[file.source]]
