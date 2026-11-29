@@ -71,7 +71,7 @@ fn on_activate(
     let held: RefCell<Option<gio::ApplicationHoldGuard>> = RefCell::default();
     let first = RefCell::new(open);
     let opener = Rc::clone(explorer);
-    let recovered = RefCell::new(session::begin(state_home));
+    let recovered = RefCell::new(session::begin(state_home, &session::instance()));
     app.connect_activate(move |app| {
         held.replace(Some(app.hold())); // resident: stays with no window open
         if let Some((places, shown)) = recovered.take() {

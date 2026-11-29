@@ -85,21 +85,35 @@ pub fn save(state_home: &Path, places: &[Place], shown: usize) {
     }
 }
 
-/// The process starts (`App.OnLaunched`): the tabs to restore when the run before crashed (`AppLifecycleHelper`'s
-/// unhandled-exception path: `RestoreTabsOnStartup` with `LastSessionTabList`, unless they are `LastCrashedTabList`,
-/// which keeps a session that crashes File Explorer from being restored over and over).
+/// The desktop session a run belongs to: the compositor's instance (`HYPRLAND_INSTANCE_SIGNATURE`, or else the Wayland
+/// display in its runtime folder). A run of another instance ended with that desktop session (a logout: the compositor
+/// went first, and File Explorer with it, before it could end cleanly); it did not crash.
 #[must_use]
-pub fn begin(state_home: &Path) -> Option<(Vec<Place>, usize)> {
+pub fn instance() -> String {
+    std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_else(|_| {
+        let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+        let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+        format!("{runtime}/{display}")
+    })
+}
+
+/// The process starts (`App.OnLaunched`) in the desktop session `instance`: the tabs to restore when the run before,
+/// in the same session, crashed (`AppLifecycleHelper`'s unhandled-exception path: `RestoreTabsOnStartup` with
+/// `LastSessionTabList`, unless they are `LastCrashedTabList`, which keeps a session that crashes File Explorer from
+/// being restored over and over). The running mark keeps the instance and the process.
+#[must_use]
+pub fn begin(state_home: &Path, instance: &str) -> Option<(Vec<Place>, usize)> {
     let running = state_home.join(RUNNING);
-    let crashed = running.exists();
+    let before = std::fs::read_to_string(&running).ok();
     let mark = running
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| neodesk_core::paths::write_atomic(&running, &std::process::id().to_string()));
+        .and_then(|()| neodesk_core::paths::write_atomic(&running, &format!("{instance}\n{}\n", std::process::id())));
     if let Err(err) = mark {
         gtk::glib::g_warning!("neodesk-explorer", "{}: a crash will not be noticed: {err}", running.display());
     }
-    if !crashed {
+    // a run of this desktop session that did not end: it crashed (one of another session ended with it)
+    if before.as_deref().and_then(|text| text.lines().next()) != Some(instance) {
         return None;
     }
     let session = std::fs::read_to_string(file(state_home)).ok()?;
@@ -140,16 +154,30 @@ mod tests {
     fn a_crash_restores_the_session_once() {
         let state = tempfile::tempdir().unwrap();
         let places = vec![Place::Home, Place::Folder("file:///srv".to_owned())];
-        assert_eq!(begin(state.path()), None, "a first start");
+        assert_eq!(begin(state.path(), SESSION), None, "a first start");
         save(state.path(), &places, 1);
         end(state.path());
-        assert_eq!(begin(state.path()), None, "after a clean end");
+        assert_eq!(begin(state.path(), SESSION), None, "after a clean end");
         // it crashed: the next start restores the tabs
-        assert_eq!(begin(state.path()), Some((places.clone(), 1)));
+        assert_eq!(begin(state.path(), SESSION), Some((places.clone(), 1)));
         // and crashed again with the same tabs: they are not restored again
-        assert_eq!(begin(state.path()), None);
+        assert_eq!(begin(state.path(), SESSION), None);
         save(state.path(), &places[..1], 0);
-        assert_eq!(begin(state.path()), Some((places[..1].to_vec(), 0)), "other tabs are");
+        assert_eq!(begin(state.path(), SESSION), Some((places[..1].to_vec(), 0)), "other tabs are");
+    }
+
+    const SESSION: &str = "hyprland-1";
+
+    #[test]
+    fn a_run_ended_with_its_desktop_session_is_no_crash() {
+        let state = tempfile::tempdir().unwrap();
+        let places = vec![Place::Folder("file:///srv".to_owned())];
+        assert_eq!(begin(state.path(), SESSION), None, "a first start");
+        save(state.path(), &places, 0);
+        // a logout: the compositor went first, the run never ended; the next login is another instance
+        assert_eq!(begin(state.path(), "hyprland-2"), None, "a new desktop session restores nothing");
+        // that run (of hyprland-2) is then killed: under its own instance it is a crash
+        assert_eq!(begin(state.path(), "hyprland-2"), Some((places, 0)));
     }
 
     #[test]
