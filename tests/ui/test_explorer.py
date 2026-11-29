@@ -849,10 +849,11 @@ def large(home: Path) -> None:
 def test_a_large_folder_in_grid_makes_tiles_only_around_what_is_shown(tmp_path: Path) -> None:
     """GTK keeps 30 rows of the Grid's most columns made; unbounded, that was a tile for every item (minutes)."""
     with running(tmp_path, prepare=large) as explorer:
-        explorer.key("4", "ctrl-shift")  # Grid
         explorer.go(explorer.home / "large")
         wait_title(explorer, "large")
         assert explorer.wait(lambda: explorer.has(f"{LARGE:,} items", "label"), DIALOG_TIMEOUT_S)
+        explorer.key("4", "ctrl-shift")  # Grid, in the folder (each folder has its own layout: VIEW-09)
+        assert explorer.wait(lambda: shows(explorer, "explorer-grid-tile"))
         assert explorer.has("item 0000.txt"), "the Grid shows the folder's items"
         tiles = explorer.stats()["grid_tiles"]
         assert isinstance(tiles, int)
