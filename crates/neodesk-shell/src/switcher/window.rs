@@ -425,7 +425,7 @@ impl Switcher {
         crate::trace::mark("switcher: windows listed");
         let apps = self.inner.apps.current();
         crate::trace::mark("switcher: apps taken");
-        let entries: Vec<Entry> = windows.iter().map(|w| model::entry_of(w, &apps.by_window_class)).collect();
+        let entries: Vec<Entry> = model::entries_of(&windows, &apps.by_window_class);
         let view = view.unwrap_or_else(|| self.saved_view());
         {
             let mut state = inner.state.borrow_mut();
@@ -636,7 +636,7 @@ impl Switcher {
         }
         let Ok(windows) = self.inner.compositor.windows() else { return };
         let apps = self.inner.apps.current();
-        let entries: Vec<Entry> = windows.iter().map(|w| model::entry_of(w, &apps.by_window_class)).collect();
+        let entries: Vec<Entry> = model::entries_of(&windows, &apps.by_window_class);
         let view = self.saved_view();
         {
             let mut state = self.inner.state.borrow_mut();

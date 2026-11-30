@@ -7,6 +7,7 @@ block plus SALT), drawn one picture pixel to one device pixel at the output's sc
 (Run it as a program: importing it re-runs the interpreter with gtk4-layer-shell preloaded.)
 ``python -m tests.ui.pictured_windows panel X Y WIDTH HEIGHT``: a solid blue layer surface on the top layer (where
 panels and docks are) at (X, Y) logical pixels from the top-left corner.
+``python -m tests.ui.pictured_windows app CLASS TITLE``: a plain solid window of app CLASS called TITLE (an open app).
 Each prints ``ready`` once it is mapped and stays until its input closes.
 """
 
@@ -20,6 +21,8 @@ import cairo  # noqa: E402 - after the preload re-exec
 from gi.repository import GLib, Gtk  # noqa: E402
 
 SOLID = (32, 64, 224)  # the panel's and the fullscreen window's colour
+APP_SIZE = (480, 320)  # an app window's size (logical pixels; tiled, it fills its place)
+APP_COLOUR = (96, 160, 96)
 PANEL_CSS = "window {{ background: rgb({}, {}, {}); }}".format(*SOLID)
 
 
@@ -85,20 +88,36 @@ def _panel(x: int, y: int, width: int, height: int) -> Gtk.Window:
     return window
 
 
+def _app(title: str) -> Gtk.Window:
+    window = Gtk.Window(decorated=False, title=title)
+    window.set_default_size(*APP_SIZE)
+    _solid(window, "window {{ background: rgb({}, {}, {}); }}".format(*APP_COLOUR))
+    return window
+
+
 def main() -> int:
     """Show the window or the panel the arguments ask for, until the input closes."""
     kind, args = sys.argv[1], sys.argv[2:]
-    if kind in {"window", "fullscreen"}:
+    if kind in {"window", "fullscreen", "app"}:
         GLib.set_prgname(args[0])  # the app id Hyprland calls its class
     Gtk.init()
     if kind == "window":
         window = _window(args[0], *(int(v) for v in args[1:4]))
     elif kind == "fullscreen":
         window = _fullscreen(args[0], tuple(int(v) for v in args[1:4]))
+    elif kind == "app":
+        window = _app(args[1])
     else:
         window = _panel(*(int(v) for v in args))
     loop = GLib.MainLoop()
-    window.connect("map", lambda *_: print("ready", flush=True))
+    mapped: list[int] = []
+
+    def ready(*_: object) -> None:
+        if not mapped:  # once: a window shown again maps again
+            mapped.append(1)
+            print("ready", flush=True)
+
+    window.connect("map", ready)
 
     def closed(*_: object) -> bool:
         loop.quit()

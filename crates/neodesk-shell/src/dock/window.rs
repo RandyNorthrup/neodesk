@@ -10,6 +10,11 @@
 //! glass sheet grows out of the apps tile, each pinned tile glides from the arc to its place in the grid, the other
 //! apps fade in around them; closing runs it backwards and the arc gathers into the orb. The surface covers the
 //! output only while the sheet is open. With reduced motion the sheet appears and goes at once.
+//!
+//! The arc also shows the open apps (owner, 2026-11-29; [`super::running`]): every app with a window has a tile while
+//! it is open and carries the running badge, a short accent pill under its icon. A minimised window waits in the dock:
+//! its app's tile brings it back onto the workspace shown now. The dock follows Hyprland's window events, and hides
+//! into itself any window a client asks to have minimised ([`neodesk_core::compositor::hyprland::MINIMISE_EVENT`]).
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -19,16 +24,19 @@ use std::time::Duration;
 use gio::prelude::*;
 use gtk::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer};
+use neodesk_core::compositor::hyprland::minimise_requested;
+use neodesk_core::compositor::{Backend, Window};
 use neodesk_core::config::DockConfig;
 use neodesk_core::desktop_entries::App;
 use neodesk_core::theme::model::Theme;
 
 use super::layout::{self, Slot};
 use super::motion::{self, FOLDED, Rect, TileFrame};
+use super::running::{self, Click, DockApp};
 use super::stage::{Place, Stage};
 use super::wake::{self, Look};
 use crate::all_apps::sheet::AllApps;
-use crate::apps::Apps;
+use crate::apps::{Apps, Snapshot};
 use crate::ui::warmup::Step;
 use crate::ui::{a11y, glass, layer, orb, overlay, style};
 
@@ -47,6 +55,20 @@ pub const LEAVE_CLOSE: Duration = Duration::from_millis(1200);
 pub const ICON_FRACTION: f64 = 0.6;
 /// The apps tile's icon.
 pub const ALL_APPS_ICON: &str = "view-app-grid-symbolic";
+/// The running badge's width, as a share of its tile (a short pill, as under a Windows taskbar button).
+pub const BADGE_WIDTH_FRACTION: f64 = 0.25;
+/// The running badge's height, as a share of its tile.
+pub const BADGE_HEIGHT_FRACTION: f64 = 0.07;
+/// The running badge is never thinner than this.
+pub const BADGE_MIN_HEIGHT_PX: f64 = 3.0;
+/// The badge sits this share of its tile above the tile's bottom edge (between the icon and the edge).
+pub const BADGE_INSET_FRACTION: f64 = 0.08;
+/// What a screen reader says of an app with a window open (its tile's description).
+pub const OPEN_DESCRIPTION: &str = "Open";
+/// What a screen reader says of an app whose windows are all minimised.
+pub const MINIMISED_DESCRIPTION: &str = "Minimised";
+/// Hyprland's events after which the open apps are read again (each matched as a prefix, so the v2 forms count).
+pub const WINDOW_EVENTS: [&str; 3] = ["openwindow", "closewindow", "movewindow"];
 const ORB_EASE_S: f64 = 0.12; // the orb covers ~95 % of a change in size or brightness in three of these
 const SETTLED: f64 = 0.002; // close enough to the target to stop easing
 const FALLBACK_FPS: f64 = 60.0; // the first eased frame has no previous frame to measure from
@@ -67,6 +89,8 @@ pub fn css() -> String {
 .dock-orb:focus-visible {{ box-shadow: 0 0 0 2px #ffffff; }}
 .dock-catcher {{ background: {}; }}
 .dock-ghost {{ padding: 0; min-width: 0; min-height: 0; }}
+.dock-badge {{ background: var(--neodesk-accent); border-radius: 999px; min-width: 0; min-height: 0;
+              box-shadow: 0 0 4px var(--neodesk-accent); }}
 ",
         layer::CATCHER_BACKGROUND
     );
@@ -98,6 +122,10 @@ pub struct Env {
     pub installed: Rc<dyn Fn() -> Vec<App>>,
     /// The pinned apps for these settings and these installed apps.
     pub resolve: Resolve,
+    /// The installed apps and every desktop entry under the window classes it names (who a window belongs to).
+    pub apps: Rc<dyn Fn() -> Rc<Snapshot>>,
+    /// The compositor: the open windows, and focusing, minimising and restoring them.
+    pub compositor: Rc<dyn Backend>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +141,10 @@ enum Fold {
 struct Tile {
     button: gtk::Button,
     image: gtk::Image,
+    badge: gtk::Box,
+    /// None: All applications.
     app: Option<App>,
+    pinned: bool,
 }
 
 #[allow(clippy::struct_excessive_bools)] // independent states of one surface, as the reference kept them
@@ -138,7 +169,14 @@ struct State {
     burst_from_ms: f64,
     finish: Option<glib::SourceId>,
     leave: Option<glib::SourceId>,
+    /// The tiles are rebuilt when the dock rests again (the pins or the open apps changed while it was open).
     pins_stale: bool,
+    /// The pinned apps.
+    pins: Vec<App>,
+    /// The open windows, most recently used first (as last read).
+    windows: Vec<Window>,
+    /// The open, unpinned apps' ids in the order they took their places on the arc.
+    opened: Vec<String>,
     // The sheet.
     fold: Fold,
     sheet_p: f64,
@@ -250,6 +288,9 @@ impl Dock {
                 finish: None,
                 leave: None,
                 pins_stale: false,
+                pins: Vec::new(),
+                windows: Vec::new(),
+                opened: Vec::new(),
                 fold: Fold::None,
                 sheet_p: 0.0,
                 sheet_target: 0.0,
@@ -456,8 +497,25 @@ impl Dock {
         }
     }
 
-    /// Rebuild the tiles for `apps` (All applications is added at the apex).
+    /// Pin `apps`: rebuild the tiles for them and the open apps (All applications is added at the apex).
     pub fn set_pins(&self, apps: &[App]) {
+        self.inner.state.borrow_mut().pins = apps.to_vec();
+        let arranged = self.arranged();
+        self.build(&arranged);
+    }
+
+    /// The arc's apps for the pins and the open windows now ([`running::arrange`]).
+    fn arranged(&self) -> Vec<DockApp> {
+        let snapshot = (self.inner.env.apps)();
+        let mut state = self.inner.state.borrow_mut();
+        let State { pins, windows, opened, .. } = &mut *state;
+        running::arrange(pins, windows, opened, |window| {
+            running::app_of(window, &snapshot.installed, &snapshot.by_window_class)
+        })
+    }
+
+    /// Rebuild the tiles for `apps` (All applications is added at the apex).
+    fn build(&self, apps: &[DockApp]) {
         let inner = &self.inner;
         for tile in std::mem::take(&mut inner.state.borrow_mut().tiles) {
             inner.stage.remove(&tile.button);
@@ -467,11 +525,10 @@ impl Dock {
             layout::arc(0, 1.0)
                 .unwrap_or((vec![Slot { x: 0.0, y: -layout::ORB_TO_APEX_PX, size: layout::TILE_PX, index: 0 }], 0))
         });
-        let mut ordered: Vec<Option<&App>> = apps.iter().take(apex).map(Some).collect();
+        let mut ordered: Vec<Option<&DockApp>> = apps.iter().take(apex).map(Some).collect();
         ordered.push(None);
         ordered.extend(apps.iter().skip(apex).take(slots.len().saturating_sub(apex + 1)).map(Some));
-        let tiles: Vec<Tile> =
-            slots.iter().zip(ordered).map(|(slot, app)| self.tile(app.cloned(), slot.size)).collect();
+        let tiles: Vec<Tile> = slots.iter().zip(ordered).map(|(slot, app)| self.tile(app, slot.size)).collect();
         for tile in &tiles {
             inner.stage.put_below(&tile.button, &inner.orb_button, Place::Transform(gtk::gsk::Transform::new()));
         }
@@ -501,23 +558,116 @@ impl Dock {
         apps.connect_changed(move |_| Self::with(&weak, Self::apps_changed));
     }
 
-    /// Rebuild the tiles if the pins now resolve to other apps (when open: never under the pointer).
+    /// Rebuild the tiles if the pins now resolve to other apps, or the open apps are other apps (when open: never
+    /// under the pointer).
     pub fn apps_changed(&self) {
-        let busy = {
-            let state = self.inner.state.borrow();
-            state.is_open || state.fold != Fold::None
-        };
-        if busy {
+        if self.busy() {
             self.inner.state.borrow_mut().pins_stale = true;
             return;
         }
         self.inner.state.borrow_mut().pins_stale = false;
         let settings = self.inner.state.borrow().settings.clone();
         let wanted = (self.inner.env.resolve)(&settings, &(self.inner.env.installed)());
-        let current: Vec<String> =
-            self.inner.state.borrow().tiles.iter().filter_map(|t| t.app.as_ref().map(|a| a.id.clone())).collect();
-        if wanted.iter().map(|a| a.id.clone()).collect::<Vec<_>>() != current {
+        let ids = |apps: &[App]| apps.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        let pins_changed = ids(&wanted) != ids(&self.inner.state.borrow().pins);
+        if pins_changed {
             self.set_pins(&wanted);
+        } else {
+            self.rearrange();
+        }
+    }
+
+    /// Whether the tiles may be under the pointer (the dock is open, or All applications shows).
+    fn busy(&self) -> bool {
+        let state = self.inner.state.borrow();
+        state.is_open || state.fold != Fold::None
+    }
+
+    /// Show the open apps as they are now: the tiles are rebuilt if other apps are on the arc (once the dock rests,
+    /// when it is open), else only their badges change.
+    fn rearrange(&self) {
+        let arranged = self.arranged();
+        let shown: Vec<(Option<String>, bool)> = self
+            .inner
+            .state
+            .borrow()
+            .tiles
+            .iter()
+            .filter(|t| t.app.is_some())
+            .map(|t| (t.app.as_ref().map(|a| a.id.clone()), t.pinned))
+            .collect();
+        let wanted: Vec<(Option<String>, bool)> = arranged.iter().map(|a| (Some(a.app.id.clone()), a.pinned)).collect();
+        if shown != wanted && self.busy() {
+            self.inner.state.borrow_mut().pins_stale = true;
+        } else if shown != wanted {
+            self.build(&arranged);
+            return;
+        }
+        let tiles: Vec<(gtk::Button, gtk::Box, Option<String>)> = self
+            .inner
+            .state
+            .borrow()
+            .tiles
+            .iter()
+            .map(|t| (t.button.clone(), t.badge.clone(), t.app.as_ref().map(|a| a.id.clone())))
+            .collect();
+        for (button, badge, id) in tiles {
+            let found = arranged.iter().find(|a| Some(&a.app.id) == id.as_ref());
+            Self::show_running(&button, &badge, found);
+        }
+    }
+
+    /// The running badge and what a screen reader says of it, for `app` (None: not an app, or no longer on the arc).
+    fn show_running(button: &gtk::Button, badge: &gtk::Box, app: Option<&DockApp>) {
+        badge.set_visible(app.is_some_and(DockApp::running));
+        match app {
+            Some(app) if app.minimised() => {
+                button.update_property(&[gtk::accessible::Property::Description(MINIMISED_DESCRIPTION)]);
+            }
+            Some(app) if app.running() => {
+                button.update_property(&[gtk::accessible::Property::Description(OPEN_DESCRIPTION)]);
+            }
+            _ => button.reset_property(gtk::AccessibleProperty::Description),
+        }
+    }
+
+    /// Follow the open windows from Hyprland's events: the arc shows the open apps, and a window a client asks to
+    /// have minimised hides into the dock.
+    pub fn follow_windows(&self, hyprland: &neodesk_services::compositor::Hyprland) {
+        let weak = self.weak();
+        hyprland.listen(Rc::new(move |event, data| {
+            if let Some(address) = minimise_requested(event, data) {
+                Self::with(&weak, |dock| dock.minimise(&address));
+            }
+        }));
+        let weak = self.weak();
+        hyprland.watch(Rc::new(move || Self::with(&weak, Self::windows_changed)), &WINDOW_EVENTS);
+        self.windows_changed();
+    }
+
+    /// Read the open windows again and show them.
+    fn windows_changed(&self) {
+        match self.inner.env.compositor.windows() {
+            Ok(windows) => self.inner.state.borrow_mut().windows = windows,
+            Err(err) => {
+                glib::g_warning!("neodesk-shell", "the dock could not list the open windows: {err}");
+                return;
+            }
+        }
+        self.rearrange();
+    }
+
+    /// Hide the window at `address` into the dock (a client asked for it to be minimised).
+    fn minimise(&self, address: &str) {
+        let compositor = &self.inner.env.compositor;
+        let found = compositor.windows().map(|all| all.into_iter().find(|w| w.address == address));
+        let done = match found {
+            Ok(Some(window)) => compositor.minimise_window(&window),
+            Ok(None) => return, // closed meanwhile
+            Err(err) => Err(err),
+        };
+        if let Err(err) = done {
+            glib::g_warning!("neodesk-shell", "could not minimise the window {address}: {err}");
         }
     }
 
@@ -551,22 +701,40 @@ impl Dock {
         }
     }
 
-    fn tile(&self, app: Option<App>, size: f64) -> Tile {
+    fn tile(&self, placed: Option<&DockApp>, size: f64) -> Tile {
+        let app = placed.map(|p| p.app.clone());
         let label = app.as_ref().map_or_else(|| "All applications".to_owned(), |a| a.name.clone());
         let image = gtk::Image::from_paintable(Some(&self.icon(app.as_ref(), size)));
         #[allow(clippy::cast_possible_truncation)] // pixel sizes
         let (icon_px, tile_px) = ((size * ICON_FRACTION).round() as i32, size.round() as i32);
         image.set_pixel_size(icon_px);
-        let button = gtk::Button::builder().child(&image).build();
+        let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        badge.add_css_class("dock-badge");
+        #[allow(clippy::cast_possible_truncation)] // pixel sizes
+        let (badge_w, badge_h, inset) = (
+            (size * BADGE_WIDTH_FRACTION).round() as i32,
+            (size * BADGE_HEIGHT_FRACTION).round().max(BADGE_MIN_HEIGHT_PX) as i32,
+            (size * BADGE_INSET_FRACTION).round() as i32,
+        );
+        badge.set_size_request(badge_w, badge_h);
+        badge.set_halign(gtk::Align::Center);
+        badge.set_valign(gtk::Align::End);
+        badge.set_margin_bottom(inset);
+        badge.set_can_target(false);
+        let face = gtk::Overlay::new();
+        face.set_child(Some(&image));
+        face.add_overlay(&badge);
+        let button = gtk::Button::builder().child(&face).build();
         button.add_css_class("neodesk-glass");
         button.add_css_class("dock-tile");
         button.set_size_request(tile_px, tile_px);
         a11y::name(&button, &label, None);
+        Self::show_running(&button, &badge, placed);
         button.set_tooltip_text(Some(&label));
         let weak = self.weak();
         let chosen = app.clone();
         button.connect_clicked(move |_| Self::with(&weak, |dock| dock.activated(chosen.as_ref())));
-        Tile { button, image, app }
+        Tile { button, image, badge, app, pinned: placed.is_some_and(|p| p.pinned) }
     }
 
     fn place_orb(&self) {
@@ -942,12 +1110,30 @@ impl Dock {
     }
 
     fn activated(&self, app: Option<&App>) {
-        match app {
-            None => self.open_sheet(),
-            Some(app) => {
-                self.close(); // at once
+        let Some(app) = app else {
+            self.open_sheet();
+            return;
+        };
+        self.close(); // at once
+        let compositor = &self.inner.env.compositor;
+        // The windows as they are now (the most recently used first): the list kept for the badges may be a moment old
+        let windows = compositor.windows().unwrap_or_else(|_| self.inner.state.borrow().windows.clone());
+        let snapshot = (self.inner.env.apps)();
+        let mine: Vec<Window> = windows
+            .into_iter()
+            .filter(|w| running::app_of(w, &snapshot.installed, &snapshot.by_window_class).id == app.id)
+            .collect();
+        let done = match running::click(&mine) {
+            Click::Launch if app.filename.is_empty() => Ok(()), // an app without a desktop entry, closed meanwhile
+            Click::Launch => {
                 (self.inner.env.launch)(&app.filename);
+                Ok(())
             }
+            Click::Focus(window) => compositor.focus_window(&window),
+            Click::Restore(window) => compositor.restore_window(&window),
+        };
+        if let Err(err) = done {
+            glib::g_warning!("neodesk-shell", "could not bring {} forward: {err}", app.name);
         }
     }
 

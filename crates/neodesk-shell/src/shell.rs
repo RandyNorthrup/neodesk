@@ -95,6 +95,24 @@ fn text_arg(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
+/// What the dock needs: starting apps, the installed apps and its pins, who windows belong to, and the compositor.
+fn dock_env(dirs: &XdgDirs, apps: &Apps) -> dock_window::Env {
+    let config_home = dirs.clone();
+    dock_window::Env {
+        launch: Rc::new(launch_app),
+        installed: Rc::new({
+            let apps = apps.clone();
+            move || apps.current().installed.clone()
+        }),
+        resolve: Rc::new(move |settings, apps| resolve_pins(settings, apps, &config_home)),
+        apps: Rc::new({
+            let apps = apps.clone();
+            move || apps.current()
+        }),
+        compositor: Rc::new(switcher_window::compositor()),
+    }
+}
+
 fn resolve_pins(settings: &config::DockConfig, apps: &[App], dirs: &XdgDirs) -> Vec<App> {
     Roles { apps, config_home: &dirs.config_home }.resolve(&settings.pinned)
 }
@@ -210,16 +228,7 @@ impl Shell {
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
         let sheet = Self::all_apps(dirs, &dock_cell, &apps);
         crate::trace::startup("All applications made");
-        let config_home = dirs.clone();
-        let env = dock_window::Env {
-            launch: Rc::new(launch_app),
-            installed: Rc::new({
-                let apps = apps.clone();
-                move || apps.current().installed.clone()
-            }),
-            resolve: Rc::new(move |settings, apps| resolve_pins(settings, apps, &config_home)),
-        };
-        let dock = Dock::new(theme, cfg.dock.clone(), reduced, env, sheet.clone());
+        let dock = Dock::new(theme, cfg.dock.clone(), reduced, dock_env(dirs, &apps), sheet.clone());
         dock.set_sheet_radius(cfg.appearance.corner_radius);
         dock_cell.replace(Some(dock.clone()));
         crate::trace::startup("dock made");
@@ -231,6 +240,9 @@ impl Shell {
         crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
         dock.follow_installed_apps(&apps);
+        if let Some(hyprland) = &hyprland {
+            dock.follow_windows(hyprland); // the open apps, and windows asked to be minimised
+        }
         dock.follow_sight(neodesk_services::compositor::sight::Sight::follow(hyprland));
         crate::trace::startup_frame(dock.window(), "the dock");
         dock.show();
