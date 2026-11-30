@@ -21,9 +21,8 @@ owner's screen. The switch-over (`neodesk migrate --explorer`) waits until none 
   stretch and go 12 in a row (Files: `ItemsStretch=Fill`, 6).
 - Navigation and windows: NAV-05 (no suggestions or history), WIN-08 (session restore), WIN-02/Q17 (dock and switcher
   cannot bring a minimised window back), WIN-03 (opens a window, not a tab), KEY-20.
-- Properties: PROP-01/02 (no pages, the name cannot be changed, OK instead of Save, OK on a mixed selection clears the
-  attributes), PROP-03/Q12 (no real Hidden attribute), PROP-04 (no Clean up or Format, a bar instead of a chart);
-  DRV-01 (Eject where it does nothing).
+- Properties: PROP-01/02, PROP-03/Q12, PROP-04 (built and tested in the test session on 2026-11-29, not yet seen on
+  the owner's screen: see below); DRV-01 (Eject where it does nothing).
 - Pictures Files shows and this does not: EmptySidebar, EmptyShelf, `error.png`, `ExtensionIcon`, `FolderIcon.png`.
 
 ## Round 5B: Settings and look
@@ -58,6 +57,27 @@ is struck):
   0.2 s turn, the expander's 333/167 ms, the switch's, and reduced motion; menus' and pages' transitions are in WinUI's
   C++ (not in the fetched sources) and are not built. Mica on a second monitor is tested by its arithmetic only (no
   two-monitor nested Hyprland yet).
+
+Properties' work (2026-11-29, agent; tested in the test session, not yet seen on the owner's screen, so nothing above is
+struck):
+
+- Built and tested: PROP-01 (Files' window: the title row with Back, the page list, the page on its card, Save and
+  Cancel; Save applies the page and closes), PROP-02 (the name changed by Save through OPS-12's rules, Files' invalid
+  name message; "More details"; the count under the name), PROP-03/Q12 (tri-state Read-only and Hidden written only when
+  changed to a decided value; Hidden is FAT's and exFAT's attribute through the kernel's FAT ioctls and NTFS's through
+  `system.ntfs_attrib`, elsewhere the folder's `.hidden`, which the list now reads itself), PROP-04 (the drive's ring
+  and legend with Bytes flyouts, "Cleanup your drive contents", "Format drive"; the drive's label set by Save through
+  udisks2), OPS-38's dialog (refuses the system drive and any drive holding a system place, the home or swap; asks
+  naming the drive; udisks2 `Block.Format` with polkit) and OPS-39's Disk Cleanup for one drive (its Recycle Bin,
+  thumbnails, week-old temporary files, the cache; the user's own files only).
+- Not built: the pages other than General (Security PROP-11, Hashes PROP-14, Details PROP-10, Customization PROP-12,
+  Shortcut PROP-08, Library PROP-09: optional rows of later phases), so Back stays disabled; Compress contents
+  (PROP-06). OPS-39's old Downloads and package cache (the package cache needs `neodesk-helper`).
+- Not testable here: the real attribute on a FAT, exFAT or NTFS drive (mounting one needs root; the unit tests check
+  the ioctl numbers, the bit, and that a Linux filesystem says "no attribute" rather than failing); udisks2 itself
+  (the test session has no system bus: the `Block.Format` and `ResolveDevice` arguments are unit tests, and the dialog
+  is tested up to the call); whether exFAT's kernel driver answers the FAT ioctls (if not, `.hidden` is used there).
+- Needs packages for Format: `dosfstools` (FAT32) and `ntfs-3g` (NTFS) are not installed; exFAT and ext4 are.
 
 ## Found in the live check of 7ad5d56 (2026-11-27)
 

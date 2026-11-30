@@ -899,6 +899,7 @@ window.explorer popover.explorer-teaching-tip > contents {
 }
 
 window.explorer-dialog button.text-button,
+window.explorer-properties-window button.text-button,
 window.explorer popover button.text-button,
 window.explorer dropdown > button {
   min-height: 0;
@@ -915,39 +916,46 @@ window.explorer dropdown > button {
 /* ButtonBorderBrush and ComboBoxBorderBrush are elevation borders: in light the edge below is the stronger one, in dark
    the one above (ControlStrokeColorSecondary, 16 % and 9 %). */
 window.fluent-light.explorer-dialog button.text-button,
+window.fluent-light.explorer-properties-window button.text-button,
 window.fluent-light.explorer popover button.text-button,
 window.fluent-light.explorer dropdown > button {
   border-bottom-color: alpha(var(--TextFillColorPrimaryBrush), 0.18);
 }
 
 window.fluent-dark.explorer-dialog button.text-button,
+window.fluent-dark.explorer-properties-window button.text-button,
 window.fluent-dark.explorer popover button.text-button,
 window.fluent-dark.explorer dropdown > button {
   border-top-color: alpha(var(--TextFillColorPrimaryBrush), 0.09);
 }
 
 window.explorer-dialog button.text-button:hover,
+window.explorer-properties-window button.text-button:hover,
 window.explorer popover button.text-button:hover,
 window.explorer dropdown > button:hover {
   background: var(--ButtonBackgroundPointerOver--winui-themeresources);
 }
 
 window.explorer-dialog button.text-button:active,
+window.explorer-properties-window button.text-button:active,
 window.explorer popover button.text-button:active,
 window.explorer dropdown > button:active {
   background: var(--ButtonBackgroundPressed);
 }
 
-window.explorer-dialog button.text-button.suggested-action {
+window.explorer-dialog button.text-button.suggested-action,
+window.explorer-properties-window button.text-button.suggested-action {
   background: var(--AccentButtonBackground);
   color: var(--AccentButtonForeground);
 }
 
-window.explorer-dialog button.text-button.suggested-action:hover {
+window.explorer-dialog button.text-button.suggested-action:hover,
+window.explorer-properties-window button.text-button.suggested-action:hover {
   background: var(--AccentButtonBackgroundPointerOver);
 }
 
-window.explorer-dialog button.text-button.suggested-action:active {
+window.explorer-dialog button.text-button.suggested-action:active,
+window.explorer-properties-window button.text-button.suggested-action:active {
   background: var(--AccentButtonBackgroundPressed);
 }
 
@@ -1019,7 +1027,68 @@ window.explorer-dialog list > row {
   background: var(--DividerStrokeColorDefaultBrush);
 }
 
-/* ── Properties (GeneralPage.xaml, PropertiesStyles.xaml) ──────────────────────────────────────────────────────── */
+/* ── Properties (MainPropertiesPage.xaml, GeneralPage.xaml, PropertiesStyles.xaml) ──────────────────────────────── */
+/* The title row: 36 high, Back (40 by 32, Margin 4,4,0,0, transparent until the pointer is over it) and the caption
+   (App.Theme.CaptionTextBlockStyle, Margin 4,4,48,0); the window's close button at its end. */
+.explorer-properties-titlebar {
+  min-height: var(--properties-title-height);
+}
+
+window.explorer button.explorer-properties-back {
+  min-width: var(--properties-back-width);
+  min-height: var(--properties-back-height);
+  margin: var(--properties-back-margin);
+  padding: 0;
+  border-radius: var(--ControlCornerRadius);
+  background: var(--ButtonBackgroundDisabled--files-MainPropertiesPage);
+  color: var(--ButtonForeground);
+}
+
+window.explorer button.explorer-properties-back:hover {
+  background: var(--ButtonBackgroundPointerOver--winui-themeresources);
+}
+
+window.explorer button.explorer-properties-back:disabled {
+  color: var(--ButtonForegroundDisabled);
+}
+
+.explorer-properties-caption {
+  margin: var(--properties-caption-margin);
+  font-size: var(--properties-caption-size);
+}
+
+/* The page list: the SidebarView's pane (its width is the page layout's, card_layout.rs). */
+.explorer-sidebar-pane.explorer-properties-pane {
+  min-width: 0;
+}
+
+/* The card the page is on: LayerFillColorDefaultBrush, a border above and on the left, its top-left corner 8. Files
+   gives it Margin 0,0,-8,0 so its right side is under the window's edge; GTK draws nothing outside the window, so it
+   ends at the edge, where it has no border either. */
+.explorer-properties-content {
+  background: var(--properties-content-background);
+  border-style: solid;
+  border-width: var(--properties-content-border-width);
+  border-color: var(--properties-content-border-colour);
+  border-radius: var(--properties-content-radius);
+}
+
+/* Save and Cancel: a 52 high row (its 1 px top border inside it, as XAML counts it) on CardBackgroundFillColorSecondary,
+   the buttons on the right, Margin 12,0, Spacing 12. */
+.explorer-properties-footer {
+  min-height: calc(var(--properties-footer-height) - 1px);
+  background: var(--properties-footer-background);
+  border-style: solid;
+  border-width: var(--properties-footer-border-width);
+  border-color: var(--properties-footer-border-colour);
+}
+
+.explorer-properties-buttons {
+  margin: var(--properties-footer-margin);
+  border-spacing: var(--properties-footer-spacing);
+}
+
+/* GeneralPage.xaml: the page's StackPanel (Padding 12, Spacing 4) and its cards. */
 .explorer-properties-page {
   padding: var(--properties-page-padding);
   border-spacing: var(--properties-page-spacing);
@@ -1032,22 +1101,13 @@ window.explorer-dialog list > row {
   box-shadow: inset 0 0 0 1px var(--properties-card-border-colour);
 }
 
-.explorer-properties-head {
-  border-spacing: var(--properties-card-column-spacing);
-}
-
-.explorer-properties-head > entry {
-  padding: var(--TextControlThemePadding);
-  min-height: 0;
-  border-radius: var(--ControlCornerRadius);
-  background: var(--TextControlBackground);
-}
-
 .explorer-properties {
   border-spacing: var(--properties-card-row-spacing) var(--properties-card-column-spacing);
 }
 
+/* PropertyName: 14, semi-bold, the secondary text colour, Margin 0,4; its column at least 100 wide. */
 .explorer-property-name {
+  min-width: var(--properties-name-min-width);
   margin: var(--properties-name-margin);
   color: var(--properties-name-foreground);
   font-size: var(--properties-name-size);
@@ -1058,13 +1118,221 @@ window.explorer-dialog list > row {
   margin: var(--properties-name-margin);
 }
 
-.explorer-properties-buttons {
-  padding: var(--properties-page-padding);
-  padding-top: 0;
+/* The overview's Type and File system names: Margin 4,0,0,0 in place of PropertyNameMargin, inside the column's 100. */
+.explorer-property-name.explorer-properties-overview-name {
+  min-width: calc(var(--properties-name-min-width) - 4px);
+  margin: 0 0 0 4px;
 }
 
-.explorer-properties-attributes,
-.explorer-properties-buttons {
+/* The icon's box: 56 by 56 with its 1 px border (inside it, as XAML counts it), corner 4, PropertyNameMargin. */
+.explorer-properties-icon-box {
+  min-width: calc(var(--properties-icon-box-size) - 2px);
+  min-height: calc(var(--properties-icon-box-size) - 2px);
+  margin: var(--properties-name-margin);
+  border: 1px solid var(--properties-icon-box-border-colour);
+  border-radius: var(--properties-icon-box-radius);
+}
+
+/* The name and the count below it: a StackPanel of Spacing 8. */
+.explorer-properties-name-panel {
+  border-spacing: var(--properties-card-row-spacing);
+}
+
+/* The name box: WinUI's TextBox (fill, corner, elevation border; the accent line with the keyboard). */
+window.explorer entry.explorer-properties-name {
+  min-height: var(--TextControlThemeMinHeight);
+  padding: var(--TextControlThemePadding);
+  border-radius: var(--ControlCornerRadius);
+  border-style: solid;
+  border-width: var(--TextControlBorderThemeThickness);
+  border-image: var(--TextControlElevationBorderBrush) 1;
+  background: var(--TextControlBackground);
+  color: var(--TextControlForeground);
+}
+
+window.explorer entry.explorer-properties-name:hover {
+  background: var(--TextControlBackgroundPointerOver);
+}
+
+window.explorer entry.explorer-properties-name:focus-within {
+  border-width: var(--TextControlBorderThemeThicknessFocused);
+  border-image: var(--TextControlBorderBrushFocused) 1;
+  color: var(--TextControlForegroundFocused);
+}
+
+/* WinUI's Expander: the header (MinHeight 48 with its border, padding 16 on the left, the chevron in a 32 by 32 button
+   with Margin 20,0,8,0) and, open, its content below (no top border, padding 16); the corners they share are square. */
+window.explorer button.explorer-properties-expander-header {
+  min-height: calc(var(--ExpanderMinHeight) - 2px);
+  padding: var(--ExpanderHeaderPadding--winui-themeresources);
+  border: 1px solid var(--ExpanderHeaderBorderBrush--winui-themeresources);
+  border-radius: var(--ControlCornerRadius);
+  background: var(--ExpanderHeaderBackground--winui-themeresources);
+  color: var(--ExpanderHeaderForeground);
+  font-weight: normal;
+}
+
+.explorer-properties-expander.expanded > button.explorer-properties-expander-header {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.explorer-properties-chevron {
+  min-width: var(--ExpanderChevronButtonSize);
+  min-height: var(--ExpanderChevronButtonSize);
+  margin: var(--ExpanderChevronMargin);
+  border-radius: var(--ControlCornerRadius);
+  color: var(--ExpanderChevronForeground);
+  -gtk-icon-size: var(--ExpanderChevronGlyphSize);
+  -gtk-icon-transform: rotate(0deg);
+  transition: -gtk-icon-transform 167ms ease-in;
+}
+
+button.explorer-properties-expander-header:hover .explorer-properties-chevron {
+  background: var(--ExpanderChevronPointerOverBackground);
+  color: var(--ExpanderChevronPointerOverForeground);
+}
+
+button.explorer-properties-expander-header:active .explorer-properties-chevron {
+  background: var(--ExpanderChevronPressedBackground);
+}
+
+.explorer-properties-expander.expanded .explorer-properties-chevron {
+  -gtk-icon-transform: rotate(-180deg);
+  transition: -gtk-icon-transform 333ms ease-out;
+}
+
+.explorer-properties-expander-content {
+  padding: var(--ExpanderContentPadding);
+  border-style: solid;
+  border-width: var(--ExpanderContentDownBorderThickness);
+  border-color: var(--ExpanderContentBorderBrush--winui-themeresources);
+  border-radius: 0 0 4px 4px;
+  background: var(--ExpanderContentBackground--winui-themeresources);
+}
+
+/* A divider across a card: 1 high, DividerStrokeColorDefaultBrush, out to the content's edges (Margin -16,0). GTK counts
+   the negative margins in its least width, so it is at least as wide as they take back (2 × 16). */
+.explorer-properties-divider {
+  min-height: 1px;
+  min-width: 32px;
+  margin: var(--properties-attribute-divider-margin);
+  background: var(--properties-attribute-divider-colour);
+}
+
+.explorer-properties-attributes {
+  border-spacing: var(--properties-attribute-row-spacing) var(--properties-card-column-spacing);
+}
+
+/* DiskDetailsGrid: a card like the overview (ColumnSpacing and RowSpacing 8 as its), the ring in a column of 72. */
+.explorer-properties-drive {
+  border-spacing: var(--properties-card-row-spacing) var(--properties-card-column-spacing);
+}
+
+.explorer-properties-ring-box {
+  margin-right: calc(var(--properties-ring-column) - var(--properties-ring-size));
+  color: var(--properties-ring-free);
+}
+
+.explorer-properties-ring {
+  min-width: var(--properties-ring-size);
+  min-height: var(--properties-ring-size);
+  color: var(--properties-ring-used);
+}
+
+.explorer-properties-ring-text {
+  color: var(--TextFillColorPrimaryBrush);
+  font-weight: var(--properties-ring-text-weight);
+}
+
+/* The legend: a 16 by 16 square (RadiusX 2, the text box's elevation stroke, Margin 0,0,12,0) before a semi-bold name;
+   Capacity has none and Padding 28,0,0,0 in its place. */
+.explorer-properties-legend {
+  min-width: var(--properties-name-min-width);
+  font-weight: var(--properties-legend-weight);
+}
+
+.explorer-properties-swatch {
+  min-width: calc(var(--properties-swatch-size) - 2px);
+  min-height: calc(var(--properties-swatch-size) - 2px);
+  margin: var(--properties-swatch-margin);
+  border-radius: 2px;
+  border-style: solid;
+  border-width: 1px;
+  border-image: var(--properties-swatch-stroke) 1;
+}
+
+.explorer-properties-swatch-used {
+  background: var(--properties-ring-used);
+}
+
+.explorer-properties-swatch-free {
+  background: var(--properties-ring-free);
+}
+
+.explorer-properties-capacity {
+  padding: var(--properties-capacity-padding);
+}
+
+/* Bytes: a transparent button (Padding 8,6) with its 16 px glyph; its Flyout (FlyoutContentPadding 16,15,16,17). */
+window.explorer .explorer-properties-bytes > button {
+  min-height: 0;
+  min-width: 0;
+  padding: var(--properties-bytes-padding);
+  border-radius: var(--ControlCornerRadius);
+  background: transparent;
+  color: var(--ButtonForeground);
+  -gtk-icon-size: var(--properties-bytes-icon-size);
+}
+
+window.explorer .explorer-properties-bytes > button:hover {
+  background: var(--ButtonBackgroundPointerOver--winui-themeresources);
+}
+
+window.explorer popover.explorer-properties-flyout > contents {
+  padding: 15px 16px 17px 16px;
+}
+
+/* The action cards (SettingsCard, clickable): the action icon at the end (SettingsCardActionIconMaxSize 13). */
+.explorer-properties-action-icon {
+  -gtk-icon-size: 13px;
+  margin-left: 14px;
+  color: var(--TextFillColorSecondaryBrush);
+}
+
+/* A mixed selection's attribute: WinUI's indeterminate check box (the checked fill, a dash in it). */
+window.explorer checkbutton > check:indeterminate {
+  background: var(--CheckBoxCheckBackgroundFillChecked);
+  color: var(--AccentButtonForeground);
+  box-shadow: none;
+}
+
+window.explorer checkbutton > check:indeterminate:disabled {
+  background: var(--CheckBoxCheckBackgroundFillCheckedDisabled);
+  color: var(--CheckBoxCheckGlyphForegroundCheckedDisabled);
+}
+
+/* Windows' Format and Disk Cleanup dialogs: each field's name above its control. */
+.explorer-format,
+.explorer-cleanup {
+  border-spacing: var(--properties-attribute-row-spacing);
+}
+
+.explorer-format-field {
+  margin-top: var(--properties-attribute-row-spacing);
+}
+
+.explorer-cleanup-list {
+  background: var(--TextControlBackground);
+  border-radius: var(--ControlCornerRadius);
+}
+
+.explorer-cleanup-list > row:selected {
+  background: var(--SubtleFillColorSecondaryBrush);
+}
+
+.explorer-cleanup-row {
+  padding: var(--TextControlThemePadding);
   border-spacing: var(--properties-card-column-spacing);
 }
 
@@ -1117,13 +1385,16 @@ window.explorer popover button.text-button.explorer-status-clear {
 }
 
 .explorer-job > progressbar > trough,
-.explorer-job > progressbar > trough > progress {
+.explorer-job > progressbar > trough > progress,
+.explorer-format-progress > trough,
+.explorer-format-progress > trough > progress {
   min-height: var(--sidebar-item-indicator-width);
   border: none;
   background: var(--ControlStrongStrokeColorDefaultBrush);
 }
 
-.explorer-job > progressbar > trough > progress {
+.explorer-job > progressbar > trough > progress,
+.explorer-format-progress > trough > progress {
   margin: 0; /* the desktop theme's is less than nothing */
   background: var(--AccentFillColorDefaultBrush);
 }

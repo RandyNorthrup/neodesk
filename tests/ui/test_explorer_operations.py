@@ -244,16 +244,17 @@ def test_gvfs_going_away_leaves_a_message_and_a_working_window(tmp_path: Path) -
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the window still works"
 
 
-def on_a_stick(stick: Path, pull: Path) -> list[str]:
+def on_a_stick(stick: Path, pull: Path, then: str = "") -> list[str]:
     """File Explorer in a mount namespace where ``stick`` is a slow USB stick, pulled out once ``pull`` is there.
 
     The stick is ``fuse_stick.py`` in the user's own namespace (no root). File Explorer runs as the user, on the
-    session's buses and display.
+    session's buses and display. ``then`` is shell run once the stick is there, before File Explorer (``$2``: the
+    stick): only that namespace may use the stick.
     """
     script = (
         '"$0" "$1" "$2" "$3" "$3.ready" & '
         'n=0; while [ ! -e "$3.ready" ]; do [ $n -lt 600 ] || exit 1; sleep 0.05; n=$((n + 1)); done; '
-        'exec "$4" --user --map-user=$5 --map-group=$6 "$7" --open'
+        f'{then}exec "$4" --user --map-user=$5 --map-group=$6 "$7" --open'
     )
     return [
         UNSHARE, "--user", "--map-root-user", "--mount", "sh", "-c", script,

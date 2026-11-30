@@ -118,6 +118,12 @@ All notable changes to NeoDesk are recorded here. The format follows
   Acrylic, Mica or Mica Alt; "Use system setting" follows the desktop's colour scheme; the accent follows NeoDesk's
   theme at once. A window opened with nothing given continues where the last one was left (or opens Home, or chosen
   pages); a folder opened from elsewhere becomes a tab of the open window.
+- File Explorer's Properties as Files has them: a window with its page list, Save and Cancel; the name changed by
+  Save; Read-only and Hidden shown indeterminate for a mixed selection and written only when changed; Hidden is the
+  real attribute on FAT, exFAT and NTFS drives (elsewhere the folder's `.hidden`). A drive's page has its ring of the
+  space used, its label (set through udisks2), "Cleanup your drive contents" (Windows' Disk Cleanup for that drive:
+  its Recycle Bin, thumbnails, week-old temporary files, the cache) and "Format drive" (Windows' Format dialog through
+  udisks2, asking first and never for the drive the system runs from).
 
 ### Changed
 - Screenshots on Intel GPUs (i915): the GPU's clock is raised for the copy, without privilege; on the real screen the

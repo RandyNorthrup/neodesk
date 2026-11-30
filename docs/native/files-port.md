@@ -512,10 +512,10 @@ The plan is final. Every decision, one line each:
 
 | ID | What it is | Tier | Files source | On Linux / in NeoDesk | Class |
 |---|---|---|---|---|---|
-| PROP-01 | Properties window (Alt+Enter): page list, multiple items combined, Save/Cancel | Core | `App/Views/Properties/MainPropertiesPage.xaml` | Separate GTK window | Direct |
+| PROP-01 | Properties window (Alt+Enter): page list, multiple items combined, Save/Cancel | Core | `App/Views/Properties/MainPropertiesPage.xaml` | Separate GTK window ("Properties", 800 by 500, at least 460 by 550, Mica as Files' secondary window); the page list holds only the pages built (General); Save applies the page shown and closes; on a drive's root with nothing selected, the drive's page | Direct |
 | PROP-02 | General: name, type, location, size, size on disk, contents, created/modified/accessed | Core | `GeneralPage.xaml` | GIO file info | Direct |
-| PROP-03 | General: Read-only and Hidden attributes | Core | `GeneralPage.xaml` | Read-only = no write permission; Hidden = the folder's `.hidden` list (and the real attribute on NTFS/FAT drives) (→ Q12) | Emulated |
-| PROP-04 | General for drives: used/free chart, capacity, file system, Clean up, Format | Core | `GeneralPage.xaml`, `DriveProperties.cs` | GIO; buttons per OPS-38, OPS-39 | Adapted |
+| PROP-03 | General: Read-only and Hidden attributes | Core | `GeneralPage.xaml` | Read-only = no write permission; Hidden = the folder's `.hidden` list, and the real attribute where a FAT, exFAT or NTFS driver keeps one (FAT ioctls, `system.ntfs_attrib`); tri-state for several items, written only when changed to a decided value (→ Q12) | Emulated |
+| PROP-04 | General for drives: used/free chart, capacity, file system, Clean up, Format | Core | `GeneralPage.xaml`, `DriveProperties.cs` | GIO; the ring drawn with GTK; the label set through udisks2 `SetLabel` (polkit); buttons per OPS-38, OPS-39 (Format not offered for the system drive) | Adapted |
 | PROP-05 | General: "Unblock" a downloaded file | — | `GeneralPage.xaml` | Linux does not block downloaded files; the origin address browsers record is shown in Details instead | No meaning |
 | PROP-06 | General: "Compress contents" | Optional | `GeneralPage.xaml` | Transparent compression where the filesystem has it (btrfs `chattr +c`, NTFS drives); hidden on ext4 (this machine's system drive) | Emulated |
 | PROP-07 | Change/remove album cover | Optional | `GeneralPage.xaml` | An audio-tag library writes it | Adapted |

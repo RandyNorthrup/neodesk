@@ -250,7 +250,7 @@ pub trait RowHost: 'static {
     fn drop_on(&self, item: &Rc<Item>, target: &gtk::DropTarget, value: &glib::Value) -> bool;
 }
 
-/// The class of the row or tile dragged items are held over (its pointer-over look, as WinUI's list item shows it).
+/// The class of the row or tile dragged items are held over (its pointer-over look, as `WinUI`'s list item shows it).
 const DROP_HOVER: &str = "explorer-drop-hover";
 
 /// Let the row or tile cell `widget` be dragged, and take drops when its item is a folder (OPS-16).

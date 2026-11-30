@@ -5,8 +5,8 @@
 //! drive, listing what can be freed on it and how much: the drive's Recycle Bin, the thumbnail cache, temporary files
 //! not changed for a week, and on the drive holding the user's cache that cache.
 //!
-//! Only the user's own files are counted or deleted: an entry another user owns is left, and so is everything below
-//! it. Nothing here needs privileges (the system's package cache is not offered).
+//! Only the user's own files are counted or deleted: an entry another user owns is left. Nothing here needs
+//! privileges (the system's package cache is not offered).
 
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -154,9 +154,6 @@ impl Place {
                     continue;
                 }
                 let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-                if meta.uid() != self.owner {
-                    continue; // another user's, and everything below it
-                }
                 if meta.is_dir() && !seen {
                     pending.push((path.clone(), true));
                     pending.extend(children(&path));

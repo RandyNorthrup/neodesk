@@ -317,7 +317,7 @@ impl Explorer {
             window
         } else {
             let window = window.unwrap_or_else(|| self.open_window(Vec::new(), None));
-            crate::properties::show_items(window.window.upcast_ref(), &items);
+            crate::properties::show_items(window.window.upcast_ref(), &self.services, &items);
             Some(window)
         };
         self.tell_missing(&missing, window.as_ref())

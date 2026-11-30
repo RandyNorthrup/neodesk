@@ -234,11 +234,13 @@ pub fn resolve_arguments(device: &Path) -> glib::Variant {
     (spec, BTreeMap::<String, glib::Variant>::new()).to_variant()
 }
 
+/// A sector's size when the device does not say (and a drive with no device).
+pub const SECTOR: u32 = 512;
+
 /// The sector size of the block device at `device` (`/sys/class/block/<name>/queue/logical_block_size`; a partition
-/// has its disk's), 512 when it does not say.
+/// has its disk's), [`SECTOR`] when it does not say.
 #[must_use]
 pub fn sector_size(device: &Path) -> u32 {
-    const SECTOR: u32 = 512;
     let Some(name) = device.file_name() else { return SECTOR };
     let class = Path::new("/sys/class/block").join(name);
     let queue = |folder: &Path| std::fs::read_to_string(folder.join("queue/logical_block_size")).ok();

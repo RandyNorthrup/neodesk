@@ -163,7 +163,7 @@ def test_every_control_is_named_and_nothing_says_files(tmp_path: Path) -> None:
         assert explorer.wait(lambda: any(t.endswith("Properties") for t in explorer.titles()))
         wrong += unnamed(explorer, "Properties")
         said = sorted({str(n["name"]) for n in explorer.shell.tree() if n["role"] == "label"})
-        assert explorer.wait(lambda: explorer.has("Type: Plain Text Document (.txt)")), f"a value's name: {said}"
+        assert explorer.wait(lambda: explorer.has("Type: Plain Text Document")), f"a value's name: {said}"
         explorer.key("Escape")
         assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
         # the clash dialog, and then its job in the status center
@@ -470,10 +470,10 @@ def test_dates_stay_true_while_they_are_shown(tmp_path: Path) -> None:
         assert kept, f"{time.time() - made:.1f} s old, the rows say {ages(explorer, window)}"
         select(explorer, "a.txt")
         explorer.key("Return", "alt")
-        assert explorer.wait(lambda: "a.txt Properties" in explorer.titles())
-        first = ages(explorer, "a.txt Properties")
+        assert explorer.wait(lambda: "Properties" in explorer.titles())  # Files' title (FilePropertiesHelpers)
+        first = ages(explorer, "Properties")
         time.sleep(WATCHED_S)
-        later = ages(explorer, "a.txt Properties")
+        later = ages(explorer, "Properties")
         older = [b - a for a, b in zip(first, later, strict=True)]
         assert older, "it says the dates"
         assert min(older) >= WATCHED_S - 1, f"Properties said {first}, and {WATCHED_S:g} s later {later}"
@@ -804,7 +804,7 @@ def test_core_actions_work_from_the_keyboard(tmp_path: Path) -> None:
         # Alt+Enter: Properties
         select(explorer, "notes")
         explorer.key("Return", "alt")
-        assert explorer.wait(lambda: any(t == "notes.md Properties" for t in explorer.titles()))
+        assert explorer.wait(lambda: "Properties" in explorer.titles())
         explorer.key("Escape")
         assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
 

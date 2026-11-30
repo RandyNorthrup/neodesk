@@ -38,6 +38,7 @@ BIG_WRITES, MAX_PAGES = 1 << 5, 1 << 22  # INIT's flags: more than a page at a t
 NO_REPLACE = 1  # RENAME2's flag
 OPENED = struct.pack("<QII", 0, 0, 0)
 KIND = "NEODESK_TEST_STICK_KIND"  # the mount's type, "fuse" unless the test says otherwise
+FREE = "NEODESK_TEST_STICK_FREE"  # the blocks it says are free, all of them unless the test says otherwise
 
 
 class FailedError(Exception):
@@ -152,7 +153,8 @@ class Stick:
         return struct.pack("<II", size, 0)
 
     def statfs(self, _node: int, _body: bytes) -> bytes:
-        return struct.pack("<QQQQQIII28x", BLOCKS, BLOCKS, BLOCKS, BLOCKS, BLOCKS, BLOCK, 255, BLOCK)
+        free = int(os.environ.get(FREE, str(BLOCKS)))
+        return struct.pack("<QQQQQIII28x", BLOCKS, free, free, BLOCKS, BLOCKS, BLOCK, 255, BLOCK)
 
     def opened(self, _node: int, _body: bytes) -> bytes:
         return OPENED

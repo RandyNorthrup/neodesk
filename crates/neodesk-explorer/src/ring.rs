@@ -16,7 +16,7 @@ use crate::strings;
 /// `WinUI`'s `ProgressRing`: its width and height (`ProgressRing.xaml`).
 const SIZE: i32 = 32;
 /// Its `ProgressRingStrokeThickness`.
-const STROKE: f64 = 4.0;
+pub const STROKE: f64 = 4.0;
 const PERCENT: f64 = 100.0;
 const BUSY: &str = "busy";
 const IDLE: &str = "idle";

@@ -682,17 +682,20 @@ def delete_dialog(c: Check) -> None:
 
 def properties(c: Check) -> None:
     s = Screen(c.explorer)
-    window = "notes.md Properties"
-    page, cards = s.one("explorer-properties-page", window=window), s.many("explorer-properties-card", window)
+    window = "Properties"
+    page, card = s.one("explorer-properties-page", window=window), s.one("explorer-properties-card", window=window)
+    details = s.one("explorer-properties-expander", window=window)
     padding = c.spec.sides("properties-page-padding")
-    c.size("page padding", cards[0].x - page.x, padding[3])
-    c.size("cards' spacing", cards[1].y - cards[0].bottom, c.spec.px("properties-page-spacing"))
+    c.size("page padding", card.x - page.x, padding[3])
+    c.size("cards' spacing", details.y - card.bottom, c.spec.px("properties-page-spacing"))
     inside = c.spec.sides("properties-card-padding")
-    icon = s.node(cards[0], "image")
-    c.size("card padding", icon.x - cards[0].x, inside[3])
-    c.size("card padding above", icon.y - cards[0].y, inside[0])
-    c.px("icon", icon.w, "properties-icon-size")
-    c.size("head spacing", s.node(cards[0], "entry").x - icon.right, c.spec.px("properties-card-column-spacing"))
+    box = s.one("explorer-properties-icon-box", window=window)
+    c.size("card padding", box.x - card.x, inside[3])
+    c.px("icon box", box.w, "properties-icon-box-size")
+    c.px("icon", s.node(box, "image").w, "properties-icon-size")
+    # the name box is in the second column: the first is at least 100 wide (the icon's box is 56)
+    column = c.spec.px("properties-name-min-width") + c.spec.px("properties-card-column-spacing")
+    c.size("name column", s.node(card, "entry").x - box.x, column)
     names = s.many("explorer-property-name", window)
     c.font("name", names[0], "properties-name-size", "properties-name-weight")
     c.text("name", names[0], "properties-name-foreground")
@@ -700,8 +703,10 @@ def properties(c: Check) -> None:
     margin = c.spec.sides("properties-name-margin")
     gap = c.spec.px("properties-card-row-spacing") + margin[0] + margin[2]
     c.size("rows' spacing", below.y - above.bottom, gap, TEXT_TOLERANCE)
-    c.fill("page", page, (4, 4), "ContentDialogBackground")
-    c.fill("card", cards[0], (-8, 4), "ContentDialogBackground", "properties-card-background")
+    footer = s.one("explorer-properties-footer", window=window)
+    c.px("footer", footer.h, "properties-footer-height")
+    save = s.node(footer, "button")
+    c.px("Save", save.w, "properties-button-width")
 
 
 def address(c: Check) -> None:
@@ -834,7 +839,7 @@ def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: st
         wait_title(explorer, "Documents")
         select(explorer, "notes")
         explorer.key("Return", "alt")
-        assert explorer.wait(lambda: "notes.md Properties" in explorer.titles())
+        assert explorer.wait(lambda: "Properties" in explorer.titles())
         properties(c)
         explorer.key("Escape")
         assert explorer.wait(lambda: explorer.titles() == ["Documents - File Explorer"])
@@ -1236,7 +1241,7 @@ def test_every_control_shows_fluents_focus_visual(tmp_path: Path, theme: str, ba
         explorer.key("Delete")
         dialog("Delete item", 3)
         explorer.key("Return", "alt")
-        dialog("report.txt Properties", 4)
+        dialog("Properties", 4)
         explorer.key("c", "ctrl")
         explorer.go(explorer.home / "Music")
         wait_title(explorer, "Music")

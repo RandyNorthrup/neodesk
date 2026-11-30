@@ -111,6 +111,17 @@ pub struct Window {
     me: RefCell<Weak<Window>>,
 }
 
+/// What a drop of what `target` is offered does on the breadcrumb of the folder `uri` (`on_breadcrumb`).
+fn crumb_decision(target: &gtk::DropTarget, uri: &str) -> Option<neodesk_explorer_core::drop::Decision> {
+    use neodesk_explorer_core::drop;
+    let (dragged, _) = crate::dnd::offered(target)?;
+    let file = gio::File::for_uri(uri);
+    let name = file.basename().map_or_else(|| uri.to_owned(), |b| b.to_string_lossy().into_owned());
+    let kind = if Place::Folder(uri.to_owned()).is_trash() { drop::Kind::RecycleBin } else { drop::Kind::Folder };
+    let place = drop::Target { uri, name: &name, device: crate::dnd::device_of(&file), kind };
+    crate::dnd::allowed(target.current_drop().as_ref(), drop::on_breadcrumb(&dragged, &place))
+}
+
 impl Window {
     /// A window showing `places` (Home when empty), each in its own tab.
     pub fn new(
@@ -156,7 +167,7 @@ impl Window {
         root.append(&titlebar.widget);
         root.append(&nav.widget);
         root.append(&over);
-        let mica = Mica::new(services);
+        let mica = Mica::new(services, false);
         let overlay = gtk::Overlay::builder().child(&mica.widget).build();
         overlay.add_overlay(&root);
         overlay.set_measure_overlay(&root, true);
@@ -198,7 +209,7 @@ impl Window {
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
-        this.mica.follow(&this.window);
+        this.mica.follow(this.window.upcast_ref());
         ring_for_keys_only(&this.window);
         let sidebar = Sidebar::new(services, &this);
         sidebar.widget.set_size_request(SIDEBAR_MIN, -1);
@@ -508,14 +519,14 @@ impl Window {
             tab::Event::Menu(item, widget, x, y) => self.item_menu(item.as_deref(), &widget, x, y),
             tab::Event::Rename(item, name) => self.rename(&item, &name),
             tab::Event::Resize(larger) => self.resize_layout(larger),
-            tab::Event::Drop(dropped) => self.dropped(dropped),
+            tab::Event::Drop(dropped) => self.dropped(&dropped),
         }
     }
 
     /// Carry out a drop (OPS-16, `FilesystemHelpers.PerformOperationTypeAsync`): into the Recycle Bin the items go to
     /// the Recycle Bin; a move or copy is an operation like any other (its clashes asked about, undone by Ctrl+Z); a
     /// link makes shortcuts; a program dropped on runs with the items.
-    pub fn dropped(&self, dropped: tab::Dropped) {
+    pub fn dropped(&self, dropped: &tab::Dropped) {
         use neodesk_explorer_core::drop::Effect;
         if dropped.files.is_empty() {
             return;
@@ -692,7 +703,7 @@ impl Window {
         let (weak, at) = (self.me.borrow().clone(), uri.clone());
         target.connect_motion(move |target, _, _| {
             let Some(window) = weak.upgrade() else { return gdk::DragAction::empty() };
-            let decision = window.crumb_decision(target, &at);
+            let decision = crumb_decision(target, &at);
             let (going, to) = (window.me.borrow().clone(), at.clone());
             let opens = decision.is_some() && !last;
             window.drop_hover.over(opens.then(|| at.clone()), move || {
@@ -713,22 +724,12 @@ impl Window {
         target.connect_drop(move |target, value, _, _| {
             let Some(window) = weak.upgrade() else { return false };
             window.drop_hover.stop();
-            let Some(decision) = window.crumb_decision(target, &at) else { return false };
+            let Some(decision) = crumb_decision(target, &at) else { return false };
             let files = crate::dnd::files_of(value);
-            window.dropped(tab::Dropped { files, destination: at.clone(), effect: decision.effect });
+            window.dropped(&tab::Dropped { files, destination: at.clone(), effect: decision.effect });
             true
         });
         step.add_controller(target);
-    }
-
-    fn crumb_decision(&self, target: &gtk::DropTarget, uri: &str) -> Option<neodesk_explorer_core::drop::Decision> {
-        use neodesk_explorer_core::drop;
-        let (dragged, _) = crate::dnd::offered(target)?;
-        let file = gio::File::for_uri(uri);
-        let name = file.basename().map_or_else(|| uri.to_owned(), |b| b.to_string_lossy().into_owned());
-        let kind = if Place::Folder(uri.to_owned()).is_trash() { drop::Kind::RecycleBin } else { drop::Kind::Folder };
-        let place = drop::Target { uri, name: &name, device: crate::dnd::device_of(&file), kind };
-        crate::dnd::allowed(target.current_drop().as_ref(), drop::on_breadcrumb(&dragged, &place))
     }
 
     /// A tab's button takes dropped items (`TabBar.TabViewItem_DragOver`): held over it, the tab is shown after a
@@ -1615,11 +1616,25 @@ impl Window {
             let mut items = tab.selected();
             if items.is_empty()
                 && let Place::Folder(uri) = tab.place()
-                && let Ok(item) = neodesk_explorer_core::listing::item_at(&gio::File::for_uri(&uri))
             {
-                items.push(Rc::new(item));
+                // FilePropertiesHelpers.OpenPropertiesWindow: the folder shown, or the drive when it is a drive's root
+                let folder = gio::File::for_uri(&uri);
+                let drive = w
+                    .services
+                    .drives
+                    .borrow()
+                    .iter()
+                    .find(|d| d.root.as_ref().is_some_and(|root| gio::File::for_uri(root).equal(&folder)))
+                    .cloned();
+                if let Some(drive) = drive {
+                    properties::show_drive(w.window.upcast_ref(), &w.services, &drive);
+                    return;
+                }
+                if let Ok(item) = neodesk_explorer_core::listing::item_at(&folder) {
+                    items.push(Rc::new(item));
+                }
             }
-            properties::show_items(w.window.upcast_ref(), &items);
+            properties::show_items(w.window.upcast_ref(), &w.services, &items);
         });
         self.add_action("open", |w| {
             if let Some(tab) = w.tab() {
@@ -2203,7 +2218,7 @@ const FLOATING: &str = "explorer-sidebar-floating";
 
 impl sidebar::Host for Window {
     fn dropped(&self, files: Vec<String>, destination: String, effect: neodesk_explorer_core::drop::Effect) {
-        Window::dropped(self, tab::Dropped { files, destination, effect });
+        Window::dropped(self, &tab::Dropped { files, destination, effect });
     }
 
     fn open_settings(&self) {
@@ -2392,13 +2407,13 @@ impl Window {
         });
         self.add_with_text("entry-properties", |w, uri| {
             if let Ok(item) = neodesk_explorer_core::listing::item_at(&gio::File::for_uri(&uri)) {
-                properties::show_items(w.window.upcast_ref(), &[Rc::new(item)]);
+                properties::show_items(w.window.upcast_ref(), &w.services, &[Rc::new(item)]);
             }
         });
         self.add_with_text("entry-drive-properties", |w, index| {
             let drive = index.parse::<usize>().ok().and_then(|i| w.services.drives.borrow().get(i).cloned());
             if let Some(drive) = drive {
-                properties::show_drive(w.window.upcast_ref(), &drive);
+                properties::show_drive(w.window.upcast_ref(), &w.services, &drive);
             }
         });
         self.add_with_text("entry-eject", |w, index| {

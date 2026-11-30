@@ -67,6 +67,10 @@ path = "src/Files.App.Controls/BreadcrumbBar/BreadcrumbBar.xaml"
 licence = "MPL-2.0"
 
 [[file]]
+path = "crates/neodesk-explorer/src/cleanup_dialog.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/clock.rs"
 licence = "MIT"
 
@@ -84,6 +88,44 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/fonts.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/format_dialog.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/general_page.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/GeneralPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/GeneralPage.xaml.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Properties/BasePropertiesPage.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Properties/Items/CombinedProperties.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Properties/Items/DriveProperties.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Models/SelectedItemsPropertiesViewModel.cs"
 licence = "MIT"
 
 [[file]]
@@ -128,6 +170,26 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/properties.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/MainPropertiesPage.xaml.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Properties/MainPropertiesViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/Helpers/FilePropertiesHelpers.cs"
 licence = "MIT"
 
 [[file]]
@@ -256,6 +318,19 @@ path = "crates/neodesk-explorer/src/tab_width.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/udisks.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/usage_ring.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/GeneralPage.xaml"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/views.rs"
 licence = "MIT"
 
@@ -284,7 +359,15 @@ path = "crates/neodesk-explorer-core/src/address.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/attributes.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/calendar.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/cleanup.rs"
 licence = "MIT"
 
 [[file]]
@@ -366,6 +449,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/filesystems.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/format.rs"
 licence = "MIT"
 
 [[file]]
