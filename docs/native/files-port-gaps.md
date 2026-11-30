@@ -67,6 +67,31 @@ is struck):
 - Test driver: on a sway output other than 1280x800, `origin()` puts clicks about one row off (the narrow Settings test
   chooses its page at 1280x800, then narrows the screen).
 
+## Where the rows stand (2026-11-29, m0-foundation 636f1ac)
+
+Seen working on the owner's screen (live check of 636f1ac), so struck: the command toolbar hidden on Home and
+Settings; Settings in a half-screen window; the special folders' icons in the file list, the sidebar and Home
+(item 3 of Round 5B).
+
+Built and tested in the test session, not yet seen on the owner's screen:
+
+- Round 5A part 1 (aa05da6, f319f96): OPS-01, OPS-09/KEY-06, OPS-12, OPS-14, OPS-18 (programs and launchers run only
+  with their execute bit, on a filesystem that keeps it; plain text never), OPS-22, KEY-20, CTX-02 (its icon row stays
+  on top when the menu opens upward), TB-01/KEY-10 (no Shortcut entry: OPS-08 is not built), VIEW-17 (selection
+  applied on release), STAT-01, WIN-03, SB-05, SB-12, SB-13, DRV-01, FIRST-01, the sidebar's chevrons and gap, Home's
+  cards; COL-04 was already right.
+- Round 5A part 2 (b8554c1): VIEW-19, VIEW-18, OPS-04, VIEW-02/05, VIEW-08/KEY-25 (Ctrl+Shift+2/3/5/6 do nothing:
+  List, Cards, Columns and Adaptive are optional rows), TB-04, TB-06, VIEW-09 and SET-LAY-01, VIEW-25, EmptySidebar,
+  HOME-01, WIN-08 (a logout is not taken for a crash; the last session's tabs do not yet go on the reopen stack),
+  NAV-05; SORT-05 was already built.
+- Round 5B: as listed above.
+
+Left (round 5C, running): OPS-16, SB-04, SB-02, PROP-01/02/03/04, VIEW-12, COL-03, STAT-04, HOME-07, WIN-08's reopen
+stack. Waiting for the owner: WIN-02/Q17 (neither the dock nor the switcher brings back any app's minimised window;
+it is a change to the whole desktop), and whether the Layout flyout keeps "Show dot files" (Files has "File
+extensions" and "Adaptive" there). Not to build: EmptyShelf waits for the Shelf (SHELF-01, Phase 2); `error.png` and
+`FolderIcon.png` are not used by Files' code at 802ee68; `ExtensionIcon` waits for the archive rows.
+
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.
