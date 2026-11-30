@@ -10,9 +10,10 @@ owner's screen. The switch-over (`neodesk migrate --explorer`) waits until none 
 - Operations: OPS-16 (no drag and drop), OPS-18 (programs do not run), OPS-01 (paste into the selected folder), OPS-04
   (confirmation policy), OPS-09/KEY-06, OPS-12 (Windows' name rules on every drive; only FAT, exFAT and NTFS should),
   OPS-14, OPS-22 (fixed to kitty, not the default terminal).
-- Views: VIEW-17 (selection, rubber band), VIEW-18 (no rename by click), VIEW-19, VIEW-12 (cached thumbnails only),
-  VIEW-02/05 (one size each), VIEW-08/KEY-25, VIEW-09 (layout per folder), VIEW-25 (no arrow drawn), COL-03, COL-04
-  (named "Original path"), SORT-05, STAT-01, STAT-04.
+- Views: VIEW-17 (selection, rubber band), VIEW-18 (no rename by click), VIEW-19, VIEW-12 (made in bubblewrap now;
+  videos wait for `ffmpegthumbnailer`, Q14; not yet seen on the owner's screen), VIEW-02/05 (one size each),
+  VIEW-08/KEY-25, VIEW-09 (layout per folder), VIEW-25 (no arrow drawn), COL-03, COL-04 (named "Original path"),
+  SORT-05, STAT-01, STAT-04.
 - Menus: CTX-02 lacks Paste and Open in Terminal; Cut, Copy, Rename, Delete and Properties are rows, where Files has
   its primary row of icons (`IsPrimary`); TB-01/KEY-10 (thin New menu), TB-04/06 (no check marks, no size slider).
 - Sidebar and Home: SB-02, SB-04 (no reordering), SB-05 (the Recycle Bin cannot be unpinned), SB-12, SB-13, HOME-01,

@@ -79,6 +79,10 @@ path = "crates/neodesk-explorer/src/display.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/dnd.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/fonts.rs"
 licence = "MIT"
 
@@ -337,6 +341,30 @@ path = "crates/neodesk-explorer-core/src/drives.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/drop.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Layouts/BaseLayoutPage.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Layouts/BaseLayoutViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/SidebarViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/filesystems.rs"
 licence = "MIT"
 
@@ -580,6 +608,18 @@ licence = "MIT"
 upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/thumbnailers.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/thumbnailing.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/thumbnails.rs"
 licence = "MIT"
 
 [[file]]
