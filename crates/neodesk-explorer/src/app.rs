@@ -8,7 +8,7 @@
 //! `xdg-open` on a folder through the desktop entry). Each opening is timed from the key's process start to the
 //! window's first frame (AC-FILES-1-1), and `stats` reports it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 
@@ -44,6 +44,9 @@ pub struct Explorer {
     openings: RefCell<VecDeque<f64>>,
     /// The "can't find" message on screen, if one is.
     told: RefCell<Option<crate::dialogs::Message>>,
+    /// No window was opened yet in this run (`App.CanRestorePreviousSession`, the server's first client): the last
+    /// session's tabs are for the first window only.
+    first_window: Cell<bool>,
     me: RefCell<Weak<Explorer>>,
 }
 
@@ -116,6 +119,7 @@ impl Explorer {
             windows: RefCell::default(),
             openings: RefCell::default(),
             told: RefCell::default(),
+            first_window: Cell::new(true),
             me: RefCell::default(),
         });
         explorer.me.replace(Rc::downgrade(&explorer));
@@ -130,6 +134,7 @@ impl Explorer {
     /// A window showing `places` (Home when empty); `started` is the key's start, to time its first frame.
     pub fn open_window(&self, places: Vec<Place>, started: Option<f64>) -> Rc<Window> {
         let window = Window::new(&self.app, &self.services, self.owner(), places);
+        self.first_window.set(false);
         let weak = self.me.borrow().clone();
         let closing = Rc::downgrade(&window);
         window.window.connect_close_request(move |_| {
@@ -189,9 +194,17 @@ impl Explorer {
                 return Ok(());
             }
             // Settings › General › Startup settings (SET-GEN-03)
-            let (places, shown) = crate::session::startup(&self.services.options(), &self.services.dirs.state_home);
+            let state_home = &self.services.dirs.state_home;
+            let (places, shown) = crate::session::startup(&self.services.options(), state_home);
+            // the last session's tabs, when this window does not show them, are its closed tabs
+            let reopenable = if self.first_window.get() {
+                crate::session::reopenable(&self.services.options(), state_home)
+            } else {
+                Vec::new()
+            };
             let window = self.open_window(places, started);
             window.select(shown);
+            window.keep_closed(reopenable);
             return Ok(());
         }
         let mut places = Vec::new();

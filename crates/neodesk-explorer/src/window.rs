@@ -88,7 +88,9 @@ pub struct Window {
     pages: gtk::Stack,
     tabs: RefCell<Vec<Open>>,
     current: Cell<usize>,
-    closed: RefCell<Vec<Place>>,
+    /// The tabs closed, last on top (`BaseTabBar.RecentlyClosedTabs`): each entry is reopened at once, a closed tab
+    /// alone or the tabs of the last session.
+    closed: RefCell<Vec<Vec<Place>>>,
     owner: Weak<dyn Owner>,
     minimised: RefCell<Option<(String, String)>>,
     actions: gio::SimpleActionGroup,
@@ -460,7 +462,7 @@ impl Window {
     fn close_tab_of(&self, tab: &Rc<Tab>) {
         let Some(index) = self.index_of(tab) else { return };
         let open = self.tabs.borrow_mut().remove(index);
-        self.closed.borrow_mut().push(open.tab.place());
+        self.closed.borrow_mut().push(vec![open.tab.place()]);
         self.titlebar.tabs.remove(&open.button.widget);
         self.pages.remove(&open.tab.page);
         let count = self.tabs.borrow().len();
@@ -1331,8 +1333,9 @@ impl Window {
             }
         });
         self.add_action("reopen-tab", |w| {
+            // ReopenClosedTabAsync: every tab of the entry, each a new tab
             let last = w.closed.borrow_mut().pop();
-            if let Some(place) = last {
+            for place in last.into_iter().flatten() {
                 w.add_tab(place, true);
             }
         });
@@ -2497,10 +2500,17 @@ impl Window {
         let places: Vec<Place> = self.tabs.borrow().iter().map(|open| open.tab.place()).collect();
         if places.is_empty() {
             // the window closes as its last tab does: that tab is the session, as Files closes it with the window
-            let last = self.closed.borrow().last().cloned();
+            let last = self.closed.borrow().last().and_then(|entry| entry.last().cloned());
             return (last.into_iter().collect(), 0);
         }
         (places, self.current.get())
+    }
+
+    /// Keep the last session's tabs to reopen (Ctrl+Shift+T) as one entry (`BaseTabBar.PushRecentTab`).
+    pub fn keep_closed(&self, places: Vec<Place>) {
+        if !places.is_empty() {
+            self.closed.borrow_mut().push(places);
+        }
     }
 
     /// Show the tab at `index`, if there is one.

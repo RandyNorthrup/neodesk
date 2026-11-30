@@ -60,6 +60,43 @@ def test_the_tabs_come_back_after_a_crash(tmp_path: Path) -> None:
             third.wait()
 
 
+def tabs_of(explorer: Explorer, process: subprocess.Popen[bytes]) -> list[str]:
+    return sorted(str(n["name"]) for n in explorer.tree_of(process.pid) if n["role"] == "page tab")
+
+
+def test_the_last_sessions_tabs_are_reopened_as_closed_tabs(tmp_path: Path) -> None:
+    """WIN-08: not continuing where it left off, the first window keeps the last session's tabs as closed ones.
+
+    `MainPageViewModel.OnNavigatedToAsync` pushes `LastSessionTabList` on the closed tabs (`PushRecentTab`), one
+    entry: Ctrl+Shift+T opens every tab of it at once.
+    """
+    with running(tmp_path, prepare=config(NEW_TAB)) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        explorer.key("t", "ctrl")
+        wait_title(explorer, "Home")
+        explorer.go(explorer.home / "Music")
+        wait_title(explorer, "Music")
+        explorer.shell.close_window()  # its tabs are the session
+        assert explorer.wait(lambda: not explorer.titles()), explorer.titles()
+        explorer.shell.process.terminate()  # File Explorer, started by this test, ends cleanly
+        explorer.shell.process.wait()
+        again = restarted(explorer)
+        try:
+            assert explorer.wait(explorer.answers), "the resident process serves its socket"
+            explorer.open()  # Super+E: a new tab, as the setting says
+            assert explorer.wait(lambda: tabs_of(explorer, again) == ["Home"]), tabs_of(explorer, again)
+            explorer.key("t", "ctrl-shift")
+            assert explorer.wait(lambda: tabs_of(explorer, again) == ["Documents", "Home", "Music"]), (
+                tabs_of(explorer, again)
+            )
+            explorer.key("t", "ctrl-shift")  # nothing more was closed
+            assert not explorer.wait(lambda: len(tabs_of(explorer, again)) > 3, timeout=2.0), tabs_of(explorer, again)
+        finally:
+            again.terminate()
+            again.wait()
+
+
 def suggestions(explorer: Explorer) -> list[str]:
     """The address bar's suggestions shown."""
     return [str(b["text"]) for b in explorer.boxes() if "explorer-suggestion" in b["classes"]]

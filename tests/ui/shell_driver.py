@@ -205,6 +205,10 @@ class Shell:
         sock = next(self.session.runtime_dir.glob("sway-ipc.*.sock"))
         subprocess.run([SWAYMSG, "-s", str(sock), *command], env=self._plain(), check=True, capture_output=True)  # noqa: S603
 
+    def close_window(self) -> None:
+        """Close the focused window, as its close button or Alt+F4 asks the compositor to."""
+        self._sway("kill")
+
     def resize_screen(self, width: int, height: int) -> None:
         """Give the test compositor's screen another size (a tiled window follows it)."""
         self._sway("output", "HEADLESS-1", "resolution", f"{width}x{height}")
