@@ -417,11 +417,6 @@ impl Services {
         self.set_option("show_hidden_items", &config::Value::Bool(shown));
     }
 
-    /// Show dot files or not, remembered for the next start.
-    pub fn set_show_dot_files(&self, shown: bool) {
-        self.set_option("show_dot_files", &config::Value::Bool(shown));
-    }
-
     /// The Details size (`DetailsViewSize`), an index of `views::DETAILS_SIZES`: every window's.
     #[must_use]
     pub fn details_size(&self) -> usize {

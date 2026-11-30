@@ -1738,8 +1738,11 @@ impl Window {
         self.add_toggle("show-hidden", self.services.show_hidden.get(), |w, on| {
             w.services.set_show_hidden(on);
         });
-        self.add_toggle("show-dot-files", self.services.show_dot_files.get(), |w, on| {
-            w.services.set_show_dot_files(on);
+        // the Layout flyout's "File extensions" (`ToggleShowFileExtensionsAction`): Settings' "Show extensions for
+        // known file types"
+        let extensions = self.services.options().show_file_extensions;
+        self.add_toggle("show-file-extensions", extensions, |w, on| {
+            w.services.set_option("show_file_extensions", &neodesk_core::config::Value::Bool(on));
         });
         self.add_action("empty-bin", |w| {
             let weak = Rc::downgrade(w);
@@ -2703,6 +2706,7 @@ impl Window {
             ("show-quick-access-widget", options.show_quick_access_widget),
             ("show-drives-widget", options.show_drives_widget),
             ("show-favorites-widget", options.show_favorites_widget),
+            ("show-file-extensions", options.show_file_extensions),
         ] {
             if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
                 action.set_state(&shown.to_variant());

@@ -87,8 +87,8 @@ def test_the_last_sessions_tabs_are_reopened_as_closed_tabs(tmp_path: Path) -> N
             explorer.open()  # Super+E: a new tab, as the setting says
             assert explorer.wait(lambda: tabs_of(explorer, again) == ["Home"]), tabs_of(explorer, again)
             explorer.key("t", "ctrl-shift")
-            assert explorer.wait(lambda: tabs_of(explorer, again) == ["Documents", "Home", "Music"]), (
-                tabs_of(explorer, again)
+            assert explorer.wait(lambda: tabs_of(explorer, again) == ["Documents", "Home", "Music"]), tabs_of(
+                explorer, again
             )
             explorer.key("t", "ctrl-shift")  # nothing more was closed
             assert not explorer.wait(lambda: len(tabs_of(explorer, again)) > 3, timeout=2.0), tabs_of(explorer, again)

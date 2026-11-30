@@ -208,7 +208,7 @@ impl LayoutFlyout {
         content.append(&divider());
         let toggles = gtk::Grid::builder().row_spacing(TOGGLE_ROW_SPACING).build();
         toggle(&toggles, 0, strings::HIDDEN_ITEMS, "win.show-hidden");
-        toggle(&toggles, 1, strings::SHOW_DOT_FILES, "win.show-dot-files");
+        toggle(&toggles, 1, strings::FILE_EXTENSIONS, "win.show-file-extensions");
         content.append(&toggles);
         popover.add_css_class("explorer-layout-popover");
         Self { popover, details, grid }

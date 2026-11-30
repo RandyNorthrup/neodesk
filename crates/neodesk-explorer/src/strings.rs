@@ -93,6 +93,7 @@ pub const DETAILS: &str = "Details"; // resw: Details
 pub const GRID: &str = "Grid"; // resw: Grid
 pub const HIDDEN_ITEMS: &str = "Hidden items"; // resw: HiddenItems
 pub const SHOW_DOT_FILES: &str = "Show dot files"; // resw: ShowDotFiles
+pub const FILE_EXTENSIONS: &str = "File extensions"; // resw: ShowFileExtensions
 pub const NAME: &str = "Name"; // resw: Name
 pub const DATE_MODIFIED: &str = "Date modified"; // resw: DateModifiedLowerCase
 pub const DATE_CREATED: &str = "Date created"; // resw: DateCreated
