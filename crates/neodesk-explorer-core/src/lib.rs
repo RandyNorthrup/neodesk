@@ -36,5 +36,8 @@ pub mod search;
 pub mod size;
 pub mod sorting;
 pub mod suggestions;
+pub mod thumbnailers;
+pub mod thumbnailing;
+pub mod thumbnails;
 pub mod trash;
 pub mod workers;

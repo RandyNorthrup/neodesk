@@ -6,14 +6,17 @@
 //! Name (icon and name), Date modified, Type and Size, plus Original path and Date deleted in the Recycle Bin and
 //! Path in search results; Grid is tiles with a large icon (or the cached thumbnail) over the name.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use neodesk_explorer_core::dates::Moment;
-use neodesk_explorer_core::item::{Item, THUMBNAIL_ATTRIBUTES, thumbnail_path};
+use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::options::SortOption;
 use neodesk_explorer_core::size;
+use neodesk_explorer_core::thumbnailing::{Request, Shown, Thumbnailing};
+use neodesk_explorer_core::thumbnails::{self, Bucket, Cached};
 
 use crate::clock::{self, Clock};
 use crate::model::item_of;
@@ -191,7 +194,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
 }
 
 fn parent_of(path: &str) -> String {
-    std::path::Path::new(path).parent().map(|p| p.display().to_string()).unwrap_or_default()
+    Path::new(path).parent().map(|p| p.display().to_string()).unwrap_or_default()
 }
 
 /// The theme icon of `item`: a user's own folder's (Documents, Downloads …) for one, as in Windows, else its type's;
@@ -631,30 +634,70 @@ pub fn columns_that_fit(width: i32, tile: i32) -> u32 {
     u32::try_from(width / tile.max(1)).unwrap_or(1).max(1)
 }
 
-/// Put `item`'s cached thumbnail, if it has one, in place of its icon, once it is found (by then the tile may show
-/// another item).
-fn show_thumbnail(image: &gtk::Image, list_item: &gtk::ListItem, item: &Rc<Item>) {
-    let (image, list_item, uri) = (image.downgrade(), list_item.downgrade(), item.uri.clone());
+/// Put `item`'s thumbnail in place of its icon, at the size of the cache that fits the picture drawn `drawn` pixels
+/// wide (VIEW-12): the shared cache's, looked up through GIO, or else one made for it (`thumbnailing`), while it is
+/// shown. Either is put only if the tile still shows that item by then.
+fn show_thumbnail(image: &gtk::Image, list_item: &gtk::ListItem, item: &Rc<Item>, drawn: i32, shown: &Shown) {
+    let bucket = Bucket::fitting(drawn, image.scale_factor());
+    let (image, list_item) = (image.downgrade(), list_item.downgrade());
+    let (uri, path, content_type) = (item.uri.clone(), item.path.clone(), item.content_type.clone());
+    let shown = shown.clone();
     gio::File::for_uri(&uri).query_info_async(
-        THUMBNAIL_ATTRIBUTES,
+        &thumbnails::attributes(bucket),
         gio::FileQueryInfoFlags::NONE,
         glib::Priority::DEFAULT_IDLE,
         gio::Cancellable::NONE,
         move |info| {
-            let Some(path) = info.ok().as_ref().and_then(thumbnail_path) else { return };
-            if let (Some(image), Some(list_item)) = (image.upgrade(), list_item.upgrade())
-                && bound_item(&list_item).is_some_and(|item| item.uri == uri)
-            {
-                image.set_from_file(Some(path));
+            let Ok(info) = info else { return };
+            match (thumbnails::cached(&info, bucket), path) {
+                (Cached::Thumbnail(thumbnail), _) => put_thumbnail(&image, &list_item, &uri, &thumbnail),
+                // only a local file can be given to a sandboxed thumbnailer
+                (Cached::Missing, Some(path)) if shown.contains(&uri) => {
+                    let (sender, receiver) = futures_channel::oneshot::channel::<Option<PathBuf>>();
+                    let request = Request { path, uri: uri.clone(), content_type, bucket };
+                    let wanted_uri = uri.clone();
+                    Thumbnailing::shared().submit(
+                        request,
+                        Box::new(move || shown.contains(&wanted_uri)),
+                        Box::new(move |made| {
+                            let _ = sender.send(made); // the window may be gone
+                        }),
+                    );
+                    glib::spawn_future_local(async move {
+                        if let Ok(Some(thumbnail)) = receiver.await {
+                            put_thumbnail(&image, &list_item, &uri, &thumbnail);
+                        }
+                    });
+                }
+                _ => {} // none, and none to be made
             }
         },
     );
 }
 
+/// Show `thumbnail` in `image` if its tile still shows the item at `uri`.
+fn put_thumbnail(
+    image: &glib::WeakRef<gtk::Image>,
+    list_item: &glib::WeakRef<gtk::ListItem>,
+    uri: &str,
+    thumbnail: &Path,
+) {
+    if let (Some(image), Some(list_item)) = (image.upgrade(), list_item.upgrade())
+        && bound_item(&list_item).is_some_and(|item| item.uri == uri)
+    {
+        // a file icon, as the theme's largest drawings are (`icons::largest`): GTK draws it at the picture's size
+        image.set_from_gicon(&gio::FileIcon::new(&gio::File::for_path(thumbnail)));
+    }
+}
+
 /// A Grid view over `selection`, at the Grid size `size` (an index of [`GRID_WIDTHS`]).
+///
+/// Files shows thumbnails only where its icons are 48 pixels or more (`ShellViewModel.LoadThumbnailAsync`): never in
+/// Details (16 to 32), at every Grid size (56 to 256).
 pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usize) -> gtk::GridView {
     let (width, icon) = (grid_width(size), grid_icon(size));
     let factory = gtk::SignalListItemFactory::new();
+    let shown = Shown::default();
     let weak = Rc::downgrade(host);
     factory.connect_setup(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
@@ -680,22 +723,29 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usi
         list_item.set_child(Some(&tile));
     });
     let weak = Rc::downgrade(host);
+    let showing = shown.clone();
     factory.connect_bind(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let (Some(item), Some(tile)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Box>()) else {
             return;
         };
+        showing.show(&item.uri);
         let Some(overlay) = tile.first_child().and_downcast::<gtk::Overlay>() else { return };
         let Some(image) = picture_of(&overlay, &item) else { return };
         let Some(label) = overlay.next_sibling().and_downcast::<gtk::Label>() else { return };
         image.set_from_gicon(&icon_for(&item));
         if !item.is_dir && crate::display::thumbnails() {
-            show_thumbnail(&image, list_item, &item);
+            show_thumbnail(&image, list_item, &item, icon, &showing);
         }
         label.set_text(&crate::display::name(&item));
         tile.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
         list_item.set_accessible_label(&crate::display::name(&item));
         rename_in_place(&label, list_item, &weak, &item);
+    });
+    factory.connect_unbind(move |_, object| {
+        if let Some(item) = object.downcast_ref::<gtk::ListItem>().and_then(bound_item) {
+            shown.hide(&item.uri); // its thumbnail, if not made yet, is not wanted any more
+        }
     });
     let view = gtk::GridView::new(Some(selection.clone()), Some(factory));
     view.add_css_class("explorer-grid");
