@@ -1438,6 +1438,26 @@
     "type": "SolidColorBrush"
    }
   },
+  "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundDisabled": {
+   "dark": {
+    "alias": "winui:themeresources/theme[Default]::SystemControlTransparentBrush",
+    "final_color": "#00FFFFFF"
+   },
+   "light": {
+    "alias": "winui:themeresources/theme[Light]::SystemControlTransparentBrush",
+    "final_color": "#00FFFFFF"
+   }
+  },
+  "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBorderBrushDisabled": {
+   "dark": {
+    "alias": "winui:themeresources/theme[Default]::SystemControlTransparentBrush",
+    "final_color": "#00FFFFFF"
+   },
+   "light": {
+    "alias": "winui:themeresources/theme[Light]::SystemControlTransparentBrush",
+    "final_color": "#00FFFFFF"
+   }
+  },
   "winui:framework/theme[Default]::AppBarExpandButtonCircleDiameter": {
    "dark": {
     "type": "x:Double",
@@ -4442,6 +4462,22 @@
     "type": "SolidColorBrush"
    }
   },
+  "winui:themeresources/theme[Default]::LayerFillColorDefault": {
+   "dark": {
+    "color": "#4C3A3A3A",
+    "final_color": "#4C3A3A3A"
+   }
+  },
+  "winui:themeresources/theme[Default]::LayerFillColorDefaultBrush": {
+   "dark": {
+    "Color": {
+     "id": "winui:themeresources/theme[Default]::LayerFillColorDefault",
+     "ref": "LayerFillColorDefault"
+    },
+    "final_color": "#4C3A3A3A",
+    "type": "SolidColorBrush"
+   }
+  },
   "winui:themeresources/theme[Default]::LayerOnMicaBaseAltFillColorDefault": {
    "dark": {
     "color": "#733A3A3A",
@@ -5044,6 +5080,13 @@
     "Opacity": "0.36",
     "final_color": "#FF000000",
     "final_opacity": "0.36",
+    "type": "SolidColorBrush"
+   }
+  },
+  "winui:themeresources/theme[Default]::SystemControlTransparentBrush": {
+   "dark": {
+    "Color": "#00FFFFFF",
+    "final_color": "#00FFFFFF",
     "type": "SolidColorBrush"
    }
   },
@@ -8746,6 +8789,22 @@
     "type": "SolidColorBrush"
    }
   },
+  "winui:themeresources/theme[Light]::LayerFillColorDefault": {
+   "light": {
+    "color": "#80FFFFFF",
+    "final_color": "#80FFFFFF"
+   }
+  },
+  "winui:themeresources/theme[Light]::LayerFillColorDefaultBrush": {
+   "light": {
+    "Color": {
+     "id": "winui:themeresources/theme[Light]::LayerFillColorDefault",
+     "ref": "LayerFillColorDefault"
+    },
+    "final_color": "#80FFFFFF",
+    "type": "SolidColorBrush"
+   }
+  },
   "winui:themeresources/theme[Light]::LayerOnMicaBaseAltFillColorDefault": {
    "light": {
     "color": "#B3FFFFFF",
@@ -9354,6 +9413,13 @@
     "Opacity": "0.14",
     "final_color": "#FF000000",
     "final_opacity": "0.14",
+    "type": "SolidColorBrush"
+   }
+  },
+  "winui:themeresources/theme[Light]::SystemControlTransparentBrush": {
+   "light": {
+    "Color": "#00FFFFFF",
+    "final_color": "#00FFFFFF",
     "type": "SolidColorBrush"
    }
   },
@@ -12266,6 +12332,10 @@
     "src/Files.App/Views/Properties/GeneralPage.xaml": {
      "licence": "MIT",
      "sha256": "89b97c13aeeffd08cd2e5afe4f4847e1560d88b8150a3b149eb69f207fc6b36c"
+    },
+    "src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+     "licence": "MIT",
+     "sha256": "e5028966fd6f639365835f7a9ff2a56aca6c27649ab08b3cf64c1d6bc6cece25"
     }
    },
    "revision": "802ee6831f6882880c5d0613ddab67bd17d3965f"
@@ -22789,6 +22859,38 @@
    },
    "target_type": "TextBlock"
   },
+  "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BaseTextBlockStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "setters": {
+    "FontFamily": {
+     "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+     "ref": "ContentControlThemeFontFamily"
+    },
+    "FontSize": {
+     "dark": "winui:themeresources::BodyTextBlockFontSize",
+     "kind": "StaticResource",
+     "light": "winui:themeresources::BodyTextBlockFontSize",
+     "ref": "BodyTextBlockFontSize"
+    },
+    "FontWeight": {
+     "literal": "SemiBold"
+    },
+    "LineStackingStrategy": {
+     "literal": "MaxHeight"
+    },
+    "TextLineBounds": {
+     "literal": "Full"
+    },
+    "TextTrimming": {
+     "literal": "CharacterEllipsis"
+    },
+    "TextWrapping": {
+     "literal": "Wrap"
+    }
+   },
+   "target_type": "TextBlock"
+  },
   "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BodyStrongTextBlockStyle @ files:src/Files.App/UserControls/StatusCenter/StatusCenter.xaml": {
    "based_on": "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BaseTextBlockStyle @ files:src/Files.App/UserControls/StatusCenter/StatusCenter.xaml",
    "setters": {},
@@ -22897,6 +22999,21 @@
   },
   "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.CaptionTextBlockStyle @ files:src/Files.App/Views/MainPage.xaml": {
    "based_on": "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BaseTextBlockStyle @ files:src/Files.App/Views/MainPage.xaml",
+   "setters": {
+    "FontSize": {
+     "dark": "winui:themeresources::CaptionTextBlockFontSize",
+     "kind": "StaticResource",
+     "light": "winui:themeresources::CaptionTextBlockFontSize",
+     "ref": "CaptionTextBlockFontSize"
+    },
+    "FontWeight": {
+     "literal": "Normal"
+    }
+   },
+   "target_type": "TextBlock"
+  },
+  "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.CaptionTextBlockStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "based_on": "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BaseTextBlockStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml",
    "setters": {
     "FontSize": {
      "dark": "winui:themeresources::CaptionTextBlockFontSize",
@@ -25800,6 +25917,53 @@
     }
    },
    "target_type": "ContentPresenter"
+  },
+  "winui:framework::type:Frame @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "setters": {
+    "HorizontalContentAlignment": {
+     "literal": "Stretch"
+    },
+    "IsTabStop": {
+     "literal": "False"
+    },
+    "VerticalContentAlignment": {
+     "literal": "Stretch"
+    }
+   },
+   "target_type": "Frame",
+   "template": {
+    "parts": [
+     {
+      "looks": {
+       "Background": {
+        "binding": "{TemplateBinding Background}"
+       },
+       "BorderBrush": {
+        "binding": "{TemplateBinding BorderBrush}"
+       },
+       "BorderThickness": {
+        "binding": "{TemplateBinding BorderThickness}"
+       },
+       "CornerRadius": {
+        "binding": "{TemplateBinding CornerRadius}"
+       },
+       "HorizontalContentAlignment": {
+        "binding": "{TemplateBinding HorizontalContentAlignment}"
+       },
+       "Padding": {
+        "binding": "{TemplateBinding Padding}"
+       },
+       "VerticalContentAlignment": {
+        "binding": "{TemplateBinding VerticalContentAlignment}"
+       }
+      },
+      "name": null,
+      "path": "ControlTemplate/ContentPresenter[1]",
+      "type": "ContentPresenter"
+     }
+    ],
+    "target_type": "Frame"
+   }
   },
   "winui:framework::type:GridView @ files:src/Files.App/Views/Layouts/GridLayoutPage.xaml": {
    "setters": {
@@ -36560,6 +36724,184 @@
     "target_type": "Button"
    }
   },
+  "winui:themeresources::AccentButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "setters": {
+    "Background": {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBackground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBackground",
+     "ref": "AccentButtonBackground"
+    },
+    "BackgroundSizing": {
+     "literal": "OuterBorderEdge"
+    },
+    "BorderBrush": {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrush",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrush",
+     "ref": "AccentButtonBorderBrush"
+    },
+    "CornerRadius": {
+     "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+     "ref": "ControlCornerRadius"
+    },
+    "Foreground": {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonForeground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::AccentButtonForeground",
+     "ref": "AccentButtonForeground"
+    }
+   },
+   "target_type": "Button",
+   "template": {
+    "parts": [
+     {
+      "looks": {
+       "Background": {
+        "binding": "{TemplateBinding Background}"
+       },
+       "BorderBrush": {
+        "binding": "{TemplateBinding BorderBrush}"
+       },
+       "BorderThickness": {
+        "binding": "{TemplateBinding BorderThickness}"
+       },
+       "CornerRadius": {
+        "binding": "{TemplateBinding CornerRadius}"
+       },
+       "Foreground": {
+        "binding": "{TemplateBinding Foreground}"
+       },
+       "HorizontalContentAlignment": {
+        "binding": "{TemplateBinding HorizontalContentAlignment}"
+       },
+       "Padding": {
+        "binding": "{TemplateBinding Padding}"
+       },
+       "VerticalContentAlignment": {
+        "binding": "{TemplateBinding VerticalContentAlignment}"
+       }
+      },
+      "name": "ContentPresenter",
+      "path": "ControlTemplate/ContentPresenter[1]",
+      "type": "ContentPresenter"
+     }
+    ],
+    "states": {
+     "CommonStates": {
+      "Disabled": [
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBackgroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBackgroundDisabled",
+         "ref": "AccentButtonBackgroundDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrushDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrushDisabled",
+         "ref": "AccentButtonBorderBrushDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonForegroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonForegroundDisabled",
+         "ref": "AccentButtonForegroundDisabled"
+        }
+       }
+      ],
+      "Normal": [],
+      "PointerOver": [
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBackgroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBackgroundPointerOver",
+         "ref": "AccentButtonBackgroundPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrushPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrushPointerOver",
+         "ref": "AccentButtonBorderBrushPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonForegroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonForegroundPointerOver",
+         "ref": "AccentButtonForegroundPointerOver"
+        }
+       }
+      ],
+      "Pressed": [
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBackgroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBackgroundPressed",
+         "ref": "AccentButtonBackgroundPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrushPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrushPressed",
+         "ref": "AccentButtonBorderBrushPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonForegroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonForegroundPressed",
+         "ref": "AccentButtonForegroundPressed"
+        }
+       }
+      ]
+     }
+    },
+    "target_type": "Button"
+   }
+  },
   "winui:themeresources::BaseTextBlockStyle @ files:src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": {
    "setters": {
     "FontFamily": {
@@ -42238,6 +42580,482 @@
          "dark": "files:src/Files.App/Views/Properties/GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundPointerOver",
          "kind": "ThemeResource",
          "light": "files:src/Files.App/Views/Properties/GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundPointerOver",
+         "ref": "ButtonBackgroundPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushPointerOver",
+         "ref": "ButtonBorderBrushPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundPointerOver",
+         "ref": "ButtonForegroundPointerOver"
+        }
+       }
+      ],
+      "Pressed": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "Pressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundPressed",
+         "ref": "ButtonBackgroundPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushPressed",
+         "ref": "ButtonBorderBrushPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundPressed",
+         "ref": "ButtonForegroundPressed"
+        }
+       }
+      ]
+     }
+    },
+    "target_type": "Button"
+   }
+  },
+  "winui:themeresources::DefaultButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "setters": {
+    "Background": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBackground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBackground",
+     "ref": "ButtonBackground"
+    },
+    "BackgroundSizing": {
+     "literal": "InnerBorderEdge"
+    },
+    "BorderBrush": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBorderBrush",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBorderBrush",
+     "ref": "ButtonBorderBrush"
+    },
+    "BorderThickness": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBorderThemeThickness",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBorderThemeThickness",
+     "ref": "ButtonBorderThemeThickness"
+    },
+    "CornerRadius": {
+     "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+     "ref": "ControlCornerRadius"
+    },
+    "FocusVisualMargin": {
+     "literal": "-3"
+    },
+    "FontFamily": {
+     "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+     "ref": "ContentControlThemeFontFamily"
+    },
+    "FontSize": {
+     "dark": "winui:framework/theme[Default]::ControlContentThemeFontSize",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ControlContentThemeFontSize",
+     "ref": "ControlContentThemeFontSize"
+    },
+    "FontWeight": {
+     "literal": "Normal"
+    },
+    "Foreground": {
+     "dark": "winui:themeresources/theme[Default]::ButtonForeground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonForeground",
+     "ref": "ButtonForeground"
+    },
+    "HorizontalAlignment": {
+     "literal": "Left"
+    },
+    "Padding": {
+     "dark": "winui:themeresources::ButtonPadding",
+     "kind": "StaticResource",
+     "light": "winui:themeresources::ButtonPadding",
+     "ref": "ButtonPadding"
+    },
+    "UseSystemFocusVisuals": {
+     "dark": "winui:themeresources/theme[Default]::UseSystemFocusVisuals",
+     "kind": "StaticResource",
+     "light": "winui:themeresources/theme[Light]::UseSystemFocusVisuals",
+     "ref": "UseSystemFocusVisuals"
+    },
+    "VerticalAlignment": {
+     "literal": "Center"
+    }
+   },
+   "target_type": "Button",
+   "template": {
+    "parts": [
+     {
+      "looks": {
+       "Background": {
+        "binding": "{TemplateBinding Background}"
+       },
+       "BorderBrush": {
+        "binding": "{TemplateBinding BorderBrush}"
+       },
+       "BorderThickness": {
+        "binding": "{TemplateBinding BorderThickness}"
+       },
+       "CornerRadius": {
+        "binding": "{TemplateBinding CornerRadius}"
+       },
+       "Foreground": {
+        "binding": "{TemplateBinding Foreground}"
+       },
+       "HorizontalContentAlignment": {
+        "binding": "{TemplateBinding HorizontalContentAlignment}"
+       },
+       "Padding": {
+        "binding": "{TemplateBinding Padding}"
+       },
+       "VerticalContentAlignment": {
+        "binding": "{TemplateBinding VerticalContentAlignment}"
+       }
+      },
+      "name": "ContentPresenter",
+      "path": "ControlTemplate/ContentPresenter[1]",
+      "type": "ContentPresenter"
+     }
+    ],
+    "states": {
+     "CommonStates": {
+      "Disabled": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "Normal"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundDisabled",
+         "ref": "ButtonBackgroundDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushDisabled",
+         "ref": "ButtonBorderBrushDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundDisabled",
+         "ref": "ButtonForegroundDisabled"
+        }
+       }
+      ],
+      "Normal": [],
+      "PointerOver": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "PointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundPointerOver",
+         "ref": "ButtonBackgroundPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushPointerOver",
+         "ref": "ButtonBorderBrushPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundPointerOver",
+         "ref": "ButtonForegroundPointerOver"
+        }
+       }
+      ],
+      "Pressed": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "Pressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundPressed",
+         "ref": "ButtonBackgroundPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushPressed",
+         "ref": "ButtonBorderBrushPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundPressed",
+         "ref": "ButtonForegroundPressed"
+        }
+       }
+      ]
+     }
+    },
+    "target_type": "Button"
+   }
+  },
+  "winui:themeresources::DefaultButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]": {
+   "setters": {
+    "Background": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBackground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBackground",
+     "ref": "ButtonBackground"
+    },
+    "BackgroundSizing": {
+     "literal": "InnerBorderEdge"
+    },
+    "BorderBrush": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBorderBrush",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBorderBrush",
+     "ref": "ButtonBorderBrush"
+    },
+    "BorderThickness": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBorderThemeThickness",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBorderThemeThickness",
+     "ref": "ButtonBorderThemeThickness"
+    },
+    "CornerRadius": {
+     "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+     "ref": "ControlCornerRadius"
+    },
+    "FocusVisualMargin": {
+     "literal": "-3"
+    },
+    "FontFamily": {
+     "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+     "ref": "ContentControlThemeFontFamily"
+    },
+    "FontSize": {
+     "dark": "winui:framework/theme[Default]::ControlContentThemeFontSize",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ControlContentThemeFontSize",
+     "ref": "ControlContentThemeFontSize"
+    },
+    "FontWeight": {
+     "literal": "Normal"
+    },
+    "Foreground": {
+     "dark": "winui:themeresources/theme[Default]::ButtonForeground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonForeground",
+     "ref": "ButtonForeground"
+    },
+    "HorizontalAlignment": {
+     "literal": "Left"
+    },
+    "Padding": {
+     "dark": "winui:themeresources::ButtonPadding",
+     "kind": "StaticResource",
+     "light": "winui:themeresources::ButtonPadding",
+     "ref": "ButtonPadding"
+    },
+    "UseSystemFocusVisuals": {
+     "dark": "winui:themeresources/theme[Default]::UseSystemFocusVisuals",
+     "kind": "StaticResource",
+     "light": "winui:themeresources/theme[Light]::UseSystemFocusVisuals",
+     "ref": "UseSystemFocusVisuals"
+    },
+    "VerticalAlignment": {
+     "literal": "Center"
+    }
+   },
+   "target_type": "Button",
+   "template": {
+    "parts": [
+     {
+      "looks": {
+       "Background": {
+        "binding": "{TemplateBinding Background}"
+       },
+       "BorderBrush": {
+        "binding": "{TemplateBinding BorderBrush}"
+       },
+       "BorderThickness": {
+        "binding": "{TemplateBinding BorderThickness}"
+       },
+       "CornerRadius": {
+        "binding": "{TemplateBinding CornerRadius}"
+       },
+       "Foreground": {
+        "binding": "{TemplateBinding Foreground}"
+       },
+       "HorizontalContentAlignment": {
+        "binding": "{TemplateBinding HorizontalContentAlignment}"
+       },
+       "Padding": {
+        "binding": "{TemplateBinding Padding}"
+       },
+       "VerticalContentAlignment": {
+        "binding": "{TemplateBinding VerticalContentAlignment}"
+       }
+      },
+      "name": "ContentPresenter",
+      "path": "ControlTemplate/ContentPresenter[1]",
+      "type": "ContentPresenter"
+     }
+    ],
+    "states": {
+     "CommonStates": {
+      "Disabled": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "Normal"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundDisabled",
+         "kind": "ThemeResource",
+         "light": "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundDisabled",
+         "ref": "ButtonBackgroundDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBorderBrushDisabled",
+         "kind": "ThemeResource",
+         "light": "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBorderBrushDisabled",
+         "ref": "ButtonBorderBrushDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundDisabled",
+         "ref": "ButtonForegroundDisabled"
+        }
+       }
+      ],
+      "Normal": [],
+      "PointerOver": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "PointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundPointerOver",
          "ref": "ButtonBackgroundPointerOver"
         }
        },
@@ -67238,6 +68056,16 @@
    "setters": {},
    "target_type": "Button"
   },
+  "winui:themeresources::type:Button @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "based_on": "winui:themeresources::DefaultButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml",
+   "setters": {},
+   "target_type": "Button"
+  },
+  "winui:themeresources::type:Button @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]": {
+   "based_on": "winui:themeresources::DefaultButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]",
+   "setters": {},
+   "target_type": "Button"
+  },
   "winui:themeresources::type:CheckBox @ files:src/Files.App/Dialogs/FilesystemOperationDialog.xaml": {
    "based_on": "winui:themeresources::DefaultCheckBoxStyle @ files:src/Files.App/Dialogs/FilesystemOperationDialog.xaml",
    "setters": {},
@@ -67530,15 +68358,15 @@
    "HomePage": 245,
    "MainPage": 125,
    "NavigationToolbar": 167,
-   "Properties": 198,
+   "Properties": 230,
    "Sidebar": 268,
    "StatusBar": 146,
    "StatusCenter": 61,
    "TabBar": 38,
    "Toolbar": 717
   },
-  "resources_resolved": 1713,
-  "styles": 293,
+  "resources_resolved": 1721,
+  "styles": 301,
   "unresolved_keys": 10,
   "unresolved_references": 30
  },
@@ -88102,6 +88930,729 @@
   "Properties": {
    "elements": [
     {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]",
+     "looks": {
+      "Background": {
+       "from": "local",
+       "value": {
+        "dark": "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.BackgroundBrush",
+        "kind": "ThemeResource",
+        "light": "files:src/Files.App/App.xaml/merged[6]/theme[Light]::App.Theme.BackgroundBrush",
+        "ref": "App.Theme.BackgroundBrush"
+       }
+      }
+     },
+     "type": "Files.App.ViewModels.Properties.BasePropertiesPage"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/vm:BasePropertiesPage.Resources[1]/ResourceDictionary[1]",
+     "type": "ResourceDictionary"
+    },
+    {
+     "grid": {
+      "rows": [
+       {
+        "Height": {
+         "literal": "36"
+        }
+       },
+       {
+        "Height": {
+         "literal": "*"
+        }
+       }
+      ]
+     },
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]",
+     "name": "RootGrid",
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid.RowDefinitions[1]/RowDefinition[1]",
+     "looks": {
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "36"
+       }
+      }
+     },
+     "type": "RowDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid.RowDefinitions[1]/RowDefinition[2]",
+     "looks": {
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "*"
+       }
+      }
+     },
+     "type": "RowDefinition"
+    },
+    {
+     "grid": {
+      "columns": [
+       {
+        "Width": {
+         "literal": "Auto"
+        }
+       },
+       {
+        "Width": {
+         "literal": "*"
+        }
+       }
+      ]
+     },
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]",
+     "name": "TitlebarArea",
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Grid.ColumnDefinitions[1]/ColumnDefinition[1]",
+     "looks": {
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "Auto"
+       }
+      }
+     },
+     "type": "ColumnDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Grid.ColumnDefinitions[1]/ColumnDefinition[2]",
+     "looks": {
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "*"
+       }
+      }
+     },
+     "type": "ColumnDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]",
+     "looks": {
+      "Background": {
+       "from": "local",
+       "value": {
+        "literal": "Transparent"
+       }
+      },
+      "BorderBrush": {
+       "from": "local",
+       "value": {
+        "literal": "Transparent"
+       }
+      },
+      "BorderThickness": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonBorderThemeThickness",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonBorderThemeThickness",
+        "ref": "ButtonBorderThemeThickness"
+       }
+      },
+      "CornerRadius": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+        "ref": "ControlCornerRadius"
+       }
+      },
+      "FontFamily": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+        "ref": "ContentControlThemeFontFamily"
+       }
+      },
+      "FontSize": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ControlContentThemeFontSize",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ControlContentThemeFontSize",
+        "ref": "ControlContentThemeFontSize"
+       }
+      },
+      "FontWeight": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Normal"
+       }
+      },
+      "Foreground": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonForeground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonForeground",
+        "ref": "ButtonForeground"
+       }
+      },
+      "Grid.Column": {
+       "from": "local",
+       "value": {
+        "literal": "0"
+       }
+      },
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "32"
+       }
+      },
+      "HorizontalAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Left"
+       }
+      },
+      "Margin": {
+       "from": "local",
+       "value": {
+        "literal": "4,4,0,0"
+       }
+      },
+      "Padding": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources::ButtonPadding",
+        "kind": "StaticResource",
+        "light": "winui:themeresources::ButtonPadding",
+        "ref": "ButtonPadding"
+       }
+      },
+      "VerticalAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Center"
+       }
+      },
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "40"
+       }
+      }
+     },
+     "name": "BackwardNavigationButton",
+     "styles": {
+      "implicit": "winui:themeresources::type:Button @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]"
+     },
+     "type": "Button"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/Button.Resources[1]/ResourceDictionary[1]",
+     "type": "ResourceDictionary"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/Button.Resources[1]/ResourceDictionary[1]/StaticResource[1]",
+     "key": "ButtonBackgroundDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/Button.Resources[1]/ResourceDictionary[1]/StaticResource[2]",
+     "key": "ButtonBorderBrushDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/AnimatedIcon[1]",
+     "name": "BackAnimatedIcon",
+     "type": "AnimatedIcon"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/AnimatedIcon[1]/AnimatedIcon.Source[1]/animatedvisuals:AnimatedBackVisualSource[1]",
+     "type": "Microsoft.UI.Xaml.Controls.AnimatedVisuals.AnimatedBackVisualSource"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/AnimatedIcon[1]/AnimatedIcon.FallbackIconSource[1]/SymbolIconSource[1]",
+     "type": "SymbolIconSource"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Border[1]",
+     "looks": {
+      "Grid.Column": {
+       "from": "local",
+       "value": {
+        "literal": "1"
+       }
+      },
+      "HorizontalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Stretch"
+       }
+      },
+      "VerticalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Stretch"
+       }
+      }
+     },
+     "name": "TitleDragArea",
+     "type": "Border"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Border[1]/TextBlock[1]",
+     "looks": {
+      "FontFamily": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+        "ref": "ContentControlThemeFontFamily"
+       }
+      },
+      "FontSize": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources::CaptionTextBlockFontSize",
+        "kind": "StaticResource",
+        "light": "winui:themeresources::CaptionTextBlockFontSize",
+        "ref": "CaptionTextBlockFontSize"
+       }
+      },
+      "FontWeight": {
+       "from": "style:explicit",
+       "value": {
+        "literal": "Normal"
+       }
+      },
+      "Margin": {
+       "from": "local",
+       "value": {
+        "literal": "4,4,48,0"
+       }
+      },
+      "TextTrimming": {
+       "from": "local",
+       "value": {
+        "literal": "CharacterEllipsis"
+       }
+      },
+      "TextWrapping": {
+       "from": "local",
+       "value": {
+        "literal": "NoWrap"
+       }
+      },
+      "VerticalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Center"
+       }
+      }
+     },
+     "name": "TitlebarFileNameTextBlock",
+     "styles": {
+      "explicit": "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.CaptionTextBlockStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+     },
+     "type": "TextBlock"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Border[1]/TextBlock[1]/Run[1]",
+     "type": "Run"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]",
+     "looks": {
+      "Grid.Row": {
+       "from": "local",
+       "value": {
+        "literal": "1"
+       }
+      },
+      "OpenPaneLength": {
+       "from": "local",
+       "value": {
+        "literal": "200"
+       }
+      }
+     },
+     "name": "PropertiesSidebar",
+     "type": "Files.App.Controls.SidebarView"
+    },
+    {
+     "grid": {
+      "rows": [
+       {
+        "Height": {
+         "literal": "*"
+        }
+       },
+       {
+        "Height": {
+         "literal": "52"
+        }
+       }
+      ]
+     },
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]",
+     "looks": {
+      "Background": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::LayerFillColorDefaultBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::LayerFillColorDefaultBrush",
+        "ref": "LayerFillColorDefaultBrush"
+       }
+      },
+      "BorderBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::CardStrokeColorDefaultBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::CardStrokeColorDefaultBrush",
+        "ref": "CardStrokeColorDefaultBrush"
+       }
+      },
+      "BorderThickness": {
+       "from": "local",
+       "value": {
+        "literal": "1,1,0,0"
+       }
+      },
+      "CornerRadius": {
+       "from": "local",
+       "value": {
+        "literal": "8,0,0,0"
+       }
+      },
+      "Margin": {
+       "from": "local",
+       "value": {
+        "literal": "0,0,-8,0"
+       }
+      }
+     },
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid.RowDefinitions[1]/RowDefinition[1]",
+     "looks": {
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "*"
+       }
+      }
+     },
+     "type": "RowDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid.RowDefinitions[1]/RowDefinition[2]",
+     "looks": {
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "52"
+       }
+      }
+     },
+     "type": "RowDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Frame[1]",
+     "looks": {
+      "HorizontalContentAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Stretch"
+       }
+      },
+      "VerticalContentAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Stretch"
+       }
+      }
+     },
+     "name": "MainContentFrame",
+     "styles": {
+      "implicit": "winui:framework::type:Frame @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+     },
+     "type": "Frame"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid[1]",
+     "looks": {
+      "Background": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::CardBackgroundFillColorSecondaryBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::CardBackgroundFillColorSecondaryBrush",
+        "ref": "CardBackgroundFillColorSecondaryBrush"
+       }
+      },
+      "BorderBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::CardStrokeColorDefaultBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::CardStrokeColorDefaultBrush",
+        "ref": "CardStrokeColorDefaultBrush"
+       }
+      },
+      "BorderThickness": {
+       "from": "local",
+       "value": {
+        "literal": "0,1,0,0"
+       }
+      },
+      "Grid.Row": {
+       "from": "local",
+       "value": {
+        "literal": "1"
+       }
+      }
+     },
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid[1]/StackPanel[1]",
+     "looks": {
+      "HorizontalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Right"
+       }
+      },
+      "Margin": {
+       "from": "local",
+       "value": {
+        "literal": "12,0,12,0"
+       }
+      },
+      "Orientation": {
+       "from": "local",
+       "value": {
+        "literal": "Horizontal"
+       }
+      },
+      "Spacing": {
+       "from": "local",
+       "value": {
+        "literal": "12"
+       }
+      }
+     },
+     "type": "StackPanel"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid[1]/StackPanel[1]/Button[1]",
+     "looks": {
+      "Background": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::AccentButtonBackground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::AccentButtonBackground",
+        "ref": "AccentButtonBackground"
+       }
+      },
+      "BorderBrush": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrush",
+        "ref": "AccentButtonBorderBrush"
+       }
+      },
+      "CornerRadius": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+        "ref": "ControlCornerRadius"
+       }
+      },
+      "Foreground": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::AccentButtonForeground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::AccentButtonForeground",
+        "ref": "AccentButtonForeground"
+       }
+      },
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "96"
+       }
+      }
+     },
+     "name": "SaveChangesButton",
+     "styles": {
+      "explicit": "winui:themeresources::AccentButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+     },
+     "type": "Button"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid[1]/StackPanel[1]/Button[2]",
+     "looks": {
+      "Background": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonBackground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonBackground",
+        "ref": "ButtonBackground"
+       }
+      },
+      "BorderBrush": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonBorderBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonBorderBrush",
+        "ref": "ButtonBorderBrush"
+       }
+      },
+      "BorderThickness": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonBorderThemeThickness",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonBorderThemeThickness",
+        "ref": "ButtonBorderThemeThickness"
+       }
+      },
+      "CornerRadius": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+        "ref": "ControlCornerRadius"
+       }
+      },
+      "FontFamily": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+        "ref": "ContentControlThemeFontFamily"
+       }
+      },
+      "FontSize": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ControlContentThemeFontSize",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ControlContentThemeFontSize",
+        "ref": "ControlContentThemeFontSize"
+       }
+      },
+      "FontWeight": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Normal"
+       }
+      },
+      "Foreground": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonForeground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonForeground",
+        "ref": "ButtonForeground"
+       }
+      },
+      "HorizontalAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Left"
+       }
+      },
+      "Padding": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources::ButtonPadding",
+        "kind": "StaticResource",
+        "light": "winui:themeresources::ButtonPadding",
+        "ref": "ButtonPadding"
+       }
+      },
+      "VerticalAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Center"
+       }
+      },
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "96"
+       }
+      }
+     },
+     "name": "CancelChangesButton",
+     "styles": {
+      "implicit": "winui:themeresources::type:Button @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+     },
+     "type": "Button"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]",
+     "name": "NavigationStates",
+     "type": "VisualStateGroup"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[1]",
+     "name": "Narrow",
+     "state": {
+      "x:Name": "Narrow"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[1]/VisualState.Setters[1]/Setter[1]",
+     "state": {
+      "target": "PropertiesSidebar.DisplayMode",
+      "value": {
+       "literal": "Compact"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[2]",
+     "name": "Wide",
+     "state": {
+      "x:Name": "Wide"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[2]/VisualState.Setters[1]/Setter[1]",
+     "state": {
+      "target": "PropertiesSidebar.DisplayMode",
+      "value": {
+       "literal": "Expanded"
+      }
+     },
+     "type": "Setter"
+    },
+    {
      "id": "src/Files.App/Views/Properties/GeneralPage.xaml#/vm:BasePropertiesPage[1]",
      "type": "Files.App.ViewModels.Properties.BasePropertiesPage"
     },
@@ -93901,6 +95452,7 @@
     }
    ],
    "files": [
+    "src/Files.App/Views/Properties/MainPropertiesPage.xaml",
     "src/Files.App/Views/Properties/GeneralPage.xaml",
     "src/Files.App/Styles/PropertiesStyles.xaml"
    ]

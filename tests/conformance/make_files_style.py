@@ -428,6 +428,13 @@ GRID_ITEM = (
 CENTER = "path:StatusCenter.xaml#/UserControl[1]/Grid[1]"
 GENERAL = "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]"
 PROPERTY_NAME = f"{GENERAL}/Expander[1]/Expander.Content[1]/Grid[1]/TextBlock[1]"
+MAIN_PROPERTIES = "path:MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]"
+PROPERTIES_CARD = f"{MAIN_PROPERTIES}/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]"
+DISK_DETAILS = f"{GENERAL}/Grid[2]"
+RING_TEXT = (
+    f"{DISK_DETAILS}/ProgressRing[1]/ProgressRing.Template[1]/ControlTemplate[1]/Grid[1]/StackPanel[1]/TextBlock[1]"
+)
+ATTRIBUTE_ROWS = f"{GENERAL}/Expander[3]/Expander.Content[1]/Grid[1]"
 PROCESSED = "name:StatusCenterItemProcessedBytesAndProgressTextBlock"
 ELEMENTS: dict[str, Pick] = {
     # MainPage: the window
@@ -737,6 +744,52 @@ ELEMENTS: dict[str, Pick] = {
     "properties-name-size": Pick(PROPERTY_NAME, "FontSize", "Properties"),
     "properties-name-weight": Pick(PROPERTY_NAME, "FontWeight", "Properties"),
     "properties-name-foreground": Pick(PROPERTY_NAME, "Foreground", "Properties"),
+    "properties-name-min-width": Pick(
+        f"{GENERAL}/Grid[1]/Grid.ColumnDefinitions[1]/ColumnDefinition[1]", "MinWidth", "Properties"
+    ),
+    "properties-icon-box-size": Pick(f"{GENERAL}/Grid[1]/Grid[1]", "Width", "Properties"),
+    "properties-icon-box-radius": Pick(f"{GENERAL}/Grid[1]/Grid[1]", "CornerRadius", "Properties"),
+    "properties-icon-box-border-colour": Pick(f"{GENERAL}/Grid[1]/Grid[1]", "BorderBrush", "Properties"),
+    "properties-ring-column": Pick(
+        f"{DISK_DETAILS}/Grid.ColumnDefinitions[1]/ColumnDefinition[1]", "Width", "Properties"
+    ),
+    "properties-ring-size": Pick("name:SpaceUserProgressRing", "Width", "Properties"),
+    "properties-ring-used": Pick("name:SpaceUserProgressRing", "Foreground", "Properties"),
+    "properties-ring-free": Pick("name:SpaceUserProgressRing", "Background", "Properties"),
+    "properties-ring-text-weight": Pick(RING_TEXT, "FontWeight", "Properties"),
+    "properties-swatch-size": Pick(f"{DISK_DETAILS}/StackPanel[1]/Rectangle[1]", "Width", "Properties"),
+    "properties-swatch-margin": Pick(f"{DISK_DETAILS}/StackPanel[1]/Rectangle[1]", "Margin", "Properties"),
+    "properties-swatch-stroke": Pick(f"{DISK_DETAILS}/StackPanel[1]/Rectangle[1]", "Stroke", "Properties"),
+    "properties-legend-weight": Pick(f"{DISK_DETAILS}/StackPanel[1]/TextBlock[1]", "FontWeight", "Properties"),
+    "properties-capacity-padding": Pick("name:PropertiesDriveCapacity", "Padding", "Properties"),
+    "properties-bytes-padding": Pick(f"{DISK_DETAILS}/Button[1]", "Padding", "Properties"),
+    "properties-bytes-icon-size": Pick(f"{DISK_DETAILS}/Button[1]/FontIcon[1]", "FontSize", "Properties"),
+    "properties-attribute-row-spacing": Pick(ATTRIBUTE_ROWS, "RowSpacing", "Properties"),
+    "properties-attribute-divider-colour": Pick(f"{ATTRIBUTE_ROWS}/Border[1]", "Background", "Properties"),
+    "properties-attribute-divider-margin": Pick(f"{ATTRIBUTE_ROWS}/Border[1]", "Margin", "Properties"),
+    # Properties' window (MainPropertiesPage.xaml)
+    "properties-title-height": Pick(
+        f"{MAIN_PROPERTIES}/Grid.RowDefinitions[1]/RowDefinition[1]", "Height", "Properties"
+    ),
+    "properties-back-width": Pick("name:BackwardNavigationButton", "Width", "Properties"),
+    "properties-back-height": Pick("name:BackwardNavigationButton", "Height", "Properties"),
+    "properties-back-margin": Pick("name:BackwardNavigationButton", "Margin", "Properties"),
+    "properties-caption-margin": Pick("name:TitlebarFileNameTextBlock", "Margin", "Properties"),
+    "properties-caption-size": Pick("name:TitlebarFileNameTextBlock", "FontSize", "Properties"),
+    "properties-pane-width": Pick("name:PropertiesSidebar", "OpenPaneLength", "Properties"),
+    "properties-content-background": Pick(PROPERTIES_CARD, "Background", "Properties"),
+    "properties-content-border-colour": Pick(PROPERTIES_CARD, "BorderBrush", "Properties"),
+    "properties-content-border-width": Pick(PROPERTIES_CARD, "BorderThickness", "Properties"),
+    "properties-content-radius": Pick(PROPERTIES_CARD, "CornerRadius", "Properties"),
+    "properties-footer-height": Pick(
+        f"{PROPERTIES_CARD}/Grid.RowDefinitions[1]/RowDefinition[2]", "Height", "Properties"
+    ),
+    "properties-footer-background": Pick(f"{PROPERTIES_CARD}/Grid[1]", "Background", "Properties"),
+    "properties-footer-border-colour": Pick(f"{PROPERTIES_CARD}/Grid[1]", "BorderBrush", "Properties"),
+    "properties-footer-border-width": Pick(f"{PROPERTIES_CARD}/Grid[1]", "BorderThickness", "Properties"),
+    "properties-footer-margin": Pick(f"{PROPERTIES_CARD}/Grid[1]/StackPanel[1]", "Margin", "Properties"),
+    "properties-footer-spacing": Pick(f"{PROPERTIES_CARD}/Grid[1]/StackPanel[1]", "Spacing", "Properties"),
+    "properties-button-width": Pick("name:SaveChangesButton", "Width", "Properties"),
 }
 
 
