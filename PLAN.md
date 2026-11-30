@@ -381,6 +381,12 @@ Progress:
   (`dock/keys.rs`), rendered as Hyprland's own move to `special:minimized` (the binding's command is the token
   `@minimise-focused`, in both implementations' `Bind.render`), so no process starts; proven on nested Hyprland for
   any window, a workspace's last one and a fullscreen one, and not while hyprlock holds the session.
+  Live on the owner's machine (61fbfa9 installed, 2026-11-29): the binding is in Hyprland's `binds`; the dock shows
+  the running badges (kitty, the mGBA overlay, File Explorer) and a minimised File Explorer's tile at the arc's end; a
+  real pointer click on that tile (ydotool, started for the check and stopped after) brought the window back onto the
+  workspace shown (minimised on 5, restored on 6) with the keyboard; File Explorer's own minimise button hid it into
+  the dock. Not provable live: the key itself, because no Super chord sent by `wtype` reaches Hyprland's bindings here
+  (Super+4 neither); the nested test presses it.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
   `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,
