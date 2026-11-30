@@ -242,7 +242,9 @@ def test_a_drop_from_another_app_runs_nothing_and_overwrites_nothing(tmp_path: P
                 (left + 100, top + 100), centre(explorer, name_box(explorer, "tool.sh")), steps=16,
                 before_release=lambda: shoot(explorer, "dnd-outside"),
             )  # fmt: skip
-            assert explorer.wait(lambda: "Conflicting file name" in explorer.titles()), "the clash is asked about"
+            asked = explorer.wait(lambda: "Conflicting file name" in explorer.titles() or marker.exists())
+            assert not marker.exists(), "the program did not run"
+            assert asked, "the clash is asked about"
             shoot(explorer, "dnd-outside-clash")
             assert (explorer.home / "Documents" / "report.txt").read_text() == "quarterly report\n", "not overwritten"
             assert not marker.exists(), "the program did not run"
