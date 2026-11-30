@@ -20,14 +20,15 @@ use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::search::Search;
 use neodesk_explorer_core::sorting::SortSettings;
 
-use neodesk_core::config::Value;
+use neodesk_core::config::{Section, Value};
+use neodesk_explorer_core::columns::{self, ColumnId, ColumnLayout, Location};
 use neodesk_explorer_core::layouts::{Mode, Prefs};
 
 use crate::clock::Clock;
 use crate::model::ItemModel;
 use crate::services::{Services, on_change};
 use crate::strings;
-use crate::views::{self, Columns, RowHost, Tap};
+use crate::views::{self, RowHost, Tap};
 
 /// A search is run again this long after the index or the searched folder last changed (a file created
 /// meanwhile appears in well under a second, AC-FILES-1-5).
@@ -99,8 +100,8 @@ pub struct Dropped {
     pub effect: drop::Effect,
 }
 
-/// The Details view, its columns with the sort option each sets, and which set of columns it shows.
-type Details = (gtk::ColumnView, Vec<(gtk::ColumnViewColumn, SortOption)>, Columns);
+/// The Details view, its columns, the place whose columns it shows, and the columns it was made with.
+type Details = (gtk::ColumnView, views::Made, Location, ColumnLayout);
 /// Where a tab's events go.
 type EventHandler = Box<dyn Fn(&Rc<Tab>, Event)>;
 
@@ -116,6 +117,10 @@ pub struct Tab {
     clock: Rc<Clock>,
     scroller: gtk::ScrolledWindow,
     details: RefCell<Option<Details>>,
+    /// Details' columns (`ColumnsViewModel`, COL-03): the folder's own, or the defaults.
+    columns: Cell<ColumnLayout>,
+    /// The wait before the columns are fitted to the items (`AutoSizeColumnsInDetailsLayout`).
+    auto_fit: RefCell<Option<glib::SourceId>>,
     grid: RefCell<Option<gtk::GridView>>,
     message: gtk::Label,
     /// Details or Grid.
@@ -349,7 +354,7 @@ impl Tab {
                 let whole = crate::dnd::whole_item(&picked);
                 whole.parent().is_some_and(|p| matches!(p.css_name().as_str(), "listview" | "gridview"))
             });
-            if let Some((view, _, _)) = tab.details.borrow().as_ref() {
+            if let Some((view, ..)) = tab.details.borrow().as_ref() {
                 view.set_enable_rubberband(!on_item);
             }
             if let Some(grid) = tab.grid.borrow().as_ref() {
@@ -409,6 +414,8 @@ impl Tab {
             events: RefCell::default(),
             hover: crate::dnd::Hover::default(),
             over_item: Cell::new(false),
+            columns: Cell::default(),
+            auto_fit: RefCell::default(),
             me: RefCell::default(),
         });
         tab.me.replace(Rc::downgrade(&tab));
@@ -474,7 +481,7 @@ impl Tab {
 
     /// The Details or Grid size changed: the views are made again at it, the selection kept and shown.
     pub fn resized(&self) {
-        let kind = self.details.borrow().as_ref().map(|(_, _, kind)| *kind);
+        let kind = self.location();
         self.details.replace(None);
         self.grid.replace(None);
         if let Some(kind) = kind {
@@ -639,14 +646,15 @@ impl Tab {
             Place::Settings => self.show_settings(),
             Place::Folder(uri) => {
                 self.take_folder_prefs(uri);
-                let kind = if place.is_trash() { Columns::RecycleBin } else { Columns::Folder };
+                let kind = if place.is_trash() { Location::RecycleBin } else { Location::Folder };
                 self.use_columns(kind);
                 self.model.set(Vec::new());
                 self.page.set_visible_child_name("folder");
                 self.list(gio::File::for_uri(uri));
             }
             Place::Search { root, query } => {
-                self.use_columns(Columns::Search);
+                self.columns.set(default_columns(&self.services.options()));
+                self.use_columns(Location::Search);
                 self.model.set(Vec::new());
                 self.page.set_visible_child_name("folder");
                 self.search(root, query);
@@ -656,7 +664,7 @@ impl Tab {
 
     fn view_widget(&self) -> Option<gtk::Widget> {
         match self.layout.get() {
-            Layout::Details => self.details.borrow().as_ref().map(|(v, _, _)| v.clone().upcast()),
+            Layout::Details => self.details.borrow().as_ref().map(|(v, ..)| v.clone().upcast()),
             Layout::Grid => self.grid.borrow().as_ref().map(|v| v.clone().upcast()),
         }
     }
@@ -751,11 +759,13 @@ impl Tab {
         view.grab_focus();
     }
 
-    fn use_columns(&self, kind: Columns) {
+    fn use_columns(&self, kind: Location) {
         let Some(me) = self.me.borrow().upgrade() else { return };
-        let current = self.details.borrow().as_ref().map(|(_, _, k)| *k);
-        if current != Some(kind) {
-            let (view, columns) = views::details(&me, &self.selection, kind, self.services.details_size());
+        let layout = self.columns.get();
+        let current = self.details.borrow().as_ref().map(|(_, _, k, l)| (*k, *l));
+        if current != Some((kind, layout)) {
+            let size = self.services.details_size();
+            let (view, columns) = views::details(&me, &self.selection, kind, size, &layout);
             let weak = Rc::downgrade(&me);
             view.connect_activate(move |_, position| {
                 if let Some(tab) = weak.upgrade() {
@@ -770,7 +780,32 @@ impl Tab {
                     }
                 });
             }
-            self.details.replace(Some((view, columns, kind)));
+            let (menu, fit, changed) = (Rc::downgrade(&me), Rc::downgrade(&me), Rc::downgrade(&me));
+            views::header_pointer(
+                &view,
+                &columns,
+                move |widget, x, y| {
+                    if let Some(tab) = menu.upgrade() {
+                        tab.header_menu(widget, x, y);
+                    }
+                },
+                move |id| {
+                    if let Some(tab) = fit.upgrade() {
+                        tab.fit_column(id);
+                        tab.keep_folder_prefs();
+                    }
+                },
+                move || {
+                    // after GTK has finished the drag the button ends
+                    let changed = changed.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Some(tab) = changed.upgrade() {
+                            tab.columns_dragged();
+                        }
+                    });
+                },
+            );
+            self.details.replace(Some((view, columns, kind, layout)));
             self.show_sort_indicator();
         }
         if self.grid.borrow().is_none() {
@@ -792,7 +827,7 @@ impl Tab {
     fn show_view(&self) {
         let shown = self.layout.get();
         self.fit_columns();
-        if let Some((view, _, _)) = self.details.borrow().as_ref() {
+        if let Some((view, ..)) = self.details.borrow().as_ref() {
             view.set_model((shown == Layout::Details).then_some(&self.selection));
         }
         if let Some(view) = self.grid.borrow().as_ref() {
@@ -834,7 +869,7 @@ impl Tab {
             .details
             .borrow()
             .as_ref()
-            .and_then(|(_, columns, _)| columns.iter().find(|(c, _)| *c == column).map(|(_, o)| *o));
+            .and_then(|(_, columns, ..)| columns.iter().find(|(c, _)| *c == column).map(|(_, id)| id.sort()));
         let Some(option) = option else { return };
         let direction = if sorter.primary_sort_order() == gtk::SortType::Ascending {
             SortDirection::Ascending
@@ -857,13 +892,13 @@ impl Tab {
 
     fn show_sort_indicator(&self) {
         let settings = self.model.sort_settings();
-        if let Some((view, columns, _)) = self.details.borrow().as_ref() {
+        if let Some((view, columns, ..)) = self.details.borrow().as_ref() {
             let order = if settings.direction == SortDirection::Ascending {
                 gtk::SortType::Ascending
             } else {
                 gtk::SortType::Descending
             };
-            let column = columns.iter().find(|(_, o)| *o == settings.option).map(|(c, _)| c);
+            let column = columns.iter().find(|(_, id)| id.sort() == settings.option).map(|(c, _)| c);
             view.sort_by_column(column, order);
         }
     }
@@ -916,7 +951,7 @@ impl Tab {
     fn scroll_to(&self, position: u32, flags: gtk::ListScrollFlags) {
         match self.layout.get() {
             Layout::Details => {
-                if let Some((view, _, _)) = self.details.borrow().as_ref() {
+                if let Some((view, ..)) = self.details.borrow().as_ref() {
                     view.scroll_to(position, None, flags, None);
                 }
             }
@@ -1101,6 +1136,7 @@ impl Tab {
 
     fn finished_listing(&self) {
         self.complete.set(true);
+        self.fit_columns_if_wanted();
         self.give_keys();
         self.time_frame(true);
         let wanted = self.select_after.take();
@@ -1529,13 +1565,14 @@ fn sort_option(name: &str) -> SortOption {
 }
 
 /// A layout and sort as a folder's preferences.
-fn prefs_of((layout, sort): (Layout, SortSettings)) -> Prefs {
+fn prefs_of((layout, sort): (Layout, SortSettings), columns: ColumnLayout) -> Prefs {
     Prefs {
         mode: if layout == Layout::Grid { Mode::Grid } else { Mode::Details },
         sort: sort.option as u8,
         descending: sort.direction == SortDirection::Descending,
         alongside: sort.alongside,
         files_first: sort.files_first,
+        columns,
     }
 }
 
@@ -1592,45 +1629,116 @@ pub fn default_view(options: &neodesk_core::config::ExplorerConfig) -> (Layout, 
     (layout, sort)
 }
 
+/// The settings that keep a column's defaults (`LayoutSettingsService`): whether it is shown (Name always is) and its
+/// width.
+const fn column_keys(id: ColumnId) -> (Option<&'static str>, &'static str) {
+    match id {
+        ColumnId::Name => (None, "name_column_width"),
+        ColumnId::Path => (Some("show_path_column"), "path_column_width"),
+        ColumnId::OriginalPath => (Some("show_original_path_column"), "original_path_column_width"),
+        ColumnId::DateDeleted => (Some("show_date_deleted_column"), "date_deleted_column_width"),
+        ColumnId::DateModified => (Some("show_date_column"), "date_modified_column_width"),
+        ColumnId::Type => (Some("show_type_column"), "type_column_width"),
+        ColumnId::Size => (Some("show_size_column"), "size_column_width"),
+    }
+}
+
+/// Details' columns for a folder with none of its own (`LayoutPreferencesItem()`: Settings' show flags, widths and
+/// order).
+#[must_use]
+pub fn default_columns(options: &neodesk_core::config::ExplorerConfig) -> ColumnLayout {
+    let get = |key: &str| options.get(key);
+    let shown = columns::BUILT_IN.map(|id| match column_keys(id).0.and_then(get) {
+        Some(Value::Bool(shown)) => shown,
+        _ => true,
+    });
+    let widths = columns::BUILT_IN.map(|id| match get(column_keys(id).1) {
+        Some(Value::Int(width)) => i32::try_from(width).unwrap_or_else(|_| id.default_width()),
+        _ => id.default_width(),
+    });
+    let order: Vec<ColumnId> = options.column_order.iter().filter_map(|key| ColumnId::from_key(key)).collect();
+    ColumnLayout::new(&order, widths, shown)
+}
+
+/// The settings that make `columns` the defaults (`SetDefaultLayoutPreferences`), where `location`'s columns are
+/// the ones known (`SetLayoutPreferencesForPath` keeps a column hidden at the place, `IsHidden`, as it was). A width
+/// is kept only for a column shown (`LayoutSettingsService`'s width setters).
+fn default_column_settings(columns: &ColumnLayout, location: Option<Location>) -> Vec<(&'static str, Value)> {
+    let mut settings = Vec::new();
+    for id in columns::BUILT_IN {
+        if location.is_some_and(|location| !columns::available(id, location)) {
+            continue;
+        }
+        let (show, width) = column_keys(id);
+        if let Some(show) = show {
+            settings.push((show, Value::Bool(columns.shown(id))));
+        }
+        if columns.shown(id) {
+            settings.push((width, Value::Int(i64::from(columns.width(id)))));
+        }
+    }
+    let order = columns.order().iter().map(|id| id.key().to_owned()).collect();
+    settings.push(("column_order", Value::List(order)));
+    settings
+}
+
+/// Where a folder's preferences are kept: its path, or its URI for a place that has none (the Recycle Bin, as Files
+/// keeps `Shell:RecycleBinFolder`'s).
+fn folder_key(uri: &str) -> std::path::PathBuf {
+    gio::File::for_uri(uri).path().unwrap_or_else(|| uri.into())
+}
+
+/// The header menu's actions: their group, and each action's name.
+const COLUMN_ACTIONS: &str = "columns";
+const FIT_ALL: &str = "fit-all";
+const SET_DEFAULT: &str = "set-default";
+const SHOW_COLUMN: &str = "show-";
+
+/// How long Files waits after the items change before it fits the columns (`AutoFitColumnsIfEnabled`'s debounce).
+const AUTO_FIT_WAIT: Duration = Duration::from_millis(250);
+
 impl Tab {
-    /// The folder at `uri`'s own layout and sort (`LayoutPreferencesManager.GetLayoutPreferencesForPath`): the
-    /// defaults when every folder shares them (`SyncFolderPreferencesAcrossDirectories`) or it has none of its own.
+    /// The folder at `uri`'s own layout, sort and columns (`LayoutPreferencesManager.GetLayoutPreferencesForPath`):
+    /// the defaults when every folder shares them (`SyncFolderPreferencesAcrossDirectories`) or it has none of its
+    /// own.
     fn take_folder_prefs(&self, uri: &str) {
         let prefs = {
             let options = self.services.options();
-            let defaults = prefs_of(default_view(&options));
+            let defaults = prefs_of(default_view(&options), default_columns(&options));
             let own = (!options.sync_folder_preferences)
-                .then(|| gio::File::for_uri(uri).path())
-                .flatten()
+                .then(|| folder_key(uri))
                 .zip(self.services.layouts.as_ref())
                 .and_then(|(path, book)| book.get(&path, defaults));
             own.unwrap_or(defaults)
         };
         let (layout, sort) = view_of(prefs);
         self.layout.set(layout);
+        self.columns.set(prefs.columns);
         if self.model.sort_settings() != sort {
             self.model.resort(sort);
         }
         self.show_sort_indicator();
     }
 
-    /// Keep the layout and sort shown as the folder's own (`SetLayoutPreferencesForPath`), or as every folder's.
+    /// Keep the layout, sort and columns shown as the folder's own (`SetLayoutPreferencesForPath`), or as every
+    /// folder's.
     fn keep_folder_prefs(&self) {
         let Place::Folder(uri) = self.place() else { return };
-        let prefs = prefs_of((self.layout.get(), self.model.sort_settings()));
+        let prefs = prefs_of((self.layout.get(), self.model.sort_settings()), self.columns.get());
         let (sync, defaults) = {
             let options = self.services.options();
-            (options.sync_folder_preferences, prefs_of(default_view(&options)))
+            (options.sync_folder_preferences, prefs_of(default_view(&options), default_columns(&options)))
         };
         if sync {
             // every folder's: Settings' defaults (Path, Original folder and Date deleted are not kept as every folder's)
             let (layout, sort) = view_of(prefs);
-            self.services.set_option("default_layout", &Value::Str(layout_name(layout).to_owned()));
+            let mut settings = vec![
+                ("default_layout", Value::Str(layout_name(layout).to_owned())),
+                ("default_sort_descending", Value::Bool(sort.direction == SortDirection::Descending)),
+            ];
             if let Some(name) = sort_name(sort.option) {
-                self.services.set_option("default_sort", &Value::Str(name.to_owned()));
+                settings.push(("default_sort", Value::Str(name.to_owned())));
             }
-            self.services
-                .set_option("default_sort_descending", &Value::Bool(sort.direction == SortDirection::Descending));
             let priority = if sort.alongside {
                 "together"
             } else if sort.files_first {
@@ -1638,15 +1746,179 @@ impl Tab {
             } else {
                 "folders-first"
             };
-            self.services.set_option("default_sort_priority", &Value::Str(priority.to_owned()));
+            settings.push(("default_sort_priority", Value::Str(priority.to_owned())));
+            settings.extend(default_column_settings(&prefs.columns, self.location()));
+            self.services.set_options(&settings);
             return;
         }
-        let (Some(book), Some(path)) = (self.services.layouts.as_ref(), gio::File::for_uri(&uri).path()) else {
-            return;
-        };
+        let Some(book) = self.services.layouts.as_ref() else { return };
+        let path = folder_key(&uri);
         if let Err(err) = book.set(&path, prefs, defaults) {
             glib::g_warning!("neodesk-explorer", "{}: its layout is not kept: {err}", path.display());
         }
+    }
+
+    /// The place whose columns Details shows.
+    fn location(&self) -> Option<Location> {
+        self.details.borrow().as_ref().map(|(_, _, location, _)| *location)
+    }
+
+    /// The Details size's icon (what the Name column draws besides Files' width of it).
+    fn details_icon(&self) -> i32 {
+        views::DETAILS_SIZES[self.services.details_size().min(views::DETAILS_SIZES.len() - 1)].0
+    }
+
+    /// Details shows `columns` now (a change made in it, or to be made to it): kept as the tab's, and as what the view
+    /// was made with when the view shows them already.
+    fn columns_now(&self, columns: ColumnLayout) {
+        self.columns.set(columns);
+        if let Some((_, _, _, made_with)) = self.details.borrow_mut().as_mut() {
+            *made_with = columns;
+        }
+    }
+
+    /// A divider or a header was dragged (or only clicked): take the widths and order Details shows now
+    /// (`GridSplitter_ManipulationCompleted`, `HeaderGrid_ReorderPointerReleased`).
+    fn columns_dragged(&self) {
+        let icon = self.details_icon();
+        let (before, after, widths) = {
+            let details = self.details.borrow();
+            let Some((view, made, location, _)) = details.as_ref() else { return };
+            views::keep_filler_last(view, made);
+            (self.columns.get().visible(*location), views::shown_order(view, made), views::widths(view, made, icon))
+        };
+        let mut columns = self.columns.get();
+        columns.follow_reorder(&before, &after);
+        // the first column draws the row's padding: a move gives the widths their own again
+        let moved = before != after;
+        if !moved {
+            for (id, width) in widths {
+                columns.set_width(id, width);
+            }
+        }
+        if columns == self.columns.get() {
+            return;
+        }
+        self.columns_now(columns);
+        if moved && let Some((view, made, ..)) = self.details.borrow().as_ref() {
+            views::set_widths(view, made, &columns, icon);
+        }
+        self.keep_folder_prefs();
+    }
+
+    /// Fit the column `id` (`ResizeColumnToFit`), not kept yet.
+    fn fit_column(&self, id: ColumnId) {
+        let items = self.model.all();
+        let width = {
+            let details = self.details.borrow();
+            let Some((view, ..)) = details.as_ref() else { return };
+            views::fit_width(view, id, &items)
+        };
+        let Some(width) = width else { return };
+        let mut columns = self.columns.get();
+        columns.set_width(id, width);
+        self.columns_now(columns);
+        if let Some((view, made, ..)) = self.details.borrow().as_ref() {
+            views::set_widths(view, made, &columns, self.details_icon());
+        }
+    }
+
+    /// "Size all columns to fit" (`AutoFitColumns`): every column shown, fitted, not kept as the folder's.
+    pub fn fit_all_columns(&self) {
+        let shown = self.location().map(|location| self.columns.get().visible(location)).unwrap_or_default();
+        for id in shown {
+            self.fit_column(id);
+        }
+    }
+
+    /// `AutoFitColumnsIfEnabled`: fit the columns a while after the items changed, when Settings says so
+    /// (`AutoSizeColumnsInDetailsLayout`).
+    fn fit_columns_if_wanted(&self) {
+        if !crate::display::now().fit_columns || self.layout.get() != Layout::Details {
+            return;
+        }
+        if let Some(id) = self.auto_fit.take() {
+            id.remove();
+        }
+        let weak = self.me.borrow().clone();
+        let id = glib::timeout_add_local_once(AUTO_FIT_WAIT, move || {
+            if let Some(tab) = weak.upgrade() {
+                tab.auto_fit.replace(None);
+                tab.fit_all_columns();
+            }
+        });
+        self.auto_fit.replace(Some(id));
+    }
+
+    /// Show or hide the column `id` (`SetColumnVisibility`), kept as the folder's.
+    fn show_column(&self, id: ColumnId, shown: bool) {
+        let mut columns = self.columns.get();
+        columns.set_shown(id, shown);
+        if columns == self.columns.get() {
+            return;
+        }
+        self.columns_now(columns);
+        if let Some((view, made, ..)) = self.details.borrow().as_ref() {
+            for (column, _) in made.iter().filter(|(_, made_id)| *made_id == id) {
+                column.set_visible(shown);
+            }
+            views::set_widths(view, made, &columns, self.details_icon());
+        }
+        self.keep_folder_prefs();
+    }
+
+    /// The header's menu (`HeaderGridMenuFlyout`): "Size all columns to fit", a check item for each column the place
+    /// has but Name, in their order, and "Set as default". "More" (other properties' columns) is COL-07's.
+    fn header_menu(&self, widget: &gtk::Widget, x: f64, y: f64) {
+        let Some(location) = self.location() else { return };
+        let Some(me) = self.me.borrow().upgrade() else { return };
+        let actions = gio::SimpleActionGroup::new();
+        let fit = gio::SimpleAction::new(FIT_ALL, None);
+        fit.set_enabled(self.model.len() > 0); // AutoFitColumnsAction.IsExecutable: HasItem
+        let weak = Rc::downgrade(&me);
+        fit.connect_activate(move |_, _| {
+            if let Some(tab) = weak.upgrade() {
+                tab.fit_all_columns();
+            }
+        });
+        actions.add_action(&fit);
+        let toggles = gio::Menu::new();
+        let columns = self.columns.get();
+        for id in columns.menu(location) {
+            let name = format!("{SHOW_COLUMN}{}", id.key().replace('_', "-"));
+            let action = gio::SimpleAction::new_stateful(&name, None, &columns.shown(id).to_variant());
+            let weak = Rc::downgrade(&me);
+            action.connect_activate(move |action, _| {
+                let shown = !action.state().and_then(|s| s.get::<bool>()).unwrap_or(true);
+                action.set_state(&shown.to_variant());
+                if let Some(tab) = weak.upgrade() {
+                    tab.show_column(id, shown);
+                }
+            });
+            actions.add_action(&action);
+            let item = gio::MenuItem::new(Some(views::column(id).title), Some(&format!("{COLUMN_ACTIONS}.{name}")));
+            item.set_attribute_value(crate::menu::CHECK, Some(&crate::menu::TOGGLE.to_variant()));
+            toggles.append_item(&item);
+        }
+        let set_default = gio::SimpleAction::new(SET_DEFAULT, None);
+        let weak = Rc::downgrade(&me);
+        set_default.connect_activate(move |_, _| {
+            if let Some(tab) = weak.upgrade() {
+                let settings = default_column_settings(&tab.columns.get(), None);
+                tab.services.set_options(&settings);
+            }
+        });
+        actions.add_action(&set_default);
+        widget.insert_action_group(COLUMN_ACTIONS, Some(&actions));
+        let menu = gio::Menu::new();
+        let first = gio::Menu::new();
+        first.append(Some(strings::SIZE_ALL_COLUMNS_TO_FIT), Some(&format!("{COLUMN_ACTIONS}.{FIT_ALL}")));
+        menu.append_section(None, &first);
+        menu.append_section(None, &toggles);
+        let last = gio::Menu::new();
+        last.append(Some(strings::SET_AS_DEFAULT), Some(&format!("{COLUMN_ACTIONS}.{SET_DEFAULT}")));
+        menu.append_section(None, &last);
+        crate::menu::popup(&menu, |_, _| None, widget, Some((x, y)));
     }
 
     /// Start in the default layout and order.

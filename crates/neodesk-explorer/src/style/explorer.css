@@ -531,8 +531,14 @@ button.explorer-appbar-labelled:disabled {
   color: var(--TextFillColorTertiaryBrush);
 }
 
-/* The first column's is over the names: after the items' padding (16) and the icon (16), 2 before their own (10). */
-.explorer-details > header > button:first-child {
+/* A title is 2 before its cells' text (10): the first column's after the items' padding (16) too, and Name's after
+   the icon (16), wherever Name is (COL-03: columns are dragged to other places). */
+.explorer-details > header > button:first-child,
+.explorer-details > header > button.explorer-name-title {
+  padding-left: 24px;
+}
+
+.explorer-details > header > button.explorer-name-title:first-child {
   padding-left: 40px;
 }
 

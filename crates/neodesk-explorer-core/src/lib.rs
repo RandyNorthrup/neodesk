@@ -12,6 +12,7 @@ pub mod address;
 pub mod attributes;
 pub mod calendar;
 pub mod cleanup;
+pub mod columns;
 pub mod copy;
 pub mod culture;
 pub mod dates;

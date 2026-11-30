@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: MIT
+// Copyright (c) Files Community
 // Copyright (c) 2026 Randy Northrup
+//
+// Translated from files-community/Files 802ee68: src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs (MIT)
 
-//! The Details and Grid layouts (VIEW-01, VIEW-02, VIEW-05, COL-01, COL-04, COL-05): how a row or a tile shows an
-//! item. Files' `DetailsLayoutPage.xaml` and `GridLayoutPage.xaml` are the structure: Details is a column view with
-//! Name (icon and name), Date modified, Type and Size, plus Original path and Date deleted in the Recycle Bin and
-//! Path in search results; Grid is tiles with a large icon (or the cached thumbnail) over the name.
+//! The Details and Grid layouts (VIEW-01, VIEW-02, VIEW-05, COL-01, COL-03, COL-04, COL-05): how a row or a tile
+//! shows an item. Files' `DetailsLayoutPage.xaml` and `GridLayoutPage.xaml` are the structure: Details is a column
+//! view with Name (icon and name), Date modified, Type and Size, plus Original path and Date deleted in the Recycle Bin
+//! and Path in search results, each shown or hidden, as wide and in the order its folder keeps (COL-03); Grid is tiles
+//! with a large icon (or the cached thumbnail) over the name.
+//!
+//! Files' Icon column is pinned at the row's start; here the icon is part of the Name cell, so it moves with Name
+//! when Name is dragged elsewhere.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use neodesk_explorer_core::columns::{self, ColumnId, ColumnLayout, Location};
 use neodesk_explorer_core::dates::Moment;
 use neodesk_explorer_core::item::Item;
-use neodesk_explorer_core::options::SortOption;
 use neodesk_explorer_core::size;
 use neodesk_explorer_core::thumbnailing::{Request, Shown, Thumbnailing};
 use neodesk_explorer_core::thumbnails::{self, Bucket, Cached};
@@ -60,32 +67,15 @@ pub fn grid_icon(size: usize) -> i32 {
 /// The width the Grid is taken to have before it is sized.
 const GRID_WIDTH_UNSIZED: i32 = 1024;
 
-/// Which columns a folder shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Columns {
-    /// An ordinary folder.
-    Folder,
-    /// The Recycle Bin.
-    RecycleBin,
-    /// Search results.
-    Search,
-}
-
-/// A Details column: its title, what it sorts by, and the text it shows.
+/// A Details column: its title and the text it shows.
 #[derive(Clone, Copy)]
 pub struct Column {
     /// The header.
     pub title: &'static str,
-    /// The sort option its header sets.
-    pub sort: SortOption,
     /// The text of a cell.
     pub text: fn(&Item, Moment) -> String,
     /// The moment a cell's text is of (Unix seconds), for a column of dates.
     pub when: Option<fn(&Item) -> Option<i64>>,
-    /// Whether it takes the spare width.
-    pub expand: bool,
-    /// Its width at first.
-    pub width: i32,
 }
 
 /// Wrap `label`, at any character if it must (a name or a path may be one long word), and never show a character it
@@ -112,84 +102,27 @@ pub fn size_text(item: &Item) -> String {
     }
 }
 
-const NAME_WIDTH: i32 = 280;
-const DATE_WIDTH: i32 = 200;
-const TYPE_WIDTH: i32 = 160;
-const SIZE_WIDTH: i32 = 100;
-const PATH_WIDTH: i32 = 280;
-
-/// The columns of `kind`, in Files' order.
+/// The column `id` (`DetailsLayoutColumnDefinitions.BuiltIn`'s header and text).
 #[must_use]
-pub fn columns(kind: Columns) -> Vec<Column> {
-    let name = Column {
-        title: strings::NAME,
-        sort: SortOption::Name,
-        text: |i, _| crate::display::name(i),
-        when: None,
-        expand: true,
-        width: NAME_WIDTH,
-    };
-    let modified = Column {
-        title: strings::DATE_MODIFIED,
-        sort: SortOption::DateModified,
-        text: |i, now| date(i.modified, now),
-        when: Some(|i| i.modified),
-        expand: false,
-        width: DATE_WIDTH,
-    };
-    let kind_column = Column {
-        title: strings::TYPE,
-        sort: SortOption::FileType,
-        text: |i, _| i.type_name.clone(),
-        when: None,
-        expand: false,
-        width: TYPE_WIDTH,
-    };
-    let size_column = Column {
-        title: strings::SIZE,
-        sort: SortOption::Size,
-        text: |i, _| size_text(i),
-        when: None,
-        expand: false,
-        width: SIZE_WIDTH,
-    };
-    match kind {
-        Columns::Folder => vec![name, modified, kind_column, size_column],
-        Columns::RecycleBin => vec![
-            name,
-            Column {
-                title: strings::ORIGINAL_PATH,
-                sort: SortOption::OriginalFolder,
-                text: |i, _| i.trash.as_ref().map(|t| parent_of(&t.original_path)).unwrap_or_default(),
-                when: None,
-                expand: false,
-                width: PATH_WIDTH,
-            },
-            Column {
-                title: strings::DATE_DELETED,
-                sort: SortOption::DateDeleted,
-                text: |i, now| date(i.trash.as_ref().and_then(|t| t.deleted), now),
-                when: Some(|i| i.trash.as_ref().and_then(|t| t.deleted)),
-                expand: false,
-                width: DATE_WIDTH,
-            },
-            kind_column,
-            size_column,
-        ],
-        Columns::Search => vec![
-            name,
-            Column {
-                title: strings::PATH,
-                sort: SortOption::Path,
-                text: |i, _| i.location.clone(),
-                when: None,
-                expand: false,
-                width: PATH_WIDTH,
-            },
-            modified,
-            kind_column,
-            size_column,
-        ],
+pub fn column(id: ColumnId) -> Column {
+    match id {
+        ColumnId::Name => Column { title: strings::NAME, text: |i, _| crate::display::name(i), when: None },
+        ColumnId::Path => Column { title: strings::PATH, text: |i, _| i.location.clone(), when: None },
+        ColumnId::OriginalPath => Column {
+            title: strings::ORIGINAL_PATH,
+            text: |i, _| i.trash.as_ref().map(|t| parent_of(&t.original_path)).unwrap_or_default(),
+            when: None,
+        },
+        ColumnId::DateDeleted => Column {
+            title: strings::DATE_DELETED,
+            text: |i, now| date(i.trash.as_ref().and_then(|t| t.deleted), now),
+            when: Some(|i| i.trash.as_ref().and_then(|t| t.deleted)),
+        },
+        ColumnId::DateModified => {
+            Column { title: strings::DATE_MODIFIED, text: |i, now| date(i.modified, now), when: Some(|i| i.modified) }
+        }
+        ColumnId::Type => Column { title: strings::TYPE, text: |i, _| i.type_name.clone(), when: None },
+        ColumnId::Size => Column { title: strings::SIZE, text: |i, _| size_text(i), when: None },
     }
 }
 
@@ -419,6 +352,7 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gt
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         cell.add_css_class("explorer-name-cell");
+        cell.set_widget_name(ColumnId::Name.key());
         cell.set_size_request(-1, row_height);
         let image = gtk::Image::new();
         image.set_pixel_size(icon_size);
@@ -526,6 +460,7 @@ fn rename_entry<H: RowHost>(label: &gtk::Label, list_item: &gtk::ListItem, host:
 
 fn text_factory<H: RowHost>(
     host: &Rc<H>,
+    id: ColumnId,
     text: fn(&Item, Moment) -> String,
     when: Option<fn(&Item) -> Option<i64>>,
 ) -> gtk::SignalListItemFactory {
@@ -538,6 +473,7 @@ fn text_factory<H: RowHost>(
         label.set_xalign(0.0); // Files' columns all are, sizes too (DetailsLayoutRowPanel.cs: a TextBlock's default)
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.add_css_class("explorer-detail-cell");
+        label.set_widget_name(id.key()); // which column's it is, for fitting the column (`fit_width`)
         row_gestures(label.upcast_ref(), list_item, &weak, None);
         item_dnd(label.upcast_ref(), list_item, &weak);
         list_item.set_child(Some(&label));
@@ -565,14 +501,33 @@ fn text_factory<H: RowHost>(
     factory
 }
 
-/// A Details view over `selection` with the columns of `kind`, at the Details size `size` (an index of
-/// [`DETAILS_SIZES`]); header clicks only report (the model sorts).
+/// The Details view's columns, each with the column it shows.
+pub type Made = Vec<(gtk::ColumnViewColumn, ColumnId)>;
+
+/// The row's padding before its first cell (`explorer.css`, `DefaultListViewItemStyle`'s 16).
+const ROW_PADDING: i32 = 16;
+/// GTK's grip of a column's divider: half of it each side of the column's end (`gtkcolumnview.c`'s `DRAG_WIDTH`).
+const DIVIDER_GRIP: f64 = 8.0;
+/// The class of the Name column's title (its title is over the names, after the icon).
+const NAME_TITLE: &str = "explorer-name-title";
+
+/// What GTK draws of column `id` besides Files' width of it, when it is the `first` shown: the row's padding, and
+/// in the Name column the icon (Files' Icon column, which is a column of its own there).
+#[must_use]
+pub fn lead(id: ColumnId, first: bool, icon: i32) -> i32 {
+    (if first { ROW_PADDING } else { 0 }) + (if id == ColumnId::Name { icon } else { 0 })
+}
+
+/// A Details view over `selection` with the columns `layout` shows at `location`, at the Details size `size` (an
+/// index of [`DETAILS_SIZES`]); header clicks only report (the model sorts). Every column `location` has is made, in
+/// `layout`'s order, the hidden ones not shown, so showing one is a change of its visibility.
 pub fn details<H: RowHost>(
     host: &Rc<H>,
     selection: &gtk::MultiSelection,
-    kind: Columns,
+    location: Location,
     size: usize,
-) -> (gtk::ColumnView, Vec<(gtk::ColumnViewColumn, SortOption)>) {
+    layout: &ColumnLayout,
+) -> (gtk::ColumnView, Made) {
     let (icon, row) = DETAILS_SIZES[size.min(DETAILS_SIZES.len() - 1)];
     let view = gtk::ColumnView::new(Some(selection.clone()));
     view.add_css_class("explorer-details");
@@ -582,36 +537,252 @@ pub fn details<H: RowHost>(
     view.set_enable_rubberband(true); // RectangleSelection (VIEW-17)
     view.update_property(&[gtk::accessible::Property::Label(strings::DETAILS)]);
     let mut made = Vec::new();
-    let shown = crate::display::now();
-    let (dates, types, sizes) = shown.columns;
-    let wanted = |column: &Column| match column.sort {
-        SortOption::DateModified => dates,
-        SortOption::FileType => types,
-        SortOption::Size => sizes,
-        _ => true,
-    };
-    for (index, column) in columns(kind).into_iter().filter(wanted).enumerate() {
-        let factory =
-            if index == 0 { name_factory(host, icon, row) } else { text_factory(host, column.text, column.when) };
-        let made_column = gtk::ColumnViewColumn::new(Some(column.title), Some(factory));
+    for id in layout.order().into_iter().filter(|id| columns::available(*id, location)) {
+        let definition = column(id);
+        let factory = if id == ColumnId::Name {
+            name_factory(host, icon, row)
+        } else {
+            text_factory(host, id, definition.text, definition.when)
+        };
+        let made_column = gtk::ColumnViewColumn::new(Some(definition.title), Some(factory));
         made_column.set_resizable(true);
-        // fitted, a column is as wide as what it shows (-1: its content's width), the name's too
-        made_column.set_expand(column.expand && !shown.fit_columns);
-        made_column.set_fixed_width(if shown.fit_columns { -1 } else { column.width });
+        made_column.set_visible(layout.shown(id));
         // A sorter makes the header clickable; the order itself is Files' and comes from the model.
         made_column.set_sorter(Some(&gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal)));
         view.append_column(&made_column);
-        made.push((made_column, column.sort));
+        made.push((made_column, id));
     }
-    titles_fill_their_headers(&view);
+    view.append_column(&filler());
+    titles_fill_their_headers(&view, &made);
+    set_widths(&view, &made, layout, icon);
+    keep_widths_within_limits(&view, &made, icon);
     (view, made)
+}
+
+/// The header's place after the columns (`HeaderGrid`'s last `ColumnDefinition`): it takes the width the columns
+/// leave, and GTK lets every column before it be resized (it never resizes its last).
+fn filler() -> gtk::ColumnViewColumn {
+    let column = gtk::ColumnViewColumn::new(None, Some(gtk::SignalListItemFactory::new()));
+    column.set_expand(true);
+    column.set_resizable(false);
+    column
+}
+
+/// The header's place after the columns stays after them when it is dragged elsewhere.
+pub fn keep_filler_last(view: &gtk::ColumnView, made: &Made) {
+    let columns = view.columns();
+    let last = columns.n_items().saturating_sub(1);
+    let filler = columns
+        .iter::<gtk::ColumnViewColumn>()
+        .filter_map(Result::ok)
+        .position(|c| !made.iter().any(|(m, _)| *m == c))
+        .and_then(|at| columns.item(u32::try_from(at).ok()?).and_downcast::<gtk::ColumnViewColumn>());
+    if let Some(filler) = filler
+        && columns.item(last).as_ref() != Some(filler.upcast_ref())
+    {
+        view.insert_column(last, &filler);
+    }
+}
+
+/// The columns, in the order they are in now, each with whether it is shown.
+fn order(view: &gtk::ColumnView, made: &Made) -> Vec<(ColumnId, bool)> {
+    view.columns()
+        .iter::<gtk::ColumnViewColumn>()
+        .filter_map(Result::ok)
+        .filter_map(|c| made.iter().find(|(m, _)| *m == c).map(|(_, id)| (*id, c.is_visible())))
+        .collect()
+}
+
+/// The columns shown, in the order they are shown now.
+#[must_use]
+pub fn shown_order(view: &gtk::ColumnView, made: &Made) -> Vec<ColumnId> {
+    order(view, made).into_iter().filter(|(_, shown)| *shown).map(|(id, _)| id).collect()
+}
+
+/// Give each column its width in `layout`, with what GTK draws besides it ([`lead`]).
+pub fn set_widths(view: &gtk::ColumnView, made: &Made, layout: &ColumnLayout, icon: i32) {
+    let first = shown_order(view, made).first().copied();
+    for (column, id) in made {
+        column.set_fixed_width(layout.width(*id) + lead(*id, first == Some(*id), icon));
+    }
+}
+
+/// The widths the user has given the columns shown (Files' widths: less what GTK draws besides them).
+#[must_use]
+pub fn widths(view: &gtk::ColumnView, made: &Made, icon: i32) -> Vec<(ColumnId, i32)> {
+    let first = shown_order(view, made).first().copied();
+    made.iter()
+        .filter(|(column, _)| column.is_visible())
+        .map(|(column, id)| (*id, column.fixed_width() - lead(*id, first == Some(*id), icon)))
+        .collect()
+}
+
+/// A column dragged wider or narrower than Files lets it be (`MinLength`, `MaxLength`) is kept at the limit.
+fn keep_widths_within_limits(view: &gtk::ColumnView, made: &Made, icon: i32) {
+    for (column, id) in made {
+        let (weak_view, made_now, id) = (view.downgrade(), made.clone(), *id);
+        column.connect_fixed_width_notify(move |column| {
+            let Some(view) = weak_view.upgrade() else { return };
+            let first = shown_order(&view, &made_now).first() == Some(&id);
+            let lead = lead(id, first, icon);
+            let width = column.fixed_width();
+            let within = (width - lead).clamp(columns::MIN_WIDTH, id.max_width()) + lead;
+            if width >= 0 && width != within {
+                column.set_fixed_width(within);
+            }
+        });
+    }
+}
+
+/// What the header's pointer does besides GTK's own (`DetailsLayoutPage.xaml`'s `HeaderGrid`): `menu` at a secondary
+/// click (its `ContextFlyout`), `fit` the column at a double click on its divider (`GridSplitter_DoubleTapped`), and
+/// `changed` once a button is let go, when a divider or a header may have been dragged
+/// (`GridSplitter_ManipulationCompleted`, `HeaderGrid_ReorderPointerReleased`).
+pub fn header_pointer(
+    view: &gtk::ColumnView,
+    made: &Made,
+    menu: impl Fn(&gtk::Widget, f64, f64) + 'static,
+    fit: impl Fn(ColumnId) + 'static,
+    changed: impl Fn() + 'static,
+) {
+    let Some(header) = view.first_child() else { return };
+    // before the titles' own click (a title opens its column's GTK menu on a secondary click)
+    let secondary = gtk::GestureClick::builder()
+        .button(gtk::gdk::BUTTON_SECONDARY)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    secondary.connect_pressed(move |gesture, _, x, y| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        if let Some(widget) = gesture.widget() {
+            menu(&widget, x, y);
+        }
+    });
+    header.add_controller(secondary);
+    // A double press is counted here: GTK's own drag of the divider takes the first press's sequence, which a click
+    // gesture would lose with its count.
+    let raw = gtk::EventControllerLegacy::new();
+    raw.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let last_press: std::cell::Cell<Option<(u32, f64, f64)>> = std::cell::Cell::new(None);
+    let (weak_view, made) = (view.downgrade(), made.clone());
+    raw.connect_event(move |raw, event| {
+        let Some(view) = weak_view.upgrade() else { return glib::Propagation::Proceed };
+        match event.event_type() {
+            gtk::gdk::EventType::ButtonRelease => {
+                let changed = &changed;
+                changed();
+            }
+            gtk::gdk::EventType::ButtonPress
+                if event
+                    .downcast_ref::<gtk::gdk::ButtonEvent>()
+                    .is_some_and(|b| b.button() == gtk::gdk::BUTTON_PRIMARY) =>
+            {
+                let Some((x, y)) = point_in(raw, event) else { return glib::Propagation::Proceed };
+                let settings = view.settings();
+                let (time, distance) = (
+                    u32::try_from(settings.gtk_double_click_time()).unwrap_or_default(),
+                    settings.gtk_double_click_distance(),
+                );
+                let twice = last_press.get().is_some_and(|(at, px, py)| {
+                    event.time().wrapping_sub(at) <= time && (x - px).hypot(y - py) <= f64::from(distance)
+                });
+                last_press.set(if twice { None } else { Some((event.time(), x, y)) });
+                if let Some(id) = twice.then(|| divider_at(&view, &made, x)).flatten() {
+                    fit(id);
+                    return glib::Propagation::Stop; // not a drag of the divider
+                }
+            }
+            _ => {}
+        }
+        glib::Propagation::Proceed
+    });
+    header.add_controller(raw);
+}
+
+/// Where `event` is in the widget of `controller`.
+fn point_in(controller: &gtk::EventControllerLegacy, event: &gtk::gdk::Event) -> Option<(f64, f64)> {
+    let widget = controller.widget()?;
+    let native = widget.native()?;
+    let (x, y) = event.position()?;
+    let (left, top) = native.surface_transform();
+    #[allow(clippy::cast_possible_truncation)] // a point on screen
+    let point = native.compute_point(&widget, &gtk::graphene::Point::new((x - left) as f32, (y - top) as f32))?;
+    Some((f64::from(point.x()), f64::from(point.y())))
+}
+
+/// The header's titles shown, each with its column. A title is known by its text: GTK keeps the header's children
+/// in the order the columns were made, and puts a dragged one last.
+fn titles(view: &gtk::ColumnView, made: &Made) -> Vec<(gtk::Widget, ColumnId)> {
+    let Some(header) = view.first_child() else { return Vec::new() };
+    std::iter::successors(header.first_child(), gtk::Widget::next_sibling)
+        .filter_map(|title| {
+            let text = title_text(&title)?;
+            let (_, id) = made.iter().find(|(column, _)| column.title().as_deref() == Some(text.as_str()))?;
+            Some((title, *id))
+        })
+        .collect()
+}
+
+/// The text of a column's title.
+fn title_text(title: &gtk::Widget) -> Option<String> {
+    let row = title.first_child()?;
+    std::iter::successors(row.first_child(), gtk::Widget::next_sibling)
+        .find_map(|part| part.downcast::<gtk::Label>().ok())
+        .map(|label| label.text().to_string())
+}
+
+/// The column whose divider (its end, in GTK's grip) is at `x` in the header.
+fn divider_at(view: &gtk::ColumnView, made: &Made, x: f64) -> Option<ColumnId> {
+    let header = view.first_child()?;
+    titles(view, made).into_iter().find_map(|(title, id)| {
+        let bounds = title.compute_bounds(&header).filter(|_| title.is_visible())?;
+        let end = f64::from(bounds.x() + bounds.width());
+        ((x - end).abs() <= DIVIDER_GRIP / 2.0).then_some(id)
+    })
+}
+
+/// `ResizeColumnToFit` for column `id` of `view`: its longest text among `items`, and the width of a letter in the
+/// longest of its texts shown (the cells GTK has made); None when there is nothing to fit to.
+#[must_use]
+pub fn fit_width(view: &gtk::ColumnView, id: ColumnId, items: &[Rc<Item>]) -> Option<i32> {
+    let text = column(id).text;
+    let now = Moment::now();
+    let longest = items.iter().map(|item| text(item, now).chars().count()).max()?;
+    // the cells' labels of the column (each cell's child is named after its column)
+    let rows = view.last_child()?;
+    let mut shown: Vec<gtk::Label> = Vec::new();
+    for row in std::iter::successors(rows.first_child(), gtk::Widget::next_sibling) {
+        for cell in std::iter::successors(row.first_child(), gtk::Widget::next_sibling) {
+            let Some(child) = cell.first_child().filter(|c| c.widget_name() == id.key()) else { continue };
+            let label = child.downcast_ref::<gtk::Label>().cloned().or_else(|| name_label(&child));
+            shown.extend(label.filter(|l| !l.text().is_empty()));
+        }
+    }
+    shown.sort_by_key(|label| std::cmp::Reverse(label.text().chars().count()));
+    let per_letter: Vec<f64> = shown
+        .iter()
+        .take(columns::FIT_SAMPLES)
+        .map(|label| {
+            let text = label.text();
+            let (width, _) = label.create_pango_layout(Some(&text)).pixel_size();
+            f64::from(width) / f64::from(u32::try_from(text.chars().count()).unwrap_or(u32::MAX).max(1))
+        })
+        .collect();
+    columns::fit_width(id, longest, &per_letter)
+}
+
+/// The name's label in a Name cell.
+fn name_label(cell: &gtk::Widget) -> Option<gtk::Label> {
+    cell.first_child()?.next_sibling().and_downcast::<gtk::Label>()
 }
 
 /// `DataGridHeader.xaml`: a column's title takes the header's width (its `*` column) and the sort caret its end (an
 /// `Auto` column). GTK's column title packs its text and caret together at the start, the caret touching the text.
-fn titles_fill_their_headers(view: &gtk::ColumnView) {
-    let Some(header) = view.first_child() else { return };
-    for title in std::iter::successors(header.first_child(), gtk::Widget::next_sibling) {
+/// The Name column's title is marked: it is over the names, after the icon.
+fn titles_fill_their_headers(view: &gtk::ColumnView, made: &Made) {
+    for (title, id) in titles(view, made) {
+        if id == ColumnId::Name {
+            title.add_css_class(NAME_TITLE);
+        }
         let Some(row) = title.first_child() else { continue };
         for part in std::iter::successors(row.first_child(), gtk::Widget::next_sibling) {
             part.set_hexpand(part.css_name() != SORT_CARET);
@@ -761,12 +932,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn columns_follow_files_layout_pages() {
-        let titles = |k| columns(k).iter().map(|c| c.title).collect::<Vec<_>>();
-        assert_eq!(titles(Columns::Folder), ["Name", "Date modified", "Type", "Size"]);
-        assert_eq!(titles(Columns::RecycleBin), ["Name", "Original path", "Date deleted", "Type", "Size"]);
-        assert_eq!(titles(Columns::Search), ["Name", "Path", "Date modified", "Type", "Size"]);
+    fn columns_have_files_titles_and_leads() {
+        let titles: Vec<&str> = columns::BUILT_IN.iter().map(|id| column(*id).title).collect();
+        assert_eq!(titles, ["Name", "Path", "Original path", "Date deleted", "Date modified", "Type", "Size"]);
         assert_eq!(parent_of("/home/u/a.txt"), "/home/u");
+        // GTK draws the row's padding in the first column and the icon in Name's, besides Files' width
+        assert_eq!(lead(ColumnId::Name, true, 16), 32);
+        assert_eq!(lead(ColumnId::Name, false, 24), 24);
+        assert_eq!(lead(ColumnId::Size, true, 16), 16);
+        assert_eq!(lead(ColumnId::Size, false, 16), 0);
     }
 
     #[test]

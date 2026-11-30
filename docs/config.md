@@ -156,6 +156,9 @@ the same; a change made here by hand takes effect in File Explorer at once. The 
 | `default_sort_priority` | `"folders-first"` | `folders-first`, `files-first`, `together` | Where folders go among files |
 | `details_auto_size_columns` | `false` | `true`, `false` | Fit Details' columns to their content |
 | `show_size_column`, `show_type_column`, `show_date_column` | `true` | `true`, `false` | Details' Size, Type and Date modified columns |
+| `show_date_deleted_column`, `show_original_path_column`, `show_path_column` | `true` | `true`, `false` | Details' Date deleted and Original path columns (the Recycle Bin) and Path column (search results) |
+| `name_column_width`, `date_modified_column_width`, `type_column_width`, `size_column_width`, `date_deleted_column_width`, `original_path_column_width`, `path_column_width` | `240`, `200`, `140`, `100`, `200`, `200`, `200` | 50 to 800 (Name to 1000; the paths to 500) | Details' column widths for a folder with none of its own (the column header's menu, "Set as default") |
+| `column_order` | `[]` | `name`, `path`, `original_path`, `date_deleted`, `date_modified`, `type`, `size` | Details' column order (empty: Files' order; a column not named goes to its place in it) |
 | `show_file_extensions` | `true` | `true`, `false` | Show extensions for known file types |
 | `show_thumbnails` | `true` | `true`, `false` | Show pictures' thumbnails in place of their icons |
 | `open_files_with_single_click`, `open_folders_with_single_click` | `"touch"` | `never`, `touch`, `mouse`, `always` | When one click (a tap, or a mouse click) opens |
