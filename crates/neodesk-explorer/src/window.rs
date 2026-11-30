@@ -979,6 +979,10 @@ impl Window {
                 if let Some(sidebar) = self.sidebar.borrow().as_ref() {
                     sidebar.show_empty_picture();
                 }
+                // the items' drawings are the other palette's theme's files (`icons::largest`): made again
+                for open in self.tabs.borrow().iter() {
+                    open.tab.resized();
+                }
             }
             Change::History => self.selection_changed(),
             Change::Size => {

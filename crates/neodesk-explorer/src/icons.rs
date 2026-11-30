@@ -77,12 +77,38 @@ fn file_icons(folders: &[PathBuf], light: bool) -> Option<String> {
 thread_local! {
     /// The desktop's icon theme, for the icons of apps.
     static DESKTOP: RefCell<Option<gtk::IconTheme>> = const { RefCell::new(None) };
+    /// The largest drawing found for each icon (by its names), in the file icon theme shown.
+    static LARGEST: RefCell<std::collections::HashMap<String, gio::Icon>> = RefCell::default();
+}
+
+/// The size the largest drawing of a file or folder icon is looked up at: Windows' largest shell icon (`SHIL_JUMBO`).
+const LARGEST_SIZE: i32 = 256;
+
+/// The file icon theme's largest drawing of `icon`, to be drawn at any size: Windows draws its files' and folders'
+/// large icons scaled down, never simplified small ones (the owner, 2026-11-29), where an icon theme has hand-made
+/// 16, 22 and 24 px ones that GTK would choose for a row. An icon the theme does not have stays as it is.
+#[must_use]
+pub fn largest(icon: &gio::Icon) -> gio::Icon {
+    let Some(key) = IconExt::to_string(icon).map(|k| k.to_string()) else { return icon.clone() };
+    if let Some(found) = LARGEST.with_borrow(|known| known.get(&key).cloned()) {
+        return found;
+    }
+    let Some(display) = gtk::gdk::Display::default() else { return icon.clone() };
+    let theme = gtk::IconTheme::for_display(&display);
+    if !theme.has_gicon(icon) {
+        return icon.clone();
+    }
+    let drawing = theme.lookup_by_gicon(icon, LARGEST_SIZE, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty());
+    let found = drawing.file().map_or_else(|| icon.clone(), |file| gio::FileIcon::new(&file).upcast());
+    LARGEST.with_borrow_mut(|known| known.insert(key, found.clone()));
+    found
 }
 
 /// Show files and folders in the Windows 11-style theme, for a light or dark window (File Explorer's palette is its own
 /// choice), in this process only. Without it they are the desktop's, and the log says so.
 pub fn follow_palette(display: &gtk::gdk::Display, light: bool) {
     let settings = gtk::Settings::for_display(display);
+    LARGEST.with_borrow_mut(std::collections::HashMap::clear); // the other palette's theme draws them
     settings.reset_property("gtk-icon-theme-name"); // the desktop's own choice
     let shown = gtk::IconTheme::for_display(display);
     let folders = shown.search_path();

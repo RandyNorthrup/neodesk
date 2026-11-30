@@ -194,7 +194,8 @@ fn parent_of(path: &str) -> String {
     std::path::Path::new(path).parent().map(|p| p.display().to_string()).unwrap_or_default()
 }
 
-/// The theme icon of `item`: a user's own folder's (Documents, Downloads …) for one, as in Windows, else its type's.
+/// The theme icon of `item`: a user's own folder's (Documents, Downloads …) for one, as in Windows, else its type's;
+/// the theme's largest drawing of it, as Windows scales its large icons to every size.
 #[must_use]
 pub fn icon_for(item: &Item) -> gio::Icon {
     // the user's own folders have their own icons in the list too, as Windows' shell gives Files them
@@ -202,7 +203,7 @@ pub fn icon_for(item: &Item) -> gio::Icon {
     let mut names: Vec<&str> = special.flatten().into_iter().collect();
     names.extend(item.icon_names.iter().map(String::as_str));
     names.push(if item.is_dir { "folder" } else { "text-x-generic" });
-    gio::ThemedIcon::from_names(&names).upcast()
+    crate::icons::largest(&gio::ThemedIcon::from_names(&names).upcast())
 }
 
 /// A primary click on a row or tile, let go (Files' `FileList_ItemTapped`).

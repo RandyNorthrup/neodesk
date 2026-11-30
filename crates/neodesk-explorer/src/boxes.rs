@@ -68,6 +68,13 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
                 .and_then(gtk::Image::gicon)
                 .and_downcast::<gio::ThemedIcon>()
                 .map(|icon| icon.names().iter().map(ToString::to_string).collect::<Vec<_>>()),
+            // an image of a file (a theme's largest drawing, `icons::largest`): its path
+            "icon_file": widget
+                .downcast_ref::<gtk::Image>()
+                .and_then(gtk::Image::gicon)
+                .and_downcast::<gio::FileIcon>()
+                .and_then(|icon| icon.file().path())
+                .map(|path| path.display().to_string()),
             "selected": widget.state_flags().contains(gtk::StateFlags::SELECTED),
             "sensitive": widget.is_sensitive(),
         }));

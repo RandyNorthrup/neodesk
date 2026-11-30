@@ -70,5 +70,6 @@ is struck):
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.
-- The contrast test of the file icons (`test_file_icons_can_be_seen_on_both_palettes`) is a strict expected failure:
-  yellow folders and white pages are below 3:1 on light in every Windows-like theme. The owner decides.
+- The file icons' contrast on light: decided by the owner (2026-11-29): Windows' own colours are accepted; the strict
+  expected failure is replaced by `test_file_icons_are_the_large_drawings_at_every_size` (the list draws the theme's
+  largest drawings at every size, as Windows does).

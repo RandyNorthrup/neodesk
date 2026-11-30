@@ -54,6 +54,11 @@ The plan is final. Every decision, one line each:
 - **Q5 Fonts and icons:** Selawik and Fluent UI System Icons by default; the font setting can use another font.
 - **Q6 File icons:** a Windows 11-style icon theme in File Explorer; the rest of the desktop unchanged unless the
   owner asks.
+- **Q6 addendum (owner, 2026-11-29):** "i want the file explorer ui to be like windows so take that as your guide":
+  the list's files and folders are drawn from the theme's largest drawings scaled to every size, as Windows scales its
+  large icons (never the theme's simplified 16/22/24 px ones); Windows' own colours (yellow folders, white pages) are
+  accepted on the light palette. The Layout flyout's switches are Files' "Hidden items" and "File extensions";
+  "Show dot files" is in Settings only.
 - **Q7 Name:** superseded by the branding rule: "File Explorer" everywhere, no attribution or links in the UI.
 - **Q8 Settings:** options in `config.toml` `[explorer]`; state in `$XDG_STATE_HOME/neodesk/explorer/`;
   export/import in Files' JSON format.
@@ -217,7 +222,7 @@ The plan is final. Every decision, one line each:
 | TB-03 | Buttons for the selection type: extract (archives), rotate and set as background (pictures), play all (media), install (fonts, certificates), run (scripts), empty/restore (Recycle Bin) | Optional | `ToolbarSections.cs` | Same contexts; "PowerShell files" become scripts (`.sh`, and `.ps1` if PowerShell is installed); "driver files" have no context (OPS-30) | Emulated |
 | TB-04 | Sort menu (by, direction, folders first / files first / mixed) | Core | `Toolbar.xaml`, `Actions/Display/Sort*.cs` | Same | Direct |
 | TB-05 | Group menu | Optional | `GroupAction.cs` | Same | Direct |
-| TB-06 | Layout menu with a size slider | Core | `LayoutAction.cs` | Same | Direct |
+| TB-06 | Layout menu with a size slider; its switches "Hidden items" and "File extensions" (Q6 addendum) | Core | `LayoutAction.cs`, `Toolbar.xaml` | Same | Direct |
 | TB-07 | Selection menu (select all, invert, clear) | Core | `Actions/Content/Selection/` | Same | Direct |
 | TB-08 | Filter button | Optional | `ToggleFilterHeaderAction.cs` | Same | Direct |
 | TB-09 | Details/preview pane button | Optional | `ToggleInfoPaneAction.cs` | Same | Direct |

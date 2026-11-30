@@ -294,7 +294,10 @@ def list_icon(explorer: Explorer, name: str) -> list[str]:
     screen = Screen(explorer)
     for cell in screen.many("explorer-name-cell"):
         if any(b.data["text"] == name for b in screen.below(cell)):
-            return list(screen.node(cell, "image").data["icon_names"] or [])
+            picture = screen.node(cell, "image").data
+            if picture.get("icon_file"):  # the theme's largest drawing of it (`icons::largest`): its name
+                return [Path(str(picture["icon_file"])).stem]
+            return list(picture["icon_names"] or [])
     return []
 
 
@@ -310,7 +313,7 @@ def test_the_users_own_folders_have_their_own_icons_in_the_list(tmp_path: Path) 
         )
         assert list_icon(explorer, "Documents")[:1] == ["folder-documents"], list_icon(explorer, "Documents")
         assert list_icon(explorer, "Projects")[:1] != ["folder-download"]
-        assert "folder" in list_icon(explorer, "Projects"), "an ordinary folder's is a folder's"
+        assert list_icon(explorer, "Projects")[:1] in (["folder"], ["inode-directory"]), "a plain folder's"
 
 
 def shown_in(explorer: Explorer, folder: Path, title: str) -> str:

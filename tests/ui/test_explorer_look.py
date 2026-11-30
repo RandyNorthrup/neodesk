@@ -54,6 +54,7 @@ ROOT_PICTURE, ROOT_PADDING = 16, (16, 8)
 CHOICE_WIDTH, GAP = 200, 12  # FilesystemOperationDialog.xaml's ComboBoxes and ColumnSpacing
 SEEN = 24  # a line's difference from what it is on (the three channels together) that an eye sees
 FILE_ICONS = "Win11"  # crates/neodesk-explorer/src/icons.rs
+DETAILS_STEPS, SMALLEST_DETAILS_ICON = 5, 16  # views.rs: DETAILS_SIZES
 FILE_ICON_THEMES = Path(os.environ.get("NEODESK_FILE_ICONS", "/usr/share/icons"))  # where the theme is
 KINDS = (
     *(
@@ -80,11 +81,6 @@ KINDS = (
     ),
     *("program.exe", "font.ttf", "disk.iso", "unknown.xyz"),
 )
-GRID_PAGES, GRID_NOTCHES = 4, 5
-ICON_CONTRAST = 3.0  # WCAG 1.4.11, for graphics
-ICON_SEEN = 60  # pixels (of 32 by 32) that have it: an outline or a fill
-ICON_OUTLINE = 0.5  # how much of the icon's width and height what is seen spans
-ICONS_LOOKED_AT = 50
 APPBAR_OPTIONS = 46  # Toolbar.xaml's MinWidth
 HEADER_END = 12  # DataGridHeader.xaml's Button: Padding 12,12,12,0, the sort caret in its last (Auto) column
 HEADER_BEFORE = 2  # a column's title is 8 in (12, and the header's margin of -4), its cells' text 10 in
@@ -853,19 +849,6 @@ def _themed(explorer: Explorer, theme: str) -> bool:
     return any(f"fluent-{theme}" in b["classes"] for b in explorer.boxes())
 
 
-def luminance(colour: Rgb) -> float:
-    """WCAG's relative luminance."""
-    parts = [c / 255 for c in colour]
-    red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
-    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-
-def contrast(a: Rgb, b: Rgb) -> float:
-    """WCAG's contrast ratio."""
-    light, dark = sorted((luminance(a), luminance(b)), reverse=True)
-    return (light + 0.05) / (dark + 0.05)
-
-
 def with_icons(themes: Path, data: Path) -> None:
     """Put the file icon theme, found in ``themes``, where this session's programs find icon themes."""
     (data / "icons").mkdir(parents=True, exist_ok=True)
@@ -909,27 +892,6 @@ def windows_like(home: Path, *, named: bool = True) -> None:
     (folder / "folder").mkdir(exist_ok=True)
     for name in KINDS:
         (folder / name).write_bytes(b"x")
-
-
-def faint(explorer: Explorer, holders: list[tuple[str, Box]]) -> list[str]:
-    """The icons that cannot be told from what is behind them: too little of them is seen, or not their outline."""
-    screen, scale = explorer.shell.screen(), 2
-    wrong = []
-    for name, icon in holders:
-        left, top = origin(explorer, icon.data["window"])
-        size = icon.data["icon_px"] if icon.data["icon_px"] > 0 else icon.w  # in the middle of the widget
-        x, y = left + icon.x + (icon.w - size) / 2, top + icon.y + (icon.h - size) / 2
-        back = screen.at(round((x - 2) * scale), round((y + size / 2) * scale))
-        x0, y0 = round(x * scale), round(y * scale)
-        w = h = round(size * scale)
-        seen = [
-            (x, y) for x in range(w) for y in range(h) if contrast(screen.at(x0 + x, y0 + y), back) >= ICON_CONTRAST
-        ]
-        wide = max((x for x, _ in seen), default=0) - min((x for x, _ in seen), default=0)
-        high = max((y for _, y in seen), default=0) - min((y for _, y in seen), default=0)
-        if len(seen) < ICON_SEEN or wide < w * ICON_OUTLINE or high < h * ICON_OUTLINE:
-            wrong.append(f"{name}: {len(seen)} pixels seen, {wide} by {high} of {w} by {h}")
-    return wrong
 
 
 def plain_theme(data: Path, name: str, colours: dict[str, str]) -> None:
@@ -1058,83 +1020,54 @@ def test_a_home_that_never_named_its_folders_still_has_their_icons(tmp_path: Pat
 
 
 @pytest.mark.skipif(not (FILE_ICON_THEMES / FILE_ICONS).is_dir(), reason="the file icon theme is not installed")
-@pytest.mark.xfail(strict=True, reason="Windows' own colours: yellow folders and white pages; the owner decides")
 @pytest.mark.parametrize("theme", THEMES)
-def test_file_icons_can_be_seen_on_both_palettes(tmp_path: Path, theme: str) -> None:
-    """Every place icons are, in the Windows 11-style theme (Q6)."""
+def test_file_icons_are_the_large_drawings_at_every_size(tmp_path: Path, theme: str) -> None:
+    """Q6 (the owner, 2026-11-29): files and folders are drawn from the theme's largest drawings, at every size.
+
+    Windows scales its large icons down, at the smallest Details size too; the theme's simplified 16, 22 or 24 px
+    drawings are never used.
+
+    Windows' own colours (yellow folders, white pages) stay as they are on the light palette (the owner's choice).
+    """
 
     def chosen(home: Path) -> None:
         with_icons(FILE_ICON_THEMES, tmp_path / "data")
         windows_like(home)
-        (home / "Music" / "note.txt").write_text("there", encoding="utf-8")
 
-    config = "output HEADLESS-1 resolution 2560x1600 scale 2\n"
-    with running(tmp_path, prepare=chosen, sway_config=config) as explorer:
+    with running(tmp_path, prepare=chosen) as explorer:
         wait_title(explorer, "Home")
-        explorer.shell.pointer(1270, 790)
         if theme == "light":
             explorer.key("t", "ctrl-alt")
         assert explorer.wait(lambda: _themed(explorer, theme))
-        wrong: list[str] = []
-        looked = 0
-
-        def look(surface: str, *classes: str) -> None:
-            nonlocal looked
-            s = Screen(explorer)
-            found = []
-            for holder in (holder for cls in classes for holder in s.many(cls)):
-                picture = holder if holder.data["node"] == "image" else s.node(holder, "image")
-                said = next((b.data["text"] for b in s.below(holder) if b.data["text"]), "")
-                view = [
-                    b
-                    for b in s.many("explorer-layout")
-                    if holder.x >= b.x and "Properties" not in holder.data["window"]
-                ]
-                within = view[0] if view and holder.data["depth"] > view[0].data["depth"] else None
-                if within is None or (within.y <= picture.y and picture.bottom <= within.bottom):  # not scrolled out
-                    found.append((f"{surface}: {said or holder.data['classes']}", picture))
-            assert found, surface
-            looked += len(found)
-            wrong.extend(faint(explorer, found))
-
-        look("Home", "explorer-quick-card", "explorer-drive-card")
-        look("the sidebar", "explorer-sidebar-item", "explorer-sidebar-header")
-        look("the breadcrumbs", "explorer-crumb-root")
         explorer.go(explorer.home / "Documents" / "kinds")
         wait_title(explorer, "kinds")
-        assert explorer.wait(lambda: row(explorer, "note.txt") is not None)
         explorer.key("Escape")
-        look("Details", "explorer-name-cell", "explorer-tab-icon")
-        explorer.key("4", "ctrl-shift")
-        assert explorer.wait(lambda: any("explorer-grid-tile" in b["classes"] for b in explorer.boxes()))
-        for _ in range(GRID_PAGES):
-            visible = [b for b in explorer.boxes() if "explorer-grid-picture" in b["classes"]]
-            assert visible
-            look("Grid", "explorer-grid-tile")
-            explorer.shell.pointer(800, 500)
-            explorer.shell.scroll(GRID_NOTCHES)
-            explorer.shell.pointer(1270, 790)
-            time.sleep(SCROLL_ENDS_S)
-        explorer.key("1", "ctrl-shift")
-        assert explorer.wait(lambda: any("explorer-details" in b["classes"] for b in explorer.boxes()))
-        for name in ("note", "folder"):
-            explorer.key("Home")
-            select(explorer, name)
-            explorer.key("Return", "alt")
-            assert explorer.wait(lambda: any(t.endswith("Properties") for t in explorer.titles()))
-            look("Properties", "explorer-properties-head")
-            explorer.key("Escape")
-            assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
-        select(explorer, "note")
-        explorer.key("c", "ctrl")
-        explorer.go(explorer.home / "Music")
-        wait_title(explorer, "Music")
-        explorer.key("v", "ctrl")
-        assert explorer.wait(lambda: "Conflicting file name" in explorer.titles())
-        look("a clash", "explorer-conflict")
-        assert looked >= ICONS_LOOKED_AT
-        listed = "\n".join(wrong)
-        assert not wrong, f"{len(wrong)} of {looked} icons cannot be told from what is behind them:\n{listed}"
+        for size in ("1", "minus"):  # Files' default Details size, then its smallest
+            if size == "minus":
+                for _ in range(DETAILS_STEPS):
+                    explorer.key("-", "ctrl")
+            assert explorer.wait(lambda: len(drawings(explorer)) > len(KINDS) // 2), drawings(explorer)
+            shown = drawings(explorer)
+            theme_folder = FILE_ICONS if theme == "light" else f"{FILE_ICONS}-dark"
+            small = [f"{name}: {path}" for name, (path, _) in shown.items() if Path(path).parent.name != "scalable"]
+            assert not small, "simplified small drawings:\n" + "\n".join(small)
+            others = [f"{name}: {path}" for name, (path, _) in shown.items() if f"/{theme_folder}/" not in path]
+            assert not others, f"not {theme_folder}'s:\n" + "\n".join(others)
+            if shots := os.environ.get("NEODESK_SHOTS"):
+                explorer.shell.save_screen(Path(shots) / f"large-icons-{size}-{theme}.png")
+        assert {px for _, px in drawings(explorer).values()} == {SMALLEST_DETAILS_ICON}, "drawn at the row's size"
+
+
+def drawings(explorer: Explorer) -> dict[str, tuple[str, int]]:
+    """The list's items' drawings: each item's picture's file and the size it is drawn at."""
+    screen = Screen(explorer)
+    found = {}
+    for cell in screen.many("explorer-name-cell"):
+        name = next((b.data["text"] for b in screen.below(cell) if b.data["text"]), "")
+        picture = screen.node(cell, "image").data
+        if name and picture.get("icon_file"):
+            found[name] = (str(picture["icon_file"]), int(picture["icon_px"]))
+    return found
 
 
 @pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
