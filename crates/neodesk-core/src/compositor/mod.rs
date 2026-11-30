@@ -86,14 +86,22 @@ pub struct Window {
     pub workspace: String,
 }
 
-/// The hidden workspace a minimised window waits on (Hyprland has no minimise: NeoDesk emulates it, and the dock, the
-/// switcher and File Explorer find minimised windows by this workspace's name).
+/// The hidden workspace a minimised window waits on (Hyprland has no minimise: NeoDesk emulates it). The dock shows
+/// and restores the windows on it, the switcher leaves them out, and File Explorer minimises its windows onto it.
 pub const MINIMISED_WORKSPACE: &str = "special:minimized";
 
 /// Whether `window` is minimised (on [`MINIMISED_WORKSPACE`]).
 #[must_use]
 pub fn is_minimised(window: &Window) -> bool {
     window.workspace == MINIMISED_WORKSPACE
+}
+
+/// Whether `window` is kept out of sight on a special workspace (a scratchpad such as the owner's Super+G overlay)
+/// rather than minimised: such a window is shown as open nowhere, not in the dock nor the switcher (owner,
+/// 2026-11-29: the overlay "should not show as open anywhere").
+#[must_use]
+pub fn is_hidden_away(window: &Window) -> bool {
+    window.workspace.starts_with("special:") && !is_minimised(window)
 }
 
 /// Compositor operations used by the dock, overlays and Settings.
@@ -121,6 +129,18 @@ pub trait Backend {
     /// # Errors
     /// Not a window the compositor knows, or it refused.
     fn focus_window(&self, window: &Window) -> Result<(), CompositorError>;
+
+    /// Minimise `window` onto [`MINIMISED_WORKSPACE`] (one already minimised stays so).
+    ///
+    /// # Errors
+    /// Not a window the compositor knows, or it refused.
+    fn minimise_window(&self, window: &Window) -> Result<(), CompositorError>;
+
+    /// Bring `window` to the user with the keyboard: a minimised one comes back onto the active workspace.
+    ///
+    /// # Errors
+    /// Not a window the compositor knows, or it refused.
+    fn restore_window(&self, window: &Window) -> Result<(), CompositorError>;
 
     /// The output with keyboard focus (the first enabled one if none reports focus).
     ///

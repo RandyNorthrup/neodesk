@@ -128,6 +128,18 @@ def test_bind_list_replaces(store: tuple[hs.Store, list[str]]) -> None:
     assert Path(s.state_path).exists()
 
 
+def test_minimising_the_focused_window_is_a_move_hyprland_does_itself() -> None:
+    """AC-DOCK-10: Super+M, as the native process binds it, starts no process (the reference renders it the same)."""
+    bind = hs.Bind("SUPER + M", hs.MINIMISE_FOCUSED)
+    assert bind.render() == (
+        'hl.bind("SUPER + M", hl.dsp.window.move({ workspace = "special:minimized", follow = false }))'
+    )
+    assert (
+        hs.Bind("SUPER + M", "neodesk dock toggle").render()
+        == 'hl.bind("SUPER + M", hl.dsp.exec_cmd("neodesk dock toggle"))'
+    )
+
+
 # The screenshot keys (docs/native/screenshots.md), as the native desktop process binds them among NeoDesk's own.
 SCREENSHOT_KEYS = [
     hs.Bind("ALT + SHIFT + SUPER + 3", "neodesk screenshot screen"),

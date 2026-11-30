@@ -292,7 +292,7 @@ mod tests {
             filename: String::new(),
             icon: named(icon),
         };
-        let window = WindowApp { name: "large".to_owned(), icon: named("large") };
+        let window = WindowApp { id: "large.desktop".to_owned(), name: "large".to_owned(), icon: named("large") };
         let snapshot = Snapshot {
             installed: vec![app("large"), app("fine")],
             by_window_class: HashMap::from([("large".to_owned(), window)]),

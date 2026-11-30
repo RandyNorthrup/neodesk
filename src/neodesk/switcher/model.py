@@ -107,9 +107,17 @@ def entry_of(window: Window, apps: dict[str, WindowApp]) -> Entry:
     return Entry(window, app.name, app.icon, workspace, special, search)
 
 
+def shown(windows: list[Window]) -> list[Window]:
+    """The windows shown as open: none kept on a special workspace.
+
+    Owner, 2026-11-29: the Super+G overlay "should not show as open anywhere"; a minimised window waits in the dock.
+    """
+    return [w for w in windows if not w.workspace.startswith(SPECIAL_PREFIX)]
+
+
 def print_lines(windows: list[Window], apps: dict[str, WindowApp]) -> list[str]:
-    """``--print``: one line per window, workspace first."""
-    return [f"{workspace_label(w.workspace)[0]:>4}  {lookup(apps, w).name}  ·  {w.title}" for w in windows]
+    """``--print``: one line per window shown as open, workspace first."""
+    return [f"{workspace_label(w.workspace)[0]:>4}  {lookup(apps, w).name}  ·  {w.title}" for w in shown(windows)]
 
 
 def initial_selection(entries: list[Entry]) -> Entry | None:

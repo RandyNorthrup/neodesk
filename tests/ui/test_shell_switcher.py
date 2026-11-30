@@ -24,8 +24,10 @@ NOTES = "[Desktop Entry]\nType=Application\nName=Notes\nExec=/usr/bin/true\nNoDi
 WINDOWS = [  # (address, stable id, class, initial class, title, workspace), most recently focused first
     ("0x10", "id-browser", "test-browser", "test-browser", "Example page", "1"),
     ("0x20", "id-calc", "", "test-calculator", "Calculator", "2"),
-    ("0x30", "", "NotesApp", "NotesApp", "draft.txt", "special:scratch"),  # no id: it keeps its icon
+    ("0x30", "", "NotesApp", "NotesApp", "draft.txt", "4"),  # no id: it keeps its icon
     ("0x40", "id-other", "unknown-tool", "unknown-tool", "Tool", "3"),
+    ("0x50", "id-hidden", "test-browser", "test-browser", "Hidden page", "special:minimized"),  # waits in the dock
+    ("0x60", "id-gba", "io.mgba.mGBA", "io.mgba.mGBA", "Secret game", "special:gba"),  # the owner's Super+G overlay
 ]
 CARDS = ["Test Browser, Example page", "Calculator, Calculator", "Notes, draft.txt", "unknown-tool, Tool"]
 MONITOR = {
@@ -123,9 +125,12 @@ def test_the_switcher_lists_switches_and_closes(tmp_path: Path) -> None:
         try:
             open_switcher(shell, view="")
             assert wait_for(lambda: cards(shell) == CARDS), "every window, most recent first, named after its app"
+            shown = [name_of(n) for n in shell.tree() if n["showing"]]
+            assert not any("Secret game" in name for name in shown), "a scratchpad's window is shown as open nowhere"
+            assert not shell.showing("Test Browser, Hidden page"), "but a minimised one"
             assert toggled(shell, "Grid"), "grid the first time"
             badges = {name_of(n) for n in shell.tree() if n["showing"] and n["role"] == "label"}
-            assert {"1", "2", "scratch", "3"} <= badges, "workspace badges"
+            assert {"1", "2", "4", "3"} <= badges, "workspace badges"
             assert wait_for(lambda: red_pixels(shell) > 0), "thumbnails fill in"
             assert sorted(record.read_text().split()) == ["id-browser", "id-calc", "id-other"], "one capture per id"
 

@@ -1,9 +1,11 @@
 //! Where the Arc Burst tiles land: on an arc above the orb, All applications at its apex.
 //!
 //! The arc is part of a circle of [`RADIUS_PX`] whose centre lies below the screen, so the tiles form a shallow
-//! rainbow. Pinned apps split around the apex, each side spaced so both halves span the same angle (an odd number
-//! of pins does not tip the arc). The whole arc never spans more than [`ARC_SPREAD_RAD`]; when many apps are pinned
-//! the spacing tightens, and tiles shrink rather than overlap.
+//! rainbow. The apps split around All applications, the first half (rounded up) on its left. Every neighbour is the
+//! same angle apart and the arc is centred over the orb: with an even number of apps All applications is at the apex,
+//! with an odd number it sits half a step beside it (owner, 2026-11-29: even spacing, the arc balanced). The whole
+//! arc never spans more than [`ARC_SPREAD_RAD`]; when many apps are pinned the spacing tightens, and tiles shrink
+//! rather than overlap.
 //!
 //! `spacing` scales the gap between neighbouring tiles: both the gap they keep when there is room and the least gap
 //! they keep before they shrink (1 is the dock's own spacing). `magnification` is how much a tile under the pointer
@@ -81,17 +83,13 @@ pub fn arc(pinned: usize, spacing: f64) -> Result<(Vec<Slot>, usize), LayoutErro
         return Err(LayoutError(format!("the spacing must be positive, not {}", neodesk_core::pyrepr::float(spacing))));
     }
     let left = pinned.div_ceil(2);
-    let right = pinned - left;
     // Full-size tiles want this far between centres; as an angle on the arc:
     let wanted_step = 2.0 * ((TILE_PX + spacing * natural_gap_px()) / (2.0 * RADIUS_PX)).asin();
-    // Both halves span the same angle: as far as the fuller side needs at that spacing, never past the spread.
-    let half_span = (wanted_step * count(left)).min(ARC_SPREAD_RAD / 2.0);
-    let left_step = if left > 0 { half_span / count(left) } else { 0.0 };
-    let right_step = if right > 0 { half_span / count(right) } else { 0.0 };
-    let mut angles: Vec<f64> = (0..left).map(|i| -count(left - i) * left_step).collect();
-    angles.push(0.0);
-    angles.extend((0..right).map(|i| count(i + 1) * right_step));
-    let closest = angles.windows(2).map(|pair| pair[1] - pair[0]).reduce(f64::min).unwrap_or(wanted_step);
+    // One step between all neighbours, never spreading the whole arc past the spread; centred over the orb.
+    let gaps = count(pinned);
+    let step = if pinned > 0 { wanted_step.min(ARC_SPREAD_RAD / gaps) } else { wanted_step };
+    let angles: Vec<f64> = (0..=pinned).map(|i| (count(i) - gaps / 2.0) * step).collect();
+    let closest = step;
     let chord = 2.0 * RADIUS_PX * (closest / 2.0).sin();
     let size = MIN_TILE_PX.max(TILE_PX.min(chord - spacing * TILE_GAP_PX));
     let slots = angles
@@ -164,7 +162,10 @@ mod tests {
         assert!((slots[0].x + slots[4].x).abs() < 1e-9, "the arc does not tip");
         let (odd, apex) = arc(3, 1.0).unwrap();
         assert_eq!(apex, 2);
-        assert!((odd[0].x + odd[3].x).abs() < 1e-9, "an odd number of pins spans the same angle on both sides");
+        assert!((odd[0].x + odd[3].x).abs() < 1e-9, "an odd number of apps is centred over the orb too");
+        let gaps: Vec<f64> = odd.windows(2).map(|p| (p[1].x - p[0].x).hypot(p[1].y - p[0].y)).collect();
+        assert!(gaps.iter().all(|g| (g - gaps[0]).abs() < 1e-9), "every neighbour as far apart: {gaps:?}");
+        assert!(odd[apex].x > 0.0, "All applications half a step right of the apex");
     }
 
     #[test]

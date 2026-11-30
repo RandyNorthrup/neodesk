@@ -4,7 +4,8 @@ Minimise goes through the shared helper (WIN-02, Q17); Mica is drawn from the wa
 (THEME-03, Q4).
 
 Minimise moves the window to Hyprland's hidden ``special:minimized`` workspace (``neodesk-core::compositor``);
-``neodesk explorer`` with nothing to open brings it back where it was, as a taskbar button does. Mica: with a
+``neodesk explorer`` with nothing to open brings it back onto the workspace shown now, as the dock does (owner,
+2026-11-29; ``test_shell_dock_windows.py`` has the dock's side). Mica: with a
 wallpaper red on the left and blue on the right, the backdrop of a floating window on the left is reddish and on the
 right bluish, so it shows the part of the wallpaper behind the window.
 """
@@ -183,10 +184,12 @@ def test_minimise_hides_the_window_and_mica_follows_it(tmp_path: Path) -> None:
         minimised = wait_for(lambda: (c := client(nest)) is not None and c["workspace"]["name"] == MINIMISED)
         windows = [(c["title"], c["workspace"]["name"]) for c in json.loads(nest.hyprctl("-j", "clients"))]
         assert minimised, f"the window went to the hidden workspace: {windows}"
-        # `neodesk explorer` with nothing to open brings it back where it was
+        # `neodesk explorer` with nothing to open brings it back onto the workspace shown now
+        dispatch(nest, "hl.dsp.focus({ workspace = 2 })")
+        assert workspace["name"] != "2", "it was minimised from another workspace"
         socket = nest.runtime_dir / explorer_driver.SOCKET
         ipc.call(socket, ipc.Request("open", {"paths": []}), timeout=explorer_driver.REQUEST_TIMEOUT_S)
-        assert wait_for(lambda: (c := client(nest)) is not None and c["workspace"]["name"] == workspace["name"])
+        assert wait_for(lambda: (c := client(nest)) is not None and c["workspace"]["name"] == "2")
 
 
 GAP = 10

@@ -33,7 +33,7 @@ fn apps() -> HashMap<String, WindowApp> {
         .into_iter()
         .map(|(key, name, icon)| {
             let icon = icon.map(|i| gio::ThemedIcon::new(i).upcast::<gio::Icon>());
-            (key.to_owned(), WindowApp { name: name.to_owned(), icon })
+            (key.to_owned(), WindowApp { id: format!("{key}.desktop"), name: name.to_owned(), icon })
         })
         .collect()
 }

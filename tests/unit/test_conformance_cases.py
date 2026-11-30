@@ -1,6 +1,7 @@
 """The native code's conformance cases still say what the Python reference does (regenerate them otherwise)."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 
 FOLDER = Path(__file__).parents[1] / "conformance"
+SRC = Path(__file__).parents[2] / "src"
 MAKERS = {
     "config_cases.json": "make_config_cases.py",
     "theme_cases.json": "make_theme_cases.py",
@@ -35,7 +37,12 @@ def test_the_cases_match_the_reference(cases: str, maker: str) -> None:
     before = path.read_text(encoding="utf-8")
     try:
         subprocess.run(  # noqa: S603 - this interpreter running the repository's own script
-            [sys.executable, str(FOLDER / maker)], check=True, capture_output=True, timeout=TIMEOUT_S
+            [sys.executable, str(FOLDER / maker)],
+            check=True,
+            capture_output=True,
+            timeout=TIMEOUT_S,
+            # this checkout's reference, not the one an environment shared between checkouts has installed
+            env=os.environ | {"PYTHONPATH": os.pathsep.join(filter(None, [str(SRC), os.environ.get("PYTHONPATH")]))},
         )
         assert path.read_text(encoding="utf-8") == before, f"run tests/conformance/{maker} and commit"
     finally:

@@ -1,7 +1,8 @@
 """Read and act on a running program's accessibility tree, from outside it (one command per run).
 
 Usage (inside the session's environment, with its accessibility bus running):
-    atspi_cli.py PID dump               every node as a JSON line (role, name, states, extents, value, text)
+    atspi_cli.py PID dump               every node as a JSON line (role, name, description, states, extents, value,
+                                        text)
     atspi_cli.py PID act NAME [ROLE]    run the first action ("click") of the showing node called NAME
     atspi_cli.py PID act-after ANCHOR NAME    the same, for the first such node after the one called ANCHOR (a row's
                                         button after the row's title)
@@ -43,6 +44,7 @@ def node(accessible: Atspi.Accessible, depth: int) -> dict[str, object]:
     found: dict[str, object] = {
         "role": accessible.get_role_name(),
         "name": accessible.get_name() or "",
+        "description": accessible.get_description() or "",
         "depth": depth,
         "showing": states.contains(Atspi.StateType.SHOWING),
         "visible": states.contains(Atspi.StateType.VISIBLE),

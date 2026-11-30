@@ -59,9 +59,9 @@ def test_entries_are_searched_by_app_class_title_and_workspace() -> None:
     assert model.matching(entries, "  ") == entries
 
 
-def test_print_lines_put_the_workspace_first() -> None:
+def test_print_lines_put_the_workspace_first_and_leave_out_the_hidden_away() -> None:
     lines = model.print_lines([window("editor", "a.txt", "2"), window("x", "Game", "special:gba")], APPS)
-    assert lines == ["   2  Editor  ·  a.txt", " gba  x  ·  Game"]
+    assert lines == ["   2  Editor  ·  a.txt"], "the Super+G overlay is shown as open nowhere"
 
 
 def test_the_previous_window_starts_selected() -> None:

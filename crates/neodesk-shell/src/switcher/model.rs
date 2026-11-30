@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::Path;
 
-use neodesk_core::compositor::{Monitor, Window};
+use neodesk_core::compositor::{Monitor, Window, is_hidden_away, is_minimised};
 use neodesk_core::desktop_entries::WindowApp;
 
 /// Between cards and rows.
@@ -118,10 +118,11 @@ pub fn lookup<S: BuildHasher>(apps: &HashMap<String, WindowApp, S>, window: &Win
             && let Some(app) = apps.get(browser)
         {
             let name = if window.title.is_empty() { class.clone() } else { window.title.clone() };
-            return WindowApp { name, icon: app.icon.clone() };
+            return WindowApp { id: String::new(), name, icon: app.icon.clone() };
         }
     }
-    WindowApp { name: if class.is_empty() { FALLBACK_APP_NAME.to_owned() } else { class.clone() }, icon: None }
+    let name = if class.is_empty() { FALLBACK_APP_NAME.to_owned() } else { class.clone() };
+    WindowApp { id: String::new(), name, icon: None }
 }
 
 /// `window` labelled for the views.
@@ -131,6 +132,14 @@ pub fn entry_of<S: BuildHasher>(window: &Window, apps: &HashMap<String, WindowAp
     let (workspace, special) = workspace_label(&window.workspace);
     let search = format!("{} {} {} {workspace}", app.name, window.wm_class, window.title).to_lowercase();
     Entry { window: window.clone(), app_name: app.name, icon: app.icon, workspace, special, search }
+}
+
+/// The windows the switcher shows, labelled, in the compositor's order: every window but the minimised ones, which
+/// wait in the dock (owner, 2026-11-29; choosing one opened the hidden workspace they wait on), and those kept on a
+/// special workspace, which are shown as open nowhere (the owner's Super+G overlay).
+#[must_use]
+pub fn entries_of<S: BuildHasher>(windows: &[Window], apps: &HashMap<String, WindowApp, S>) -> Vec<Entry> {
+    windows.iter().filter(|w| !is_minimised(w) && !is_hidden_away(w)).map(|w| entry_of(w, apps)).collect()
 }
 
 /// The window you were on before (the second most recent), so opening and pressing Enter switches back.
@@ -307,4 +316,33 @@ pub fn saved_view(state_dir: &Path) -> std::io::Result<View> {
 pub fn save_view(state_dir: &Path, view: View) -> std::io::Result<()> {
     std::fs::create_dir_all(state_dir)?;
     std::fs::write(state_dir.join(VIEW_FILE), view.name())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(address: &str, workspace: &str) -> Window {
+        Window {
+            address: address.to_owned(),
+            stable_id: String::new(),
+            wm_class: "app".to_owned(),
+            initial_class: "app".to_owned(),
+            title: address.to_owned(),
+            workspace: workspace.to_owned(),
+        }
+    }
+
+    #[test]
+    fn minimised_and_hidden_away_windows_are_left_out_and_the_rest_keep_their_order() {
+        let windows = [
+            window("0x1", "2"),
+            window("0x2", neodesk_core::compositor::MINIMISED_WORKSPACE),
+            window("0x3", "special:gba"),
+            window("0x4", "1"),
+        ];
+        let shown: Vec<String> =
+            entries_of(&windows, &HashMap::<String, WindowApp>::new()).into_iter().map(|e| e.window.address).collect();
+        assert_eq!(shown, ["0x1", "0x4"], "the Super+G overlay is shown as open nowhere");
+    }
 }

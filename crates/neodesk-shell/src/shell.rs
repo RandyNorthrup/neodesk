@@ -77,8 +77,8 @@ pub fn apply_wake_key(hypr: &mut Store, key: &str) -> Result<bool, String> {
 }
 
 /// Bind NeoDesk's own keys through `hypr` (the one store of NeoDesk's Hyprland settings): the dock key as `key`
-/// asks ([`apply_wake_key`]) and the screenshot keys ([`screenshot::keys`]); a failure is logged, and that key does
-/// nothing.
+/// asks ([`apply_wake_key`]), the screenshot keys ([`screenshot::keys`]) and Super+M, which minimises the focused
+/// window into the dock ([`crate::dock::keys`]); a failure is logged, and that key does nothing.
 pub fn bind_own_keys(hypr: &mut Store, key: &str) {
     if let Err(err) = apply_wake_key(hypr, key) {
         glib::g_warning!(
@@ -89,10 +89,31 @@ pub fn bind_own_keys(hypr: &mut Store, key: &str) {
     if let Err(err) = screenshot::keys::apply(hypr) {
         glib::g_warning!("neodesk-shell", "could not bind the screenshot keys in Hyprland: {err}");
     }
+    if let Err(err) = crate::dock::keys::apply(hypr) {
+        glib::g_warning!("neodesk-shell", "could not bind Super+M (minimise into the dock) in Hyprland: {err}");
+    }
 }
 
 fn text_arg(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+}
+
+/// What the dock needs: starting apps, the installed apps and its pins, who windows belong to, and the compositor.
+fn dock_env(dirs: &XdgDirs, apps: &Apps) -> dock_window::Env {
+    let config_home = dirs.clone();
+    dock_window::Env {
+        launch: Rc::new(launch_app),
+        installed: Rc::new({
+            let apps = apps.clone();
+            move || apps.current().installed.clone()
+        }),
+        resolve: Rc::new(move |settings, apps| resolve_pins(settings, apps, &config_home)),
+        apps: Rc::new({
+            let apps = apps.clone();
+            move || apps.current()
+        }),
+        compositor: Rc::new(switcher_window::compositor()),
+    }
 }
 
 fn resolve_pins(settings: &config::DockConfig, apps: &[App], dirs: &XdgDirs) -> Vec<App> {
@@ -210,16 +231,7 @@ impl Shell {
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
         let sheet = Self::all_apps(dirs, &dock_cell, &apps);
         crate::trace::startup("All applications made");
-        let config_home = dirs.clone();
-        let env = dock_window::Env {
-            launch: Rc::new(launch_app),
-            installed: Rc::new({
-                let apps = apps.clone();
-                move || apps.current().installed.clone()
-            }),
-            resolve: Rc::new(move |settings, apps| resolve_pins(settings, apps, &config_home)),
-        };
-        let dock = Dock::new(theme, cfg.dock.clone(), reduced, env, sheet.clone());
+        let dock = Dock::new(theme, cfg.dock.clone(), reduced, dock_env(dirs, &apps), sheet.clone());
         dock.set_sheet_radius(cfg.appearance.corner_radius);
         dock_cell.replace(Some(dock.clone()));
         crate::trace::startup("dock made");
@@ -231,6 +243,9 @@ impl Shell {
         crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
         dock.follow_installed_apps(&apps);
+        if let Some(hyprland) = &hyprland {
+            dock.follow_windows(hyprland); // the open apps, and windows asked to be minimised
+        }
         dock.follow_sight(neodesk_services::compositor::sight::Sight::follow(hyprland));
         crate::trace::startup_frame(dock.window(), "the dock");
         dock.show();

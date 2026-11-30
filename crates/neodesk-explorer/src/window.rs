@@ -94,7 +94,6 @@ pub struct Window {
     /// Dragged items held over a tab or a breadcrumb show it after a while (`HoverToOpenTimespan`).
     drop_hover: crate::dnd::Hover,
     owner: Weak<dyn Owner>,
-    minimised: RefCell<Option<(String, String)>>,
     actions: gio::SimpleActionGroup,
     steps: RefCell<Vec<Place>>,
     shown: RefCell<Option<Place>>,
@@ -195,7 +194,6 @@ impl Window {
             closed: RefCell::default(),
             drop_hover: crate::dnd::Hover::default(),
             owner,
-            minimised: RefCell::default(),
             actions: gio::SimpleActionGroup::new(),
             steps: RefCell::default(),
             shown: RefCell::default(),
@@ -2092,27 +2090,28 @@ impl Window {
             self.window.minimize(); // not under Hyprland: the compositor's own minimise, if it has one
             return;
         };
-        match hyprland.minimise(&address) {
-            Ok(workspace) => {
-                self.minimised.replace(Some((address, workspace)));
-            }
-            Err(err) => dialogs::tell(self.window.upcast_ref(), strings::MINIMIZE, &err.to_string()),
+        if let Err(err) = hyprland.minimise(&address) {
+            dialogs::tell(self.window.upcast_ref(), strings::MINIMIZE, &err.to_string());
         }
     }
 
-    /// Whether the window is minimised.
+    /// Whether the window is minimised, as the compositor has it (the dock may have brought it back).
     #[must_use]
     pub fn is_minimised(&self) -> bool {
-        self.minimised.borrow().is_some()
+        use neodesk_core::compositor::Backend as _;
+        let title = self.window.title().map(|t| t.to_string()).unwrap_or_default();
+        let Some(address) = own_address(&title) else { return false };
+        Hyprland::default()
+            .windows()
+            .is_ok_and(|all| all.iter().any(|w| w.address == address && neodesk_core::compositor::is_minimised(w)))
     }
 
-    /// Bring a minimised window back where it was (the taskbar button's click, emulated).
+    /// Bring a minimised window back onto the workspace shown now, as the dock does (the taskbar button's click).
     pub fn restore(&self) {
-        let Some((address, workspace)) = self.minimised.take() else {
-            self.window.present();
-            return;
-        };
-        if let Err(err) = Hyprland::default().restore(&address, &workspace) {
+        let title = self.window.title().map(|t| t.to_string()).unwrap_or_default();
+        if let Some(address) = own_address(&title)
+            && let Err(err) = Hyprland::default().restore(&address)
+        {
             dialogs::tell(self.window.upcast_ref(), strings::RESTORE_DOWN, &err.to_string());
         }
         self.window.present();
