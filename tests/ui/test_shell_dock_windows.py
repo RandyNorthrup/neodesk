@@ -27,6 +27,7 @@ from neodesk import ipc
 from neodesk.theme import model
 from tests.ui import explorer_driver, hyprland_nest
 from tests.ui.explorer_driver import explorer_built
+from tests.ui.orb_states import FULLSCREEN_CLASS, fullscreen, locked, orb
 from tests.ui.shell_driver import INPUT, Screen, Shell, extents, running, wait_for
 from tests.ui.test_shell_dock import QUIET, config, frame
 
@@ -45,12 +46,16 @@ APPS = {"test-editor.desktop": EDITOR, EXPLORER_ENTRY.name: EXPLORER_ENTRY.read_
 PINS = '[dock]\npinned = ["test-calculator.desktop", "test-browser.desktop"]\n'
 GREY = '[wallpaper]\nmode = "colour"\ncolour = "#808080"\n'
 CALCULATOR, BROWSER, EDITOR_NAME, EXPLORER = "Calculator", "Test Browser", "Text Editor", "File Explorer"
-NAMES = {CALCULATOR, BROWSER, EDITOR_NAME, EXPLORER, "All applications"}
+NAMES = {CALCULATOR, BROWSER, EDITOR_NAME, EXPLORER, FULLSCREEN_CLASS, "All applications"}
 OPEN, HIDDEN = "Open", "Minimised"
 ACCENT = model.builtin("rose-gold").accent
 BADGE_BELOW_CENTRE = 22  # logical pixels from a 56 px tile's centre to its badge's (half the tile, less inset and half)
 NEAR, FAR = 40, 80  # a colour this close to the accent is the badge; this far, not
-SETTLE_S = 1.0  # the burst is over
+SETTLE_S = 1.0  # the burst is over; a key had time to act
+SUPER = 64  # Hyprland's modmask for Super (Mod4)
+# The desktop process binds its own keys in its generated file and asks Hyprland to reload: the nested Hyprland loads
+# that file as the owner's hyprland.lua does (once it is there), and hyprctl is the real one, for this Hyprland only.
+REAL_HYPRCTL = {"hyprctl": f'#!/bin/sh\nexec {hyprland_nest.HYPRCTL} "$@"\n'}
 
 
 type Tree = list[dict[str, object]]
@@ -146,6 +151,27 @@ def close_dock(shell: Shell) -> None:
     if shell.request("dock", action="toggle") != {"open": False}:
         assert shell.request("dock", action="toggle") == {"open": False}
     assert wait_for(lambda: tiles(shell.tree()) == [])
+
+
+def own_keys(tmp_path: Path) -> str:
+    """The nested Hyprland's configuration line that loads NeoDesk's generated settings of the test's home.
+
+    The home gets a hyprland.lua, as the owner's has (NeoDesk changes Hyprland's settings only beside one); the nested
+    Hyprland reads its own configuration, which loads the generated file once it is there.
+    """
+    config = tmp_path / "home" / ".config" / "hypr" / "hyprland.lua"
+    config.parent.mkdir(parents=True)
+    config.write_text("-- the test home's\n", encoding="utf-8")
+    generated = tmp_path / "home" / ".config" / "neodesk" / "generated" / "hyprland-settings.lua"
+    return f'pcall(dofile, "{generated}")\n'
+
+
+def super_m_bound(shell: Shell) -> bool:
+    return any(b.get("key") == "M" and b.get("modmask") == SUPER for b in json.loads(shell.hyprctl("-j", "binds")))
+
+
+def active_workspace(shell: Shell) -> str:
+    return str(json.loads(shell.hyprctl("-j", "activeworkspace"))["name"])
 
 
 def badge_colour(shell: Shell, screen: Screen, name: str) -> tuple[int, int, int]:
@@ -280,3 +306,39 @@ def test_file_explorer_minimises_into_the_dock_and_follows_its_restore(tmp_path:
         ipc.call(socket, ipc.Request("open", {"paths": []}), timeout=explorer_driver.REQUEST_TIMEOUT_S)
         assert wait_for(lambda: len(explorers(shell)) == 2), "a new window"
         assert workspace_of(shell, window) == "2", "the restored one stays"
+
+
+def test_super_m_minimises_the_focused_window_into_the_dock(tmp_path: Path) -> None:
+    """AC-DOCK-10: any window, the last of its workspace or a fullscreen one; never in a locked session."""
+    with running(
+        tmp_path, config(PINS, QUIET, GREY), hyprland=own_keys(tmp_path), apps=APPS, programs=REAL_HYPRCTL
+    ) as shell:
+        assert wait_for(functools.partial(super_m_bound, shell)), "the desktop process bound Super+M"
+        with app_window(shell, "test-calculator", "Sums") as sums, app_window(shell, "test-editor", "Notes") as notes:
+            focus(shell, notes)
+            shell.key("m", modifier="super")
+            assert wait_for(lambda: workspace_of(shell, notes) == MINIMISED), "the focused window goes into the dock"
+            assert workspace_of(shell, sums) == "1", "and only it"
+            arc_shows(shell, [(EDITOR_NAME, HIDDEN), (CALCULATOR, OPEN), ("All applications", ""), (BROWSER, "")])
+            close_dock(shell)
+            show_workspace(shell, 2)
+            arc_shows(shell, [(EDITOR_NAME, HIDDEN), (CALCULATOR, OPEN), ("All applications", ""), (BROWSER, "")])
+            assert shell.act(EDITOR_NAME, "button")
+            assert wait_for(lambda: workspace_of(shell, notes) == "2"), "its tile brings it onto the workspace shown"
+            assert wait_for(lambda: active(shell) == notes)
+            shell.key("m", modifier="super")
+            assert wait_for(lambda: workspace_of(shell, notes) == MINIMISED), "the last window of its workspace too"
+            assert active_workspace(shell) == "2", "the view stays"
+        with fullscreen(shell):
+            [covering] = [str(c["address"]) for c in clients(shell) if c["class"] == FULLSCREEN_CLASS]
+            focus(shell, covering)
+            shell.key("m", modifier="super")
+            assert wait_for(lambda: workspace_of(shell, covering) == MINIMISED), "a fullscreen window too"
+            arc_shows(shell, [(FULLSCREEN_CLASS, HIDDEN), (CALCULATOR, ""), ("All applications", ""), (BROWSER, "")])
+            assert shell.act(FULLSCREEN_CLASS, "button")
+            assert wait_for(lambda: workspace_of(shell, covering) == active_workspace(shell)), "and it comes back"
+        with app_window(shell, "test-calculator", "Kept") as kept, locked(shell, tmp_path):
+            assert wait_for(lambda: orb(shell)["seen"] is False), "the session is locked"
+            shell.key("m", modifier="super")
+            time.sleep(SETTLE_S)
+            assert workspace_of(shell, kept) != MINIMISED, "no key reaches Hyprland's bindings while locked"

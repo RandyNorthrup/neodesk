@@ -241,11 +241,12 @@ fn main() {
         let Ok(line) = line else { break };
         let words: Vec<&str> = line.splitn(3, ' ').collect();
         let done = match words.as_slice() {
-            ["key" | "ctrl" | "shift" | "alt" | "ctrl-shift" | "ctrl-alt" | "shift-alt" | "super", name] => key_code(name)
-                .is_some_and(|code| {
+            ["key" | "ctrl" | "shift" | "alt" | "ctrl-shift" | "ctrl-alt" | "shift-alt" | "super", name] => {
+                key_code(name).is_some_and(|code| {
                     press(code, held(words[0]));
                     true
-                }),
+                })
+            }
             ["type", rest @ ..] => rest.join(" ").chars().all(|c| {
                 character(c).is_some_and(|(code, shift)| {
                     press(code, if shift { SHIFT } else { 0 });

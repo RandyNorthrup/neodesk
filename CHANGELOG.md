@@ -123,6 +123,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   ends while it is open, and every open app carries a running badge. A window a taskbar or an X11 app asks to have
   minimised hides into the dock, as File Explorer's own minimise does; clicking its tile brings it back onto the
   workspace shown and focuses it, and clicking an open app's tile focuses its most recently used window.
+- Super+M minimises the focused window into the dock, for the apps that cannot ask for it themselves (Hyprland does
+  not offer Wayland apps a minimise of their own); it works on a fullscreen window and on a workspace's last window,
+  and not while the session is locked.
 
 ### Changed
 - The window switcher leaves minimised windows out (choosing one used to open the hidden workspace they wait on).

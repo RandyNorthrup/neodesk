@@ -77,8 +77,8 @@ pub fn apply_wake_key(hypr: &mut Store, key: &str) -> Result<bool, String> {
 }
 
 /// Bind NeoDesk's own keys through `hypr` (the one store of NeoDesk's Hyprland settings): the dock key as `key`
-/// asks ([`apply_wake_key`]) and the screenshot keys ([`screenshot::keys`]); a failure is logged, and that key does
-/// nothing.
+/// asks ([`apply_wake_key`]), the screenshot keys ([`screenshot::keys`]) and Super+M, which minimises the focused
+/// window into the dock ([`crate::dock::keys`]); a failure is logged, and that key does nothing.
 pub fn bind_own_keys(hypr: &mut Store, key: &str) {
     if let Err(err) = apply_wake_key(hypr, key) {
         glib::g_warning!(
@@ -88,6 +88,9 @@ pub fn bind_own_keys(hypr: &mut Store, key: &str) {
     }
     if let Err(err) = screenshot::keys::apply(hypr) {
         glib::g_warning!("neodesk-shell", "could not bind the screenshot keys in Hyprland: {err}");
+    }
+    if let Err(err) = crate::dock::keys::apply(hypr) {
+        glib::g_warning!("neodesk-shell", "could not bind Super+M (minimise into the dock) in Hyprland: {err}");
     }
 }
 

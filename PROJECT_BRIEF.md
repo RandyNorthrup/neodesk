@@ -86,8 +86,8 @@
   5. Create, rename or delete a file → the launcher reflects it within 1 s, with no manual reindex.
   6. Move the pointer toward the bottom centre or press the wake key → the orb grows; click it → the apps burst out
      onto the arc; click an app → it launches and the dock folds back into the orb. Open apps have tiles with a
-     running badge; a minimised window waits in the dock and its tile brings it back onto the workspace shown
-     (owner, 2026-11-29).
+     running badge; Super+M (or an app's own minimise, where Hyprland reports it) hides a window into the dock,
+     and its tile brings it back onto the workspace shown (owner, 2026-11-29).
   7. Click All applications → a centred overlay lists every app; search, sort and filter by category; right-click an
      app to favourite, pin/unpin or uninstall it; the star flips to Favorites; click an app to launch it.
   8. Open Settings → Appearance, pick a theme → the whole desktop restyles; Settings → Apps → Installed apps →
@@ -386,7 +386,7 @@
 | Settings pages | Confirmed | All pages in v0.1.0, Basic + Advanced (see Settings contents) | Owner, 2026-11-19 | Owner | — | v0.1.0 is large |
 | Apps submenu | Confirmed | Installed apps (Uninstall, Modify via per-user desktop-entry override, Reset) + Default apps (roles, file types, set/reset) | Owner, 2026-11-19 | Owner | — | none |
 | Themes | Confirmed | Five dark-glass themes, desktop-wide incl. SDDM | Interview round 5; palettes approved on canvas | Owner | — | none |
-| Dock | Confirmed | Arc Burst (see Experience); shows the open apps with a running badge, minimised windows wait in it and come back onto the workspace shown; the window switcher leaves them out | Design canvas review 2026-11-18; open apps and minimise, owner 2026-11-29 (the badge's look awaits approval) | Owner | — | none |
+| Dock | Confirmed | Arc Burst (see Experience); shows the open apps with a running badge (an accent pill inside the tile, the same for minimised apps; unpinned apps at the arc's ends; pins first within 16 tiles), minimised windows wait in it and come back onto the workspace shown; Super+M minimises the focused window into it; the window switcher leaves minimised windows out | Design canvas review 2026-11-18; open apps and minimise, owner 2026-11-29 (look approved from reports/dock-open-apps/; Super+M chosen for apps Hyprland gives no minimise) | Owner | — | none |
 | Wake key | Confirmed | Super tap by default, configurable; a tap opens or closes the dock (Super used in a shortcut, such as Super+F, does not) | Owner said "a wake key"; tap behaviour confirmed 2026-11-20 | Owner | — | none |
 | Uninstall | Confirmed | polkit-gated helper, admin prompt each time | Least privilege | Owner | — | none |
 | Telemetry | Confirmed | None, no update checks | Consistent with local, private tool | Owner | — | none |

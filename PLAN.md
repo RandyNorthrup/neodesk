@@ -376,7 +376,11 @@ Progress:
   `xdg_toplevel.set_minimized` (GTK sends it; no IPC or Lua `window.minimize` event follows, and it does not offer
   minimising in `wm_capabilities`); it does report a taskbar's request (wlr-foreign-toplevel, proven) and, by the same
   path, an X11 app's. Native only: the Python reference has no minimise, and its conformance cases (arc, pins,
-  `entry_of`) are unchanged. Screenshots in `reports/dock-open-apps/`; **open:** the owner approves the look.
+  `entry_of`) are unchanged. The look (`reports/dock-open-apps/`) was approved by the owner on 2026-11-29. For the
+  apps Hyprland gives no minimise, the owner chose Super+M (AC-DOCK-10): bound among NeoDesk's own keys
+  (`dock/keys.rs`), rendered as Hyprland's own move to `special:minimized` (the binding's command is the token
+  `@minimise-focused`, in both implementations' `Bind.render`), so no process starts; proven on nested Hyprland for
+  any window, a workspace's last one and a fullscreen one, and not while hyprlock holds the session.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
   `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,
@@ -582,7 +586,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "acceptance": [
         "AC-DOCK-7",
         "AC-DOCK-8",
-        "AC-DOCK-9"
+        "AC-DOCK-9",
+        "AC-DOCK-10"
       ],
       "superseded_by": null
     },
@@ -1146,6 +1151,17 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "given": "A minimised window among the open windows",
       "when": "The window switcher opens",
       "then": "The minimised window is not listed (it waits in the dock); the others keep their order",
+      "checks": [
+        "behavior"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-10",
+      "requirement": "REQ-DOCK-OPEN",
+      "given": "A focused window (any app; the last of its workspace; a fullscreen one), the desktop process started",
+      "when": "Super+M is pressed",
+      "then": "Hyprland moves the window to special:minimized itself (no process started), the view staying; the dock shows its app's tile as minimised and the tile brings it back onto the workspace shown; while the session is locked the key does nothing",
       "checks": [
         "behavior"
       ],
@@ -4060,11 +4076,12 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "TASK-DOCK-OPEN",
-      "purpose": "The dock shows open apps with a running badge; minimise hides into the dock and a click restores onto the workspace shown; the switcher leaves minimised windows out (owner, 2026-11-29). Built and tested; the look awaits the owner's approval (reports/dock-open-apps/). A Wayland app's own minimise request is not reported by Hyprland 0.57.1",
+      "purpose": "The dock shows open apps with a running badge; minimise hides into the dock and a click restores onto the workspace shown; Super+M minimises the focused window; the switcher leaves minimised windows out (owner, 2026-11-29). Look approved by the owner on 2026-11-29 (reports/dock-open-apps/). A Wayland app's own minimise request is not reported by Hyprland 0.57.1",
       "acceptance": [
         "AC-DOCK-7",
         "AC-DOCK-8",
-        "AC-DOCK-9"
+        "AC-DOCK-9",
+        "AC-DOCK-10"
       ],
       "depends_on": [
         "TASK-M5-DOCK"
@@ -4097,9 +4114,13 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "tests/ui/test_shell_dock_windows.py",
           "action": "create"
+        },
+        {
+          "path": "crates/neodesk-shell/src/dock/keys.rs",
+          "action": "create"
         }
       ],
-      "status": "active",
+      "status": "implemented",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
