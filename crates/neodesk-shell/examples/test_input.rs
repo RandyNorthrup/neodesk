@@ -10,7 +10,7 @@
 //! It reads lines from standard input and answers each with `ok` once the compositor has taken it:
 //! `key NAME` (`Escape`, `Return`, arrows, `Tab`, `BackSpace`, `Home`, `End`, `Page_Up`, `Page_Down`, `Delete`, `F1`-`F12`,
 //! `Menu`, `LaunchA`, `1`-`3`, or one character of the US layout), the same with modifiers held: `ctrl NAME`,
-//! `shift NAME`, `alt NAME`, `ctrl-shift NAME`, `ctrl-alt NAME`, `shift-alt NAME`, `extent W H` (what `move`
+//! `shift NAME`, `alt NAME`, `ctrl-shift NAME`, `ctrl-alt NAME`, `shift-alt NAME`, `super NAME`, `extent W H` (what `move`
 //! positions are fractions of: the outputs' layout; the harness's output by default), `swipe N` (two fingers N
 //! pixels sideways, right when positive),
 //! `type TEXT`, `move X Y` (screen pixels), `press left|right`, `release left|right`, `scroll N` (N wheel notches, down
@@ -35,6 +35,7 @@ const XKB_V1: u32 = 1;
 const SHIFT: u32 = 1;
 const CTRL: u32 = 4;
 const ALT: u32 = 8; // Mod1
+const SUPER: u32 = 64; // Mod4
 const PRESSED: u32 = 1;
 const RELEASED: u32 = 0;
 const WIDTH: u32 = 1280;
@@ -168,7 +169,7 @@ fn key_code(name: &str) -> Option<u32> {
     })
 }
 
-/// The modifiers a key command holds (`ctrl`, `shift`, `alt` and their pairs; `key` none).
+/// The modifiers a key command holds (`ctrl`, `shift`, `alt` and their pairs, `super`; `key` none).
 fn held(command: &str) -> u32 {
     match command {
         "ctrl" => CTRL,
@@ -177,6 +178,7 @@ fn held(command: &str) -> u32 {
         "ctrl-shift" => CTRL | SHIFT,
         "ctrl-alt" => CTRL | ALT,
         "shift-alt" => SHIFT | ALT,
+        "super" => SUPER,
         _ => 0,
     }
 }
@@ -237,7 +239,7 @@ fn main() {
         let Ok(line) = line else { break };
         let words: Vec<&str> = line.splitn(3, ' ').collect();
         let done = match words.as_slice() {
-            ["key" | "ctrl" | "shift" | "alt" | "ctrl-shift" | "ctrl-alt" | "shift-alt", name] => key_code(name)
+            ["key" | "ctrl" | "shift" | "alt" | "ctrl-shift" | "ctrl-alt" | "shift-alt" | "super", name] => key_code(name)
                 .is_some_and(|code| {
                     press(code, held(words[0]));
                     true
