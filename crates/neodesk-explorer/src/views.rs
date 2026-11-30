@@ -685,8 +685,9 @@ fn put_thumbnail(
     if let (Some(image), Some(list_item)) = (image.upgrade(), list_item.upgrade())
         && bound_item(&list_item).is_some_and(|item| item.uri == uri)
     {
-        // a file icon, as the theme's largest drawings are (`icons::largest`): GTK draws it at the picture's size
-        image.set_from_gicon(&gio::FileIcon::new(&gio::File::for_path(thumbnail)));
+        // a picture, not a file icon: GTK draws an icon square, and a picture keeps its shape within the picture's
+        // size (Files' thumbnail `Image` is `Stretch="Uniform"`)
+        image.set_from_file(Some(thumbnail));
     }
 }
 

@@ -75,6 +75,8 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
                 .and_downcast::<gio::FileIcon>()
                 .and_then(|icon| icon.file().path())
                 .map(|path| path.display().to_string()),
+            // an image of a picture file (a thumbnail): its path
+            "image_file": widget.downcast_ref::<gtk::Image>().and_then(gtk::Image::file).map(|f| f.to_string()),
             "selected": widget.state_flags().contains(gtk::StateFlags::SELECTED),
             "sensitive": widget.is_sensitive(),
         }));
