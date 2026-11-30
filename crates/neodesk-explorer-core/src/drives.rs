@@ -11,8 +11,11 @@
 //! its UUID when it is first listed, so it keeps the same letter before and after it is mounted.
 //!
 //! The volume monitor is a GObject with signals, so [`discover`] runs on the main thread.
+//!
+//! A drive's block device and what it is made of are read from sysfs ([`BlockTree`]): Format (OPS-38) refuses a drive
+//! that holds the running system, and the system drive's label (PROP-04) is its filesystem's, as Windows shows it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -24,12 +27,30 @@ use crate::drive_letters::{Drive, DriveId, Letters, StateError};
 
 const MOUNTINFO: &str = "/proc/self/mountinfo";
 const BY_UUID: &str = "/dev/disk/by-uuid";
+const BY_LABEL: &str = "/dev/disk/by-label";
+const SYS_BLOCK: &str = "/sys/dev/block";
+const SWAPS: &str = "/proc/swaps";
+const DEV: &str = "/dev";
+/// The places of the running system: a drive holding one (or the user's home, or swap) holds the system.
+const SYSTEM_PATHS: [&str; 11] =
+    ["/", "/boot", "/boot/efi", "/efi", "/usr", "/var", "/etc", "/opt", "/srv", "/root", "/home"];
+/// sysfs: a partition's own file, a device's parts, and its name in `/dev`.
+const PARTITION: &str = "partition";
+const SLAVES: &str = "slaves";
+const UEVENT: &str = "uevent";
+const DEVNAME: &str = "DEVNAME=";
+/// udev writes a byte that cannot stand in a link's name as `\xHH`.
+const UDEV_ESCAPE: &str = "\\x";
+const HEX: u32 = 16;
+const ESCAPE_DIGITS: usize = 2;
 const MINOR_BITS: u64 = 8; // Linux dev_t: major in bits 8-19 (and above 32), minor in 0-7 (and 20-31)
 const STATE: [&str; 3] = ["neodesk", "explorer", "drive-letters"];
 /// Windows' name for a fixed disk without a label.
 pub const LOCAL_DISK: &str = "Local Disk";
 /// A drive more than this full is drawn red (HOME-03: "red above 90 %").
 pub const NEARLY_FULL: f64 = 0.9;
+/// GIO's identifier of a volume's block device.
+const UNIX_DEVICE: &str = "unix-device";
 const FILESYSTEM_ATTRIBUTES: &str = "filesystem::size,filesystem::free,filesystem::used,filesystem::type";
 
 /// What sort of drive it is (its icon and whether it can be ejected).
@@ -64,6 +85,8 @@ pub struct DriveInfo {
     pub can_eject: bool,
     /// Icon names from GIO, best first.
     pub icon_names: Vec<String>,
+    /// The block device its filesystem is on (`/dev/sdb1`), when it is one (a phone or a share is not).
+    pub device: Option<PathBuf>,
 }
 
 impl DriveInfo {
@@ -146,8 +169,144 @@ fn uuids() -> BTreeMap<(u64, u64), String> {
 /// The filesystem UUIDs of the mount points in the mount table.
 fn mount_uuids() -> BTreeMap<PathBuf, String> {
     let by_device = uuids();
-    let table = std::fs::read_to_string(MOUNTINFO).map(|t| mount_table(&t)).unwrap_or_default();
-    table.into_iter().filter_map(|m| by_device.get(&m.device).map(|u| (m.point, u.clone()))).collect()
+    mounted().into_iter().filter_map(|m| by_device.get(&m.device).map(|u| (m.point, u.clone()))).collect()
+}
+
+/// udev's link name `name` as the label it stands for (`USB\x20DISK` → `USB DISK`).
+fn unescape_udev(name: &str) -> String {
+    let mut bytes = Vec::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(at) = rest.find(UDEV_ESCAPE) {
+        bytes.extend_from_slice(&rest.as_bytes()[..at]);
+        let digits = rest.get(at + UDEV_ESCAPE.len()..at + UDEV_ESCAPE.len() + ESCAPE_DIGITS);
+        if let Some(byte) = digits.and_then(|d| u8::from_str_radix(d, HEX).ok()) {
+            bytes.push(byte);
+            rest = &rest[at + UDEV_ESCAPE.len() + ESCAPE_DIGITS..];
+        } else {
+            bytes.extend_from_slice(UDEV_ESCAPE.as_bytes());
+            rest = &rest[at + UDEV_ESCAPE.len()..];
+        }
+    }
+    bytes.extend_from_slice(rest.as_bytes());
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Each block device's filesystem label, by device numbers.
+fn labels() -> BTreeMap<(u64, u64), String> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(BY_LABEL).into_iter().flatten().flatten() {
+        if let Ok(meta) = std::fs::metadata(entry.path()) {
+            found.insert(split(meta.rdev()), unescape_udev(&entry.file_name().to_string_lossy()));
+        }
+    }
+    found
+}
+
+fn mounted() -> Vec<Mounted> {
+    std::fs::read_to_string(MOUNTINFO).map(|t| mount_table(&t)).unwrap_or_default()
+}
+
+/// The device numbers of the filesystem mounted at `point`.
+fn device_at(table: &[Mounted], point: &Path) -> Option<(u64, u64)> {
+    table.iter().rev().find(|m| m.point == point).map(|m| m.device)
+}
+
+/// The block devices as sysfs shows them: what each is made of (a partition's disk, a mapped device's parts).
+#[derive(Debug, Clone)]
+pub struct BlockTree {
+    /// `/sys/dev/block`: one link per device, named by its numbers.
+    root: PathBuf,
+}
+
+impl BlockTree {
+    /// The machine's.
+    #[must_use]
+    pub fn system() -> Self {
+        Self { root: PathBuf::from(SYS_BLOCK) }
+    }
+
+    /// A tree laid out at `root` as `/sys/dev/block` is.
+    #[must_use]
+    pub fn at(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// The device's own folder in sysfs (None: not a block device, as a FUSE or network filesystem is not).
+    fn node(&self, device: (u64, u64)) -> Option<PathBuf> {
+        self.root.join(format!("{}:{}", device.0, device.1)).canonicalize().ok()
+    }
+
+    /// The device's name in `/dev`.
+    #[must_use]
+    pub fn device_path(&self, device: (u64, u64)) -> Option<PathBuf> {
+        let uevent = std::fs::read_to_string(self.node(device)?.join(UEVENT)).ok()?;
+        let name = uevent.lines().find_map(|line| line.strip_prefix(DEVNAME))?;
+        Some(Path::new(DEV).join(name))
+    }
+
+    /// The device and everything it is made of, as sysfs folders: a partition's disk, a mapped or RAID device's
+    /// parts, and theirs.
+    fn below(&self, device: (u64, u64)) -> BTreeSet<PathBuf> {
+        let mut found = BTreeSet::new();
+        let mut pending: Vec<PathBuf> = self.node(device).into_iter().collect();
+        while let Some(node) = pending.pop() {
+            if !found.insert(node.clone()) {
+                continue;
+            }
+            if node.join(PARTITION).is_file()
+                && let Some(disk) = node.parent()
+            {
+                pending.push(disk.to_path_buf());
+            }
+            for part in std::fs::read_dir(node.join(SLAVES)).into_iter().flatten().flatten() {
+                if let Ok(part) = part.path().canonicalize() {
+                    pending.push(part);
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether `device` is, or is part of, any of `system` (the devices the running system is on).
+    #[must_use]
+    pub fn holds_any(&self, device: (u64, u64), system: &[(u64, u64)]) -> bool {
+        let Some(node) = self.node(device) else { return false };
+        system.iter().any(|held| self.below(*held).contains(&node))
+    }
+}
+
+/// The devices the running system is on: those of the system's places, of the mount holding `home`, and of swap.
+fn system_devices(table: &[Mounted], home: &Path) -> Vec<(u64, u64)> {
+    let home_mount = table.iter().filter(|m| home.starts_with(&m.point)).max_by_key(|m| m.point.components().count());
+    let mut found: Vec<(u64, u64)> = table
+        .iter()
+        .filter(|m| SYSTEM_PATHS.iter().any(|p| m.point == Path::new(p)))
+        .chain(home_mount)
+        .map(|m| m.device)
+        .collect();
+    let swaps = std::fs::read_to_string(SWAPS).unwrap_or_default();
+    for name in swaps.lines().skip(1).filter_map(|line| line.split_whitespace().next()) {
+        // a swap partition is the device itself; a swap file is on its filesystem's device
+        if let Ok(meta) = std::fs::metadata(unescape(name)) {
+            found.push(if meta.rdev() == 0 { split(meta.dev()) } else { split(meta.rdev()) });
+        }
+    }
+    found
+}
+
+/// The block device of the filesystem mounted at `mount_point` (`/dev/sdb1`), when it is on one.
+#[must_use]
+pub fn block_device(mount_point: &Path) -> Option<PathBuf> {
+    BlockTree::system().device_path(device_at(&mounted(), mount_point)?)
+}
+
+/// Whether the filesystem mounted at `mount_point` holds the running system: it, or a device it is made of, holds one
+/// of the system's places, the user's `home` or swap.
+#[must_use]
+pub fn holds_system(mount_point: &Path, home: &Path) -> bool {
+    let table = mounted();
+    let Some(device) = device_at(&table, mount_point) else { return false };
+    BlockTree::system().holds_any(device, &system_devices(&table, home))
 }
 
 /// The letters' state file, read and kept.
@@ -224,17 +383,22 @@ fn kind_of(drive: Option<&gio::Drive>, root: Option<&gio::File>) -> DriveKind {
 #[must_use]
 pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<DriveInfo> {
     let uuid_at = mount_uuids();
+    let table = mounted();
+    let tree = BlockTree::system();
     let mut found: Vec<DriveInfo> = Vec::new();
     let root = gio::File::for_path("/");
+    let root_device = device_at(&table, Path::new("/"));
     found.push(DriveInfo {
         id: uuid_at.get(Path::new("/")).and_then(|u| DriveId::filesystem(u)),
         letter: None,
-        label: LOCAL_DISK.to_owned(),
+        // its filesystem's label, as Windows shows C:'s; "Local Disk" when it has none
+        label: root_device.and_then(|d| labels().remove(&d)).unwrap_or_else(|| LOCAL_DISK.to_owned()),
         root: Some(root.uri().to_string()),
         mount_point: Some(PathBuf::from("/")),
         kind: DriveKind::Fixed,
         can_eject: false,
         icon_names: vec!["drive-harddisk".to_owned()],
+        device: root_device.and_then(|d| tree.device_path(d)),
     });
     let mut seen_roots: Vec<PathBuf> = vec![PathBuf::from("/")];
     for mount in monitor.mounts() {
@@ -256,6 +420,11 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
         if let Some(p) = &path {
             seen_roots.push(p.clone());
         }
+        let device = mount
+            .volume()
+            .and_then(|v| v.identifier(UNIX_DEVICE))
+            .map(|d| PathBuf::from(d.as_str()))
+            .or_else(|| path.as_deref().and_then(|p| device_at(&table, p)).and_then(|d| tree.device_path(d)));
         found.push(DriveInfo {
             id,
             letter: None,
@@ -265,6 +434,7 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
             mount_point: path,
             can_eject: mount.can_eject() || mount.can_unmount(),
             icon_names: crate::item::icon_names(Some(&mount.icon())),
+            device,
         });
     }
     for volume in monitor.volumes() {
@@ -281,6 +451,7 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
             mount_point: None,
             can_eject: volume.can_eject(),
             icon_names: crate::item::icon_names(Some(&volume.icon())),
+            device: volume.identifier(UNIX_DEVICE).map(|d| PathBuf::from(d.as_str())),
         });
     }
     let present: Vec<Drive> =
@@ -352,6 +523,67 @@ mod tests {
     }
 
     #[test]
+    fn udev_link_names_are_read_back_as_labels() {
+        assert_eq!(unescape_udev("USB\\x20DISK"), "USB DISK");
+        assert_eq!(unescape_udev("a\\x2fb"), "a/b");
+        assert_eq!(unescape_udev("EFI"), "EFI");
+        assert_eq!(unescape_udev("odd\\xZZ"), "odd\\xZZ", "not an escape: kept");
+    }
+
+    /// A sysfs tree: disk sda with partitions sda1 (8:1) and sda2 (8:2), LUKS dm-0 (254:0) on sda2, disk sdb with
+    /// sdb1 (8:17); each device's numbers linked to its folder, as `/sys/dev/block` is.
+    fn tree() -> (tempfile::TempDir, BlockTree) {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = dir.path().join("devices");
+        let block = dir.path().join("block");
+        std::fs::create_dir_all(&block).unwrap();
+        for (numbers, folder, name) in [
+            ("8:0", "sda", "sda"),
+            ("8:1", "sda/sda1", "sda1"),
+            ("8:2", "sda/sda2", "sda2"),
+            ("254:0", "virtual/dm-0", "dm-0"),
+            ("8:16", "sdb", "sdb"),
+            ("8:17", "sdb/sdb1", "sdb1"),
+        ] {
+            let node = devices.join(folder);
+            std::fs::create_dir_all(&node).unwrap();
+            std::fs::write(node.join(UEVENT), format!("MAJOR=8\n{DEVNAME}{name}\n")).unwrap();
+            if folder.contains('/') && !folder.starts_with("virtual") {
+                std::fs::write(node.join(PARTITION), "1\n").unwrap();
+            }
+            std::os::unix::fs::symlink(&node, block.join(numbers)).unwrap();
+        }
+        std::fs::create_dir_all(devices.join("virtual/dm-0/slaves")).unwrap();
+        std::os::unix::fs::symlink(devices.join("sda/sda2"), devices.join("virtual/dm-0/slaves/sda2")).unwrap();
+        (dir, BlockTree::at(block))
+    }
+
+    #[test]
+    fn a_device_holds_the_system_when_the_system_is_on_it_or_on_what_it_is_made_of() {
+        let (_dir, tree) = tree();
+        let system = [(254, 0)]; // the root filesystem is on the LUKS device
+        assert!(tree.holds_any((254, 0), &system), "the root's own device");
+        assert!(tree.holds_any((8, 2), &system), "the partition under it");
+        assert!(tree.holds_any((8, 0), &system), "the disk under that");
+        assert!(!tree.holds_any((8, 1), &system), "the disk's other partition is a drive of its own");
+        assert!(!tree.holds_any((8, 17), &system), "another disk");
+        assert!(!tree.holds_any((0, 42), &system), "a FUSE filesystem is no block device");
+        assert_eq!(tree.device_path((8, 17)), Some(PathBuf::from("/dev/sdb1")));
+        assert_eq!(tree.device_path((254, 0)), Some(PathBuf::from("/dev/dm-0")));
+        assert_eq!(tree.device_path((0, 42)), None);
+    }
+
+    #[test]
+    fn the_root_filesystem_holds_the_system() {
+        let table = mounted();
+        let root = device_at(&table, Path::new("/")).unwrap();
+        assert!(system_devices(&table, Path::new("/nowhere")).contains(&root));
+        if BlockTree::system().node(root).is_some() {
+            assert!(holds_system(Path::new("/"), Path::new("/nowhere")));
+        }
+    }
+
+    #[test]
     fn names_carry_the_letter_as_windows_writes_it() {
         let drive = DriveInfo {
             id: None,
@@ -362,6 +594,7 @@ mod tests {
             kind: DriveKind::Removable,
             can_eject: true,
             icon_names: Vec::new(),
+            device: None,
         };
         assert_eq!(drive.display_name(), "USB DISK (E:)");
         assert_eq!(DriveInfo { letter: None, ..drive }.display_name(), "USB DISK");

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! The two .NET number formats Files' size strings use, for English: `0.##` (at most two decimals, no trailing
-//! zeros) and `#,##0` (a whole number with thousands separators).
+//! The .NET number formats Files uses, for English: `0.##` (at most two decimals, no trailing zeros) and `#,##0` (a
+//! whole number with thousands separators) in its size strings, and `0` (a whole number) in a drive's ring.
 //!
 //! .NET formats a `double` with a custom format from its first 15 significant digits (correctly rounded), then
 //! rounds that decimal number half away from zero to the format's decimals: 1.015, stored as 1.01499999…, is
@@ -72,6 +72,14 @@ pub fn up_to_two_decimals(value: f64) -> String {
     format!("{sign}{}{fraction}", text_of(&integer))
 }
 
+/// `value.ToString("0", en-US)`.
+#[must_use]
+pub fn whole(value: f64) -> String {
+    let (negative, integer, _) = rounded(value, 0);
+    let sign = if negative && integer != [0] { "-" } else { "" };
+    format!("{sign}{}", text_of(&integer))
+}
+
 /// `value.ToString("#,##0", en-US)`.
 #[must_use]
 pub fn grouped_whole(value: f64) -> String {
@@ -90,7 +98,7 @@ pub fn grouped_whole(value: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{grouped_whole, up_to_two_decimals};
+    use super::{grouped_whole, up_to_two_decimals, whole};
 
     #[test]
     fn two_decimals_round_the_fifteen_digit_value_half_away_from_zero() {
@@ -102,6 +110,15 @@ mod tests {
         assert_eq!(up_to_two_decimals(-2.048), "-2.05");
         assert_eq!(up_to_two_decimals(0.004), "0");
         assert_eq!(up_to_two_decimals(0.25), "0.25");
+    }
+
+    #[test]
+    fn whole_numbers_round_half_away_from_zero_without_groups() {
+        assert_eq!(whole(62.5), "63", "not the even 62 Rust's own formatting gives");
+        assert_eq!(whole(0.49), "0");
+        assert_eq!(whole(99.5), "100");
+        assert_eq!(whole(1234.0), "1234");
+        assert_eq!(whole(-0.4), "0");
     }
 
     #[test]

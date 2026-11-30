@@ -1258,6 +1258,14 @@ impl Tab {
 
     fn apply_changes(&self) {
         let changes = self.changes.take();
+        // the folder's `.hidden` changed: which of its items are hidden changed with it (PROP-03, Q12), and those
+        // hidden before may not be listed at all
+        if let Place::Folder(folder) = self.place()
+            && changes.iter().any(|(uri, _)| is_hidden_list_of(uri, &folder))
+        {
+            self.refresh();
+            return;
+        }
         // the last change of each item decides
         let mut last: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
         for (uri, present) in changes {
@@ -1498,6 +1506,13 @@ impl Tab {
             self.refresh();
         }
     }
+}
+
+/// Whether `uri` is the `.hidden` list of the folder at `folder`.
+fn is_hidden_list_of(uri: &str, folder: &str) -> bool {
+    let file = gio::File::for_uri(uri);
+    file.basename().is_some_and(|name| name == std::path::Path::new(neodesk_explorer_core::properties::HIDDEN_LIST))
+        && file.parent().is_some_and(|parent| parent.equal(&gio::File::for_uri(folder)))
 }
 
 // ── Settings (SET-00, SET-LAY-02/03/05) ──────────────────────────────────────────────────────────────────────────

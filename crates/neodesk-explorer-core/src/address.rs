@@ -215,6 +215,7 @@ mod tests {
             kind: DriveKind::Fixed,
             can_eject: false,
             icon_names: Vec::new(),
+            device: None,
         }
     }
 
