@@ -1,9 +1,10 @@
 """Where the Arc Burst tiles land: on an arc above the orb, All applications at its apex.
 
 The arc is part of a circle of RADIUS_PX whose centre lies below the screen, so the tiles form a shallow
-rainbow. Pinned apps split around the apex, each side spaced so both halves span the same angle (an odd number
-of pins does not tip the arc). The whole arc never spans more than ARC_SPREAD; when many apps are pinned the
-spacing tightens, and tiles shrink rather than overlap.
+rainbow. The apps split around All applications, the first half (rounded up) on its left. Every neighbour is the same
+angle apart and the arc is centred over the orb: with an even number of apps All applications is at the apex, with an
+odd number it sits half a step beside it (owner, 2026-11-29: even spacing, the arc balanced). The whole arc never
+spans more than ARC_SPREAD; when many apps are pinned the spacing tightens, and tiles shrink rather than overlap.
 
 ``spacing`` scales the gap between neighbouring tiles: both the gap they keep when there is room and the least gap
 they keep before they shrink (1 is the dock's own spacing). ``magnification`` is how much a tile under the pointer
@@ -11,7 +12,6 @@ grows while the dock is open, as on the macOS dock: neighbours grow less the far
 every tile keeps its centre, so it stays where it can be clicked.
 """
 
-import itertools
 import math
 from dataclasses import dataclass
 
@@ -48,17 +48,12 @@ def arc(pinned: int, spacing: float = 1.0) -> tuple[list[Slot], int]:
         msg = f"the spacing must be positive, not {spacing}"
         raise ValueError(msg)
     left = math.ceil(pinned / 2)
-    right = pinned - left
     # Full-size tiles want this far between centres; as an angle on the arc:
     wanted_step = 2 * math.asin((TILE_PX + spacing * NATURAL_GAP_PX) / (2 * RADIUS_PX))
-    # Both halves span the same angle: as far as the fuller side needs at that spacing, never past the spread.
-    half_span = min(wanted_step * left, ARC_SPREAD_RAD / 2)
-    left_step = half_span / left if left else 0.0
-    right_step = half_span / right if right else 0.0
-    angles = [-(left - i) * left_step for i in range(left)] + [0.0]
-    angles += [(i + 1) * right_step for i in range(right)]
-    steps = [b - a for a, b in itertools.pairwise(angles)]
-    closest = min(steps, default=wanted_step)
+    # One step between all neighbours, never spreading the whole arc past the spread; centred over the orb.
+    step = min(wanted_step, ARC_SPREAD_RAD / pinned) if pinned else wanted_step
+    angles = [(i - pinned / 2) * step for i in range(pinned + 1)]
+    closest = step
     chord = 2 * RADIUS_PX * math.sin(closest / 2)
     size = max(MIN_TILE_PX, min(TILE_PX, chord - spacing * TILE_GAP_PX))
     slots = [

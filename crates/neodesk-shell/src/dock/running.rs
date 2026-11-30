@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 
-use neodesk_core::compositor::{Window, is_minimised};
+use neodesk_core::compositor::{Window, is_hidden_away, is_minimised};
 use neodesk_core::desktop_entries::{App, WindowApp};
 
 use super::layout::MAX_PINS;
@@ -110,7 +110,7 @@ pub fn arrange(
 ) -> Vec<DockApp> {
     // Every app with a window, by its most recently used one, with its windows in that order too.
     let mut open: Vec<DockApp> = Vec::new();
-    for window in windows {
+    for window in windows.iter().filter(|w| !is_hidden_away(w)) {
         let app = app_of(window);
         match open.iter_mut().find(|o| o.app.id == app.id) {
             Some(found) => found.windows.push(window.clone()),
@@ -204,6 +204,16 @@ mod tests {
         assert_eq!(running, [true, true, false], "the badge goes to the apps with a window");
         assert_eq!(arranged[1].windows, [windows[0].clone(), windows[2].clone()], "most recently used first");
         assert!(!arranged[1].minimised(), "one of its windows is open");
+    }
+
+    #[test]
+    fn a_window_kept_on_a_special_workspace_is_shown_nowhere() {
+        // owner, 2026-11-29: the Super+G overlay "should not show as open anywhere"
+        let windows =
+            [window("0x1", "gba", "special:gba"), window("0x2", "a", "1"), window("0x3", "pinned", "special:x")];
+        let arranged = arrange(&pins(&["pinned"]), &windows, &mut Vec::new(), by_class);
+        assert_eq!(ids(&arranged), ["pinned", "a"], "no tile for the overlay");
+        assert!(arranged[0].windows.is_empty(), "nor a running badge on a pin whose only window is hidden away");
     }
 
     #[test]

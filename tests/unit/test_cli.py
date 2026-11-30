@@ -283,7 +283,8 @@ def test_switcher_print_lists_the_windows_without_a_display(
     )
     monkeypatch.setattr(cli, "_warm_request", lambda *_args: pytest.fail("--print needs no warm host"))
     assert cli.main(["switcher", "--print"]) == cli.EXIT_OK
-    assert capsys.readouterr().out.splitlines() == ["   1  Editor  ·  notes.txt", " gba  mgba  ·  Game"]
+    # the Super+G overlay is shown as open nowhere (owner, 2026-11-29)
+    assert capsys.readouterr().out.splitlines() == ["   1  Editor  ·  notes.txt"]
 
 
 def test_switcher_print_outside_hyprland_says_why(

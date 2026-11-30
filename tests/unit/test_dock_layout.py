@@ -19,8 +19,10 @@ OWN_GAP_PX = OWN_PITCH_PX - 56
 def test_arc_is_symmetric_within_the_span_and_never_overlaps(pinned: int, spacing: float) -> None:
     slots, apex = layout.arc(pinned, spacing)
     assert len(slots) == pinned + 1
-    assert slots[apex].x == pytest.approx(0)
-    assert slots[apex].y == min(s.y for s in slots), "All applications is the highest tile"
+    if pinned % 2 == 0:
+        assert slots[apex].x == pytest.approx(0)
+    assert slots[apex].y == pytest.approx(min(s.y for s in slots)), "All applications is a highest tile"
+    assert slots[0].x == pytest.approx(-slots[-1].x), "the arc is centred over the orb"
     angles = [math.asin(s.x / layout.RADIUS_PX) for s in slots]
     assert max(angles) - min(angles) <= layout.ARC_SPREAD_RAD + 1e-9
     if pinned:
@@ -104,10 +106,14 @@ def test_extent_leaves_room_for_the_largest_tile() -> None:
     assert layout.extent(slots, 2.0) == pytest.approx((width + 56, height + 56))
 
 
-def test_odd_pin_counts_keep_both_halves_the_same_width() -> None:
-    slots, apex = layout.arc(7)
-    assert apex == 4
-    assert -slots[0].x == pytest.approx(slots[-1].x, rel=0.01)
+@pytest.mark.parametrize("pinned", [3, 4, 5, 7])
+def test_every_neighbour_is_as_far_apart_and_the_arc_is_centred(pinned: int) -> None:
+    """Owner, 2026-11-29: an odd number of apps spaced unevenly ("the spacing is screwed up"); even, and balanced."""
+    slots, apex = layout.arc(pinned)
+    assert apex == math.ceil(pinned / 2)
+    gaps = [math.hypot(b.x - a.x, b.y - a.y) for a, b in itertools.pairwise(slots)]
+    assert gaps == pytest.approx([gaps[0]] * len(gaps)), gaps
+    assert -slots[0].x == pytest.approx(slots[-1].x)
 
 
 def test_few_pins_use_full_size_tiles_and_many_shrink() -> None:

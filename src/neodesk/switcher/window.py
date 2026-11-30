@@ -282,7 +282,7 @@ class Switcher:
             log.exception("could not list the windows")
             self.problem, windows = f"{NO_LIST}: {err}", []
         apps = self.apps()
-        self.entries = [model.entry_of(w, apps) for w in windows]
+        self.entries = [model.entry_of(w, apps) for w in model.shown(windows)]
         self.shown = list(self.entries)
         self.selected = model.initial_selection(self.entries)
         self.view = view or self._saved_view()
