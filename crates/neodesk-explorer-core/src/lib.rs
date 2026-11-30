@@ -14,6 +14,7 @@ pub mod copy;
 pub mod culture;
 pub mod dates;
 pub mod dotnet_collation;
+pub mod drop;
 pub mod dotnet_format;
 pub mod drive_letters;
 pub mod drives;

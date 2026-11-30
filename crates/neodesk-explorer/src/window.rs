@@ -504,6 +504,58 @@ impl Window {
             tab::Event::Menu(item, widget, x, y) => self.item_menu(item.as_deref(), &widget, x, y),
             tab::Event::Rename(item, name) => self.rename(&item, &name),
             tab::Event::Resize(larger) => self.resize_layout(larger),
+            tab::Event::Drop(dropped) => self.dropped(dropped),
+        }
+    }
+
+    /// Carry out a drop (OPS-16, `FilesystemHelpers.PerformOperationTypeAsync`): into the Recycle Bin the items go to
+    /// the Recycle Bin; a move or copy is an operation like any other (its clashes asked about, undone by Ctrl+Z); a
+    /// link makes shortcuts; a program dropped on runs with the items.
+    pub fn dropped(&self, dropped: tab::Dropped) {
+        use neodesk_explorer_core::drop::Effect;
+        if dropped.files.is_empty() {
+            return;
+        }
+        let sources: Vec<Location> = dropped.files.iter().map(|uri| Location::from_uri(uri)).collect();
+        let destination = Location::from_uri(&dropped.destination);
+        let into_bin = Place::Folder(dropped.destination.clone()).is_trash();
+        match dropped.effect {
+            Effect::Move | Effect::Copy if into_bin => {
+                self.run(Request::new(Operation::Trash, sources, None));
+            }
+            Effect::Move => self.run(Request::new(Operation::Move, sources, Some(destination))),
+            Effect::Copy => self.run(Request::new(Operation::Copy, sources, Some(destination))),
+            Effect::Link => {
+                if let Err(err) = operations::make_shortcuts(&sources, &destination) {
+                    dialogs::tell(self.window.upcast_ref(), strings::APP_NAME, &err.message);
+                }
+            }
+            Effect::OpenWith => self.open_program_with(&dropped.destination, &dropped.files),
+            Effect::Pin => {}
+        }
+    }
+
+    /// Run the program at `program` with `files` (`NavigationHelpers.OpenWithExecutable`), as a click runs it.
+    fn open_program_with(&self, program: &str, files: &[String]) {
+        let file = gio::File::for_uri(program);
+        let paths: Vec<String> = files
+            .iter()
+            .map(|uri| gio::File::for_uri(uri).path().map_or_else(|| uri.clone(), |p| p.to_string_lossy().into_owned()))
+            .collect();
+        let result = match (file.path(), program_kind(&file)) {
+            (Some(path), Some(Program::Launcher)) => {
+                launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &paths)
+            }
+            (Some(path), Some(Program::Runs)) => {
+                let folder = path.parent().map_or_else(|| std::path::PathBuf::from("/"), std::path::Path::to_owned);
+                let mut argv = vec![path.to_string_lossy().into_owned()];
+                argv.extend(paths);
+                launching::spawn_in(&argv, &folder)
+            }
+            _ => return, // no longer a program: nothing is run
+        };
+        if let Err(err) = result {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string());
         }
     }
 
@@ -2297,7 +2349,7 @@ fn open_section(item: &Item, place: &Place) -> gio::Menu {
 }
 
 /// How a file that is a program is opened.
-enum Program {
+pub(crate) enum Program {
     /// It runs: an executable (ELF, a script with its `#!`) that may be run.
     Runs,
     /// A launcher (`.desktop`): its app starts.
@@ -2309,7 +2361,7 @@ enum Program {
 /// Only a file someone made executable is one: its execute bit is set, on a filesystem that keeps the bit (on FAT,
 /// exFAT and NTFS every file has it). Plain text never runs (GIO counts every `text/*` as possibly a script), and a
 /// launcher without the bit opens as the text it is, as file managers do with a `.desktop` downloaded.
-fn program_kind(file: &gio::File) -> Option<Program> {
+pub(crate) fn program_kind(file: &gio::File) -> Option<Program> {
     let info = file
         .query_info("standard::content-type,access::can-execute,standard::type", NOFOLLOW_NONE, gio::Cancellable::NONE)
         .ok()?;

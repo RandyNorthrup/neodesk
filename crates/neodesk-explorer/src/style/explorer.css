@@ -543,8 +543,61 @@ button.explorer-appbar-labelled:disabled {
 }
 
 .explorer-details > listview > row:hover,
-.explorer-grid > child:hover {
+.explorer-grid > child:hover,
+.explorer-details > listview > row.explorer-drop-hover,
+.explorer-grid > child.explorer-drop-hover {
   background: var(--SubtleFillColorSecondaryBrush);
+}
+
+/* GTK's own outline of a drop target is not WinUI's: each place shows its own (below). */
+.explorer *:drop(active) {
+  box-shadow: none;
+}
+
+/* ── Drag and drop (OPS-16) ──────────────────────────────────────────────────────────────────────────────────────
+   The dragged items' picture: the item as it looks (ListViewItemDragThemeOpacity), with their count (an InfoBadge) when
+   there are several, and the caption of what a drop does (DragUIOverride.Caption, drawn as a tooltip). */
+.explorer-drag-badge {
+  background: var(--InfoBadgeBackground);
+  color: var(--InfoBadgeForeground);
+  font-size: var(--InfoBadgeValueFontSize);
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 8px;
+  padding: 0 4px;
+}
+
+.explorer-drag-caption {
+  color: var(--TextFillColorPrimaryBrush);
+  background-color: var(--AcrylicInAppFillColorDefaultBrush);
+  border: 1px solid var(--ControlStrokeColorDefaultBrush);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: var(--ControlContentThemeFontSize);
+}
+
+.explorer-drag-glyph {
+  -gtk-icon-size: 16px;
+  margin-right: 8px;
+}
+
+/* SidebarStyles.xaml: DragOnTop (a drop into the item) and DragTargetIndicator (a 2 px accent line where a pin goes). */
+.explorer-sidebar > row.explorer-drop-into {
+  background: var(--ControlFillColorTertiaryBrush);
+  box-shadow: inset 0 0 0 2px var(--AccentFillColorDefaultBrush);
+}
+
+.explorer-sidebar > row.explorer-drop-above {
+  box-shadow: inset 0 2px 0 0 var(--AccentFillColorDefaultBrush);
+}
+
+.explorer-sidebar > row.explorer-drop-below {
+  box-shadow: inset 0 -2px 0 0 var(--AccentFillColorDefaultBrush);
+}
+
+/* TabBarStyles.xaml's StorageItemDragOver: a 2 px accent border, its top corners rounded. */
+.explorer-tab.explorer-drop-into {
+  box-shadow: inset 0 0 0 2px var(--AccentFillColorDefaultBrush);
 }
 
 /* A list's item has WinUI's selection indicator (ListViewItemSelectionIndicatorVisualEnabled; 3 by 16, 4 from the

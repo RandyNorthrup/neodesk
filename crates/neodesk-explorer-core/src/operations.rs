@@ -1386,6 +1386,35 @@ pub fn windows_unique_name(name: &str, is_dir: bool, mut free: impl FnMut(&str) 
     (FIRST_UNIQUE..=UNIQUE_ATTEMPTS).map(|n| format!("{stem} ({n}){extension}")).find(|candidate| free(candidate))
 }
 
+/// Make a shortcut in `folder` to each of `sources` (an Alt drop, OPS-16: `CreateShortcutFromClipboard`; Q15: a
+/// symbolic link), called "report.txt - shortcut" (`ShortcutCreateNewSuffix`), or Windows' free form of that name.
+///
+/// # Errors
+/// An item without a local path (nothing to link to), or a folder that cannot be written to; the shortcuts made
+/// before it stay.
+pub fn make_shortcuts(sources: &[Location], folder: &Location) -> Result<Vec<Location>, OpError> {
+    let drive = folder.name();
+    let folder_path = folder.path().ok_or_else(|| {
+        OpError::from_io(&io::Error::new(io::ErrorKind::Unsupported, "not a local folder"), &drive, &drive)
+    })?;
+    let mut made = Vec::new();
+    for source in sources {
+        let what = source.name();
+        let path = source.path().ok_or_else(|| {
+            OpError::from_io(&io::Error::new(io::ErrorKind::Unsupported, "not a local item"), &what, &drive)
+        })?;
+        let wanted = crate::drop::shortcut_name(&what);
+        let name = windows_unique_name(&wanted, false, |candidate| {
+            fs::symlink_metadata(folder_path.join(candidate)).is_err()
+        })
+        .ok_or_else(|| OpError::from_io(&io::Error::from(io::ErrorKind::AlreadyExists), &wanted, &drive))?;
+        let link = folder_path.join(&name);
+        std::os::unix::fs::symlink(&path, &link).map_err(|err| OpError::from_io(&err, &what, &drive))?;
+        made.push(Location::from_path(&link));
+    }
+    Ok(made)
+}
+
 /// Make a new folder in `parent` ("New folder", "New folder (2)" …), as Ctrl+Shift+N does.
 ///
 /// # Errors

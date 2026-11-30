@@ -13,6 +13,7 @@ use futures_util::StreamExt;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use neodesk_explorer_core::address::Place;
+use neodesk_explorer_core::drop;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::listing::{self, ListError};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
@@ -83,6 +84,19 @@ pub enum Event {
     Rename(Rc<Item>, String),
     /// Ctrl and the wheel: the layout's size up (true) or down (`PointerWheelChanged`, VIEW-08).
     Resize(bool),
+    /// Items were dropped (OPS-16): what to do with them, and where.
+    Drop(Dropped),
+}
+
+/// Items dropped on a folder, a program or the Recycle Bin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dropped {
+    /// Their URIs.
+    pub files: Vec<String>,
+    /// The folder they go into (the Recycle Bin's `trash:///`), or the program they open with.
+    pub destination: String,
+    /// What is done.
+    pub effect: drop::Effect,
 }
 
 /// The Details view, its columns with the sort option each sets, and which set of columns it shows.
@@ -135,6 +149,10 @@ pub struct Tab {
     /// Settings, once the tab has shown it.
     settings: RefCell<Option<Rc<crate::settings::SettingsPage>>>,
     events: RefCell<Option<EventHandler>>,
+    /// Dragged items held over a folder open it after a while (`HoverToOpenTimespan`).
+    hover: crate::dnd::Hover,
+    /// Dragged items are over an item that takes them: the folder shown, around it, leaves it its caption.
+    over_item: Cell<bool>,
     me: RefCell<Weak<Tab>>,
 }
 
@@ -209,9 +227,138 @@ impl RowHost for Tab {
         self.reset_rename_click();
         self.model.get(position).is_some_and(|item| self.opens_with_one_click(&item, touch))
     }
+
+    /// `FileList_DragItemsStarting`: the selection when the item pressed is in it, else that item alone, in the order
+    /// shown with the item pressed first; the selection stays as it is.
+    fn drag_files(&self, position: u32) -> Vec<gio::File> {
+        let Some(pressed) = self.model.get(position) else { return Vec::new() };
+        let mut items = if self.selection.is_selected(position) { self.selected() } else { vec![Rc::clone(&pressed)] };
+        if let Some(at) = items.iter().position(|item| item.uri == pressed.uri) {
+            items.rotate_left(at);
+        }
+        items.iter().map(|item| gio::File::for_uri(&item.uri)).collect()
+    }
+
+    /// Folders not in the Recycle Bin take drops, and programs take items dragged from File Explorer itself
+    /// (`ListedItem.AllowDrop`; from another app nothing is run).
+    fn takes_drops(&self, item: &Item, drop: &gtk::gdk::Drop) -> bool {
+        if self.place().is_trash() {
+            return false;
+        }
+        item.is_dir || (drop.drag().is_some() && crate::window::program_kind(&gio::File::for_uri(&item.uri)).is_some())
+    }
+
+    fn drop_motion(&self, item: &Rc<Item>, target: &gtk::DropTarget) -> gtk::gdk::DragAction {
+        let decision = self.item_decision(item, target);
+        self.over_item.set(decision.is_some());
+        let opens = decision.as_ref().is_some_and(|d| d.effect != drop::Effect::OpenWith);
+        let (weak, opened) = (self.me.borrow().clone(), Rc::clone(item));
+        // held over a folder for a while: it opens (`DragOverTimer`)
+        self.hover.over(opens.then(|| item.uri.clone()), move || {
+            if let Some(tab) = weak.upgrade() {
+                tab.select_uris(std::slice::from_ref(&opened.uri));
+                tab.emit(Event::Activated(opened));
+            }
+        });
+        crate::dnd::answer(target, decision.as_ref())
+    }
+
+    fn drop_leave(&self, target: &gtk::DropTarget) {
+        self.hover.stop();
+        self.over_item.set(false);
+        crate::dnd::left(target);
+    }
+
+    fn drop_on(&self, item: &Rc<Item>, target: &gtk::DropTarget, value: &glib::Value) -> bool {
+        self.hover.stop();
+        let Some(decision) = self.item_decision(item, target) else { return false };
+        let destination = item.target_uri.clone().unwrap_or_else(|| item.uri.clone());
+        self.emit(Event::Drop(Dropped { files: crate::dnd::files_of(value), destination, effect: decision.effect }));
+        true
+    }
 }
 
 impl Tab {
+    /// What dropping the items `target` offers on `item` does (`Item_DragOver`).
+    fn item_decision(&self, item: &Item, target: &gtk::DropTarget) -> Option<drop::Decision> {
+        let (dragged, inside) = crate::dnd::offered(target)?;
+        let destination = item.target_uri.clone().unwrap_or_else(|| item.uri.clone());
+        let kind = if item.is_dir { drop::Kind::Folder } else { drop::Kind::Program };
+        let name = crate::display::name(item);
+        let device = crate::dnd::device_of(&gio::File::for_uri(&destination));
+        let place = drop::Target { uri: &destination, name: &name, device, kind };
+        let keys = crate::dnd::modifiers(&self.scroller);
+        crate::dnd::allowed(target.current_drop().as_ref(), drop::on_item(&dragged, &place, keys, inside))
+    }
+
+    /// What dropping the items `target` offers on the folder shown does (`BaseLayoutViewModel.DragOverAsync`): no
+    /// drop on search results, Home or Settings.
+    pub fn folder_decision(&self, target: &gtk::DropTarget) -> Option<(String, drop::Decision)> {
+        let Place::Folder(uri) = self.place() else { return None };
+        let (dragged, _) = crate::dnd::offered(target)?;
+        let kind = if self.place().is_trash() { drop::Kind::RecycleBin } else { drop::Kind::Folder };
+        let name = self.title();
+        let device = crate::dnd::device_of(&gio::File::for_uri(&uri));
+        let place = drop::Target { uri: &uri, name: &name, device, kind };
+        let keys = crate::dnd::modifiers(&self.scroller);
+        let decision = crate::dnd::allowed(target.current_drop().as_ref(), drop::on_folder(&dragged, &place, keys))?;
+        Some((uri, decision))
+    }
+
+    /// Items dropped on the folder shown, or on this tab's button, go into its folder (`DropAsync`).
+    pub fn drop_into(&self, target: &gtk::DropTarget, value: &glib::Value) -> bool {
+        self.hover.stop();
+        let Some((destination, decision)) = self.folder_decision(target) else { return false };
+        self.emit(Event::Drop(Dropped { files: crate::dnd::files_of(value), destination, effect: decision.effect }));
+        true
+    }
+
+    /// The folder shown takes items dropped on its background (`FileList_Drop`).
+    fn take_drops(&self) {
+        let target = crate::dnd::file_target();
+        let weak = self.me.borrow().clone();
+        target.connect_motion(move |target, _, _| {
+            let Some(tab) = weak.upgrade() else { return gtk::gdk::DragAction::empty() };
+            if tab.over_item.get() {
+                return gtk::gdk::DragAction::empty(); // the item under them has said what a drop does
+            }
+            let decision = tab.folder_decision(target).map(|(_, d)| d);
+            crate::dnd::answer(target, decision.as_ref())
+        });
+        let weak = self.me.borrow().clone();
+        target.connect_leave(move |target| {
+            if let Some(tab) = weak.upgrade() {
+                tab.drop_leave(target);
+            }
+        });
+        let weak = self.me.borrow().clone();
+        target.connect_drop(move |target, value, _, _| weak.upgrade().is_some_and(|tab| tab.drop_into(target, value)));
+        self.scroller.add_controller(target);
+    }
+
+    /// A rectangle selects only when it starts in empty space (`RectangleSelection` on the list's background); a press
+    /// on an item and a move drags the item (OPS-16). GTK's lists start their rectangle anywhere, before the item's own
+    /// drag, so it is turned on or off at each press, before the list sees it.
+    fn rectangles_from_empty_space(&self) {
+        let press = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
+        press.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.me.borrow().clone();
+        press.connect_pressed(move |_, _, x, y| {
+            let Some(tab) = weak.upgrade() else { return };
+            let on_item = tab.scroller.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|picked| {
+                let whole = crate::dnd::whole_item(&picked);
+                whole.parent().is_some_and(|p| matches!(p.css_name().as_str(), "listview" | "gridview"))
+            });
+            if let Some((view, _, _)) = tab.details.borrow().as_ref() {
+                view.set_enable_rubberband(!on_item);
+            }
+            if let Some(grid) = tab.grid.borrow().as_ref() {
+                grid.set_enable_rubberband(!on_item);
+            }
+        });
+        self.scroller.add_controller(press);
+    }
+
     /// A new tab showing `home` for the Home page.
     pub fn new(services: &Rc<Services>, home: &gtk::Widget) -> Rc<Self> {
         let model = ItemModel::default();
@@ -260,9 +407,13 @@ impl Tab {
             services: Rc::clone(services),
             settings: RefCell::default(),
             events: RefCell::default(),
+            hover: crate::dnd::Hover::default(),
+            over_item: Cell::new(false),
             me: RefCell::default(),
         });
         tab.me.replace(Rc::downgrade(&tab));
+        tab.take_drops();
+        tab.rectangles_from_empty_space();
         tab.take_defaults();
         let weak = Rc::downgrade(&tab);
         tab.selection.connect_selection_changed(move |_, _, _| {

@@ -234,6 +234,66 @@ pub trait RowHost: 'static {
     /// The second press of a double click on the row at `position` (`touch`: with a finger). True when the item was
     /// opened by the first click already (VIEW-19), so the double click must not open it again.
     fn row_double_pressed(&self, position: u32, touch: bool) -> bool;
+    /// The files a drag that starts on the row at `position` takes (OPS-16, `FileList_DragItemsStarting`).
+    fn drag_files(&self, position: u32) -> Vec<gio::File>;
+    /// Whether `item` takes items dropped on it (a folder, or a program for items dragged from File Explorer).
+    fn takes_drops(&self, item: &Item, drop: &gtk::gdk::Drop) -> bool;
+    /// Dragged items are held over `item` (`Item_DragOver`): the action to show.
+    fn drop_motion(&self, item: &Rc<Item>, target: &gtk::DropTarget) -> gtk::gdk::DragAction;
+    /// They left it.
+    fn drop_leave(&self, target: &gtk::DropTarget);
+    /// They were dropped on it (`Item_Drop`): whether it took them.
+    fn drop_on(&self, item: &Rc<Item>, target: &gtk::DropTarget, value: &glib::Value) -> bool;
+}
+
+/// The class of the row or tile dragged items are held over (its pointer-over look, as WinUI's list item shows it).
+const DROP_HOVER: &str = "explorer-drop-hover";
+
+/// Let the row or tile cell `widget` be dragged, and take drops when its item is a folder (OPS-16).
+fn item_dnd<H: RowHost>(widget: &gtk::Widget, list_item: &gtk::ListItem, host: &std::rc::Weak<H>) {
+    let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
+    crate::dnd::drag_source(widget, move || match (weak_item.upgrade(), weak_host.upgrade()) {
+        (Some(item), Some(host)) => host.drag_files(item.position()),
+        _ => Vec::new(),
+    });
+    let target = crate::dnd::file_target();
+    let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
+    target.connect_accept(move |_, drop| match (weak_item.upgrade().as_ref().and_then(bound_item), weak_host.upgrade()) {
+        (Some(item), Some(host)) => host.takes_drops(&item, drop),
+        _ => false,
+    });
+    let (weak_item, weak_host, shown) = (list_item.downgrade(), host.clone(), widget.downgrade());
+    target.connect_motion(move |target, _, _| {
+        let (Some(item), Some(host)) = (weak_item.upgrade().as_ref().and_then(bound_item), weak_host.upgrade()) else {
+            return gtk::gdk::DragAction::empty();
+        };
+        let action = host.drop_motion(&item, target);
+        if let Some(widget) = shown.upgrade() {
+            let whole = crate::dnd::whole_item(&widget);
+            if action.is_empty() { whole.remove_css_class(DROP_HOVER) } else { whole.add_css_class(DROP_HOVER) }
+        }
+        action
+    });
+    let (weak_host, shown) = (host.clone(), widget.downgrade());
+    target.connect_leave(move |target| {
+        if let Some(widget) = shown.upgrade() {
+            crate::dnd::whole_item(&widget).remove_css_class(DROP_HOVER);
+        }
+        if let Some(host) = weak_host.upgrade() {
+            host.drop_leave(target);
+        }
+    });
+    let (weak_item, weak_host, shown) = (list_item.downgrade(), host.clone(), widget.downgrade());
+    target.connect_drop(move |target, value, _, _| {
+        if let Some(widget) = shown.upgrade() {
+            crate::dnd::whole_item(&widget).remove_css_class(DROP_HOVER);
+        }
+        match (weak_item.upgrade().as_ref().and_then(bound_item), weak_host.upgrade()) {
+            (Some(item), Some(host)) => host.drop_on(&item, target, value),
+            _ => false,
+        }
+    });
+    widget.add_controller(target);
 }
 
 fn bound_item(list_item: &gtk::ListItem) -> Option<Rc<Item>> {
@@ -363,6 +423,7 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gt
         cell.append(&with_arrow(&image, DETAILS_ARROW));
         cell.append(&label);
         row_gestures(cell.upcast_ref(), list_item, &weak, Some(&label));
+        item_dnd(cell.upcast_ref(), list_item, &weak);
         list_item.set_child(Some(&cell));
     });
     let weak = Rc::downgrade(host);
@@ -471,6 +532,7 @@ fn text_factory<H: RowHost>(
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.add_css_class("explorer-detail-cell");
         row_gestures(label.upcast_ref(), list_item, &weak, None);
+        item_dnd(label.upcast_ref(), list_item, &weak);
         list_item.set_child(Some(&label));
         if let Some(when) = when {
             let weak_item = list_item.downgrade();
@@ -610,6 +672,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usi
         tile.append(&with_arrow(&image, GRID_ARROW));
         tile.append(&label);
         row_gestures(tile.upcast_ref(), list_item, &weak, Some(&label));
+        item_dnd(tile.upcast_ref(), list_item, &weak);
         list_item.set_child(Some(&tile));
     });
     let weak = Rc::downgrade(host);

@@ -15,6 +15,7 @@ mod chrome;
 mod clock;
 mod dialogs;
 mod display;
+mod dnd;
 mod fonts;
 mod home;
 mod icons;
