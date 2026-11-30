@@ -157,9 +157,7 @@ pub fn on_item(dragged: &[Dragged], target: &Target<'_>, keys: Modifiers, inside
     match target.kind {
         Kind::Program if !inside => None,
         Kind::Program if dragged.iter().any(|item| trimmed(&item.uri) == trimmed(target.uri)) => None,
-        Kind::Program => {
-            Some(Decision { effect: Effect::OpenWith, caption: format!("{OPEN_WITH} {}", target.name) })
-        }
+        Kind::Program => Some(Decision { effect: Effect::OpenWith, caption: format!("{OPEN_WITH} {}", target.name) }),
         _ if holds(dragged, target.uri) => None,
         Kind::RecycleBin => Some(Decision { effect: Effect::Move, caption: caption(MOVE_TO, target.name) }),
         Kind::Folder => Some(chosen(dragged, target, keys)),

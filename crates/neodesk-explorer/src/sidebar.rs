@@ -15,6 +15,7 @@ use std::rc::Rc;
 use gtk::gio;
 use gtk::prelude::*;
 use neodesk_explorer_core::address::{Place, TRASH_URI};
+use neodesk_explorer_core::drop::{self, Decision, Effect};
 
 use crate::icons;
 use crate::services::{Palette, Services};
@@ -55,6 +56,45 @@ pub trait Host: 'static {
     fn open_settings(&self);
     /// Home's own menu (`HomePageContextMenu`) at a point of `widget`.
     fn home_menu(&self, widget: &gtk::Widget, x: f64, y: f64);
+    /// Items dropped on a folder, drive or the Recycle Bin of the sidebar (OPS-16).
+    fn dropped(&self, files: Vec<String>, destination: String, effect: Effect);
+}
+
+/// Where on a sidebar item dragged items are (`SidebarItem.DetermineDropTargetPosition`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Zone {
+    /// Above it (a pin goes before it).
+    Above,
+    /// Into it.
+    Into,
+    /// Below it (a pin goes after it).
+    Below,
+}
+
+/// `SidebarItem.DROP_REPOSITION_THRESHOLD`: the top and bottom fifths of a pinned item are its edges.
+const EDGE: f64 = 0.2;
+
+/// The zone of `y`, `height` high, on an item: a pinned item has edges (only edges while a pin is moved).
+fn zone(y: f64, height: f64, pinned: bool, moving_pin: bool) -> Zone {
+    if !pinned {
+        Zone::Into
+    } else if moving_pin {
+        if y < height / 2.0 { Zone::Above } else { Zone::Below }
+    } else if y < height * EDGE {
+        Zone::Above
+    } else if y > height * (1.0 - EDGE) {
+        Zone::Below
+    } else {
+        Zone::Into
+    }
+}
+
+/// The classes of the item dragged items are over (`SidebarStyles.xaml`'s DragOnTop and DragTargetIndicator).
+const DROP_CLASSES: [&str; 3] = ["explorer-drop-above", "explorer-drop-into", "explorer-drop-below"];
+
+thread_local! {
+    /// The pin being dragged from the sidebar, while it is (only pins are reordered).
+    static MOVING_PIN: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// The sidebar.
@@ -70,6 +110,8 @@ pub struct Sidebar {
     empty: gtk::Box,
     empty_picture: gtk::Image,
     room: Cell<(i32, bool)>,
+    /// Dragged items held over an item open it after a while (`HoverToOpenTimespan`).
+    hover: crate::dnd::Hover,
 }
 
 /// `MainPage.xaml.cs`' `SidebarWidthStates`: the empty sidebar's picture is 200 high above 360 wide, 100 above 280, else
@@ -219,6 +261,7 @@ impl Sidebar {
             empty,
             empty_picture,
             room: Cell::new((0, true)),
+            hover: crate::dnd::Hover::default(),
         });
         let (weak, host_weak) = (Rc::downgrade(&sidebar), Rc::downgrade(host));
         sidebar.list.connect_row_activated(move |_, row| {
@@ -249,8 +292,177 @@ impl Sidebar {
             }
         });
         sidebar.list.add_controller(secondary);
+        sidebar.drags(host);
         sidebar.rebuild(services);
         sidebar
+    }
+
+    /// Its items are dragged (`SidebarItem.StartDrag`: folders, drives and files with a path), and take dropped items
+    /// (`SidebarViewModel.HandleItemDragOverAsync`, `HandleItemDroppedAsync`).
+    fn drags<H: Host>(self: &Rc<Self>, host: &Rc<H>) {
+        let weak = Rc::downgrade(self);
+        let files = move |_: f64, y: f64| {
+            let sidebar = weak.upgrade()?;
+            let row = sidebar.list.row_at_y(px(y))?;
+            let uri = match sidebar.entry_at(&row)? {
+                Entry::Pinned(uri) => {
+                    MOVING_PIN.with(|moving| moving.replace(Some(uri.clone())));
+                    uri
+                }
+                Entry::Favorite(uri) => uri,
+                Entry::Drive(index) => sidebar.services.borrow().as_ref()?.drives.borrow().get(index)?.root.clone()?,
+                Entry::Home | Entry::RecycleBin | Entry::Section(_) => return None,
+            };
+            Some((vec![gio::File::for_uri(&uri)], row.upcast()))
+        };
+        crate::dnd::drag_source(self.list.upcast_ref(), files, || {
+            MOVING_PIN.with(|moving| moving.replace(None));
+        });
+        let target = crate::dnd::file_target();
+        let (weak, host_weak) = (Rc::downgrade(self), Rc::downgrade(host));
+        target.connect_motion(move |target, _, y| {
+            let Some(sidebar) = weak.upgrade() else { return gtk::gdk::DragAction::empty() };
+            let found = sidebar.decision(target, y);
+            sidebar.mark_drop(found.as_ref().map(|(row, zone, _)| (row, *zone)));
+            // held over an item (not between pins) for a while: it opens
+            let opening = found.as_ref().filter(|(_, zone, _)| *zone == Zone::Into).map(|(row, _, _)| row.clone());
+            let (key, weak_sidebar, weak_host) =
+                (opening.as_ref().map(|r| r.index().to_string()), weak.clone(), host_weak.clone());
+            sidebar.hover.over(key, move || {
+                if let (Some(sidebar), Some(host), Some(row)) = (weak_sidebar.upgrade(), weak_host.upgrade(), opening) {
+                    sidebar.activated(&row, &*host, false);
+                }
+            });
+            crate::dnd::answer(target, found.as_ref().map(|(_, _, decision)| decision))
+        });
+        let weak = Rc::downgrade(self);
+        target.connect_leave(move |target| {
+            if let Some(sidebar) = weak.upgrade() {
+                sidebar.mark_drop(None);
+                sidebar.hover.stop();
+            }
+            crate::dnd::left(target);
+        });
+        let (weak, host_weak) = (Rc::downgrade(self), Rc::downgrade(host));
+        target.connect_drop(move |target, value, _, y| {
+            let (Some(sidebar), Some(host)) = (weak.upgrade(), host_weak.upgrade()) else { return false };
+            sidebar.mark_drop(None);
+            sidebar.hover.stop();
+            let Some((row, zone, decision)) = sidebar.decision(target, y) else { return false };
+            let files = crate::dnd::files_of(value);
+            if decision.effect == Effect::Pin {
+                sidebar.pin_at(&files, &row, zone);
+            } else if let Some(destination) = sidebar.destination(&row) {
+                host.dropped(files, destination, decision.effect);
+            }
+            true
+        });
+        self.list.add_controller(target);
+    }
+
+    /// The folder, drive root or Recycle Bin at `row`.
+    fn destination(&self, row: &gtk::ListBoxRow) -> Option<String> {
+        match self.entry_at(row)? {
+            Entry::Pinned(uri) => Some(uri),
+            Entry::RecycleBin => Some(TRASH_URI.to_owned()),
+            Entry::Drive(index) => self.services.borrow().as_ref()?.drives.borrow().get(index)?.root.clone(),
+            Entry::Home | Entry::Favorite(_) | Entry::Section(_) => None,
+        }
+    }
+
+    /// The item dragged items are over at `y`, where on it, and what a drop there does.
+    fn decision(&self, target: &gtk::DropTarget, y: f64) -> Option<(gtk::ListBoxRow, Zone, Decision)> {
+        let row = self.list.row_at_y(px(y))?;
+        let entry = self.entry_at(&row)?;
+        let bounds = row.compute_bounds(&self.list)?;
+        let (dragged, inside) = crate::dnd::offered(target)?;
+        let services = self.services.borrow().clone()?;
+        let moving = MOVING_PIN.with(|moving| moving.borrow().clone());
+        let pinned = matches!(entry, Entry::Pinned(_));
+        let zone = zone(y - f64::from(bounds.y()), f64::from(bounds.height()), pinned, moving.is_some());
+        let drop_now = target.current_drop();
+        let decision = match (&entry, zone) {
+            (Entry::Pinned(_), Zone::Above | Zone::Below) | (Entry::Section(strings::PINNED), _) => {
+                let is_pin = |uri: &str| services.pins.is_pinned(uri).unwrap_or(false);
+                let dragged_pin = matches!(dragged.as_slice(), [one] if is_pin(&one.uri));
+                let folders = dragged.iter().any(|item| {
+                    !is_pin(&item.uri)
+                        && gio::File::for_uri(&item.uri)
+                            .query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
+                            == gio::FileType::Directory
+                });
+                let decision = drop::on_pins(dragged_pin, folders)?;
+                // a pin is not moved onto its own place
+                let own = |r: &gtk::ListBoxRow| matches!(self.entry_at(r), Some(Entry::Pinned(u)) if moving.as_deref() == Some(u.as_str()));
+                if own(&row) {
+                    return None;
+                }
+                Some(decision)
+            }
+            (Entry::Pinned(_) | Entry::RecycleBin | Entry::Drive(_), _) => {
+                let destination = self.destination(&row)?;
+                let file = gio::File::for_uri(&destination);
+                let name = row
+                    .child()
+                    .and_then(|c| c.last_child())
+                    .and_downcast::<gtk::Label>()
+                    .map(|l| l.text().to_string())
+                    .unwrap_or_default();
+                let kind = if entry == Entry::RecycleBin { drop::Kind::RecycleBin } else { drop::Kind::Folder };
+                let place = drop::Target { uri: &destination, name: &name, device: crate::dnd::device_of(&file), kind };
+                let keys = crate::dnd::modifiers(&self.list);
+                crate::dnd::allowed(drop_now.as_ref(), drop::on_item(&dragged, &place, keys, inside))
+            }
+            _ => None,
+        }?;
+        let zone = if matches!(entry, Entry::Section(_)) { Zone::Below } else { zone };
+        Some((row, zone, decision))
+    }
+
+    /// Show where dragged items are: into an item, or between pins (none: nowhere).
+    fn mark_drop(&self, at: Option<(&gtk::ListBoxRow, Zone)>) {
+        let mut child = self.list.first_child();
+        while let Some(row) = child {
+            for class in DROP_CLASSES {
+                row.remove_css_class(class);
+            }
+            child = row.next_sibling();
+        }
+        if let Some((row, zone)) = at {
+            row.add_css_class(match zone {
+                Zone::Above => DROP_CLASSES[0],
+                Zone::Into => DROP_CLASSES[1],
+                Zone::Below => DROP_CLASSES[2],
+            });
+        }
+    }
+
+    /// Pin `files` (folders), or move the pin dragged, above or below the item at `row` (`MovePinnedItemAsync`,
+    /// `PinFoldersAtPositionAsync`); on Pinned's header, at the end.
+    fn pin_at(&self, files: &[String], row: &gtk::ListBoxRow, zone: Zone) {
+        let Some(services) = self.services.borrow().clone() else { return };
+        let pins: Vec<String> = services.pins.folders().unwrap_or_default().into_iter().map(|p| p.uri).collect();
+        let at = match self.entry_at(row) {
+            Some(Entry::Pinned(uri)) => pins.iter().position(|p| *p == uri),
+            _ => None,
+        };
+        // the pin that ends up after them (none: they are last)
+        let before = at.and_then(|at| {
+            let after = if zone == Zone::Below { at + 1 } else { at };
+            pins[after..].iter().find(|p| !files.contains(p)).cloned()
+        });
+        for uri in files {
+            let kind = gio::File::for_uri(uri).query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE);
+            let pinned = pins.contains(uri);
+            if !pinned && kind != gio::FileType::Directory {
+                continue; // only folders are pinned
+            }
+            let done = if pinned { Ok(()) } else { services.pins.pin(uri) }
+                .and_then(|()| services.pins.move_pin(uri, before.as_deref()));
+            if let Err(err) = done {
+                gtk::glib::g_warning!("neodesk-explorer", "{uri}: not pinned there: {err}");
+            }
+        }
     }
 
     /// What the sidebar's row that is `widget` is, if one is.

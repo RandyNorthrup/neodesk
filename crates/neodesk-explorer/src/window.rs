@@ -91,6 +91,8 @@ pub struct Window {
     /// The tabs closed, last on top (`BaseTabBar.RecentlyClosedTabs`): each entry is reopened at once, a closed tab
     /// alone or the tabs of the last session.
     closed: RefCell<Vec<Vec<Place>>>,
+    /// Dragged items held over a tab or a breadcrumb show it after a while (`HoverToOpenTimespan`).
+    drop_hover: crate::dnd::Hover,
     owner: Weak<dyn Owner>,
     minimised: RefCell<Option<(String, String)>>,
     actions: gio::SimpleActionGroup,
@@ -180,6 +182,7 @@ impl Window {
             tabs: RefCell::default(),
             current: Cell::new(0),
             closed: RefCell::default(),
+            drop_hover: crate::dnd::Hover::default(),
             owner,
             minimised: RefCell::default(),
             actions: gio::SimpleActionGroup::new(),
@@ -406,6 +409,7 @@ impl Window {
             }
         });
         button.widget.add_controller(click);
+        self.tab_drops(button.widget.upcast_ref(), &tab);
         let keys = gtk::EventControllerKey::new();
         let (weak, key) = (Rc::downgrade(&me), Rc::downgrade(&tab));
         keys.connect_key_pressed(move |_, pressed, _, _| {
@@ -660,12 +664,115 @@ impl Window {
             }
         });
         let weak = self.me.borrow().clone();
-        self.nav.omnibar.show_steps(&names, &on_step, &on_chevron, move |widget| {
-            if let Some(window) = weak.upgrade() {
-                window.root_menu(widget);
+        let last = places.len().saturating_sub(1);
+        let each_step = |index: usize, step: &gtk::Widget| {
+            if let Some(place) = places.get(index) {
+                self.crumb_drops(step, place, index == last);
             }
-        });
+        };
+        self.nav.omnibar.show_steps(
+            &names,
+            &on_step,
+            &on_chevron,
+            move |widget| {
+                if let Some(window) = weak.upgrade() {
+                    window.root_menu(widget);
+                }
+            },
+            &each_step,
+        );
         self.steps.replace(places.to_vec());
+    }
+
+    /// A breadcrumb takes dropped items (`PathBoxItem_DragOver`, `PathBoxItem_Drop`): they move into its folder;
+    /// held over one that is not the last, it is gone to after a while.
+    fn crumb_drops(&self, step: &gtk::Widget, place: &Place, last: bool) {
+        let Place::Folder(uri) = place.clone() else { return };
+        let target = crate::dnd::file_target();
+        let (weak, at) = (self.me.borrow().clone(), uri.clone());
+        target.connect_motion(move |target, _, _| {
+            let Some(window) = weak.upgrade() else { return gdk::DragAction::empty() };
+            let decision = window.crumb_decision(target, &at);
+            let (going, to) = (window.me.borrow().clone(), at.clone());
+            let opens = decision.is_some() && !last;
+            window.drop_hover.over(opens.then(|| at.clone()), move || {
+                if let Some(tab) = going.upgrade().and_then(|w| w.tab()) {
+                    tab.navigate(Place::Folder(to));
+                }
+            });
+            crate::dnd::answer(target, decision.as_ref())
+        });
+        let weak = self.me.borrow().clone();
+        target.connect_leave(move |target| {
+            if let Some(window) = weak.upgrade() {
+                window.drop_hover.stop();
+            }
+            crate::dnd::left(target);
+        });
+        let (weak, at) = (self.me.borrow().clone(), uri);
+        target.connect_drop(move |target, value, _, _| {
+            let Some(window) = weak.upgrade() else { return false };
+            window.drop_hover.stop();
+            let Some(decision) = window.crumb_decision(target, &at) else { return false };
+            let files = crate::dnd::files_of(value);
+            window.dropped(tab::Dropped { files, destination: at.clone(), effect: decision.effect });
+            true
+        });
+        step.add_controller(target);
+    }
+
+    fn crumb_decision(&self, target: &gtk::DropTarget, uri: &str) -> Option<neodesk_explorer_core::drop::Decision> {
+        use neodesk_explorer_core::drop;
+        let (dragged, _) = crate::dnd::offered(target)?;
+        let file = gio::File::for_uri(uri);
+        let name = file.basename().map_or_else(|| uri.to_owned(), |b| b.to_string_lossy().into_owned());
+        let kind = if Place::Folder(uri.to_owned()).is_trash() { drop::Kind::RecycleBin } else { drop::Kind::Folder };
+        let place = drop::Target { uri, name: &name, device: crate::dnd::device_of(&file), kind };
+        crate::dnd::allowed(target.current_drop().as_ref(), drop::on_breadcrumb(&dragged, &place))
+    }
+
+    /// A tab's button takes dropped items (`TabBar.TabViewItem_DragOver`): held over it, the tab is shown after a
+    /// while; let go there, they go into its folder.
+    fn tab_drops(&self, button: &gtk::Widget, tab: &Rc<Tab>) {
+        const DROP_INTO: &str = "explorer-drop-into";
+        let target = crate::dnd::file_target();
+        let (weak, key) = (self.me.borrow().clone(), Rc::downgrade(tab));
+        target.connect_motion(move |target, _, _| {
+            let (Some(window), Some(tab)) = (weak.upgrade(), key.upgrade()) else { return gdk::DragAction::empty() };
+            let decision = tab.folder_decision(target).map(|(_, d)| d);
+            if let Some(widget) = target.widget() {
+                if decision.is_some() { widget.add_css_class(DROP_INTO) } else { widget.remove_css_class(DROP_INTO) }
+            }
+            let (showing, shown) = (window.me.borrow().clone(), Rc::downgrade(&tab));
+            let id = format!("{:p}", Rc::as_ptr(&tab));
+            window.drop_hover.over(decision.is_some().then_some(id), move || {
+                if let (Some(window), Some(tab)) = (showing.upgrade(), shown.upgrade()) {
+                    window.select_tab_of(&tab);
+                }
+            });
+            crate::dnd::answer(target, decision.as_ref())
+        });
+        let weak = self.me.borrow().clone();
+        target.connect_leave(move |target| {
+            if let Some(widget) = target.widget() {
+                widget.remove_css_class(DROP_INTO);
+            }
+            if let Some(window) = weak.upgrade() {
+                window.drop_hover.stop();
+            }
+            crate::dnd::left(target);
+        });
+        let (weak, key) = (self.me.borrow().clone(), Rc::downgrade(tab));
+        target.connect_drop(move |target, value, _, _| {
+            if let Some(widget) = target.widget() {
+                widget.remove_css_class(DROP_INTO);
+            }
+            if let Some(window) = weak.upgrade() {
+                window.drop_hover.stop();
+            }
+            key.upgrade().is_some_and(|tab| tab.drop_into(target, value))
+        });
+        button.add_controller(target);
     }
 
     /// The breadcrumbs' first chevron: Quick access and the drives (`BreadcrumbBar_ItemDropDownFlyoutOpening`).
@@ -2088,6 +2195,10 @@ fn ring_for_keys_only(window: &gtk::ApplicationWindow) {
 const FLOATING: &str = "explorer-sidebar-floating";
 
 impl sidebar::Host for Window {
+    fn dropped(&self, files: Vec<String>, destination: String, effect: neodesk_explorer_core::drop::Effect) {
+        Window::dropped(self, tab::Dropped { files, destination, effect });
+    }
+
     fn open_settings(&self) {
         self.sidebar_used();
         self.add_tab(Place::Settings, true);

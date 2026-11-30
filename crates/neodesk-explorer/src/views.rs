@@ -251,16 +251,19 @@ const DROP_HOVER: &str = "explorer-drop-hover";
 
 /// Let the row or tile cell `widget` be dragged, and take drops when its item is a folder (OPS-16).
 fn item_dnd<H: RowHost>(widget: &gtk::Widget, list_item: &gtk::ListItem, host: &std::rc::Weak<H>) {
-    let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
-    crate::dnd::drag_source(widget, move || match (weak_item.upgrade(), weak_host.upgrade()) {
-        (Some(item), Some(host)) => host.drag_files(item.position()),
-        _ => Vec::new(),
-    });
+    let (weak_item, weak_host, shown) = (list_item.downgrade(), host.clone(), widget.downgrade());
+    let files = move |_, _| {
+        let (item, host, shown) = (weak_item.upgrade()?, weak_host.upgrade()?, shown.upgrade()?);
+        Some((host.drag_files(item.position()), crate::dnd::whole_item(&shown)))
+    };
+    crate::dnd::drag_source(widget, files, || {});
     let target = crate::dnd::file_target();
     let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
-    target.connect_accept(move |_, drop| match (weak_item.upgrade().as_ref().and_then(bound_item), weak_host.upgrade()) {
-        (Some(item), Some(host)) => host.takes_drops(&item, drop),
-        _ => false,
+    target.connect_accept(move |_, drop| {
+        match (weak_item.upgrade().as_ref().and_then(bound_item), weak_host.upgrade()) {
+            (Some(item), Some(host)) => host.takes_drops(&item, drop),
+            _ => false,
+        }
     });
     let (weak_item, weak_host, shown) = (list_item.downgrade(), host.clone(), widget.downgrade());
     target.connect_motion(move |target, _, _| {

@@ -154,7 +154,11 @@ pub fn reopenable(options: &ExplorerConfig, state_home: &Path) -> Vec<Place> {
     if options.startup == "continue" {
         return Vec::new();
     }
-    std::fs::read_to_string(file(state_home)).ok().and_then(|text| parse(&text)).map(|(places, _)| places).unwrap_or_default()
+    std::fs::read_to_string(file(state_home))
+        .ok()
+        .and_then(|text| parse(&text))
+        .map(|(places, _)| places)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

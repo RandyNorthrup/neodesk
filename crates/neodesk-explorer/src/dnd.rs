@@ -58,32 +58,34 @@ pub fn whole_item(widget: &gtk::Widget) -> gtk::Widget {
     widget.clone()
 }
 
-/// Let `widget` be dragged: `files` gives the items at the moment the drag starts (none: no drag).
-pub fn drag_source(widget: &gtk::Widget, files: impl Fn() -> Vec<gio::File> + 'static) {
+/// Let `widget` be dragged: `files` gives the items at the moment the drag starts from a point of it, and the widget
+/// whose picture follows the pointer (none: no drag); `ended` is told when the drag ends.
+pub fn drag_source(
+    widget: &gtk::Widget,
+    files: impl Fn(f64, f64) -> Option<(Vec<gio::File>, gtk::Widget)> + 'static,
+    ended: impl Fn() + 'static,
+) {
     let source = gtk::DragSource::new();
     source.set_actions(gdk::DragAction::COPY | gdk::DragAction::MOVE | gdk::DragAction::LINK);
     // the number of items and where the press was, from `prepare` to `drag-begin`
-    let start = std::rc::Rc::new(std::cell::Cell::new((0_usize, 0.0_f64, 0.0_f64)));
+    let start: std::rc::Rc<RefCell<Option<(usize, f64, f64, gtk::Widget)>>> = std::rc::Rc::default();
     let started = std::rc::Rc::clone(&start);
     source.connect_prepare(move |_, x, y| {
-        let files = files();
-        started.set((files.len(), x, y));
-        if files.is_empty() {
-            return None;
-        }
+        let (files, shown) = files(x, y).filter(|(files, _)| !files.is_empty())?;
+        started.replace(Some((files.len(), x, y, shown)));
         Some(gdk::ContentProvider::for_value(&gdk::FileList::from_array(&files).to_value()))
     });
     source.connect_drag_begin(move |source, drag| {
         let Some(widget) = source.widget() else { return };
-        let item = whole_item(&widget);
-        let (count, x, y) = start.get();
+        let Some((count, x, y, item)) = start.borrow().clone() else { return };
         #[allow(clippy::cast_possible_truncation)] // a point inside a row
         let point = gtk::graphene::Point::new(x as f32, y as f32);
         let point = widget.compute_point(&item, &point).unwrap_or(point);
         begin(drag, &item, count, f64::from(point.x()), f64::from(point.y()));
     });
-    source.connect_drag_end(|_, _, _| {
+    source.connect_drag_end(move |_, _, _| {
         SHOWN.with(|shown| shown.replace(None));
+        ended();
     });
     widget.add_controller(source);
 }
@@ -186,11 +188,7 @@ pub fn offered(target: &gtk::DropTarget) -> Option<(Vec<Dragged>, bool)> {
     let drop = target.current_drop()?;
     let inside = drop.drag().is_some();
     let known = OFFERED.with(|offered| {
-        offered
-            .borrow()
-            .as_ref()
-            .filter(|(of, _)| of.upgrade().as_ref() == Some(&drop))
-            .map(|(_, items)| items.clone())
+        offered.borrow().as_ref().filter(|(of, _)| of.upgrade().as_ref() == Some(&drop)).map(|(_, items)| items.clone())
     });
     if let Some(items) = known {
         return Some((items, inside));
@@ -205,7 +203,10 @@ pub fn offered(target: &gtk::DropTarget) -> Option<(Vec<Dragged>, bool)> {
 /// The files of a drop's value.
 #[must_use]
 pub fn files_of(value: &glib::Value) -> Vec<String> {
-    value.get::<gdk::FileList>().map(|list| list.files().iter().map(|f| f.uri().to_string()).collect()).unwrap_or_default()
+    value
+        .get::<gdk::FileList>()
+        .map(|list| list.files().iter().map(|f| f.uri().to_string()).collect())
+        .unwrap_or_default()
 }
 
 /// The keys held now (`DragDropModifiers`), as this process's keyboard knows them.

@@ -237,7 +237,7 @@ class Shell:
             self._input("press left")
             self._input("release left")
 
-    def drag(  # noqa: PLR0913 - a drag's parts, by keyword
+    def drag(
         self,
         start: tuple[float, float],
         end: tuple[float, float],

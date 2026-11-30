@@ -326,6 +326,7 @@ impl Omnibar {
         on_step: &StepClick,
         on_chevron: &ChevronClick,
         on_root: impl Fn(&gtk::Widget) + 'static,
+        each_step: &dyn Fn(usize, &gtk::Widget),
     ) {
         while let Some(child) = self.crumbs.first_child() {
             self.crumbs.remove(&child);
@@ -372,6 +373,7 @@ impl Omnibar {
             step.set_valign(gtk::Align::Center);
             let go = Rc::clone(on_step);
             step.connect_clicked(move |_| go(index));
+            each_step(index, step.upcast_ref());
             steps.borrow_mut().push(step.clone().upcast());
             self.crumbs.append(&step);
             let chevron = icon_button("glyph.chevron", name, None);

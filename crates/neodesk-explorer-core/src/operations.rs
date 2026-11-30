@@ -1404,10 +1404,9 @@ pub fn make_shortcuts(sources: &[Location], folder: &Location) -> Result<Vec<Loc
             OpError::from_io(&io::Error::new(io::ErrorKind::Unsupported, "not a local item"), &what, &drive)
         })?;
         let wanted = crate::drop::shortcut_name(&what);
-        let name = windows_unique_name(&wanted, false, |candidate| {
-            fs::symlink_metadata(folder_path.join(candidate)).is_err()
-        })
-        .ok_or_else(|| OpError::from_io(&io::Error::from(io::ErrorKind::AlreadyExists), &wanted, &drive))?;
+        let name =
+            windows_unique_name(&wanted, false, |candidate| fs::symlink_metadata(folder_path.join(candidate)).is_err())
+                .ok_or_else(|| OpError::from_io(&io::Error::from(io::ErrorKind::AlreadyExists), &wanted, &drive))?;
         let link = folder_path.join(&name);
         std::os::unix::fs::symlink(&path, &link).map_err(|err| OpError::from_io(&err, &what, &drive))?;
         made.push(Location::from_path(&link));

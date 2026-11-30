@@ -10,19 +10,27 @@ test pointer and keyboard; where an item is on screen comes from the window's ow
 """
 
 import os
+import subprocess
+import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.ui import drag_source_app as drag_source
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import row, wait_title
-from tests.ui.test_explorer_look import Box, origin
+from tests.ui.test_explorer_look import Box, Screen, origin
 from tests.ui.test_explorer_views import config, in_documents, name_box
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
 
 SHOTS = os.environ.get("NEODESK_SHOTS", "")
+DRAG_SOURCE = Path(drag_source.__file__)
 HOLD_TO_OPEN_S = 2.0  # longer than Files' 1.3 s
 
 
@@ -84,7 +92,160 @@ def test_a_folder_held_over_opens(tmp_path: Path) -> None:
     """OPS-16 (`HoverToOpenTimespan`): items held over a folder for 1.3 s open it; let go there, they go into it."""
     with running(tmp_path) as explorer:
         in_documents(explorer)
-        start, end = centre(explorer, name_box(explorer, "report.txt")), centre(explorer, name_box(explorer, "Projects"))
+        start, end = (
+            centre(explorer, name_box(explorer, "report.txt")),
+            centre(explorer, name_box(explorer, "Projects")),
+        )
         explorer.shell.drag(start, end, steps=12, before_release=lambda: wait_title(explorer, "Projects"))
         # let go over Projects' own list: the folder shown takes them
         assert explorer.wait((explorer.home / "Documents" / "Projects" / "report.txt").exists)
+
+
+BOOKMARKS = Path(".config/gtk-3.0/bookmarks")
+
+
+def pin(*folders: str) -> Callable[[Path], None]:
+    """A ``prepare`` that pins ``folders`` of the home (GTK bookmarks), in order."""
+
+    def write(home: Path) -> None:
+        path = home / BOOKMARKS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f"{(home / f).as_uri()}\n" for f in folders), encoding="utf-8")
+
+    return write
+
+
+def pinned(home: Path) -> list[str]:
+    return [Path(line.split()[0].removeprefix("file://")).name for line in (home / BOOKMARKS).read_text().splitlines()]
+
+
+def sidebar_item(explorer: Explorer, name: str) -> Box:
+    """The sidebar's item called ``name``."""
+    screen = Screen(explorer)
+    for item in screen.many("explorer-sidebar-item"):
+        if any(b.data["text"] == name for b in screen.below(item)):
+            return item
+    msg = f"no sidebar item {name}"
+    raise AssertionError(msg)
+
+
+def point(explorer: Explorer, box: Box, *, across: float = 0.5, down: float = 0.5) -> tuple[float, float]:
+    left, top = origin(explorer, box.data["window"])
+    return left + box.x + box.w * across, top + box.y + box.h * down
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_pins_are_reordered_and_made_by_dragging(tmp_path: Path, theme: str) -> None:
+    """SB-04 (`MovePinnedItemAsync`, `PinFoldersAtPositionAsync`): pins are moved and made by dropping on an edge.
+
+    A pin dropped on another's edge moves there; a folder dropped on a pin's edge is pinned there; dropped into a
+    pinned folder, an item moves into it.
+    """
+    prepare = [pin("Documents", "Music", "Pictures"), config(f'[explorer]\ntheme = "{theme}"\n')]
+    with running(tmp_path, prepare=lambda home: [p(home) for p in prepare]) as explorer:
+        assert explorer.wait(lambda: explorer.has("Pictures"))
+        start = point(explorer, sidebar_item(explorer, "Pictures"))
+        end = point(explorer, sidebar_item(explorer, "Documents"), down=0.1)
+        explorer.shell.drag(start, end, steps=12, before_release=lambda: shoot(explorer, f"sb-reorder-{theme}"))
+        assert explorer.wait(lambda: pinned(explorer.home) == ["Pictures", "Documents", "Music"]), pinned(explorer.home)
+        in_documents(explorer)
+        start = centre(explorer, name_box(explorer, "Projects"))
+        end = point(explorer, sidebar_item(explorer, "Music"), down=0.9)  # below Music: last
+        explorer.shell.drag(start, end, steps=12, before_release=lambda: shoot(explorer, f"sb-pin-{theme}"))
+        assert explorer.wait(lambda: pinned(explorer.home) == ["Pictures", "Documents", "Music", "Projects"]), pinned(
+            explorer.home
+        )
+        assert (explorer.home / "Documents" / "Projects").is_dir(), "pinned, not moved"
+        start = centre(explorer, name_box(explorer, "report.txt"))
+        end = point(explorer, sidebar_item(explorer, "Music"))
+        explorer.shell.drag(start, end, steps=12, before_release=lambda: shoot(explorer, f"sb-into-{theme}"))
+        assert explorer.wait((explorer.home / "Music" / "report.txt").exists), "moved into the pinned folder"
+
+
+def test_items_go_into_a_tab_and_up_the_breadcrumbs(tmp_path: Path) -> None:
+    """OPS-16 (`TabBar`, `PathBoxItem_Drop`): items go into a tab's folder and up the breadcrumbs.
+
+    Held over a tab, it is shown, and items let go there go into its folder; dropped on a breadcrumb, they move into
+    that folder.
+    """
+    with running(tmp_path) as explorer:
+        explorer.go(explorer.home / "Music")
+        wait_title(explorer, "Music")
+        explorer.key("t", "ctrl")
+        wait_title(explorer, "Home")
+        in_documents(explorer)
+        screen = Screen(explorer)
+        music_tab = next(
+            t for t in screen.many("explorer-tab") if any(b.data["text"] == "Music" for b in screen.below(t))
+        )
+        start = centre(explorer, name_box(explorer, "report.txt"))
+        explorer.shell.drag(
+            start, point(explorer, music_tab), steps=12, before_release=lambda: wait_title(explorer, "Music")
+        )
+        assert explorer.wait((explorer.home / "Music" / "report.txt").exists), "into the tab's folder"
+        explorer.go(explorer.home / "Documents" / "Projects")
+        wait_title(explorer, "Projects")
+        assert explorer.wait(lambda: row(explorer, "plan.txt") is not None)
+        screen = Screen(explorer)
+        crumb = next(
+            c for c in screen.many("explorer-crumb") if any(b.data["text"] == "Documents" for b in screen.below(c))
+        )
+        explorer.shell.drag(centre(explorer, name_box(explorer, "plan.txt")), point(explorer, crumb), steps=12)
+        assert explorer.wait((explorer.home / "Documents" / "plan.txt").exists), "moved up into Documents"
+
+
+def from_another_app(explorer: Explorer, *paths: Path) -> subprocess.Popen[bytes]:
+    """Start the stand-in app dragging ``paths`` (sway tiles it beside File Explorer)."""
+    env = {k: v for k, v in explorer.shell.env.items() if k != "LD_PRELOAD"}
+    app = subprocess.Popen(  # noqa: S603 - our interpreter and the repository's own script
+        [sys.executable, str(DRAG_SOURCE), *map(str, paths)],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=(explorer.shell.session.runtime_dir / "app.err").open("wb"),
+    )
+    if not explorer.wait(lambda: drag_source.TITLE in explorer.titles() or swayed(explorer)):
+        app.kill()
+        msg = "the other app showed no window" + (explorer.shell.session.runtime_dir / "app.err").read_text()
+        raise AssertionError(msg)
+    return app
+
+
+def swayed(explorer: Explorer) -> bool:
+    try:
+        origin(explorer, drag_source.TITLE)
+    except AssertionError:
+        return False
+    return True
+
+
+def test_a_drop_from_another_app_runs_nothing_and_overwrites_nothing(tmp_path: Path) -> None:
+    """OPS-16, safety: another app's files dropped on a program do not run it; one that clashes is asked about."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    marker = tmp_path / "ran"
+    (outside / "report.txt").write_text("from the other app\n", encoding="utf-8")
+    tool = "Documents/tool.sh"
+
+    def program(home: Path) -> None:
+        script = home / tool
+        script.write_text(f"#!/bin/sh\ntouch {marker}\n", encoding="utf-8")
+        script.chmod(0o755)
+
+    with running(tmp_path, prepare=program) as explorer:
+        in_documents(explorer)
+        app = from_another_app(explorer, outside / "report.txt")
+        try:
+            assert explorer.wait(lambda: swayed(explorer))
+            wait_title(explorer, "Documents")
+            left, top = origin(explorer, drag_source.TITLE)
+            explorer.shell.drag(
+                (left + 100, top + 100), centre(explorer, name_box(explorer, "tool.sh")), steps=16,
+                before_release=lambda: shoot(explorer, "dnd-outside"),
+            )  # fmt: skip
+            assert explorer.wait(lambda: "Conflicting file name" in explorer.titles()), "the clash is asked about"
+            shoot(explorer, "dnd-outside-clash")
+            assert (explorer.home / "Documents" / "report.txt").read_text() == "quarterly report\n", "not overwritten"
+            assert not marker.exists(), "the program did not run"
+        finally:
+            app.kill()
+            app.wait()
