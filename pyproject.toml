@@ -52,6 +52,10 @@ packages = ["src/neodesk"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The tests import NeoDesk from the checkout they belong to. An environment shared between checkouts (the agents'
+# worktrees use the main checkout's .venv) has an editable install of the main checkout's src; without this, a
+# worktree's tests ran the main checkout's code against the worktree's conformance cases.
+pythonpath = ["src"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 xfail_strict = true
 tmp_path_retention_policy = "failed"

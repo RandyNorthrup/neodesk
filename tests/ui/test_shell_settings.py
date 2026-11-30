@@ -52,8 +52,10 @@ WRITTEN = (  # the files Settings writes, under the home
     ".config/mako/config",
 )
 HYPR_SETTINGS = ".config/neodesk/generated/hyprland-settings.lua"
-SCREENSHOT_KEY = '("neodesk screenshot '  # bound by the native process only (AC-ENV-SCREENSHOT): not Settings' doing
-SCREENSHOT_KEYS = 4
+# Bound by the native process only, not Settings' doing: the screenshot keys (AC-ENV-SCREENSHOT) and Super+M, which
+# minimises the focused window into the dock (AC-DOCK-10)
+NATIVE_KEYS = ('("neodesk screenshot ', '("SUPER + M", hl.dsp.window.move({ workspace = "special:minimized"')
+NATIVE_KEY_COUNT = 5
 TOOLS = ("wpctl", "pactl", "makoctl", "systemctl", "pkill", "hyprctl", "nmcli")
 MOCKED = (  # (bus name, object path) of the services whose calls are compared
     (NM_BUS, NM_PATH),
@@ -233,12 +235,12 @@ def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None
     assert reference["files"] != dict.fromkeys(WRITTEN, ""), "the reference changed files"
     files = dict(native["files"])  # type: ignore[call-overload]
     lua = files[HYPR_SETTINGS].splitlines(keepends=True)
-    files[HYPR_SETTINGS] = "".join(line for line in lua if SCREENSHOT_KEY not in line)
-    assert len(lua) - files[HYPR_SETTINGS].count("\n") == SCREENSHOT_KEYS, "the native process's screenshot keys"
+    files[HYPR_SETTINGS] = "".join(line for line in lua if not any(key in line for key in NATIVE_KEYS))
+    assert len(lua) - files[HYPR_SETTINGS].count("\n") == NATIVE_KEY_COUNT, "the native process's own keys"
     assert files == reference["files"], "the same files, byte for byte"
     tools = dict(native["tools"])  # type: ignore[call-overload]
-    assert tools["hyprctl"][:2] == [["reload"], ["reload"]], "at start: the dock's key, then the screenshot keys"
-    tools["hyprctl"] = tools["hyprctl"][1:]
+    assert tools["hyprctl"][:3] == [["reload"]] * 3, "at start: the dock's key, the screenshot keys, then Super+M"
+    tools["hyprctl"] = tools["hyprctl"][2:]
     assert tools == reference["tools"], "the same tools, with the same arguments, in the same order"
     assert native["services"] == reference["services"], "the same calls reached the services"
 

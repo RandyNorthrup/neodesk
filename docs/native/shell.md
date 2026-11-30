@@ -207,6 +207,8 @@ Built in the desktop process (`crates/neodesk-shell/src/screenshot`) to the desi
   the generated `hyprland-settings.lua` (Alt+Shift+Super+3, 4, 5 and Print Screen), through the one store of
   NeoDesk's Hyprland settings that binds the dock key (Settings' thread, or the process when Settings has none). A
   start that finds them bound changes nothing and does not reload Hyprland.
+  Super+M, which minimises the focused window into the dock (`dock/keys.rs`), is bound the same way, as Hyprland's own
+  move to `special:minimized` (no process started).
 * **The frozen screen**: a key copies every output at once with wlr-screencopy on a connection and thread of the
   process's own (`wayland.rs`; no `grim`), without the pointer, while the windows and the pointer are asked of
   Hyprland beside it (`windows.rs`). The copy goes into a buffer on the GPU (`gpu.rs`: libgbm allocates a

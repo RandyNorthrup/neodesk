@@ -119,7 +119,17 @@ All notable changes to NeoDesk are recorded here. The format follows
   theme at once. A window opened with nothing given continues where the last one was left (or opens Home, or chosen
   pages); a folder opened from elsewhere becomes a tab of the open window.
 
+- The dock shows the open apps: pinned apps keep their tiles, every other app with a window gets one at the arc's
+  ends while it is open, and every open app carries a running badge. A window a taskbar or an X11 app asks to have
+  minimised hides into the dock, as File Explorer's own minimise does; clicking its tile brings it back onto the
+  workspace shown and focuses it, and clicking an open app's tile focuses its most recently used window.
+- Super+M minimises the focused window into the dock, for the apps that cannot ask for it themselves (Hyprland does
+  not offer Wayland apps a minimise of their own); it works on a fullscreen window and on a workspace's last window,
+  and not while the session is locked.
+
 ### Changed
+- The window switcher leaves minimised windows out (choosing one used to open the hidden workspace they wait on).
+- A minimised File Explorer window comes back onto the workspace shown, not the one it was minimised from.
 - Screenshots on Intel GPUs (i915): the GPU's clock is raised for the copy, without privilege; on the real screen the
   copy's median fell from 24.1 to 20.6 ms (the time from request to screen changed within the noise).
 - Settings runs inside the native desktop process; the Python helper is gone. Opening and switching pages are about

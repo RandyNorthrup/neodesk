@@ -47,6 +47,12 @@ def lua(value: LuaValue, indent: int = 0) -> str:
             return "{ " + ", ".join(lua(v, indent) for v in value) + " }"
 
 
+# A binding's command that Hyprland does itself: minimise the focused window into the dock (the native dock's
+# hidden workspace, the view staying), as the native process binds Super+M (crates/neodesk-shell/src/dock/keys.rs).
+MINIMISE_FOCUSED = "@minimise-focused"
+MINIMISED_WORKSPACE = "special:minimized"
+
+
 @dataclass(frozen=True)
 class Bind:
     """A key binding that runs a command."""
@@ -56,9 +62,13 @@ class Bind:
     release: bool = False
 
     def render(self) -> str:
-        """The hl.bind call."""
+        """The hl.bind call (``MINIMISE_FOCUSED`` is done by Hyprland itself, no process started)."""
         options = ", { release = true }" if self.release else ""
-        return f"hl.bind({lua(self.keys)}, hl.dsp.exec_cmd({lua(self.command)}){options})"
+        if self.command == MINIMISE_FOCUSED:
+            action = f"hl.dsp.window.move({{ workspace = {lua(MINIMISED_WORKSPACE)}, follow = false }})"
+        else:
+            action = f"hl.dsp.exec_cmd({lua(self.command)})"
+        return f"hl.bind({lua(self.keys)}, {action}{options})"
 
 
 @dataclass(frozen=True)

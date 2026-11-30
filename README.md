@@ -130,7 +130,8 @@ hl.bind("XF86LaunchA", hl.dsp.exec_cmd("neodesk switcher"))  -- the Mission Cont
 All the top-row keys are in [docs/install.md](docs/install.md#the-top-row-keys). NeoDesk binds the screenshot keys
 itself, in its generated Hyprland file, when the desktop process starts: Alt+Shift+Super+3 (`neodesk screenshot
 screen`), Alt+Shift+Super+4 (`selection`), Alt+Shift+Super+5 and Print Screen (`toolbar`); Shift+Super+N keeps moving
-windows to workspace N.
+windows to workspace N. Super+M minimises the focused window into the dock (Hyprland moves it itself; its dock tile
+brings it back onto the workspace shown).
 
 ## Development
 

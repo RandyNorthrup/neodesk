@@ -102,6 +102,8 @@ pub fn installed() -> Vec<App> {
 /// The app a window belongs to, as its desktop entry names it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowApp {
+    /// Its desktop file id (`org.gnome.Nautilus.desktop`); "" when no desktop entry names the window.
+    pub id: String,
     /// Its name.
     pub name: String,
     /// Its icon.
@@ -215,7 +217,7 @@ impl Catalogue {
     pub fn by_window_class(&self) -> HashMap<String, WindowApp> {
         let mut found = HashMap::new();
         for entry in &self.entries {
-            let app = WindowApp { name: entry.gio_name.clone(), icon: entry.icon() };
+            let app = WindowApp { id: entry.gio_id.clone(), name: entry.gio_name.clone(), icon: entry.icon() };
             let stem = entry.gio_id.strip_suffix(DESKTOP_SUFFIX).unwrap_or(&entry.gio_id);
             let last = stem.rsplit('.').next().unwrap_or(stem);
             for key in [stem.to_owned(), last.to_owned(), entry.startup_wm_class.clone()] {
