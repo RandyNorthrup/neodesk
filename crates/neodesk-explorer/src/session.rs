@@ -233,8 +233,7 @@ mod tests {
     #[test]
     fn the_last_session_is_reopenable_unless_it_is_continued() {
         let state = tempfile::tempdir().unwrap();
-        let mut options = ExplorerConfig::default();
-        options.startup = "new-tab".to_owned();
+        let mut options = ExplorerConfig { startup: "new-tab".to_owned(), ..ExplorerConfig::default() };
         assert_eq!(reopenable(&options, state.path()), [], "no session yet");
         save(state.path(), &[Place::Settings, Place::Home], 1);
         assert_eq!(reopenable(&options, state.path()), [Place::Settings, Place::Home], "every tab, in order");

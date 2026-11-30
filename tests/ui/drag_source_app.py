@@ -23,7 +23,7 @@ def main() -> None:
     def activate(app: Gtk.Application) -> None:
         face = Gtk.Label(label=TITLE, hexpand=True, vexpand=True)
         source = Gtk.DragSource(actions=Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK)
-        value = GObject.Value(Gdk.FileList, Gdk.FileList.new_from_array(files))
+        value = GObject.Value(Gdk.FileList.__gtype__, Gdk.FileList.new_from_array(files))
         source.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(value))
         face.add_controller(source)
         window = Gtk.ApplicationWindow(application=app, title=TITLE, child=face)

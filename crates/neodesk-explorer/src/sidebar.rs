@@ -89,7 +89,7 @@ fn zone(y: f64, height: f64, pinned: bool, moving_pin: bool) -> Zone {
     }
 }
 
-/// The classes of the item dragged items are over (`SidebarStyles.xaml`'s DragOnTop and DragTargetIndicator).
+/// The classes of the item dragged items are over (`SidebarStyles.xaml`'s `DragOnTop` and `DragTargetIndicator`).
 const DROP_CLASSES: [&str; 3] = ["explorer-drop-above", "explorer-drop-into", "explorer-drop-below"];
 
 thread_local! {

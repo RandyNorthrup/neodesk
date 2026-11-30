@@ -58,6 +58,9 @@ pub fn whole_item(widget: &gtk::Widget) -> gtk::Widget {
     widget.clone()
 }
 
+/// A drag prepared: how many items, where the press was, and the widget whose picture follows the pointer.
+type Started = (usize, f64, f64, gtk::Widget);
+
 /// Let `widget` be dragged: `files` gives the items at the moment the drag starts from a point of it, and the widget
 /// whose picture follows the pointer (none: no drag); `ended` is told when the drag ends.
 pub fn drag_source(
@@ -68,7 +71,7 @@ pub fn drag_source(
     let source = gtk::DragSource::new();
     source.set_actions(gdk::DragAction::COPY | gdk::DragAction::MOVE | gdk::DragAction::LINK);
     // the number of items and where the press was, from `prepare` to `drag-begin`
-    let start: std::rc::Rc<RefCell<Option<(usize, f64, f64, gtk::Widget)>>> = std::rc::Rc::default();
+    let start: std::rc::Rc<RefCell<Option<Started>>> = std::rc::Rc::default();
     let started = std::rc::Rc::clone(&start);
     source.connect_prepare(move |_, x, y| {
         let (files, shown) = files(x, y).filter(|(files, _)| !files.is_empty())?;

@@ -141,8 +141,13 @@ def test_pins_are_reordered_and_made_by_dragging(tmp_path: Path, theme: str) -> 
     A pin dropped on another's edge moves there; a folder dropped on a pin's edge is pinned there; dropped into a
     pinned folder, an item moves into it.
     """
-    prepare = [pin("Documents", "Music", "Pictures"), config(f'[explorer]\ntheme = "{theme}"\n')]
-    with running(tmp_path, prepare=lambda home: [p(home) for p in prepare]) as explorer:
+    pins, look = pin("Documents", "Music", "Pictures"), config(f'[explorer]\ntheme = "{theme}"\n')
+
+    def prepare(home: Path) -> None:
+        pins(home)
+        look(home)
+
+    with running(tmp_path, prepare=prepare) as explorer:
         assert explorer.wait(lambda: explorer.has("Pictures"))
         start = point(explorer, sidebar_item(explorer, "Pictures"))
         end = point(explorer, sidebar_item(explorer, "Documents"), down=0.1)
