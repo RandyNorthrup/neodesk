@@ -622,6 +622,11 @@
    "size": "12",
    "source": "assets/Caret Up/SVG/ic_fluent_caret_up_12_filled.svg"
   },
+  "explorer-glyph-checkmark-symbolic.svg": {
+   "role": "checkmark",
+   "size": "12",
+   "source": "assets/Checkmark/SVG/ic_fluent_checkmark_12_regular.svg"
+  },
   "explorer-glyph-chevron-symbolic.svg": {
    "role": "chevron",
    "size": "12",
@@ -4047,6 +4052,36 @@
    "licence": "MIT",
    "size": "64",
    "source": "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-400.png"
+  },
+  "hicolor/scalable/actions/explorer-emptysidebar-100-dark.svg": {
+   "licence": "MIT",
+   "size": "100",
+   "source": "src/Files.App/Assets/Sidebar/EmptySidebar_100_ThemeDark.svg"
+  },
+  "hicolor/scalable/actions/explorer-emptysidebar-100-light.svg": {
+   "licence": "MIT",
+   "size": "100",
+   "source": "src/Files.App/Assets/Sidebar/EmptySidebar_100_ThemeLight.svg"
+  },
+  "hicolor/scalable/actions/explorer-emptysidebar-200-dark.svg": {
+   "licence": "MIT",
+   "size": "200",
+   "source": "src/Files.App/Assets/Sidebar/EmptySidebar_200_ThemeDark.svg"
+  },
+  "hicolor/scalable/actions/explorer-emptysidebar-200-light.svg": {
+   "licence": "MIT",
+   "size": "200",
+   "source": "src/Files.App/Assets/Sidebar/EmptySidebar_200_ThemeLight.svg"
+  },
+  "hicolor/scalable/actions/explorer-emptysidebar-48-dark.svg": {
+   "licence": "MIT",
+   "size": "48",
+   "source": "src/Files.App/Assets/Sidebar/EmptySidebar_48_ThemeDark.svg"
+  },
+  "hicolor/scalable/actions/explorer-emptysidebar-48-light.svg": {
+   "licence": "MIT",
+   "size": "48",
+   "source": "src/Files.App/Assets/Sidebar/EmptySidebar_48_ThemeLight.svg"
   }
  }
 }

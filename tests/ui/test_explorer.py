@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -106,6 +107,11 @@ def unnamed(explorer: Explorer, surface: str) -> list[str]:
     return [f"{surface}: a {role} without a name" for role in nameless] + [f"{surface}: {name!r}" for name in branded]
 
 
+def hides(explorer: Explorer, cls: str) -> bool:
+    """Whether no widget of the style class ``cls`` is showing."""
+    return not shows(explorer, cls)
+
+
 def shows(explorer: Explorer, cls: str) -> bool:
     """Whether a widget of the style class ``cls`` is showing."""
     return any(cls in b["classes"] for b in explorer.boxes())
@@ -131,11 +137,13 @@ def test_every_control_is_named_and_nothing_says_files(tmp_path: Path) -> None:
         explorer.key("1", "ctrl-shift")
         assert explorer.wait(lambda: shows(explorer, "explorer-name-cell"))
         for opener in ("New", "Selection", "Sort", "Layout", "Documents \u203a"):
+            # the Layout button opens a flyout (Toolbar.xaml's LayoutFlyout), the others menus
+            shown = "explorer-layout-flyout" if opener == "Layout" else "explorer-menu-item"
             assert explorer.act(opener), opener
-            assert explorer.wait(lambda: shows(explorer, "explorer-menu-item")), opener
+            assert explorer.wait(partial(shows, explorer, shown)), opener
             wrong += unnamed(explorer, f"{opener}'s menu")
             explorer.key("Escape")
-            assert explorer.wait(lambda: not shows(explorer, "explorer-menu-item")), opener
+            assert explorer.wait(partial(hides, explorer, shown)), opener
         select(explorer, "a")
         explorer.key("F10", "shift")
         assert explorer.wait(lambda: shows(explorer, "explorer-menu-item"))
@@ -220,9 +228,9 @@ def test_the_palette_and_hidden_items_are_remembered(tmp_path: Path) -> None:
         assert explorer.wait(lambda: row(explorer, "secret.txt") is not None)
         explorer.key("t", "ctrl-alt")
         assert explorer.wait(lambda: shows(explorer, "fluent-light"))
-        assert explorer.act("Layout")
-        assert explorer.wait(lambda: explorer.has("Show dot files", "menu item"))
-        assert explorer.act("Show dot files", "menu item")
+        assert explorer.act("Layout")  # the Layout flyout's toggles (Toolbar.xaml's ToggleSwitches)
+        assert explorer.wait(lambda: explorer.has("Show dot files", "switch"))
+        assert explorer.act("Show dot files", "switch")
         assert explorer.wait(lambda: row(explorer, ".dotted") is not None)
         kept = tomllib.loads((explorer.home / config).read_text(encoding="utf-8"))["explorer"]
         chosen = {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
@@ -683,10 +691,13 @@ def test_sorting_and_the_window_from_the_keyboard(tmp_path: Path) -> None:
             msg = f"Tab does not reach {name}"
             raise AssertionError(msg)
 
-        def choose(opener: str, item: str) -> None:
+        def choose(opener: str, item: str, through: str = "") -> None:
             button(opener)
             explorer.key("Return")
             assert explorer.wait(lambda: shows(explorer, "explorer-menu-item"))
+            if through:  # a submenu on the way: Right opens it
+                assert explorer.wait(lambda: focused(explorer)[1] == through)
+                explorer.key("Right")
             for _ in range(20):
                 if focused(explorer)[1] == item:
                     break
@@ -703,13 +714,19 @@ def test_sorting_and_the_window_from_the_keyboard(tmp_path: Path) -> None:
             return sum(1 for n in nodes if n["role"] == "table row" and n.get("selected") and n["showing"])
 
         header, folder, *names = rows()
-        choose("Sort", "Descending")
+        choose("Sort", "Descending", through="Sort by")  # Toolbar.xaml's SortByMenu
         assert explorer.wait(lambda: rows() == [header, folder, *reversed(names)]), rows()
         choose("Selection", "Select all")
         assert explorer.wait(lambda: selected() == len(names) + 1), selected()
         choose("Selection", "Invert selection")
         assert explorer.wait(lambda: selected() == 0)
-        choose("Layout", "Grid")
+        # the Layout flyout: its layouts are buttons, the keyboard on the shown one's
+        button("Layout")
+        explorer.key("Return")
+        assert explorer.wait(lambda: focused(explorer)[1] == "Details")
+        explorer.key("Tab")
+        assert explorer.wait(lambda: focused(explorer)[1] == "Grid")
+        explorer.key("Return")
         assert explorer.wait(lambda: shows(explorer, "explorer-grid-tile"))
         choose("New", "File")
         documents = explorer.home / "Documents"
@@ -832,10 +849,11 @@ def large(home: Path) -> None:
 def test_a_large_folder_in_grid_makes_tiles_only_around_what_is_shown(tmp_path: Path) -> None:
     """GTK keeps 30 rows of the Grid's most columns made; unbounded, that was a tile for every item (minutes)."""
     with running(tmp_path, prepare=large) as explorer:
-        explorer.key("4", "ctrl-shift")  # Grid
         explorer.go(explorer.home / "large")
         wait_title(explorer, "large")
         assert explorer.wait(lambda: explorer.has(f"{LARGE:,} items", "label"), DIALOG_TIMEOUT_S)
+        explorer.key("4", "ctrl-shift")  # Grid, in the folder (each folder has its own layout: VIEW-09)
+        assert explorer.wait(lambda: shows(explorer, "explorer-grid-tile"))
         assert explorer.has("item 0000.txt"), "the Grid shows the folder's items"
         tiles = explorer.stats()["grid_tiles"]
         assert isinstance(tiles, int)

@@ -170,6 +170,10 @@ the same; a change made here by hand takes effect in File Explorer at once. The 
 | `drives_section_expanded` | `true` | `true`, `false` | The sidebar's Drives section is open |
 | `open_tab_in_existing_window` | `true` | `true`, `false` | A folder opened from elsewhere (a file manager request, `neodesk-explorer PATH`) is a new tab in the last window, not a window of its own |
 | `status_bar_item_count` | `"total"` | `total`, `files_and_folders` | The status bar's count: "5 items", or "3 files, 2 folders" |
+| `details_view_size` | `"small"` | `compact`, `small`, `medium`, `large`, `extra-large` | The Details layout's size (the Layout menu's slider, Ctrl+plus/minus) |
+| `grid_view_size` | `"large"` | `small`, `medium`, `three` … `seven`, `large`, `nine` … `eleven`, `extra-large` | The Grid layout's size, one of twelve |
+| `sync_folder_preferences` | `false` | `true`, `false` | Every folder has the same layout and sort; otherwise each folder remembers its own |
+| `quick_access_widget_expanded`, `drives_widget_expanded`, `favorites_widget_expanded` | `true` | `true`, `false` | Home's widgets are open (a click on a widget's header folds it) |
 
 ## `[screenshots]`
 

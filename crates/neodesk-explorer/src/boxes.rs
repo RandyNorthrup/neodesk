@@ -62,6 +62,12 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
             "opacity": widget.opacity(),
             "icon_px": widget.downcast_ref::<gtk::Image>().map(gtk::Image::pixel_size),
             "icon_name": widget.downcast_ref::<gtk::Image>().and_then(gtk::Image::icon_name).map(|n| n.to_string()),
+            // an image of a themed icon: its names, the first the theme has being the one drawn
+            "icon_names": widget
+                .downcast_ref::<gtk::Image>()
+                .and_then(gtk::Image::gicon)
+                .and_downcast::<gio::ThemedIcon>()
+                .map(|icon| icon.names().iter().map(ToString::to_string).collect::<Vec<_>>()),
             "selected": widget.state_flags().contains(gtk::StateFlags::SELECTED),
             "sensitive": widget.is_sensitive(),
         }));

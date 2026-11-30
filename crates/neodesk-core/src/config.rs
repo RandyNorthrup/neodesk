@@ -467,6 +467,11 @@ section! {
 
 /// `[explorer] status_bar_item_count` (Files' `StatusBarItemCountFormat`).
 pub const ITEM_COUNT_FORMATS: &[&str] = &["total", "files_and_folders"];
+/// `[explorer] details_view_size`: Files' `DetailsViewSizeKind`, smallest first (`neodesk.config.EXPLORER_DETAILS_SIZES`).
+pub const EXPLORER_DETAILS_SIZES: &[&str] = &["compact", "small", "medium", "large", "extra-large"];
+/// `[explorer] grid_view_size`: Files' `GridViewSizeKind`, smallest first (`neodesk.config.EXPLORER_GRID_SIZES`).
+pub const EXPLORER_GRID_SIZES: &[&str] =
+    &["small", "medium", "three", "four", "five", "six", "seven", "large", "nine", "ten", "eleven", "extra-large"];
 
 section! {
     /// `[explorer]`: File Explorer (it remembers the choices made in it here).
@@ -515,6 +520,15 @@ section! {
             "What File Explorer's status bar counts: all items, or files and folders";
         open_tab_in_existing_window: bool = true, Kind::Bool,
             "A folder opened from elsewhere is a new tab in File Explorer's window, not a new window";
+        details_view_size: String = s("small"), Kind::Str(Some(EXPLORER_DETAILS_SIZES)),
+            "The size of File Explorer's Details layout";
+        grid_view_size: String = s("large"), Kind::Str(Some(EXPLORER_GRID_SIZES)),
+            "The size of File Explorer's Grid layout";
+        sync_folder_preferences: bool = false, Kind::Bool,
+            "Every folder has the same layout and sort in File Explorer, not its own";
+        quick_access_widget_expanded: bool = true, Kind::Bool, "Quick access is open on File Explorer's Home";
+        drives_widget_expanded: bool = true, Kind::Bool, "Drives is open on File Explorer's Home";
+        favorites_widget_expanded: bool = true, Kind::Bool, "Favorites is open on File Explorer's Home";
     }
 }
 

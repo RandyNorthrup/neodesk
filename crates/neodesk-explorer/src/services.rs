@@ -21,6 +21,7 @@ use neodesk_explorer_core::drives::{self, DriveInfo, LetterBook};
 use neodesk_explorer_core::pins::Pins;
 
 use crate::strings;
+use crate::views::{DETAILS_DEFAULT, GRID_DEFAULT};
 
 /// Something shared changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,8 @@ pub enum Change {
     Theme,
     /// The undo history.
     History,
+    /// The Details or Grid size (VIEW-02, VIEW-05).
+    Size,
     /// A setting of `[explorer]` (Settings, or the config file changed).
     Options,
     /// NeoDesk's look that File Explorer takes: its theme's accent (Q3) and the wallpaper (Q4).
@@ -176,6 +179,8 @@ pub struct Services {
     pub timings: Cell<Timings>,
     /// A problem found while starting (a garbled state file): shown once, never fatal.
     pub problems: RefCell<Vec<String>>,
+    /// Each folder's own layout and sort (VIEW-09), when its database can be opened.
+    pub layouts: Option<neodesk_explorer_core::layouts::Book>,
     listeners: RefCell<Vec<Listener>>,
     watches: RefCell<Vec<gio::FileMonitor>>,
 }
@@ -202,6 +207,9 @@ impl Services {
         let index = neodesk_indexer::walker::rules_from(&cfg, &dirs.home)
             .ok()
             .map(|rules| (dirs.cache_dir().join(neodesk_indexer::store::DB_NAME), rules));
+        let layouts = neodesk_explorer_core::layouts::Book::open(&dirs.state_home)
+            .map_err(|err| problems.push(format!("folder layouts: {err}; each folder takes the defaults")))
+            .ok();
         let services = Rc::new(Self {
             pins: first_run(Pins::of(&dirs)),
             drives: RefCell::default(),
@@ -217,6 +225,7 @@ impl Services {
             config: RefCell::new(cfg),
             timings: Cell::default(),
             problems: RefCell::new(problems),
+            layouts,
             listeners: RefCell::default(),
             watches: RefCell::default(),
             dirs,
@@ -280,7 +289,21 @@ impl Services {
         }
         self.show_hidden.set(now.show_hidden_items);
         self.show_dot_files.set(now.show_dot_files);
-        self.notify(Change::Options);
+        // a size alone (the Layout flyout's slider, Ctrl+plus) makes the views again, without listing anew
+        let sized =
+            |options: &config::ExplorerConfig| (options.details_view_size.clone(), options.grid_view_size.clone());
+        let mut the_rest = (before.clone(), now.clone());
+        (the_rest.0.details_view_size, the_rest.0.grid_view_size) = sized(now);
+        // nor does a Home widget folded or opened by a click there
+        the_rest.0.quick_access_widget_expanded = now.quick_access_widget_expanded;
+        the_rest.0.drives_widget_expanded = now.drives_widget_expanded;
+        the_rest.0.favorites_widget_expanded = now.favorites_widget_expanded;
+        if sized(before) != sized(now) {
+            self.notify(Change::Size);
+        }
+        if the_rest.0 != the_rest.1 {
+            self.notify(Change::Options);
+        }
         if before.show_hidden_items != now.show_hidden_items || before.show_dot_files != now.show_dot_files {
             self.notify(Change::View);
         }
@@ -399,6 +422,32 @@ impl Services {
         self.set_option("show_dot_files", &config::Value::Bool(shown));
     }
 
+    /// The Details size (`DetailsViewSize`), an index of `views::DETAILS_SIZES`: every window's.
+    #[must_use]
+    pub fn details_size(&self) -> usize {
+        size_index(config::EXPLORER_DETAILS_SIZES, &self.options().details_view_size, DETAILS_DEFAULT)
+    }
+
+    /// The Grid size (`GridViewSize`), an index of `views::GRID_WIDTHS`: every window's.
+    #[must_use]
+    pub fn grid_size(&self) -> usize {
+        size_index(config::EXPLORER_GRID_SIZES, &self.options().grid_view_size, GRID_DEFAULT)
+    }
+
+    /// Give the Details layout the size `size` (an index of `views::DETAILS_SIZES`), in every window, remembered.
+    pub fn set_details_size(&self, size: usize) {
+        if let Some(name) = config::EXPLORER_DETAILS_SIZES.get(size) {
+            self.set_option("details_view_size", &config::Value::Str((*name).to_owned()));
+        }
+    }
+
+    /// Give the Grid layout the size `size` (an index of `views::GRID_WIDTHS`), in every window, remembered.
+    pub fn set_grid_size(&self, size: usize) {
+        if let Some(name) = config::EXPLORER_GRID_SIZES.get(size) {
+            self.set_option("grid_view_size", &config::Value::Str((*name).to_owned()));
+        }
+    }
+
     /// Fold or open the sidebar's section `name` in every window, remembered (`Is*SectionExpanded`).
     pub fn set_folded(&self, name: &'static str, folded: bool) {
         let Some((_, key, _)) = SECTIONS.iter().find(|(n, _, _)| *n == name) else { return };
@@ -477,6 +526,11 @@ impl Services {
         let (db, rules) = self.index.as_ref()?;
         neodesk_explorer_core::search::indexed(folder, rules).then(|| db.clone())
     }
+}
+
+/// Where `name` is in `names` (a size's place in Files' order), or `default`.
+fn size_index(names: &[&str], name: &str, default: usize) -> usize {
+    names.iter().position(|n| *n == name).unwrap_or(default)
 }
 
 /// The sidebar's sections: name, the key that says it is open, the key that says it is shown.

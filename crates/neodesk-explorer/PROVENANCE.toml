@@ -95,6 +95,10 @@ path = "crates/neodesk-explorer/src/jobs.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/layout_flyout.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/lib.rs"
 licence = "MIT"
 
@@ -394,6 +398,25 @@ path = "crates/neodesk-explorer-core/src/item.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/layouts.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Layout/LayoutPreferencesDatabase.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Layout/LayoutPreferencesDatabaseItem.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Layout/LayoutPreferencesManager.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/lib.rs"
 licence = "MIT"
 
@@ -551,6 +574,15 @@ path = "src/Files.App/Helpers/NaturalStringComparer.cs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/suggestions.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/trash.rs"
 licence = "MIT"
 
@@ -684,6 +716,54 @@ licence = "MIT"
 upstream = "files-community/Files"
 revision = "802ee68"
 source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-400.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-100-dark.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_100_ThemeDark.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-100-light.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_100_ThemeLight.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-200-dark.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_200_ThemeDark.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-200-light.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_200_ThemeLight.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-48-dark.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_48_ThemeDark.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-48-light.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_48_ThemeLight.svg"
 notice = "LICENSE-MIT of the repository; none is given for the picture itself"
 
 [[font]]

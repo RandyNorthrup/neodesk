@@ -19,6 +19,7 @@ mod fonts;
 mod home;
 mod icons;
 mod jobs;
+mod layout_flyout;
 mod menu;
 mod mica;
 mod model;
@@ -56,6 +57,32 @@ const FULL_MOTION: &str = "full";
 fn fail(message: &str) -> ExitCode {
     glib::g_critical!("neodesk-explorer", "{message}");
     ExitCode::FAILURE
+}
+
+/// When the application starts: it stays resident, shows the tabs of a run that crashed (WIN-08: the run before
+/// crashed, or was killed: its tabs come back in a window of their own, as Files relaunches) and opens `open`.
+fn on_activate(
+    app: &gtk::Application,
+    explorer: &Rc<app::Explorer>,
+    open: Option<Vec<String>>,
+    started: Option<f64>,
+    state_home: &std::path::Path,
+) {
+    let held: RefCell<Option<gio::ApplicationHoldGuard>> = RefCell::default();
+    let first = RefCell::new(open);
+    let opener = Rc::clone(explorer);
+    let recovered = RefCell::new(session::begin(state_home, &session::instance()));
+    app.connect_activate(move |app| {
+        held.replace(Some(app.hold())); // resident: stays with no window open
+        if let Some((places, shown)) = recovered.take() {
+            opener.open_window(places, None).select(shown);
+        }
+        if let Some(paths) = first.take()
+            && let Err(missing) = opener.open(&paths, started)
+        {
+            glib::g_warning!("neodesk-explorer", "{missing}"); // also told on screen; this process stays, resident
+        }
+    });
 }
 
 /// "Use system setting" (THEME-02): the desktop's colour-scheme preference, as GTK has it from the settings portal (or
@@ -187,18 +214,10 @@ fn main() -> ExitCode {
         glib::ControlFlow::Continue
     });
     let file_manager = explorer.serve_file_manager();
-    let held: RefCell<Option<gio::ApplicationHoldGuard>> = RefCell::default();
-    let first = RefCell::new(open);
-    let opener = Rc::clone(&explorer);
-    app.connect_activate(move |app| {
-        held.replace(Some(app.hold())); // resident: stays with no window open
-        if let Some(paths) = first.take()
-            && let Err(missing) = opener.open(&paths, started)
-        {
-            glib::g_warning!("neodesk-explorer", "{missing}"); // also told on screen; this process stays, resident
-        }
-    });
+    let state_home = services.dirs.state_home.clone();
+    on_activate(&app, &explorer, open, started, &state_home);
     let status = app.run_with_args::<&str>(&[]);
+    session::end(&state_home); // a clean end: the next start is not a crash's
     serving.remove();
     if let Some(id) = file_manager {
         gio::bus_unown_name(id);

@@ -220,6 +220,13 @@ pub fn pages() -> Vec<Page> {
         title: s::LAYOUT,
         icon: "Settings.Layout",
         parts: vec![
+            // LayoutPage.xaml's "Folder Overrides" (SET-LAY-01; its FontIcon E621 is a Segoe glyph: Files' own
+            // LayoutSync picture stands for it)
+            Part::Card(card(
+                "Settings.General.LayoutSync",
+                s::SYNC_FOLDER_PREFERENCES,
+                Control::Toggle("sync_folder_preferences"),
+            )),
             Part::Card(card("Settings.General.SetLayout", s::LAYOUT_TYPE, Control::Choice("default_layout", LAYOUTS))),
             Part::Section(s::SORTING_AND_GROUPING),
             Part::Expander(

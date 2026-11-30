@@ -22,6 +22,7 @@ use neodesk_explorer_core::operations::{self, Operation, Request};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::size;
 use neodesk_explorer_core::sorting::SortSettings;
+use neodesk_explorer_core::suggestions;
 
 use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
 use crate::dialogs;
@@ -96,6 +97,13 @@ pub struct Window {
     mica: Rc<Mica>,
     /// The clipboard holds files (`App.AppModel.IsPasteEnabled`): Paste can be chosen.
     pastable: Cell<bool>,
+    /// The window's height, for what the sidebar shows (`WindowHeightStates`).
+    window_height: Cell<i32>,
+    /// The address bar's suggestions (NAV-05): their list, its popover, and where each goes.
+    suggestions: gtk::ListBox,
+    suggestions_popover: gtk::Popover,
+    shown_suggestions: RefCell<Vec<suggestions::Suggestion>>,
+    asking: RefCell<suggestions::Asking>,
     me: RefCell<Weak<Window>>,
 }
 
@@ -177,6 +185,11 @@ impl Window {
             shown: RefCell::default(),
             mica,
             pastable: Cell::new(false),
+            window_height: Cell::new(DEFAULT_HEIGHT),
+            suggestions: gtk::ListBox::new(),
+            suggestions_popover: suggestions_popover(),
+            shown_suggestions: RefCell::default(),
+            asking: RefCell::default(),
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
@@ -185,11 +198,7 @@ impl Window {
         let sidebar = Sidebar::new(services, &this);
         sidebar.widget.set_size_request(SIDEBAR_MIN, -1);
         this.paned.set_start_child(Some(&sidebar.widget));
-        this.paned.connect_position_notify(|paned| {
-            if paned.position() > SIDEBAR_MAX {
-                paned.set_position(SIDEBAR_MAX); // SB-01: 180 to 480 px
-            }
-        });
+        this.follow_sidebar_width();
         this.history_menus();
         this.sidebar.replace(Some(sidebar));
         this.follow_width(&sizer);
@@ -249,13 +258,15 @@ impl Window {
     /// Adapt to the width `sizer` (as wide as the window) is given, as Files' adaptive triggers do.
     fn follow_width(&self, sizer: &gtk::DrawingArea) {
         let weak = self.me.borrow().clone();
-        sizer.connect_resize(move |_, width, _| {
+        sizer.connect_resize(move |_, width, height| {
             let weak = weak.clone();
             // after the layout that told the width: what is shown cannot change inside it
             glib::idle_add_local_full(glib::Priority::HIGH, move || {
                 if let Some(window) = weak.upgrade() {
                     window.nav.set_narrow(width < BUTTONS_FROM);
                     window.set_minimal(width < SIDEBAR_FROM);
+                    window.window_height.set(height);
+                    window.sidebar_room();
                 }
                 glib::ControlFlow::Break
             });
@@ -287,6 +298,26 @@ impl Window {
                 window.show_sidebar(button.is_active());
             }
         });
+    }
+
+    /// The sidebar is 180 to 480 wide (SB-01), and is told its width.
+    fn follow_sidebar_width(&self) {
+        let weak = self.me.borrow().clone();
+        self.paned.connect_position_notify(move |paned| {
+            if paned.position() > SIDEBAR_MAX {
+                paned.set_position(SIDEBAR_MAX);
+            }
+            if let Some(window) = weak.upgrade() {
+                window.sidebar_room();
+            }
+        });
+    }
+
+    /// Tell the sidebar the room it has: its width (`SidebarWidth`) and the window's height.
+    fn sidebar_room(&self) {
+        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+            sidebar.set_room(self.paned.position(), self.window_height.get());
+        }
     }
 
     /// Keep the sidebar beside the content, or over it and closed (Files' `SidebarDisplayMode.Minimal`).
@@ -470,11 +501,21 @@ impl Window {
             tab::Event::NewTab(place) => self.add_tab(place, false),
             tab::Event::Menu(item, widget, x, y) => self.item_menu(item.as_deref(), &widget, x, y),
             tab::Event::Rename(item, name) => self.rename(&item, &name),
+            tab::Event::Resize(larger) => self.resize_layout(larger),
+        }
+    }
+
+    /// Keep the tabs for a crash (WIN-08: `SaveSessionTabs` runs as tabs change, so a crash finds them).
+    fn keep_session(&self) {
+        let (places, shown) = self.places();
+        if !places.is_empty() {
+            crate::session::save(&self.services.dirs.state_home, &places, shown);
         }
     }
 
     /// The current tab moved: title, breadcrumbs, buttons, sidebar.
     fn moved(&self) {
+        self.keep_session();
         let Some(tab) = self.tab() else { return };
         let place = tab.place();
         self.window.set_title(Some(&format!("{} - {}", tab.title(), strings::APP_NAME)));
@@ -535,6 +576,9 @@ impl Window {
         self.enable("paste", pastable && folder_shown);
         for name in ["new-folder", "new-file", "add-item", "new-entry"] {
             self.enable(name, folder_shown);
+        }
+        for name in ["size-up", "size-down"] {
+            self.enable(name, on_items);
         }
         let history = self.services.history.borrow();
         let (undo, redo) = (history.can_undo(), history.can_redo());
@@ -690,7 +734,50 @@ impl Window {
             "folders"
         };
         self.set_state("sort-folders", folders);
-        self.set_state("layout", if tab.layout.get() == Layout::Grid { "grid" } else { "details" });
+        let grid = tab.layout.get() == Layout::Grid;
+        self.set_state("layout", if grid { "grid" } else { "details" });
+        let (details_size, grid_size) = (self.services.details_size(), self.services.grid_size());
+        self.set_size_state("details-size", details_size);
+        self.set_size_state("grid-size", grid_size);
+        self.command.show_layout(grid, details_size, grid_size);
+    }
+
+    fn set_size_state(&self, name: &str, size: usize) {
+        if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_state(&i32::try_from(size).unwrap_or(0).to_variant());
+        }
+    }
+
+    /// Ctrl+plus or Ctrl+minus, or Ctrl and the wheel (`LayoutIncreaseSizeAction`, `LayoutDecreaseSizeAction`): the
+    /// layout shown a size larger or smaller, every window's; past its largest or smallest, the next layout at its
+    /// smallest or the one before at its largest (`LayoutCycler`, over the layouts File Explorer has).
+    fn resize_layout(&self, larger: bool) {
+        let Some(tab) = self.tab() else { return };
+        if matches!(tab.place(), Place::Home) {
+            return; // IsExecutable: not on Home
+        }
+        let services = &self.services;
+        let (size, last) = match tab.layout.get() {
+            Layout::Details => (services.details_size(), crate::views::DETAILS_SIZES.len() - 1),
+            Layout::Grid => (services.grid_size(), crate::views::GRID_WIDTHS.len() - 1),
+        };
+        let stepped = if larger { (size < last).then_some(size + 1) } else { size.checked_sub(1) };
+        let set = |layout: Layout, size: usize| match layout {
+            Layout::Details => services.set_details_size(size),
+            Layout::Grid => services.set_grid_size(size),
+        };
+        if let Some(size) = stepped {
+            set(tab.layout.get(), size);
+            return;
+        }
+        let next = if tab.layout.get() == Layout::Details { Layout::Grid } else { Layout::Details };
+        let last_of_next = match next {
+            Layout::Details => crate::views::DETAILS_SIZES.len() - 1,
+            Layout::Grid => crate::views::GRID_WIDTHS.len() - 1,
+        };
+        set(next, if larger { 0 } else { last_of_next });
+        self.actions
+            .activate_action("layout", Some(&(if next == Layout::Grid { "grid" } else { "details" }).to_variant()));
     }
 
     fn set_state(&self, name: &str, value: &str) {
@@ -728,8 +815,17 @@ impl Window {
                 self.window.remove_css_class(Palette::Dark.class());
                 self.window.remove_css_class(Palette::Light.class());
                 self.window.add_css_class(palette.class());
+                if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+                    sidebar.show_empty_picture();
+                }
             }
             Change::History => self.selection_changed(),
+            Change::Size => {
+                for open in self.tabs.borrow().iter() {
+                    open.tab.resized();
+                }
+                self.sync_sort_state();
+            }
             Change::Options => self.options_changed(),
             Change::Look => self.mica.look_changed(),
         }
@@ -814,14 +910,17 @@ impl Window {
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let sources = Self::locations(&items);
         let deleted = sources.clone();
-        // FilesystemHelpers: Files asks always, for a permanent deletion only, or never
+        // OPS-04 (`FilesystemHelpers.DeleteItemsAsync`): asked always, only before deleting for good, or never;
+        // unasked, an item that cannot go to a Recycle Bin is deleted for good
+        let to_bin = !in_bin && sources.first().is_some_and(can_go_to_bin);
+        let permanent = permanently || !to_bin;
         let asked = match self.services.options().delete_confirmation.as_str() {
             "never" => false,
-            "permanent-only" => permanently || in_bin,
+            "permanent-only" => permanent,
             _ => true,
         };
         if !asked {
-            let operation = if permanently || in_bin { Operation::DeletePermanently } else { Operation::Trash };
+            let operation = if permanent { Operation::DeletePermanently } else { Operation::Trash };
             self.run(Request::new(operation, deleted, None));
             return;
         }
@@ -1134,16 +1233,21 @@ impl Window {
                     (strings::PASTE_TO_SELECTED_FOLDER, "win.paste-to-selection"),
                     (strings::PROPERTIES, "win.properties"),
                 ]);
-                let layout = section(&[(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]);
-                let sort = section(&[
-                    (strings::NAME, "win.sort-by::name"),
-                    (strings::DATE_MODIFIED, "win.sort-by::modified"),
-                    (strings::TYPE, "win.sort-by::type"),
-                    (strings::SIZE, "win.sort-by::size"),
-                ]);
+                // ContentPageContextFlyoutFactory: Layout's commands are toggles; Sort by, its options and direction
+                let layout = gio::Menu::new();
+                for (label, action) in [(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]
+                {
+                    let item = gio::MenuItem::new(Some(label), Some(action));
+                    item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
+                    layout.append_item(&item);
+                }
                 let view = gio::Menu::new();
                 view.append_item(&submenu(strings::LAYOUT, &icons::name("glyph.viewall"), &layout));
-                view.append_item(&submenu(strings::SORT, &icons::layered("Sorting"), &sort));
+                view.append_item(&submenu(
+                    strings::SORT_BY,
+                    &icons::layered("Sorting"),
+                    &crate::chrome::sort_by_menu(),
+                ));
                 view.append(Some(strings::REFRESH), Some("win.refresh"));
                 menu.append_section(None, &view);
                 let new = new_menu();
@@ -1299,6 +1403,7 @@ impl Window {
         self.add_action("edit-path", |w| w.edit_path());
         self.add_action("search", |w| w.start_search());
         self.add_action("escape", |w| {
+            w.suggestions_popover.popdown();
             w.nav.omnibar.mode.set_visible_child_name("crumbs");
             if let Some(tab) = w.tab() {
                 tab.focus_view();
@@ -1441,8 +1546,33 @@ impl Window {
         self.add_choice("layout", "details", |w, l| {
             if let Some(tab) = w.tab() {
                 tab.set_layout(if l == "grid" { Layout::Grid } else { Layout::Details });
+                w.sync_sort_state(); // the Layout button and its flyout follow
             }
         });
+        let widgets: [WidgetSwitch; 3] = [
+            ("show-quick-access-widget", "show_quick_access_widget", |o| o.show_quick_access_widget),
+            ("show-drives-widget", "show_drives_widget", |o| o.show_drives_widget),
+            ("show-favorites-widget", "show_favorites_widget", |o| o.show_favorites_widget),
+        ];
+        for (name, key, shown) in widgets {
+            self.add_toggle(name, shown(&self.services.options()), move |w, on| {
+                w.services.set_option(key, &neodesk_core::config::Value::Bool(on));
+            });
+        }
+        self.add_action("size-up", |w| w.resize_layout(true));
+        self.add_action("size-down", |w| w.resize_layout(false));
+        for (name, size) in [("details-size", self.services.details_size()), ("grid-size", self.services.grid_size())] {
+            let initial = i32::try_from(size).unwrap_or(0).to_variant();
+            let action = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::INT32), &initial);
+            let (weak, grid) = (self.me.borrow().clone(), name == "grid-size");
+            action.connect_activate(move |_, value| {
+                let size = value.and_then(glib::Variant::get::<i32>).and_then(|n| usize::try_from(n).ok());
+                if let (Some(window), Some(size)) = (weak.upgrade(), size) {
+                    if grid { window.services.set_grid_size(size) } else { window.services.set_details_size(size) }
+                }
+            });
+            self.actions.add_action(&action);
+        }
         self.add_toggle("show-hidden", self.services.show_hidden.get(), |w, on| {
             w.services.set_show_hidden(on);
         });
@@ -1581,15 +1711,132 @@ impl Window {
         self.window.add_controller(buttons);
     }
 
+    /// The address bar's suggestions (NAV-05, `PathModeSuggestionItems`): a list under it while a path is typed, which
+    /// the keys move in (Up, Down) and a click or Enter goes to; the entry keeps the keyboard.
+    fn connect_suggestions(&self) {
+        let entry = &self.nav.omnibar.path;
+        self.suggestions.add_css_class("explorer-suggestions");
+        self.suggestions.update_property(&[gtk::accessible::Property::Label(strings::EDIT_PATH)]);
+        self.suggestions_popover.set_child(Some(&self.suggestions));
+        self.suggestions_popover.set_parent(entry);
+        // a popover is not a child GTK takes down with its parent: the window closing takes it off first
+        let popover = self.suggestions_popover.downgrade();
+        entry.connect_destroy(move |_| {
+            if let Some(popover) = popover.upgrade() {
+                popover.unparent();
+            }
+        });
+        let weak = self.me.borrow().clone();
+        entry.connect_changed(move |entry| {
+            if let Some(window) = weak.upgrade().filter(|_| entry.has_focus() || entry.focus_child().is_some()) {
+                window.suggest(&entry.text());
+            }
+        });
+        let weak = self.me.borrow().clone();
+        self.suggestions.connect_row_activated(move |_, row| {
+            if let Some(window) = weak.upgrade()
+                && let Some(path) = window.suggested_path(row)
+            {
+                window.nav.omnibar.path.set_text(&path);
+                window.suggestions.unselect_all();
+                window.nav.omnibar.path.emit_activate();
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.me.borrow().clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let Some(window) = weak.upgrade().filter(|w| w.suggestions_popover.is_visible()) else {
+                return glib::Propagation::Proceed;
+            };
+            let count = i32::try_from(window.shown_suggestions.borrow().len()).unwrap_or(0);
+            let at = window.suggestions.selected_row().map_or(-1, |row| row.index());
+            let to = match key {
+                gdk::Key::Down => (at + 1).min(count - 1),
+                gdk::Key::Up => at - 1,
+                _ => return glib::Propagation::Proceed,
+            };
+            match window.suggestions.row_at_index(to) {
+                Some(row) => window.suggestions.select_row(Some(&row)),
+                None => window.suggestions.unselect_all(),
+            }
+            glib::Propagation::Stop
+        });
+        entry.add_controller(keys);
+    }
+
+    /// Show what `typed` suggests (`PopulateOmnibarSuggestionsForPathMode`), or nothing: listed on a worker, shown when
+    /// it comes if `typed` is still what is typed.
+    fn suggest(&self, typed: &str) {
+        let Some(tab) = self.tab() else { return };
+        let resolved = address::resolve(typed, &tab.place(), &self.services.drives.borrow(), &self.services.dirs.home);
+        let path = resolved.and_then(|place| place.file()).and_then(|f| f.path());
+        let state_home = self.services.dirs.state_home.clone();
+        let ticket = self.asking.borrow_mut().ask(typed);
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        let asked = typed.to_owned();
+        std::thread::spawn(move || {
+            let history = suggestions::history(&state_home);
+            let _ = sender.send(suggestions::suggest(&asked, path.as_deref(), &history)); // the window went
+        });
+        let weak = self.me.borrow().clone();
+        glib::spawn_future_local(async move {
+            let (Ok(found), Some(window)) = (receiver.await, weak.upgrade()) else { return };
+            let current = window.asking.borrow().answer(&ticket, found);
+            if let Some(found) = current {
+                window.show_suggestions(found);
+            }
+        });
+    }
+
+    fn show_suggestions(&self, found: Vec<suggestions::Suggestion>) {
+        while let Some(child) = self.suggestions.first_child() {
+            self.suggestions.remove(&child);
+        }
+        for suggestion in &found {
+            let label = gtk::Label::new(Some(&suggestion.shown));
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            label.add_css_class("explorer-suggestion");
+            self.suggestions.append(&label);
+        }
+        let shown = !found.is_empty() && self.nav.omnibar.path.is_mapped();
+        self.shown_suggestions.replace(found);
+        if shown {
+            self.suggestions_popover.set_size_request(self.nav.omnibar.path.width(), -1);
+            self.suggestions_popover.popup();
+            self.suggestions_popover.present(); // a shown popover takes its new list's height only when presented again
+        } else {
+            self.suggestions_popover.popdown();
+        }
+    }
+
+    /// Where the suggestion at `row` goes.
+    fn suggested_path(&self, row: &gtk::ListBoxRow) -> Option<String> {
+        let index = usize::try_from(row.index()).ok()?;
+        self.shown_suggestions.borrow().get(index).map(|s| s.path.to_string_lossy().into_owned())
+    }
+
     fn connect_omnibar(&self) {
+        self.connect_suggestions();
         let omnibar = &self.nav.omnibar;
         let weak = self.me.borrow().clone();
         omnibar.path.connect_activate(move |entry| {
             let Some(window) = weak.upgrade() else { return };
             let Some(tab) = window.tab() else { return };
-            let typed = entry.text().to_string();
+            // a suggestion chosen with the keys is where Enter goes
+            let chosen = window.suggestions.selected_row().and_then(|row| window.suggested_path(&row));
+            let typed = chosen.unwrap_or_else(|| entry.text().to_string());
+            window.suggestions_popover.popdown();
             match address::resolve(&typed, &tab.place(), &window.services.drives.borrow(), &window.services.dirs.home) {
                 Some(place) => {
+                    // SavePathToHistory: a path gone to from the bar is suggested again
+                    if let Some(path) = place.file().and_then(|f| f.path())
+                        && let Err(err) =
+                            suggestions::remember(&window.services.dirs.state_home, &path.to_string_lossy())
+                    {
+                        glib::g_warning!("neodesk-explorer", "the address bar's history is not kept: {err}");
+                    }
                     window.nav.omnibar.mode.set_visible_child_name("crumbs");
                     tab.navigate(place);
                     tab.focus_view();
@@ -1696,6 +1943,19 @@ impl Window {
     }
 }
 
+/// A Home widget's toggle: its action, its `[explorer]` key, and whether the options show it.
+type WidgetSwitch = (&'static str, &'static str, fn(&neodesk_core::config::ExplorerConfig) -> bool);
+
+/// The address bar's suggestions' popover: under it, leaving it the keyboard, closed only with it.
+fn suggestions_popover() -> gtk::Popover {
+    gtk::Popover::builder()
+        .autohide(false)
+        .has_arrow(false)
+        .can_focus(false)
+        .position(gtk::PositionType::Bottom)
+        .build()
+}
+
 /// Mouse buttons 8 and 9 (back and forward).
 const MOUSE_BACK: u32 = 8;
 const MOUSE_FORWARD: u32 = 9;
@@ -1742,6 +2002,11 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control><Shift>1", "layout::details"),
     ("<Control><Shift>dollar", "layout::grid"),
     ("<Control><Shift>4", "layout::grid"),
+    ("<Control>plus", "size-up"),
+    ("<Control>equal", "size-up"),
+    ("<Control>KP_Add", "size-up"),
+    ("<Control>minus", "size-down"),
+    ("<Control>KP_Subtract", "size-down"),
     ("<Control>h", "show-hidden"),
     ("<Control>b", "toggle-sidebar"),
     ("<Control>grave", "open-terminal"),
@@ -1819,6 +2084,24 @@ impl sidebar::Host for Window {
                 Err(err) => dialogs::tell(window.window.upcast_ref(), &drive.display_name(), err.message()),
             }
         });
+    }
+
+    /// `HomePageContextMenu`: Widgets, the widgets File Explorer has, each shown or not (`Show*Widget`); Network
+    /// locations, File tags and Recent files are optional rows not built, and Split pane is PANE's.
+    fn home_menu(&self, widget: &gtk::Widget, x: f64, y: f64) {
+        let widgets = gio::Menu::new();
+        for (label, action) in [
+            (strings::QUICK_ACCESS, "win.show-quick-access-widget"),
+            (strings::DRIVES, "win.show-drives-widget"),
+            (strings::FAVORITES, "win.show-favorites-widget"),
+        ] {
+            let item = gio::MenuItem::new(Some(label), Some(action));
+            item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
+            widgets.append_item(&item);
+        }
+        let shown = gio::Menu::new();
+        shown.append_item(&submenu(strings::WIDGETS, &icons::layered("Settings.General.Widgets"), &widgets));
+        popup(&shown, widget, Some((x, y)));
     }
 
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64) {
@@ -2044,6 +2327,17 @@ fn program_kind(file: &gio::File) -> Option<Program> {
 
 const NOFOLLOW_NONE: gio::FileQueryInfoFlags = gio::FileQueryInfoFlags::NONE;
 
+/// Whether `item` can go to a Recycle Bin (`StorageTrashBinService.CanGoTrashBin`): GIO knows, and says it can.
+fn can_go_to_bin(item: &Location) -> bool {
+    item.file()
+        .query_info(
+            gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            gio::Cancellable::NONE,
+        )
+        .is_ok_and(|info| info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH))
+}
+
 /// What "Create a new item" makes.
 enum Kind {
     Folder,
@@ -2231,6 +2525,16 @@ impl Window {
             }
         }
         self.mica.options_changed();
+        let options = self.services.options().clone();
+        for (name, shown) in [
+            ("show-quick-access-widget", options.show_quick_access_widget),
+            ("show-drives-widget", options.show_drives_widget),
+            ("show-favorites-widget", options.show_favorites_widget),
+        ] {
+            if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_state(&shown.to_variant());
+            }
+        }
         self.selection_changed();
     }
 }

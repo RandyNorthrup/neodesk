@@ -1219,6 +1219,7 @@ dependencies = [
  "icu_properties",
  "neodesk-core",
  "neodesk-indexer",
+ "rusqlite",
  "rustix",
  "serde_json",
  "tempfile",

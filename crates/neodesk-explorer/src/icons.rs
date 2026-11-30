@@ -152,16 +152,21 @@ fn special_folder(kind: glib::UserDirectory, default_name: &str, home: &Path, co
 /// Windows.
 #[must_use]
 pub fn of_folder(uri: &str) -> gio::Icon {
+    let names: Vec<&str> = special_folder_icon(uri).into_iter().chain(["folder"]).collect();
+    gio::ThemedIcon::from_names(&names).upcast()
+}
+
+/// The icon of the user's own folder at `uri` (Documents, Downloads …), when it is one.
+#[must_use]
+pub fn special_folder_icon(uri: &str) -> Option<&'static str> {
     let path = gio::File::for_uri(uri).path();
     let (home, config_home) = (glib::home_dir(), glib::user_config_dir());
-    let name = path.filter(|path| *path != home).and_then(|path| {
+    path.filter(|path| *path != home).and_then(|path| {
         SPECIAL_FOLDERS
             .into_iter()
             .find(|(kind, _, default)| special_folder(*kind, default, &home, &config_home).as_ref() == Some(&path))
             .map(|(_, icon, _)| icon)
-    });
-    let names: Vec<&str> = name.into_iter().chain(["folder"]).collect();
-    gio::ThemedIcon::from_names(&names).upcast()
+    })
 }
 
 /// Files' Home picture (`SidebarSectionIcons.For(SectionType.Home)`).

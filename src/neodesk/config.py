@@ -204,6 +204,21 @@ EXPLORER_SINGLE_CLICKS = ("never", "touch", "mouse", "always")
 EXPLORER_DELETE_CONFIRMATIONS = ("always", "permanent-only", "never")
 EXPLORER_SIZE_FORMATS = ("binary", "decimal")
 ITEM_COUNT_FORMATS = ("total", "files_and_folders")  # Files' StatusBarItemCountFormat
+EXPLORER_DETAILS_SIZES = ("compact", "small", "medium", "large", "extra-large")  # Files' DetailsViewSizeKind
+EXPLORER_GRID_SIZES = (  # Files' GridViewSizeKind, smallest first
+    "small",
+    "medium",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "large",
+    "nine",
+    "ten",
+    "eleven",
+    "extra-large",
+)
 
 
 @dataclass(frozen=True)
@@ -260,6 +275,16 @@ class ExplorerConfig:
     open_tab_in_existing_window: bool = _setting(
         default=True, doc="A folder opened from elsewhere is a new tab in File Explorer's window, not a new window"
     )
+    details_view_size: str = _setting(
+        "small", "The size of File Explorer's Details layout", choices=EXPLORER_DETAILS_SIZES
+    )
+    grid_view_size: str = _setting("large", "The size of File Explorer's Grid layout", choices=EXPLORER_GRID_SIZES)
+    sync_folder_preferences: bool = _setting(
+        default=False, doc="Every folder has the same layout and sort in File Explorer, not its own"
+    )
+    quick_access_widget_expanded: bool = _setting(default=True, doc="Quick access is open on File Explorer's Home")
+    drives_widget_expanded: bool = _setting(default=True, doc="Drives is open on File Explorer's Home")
+    favorites_widget_expanded: bool = _setting(default=True, doc="Favorites is open on File Explorer's Home")
 
 
 @dataclass(frozen=True)
