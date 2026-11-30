@@ -28,6 +28,13 @@ Windows may use; Fluent UI System Icons (MIT, the same family, decision Q5) has 
 ``explorer-caption-{minimise,maximise,restore,close}-symbolic.svg``; and the two Segoe glyphs Files' breadcrumb bar
 draws, ``explorer-glyph-{chevron,more}-symbolic.svg``.
 
+**Pictures.** The sidebar's sections and Home are Files' own pictures (``SidebarSectionIcons.cs``:
+``Assets/FluentIcons/SidebarSections/{Home,Pinned,Drives}.scale-{100…400}.png``, 16 to 64 px), copied byte for byte to
+``hicolor/<size>x<size>/actions/explorer-section-<name>.png``. Files' repository is MIT (``LICENSE-MPL`` covers the
+files that say so); no separate notice is given for each picture. The ``-Black`` and ``-White`` ones are for Windows'
+high contrast, which File Explorer does not have. Favorites, a section Files does not have, has Fluent UI System Icons'
+``star_32_color`` (MIT), copied as it is: ``explorer-section-favorites.svg``.
+
 Each SVG carries its licence notice and source in a comment. ``icons/index.json`` lists every icon with its source.
 The output is deterministic; ``tests/integration/test_files_icons.py`` regenerates it and requires the committed
 files to be identical.
@@ -77,11 +84,40 @@ CAPTIONS = {
     "restore": "assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg",
     "close": "assets/Dismiss/SVG/ic_fluent_dismiss_16_regular.svg",
 }
-# Segoe glyphs Files' controls draw beside the caption buttons: the breadcrumb chevron (E76C) and ellipsis (E712).
+# Segoe glyphs Files' controls draw beside the caption buttons: the breadcrumb chevron (E76C) and ellipsis (E712), the
+# chevrons of a section and a choice (E70D, E70E), a column's sort caret (DataGridHeader.xaml's EDDB, CaretUpSolid8,
+# turned half round when descending), and
+# the menu commands' that have no ThemedIcon: Refresh (E72C), Folder (E8B7), File (E7C3), Open file location (E8DA),
+# Open in Terminal (E756) and Layout (E8A9); a ToggleMenuFlyoutItem's check mark (E73E).
 GLYPHS = {
     "chevron": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg",
+    "chevrondown": "assets/Chevron Down/SVG/ic_fluent_chevron_down_12_regular.svg",
+    "chevronup": "assets/Chevron Up/SVG/ic_fluent_chevron_up_12_regular.svg",
+    "caretup": "assets/Caret Up/SVG/ic_fluent_caret_up_12_filled.svg",
     "more": "assets/More Horizontal/SVG/ic_fluent_more_horizontal_16_regular.svg",
+    "refresh": "assets/Arrow Clockwise/SVG/ic_fluent_arrow_clockwise_16_regular.svg",
+    "folder": "assets/Folder/SVG/ic_fluent_folder_16_regular.svg",
+    "file": "assets/Document/SVG/ic_fluent_document_16_regular.svg",
+    "openlocation": "assets/Folder Open/SVG/ic_fluent_folder_open_16_regular.svg",
+    "terminal": "assets/Window Console/SVG/ic_fluent_window_console_20_regular.svg",
+    "viewall": "assets/Grid/SVG/ic_fluent_grid_16_regular.svg",
+    "checkmark": "assets/Checkmark/SVG/ic_fluent_checkmark_12_regular.svg",
 }
+# The sidebar's sections: Files' pictures at each of its scales (percent: pixels of a 16 px one), and Fluent's star.
+PICTURES = "src/Files.App/Assets/FluentIcons/SidebarSections/{name}.scale-{scale}.png"
+PICTURE_NAMES = ("Home", "Pinned", "Drives")
+PICTURE_SCALES = {100: 16, 125: 20, 150: 24, 200: 32, 400: 64}
+PICTURE_FILE = "hicolor/{size}x{size}/actions/explorer-section-{name}.png"
+PICTURE_LICENCE = "MIT"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# The sidebar's picture when every section is hidden (MainPage.xaml's EmptySidebarImage), at its three heights and in
+# both themes, as it is (an SVG of colours: never recoloured, so not "-symbolic").
+EMPTY_SIDEBAR = "src/Files.App/Assets/Sidebar/EmptySidebar_{size}_Theme{theme}.svg"
+EMPTY_SIDEBAR_SIZES = (48, 100, 200)
+EMPTY_SIDEBAR_THEMES = ("Light", "Dark")
+EMPTY_SIDEBAR_FILE = "hicolor/scalable/actions/explorer-emptysidebar-{size}-{theme}.svg"
+SECTIONS = {"favorites": "assets/Star/SVG/ic_fluent_star_32_color.svg"}
+SECTION_NAME = "explorer-section-{role}.svg"
 SVG = "http://www.w3.org/2000/svg"
 DECLARATIONS = re.compile(rb"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
 NONZERO_PREFIX = re.compile(r"^\s*F1\s*")
@@ -358,10 +394,47 @@ def caption_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
     return files
 
 
+def section_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
+    """Favorites' colour picture from Fluent UI System Icons, as it is, with its notice."""
+    files: dict[str, tuple[str, dict[str, str]]] = {}
+    for role, source in SECTIONS.items():
+        data = (fluent / source).read_bytes()
+        size = _parse(data).get("width", "")
+        origin = f"Copied by {MADE_BY} from microsoft/fluentui-system-icons {reference.FLUENT_ICONS.short}: {source}"
+        notices = f"<!-- {_comment(FLUENT_NOTICE)} -->\n<!-- {_comment(origin)} -->\n"
+        text = '<?xml version="1.0" encoding="UTF-8"?>\n' + notices + data.decode("utf-8").strip() + "\n"
+        files[SECTION_NAME.format(role=role)] = (text, {"source": source, "role": role, "size": size})
+    return files
+
+
+def pictures(files: Path) -> dict[str, tuple[bytes, dict[str, str]]]:
+    """Files' own pictures of the sidebar (its sections', the empty one's): path below ``icons`` → (file, entry)."""
+    found: dict[str, tuple[bytes, dict[str, str]]] = {}
+    for name in PICTURE_NAMES:
+        for scale, size in PICTURE_SCALES.items():
+            source = PICTURES.format(name=name, scale=scale)
+            data = (files / source).read_bytes()
+            width, height = (int.from_bytes(data[at : at + 4], "big") for at in (16, 20))  # IHDR
+            if not data.startswith(PNG_SIGNATURE) or (width, height) != (size, size):
+                msg = f"{source}: not a {size} px PNG"
+                raise IconError(msg)
+            entry = {"source": source, "licence": PICTURE_LICENCE, "size": str(size)}
+            found[PICTURE_FILE.format(size=size, name=name.lower())] = (data, entry)
+    for size in EMPTY_SIDEBAR_SIZES:
+        for theme in EMPTY_SIDEBAR_THEMES:
+            source = EMPTY_SIDEBAR.format(size=size, theme=theme)
+            data = (files / source).read_bytes()
+            _parse(data)  # an SVG, without declarations
+            entry = {"source": source, "licence": PICTURE_LICENCE, "size": str(size)}
+            found[EMPTY_SIDEBAR_FILE.format(size=size, theme=theme.lower())] = (data, entry)
+    return found
+
+
 def build(files: Path, fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
     """Every icon file: name → (SVG text, index entry); refuses two icons with one name."""
     made: dict[str, tuple[str, dict[str, str]]] = {}
-    for produced in (*(themed_icon_files(icon) for icon in themed_icons(files)), caption_files(fluent)):
+    drawn = (themed_icon_files(icon) for icon in themed_icons(files))
+    for produced in (*drawn, caption_files(fluent), section_files(fluent)):
         for name, entry in produced.items():
             if name in made:
                 msg = f"two icons are named {name}"
@@ -370,7 +443,7 @@ def build(files: Path, fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
     return made
 
 
-def render_index(made: dict[str, tuple[str, dict[str, str]]]) -> str:
+def render_index(made: dict[str, tuple[str, dict[str, str]]], drawn: dict[str, tuple[bytes, dict[str, str]]]) -> str:
     """The icon index: each file's source, and the class mapping."""
     index = {
         "about": {
@@ -385,6 +458,7 @@ def render_index(made: dict[str, tuple[str, dict[str, str]]]) -> str:
             },
         },
         "icons": {name: entry for name, (_, entry) in sorted(made.items())},
+        "pictures": {path: entry for path, (_, entry) in sorted(drawn.items())},
     }
     return json.dumps(index, indent=1, sort_keys=True) + "\n"
 
@@ -410,20 +484,25 @@ def alt_palette(files: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write(made: dict[str, tuple[str, dict[str, str]]], palette: str) -> None:
-    """Replace the icon folder's contents with ``made``, its index and the Alt layers' palette."""
-    shutil.rmtree(ACTIONS, ignore_errors=True)
+def write(
+    made: dict[str, tuple[str, dict[str, str]]], drawn: dict[str, tuple[bytes, dict[str, str]]], palette: str
+) -> None:
+    """Replace the icon folder's contents with ``made`` and ``drawn``, the index and the Alt layers' palette."""
+    shutil.rmtree(ICONS / "hicolor", ignore_errors=True)
     ACTIONS.mkdir(parents=True)
+    for path, (data, _) in sorted(drawn.items()):
+        (ICONS / path).parent.mkdir(parents=True, exist_ok=True)
+        (ICONS / path).write_bytes(data)
     for name, (text, _) in sorted(made.items()):
         (ACTIONS / name).write_text(text, encoding="utf-8")
-    INDEX.write_text(render_index(made), encoding="utf-8")
+    INDEX.write_text(render_index(made, drawn), encoding="utf-8")
     PALETTE.write_text(palette, encoding="utf-8")
 
 
 def main() -> None:
     """Fetch the pinned sources if needed and write the icons."""
     files = reference.ensure(reference.FILES)
-    write(build(files, reference.ensure(reference.FLUENT_ICONS)), alt_palette(files))
+    write(build(files, reference.ensure(reference.FLUENT_ICONS)), pictures(files), alt_palette(files))
 
 
 if __name__ == "__main__":

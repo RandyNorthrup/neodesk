@@ -37,6 +37,7 @@ MODE_VALID, SIZE_VALID = 1, 8  # SETATTR's valid bits
 BIG_WRITES, MAX_PAGES = 1 << 5, 1 << 22  # INIT's flags: more than a page at a time
 NO_REPLACE = 1  # RENAME2's flag
 OPENED = struct.pack("<QII", 0, 0, 0)
+KIND = "NEODESK_TEST_STICK_KIND"  # the mount's type, "fuse" unless the test says otherwise
 
 
 class FailedError(Exception):
@@ -116,6 +117,8 @@ class Stick:
 
     def mkdir(self, node: int, body: bytes) -> bytes:
         (mode,) = struct.unpack_from("<I", body)
+        if body[8:].startswith(b".Trash"):
+            raise FailedError(errno.EPERM)  # some sticks' filesystems keep no Recycle Bin, which only trying tells
         return self.entry(self.add(node, body[8:].rstrip(b"\0"), stat.S_IFDIR | stat.S_IMODE(mode)))
 
     def create(self, node: int, body: bytes) -> bytes:
@@ -191,7 +194,8 @@ def main() -> int:
     device = os.open("/dev/fuse", os.O_RDWR | os.O_CLOEXEC)
     libc = ctypes.CDLL(None, use_errno=True)
     options = f"fd={device},rootmode=40000,user_id=0,group_id=0,allow_other".encode()
-    if libc.mount(b"stick", os.fsencode(point), b"fuse", MS_NOSUID_NODEV, options) != 0:
+    kind = os.environ.get(KIND, "fuse").encode()  # "fuse.vfat": a stick the mount table says is FAT
+    if libc.mount(b"stick", os.fsencode(point), kind, MS_NOSUID_NODEV, options) != 0:
         sys.stderr.write(f"mount: {os.strerror(ctypes.get_errno())}\n")
         return 1
     stick = Stick()

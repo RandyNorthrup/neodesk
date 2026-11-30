@@ -17,6 +17,7 @@ use crate::strings;
 const SIZE: i32 = 32;
 /// Its `ProgressRingStrokeThickness`.
 const STROKE: f64 = 4.0;
+const PERCENT: f64 = 100.0;
 const BUSY: &str = "busy";
 const IDLE: &str = "idle";
 
@@ -52,10 +53,10 @@ impl Ring {
         busy.set_valign(gtk::Align::Center);
         busy.add_overlay(&badge);
         let widget = gtk::Stack::new();
-        widget.add_css_class("explorer-status-picture");
         widget.set_hhomogeneous(false);
         widget.set_vhomogeneous(false);
-        widget.add_named(&gtk::Image::from_icon_name(&icons::name("StatusCenter")), Some(IDLE));
+        // NavigationToolbar.xaml's ThemedIcon, of the default type: in its layers (THEME-05)
+        widget.add_named(&gtk::Image::from_icon_name(&icons::layered("StatusCenter")), Some(IDLE));
         widget.add_named(&busy, Some(BUSY));
         let ring = Rc::new(Self { widget, area, badge, running: RefCell::default() });
         let weak = Rc::downgrade(&ring);
@@ -71,9 +72,14 @@ impl Ring {
             );
             cairo.set_line_width(STROKE);
             cairo.set_line_cap(gtk::cairo::LineCap::Round);
+            // WinUI's determinate ring shows nothing at 0 %: an arc of no length would be drawn as its round cap, a dot
+            let percent = ring.percent();
+            if percent == 0 {
+                return;
+            }
             let top = -FRAC_PI_2;
             let radius = (width.min(height) - STROKE) / 2.0;
-            cairo.arc(width / 2.0, height / 2.0, radius, top, top + TAU * ring.average());
+            cairo.arc(width / 2.0, height / 2.0, radius, top, top + TAU * f64::from(percent) / PERCENT);
             let _ = cairo.stroke(); // a frame that cannot be drawn is drawn at the next change
         });
         ring
@@ -99,17 +105,23 @@ impl Ring {
         self.show();
     }
 
-    /// The running operations' average progress (Files' `AverageOperationProgressValue`).
-    fn average(&self) -> f64 {
+    /// The running operations' average progress in whole percent, as Files' `AverageOperationProgressValue` (an
+    /// `int`: the average, truncated).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0 to 100, truncated as C# casts
+    fn percent(&self) -> u32 {
         let running = self.running.borrow();
         let count = u32::try_from(running.len()).unwrap_or(u32::MAX);
-        if count == 0 { 0.0 } else { running.iter().map(|share| share.get()).sum::<f64>() / f64::from(count) }
+        if count == 0 {
+            return 0;
+        }
+        let average = running.iter().map(|share| share.get().clamp(0.0, 1.0)).sum::<f64>() / f64::from(count);
+        (average * PERCENT) as u32
     }
 
     fn show(&self) {
         let count = self.running.borrow().len();
         self.badge.set_text(&count.to_string());
-        self.area.update_property(&[gtk::accessible::Property::ValueNow(self.average() * 100.0)]);
+        self.area.update_property(&[gtk::accessible::Property::ValueNow(f64::from(self.percent()))]);
         self.area.queue_draw();
         self.widget.set_visible_child_name(if count == 0 { IDLE } else { BUSY });
     }

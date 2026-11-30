@@ -4,9 +4,10 @@ description = "File Explorer, NeoDesk's file manager: the GTK 4 program over neo
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# NeoDesk's own files are MIT; a file translated from an MPL-2.0 Files file stays MPL-2.0 (PROVENANCE.toml), and
-# the crate's licence then becomes "MIT AND MPL-2.0" (the provenance check holds it to that).
-license = "MIT"
+# NeoDesk's own files are MIT; a file translated from an MPL-2.0 Files file stays MPL-2.0 (PROVENANCE.toml): chrome.rs
+# (BreadcrumbBar.xaml) and settings.rs (SettingsPage.xaml), so the crate is "MIT AND MPL-2.0" (the provenance check
+# holds it to that).
+license = "MIT AND MPL-2.0"
 repository.workspace = true
 
 [dependencies]
@@ -19,6 +20,10 @@ gio.workspace = true
 gio-unix.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
+# Selawik is given to the process's own font map (pango_font_map_add_font_file, Pango 1.56; fonts.rs): this only turns
+# on that binding of the Pango GTK re-exports (`gtk::pango`), under another name so `pango::` stays GTK's path.
+pango-v1-56 = { package = "pango", version = "0.22", features = ["v1_56"] }
+pangocairo.workspace = true
 nix = { workspace = true, features = ["signal"] }
 serde_json.workspace = true
 futures-channel.workspace = true

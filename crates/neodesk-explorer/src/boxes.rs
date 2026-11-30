@@ -37,13 +37,13 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
     {
         let (left, top) = native.surface_transform();
         let popup = native.surface().and_downcast::<gtk::gdk::Popup>();
-        let at = popup.map_or((0, 0), |p| (p.position_x(), p.position_y()));
+        let at = popup.as_ref().map_or((0, 0), |p| (p.position_x(), p.position_y()));
         let label = widget.downcast_ref::<gtk::Label>();
         let font = label.and_then(font_of);
         let color = widget.color();
         found.push(json!({
             "window": window,
-            "popup": native.is::<gtk::Popover>(),
+            "popup": popup.is_some(),
             "at": [at.0, at.1],
             "depth": depth,
             "kind": widget.type_().name(),
@@ -54,11 +54,20 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
                 f64::from(bounds.width()), f64::from(bounds.height()),
             ],
             "text": label.map(|l| l.text().to_string()),
-            "font_px": font.map(|(size, _)| size),
-            "font_weight": font.map(|(_, weight)| weight),
+            "xalign": label.map(gtk::Label::xalign),
+            "font_px": font.as_ref().map(|(size, _, _)| *size),
+            "font_weight": font.as_ref().map(|(_, weight, _)| *weight),
+            "font_face": font.and_then(|(_, _, face)| face),
             "color": [color.red(), color.green(), color.blue(), color.alpha()],
             "opacity": widget.opacity(),
             "icon_px": widget.downcast_ref::<gtk::Image>().map(gtk::Image::pixel_size),
+            "icon_name": widget.downcast_ref::<gtk::Image>().and_then(gtk::Image::icon_name).map(|n| n.to_string()),
+            // an image of a themed icon: its names, the first the theme has being the one drawn
+            "icon_names": widget
+                .downcast_ref::<gtk::Image>()
+                .and_then(gtk::Image::gicon)
+                .and_downcast::<gio::ThemedIcon>()
+                .map(|icon| icon.names().iter().map(ToString::to_string).collect::<Vec<_>>()),
             "selected": widget.state_flags().contains(gtk::StateFlags::SELECTED),
             "sensitive": widget.is_sensitive(),
         }));
@@ -70,12 +79,15 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
     }
 }
 
-/// The font a label is drawn with: its size in pixels and its weight.
-fn font_of(label: &gtk::Label) -> Option<(f64, i32)> {
-    let font = label.pango_context().font_description()?;
+/// The font a label is drawn with: its size in pixels, its weight, and the family of the face the font map found for
+/// it (what is drawn, where the description only says what was asked for).
+fn font_of(label: &gtk::Label) -> Option<(f64, i32, Option<String>)> {
+    let context = label.pango_context();
+    let font = context.font_description()?;
     let size = f64::from(font.size()) / f64::from(pango::SCALE);
     let pixels = if font.is_size_absolute() { size } else { size * pangocairo_resolution(label) / POINTS_PER_INCH };
-    Some((pixels, glib::translate::IntoGlib::into_glib(font.weight())))
+    let face = context.load_font(&font).and_then(|found| found.describe().family()).map(|family| family.to_string());
+    Some((pixels, glib::translate::IntoGlib::into_glib(font.weight()), face))
 }
 
 const POINTS_PER_INCH: f64 = 72.0;

@@ -25,6 +25,7 @@ the table.
 """
 
 import argparse
+import json
 import re
 import sys
 import tomllib
@@ -44,6 +45,7 @@ UPSTREAMS = {
     "files-community/Files": ("802ee68", "Copyright (c) Files Community"),
     "omar/ByteSize": ("28f1bd5", "Copyright (c) 2013-2022 Omar Khudeira"),
     "dotnet/runtime": ("6aa72da", "Copyright (c) .NET Foundation and Contributors"),
+    "CommunityToolkit/Windows": ("a784bad", "Copyright (c) .NET Foundation and Contributors"),
 }
 # Upstream files that are themselves derived from third-party code (Files' .github/NOTICE.md): a translation of
 # one keeps that copyright line too.
@@ -61,8 +63,17 @@ TRANSLATED = re.compile(
 )
 HEADER_PREFIX = "//"
 DOC_PREFIXES = ("//!", "///")
+ICONS = "crates/neodesk-explorer/icons"
+# The text face File Explorer ships (decision Q5), as its release has it: unchanged, under the SIL Open Font Licence,
+# whose text goes with the faces and into NOTICE.md (a Reserved Font Name: the faces keep their name).
+FONTS = "crates/neodesk-explorer/fonts"
+FONT_LICENCE, FONT_LICENCE_FILE = "OFL-1.1", "OFL.txt"
+FONT_UPSTREAM, FONT_REVISION, FONT_RELEASE = "microsoft/Selawik", "b65ff9c", "Selawik_Release.zip"
+NOTICE = "crates/neodesk-explorer/NOTICE.md"
+FONT_NOTICE = "## Selawik"
 TOML_HEADER = (
-    "# File Explorer's provenance: each Rust file, its licence and the upstream files it translates.\n"
+    "# File Explorer's provenance: each Rust file, its licence and the upstream files it translates; each picture\n"
+    "# and font.\n"
     "# Generated from the files' headers by tests/explorer_provenance.py (run it with --write); do not edit.\n"
 )
 
@@ -181,12 +192,60 @@ def render(headers: list[Header]) -> str:
     return "".join(out)
 
 
+def render_pictures(root: Path) -> str:
+    """The pictures copied from Files (``icons/index.json``): no notice is given for each, its repository's is MIT."""
+    index = root / ICONS / "index.json"
+    if not index.is_file():
+        return ""
+    upstream = "files-community/Files"
+    return "".join(
+        f"\n[[picture]]\npath = {_quote(f'{ICONS}/{path}')}\nlicence = {_quote(entry['licence'])}\n"
+        f"upstream = {_quote(upstream)}\nrevision = {_quote(UPSTREAMS[upstream][0])}\n"
+        f"source = {_quote(entry['source'])}\n"
+        'notice = "LICENSE-MIT of the repository; none is given for the picture itself"\n'
+        for path, entry in json.loads(index.read_text(encoding="utf-8")).get("pictures", {}).items()
+    )
+
+
+def fonts(root: Path) -> list[Path]:
+    """The font files File Explorer ships."""
+    folder = root / FONTS
+    return sorted(folder.glob("*.ttf")) if folder.is_dir() else []
+
+
+def font_problems(root: Path) -> list[str]:
+    """A shipped face needs its licence beside it and its notice in NOTICE.md (the OFL's condition 2)."""
+    if not fonts(root):
+        return []
+    found = []
+    licence = root / FONTS / FONT_LICENCE_FILE
+    if not licence.is_file() or "SIL OPEN FONT LICENSE Version 1.1" not in licence.read_text(encoding="utf-8"):
+        found.append(f"{FONTS}: the faces are shipped without the SIL Open Font License in {FONT_LICENCE_FILE}")
+    notice = (root / NOTICE).read_text(encoding="utf-8")
+    licence_text = licence.read_text(encoding="utf-8").strip() if licence.is_file() else "\0"
+    if FONT_NOTICE not in notice or licence_text not in notice:
+        found.append(f"{NOTICE}: no {FONT_NOTICE!r} section with the faces' licence")
+    return found
+
+
+def render_fonts(root: Path) -> str:
+    """The faces File Explorer ships, each with its upstream release and licence."""
+    return "".join(
+        f"\n[[font]]\npath = {_quote(font.relative_to(root).as_posix())}\nlicence = {_quote(FONT_LICENCE)}\n"
+        f"upstream = {_quote(FONT_UPSTREAM)}\nrevision = {_quote(FONT_REVISION)}\n"
+        f"source = {_quote(f'{FONT_RELEASE}: {font.name}')}\n"
+        f"notice = {_quote(f'{FONTS}/{FONT_LICENCE_FILE} and NOTICE.md')}\n"
+        for font in fonts(root)
+    )
+
+
 def check(root: Path) -> tuple[list[str], str]:
     """Every problem in ``root``'s two crates, and the table their headers make."""
     headers = [read_header(root, path) for path in rust_files(root)]
     found = [problem for header in headers for problem in problems_of(header)]
     found += crate_problems(root, headers)
-    table = render(headers)
+    found += font_problems(root)
+    table = render(headers) + render_pictures(root) + render_fonts(root)
     current = root / TABLE
     if not current.is_file() or current.read_text(encoding="utf-8") != table:
         found.append(f"{TABLE} does not match the headers: run python tests/explorer_provenance.py --write")

@@ -2,19 +2,26 @@
 // Copyright (c) 2026 Randy Northrup
 
 //! What every File Explorer window shares in the one resident process: the pins and Favorites, the drives and
-//! their letters, the undo history, the view settings and the file index's location. Windows subscribe to changes
+//! their letters, the undo history, the settings and the file index's location. Windows subscribe to changes
 //! (a pin added in one window shows in every sidebar; a drive plugged in shows everywhere, DRV-04).
+//!
+//! The settings are `[explorer]` of NeoDesk's config (Q8): Settings and the keys change them through
+//! [`Services::set_option`], which writes the file; the file is followed, so a change made there by hand or by NeoDesk
+//! (its theme's accent, the wallpaper Mica is made from: THEME-04) takes effect in every window at once.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gtk::gio;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 use neodesk_core::config;
 use neodesk_core::paths::XdgDirs;
 use neodesk_explorer_core::drives::{self, DriveInfo, LetterBook};
 use neodesk_explorer_core::pins::Pins;
+
+use crate::strings;
+use crate::views::{DETAILS_DEFAULT, GRID_DEFAULT};
 
 /// Something shared changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +36,55 @@ pub enum Change {
     Theme,
     /// The undo history.
     History,
+    /// The Details or Grid size (VIEW-02, VIEW-05).
+    Size,
+    /// A setting of `[explorer]` (Settings, or the config file changed).
+    Options,
+    /// NeoDesk's look that File Explorer takes: its theme's accent (Q3) and the wallpaper (Q4).
+    Look,
+}
+
+/// What `[explorer] theme` asks for (SET-APP-01, THEME-02, Q2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeMode {
+    /// "Use system setting": the desktop's colour-scheme preference.
+    System,
+    /// Fluent's light palette.
+    Light,
+    /// Fluent's dark palette.
+    Dark,
+}
+
+impl ThemeMode {
+    /// The mode called `name` in the config.
+    #[must_use]
+    pub fn named(name: &str) -> Self {
+        match name {
+            "default" => Self::System,
+            "light" => Self::Light,
+            _ => Self::Dark,
+        }
+    }
+
+    /// Its name in the config.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "default",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// The palette shown, the desktop preferring a light (`Some(true)`), a dark (`Some(false)`) or no colour scheme.
+    /// With no preference File Explorer is dark, its own default (Q2: the desktop is dark).
+    #[must_use]
+    pub fn palette(self, desktop_light: Option<bool>) -> Palette {
+        match (self, desktop_light) {
+            (Self::Light, _) | (Self::System, Some(true)) => Palette::Light,
+            (Self::Dark | Self::System, _) => Palette::Dark,
+        }
+    }
 }
 
 /// Light or dark (Q2: dark by default).
@@ -41,19 +97,6 @@ pub enum Palette {
 }
 
 impl Palette {
-    /// The palette called `name` in the config.
-    fn named(name: &str) -> Self {
-        if name == Self::Light.name() { Self::Light } else { Self::Dark }
-    }
-
-    /// Its name in the config.
-    fn name(self) -> &'static str {
-        match self {
-            Self::Dark => "dark",
-            Self::Light => "light",
-        }
-    }
-
     /// The CSS class that selects it (`fluent.css`).
     #[must_use]
     pub fn class(self) -> &'static str {
@@ -83,7 +126,7 @@ pub fn on_change(
     )
 }
 
-type Listener = Box<dyn Fn(Change)>;
+type Listener = Rc<dyn Fn(Change) -> glib::ControlFlow>;
 
 /// How long the last listing or search took to show, from its start: its first items on screen and all of them
 /// (AC-FILES-1-2, AC-FILES-1-5), in milliseconds.
@@ -120,8 +163,12 @@ pub struct Services {
     pub show_hidden: Cell<bool>,
     /// "Show dot files" (Q12: off).
     pub show_dot_files: Cell<bool>,
-    /// The palette.
+    /// The sidebar's sections that are folded, and hidden (`Is*SectionExpanded`, `Show*Section`), by name.
+    pub sections: RefCell<(Vec<&'static str>, Vec<&'static str>)>,
+    /// The palette shown.
     pub palette: Cell<Palette>,
+    /// The desktop's colour-scheme preference: light, dark, or none (GTK's `gtk-interface-color-scheme`).
+    desktop_light: Cell<Option<bool>>,
     /// The undo history (OPS-05).
     pub history: RefCell<neodesk_explorer_core::history::History>,
     /// The file index (`neodesk-indexer`'s database) and its rules, when the config can be read.
@@ -132,6 +179,8 @@ pub struct Services {
     pub timings: Cell<Timings>,
     /// A problem found while starting (a garbled state file): shown once, never fatal.
     pub problems: RefCell<Vec<String>>,
+    /// Each folder's own layout and sort (VIEW-09), when its database can be opened.
+    pub layouts: Option<neodesk_explorer_core::layouts::Book>,
     listeners: RefCell<Vec<Listener>>,
     watches: RefCell<Vec<gio::FileMonitor>>,
 }
@@ -158,26 +207,168 @@ impl Services {
         let index = neodesk_indexer::walker::rules_from(&cfg, &dirs.home)
             .ok()
             .map(|rules| (dirs.cache_dir().join(neodesk_indexer::store::DB_NAME), rules));
+        let layouts = neodesk_explorer_core::layouts::Book::open(&dirs.state_home)
+            .map_err(|err| problems.push(format!("folder layouts: {err}; each folder takes the defaults")))
+            .ok();
         let services = Rc::new(Self {
-            pins: Pins::of(&dirs),
+            pins: first_run(Pins::of(&dirs)),
             drives: RefCell::default(),
             letters: RefCell::new(letters),
             monitor: gio::VolumeMonitor::get(),
             show_hidden: Cell::new(cfg.explorer.show_hidden_items),
             show_dot_files: Cell::new(cfg.explorer.show_dot_files),
-            palette: Cell::new(Palette::named(&cfg.explorer.theme)),
+            sections: RefCell::new(sections_of(&cfg.explorer)),
+            palette: Cell::new(ThemeMode::named(&cfg.explorer.theme).palette(None)),
+            desktop_light: Cell::default(),
             history: RefCell::default(),
             index,
             config: RefCell::new(cfg),
             timings: Cell::default(),
             problems: RefCell::new(problems),
+            layouts,
             listeners: RefCell::default(),
             watches: RefCell::default(),
             dirs,
         });
+        crate::display::set(&services.config.borrow().explorer);
         services.refresh_drives();
         Self::follow(&services);
+        Self::follow_config(&services);
         services
+    }
+
+    /// Follow the config file: a change made to it elsewhere (by hand, by NeoDesk's Settings or theme) is taken.
+    fn follow_config(this: &Rc<Self>) {
+        let Ok(watch) = gio::File::for_path(this.dirs.config_file())
+            .monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        else {
+            return;
+        };
+        let weak = Rc::downgrade(this);
+        on_change(&watch, move |_, _, event| {
+            if matches!(
+                event,
+                gio::FileMonitorEvent::ChangesDoneHint
+                    | gio::FileMonitorEvent::Created
+                    | gio::FileMonitorEvent::Renamed
+                    | gio::FileMonitorEvent::MovedIn
+            ) && let Some(services) = weak.upgrade()
+            {
+                services.reload();
+            }
+        });
+        this.watches.borrow_mut().push(watch);
+    }
+
+    /// Take the config file as it is now. A file that cannot be read leaves the settings as they are (and says why).
+    fn reload(&self) {
+        let cfg = match config::load(&self.dirs.config_file()) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                glib::g_warning!("neodesk-explorer", "the config is not taken: {err}");
+                return;
+            }
+        };
+        let old = self.config.replace(cfg.clone());
+        let look = old.appearance != cfg.appearance || old.wallpaper != cfg.wallpaper;
+        if old.explorer != cfg.explorer {
+            self.options_changed(&old.explorer, &cfg.explorer);
+        }
+        if look {
+            self.notify(Change::Look);
+        }
+    }
+
+    /// `[explorer]` is `now` where it was `before`: tell what changed.
+    fn options_changed(&self, before: &config::ExplorerConfig, now: &config::ExplorerConfig) {
+        crate::display::set(now);
+        let sections = sections_of(now);
+        if *self.sections.borrow() != sections {
+            self.sections.replace(sections);
+            self.notify(Change::Pins);
+        }
+        self.show_hidden.set(now.show_hidden_items);
+        self.show_dot_files.set(now.show_dot_files);
+        // a size alone (the Layout flyout's slider, Ctrl+plus) makes the views again, without listing anew
+        let sized =
+            |options: &config::ExplorerConfig| (options.details_view_size.clone(), options.grid_view_size.clone());
+        let mut the_rest = (before.clone(), now.clone());
+        (the_rest.0.details_view_size, the_rest.0.grid_view_size) = sized(now);
+        // nor does a Home widget folded or opened by a click there
+        the_rest.0.quick_access_widget_expanded = now.quick_access_widget_expanded;
+        the_rest.0.drives_widget_expanded = now.drives_widget_expanded;
+        the_rest.0.favorites_widget_expanded = now.favorites_widget_expanded;
+        if sized(before) != sized(now) {
+            self.notify(Change::Size);
+        }
+        if the_rest.0 != the_rest.1 {
+            self.notify(Change::Options);
+        }
+        if before.show_hidden_items != now.show_hidden_items || before.show_dot_files != now.show_dot_files {
+            self.notify(Change::View);
+        }
+        if before.theme != now.theme {
+            self.show_palette();
+        }
+    }
+
+    /// The settings (`[explorer]`).
+    #[must_use]
+    pub fn options(&self) -> std::cell::Ref<'_, config::ExplorerConfig> {
+        std::cell::Ref::map(self.config.borrow(), |cfg| &cfg.explorer)
+    }
+
+    /// Change a setting at once, in every window, and keep it in the config for the next start.
+    pub fn set_option(&self, key: &str, value: &config::Value) {
+        let before = self.options().clone();
+        let changed = self.config.borrow().with_value("explorer", key, value); // the borrow ends here
+        match changed {
+            Ok(changed) => {
+                self.config.replace(changed);
+            }
+            Err(err) => {
+                glib::g_warning!("neodesk-explorer", "[explorer] {key}: {err}");
+                return;
+            }
+        }
+        self.remember(key, value);
+        let now = self.options().clone();
+        if before != now {
+            self.options_changed(&before, &now);
+        }
+    }
+
+    /// The status bar counts files and folders apart (`StatusBarItemCountFormat.FilesAndFolders`), or all items.
+    #[must_use]
+    pub fn count_files_and_folders(&self) -> bool {
+        self.options().status_bar_item_count == config::ITEM_COUNT_FORMATS[1]
+    }
+
+    /// A folder opened from elsewhere is a tab of the last window (`OpenTabInExistingInstance`).
+    #[must_use]
+    pub fn open_in_existing(&self) -> bool {
+        self.options().open_tab_in_existing_window
+    }
+
+    /// The theme setting.
+    #[must_use]
+    pub fn theme_mode(&self) -> ThemeMode {
+        ThemeMode::named(&self.options().theme)
+    }
+
+    /// The desktop prefers a light (`Some(true)`) or a dark colour scheme, or has no preference.
+    pub fn set_desktop_scheme(&self, light: Option<bool>) {
+        if self.desktop_light.replace(light) != light {
+            self.show_palette();
+        }
+    }
+
+    /// Show the palette the theme setting and the desktop make.
+    fn show_palette(&self) {
+        let palette = self.theme_mode().palette(self.desktop_light.get());
+        if self.palette.replace(palette) != palette {
+            self.notify(Change::Theme);
+        }
     }
 
     fn follow(this: &Rc<Self>) {
@@ -215,30 +406,76 @@ impl Services {
         }
     }
 
-    /// Change the palette, remembered for the next start (THEME-02).
-    pub fn set_palette(&self, palette: Palette) {
-        self.palette.set(palette);
-        self.remember("theme", &config::Value::Str(palette.name().to_owned()));
-        self.notify(Change::Theme);
+    /// Ctrl+Alt+T (`ToggleAppThemeAction`): the other of light and dark, from the palette shown, as a choice of its own.
+    pub fn toggle_palette(&self) {
+        let next = if self.palette.get() == Palette::Dark { ThemeMode::Light } else { ThemeMode::Dark };
+        self.set_option("theme", &config::Value::Str(next.name().to_owned()));
     }
 
     /// Show items with the Hidden attribute or not (Ctrl+H), remembered for the next start.
     pub fn set_show_hidden(&self, shown: bool) {
-        self.show_hidden.set(shown);
-        self.remember("show_hidden_items", &config::Value::Bool(shown));
-        self.notify(Change::View);
+        self.set_option("show_hidden_items", &config::Value::Bool(shown));
     }
 
     /// Show dot files or not, remembered for the next start.
     pub fn set_show_dot_files(&self, shown: bool) {
-        self.show_dot_files.set(shown);
-        self.remember("show_dot_files", &config::Value::Bool(shown));
-        self.notify(Change::View);
+        self.set_option("show_dot_files", &config::Value::Bool(shown));
+    }
+
+    /// The Details size (`DetailsViewSize`), an index of `views::DETAILS_SIZES`: every window's.
+    #[must_use]
+    pub fn details_size(&self) -> usize {
+        size_index(config::EXPLORER_DETAILS_SIZES, &self.options().details_view_size, DETAILS_DEFAULT)
+    }
+
+    /// The Grid size (`GridViewSize`), an index of `views::GRID_WIDTHS`: every window's.
+    #[must_use]
+    pub fn grid_size(&self) -> usize {
+        size_index(config::EXPLORER_GRID_SIZES, &self.options().grid_view_size, GRID_DEFAULT)
+    }
+
+    /// Give the Details layout the size `size` (an index of `views::DETAILS_SIZES`), in every window, remembered.
+    pub fn set_details_size(&self, size: usize) {
+        if let Some(name) = config::EXPLORER_DETAILS_SIZES.get(size) {
+            self.set_option("details_view_size", &config::Value::Str((*name).to_owned()));
+        }
+    }
+
+    /// Give the Grid layout the size `size` (an index of `views::GRID_WIDTHS`), in every window, remembered.
+    pub fn set_grid_size(&self, size: usize) {
+        if let Some(name) = config::EXPLORER_GRID_SIZES.get(size) {
+            self.set_option("grid_view_size", &config::Value::Str((*name).to_owned()));
+        }
+    }
+
+    /// Fold or open the sidebar's section `name` in every window, remembered (`Is*SectionExpanded`).
+    pub fn set_folded(&self, name: &'static str, folded: bool) {
+        let Some((_, key, _)) = SECTIONS.iter().find(|(n, _, _)| *n == name) else { return };
+        let mut sections = self.sections.borrow_mut();
+        sections.0.retain(|n| *n != name);
+        if folded {
+            sections.0.push(name);
+        }
+        drop(sections);
+        self.remember(key, &config::Value::Bool(!folded));
+        self.notify(Change::Pins);
+    }
+
+    /// Hide the sidebar's section `name` ("Hide {0} section"; Settings shows it again: `Show*Section`).
+    pub fn hide_section(&self, name: &'static str) {
+        let Some((_, _, key)) = SECTIONS.iter().find(|(n, _, _)| *n == name) else { return };
+        self.sections.borrow_mut().1.push(name);
+        self.remember(key, &config::Value::Bool(false));
+        self.notify(Change::Pins);
     }
 
     /// Keep a choice in the config's `[explorer]` (as it is on disk now: Settings may have changed the rest). A config
     /// that cannot be read is left as it is.
     fn remember(&self, key: &str, value: &config::Value) {
+        let changed = self.config.borrow().with_value("explorer", key, value);
+        if let Ok(changed) = changed {
+            self.config.replace(changed);
+        }
         let path = self.dirs.config_file();
         let kept = config::load(&path)
             .and_then(|cfg| cfg.with_value("explorer", key, value))
@@ -259,19 +496,18 @@ impl Services {
         self.drives.replace(found);
     }
 
-    /// Be told about changes.
-    pub fn listen(&self, listener: impl Fn(Change) + 'static) {
-        self.listeners.borrow_mut().push(Box::new(listener));
+    /// Be told about changes, until `listener` says that what it told is gone.
+    pub fn listen(&self, listener: impl Fn(Change) -> glib::ControlFlow + 'static) {
+        self.listeners.borrow_mut().push(Rc::new(listener));
     }
 
     /// Tell everyone about a change.
     pub fn notify(&self, change: Change) {
         // listeners may register more (a new window): call a snapshot
-        let count = self.listeners.borrow().len();
-        for index in 0..count {
-            let listeners = self.listeners.borrow();
-            if let Some(listener) = listeners.get(index) {
-                listener(change);
+        let told = self.listeners.borrow().clone();
+        for listener in told {
+            if listener(change).is_break() {
+                self.listeners.borrow_mut().retain(|l| !Rc::ptr_eq(l, &listener));
             }
         }
     }
@@ -290,4 +526,49 @@ impl Services {
         let (db, rules) = self.index.as_ref()?;
         neodesk_explorer_core::search::indexed(folder, rules).then(|| db.clone())
     }
+}
+
+/// Where `name` is in `names` (a size's place in Files' order), or `default`.
+fn size_index(names: &[&str], name: &str, default: usize) -> usize {
+    names.iter().position(|n| *n == name).unwrap_or(default)
+}
+
+/// The sidebar's sections: name, the key that says it is open, the key that says it is shown.
+const SECTIONS: [(&str, &str, &str); 3] = [
+    (strings::PINNED, "pinned_section_expanded", "show_pinned_section"),
+    (strings::FAVORITES, "favorites_section_expanded", "show_favorites_section"),
+    (strings::DRIVES, "drives_section_expanded", "show_drives_section"),
+];
+
+/// The sections folded and hidden, as `[explorer]` says.
+fn sections_of(cfg: &config::ExplorerConfig) -> (Vec<&'static str>, Vec<&'static str>) {
+    let expanded = [cfg.pinned_section_expanded, cfg.favorites_section_expanded, cfg.drives_section_expanded];
+    let shown = [cfg.show_pinned_section, cfg.show_favorites_section, cfg.show_drives_section];
+    let names = SECTIONS.map(|(name, _, _)| name);
+    let pick = |flags: [bool; 3]| names.iter().zip(flags).filter(|(_, on)| !on).map(|(n, _)| *n).collect();
+    (pick(expanded), pick(shown))
+}
+
+/// Windows' Quick access defaults (FIRST-01): Desktop, Downloads, Documents, Pictures, Music and Videos, each the
+/// user's folder (`user-dirs.dirs`) or the home's folder of that name.
+const DEFAULT_PINS: [(glib::UserDirectory, &str); 6] = [
+    (glib::UserDirectory::Desktop, "Desktop"),
+    (glib::UserDirectory::Downloads, "Downloads"),
+    (glib::UserDirectory::Documents, "Documents"),
+    (glib::UserDirectory::Pictures, "Pictures"),
+    (glib::UserDirectory::Music, "Music"),
+    (glib::UserDirectory::Videos, "Videos"),
+];
+
+/// `pins`, with the default folders pinned on File Explorer's first run.
+fn first_run(pins: Pins) -> Pins {
+    let home = glib::home_dir();
+    let folders: Vec<PathBuf> = DEFAULT_PINS
+        .iter()
+        .map(|(dir, name)| glib::user_special_dir(*dir).filter(|d| *d != home).unwrap_or_else(|| home.join(name)))
+        .collect();
+    if let Err(err) = pins.pin_defaults_once(&folders) {
+        glib::g_warning!("neodesk-explorer", "the default folders are not pinned: {err}");
+    }
+    pins
 }

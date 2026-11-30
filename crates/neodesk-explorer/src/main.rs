@@ -10,17 +10,26 @@
 
 mod app;
 mod boxes;
+mod card_layout;
 mod chrome;
+mod clock;
 mod dialogs;
+mod display;
+mod fonts;
 mod home;
 mod icons;
 mod jobs;
+mod layout_flyout;
 mod menu;
 mod mica;
 mod model;
+mod overflow;
 mod properties;
 mod ring;
 mod services;
+mod session;
+mod settings;
+mod settings_pages;
 mod sidebar;
 mod strings;
 mod style;
@@ -42,14 +51,86 @@ use neodesk_core::paths;
 /// The application id (the branding rule: `org.neodesk.FileExplorer`).
 const APP_ID: &str = "org.neodesk.FileExplorer";
 const OPEN: &str = "--open";
+/// `[appearance] animations` at which File Explorer animates (`reduced` and `off` turn its animations off).
+const FULL_MOTION: &str = "full";
 
 fn fail(message: &str) -> ExitCode {
     glib::g_critical!("neodesk-explorer", "{message}");
     ExitCode::FAILURE
 }
 
+/// When the application starts: it stays resident, shows the tabs of a run that crashed (WIN-08: the run before
+/// crashed, or was killed: its tabs come back in a window of their own, as Files relaunches) and opens `open`.
+fn on_activate(
+    app: &gtk::Application,
+    explorer: &Rc<app::Explorer>,
+    open: Option<Vec<String>>,
+    started: Option<f64>,
+    state_home: &std::path::Path,
+) {
+    let held: RefCell<Option<gio::ApplicationHoldGuard>> = RefCell::default();
+    let first = RefCell::new(open);
+    let opener = Rc::clone(explorer);
+    let recovered = RefCell::new(session::begin(state_home, &session::instance()));
+    app.connect_activate(move |app| {
+        held.replace(Some(app.hold())); // resident: stays with no window open
+        if let Some((places, shown)) = recovered.take() {
+            opener.open_window(places, None).select(shown);
+        }
+        if let Some(paths) = first.take()
+            && let Err(missing) = opener.open(&paths, started)
+        {
+            glib::g_warning!("neodesk-explorer", "{missing}"); // also told on screen; this process stays, resident
+        }
+    });
+}
+
+/// "Use system setting" (THEME-02): the desktop's colour-scheme preference, as GTK has it from the settings portal (or
+/// `org.gnome.desktop.interface color-scheme` without one), followed while File Explorer runs.
+fn follow_colour_scheme(settings: &gtk::Settings, services: &Rc<services::Services>) {
+    let tell = |settings: &gtk::Settings, services: &services::Services| {
+        services.set_desktop_scheme(match settings.gtk_interface_color_scheme() {
+            gtk::InterfaceColorScheme::Light => Some(true),
+            gtk::InterfaceColorScheme::Dark => Some(false),
+            _ => None,
+        });
+    };
+    tell(settings, services);
+    let weak = Rc::downgrade(services);
+    settings.connect_gtk_interface_color_scheme_notify(move |settings| {
+        if let Some(services) = weak.upgrade() {
+            tell(settings, &services);
+        }
+    });
+}
+
+/// File Explorer's icons, and NeoDesk's look that File Explorer takes, followed while it runs: the colour scheme, the accent (THEME-04: at once
+/// when NeoDesk's theme changes) and reduced motion (THEME-08, A11Y-04: `WinUI`'s animations, off when NeoDesk's are
+/// reduced or off).
+fn follow_desktop(display: &gtk::gdk::Display, services: &Rc<services::Services>, accent: gtk::CssProvider) {
+    icons::register(display);
+    let settings = gtk::Settings::for_display(display);
+    follow_colour_scheme(&settings, services);
+    let motion = |settings: &gtk::Settings, services: &services::Services| {
+        settings.set_gtk_enable_animations(services.config.borrow().appearance.animations == FULL_MOTION);
+    };
+    motion(&settings, services);
+    let shared = Rc::downgrade(services);
+    services.listen(move |change| {
+        if change == services::Change::Look
+            && let Some(services) = shared.upgrade()
+        {
+            accent.load_from_string(&style::accent_css(&services.accent()));
+            motion(&settings, &services);
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
 fn main() -> ExitCode {
     let started = ipc::boot_clock_now();
+    // first, while this is the only thread; a system whose allocator does not take it only keeps more memory
+    let _ = neodesk_core::memory::return_large_buffers();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let open: Option<Vec<String>> = match args.split_first() {
         Some((first, rest)) if first == OPEN => Some(rest.to_vec()),
@@ -81,6 +162,7 @@ fn main() -> ExitCode {
     };
     // Single instance is the socket's; the application id names the windows and the desktop entry.
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::NON_UNIQUE);
+    glib::set_prgname(Some(APP_ID)); // its dialogs are its windows too: GTK names a window without an application by this
     if gtk::init().is_err() {
         return fail("no Wayland display: File Explorer must run inside the graphical session");
     }
@@ -102,10 +184,28 @@ fn main() -> ExitCode {
             app.quit();
         }
     });
+    fonts::register(&pangocairo::FontMap::default()); // GTK lays text out with this thread's default font map
     let services = services::Services::new(dirs);
-    let accent = services.accent();
-    style::install(&display, &accent);
-    icons::register(&display);
+    let accent = style::install(&display, &services.accent());
+    follow_desktop(&display, &services, accent);
+    // text that can be selected is not selected by going to it, as in Windows
+    gtk::Settings::for_display(&display).set_gtk_label_select_on_focus(false);
+    let (shown, shared) = (display.clone(), Rc::downgrade(&services));
+    let shade = move || {
+        if let Some(services) = shared.upgrade() {
+            let light = services.palette.get() == services::Palette::Light;
+            icons::follow_palette(&shown, light);
+        }
+    };
+    shade();
+    let cache = services.dirs.cache_dir();
+    glib::idle_add_local_once(move || icons::remove_made(&cache));
+    services.listen(move |change| {
+        if change == services::Change::Theme {
+            shade();
+        }
+        glib::ControlFlow::Continue
+    });
     let explorer = app::Explorer::new(&app, Rc::clone(&services));
     let handlers = explorer.handlers();
     let server = Rc::clone(&listening);
@@ -114,18 +214,10 @@ fn main() -> ExitCode {
         glib::ControlFlow::Continue
     });
     let file_manager = explorer.serve_file_manager();
-    let held: RefCell<Option<gio::ApplicationHoldGuard>> = RefCell::default();
-    let first = RefCell::new(open);
-    let opener = Rc::clone(&explorer);
-    app.connect_activate(move |app| {
-        held.replace(Some(app.hold())); // resident: stays with no window open
-        if let Some(paths) = first.take()
-            && let Err(missing) = opener.open(&paths, started)
-        {
-            glib::g_warning!("neodesk-explorer", "{missing}"); // also told on screen; this process stays, resident
-        }
-    });
+    let state_home = services.dirs.state_home.clone();
+    on_activate(&app, &explorer, open, started, &state_home);
     let status = app.run_with_args::<&str>(&[]);
+    session::end(&state_home); // a clean end: the next start is not a crash's
     serving.remove();
     if let Some(id) = file_manager {
         gio::bus_unown_name(id);

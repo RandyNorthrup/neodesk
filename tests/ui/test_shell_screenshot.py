@@ -930,6 +930,8 @@ def test_all_screens_saves_one_picture_per_screen_each_at_its_own_scale(tmp_path
 
 
 GSK_COMPILED = re.compile(r"Gsk-Message: [0-9:.]+: (vertex|fragment) \d+, (\w+):")
+BEGAN = re.compile(r"the compositor began its copy after ([\d.]+) ms")
+COPIED = re.compile(r"copied by the compositor after ([\d.]+) ms")
 PAUSE_S = 35.0  # GTK collects what it has not used for 15 s at a check every 15 s: gone after 30 s at most
 
 
@@ -955,6 +957,40 @@ def test_a_key_long_after_start_makes_no_gl_program_in_its_first_frame(tmp_path:
             assert wait_for(lambda: not status(shell)["open"])
         compiled = GSK_COMPILED.findall(shell.output())[made_ahead:]
         assert compiled == [], f"the first frames after a pause compiled {sorted({name for _, name in compiled})}"
+
+
+def test_the_trace_splits_a_copy_where_hyprland_began_it(tmp_path: Path) -> None:
+    """Hyprland's ``ready`` carries when it began the copy (its redraw and commit done): the trace says so.
+
+    Not a timing: that the time lies between the asking and the copy's being ready, on the same clock, every time.
+    """
+    wallpaper = tmp_path / "pattern2.png"
+    pattern(2 * W, 2 * H, wallpaper)
+    with running(tmp_path, config(wallpaper), hyprland="", extra_env={"NEODESK_TRACE": "1"}) as shell:
+        assert wait_for(lambda: spares(shell) == 1), status(shell)
+        for count in (1, 2, 3):
+            shell.neodesk("screenshot", "screen")
+            saved(shell, count)
+            assert wait_for(lambda: spares(shell) == 1)
+        assert wait_for(lambda: len(COPIED.findall(shell.output())) == 3), shell.output()
+        began = [float(ms) for ms in BEGAN.findall(shell.output())]
+        copied = [float(ms) for ms in COPIED.findall(shell.output())]
+        assert len(began) == 3, "the trace does not say when Hyprland began each copy"
+        assert all(0 < b <= c for b, c in zip(began, copied, strict=True)), (began, copied)
+        assert "on another clock" not in shell.output()
+
+
+def test_a_nest_stopped_right_after_a_copy_does_not_crash(tmp_path: Path) -> None:
+    """Hyprland 0.57.1 crashes as it exits within 500 ms of a copy: the nest waits that out, and says it if not.
+
+    The process is killed as soon as its copy is made: nothing else comes between the copy and the nest's end. (A copy
+    by ``grim`` does not do it: it uses another protocol, whose share ends with the client.)
+    """
+    with running(tmp_path, "", hyprland="", a11y=False, extra_env={"NEODESK_TRACE": "1"}) as shell:
+        assert wait_for(lambda: spares(shell) == 1), status(shell)
+        shell.neodesk("screenshot", "screen")
+        assert wait_for(lambda: COPIED.search(shell.output()) is not None), shell.output()
+        shell.process.kill()
 
 
 def test_the_key_reaches_the_overlay_within_50_ms_every_time(tmp_path: Path, wallpaper: Path) -> None:

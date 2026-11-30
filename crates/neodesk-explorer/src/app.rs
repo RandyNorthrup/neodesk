@@ -42,6 +42,8 @@ pub struct Explorer {
     services: Rc<Services>,
     windows: RefCell<Vec<Rc<Window>>>,
     openings: RefCell<VecDeque<f64>>,
+    /// The "can't find" message on screen, if one is.
+    told: RefCell<Option<crate::dialogs::Message>>,
     me: RefCell<Weak<Explorer>>,
 }
 
@@ -113,6 +115,7 @@ impl Explorer {
             services,
             windows: RefCell::default(),
             openings: RefCell::default(),
+            told: RefCell::default(),
             me: RefCell::default(),
         });
         explorer.me.replace(Rc::downgrade(&explorer));
@@ -131,7 +134,11 @@ impl Explorer {
         let closing = Rc::downgrade(&window);
         window.window.connect_close_request(move |_| {
             if let (Some(explorer), Some(window)) = (weak.upgrade(), closing.upgrade()) {
+                // App.Window_Closed: the tabs are kept for "Continue where you left off" (SET-GEN-03)
+                let (places, shown) = window.places();
+                crate::session::save(&explorer.services.dirs.state_home, &places, shown);
                 explorer.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &window));
+                neodesk_core::memory::settle();
             }
             glib::Propagation::Proceed
         });
@@ -181,7 +188,10 @@ impl Explorer {
                 window.restore();
                 return Ok(());
             }
-            self.open_window(Vec::new(), started);
+            // Settings › General › Startup settings (SET-GEN-03)
+            let (places, shown) = crate::session::startup(&self.services.options(), &self.services.dirs.state_home);
+            let window = self.open_window(places, started);
+            window.select(shown);
             return Ok(());
         }
         let mut places = Vec::new();
@@ -193,6 +203,15 @@ impl Explorer {
                 Target::Item(place, uri) => places.push((place, vec![uri])),
                 Target::Missing(_) => missing.push(file),
             }
+        }
+        // OpenTabInExistingInstance (WIN-03): each is a new tab of the last window, brought forward
+        let existing = self.services.open_in_existing().then(|| self.windows.borrow().last().cloned()).flatten();
+        if let Some(window) = existing.filter(|_| !places.is_empty()) {
+            for (place, select) in places {
+                window.show_place(place, select);
+            }
+            window.restore();
+            return self.tell_missing(&missing, Some(&window));
         }
         let mut places = places.into_iter();
         let window = places.next().map(|(place, select)| {
@@ -218,10 +237,14 @@ impl Explorer {
         }
         let message = cannot_find(missing);
         let title = crate::strings::APP_NAME;
-        if let Some(window) = window {
-            crate::dialogs::tell(window.window.upcast_ref(), title, &message);
-        } else {
-            crate::dialogs::tell_alone(&self.app, self.services.palette.get(), title, &message);
+        // one message at a time, as Files' dialogs: the next is said in the one on screen, not piled on it
+        if !self.told.borrow().as_ref().is_some_and(|told| told.say(&message)) {
+            let told = if let Some(window) = window {
+                crate::dialogs::message_over(window.window.upcast_ref(), title, &message)
+            } else {
+                crate::dialogs::tell_alone(&self.app, self.services.palette.get(), title, &message)
+            };
+            self.told.replace(Some(told));
         }
         Err(message)
     }

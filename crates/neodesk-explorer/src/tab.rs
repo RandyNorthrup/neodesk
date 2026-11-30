@@ -19,10 +19,14 @@ use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::search::Search;
 use neodesk_explorer_core::sorting::SortSettings;
 
+use neodesk_core::config::Value;
+use neodesk_explorer_core::layouts::{Mode, Prefs};
+
+use crate::clock::Clock;
 use crate::model::ItemModel;
 use crate::services::{Services, on_change};
 use crate::strings;
-use crate::views::{self, Columns, RowHost};
+use crate::views::{self, Columns, RowHost, Tap};
 
 /// A search is run again this long after the index or the searched folder last changed (a file created
 /// meanwhile appears in well under a second, AC-FILES-1-5).
@@ -33,11 +37,24 @@ const INDEX_LOG_SUFFIX: &str = "-wal";
 /// A listing's first chunk when the items' area has no size yet (a new window): a typical window's worth.
 const SCREENFUL_UNSIZED: usize = 64;
 
+/// The frames a list takes at most to show an item it is scrolled to.
+const SCROLL_FRAMES: u32 = 30;
+/// How far into an item its menu is shown, opened from the keyboard.
+const MENU_IN: f32 = 48.0;
 /// Changes a folder's monitor reports within this are applied together.
 const FOLLOW_SETTLE: Duration = Duration::from_millis(50);
 
 /// How long typed letters add up to one name to jump to (VIEW-16), as Windows' type-ahead.
 const TYPE_AHEAD: Duration = Duration::from_secs(1);
+/// An item that has just become the only one selected is the one a second click renames this long after
+/// (`BaseLayoutPage.SelectedItems`: "Tapped event must be executed first").
+const SELECTED_SETTLES: Duration = Duration::from_millis(50);
+/// A click on the item being renamed this soon after its renaming started by a click is a double click's second, which
+/// opens it instead (`Constants.UI.RenameDoubleClickGuardDurationMs`).
+const RENAME_GUARD: Duration = Duration::from_millis(150);
+
+/// GTK's own double-click time, when its settings cannot be read.
+const DOUBLE_CLICK_MS: i32 = 400;
 
 /// Details or Grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +69,8 @@ pub enum Layout {
 pub enum Event {
     /// It is somewhere else now (or its listing finished): the title, breadcrumbs and buttons follow.
     Moved,
+    /// Home is on screen and is to have the keyboard.
+    Home,
     /// The selection changed (the status bar and the toolbar follow).
     Selection,
     /// An item was opened (Enter, double click).
@@ -62,6 +81,8 @@ pub enum Event {
     Menu(Option<Rc<Item>>, gtk::Widget, f64, f64),
     /// Renaming in place ended with a new name.
     Rename(Rc<Item>, String),
+    /// Ctrl and the wheel: the layout's size up (true) or down (`PointerWheelChanged`, VIEW-08).
+    Resize(bool),
 }
 
 /// The Details view, its columns with the sort option each sets, and which set of columns it shows.
@@ -77,6 +98,8 @@ pub struct Tab {
     pub model: ItemModel,
     /// Their selection.
     pub selection: gtk::MultiSelection,
+    /// The dates shown.
+    clock: Rc<Clock>,
     scroller: gtk::ScrolledWindow,
     details: RefCell<Option<Details>>,
     grid: RefCell<Option<gtk::GridView>>,
@@ -89,10 +112,19 @@ pub struct Tab {
     loading: RefCell<Option<gio::Cancellable>>,
     monitor: RefCell<Option<gio::FileMonitor>>,
     renaming: RefCell<Option<String>>,
+    /// The item a second click on its name renames (Files' `preRenamingItem`), and the wait for a double click.
+    pre_renaming: RefCell<Option<String>>,
+    rename_wait: RefCell<Option<glib::SourceId>>,
+    /// When renaming last started from a click (Files' `renameGuardStartTime`).
+    renamed_by_click: Cell<Option<Instant>>,
     select_after: RefCell<Vec<String>>,
     typed: RefCell<(String, Option<Instant>)>,
     /// Whether the listing is complete.
     pub complete: Cell<bool>,
+    /// The items take the keyboard once they are there (they were just gone to).
+    wants_keys: Cell<bool>,
+    /// The entry the user is done with (Enter in the address bar or the search box).
+    leaving: RefCell<glib::WeakRef<gtk::Widget>>,
     started: Cell<Option<Instant>>,
     first_drawn: Cell<bool>,
     refollow: RefCell<Vec<gio::FileMonitor>>,
@@ -100,11 +132,17 @@ pub struct Tab {
     settling: RefCell<Option<glib::SourceId>>,
     rerun: RefCell<Option<glib::SourceId>>,
     services: Rc<Services>,
+    /// Settings, once the tab has shown it.
+    settings: RefCell<Option<Rc<crate::settings::SettingsPage>>>,
     events: RefCell<Option<EventHandler>>,
     me: RefCell<Weak<Tab>>,
 }
 
 impl RowHost for Tab {
+    fn clock(&self) -> Rc<Clock> {
+        Rc::clone(&self.clock)
+    }
+
     fn renaming(&self) -> Option<String> {
         self.renaming.borrow().clone()
     }
@@ -141,6 +179,36 @@ impl RowHost for Tab {
             self.emit(Event::NewTab(Place::Folder(item.target_uri.clone().unwrap_or_else(|| item.uri.clone()))));
         }
     }
+
+    /// `FileList_ItemTapped`: one click opens an item when its setting says so (VIEW-19); otherwise a second click on
+    /// the name of the item already selected renames it (VIEW-18), and one that soon after that renaming started is a
+    /// double click's second, which cancels the renaming and opens the item.
+    fn row_tapped(&self, position: u32, tap: Tap) {
+        let Some(item) = self.model.get(position) else { return };
+        if tap.modified {
+            return; // Ctrl and Shift select
+        }
+        if self.opens_with_one_click(&item, tap.touch) {
+            self.reset_rename_click();
+            self.emit(Event::Activated(item));
+            return;
+        }
+        let renaming = self.renaming.borrow().as_deref() == Some(item.uri.as_str());
+        if renaming && self.renamed_by_click.get().is_some_and(|at| at.elapsed() <= RENAME_GUARD) {
+            self.rename_done(&item, None, true);
+            self.reset_rename_click();
+            self.emit(Event::Activated(item));
+        } else if tap.on_name {
+            self.check_rename_click(&item);
+        }
+    }
+
+    /// `FileList_DoubleTapped`: a double click ends a renaming a click is about to start; it opens the item, unless
+    /// one click opened it already.
+    fn row_double_pressed(&self, position: u32, touch: bool) -> bool {
+        self.reset_rename_click();
+        self.model.get(position).is_some_and(|item| self.opens_with_one_click(&item, touch))
+    }
 }
 
 impl Tab {
@@ -152,7 +220,7 @@ impl Tab {
         scroller.add_css_class("explorer-layout");
         let message = gtk::Label::new(None);
         message.add_css_class("explorer-message");
-        message.set_wrap(true);
+        views::wraps(&message);
         let page = gtk::Stack::new();
         page.set_hexpand(true);
         page.set_vexpand(true);
@@ -161,6 +229,7 @@ impl Tab {
         page.add_named(&message, Some("message"));
         let tab = Rc::new(Self {
             page,
+            clock: Clock::new(),
             model,
             selection,
             scroller,
@@ -174,9 +243,14 @@ impl Tab {
             loading: RefCell::default(),
             monitor: RefCell::default(),
             renaming: RefCell::default(),
+            pre_renaming: RefCell::default(),
+            rename_wait: RefCell::default(),
+            renamed_by_click: Cell::default(),
             select_after: RefCell::default(),
             typed: RefCell::default(),
             complete: Cell::new(true),
+            leaving: RefCell::default(),
+            wants_keys: Cell::new(false),
             started: Cell::default(),
             first_drawn: Cell::new(false),
             refollow: RefCell::default(),
@@ -184,13 +258,16 @@ impl Tab {
             settling: RefCell::default(),
             rerun: RefCell::default(),
             services: Rc::clone(services),
+            settings: RefCell::default(),
             events: RefCell::default(),
             me: RefCell::default(),
         });
         tab.me.replace(Rc::downgrade(&tab));
+        tab.take_defaults();
         let weak = Rc::downgrade(&tab);
         tab.selection.connect_selection_changed(move |_, _, _| {
             if let Some(tab) = weak.upgrade() {
+                tab.selected_for_rename();
                 tab.emit(Event::Selection);
             }
         });
@@ -202,6 +279,18 @@ impl Tab {
             }
             None
         });
+        for shown in [tab.scroller.upcast_ref(), home] {
+            let weak = Rc::downgrade(&tab);
+            shown.connect_map(move |_| {
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(tab) = weak.upgrade() {
+                        tab.give_keys(); // a window shown after its items came
+                        tab.clock.wake();
+                    }
+                });
+            });
+        }
         let weak = Rc::downgrade(&tab);
         tab.scroller.hadjustment().connect_page_size_notify(move |_| {
             if let Some(tab) = weak.upgrade() {
@@ -210,7 +299,36 @@ impl Tab {
         });
         tab.background_menu();
         tab.type_ahead();
+        tab.wheel_resizes();
         tab
+    }
+
+    /// Ctrl and the wheel make the layout larger or smaller (`BaseLayoutViewModel.PointerWheelChanged`).
+    fn wheel_resizes(&self) {
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.me.borrow().clone();
+        wheel.connect_scroll(move |wheel, _, dy| {
+            let ctrl = wheel.current_event_state().contains(gtk::gdk::ModifierType::CONTROL_MASK);
+            match weak.upgrade() {
+                Some(tab) if ctrl && dy != 0.0 => {
+                    tab.emit(Event::Resize(dy < 0.0)); // the wheel turned up: larger
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        self.scroller.add_controller(wheel);
+    }
+
+    /// The Details or Grid size changed: the views are made again at it, the selection kept and shown.
+    pub fn resized(&self) {
+        let kind = self.details.borrow().as_ref().map(|(_, _, kind)| *kind);
+        self.details.replace(None);
+        self.grid.replace(None);
+        if let Some(kind) = kind {
+            self.use_columns(kind);
+        }
     }
 
     /// Let the Grid have as many columns as the page is wide, and no more ([`views::columns_that_fit`]).
@@ -219,7 +337,7 @@ impl Tab {
         if width > 0
             && let Some(grid) = self.grid.borrow().as_ref()
         {
-            grid.set_max_columns(views::columns_that_fit(width));
+            grid.set_max_columns(views::columns_that_fit(width, views::grid_width(self.services.grid_size())));
         }
     }
 
@@ -327,7 +445,7 @@ impl Tab {
     #[must_use]
     pub fn can_go_up(&self) -> bool {
         match self.place() {
-            Place::Home => false,
+            Place::Home | Place::Settings => false,
             Place::Search { .. } => true,
             Place::Folder(uri) => !Place::Folder(uri.clone()).is_trash() && gio::File::for_uri(&uri).parent().is_some(),
         }
@@ -353,6 +471,10 @@ impl Tab {
             id.remove();
         }
         self.renaming.replace(None);
+        neodesk_core::memory::settle(); // the items of the place left are freed
+        if *self.place.borrow() != place || self.model.len() == 0 {
+            self.wants_keys.set(true); // a place gone to; F5 leaves the keyboard where it is
+        }
         self.place.replace(place);
         self.select_after.replace(select);
         let place = self.place();
@@ -361,8 +483,11 @@ impl Tab {
                 self.page.set_visible_child_name("home");
                 self.complete.set(true);
                 self.emit(Event::Moved);
+                self.give_keys();
             }
+            Place::Settings => self.show_settings(),
             Place::Folder(uri) => {
+                self.take_folder_prefs(uri);
                 let kind = if place.is_trash() { Columns::RecycleBin } else { Columns::Folder };
                 self.use_columns(kind);
                 self.model.set(Vec::new());
@@ -385,25 +510,101 @@ impl Tab {
         }
     }
 
-    /// What a menu opened from the keyboard (Menu, Shift+F10) hangs from: the items' scrolled area (a widget whose
-    /// accessible children include the menu, so screen readers find it).
+    /// Where a menu opened from the keyboard (Menu, Shift+F10) is shown: below the selected item, or the top of the
+    /// items (nothing is selected). It hangs from the items' scrolled area (a widget whose accessible children include
+    /// the menu, so screen readers find it).
     #[must_use]
-    pub fn anchor(&self) -> gtk::Widget {
-        self.scroller.clone().upcast()
+    pub fn menu_place(&self) -> (gtk::Widget, f64, f64) {
+        let anchor: gtk::Widget = self.scroller.clone().upcast();
+        let Some(bounds) = self.selected_row().and_then(|row| row.compute_bounds(&anchor)) else {
+            return (anchor, 0.0, 0.0);
+        };
+        let x = (bounds.width() / 2.0).min(MENU_IN);
+        (anchor, f64::from(bounds.x() + x), f64::from(bounds.y() + bounds.height()))
+    }
+
+    /// The first selected row or tile in view.
+    fn selected_row(&self) -> Option<gtk::Widget> {
+        let view = self.view_widget()?;
+        let rows = match self.layout.get() {
+            Layout::Details => view.last_child()?, // the rows, below the header
+            Layout::Grid => view,
+        };
+        let (width, height) = (self.scroller.width(), self.scroller.height());
+        std::iter::successors(rows.first_child(), gtk::Widget::next_sibling)
+            .filter(|row| row.is_mapped() && row.state_flags().contains(gtk::StateFlags::SELECTED))
+            .find(|row| {
+                row.compute_bounds(&self.scroller).is_some_and(|b| {
+                    #[allow(clippy::cast_precision_loss)] // a widget's size
+                    let (w, h) = (width as f32, height as f32);
+                    b.x() < w && b.y() < h && b.y() + b.height() > 0.0
+                })
+            })
+    }
+
+    /// The selected item in view (it may have been scrolled away), then `go`.
+    pub fn show_selected(&self, go: impl FnOnce(&Tab) + 'static) {
+        let first = self.selected().first().and_then(|item| self.model.position_of(&item.uri));
+        if let (Some(position), None) = (first, self.selected_row()) {
+            self.scroll_to(position, gtk::ListScrollFlags::NONE);
+            let weak = self.me.borrow().clone();
+            let go = Cell::new(Some(go));
+            let waited = Cell::new(0);
+            self.page.add_tick_callback(move |_, _| {
+                let Some(tab) = weak.upgrade() else { return glib::ControlFlow::Break };
+                // the rows there are made and placed by one of the next frames' layouts
+                if tab.selected_row().is_none() && waited.replace(waited.get() + 1) < SCROLL_FRAMES {
+                    return glib::ControlFlow::Continue;
+                }
+                if let Some(go) = go.take() {
+                    go(&tab);
+                }
+                glib::ControlFlow::Break
+            });
+            return;
+        }
+        go(self);
     }
 
     /// Give the keyboard to the items.
     pub fn focus_view(&self) {
-        if let Some(view) = self.view_widget() {
-            view.grab_focus();
+        self.wants_keys.set(true);
+        let focus = self.page.root().and_downcast::<gtk::Window>().and_then(|w| GtkWindowExt::focus(&w));
+        self.leaving.replace(focus.map_or_else(glib::WeakRef::new, |f| f.downgrade()));
+        self.give_keys();
+    }
+
+    /// Give the items the keyboard if they are waiting for it and can take it: they are on screen, and the user is not
+    /// typing somewhere else by now.
+    fn give_keys(&self) {
+        if !self.wants_keys.get() {
+            return;
         }
+        if matches!(*self.place.borrow(), Place::Home) {
+            if self.page.child_by_name("home").is_some_and(|home| home.is_mapped()) {
+                self.wants_keys.set(false);
+                self.emit(Event::Home);
+            }
+            return;
+        }
+        let Some(view) = self.view_widget().filter(WidgetExt::is_mapped) else { return };
+        let focus = view.root().and_downcast::<gtk::Window>().and_then(|w| GtkWindowExt::focus(&w));
+        if self.model.len() == 0 && !self.complete.get() {
+            return; // an empty list does not keep it
+        }
+        self.wants_keys.set(false);
+        let leaving = self.leaving.take().upgrade();
+        if focus.is_some_and(|f| f.is::<gtk::Text>() && f.is_mapped() && Some(&f) != leaving.as_ref()) {
+            return;
+        }
+        view.grab_focus();
     }
 
     fn use_columns(&self, kind: Columns) {
         let Some(me) = self.me.borrow().upgrade() else { return };
         let current = self.details.borrow().as_ref().map(|(_, _, k)| *k);
         if current != Some(kind) {
-            let (view, columns) = views::details(&me, &self.selection, kind);
+            let (view, columns) = views::details(&me, &self.selection, kind, self.services.details_size());
             let weak = Rc::downgrade(&me);
             view.connect_activate(move |_, position| {
                 if let Some(tab) = weak.upgrade() {
@@ -422,7 +623,7 @@ impl Tab {
             self.show_sort_indicator();
         }
         if self.grid.borrow().is_none() {
-            let grid = views::grid(&me, &self.selection);
+            let grid = views::grid(&me, &self.selection, self.services.grid_size());
             let weak = Rc::downgrade(&me);
             grid.connect_activate(move |_, position| {
                 if let Some(tab) = weak.upgrade() {
@@ -466,9 +667,13 @@ impl Tab {
 
     /// Show the items as Details or Grid (Ctrl+Shift+1 / Ctrl+Shift+4).
     pub fn set_layout(&self, layout: Layout) {
+        let changed = self.layout.get() != layout;
         self.layout.set(layout);
         self.show_view();
         self.focus_view();
+        if changed {
+            self.keep_folder_prefs();
+        }
     }
 
     fn header_sorted(&self, sorter: &gtk::Sorter) {
@@ -488,12 +693,14 @@ impl Tab {
         let settings = SortSettings { option, direction, ..self.model.sort_settings() };
         if settings != self.model.sort_settings() {
             self.model.resort(settings);
+            self.keep_folder_prefs();
         }
     }
 
     /// Sort with `settings` (the Sort menu), showing it in the column headers.
     pub fn sort(&self, settings: SortSettings) {
         self.model.resort(settings);
+        self.keep_folder_prefs();
         self.show_sort_indicator();
     }
 
@@ -533,7 +740,13 @@ impl Tab {
     /// Select the items at `uris` (and scroll to the first).
     pub fn select_uris(&self, uris: &[String]) {
         if let Some(first) = self.reselect(uris) {
-            self.scroll_to(first, gtk::ListScrollFlags::FOCUS);
+            // the list's own selecting: Shift with an arrow then goes on from this item, as it does from a click
+            let flags = if uris.len() == 1 {
+                gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT
+            } else {
+                gtk::ListScrollFlags::FOCUS
+            };
+            self.scroll_to(first, flags);
         }
     }
 
@@ -580,6 +793,72 @@ impl Tab {
         self.renaming.replace(Some(uri.to_owned()));
         self.model.refresh(position);
         self.select_uris(&[uri.to_owned()]); // after: a row made again is no longer selected
+    }
+
+    /// Whether one click opens `item` (`OpenFilesWithSingleClick`, `OpenFoldersWithSingleClick`).
+    fn opens_with_one_click(&self, item: &Item, touch: bool) -> bool {
+        let options = self.services.options();
+        let mode =
+            if item.is_dir { &options.open_folders_with_single_click } else { &options.open_files_with_single_click };
+        opens_with_one_click(mode, touch)
+    }
+
+    /// The selection changed: the item now selected alone is the one a second click renames (`SelectedItems`).
+    fn selected_for_rename(&self) {
+        if self.selection.selection().size() != 1 {
+            self.reset_rename_click();
+            return;
+        }
+        let weak = self.me.borrow().clone();
+        glib::timeout_add_local_once(SELECTED_SETTLES, move || {
+            if let Some(tab) = weak.upgrade()
+                && let [item] = tab.selected().as_slice()
+            {
+                tab.pre_renaming.replace(Some(item.uri.clone()));
+            }
+        });
+    }
+
+    /// `CheckRenameDoubleClick`: a click on the name of the item a second click renames waits out the double-click
+    /// time (a double click opens it instead), then renames it; a click on another item's name makes it the one.
+    fn check_rename_click(&self, item: &Item) {
+        if let Some(id) = self.rename_wait.take() {
+            id.remove();
+        }
+        if self.pre_renaming.borrow().as_deref() != Some(item.uri.as_str()) {
+            self.pre_renaming.replace(Some(item.uri.clone()));
+            return;
+        }
+        if self.renaming.borrow().as_deref() == Some(item.uri.as_str()) {
+            return;
+        }
+        let wait = gtk::Settings::default().map_or(DOUBLE_CLICK_MS, |s| s.gtk_double_click_time());
+        let (weak, uri) = (self.me.borrow().clone(), item.uri.clone());
+        let id = glib::timeout_add_local_once(Duration::from_millis(u64::try_from(wait).unwrap_or(0)), move || {
+            let Some(tab) = weak.upgrade() else { return };
+            tab.rename_wait.replace(None);
+            if tab.pre_renaming.borrow().as_deref() == Some(uri.as_str()) && tab.renaming.borrow().is_none() {
+                tab.renamed_by_click.set(Some(Instant::now()));
+                tab.begin_rename(&uri);
+            }
+        });
+        self.rename_wait.replace(Some(id));
+    }
+
+    /// `ResetRenameDoubleClick`.
+    fn reset_rename_click(&self) {
+        self.pre_renaming.replace(None);
+        if let Some(id) = self.rename_wait.take() {
+            id.remove();
+        }
+    }
+
+    /// Select the item made at `uri` (shown at once: the monitor may not have told yet).
+    pub fn select_made(&self, uri: &str) {
+        if self.model.position_of(uri).is_none() {
+            self.upsert(&gio::File::for_uri(uri));
+        }
+        self.select_uris(&[uri.to_owned()]);
     }
 
     /// The item at `old` was renamed to `new` here: shown so at once (the monitor may not have told yet), selected.
@@ -638,6 +917,7 @@ impl Tab {
 
     /// Items were added; true for the first of a listing (its first screen is then timed).
     fn items_arrived(&self) -> bool {
+        self.give_keys();
         let first = !self.first_drawn.replace(true);
         if first {
             self.time_frame(false);
@@ -670,6 +950,7 @@ impl Tab {
 
     fn finished_listing(&self) {
         self.complete.set(true);
+        self.give_keys();
         self.time_frame(true);
         let wanted = self.select_after.take();
         if !wanted.is_empty() {
@@ -707,7 +988,10 @@ impl Tab {
         let fit = |length: i32, step: i32| usize::try_from(length / step + 1).unwrap_or(1);
         match self.layout.get() {
             Layout::Details => fit(height, views::SMALLEST_ROW),
-            Layout::Grid => fit(width, views::GRID_TILE_WIDTH) * fit(height, views::GRID_ICON),
+            Layout::Grid => {
+                let tile = views::grid_width(self.services.grid_size());
+                fit(width, tile) * fit(height, tile)
+            }
         }
     }
 
@@ -1035,6 +1319,7 @@ impl Tab {
     pub fn title(&self) -> String {
         match self.place() {
             Place::Home => strings::HOME.to_owned(),
+            Place::Settings => strings::SETTINGS.to_owned(),
             Place::Search { query, .. } => strings::with_texts(strings::SEARCH_RESULTS_FOR, &[&query]),
             place if place.is_trash() => strings::RECYCLE_BIN.to_owned(),
             Place::Folder(uri) => {
@@ -1063,6 +1348,199 @@ impl Tab {
         }
     }
 }
+
+// ── Settings (SET-00, SET-LAY-02/03/05) ──────────────────────────────────────────────────────────────────────────
+
+/// `[explorer] default_sort` as Files' `SortOption`.
+fn sort_option(name: &str) -> SortOption {
+    match name {
+        "date-modified" => SortOption::DateModified,
+        "date-created" => SortOption::DateCreated,
+        "size" => SortOption::Size,
+        "type" => SortOption::FileType,
+        _ => SortOption::Name,
+    }
+}
+
+/// A layout and sort as a folder's preferences.
+fn prefs_of((layout, sort): (Layout, SortSettings)) -> Prefs {
+    Prefs {
+        mode: if layout == Layout::Grid { Mode::Grid } else { Mode::Details },
+        sort: sort.option as u8,
+        descending: sort.direction == SortDirection::Descending,
+        alongside: sort.alongside,
+        files_first: sort.files_first,
+    }
+}
+
+/// A folder's preferences as a layout and sort.
+fn view_of(prefs: Prefs) -> (Layout, SortSettings) {
+    let option = [
+        SortOption::Name,
+        SortOption::DateModified,
+        SortOption::DateCreated,
+        SortOption::Size,
+        SortOption::FileType,
+        SortOption::SyncStatus,
+        SortOption::FileTag,
+        SortOption::OriginalFolder,
+        SortOption::DateDeleted,
+        SortOption::Path,
+    ]
+    .into_iter()
+    .find(|o| *o as u8 == prefs.sort)
+    .unwrap_or(SortOption::Name);
+    let layout = if prefs.mode == Mode::Grid { Layout::Grid } else { Layout::Details };
+    let direction = if prefs.descending { SortDirection::Descending } else { SortDirection::Ascending };
+    (layout, SortSettings { option, direction, alongside: prefs.alongside, files_first: prefs.files_first })
+}
+
+/// `[explorer] default_layout`'s name of `layout`.
+fn layout_name(layout: Layout) -> &'static str {
+    if layout == Layout::Grid { "grid" } else { "details" }
+}
+
+/// `[explorer] default_sort`'s name of `option`, for those that may be every folder's.
+fn sort_name(option: SortOption) -> Option<&'static str> {
+    Some(match option {
+        SortOption::Name => "name",
+        SortOption::DateModified => "date-modified",
+        SortOption::DateCreated => "date-created",
+        SortOption::Size => "size",
+        SortOption::FileType => "type",
+        _ => return None,
+    })
+}
+
+/// The layout and order a new tab starts with: Settings › Layout's (`LayoutSettingsService.Default*`).
+#[must_use]
+pub fn default_view(options: &neodesk_core::config::ExplorerConfig) -> (Layout, SortSettings) {
+    let layout = if options.default_layout == "grid" { Layout::Grid } else { Layout::Details };
+    let direction = if options.default_sort_descending { SortDirection::Descending } else { SortDirection::Ascending };
+    let sort = SortSettings {
+        option: sort_option(&options.default_sort),
+        direction,
+        alongside: options.default_sort_priority == "together",
+        files_first: options.default_sort_priority == "files-first",
+    };
+    (layout, sort)
+}
+
+impl Tab {
+    /// The folder at `uri`'s own layout and sort (`LayoutPreferencesManager.GetLayoutPreferencesForPath`): the
+    /// defaults when every folder shares them (`SyncFolderPreferencesAcrossDirectories`) or it has none of its own.
+    fn take_folder_prefs(&self, uri: &str) {
+        let prefs = {
+            let options = self.services.options();
+            let defaults = prefs_of(default_view(&options));
+            let own = (!options.sync_folder_preferences)
+                .then(|| gio::File::for_uri(uri).path())
+                .flatten()
+                .zip(self.services.layouts.as_ref())
+                .and_then(|(path, book)| book.get(&path, defaults));
+            own.unwrap_or(defaults)
+        };
+        let (layout, sort) = view_of(prefs);
+        self.layout.set(layout);
+        if self.model.sort_settings() != sort {
+            self.model.resort(sort);
+        }
+        self.show_sort_indicator();
+    }
+
+    /// Keep the layout and sort shown as the folder's own (`SetLayoutPreferencesForPath`), or as every folder's.
+    fn keep_folder_prefs(&self) {
+        let Place::Folder(uri) = self.place() else { return };
+        let prefs = prefs_of((self.layout.get(), self.model.sort_settings()));
+        let (sync, defaults) = {
+            let options = self.services.options();
+            (options.sync_folder_preferences, prefs_of(default_view(&options)))
+        };
+        if sync {
+            // every folder's: Settings' defaults (Path, Original folder and Date deleted are not kept as every folder's)
+            let (layout, sort) = view_of(prefs);
+            self.services.set_option("default_layout", &Value::Str(layout_name(layout).to_owned()));
+            if let Some(name) = sort_name(sort.option) {
+                self.services.set_option("default_sort", &Value::Str(name.to_owned()));
+            }
+            self.services
+                .set_option("default_sort_descending", &Value::Bool(sort.direction == SortDirection::Descending));
+            let priority = if sort.alongside {
+                "together"
+            } else if sort.files_first {
+                "files-first"
+            } else {
+                "folders-first"
+            };
+            self.services.set_option("default_sort_priority", &Value::Str(priority.to_owned()));
+            return;
+        }
+        let (Some(book), Some(path)) = (self.services.layouts.as_ref(), gio::File::for_uri(&uri).path()) else {
+            return;
+        };
+        if let Err(err) = book.set(&path, prefs, defaults) {
+            glib::g_warning!("neodesk-explorer", "{}: its layout is not kept: {err}", path.display());
+        }
+    }
+
+    /// Start in the default layout and order.
+    fn take_defaults(&self) {
+        let (layout, sort) = default_view(&self.services.options());
+        self.layout.set(layout);
+        self.model.resort(sort);
+    }
+
+    /// Show Settings in this tab (`SettingsPage.OnNavigatedTo`), made the first time.
+    fn show_settings(&self) {
+        let made = self.settings.borrow().clone();
+        let settings = made.unwrap_or_else(|| {
+            let settings = crate::settings::SettingsPage::new(&self.services);
+            self.page.add_named(&settings.widget, Some(SETTINGS_PAGE));
+            self.settings.replace(Some(Rc::clone(&settings)));
+            settings
+        });
+        settings.apply_search("");
+        self.page.set_visible_child_name(SETTINGS_PAGE);
+        self.complete.set(true);
+        self.emit(Event::Moved);
+    }
+
+    /// What the Omnibar's search finds when Settings is shown: settings. Whether it was shown.
+    pub fn settings_search(&self, query: &str) -> bool {
+        if !matches!(self.place(), Place::Settings) {
+            return false;
+        }
+        if let Some(settings) = self.settings.borrow().as_ref() {
+            settings.apply_search(query);
+        }
+        true
+    }
+
+    /// A setting changed: what is shown follows it at once (`ShellViewModel`'s `RefreshItems` for the folder
+    /// settings; the columns are made again with the Details settings). The layout and order a tab has are its own,
+    /// as in Files with per-folder preferences; a new tab takes the new defaults.
+    pub fn options_changed(&self) {
+        if matches!(self.place(), Place::Home | Place::Settings) {
+            return;
+        }
+        self.details.replace(None);
+        self.refresh();
+    }
+}
+
+/// Files' `SingleClickOpenMode.ShouldOpenWithSingleClick`: whether one click (or tap) on an item opens it.
+#[must_use]
+pub fn opens_with_one_click(mode: &str, touch: bool) -> bool {
+    match mode {
+        "always" => true,
+        "mouse" => !touch, // a mouse, a pen, or a device not known
+        "touch" => touch,
+        _ => false,
+    }
+}
+
+/// The name of the tab's Settings page in its stack.
+const SETTINGS_PAGE: &str = "settings";
 
 impl Drop for Tab {
     fn drop(&mut self) {

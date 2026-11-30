@@ -35,6 +35,7 @@ BUS_LAUNCHER = "/usr/lib/at-spi-bus-launcher"
 REGISTRY = "/usr/lib/at-spi2-registryd"
 GRIM, SWAYMSG, HYPRCTL = "/usr/bin/grim", "/usr/bin/swaymsg", "/usr/bin/hyprctl"
 INPUT = BINARY.parent / "examples" / "test_input"  # one virtual keyboard and pointer for the whole session
+DRAG_STEP_S = 0.03  # between the moves of a drag: GTK sees each as motion
 READY_TIMEOUT_S = 15.0
 REQUEST_TIMEOUT_S = 10.0
 POLL_S = 0.05
@@ -204,6 +205,10 @@ class Shell:
         sock = next(self.session.runtime_dir.glob("sway-ipc.*.sock"))
         subprocess.run([SWAYMSG, "-s", str(sock), *command], env=self._plain(), check=True, capture_output=True)  # noqa: S603
 
+    def resize_screen(self, width: int, height: int) -> None:
+        """Give the test compositor's screen another size (a tiled window follows it)."""
+        self._sway("output", "HEADLESS-1", "resolution", f"{width}x{height}")
+
     def hyprctl(self, *words: str) -> str:
         """``hyprctl`` against the session's Hyprland (``running(hyprland=…)``): its answer."""
         done = subprocess.run(  # noqa: S603 - the system's hyprctl, on the test's own Hyprland
@@ -221,6 +226,29 @@ class Shell:
         self._input(f"press {button}")
         self._input(f"release {button}")
 
+    def double_click(self, x: float, y: float) -> None:
+        """Click twice at (x, y), as fast as a double click."""
+        self.pointer(x, y)
+        for _ in range(2):
+            self._input("press left")
+            self._input("release left")
+
+    def drag(self, start: tuple[float, float], end: tuple[float, float], steps: int = 8, held: str = "") -> None:
+        """Press the left button at ``start``, move to ``end`` in ``steps`` and let go.
+
+        ``held`` (ctrl, shift, alt…) is held all along.
+        """
+        self.pointer(*start)
+        if held:
+            self._input(f"hold {held}")
+        self._input("press left")
+        for step in range(1, steps + 1):
+            self.pointer(start[0] + (end[0] - start[0]) * step / steps, start[1] + (end[1] - start[1]) * step / steps)
+            time.sleep(DRAG_STEP_S)
+        self._input("release left")
+        if held:
+            self._input("hold none")
+
     def _input(self, line: str) -> None:
         assert self.input.stdin is not None
         assert self.input.stdout is not None
@@ -231,9 +259,13 @@ class Shell:
             msg = f"the test input could not do {line!r}: {answer!r}"
             raise RuntimeError(msg)
 
-    def scroll(self, steps: int) -> None:
-        """Turn the wheel ``steps`` notches (down when positive) where the pointer is."""
+    def scroll(self, steps: int, held: str = "") -> None:
+        """Turn the wheel ``steps`` notches (down when positive) where the pointer is, ``held`` (ctrl…) held."""
+        if held:
+            self._input(f"hold {held}")
         self._input(f"scroll {steps}")
+        if held:
+            self._input("hold none")
 
     def key(self, *names: str, modifier: str = "") -> None:
         """Press keys by name (Escape, Return, Down…), with Ctrl or Shift when ``modifier`` says so."""

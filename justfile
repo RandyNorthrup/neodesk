@@ -95,6 +95,14 @@ rust:
     cargo clippy --workspace --all-targets --locked -- -D warnings
     {{scope}} cargo test --workspace --locked
 
+# File Explorer's licences and sources (crates/neodesk-explorer/deny.toml; needs cargo-deny installed).
+deny-explorer:
+    cargo deny --manifest-path crates/neodesk-explorer/Cargo.toml check
+
+# File Explorer's mutation testing (.cargo/mutants.toml; needs cargo-mutants installed), one job at a time.
+mutants-explorer:
+    {{scope}} cargo mutants --jobs 1
+
 quality: format-check lint typecheck rust test deadcode security-audit build
 
 quality-ci: quality test-red mutation package

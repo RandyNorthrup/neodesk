@@ -13,28 +13,31 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::launching;
-use neodesk_explorer_core::address::{self, Place};
+use neodesk_explorer_core::address::{self, Place, TRASH_URI};
+use neodesk_explorer_core::drives::DriveKind;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::location::Location;
+use neodesk_explorer_core::new_items;
 use neodesk_explorer_core::operations::{self, Operation, Request};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::size;
 use neodesk_explorer_core::sorting::SortSettings;
+use neodesk_explorer_core::suggestions;
 
 use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
 use crate::dialogs;
+use crate::display;
 use crate::home::HomePage;
+use crate::icons;
 use crate::jobs::{self, Purpose, StatusCenter};
+use crate::menu;
 use crate::mica::Mica;
 use crate::properties;
 use crate::services::{Change, Palette, Services};
 use crate::sidebar::{self, Entry, Sidebar};
 use crate::strings;
 use crate::tab::{self, Layout, Tab};
-use crate::views::SIZE_UNIT;
 
-/// Kitty: the terminal OPS-22 opens ("Open in Terminal").
-const TERMINAL: &str = "kitty";
 const COPIED_FILES: &str = "x-special/gnome-copied-files";
 const URI_LIST: &str = "text/uri-list";
 const CLIPBOARD_LIMIT: usize = 4 * 1024 * 1024;
@@ -45,6 +48,11 @@ const DEFAULT_HEIGHT: i32 = 700;
 const SIDEBAR_MIN: i32 = 180;
 const SIDEBAR_MAX: i32 = 480;
 const SIDEBAR_WIDTH: i32 = 240;
+/// Files' adaptive triggers: from this width the sidebar is beside the content (`MainPage.xaml`'s `SidebarStates`,
+/// `MinWindowWidth` 641; below it the sidebar is shown over the content, when asked for) …
+const SIDEBAR_FROM: i32 = 641;
+/// … and from this one the navigation buttons are all shown (`NavigationToolbar.xaml`'s `NavigationStates`, 540).
+const BUTTONS_FROM: i32 = 540;
 
 /// One tab of the window and what draws it.
 struct Open {
@@ -71,6 +79,11 @@ pub struct Window {
     status: StatusBar,
     sidebar: RefCell<Option<Rc<Sidebar>>>,
     paned: gtk::Paned,
+    over: gtk::Overlay,
+    dismiss: gtk::Box,
+    minimal: Cell<bool>,
+    /// The sidebar is shown beside the content (Ctrl+B); a narrow window's shows it over the content instead.
+    sidebar_shown: Cell<bool>,
     center: Rc<StatusCenter>,
     pages: gtk::Stack,
     tabs: RefCell<Vec<Open>>,
@@ -81,6 +94,15 @@ pub struct Window {
     steps: RefCell<Vec<Place>>,
     shown: RefCell<Option<Place>>,
     mica: Rc<Mica>,
+    /// The clipboard holds files (`App.AppModel.IsPasteEnabled`): Paste can be chosen.
+    pastable: Cell<bool>,
+    /// The window's height, for what the sidebar shows (`WindowHeightStates`).
+    window_height: Cell<i32>,
+    /// The address bar's suggestions (NAV-05): their list, its popover, and where each goes.
+    suggestions: gtk::ListBox,
+    suggestions_popover: gtk::Popover,
+    shown_suggestions: RefCell<Vec<suggestions::Suggestion>>,
+    asking: RefCell<suggestions::Asking>,
     me: RefCell<Weak<Window>>,
 }
 
@@ -121,15 +143,20 @@ impl Window {
         paned.set_position(SIDEBAR_WIDTH);
         paned.set_shrink_start_child(false);
         paned.set_resize_start_child(false);
+        let over = gtk::Overlay::builder().child(&paned).vexpand(true).build();
+        let dismiss = gtk::Box::builder().visible(false).build(); // a click outside the sidebar closes it
+        over.add_overlay(&dismiss);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("explorer-root");
         root.append(&titlebar.widget);
         root.append(&nav.widget);
-        root.append(&paned);
+        root.append(&over);
         let mica = Mica::new(services);
         let overlay = gtk::Overlay::builder().child(&mica.widget).build();
         overlay.add_overlay(&root);
         overlay.set_measure_overlay(&root, true);
+        let sizer = gtk::DrawingArea::builder().can_target(false).accessible_role(gtk::AccessibleRole::None).build();
+        overlay.add_overlay(&sizer);
         window.set_child(Some(&overlay));
         let center = StatusCenter::new(&nav.status, &nav.ring);
         let this = Rc::new(Self {
@@ -141,6 +168,10 @@ impl Window {
             status,
             sidebar: RefCell::default(),
             paned,
+            over,
+            dismiss,
+            minimal: Cell::new(false),
+            sidebar_shown: Cell::new(true),
             center,
             pages,
             tabs: RefCell::default(),
@@ -151,35 +182,29 @@ impl Window {
             steps: RefCell::default(),
             shown: RefCell::default(),
             mica,
+            pastable: Cell::new(false),
+            window_height: Cell::new(DEFAULT_HEIGHT),
+            suggestions: gtk::ListBox::new(),
+            suggestions_popover: suggestions_popover(),
+            shown_suggestions: RefCell::default(),
+            asking: RefCell::default(),
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
         this.mica.follow(&this.window);
+        ring_for_keys_only(&this.window);
         let sidebar = Sidebar::new(services, &this);
         sidebar.widget.set_size_request(SIDEBAR_MIN, -1);
         this.paned.set_start_child(Some(&sidebar.widget));
-        this.paned.connect_position_notify(|paned| {
-            if paned.position() > SIDEBAR_MAX {
-                paned.set_position(SIDEBAR_MAX); // SB-01: 180 to 480 px
-            }
-        });
+        this.follow_sidebar_width();
         this.history_menus();
         this.sidebar.replace(Some(sidebar));
+        this.follow_width(&sizer);
         this.install_actions();
         this.install_keys();
         this.connect_omnibar();
-        let weak = Rc::downgrade(&this);
-        services.listen(move |change| {
-            if let Some(window) = weak.upgrade() {
-                window.shared_changed(change);
-            }
-        });
-        let weak = Rc::downgrade(&this);
-        this.window.connect_maximized_notify(move |w| {
-            if let Some(window) = weak.upgrade() {
-                window.titlebar.set_maximised(w.is_maximized());
-            }
-        });
+        this.follow();
+        this.follow_clipboard();
         if places.is_empty() {
             this.add_tab(Place::Home, true);
         }
@@ -189,8 +214,160 @@ impl Window {
         this
     }
 
+    /// Follow whether the clipboard holds files (`App.AppModel.IsPasteEnabled`, from the clipboard's `ContentChanged`).
+    fn follow_clipboard(&self) {
+        let clipboard = self.window.clipboard();
+        let holds_files = |clipboard: &gdk::Clipboard| {
+            let formats = clipboard.formats();
+            formats.contain_mime_type(COPIED_FILES) || formats.contain_mime_type(URI_LIST)
+        };
+        self.pastable.set(holds_files(&clipboard));
+        let weak = self.me.borrow().clone();
+        clipboard.connect_changed(move |clipboard| {
+            if let Some(window) = weak.upgrade() {
+                window.pastable.set(holds_files(clipboard));
+                window.selection_changed();
+            }
+        });
+    }
+
+    /// Follow what is shared between windows, and being maximised.
+    fn follow(&self) {
+        let weak = self.me.borrow().clone();
+        self.services.listen(move |change| {
+            let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
+            window.shared_changed(change);
+            glib::ControlFlow::Continue
+        });
+        let weak = self.me.borrow().clone();
+        self.window.connect_maximized_notify(move |w| {
+            if let Some(window) = weak.upgrade() {
+                window.titlebar.set_maximised(w.is_maximized());
+            }
+        });
+    }
+
     fn me(&self) -> Option<Rc<Self>> {
         self.me.borrow().upgrade()
+    }
+
+    // ── Narrow windows ─────────────────────────────────────────────────────────────────────────────────────────
+
+    /// Adapt to the width `sizer` (as wide as the window) is given, as Files' adaptive triggers do.
+    fn follow_width(&self, sizer: &gtk::DrawingArea) {
+        let weak = self.me.borrow().clone();
+        sizer.connect_resize(move |_, width, height| {
+            let weak = weak.clone();
+            // after the layout that told the width: what is shown cannot change inside it
+            glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                if let Some(window) = weak.upgrade() {
+                    window.nav.set_narrow(width < BUTTONS_FROM);
+                    window.set_minimal(width < SIDEBAR_FROM);
+                    window.window_height.set(height);
+                    window.sidebar_room();
+                }
+                glib::ControlFlow::Break
+            });
+        });
+        let click = gtk::GestureClick::new();
+        let weak = self.me.borrow().clone();
+        click.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(window) = weak.upgrade() {
+                window.show_sidebar(false);
+            }
+        });
+        self.dismiss.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        let weak = self.me.borrow().clone();
+        keys.connect_key_pressed(move |_, key, _, _| match weak.upgrade() {
+            Some(window) if key == gdk::Key::Escape && window.minimal.get() => {
+                window.show_sidebar(false);
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
+        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+            sidebar.widget.add_controller(keys);
+        }
+        let weak = self.me.borrow().clone();
+        self.nav.sidebar.connect_toggled(move |button| {
+            if let Some(window) = weak.upgrade().filter(|w| w.minimal.get()) {
+                window.show_sidebar(button.is_active());
+            }
+        });
+    }
+
+    /// The sidebar is 180 to 480 wide (SB-01), and is told its width.
+    fn follow_sidebar_width(&self) {
+        let weak = self.me.borrow().clone();
+        self.paned.connect_position_notify(move |paned| {
+            if paned.position() > SIDEBAR_MAX {
+                paned.set_position(SIDEBAR_MAX);
+            }
+            if let Some(window) = weak.upgrade() {
+                window.sidebar_room();
+            }
+        });
+    }
+
+    /// Tell the sidebar the room it has: its width (`SidebarWidth`) and the window's height.
+    fn sidebar_room(&self) {
+        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+            sidebar.set_room(self.paned.position(), self.window_height.get());
+        }
+    }
+
+    /// Keep the sidebar beside the content, or over it and closed (Files' `SidebarDisplayMode.Minimal`).
+    fn set_minimal(&self, minimal: bool) {
+        if self.minimal.replace(minimal) == minimal {
+            return;
+        }
+        let Some(sidebar) = self.sidebar.borrow().as_ref().map(|s| s.widget.clone()) else { return };
+        let had_keyboard = sidebar.focus_child().is_some();
+        if minimal {
+            self.paned.set_start_child(gtk::Widget::NONE);
+            sidebar.set_halign(gtk::Align::Start);
+            sidebar.set_visible(false);
+            sidebar.add_css_class(FLOATING);
+            self.over.add_overlay(&sidebar);
+        } else {
+            self.over.remove_overlay(&sidebar);
+            sidebar.remove_css_class(FLOATING);
+            sidebar.set_halign(gtk::Align::Fill);
+            sidebar.set_visible(self.sidebar_shown.get());
+            self.paned.set_start_child(Some(&sidebar));
+            self.dismiss.set_visible(false);
+        }
+        self.nav.sidebar.set_active(false);
+        self.nav.sidebar.set_visible(minimal);
+        if had_keyboard && let Some(tab) = self.tab() {
+            tab.focus_view();
+        }
+    }
+
+    /// Show the sidebar over the content of a narrow window, with the keyboard, or close it.
+    fn show_sidebar(&self, shown: bool) {
+        let Some(sidebar) = self.sidebar.borrow().as_ref().map(Rc::clone) else { return };
+        if sidebar.widget.is_visible() == shown {
+            return;
+        }
+        let had_keyboard = sidebar.widget.focus_child().is_some();
+        self.dismiss.set_visible(shown);
+        sidebar.widget.set_visible(shown);
+        self.nav.sidebar.set_active(shown);
+        if shown {
+            sidebar.take_keyboard();
+        } else if had_keyboard && let Some(tab) = self.tab() {
+            tab.focus_view();
+        }
+    }
+
+    /// The sidebar's work is done: in a narrow window it closes.
+    fn sidebar_used(&self) {
+        if self.minimal.get() {
+            self.show_sidebar(false);
+        }
     }
 
     // ── Tabs ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -270,6 +447,7 @@ impl Window {
             other.button.set_selected(i == index);
         }
         self.pages.set_visible_child(&open.tab.page);
+        self.titlebar.show_tab(open.button.widget.upcast_ref());
         drop(tabs);
         self.moved();
         if let Some(tab) = self.tab() {
@@ -297,11 +475,16 @@ impl Window {
     fn tab_event(&self, tab: &Rc<Tab>, event: tab::Event) {
         let is_current = self.tab().is_some_and(|t| Rc::ptr_eq(&t, tab));
         match event {
+            tab::Event::Home => {
+                if let Some(index) = self.index_of(tab).filter(|_| is_current) {
+                    self.tabs.borrow()[index].home.take_keys();
+                }
+            }
             tab::Event::Moved => {
                 if let Some(index) = self.index_of(tab) {
                     let tabs = self.tabs.borrow();
                     tabs[index].button.set_title(&tab.title());
-                    tabs[index].button.icon.set_icon_name(Some(tab_icon(&tab.place())));
+                    tabs[index].button.icon.set_from_gicon(&self.place_icon(&tab.place()));
                 }
                 if is_current {
                     self.moved();
@@ -316,11 +499,21 @@ impl Window {
             tab::Event::NewTab(place) => self.add_tab(place, false),
             tab::Event::Menu(item, widget, x, y) => self.item_menu(item.as_deref(), &widget, x, y),
             tab::Event::Rename(item, name) => self.rename(&item, &name),
+            tab::Event::Resize(larger) => self.resize_layout(larger),
+        }
+    }
+
+    /// Keep the tabs for a crash (WIN-08: `SaveSessionTabs` runs as tabs change, so a crash finds them).
+    fn keep_session(&self) {
+        let (places, shown) = self.places();
+        if !places.is_empty() {
+            crate::session::save(&self.services.dirs.state_home, &places, shown);
         }
     }
 
     /// The current tab moved: title, breadcrumbs, buttons, sidebar.
     fn moved(&self) {
+        self.keep_session();
         let Some(tab) = self.tab() else { return };
         let place = tab.place();
         self.window.set_title(Some(&format!("{} - {}", tab.title(), strings::APP_NAME)));
@@ -329,6 +522,12 @@ impl Window {
         self.enable("forward", forward);
         self.enable("up", tab.can_go_up());
         self.command.in_recycle_bin(place.is_trash());
+        // MainPageViewModel.ShowToolbar: no command toolbar on Home or Settings
+        self.command.widget.set_visible(!matches!(place, Place::Home | Place::Settings));
+        // NavigationToolbarViewModel.OmnibarSearchModePlaceholder: Settings' search finds settings
+        let searching =
+            if matches!(place, Place::Settings) { strings::SEARCH_SETTINGS } else { strings::SEARCH_PLACEHOLDER };
+        self.nav.omnibar.search.set_placeholder_text(Some(searching));
         self.show_breadcrumbs(&place);
         if let Some(sidebar) = self.sidebar.borrow().as_ref() {
             sidebar.select(&place);
@@ -350,22 +549,34 @@ impl Window {
         let size = (!selected.is_empty() && selected.iter().all(|i| !i.is_dir)).then(|| {
             size::size_string(
                 i64::try_from(selected.iter().map(|i| i.size).sum::<u64>()).unwrap_or(i64::MAX),
-                SIZE_UNIT,
+                display::size_unit(),
             )
         });
         let place = tab.place();
-        let on_items = !matches!(place, Place::Home);
-        self.status.widget.set_visible(on_items);
-        self.status.show(tab.model.len(), selected.len(), size);
+        let on_items = !matches!(place, Place::Home | Place::Settings);
+        let shown = self.services.options().show_status_bar; // SET-APP-10
+        self.status.widget.set_visible(on_items && shown);
+        let folders =
+            self.services.count_files_and_folders().then(|| tab.model.all().iter().filter(|i| i.is_dir).count());
+        self.status.show(tab.model.len(), folders, selected.len(), size);
         let any = !selected.is_empty();
-        for name in ["cut", "copy", "delete", "delete-permanently", "copy-path", "open"] {
+        for name in ["cut", "copy", "delete", "delete-permanently", "copy-path", "copy-path-quoted", "open"] {
             self.enable(name, on_items && any);
         }
+        let folder_shown = matches!(place, Place::Folder(_)) && !place.is_trash();
+        let one_folder = matches!(selected.as_slice(), [item] if item.is_dir);
+        let pastable = self.pastable.get(); // App.AppModel.IsPasteEnabled
+        self.enable("paste-to-selection", pastable && folder_shown && (selected.is_empty() || one_folder));
+        self.enable("open-terminal", folder_shown && (selected.is_empty() || selected.iter().any(|i| i.is_dir)));
         self.enable("rename", on_items && selected.len() == 1 && !place.is_trash());
         self.enable("properties", any || matches!(place, Place::Folder(_)));
         self.enable("restore", place.is_trash() && any);
-        for name in ["paste", "new-folder", "new-file"] {
-            self.enable(name, matches!(place, Place::Folder(_)) && !place.is_trash());
+        self.enable("paste", pastable && folder_shown);
+        for name in ["new-folder", "new-file", "add-item", "new-entry"] {
+            self.enable(name, folder_shown);
+        }
+        for name in ["size-up", "size-down"] {
+            self.enable(name, on_items);
         }
         let history = self.services.history.borrow();
         let (undo, redo) = (history.can_undo(), history.can_redo());
@@ -392,8 +603,54 @@ impl Window {
                 window.subfolder_menu(place, widget);
             }
         });
-        self.nav.omnibar.show_steps(&names, &on_step, &on_chevron);
+        let weak = self.me.borrow().clone();
+        self.nav.omnibar.show_steps(&names, &on_step, &on_chevron, move |widget| {
+            if let Some(window) = weak.upgrade() {
+                window.root_menu(widget);
+            }
+        });
         self.steps.replace(places.to_vec());
+    }
+
+    /// The breadcrumbs' first chevron: Quick access and the drives (`BreadcrumbBar_ItemDropDownFlyoutOpening`).
+    fn root_menu(&self, widget: &gtk::Widget) {
+        let go = |name: &str, uri: &str, icon: &gio::Icon| {
+            let item = gio::MenuItem::new(Some(name), None);
+            item.set_action_and_target_value(Some("win.go-uri"), Some(&uri.to_variant()));
+            item.set_icon(icon);
+            item
+        };
+        let quick = gio::Menu::new();
+        for pin in self.services.pins.folders().unwrap_or_default() {
+            let file = gio::File::for_uri(&pin.uri);
+            let name = pin.label.clone().or_else(|| file.basename().map(|b| b.to_string_lossy().into_owned()));
+            quick.append_item(&go(&name.unwrap_or_else(|| pin.uri.clone()), &pin.uri, &icons::of_folder(&pin.uri)));
+        }
+        let drives = gio::Menu::new();
+        for drive in self.services.drives.borrow().iter() {
+            if let Some(root) = &drive.root {
+                drives.append_item(&go(&drive.display_name(), root, &drive_icon(drive)));
+            }
+        }
+        let menu = gio::Menu::new();
+        for part in [quick, drives].iter().filter(|part| part.n_items() > 0) {
+            menu.append_section(None, part);
+        }
+        popup(&menu, widget, None);
+    }
+
+    /// The icon of `place` (a tab's: Files' `GetIconForPathAsync`).
+    fn place_icon(&self, place: &Place) -> gio::Icon {
+        match place {
+            Place::Home => gio::ThemedIcon::new(icons::HOME).upcast(),
+            Place::Settings => gio::ThemedIcon::new(&icons::name("Settings")).upcast(),
+            p if p.is_trash() => gio::ThemedIcon::new("user-trash").upcast(),
+            Place::Folder(uri) | Place::Search { root: uri, .. } => {
+                let drives = self.services.drives.borrow();
+                let drive = drives.iter().find(|drive| drive.root.as_ref() == Some(uri));
+                drive.map_or_else(|| icons::of_folder(uri), drive_icon)
+            }
+        }
     }
 
     /// A breadcrumb's chevron: its subfolders (NAV-04).
@@ -475,7 +732,50 @@ impl Window {
             "folders"
         };
         self.set_state("sort-folders", folders);
-        self.set_state("layout", if tab.layout.get() == Layout::Grid { "grid" } else { "details" });
+        let grid = tab.layout.get() == Layout::Grid;
+        self.set_state("layout", if grid { "grid" } else { "details" });
+        let (details_size, grid_size) = (self.services.details_size(), self.services.grid_size());
+        self.set_size_state("details-size", details_size);
+        self.set_size_state("grid-size", grid_size);
+        self.command.show_layout(grid, details_size, grid_size);
+    }
+
+    fn set_size_state(&self, name: &str, size: usize) {
+        if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_state(&i32::try_from(size).unwrap_or(0).to_variant());
+        }
+    }
+
+    /// Ctrl+plus or Ctrl+minus, or Ctrl and the wheel (`LayoutIncreaseSizeAction`, `LayoutDecreaseSizeAction`): the
+    /// layout shown a size larger or smaller, every window's; past its largest or smallest, the next layout at its
+    /// smallest or the one before at its largest (`LayoutCycler`, over the layouts File Explorer has).
+    fn resize_layout(&self, larger: bool) {
+        let Some(tab) = self.tab() else { return };
+        if matches!(tab.place(), Place::Home) {
+            return; // IsExecutable: not on Home
+        }
+        let services = &self.services;
+        let (size, last) = match tab.layout.get() {
+            Layout::Details => (services.details_size(), crate::views::DETAILS_SIZES.len() - 1),
+            Layout::Grid => (services.grid_size(), crate::views::GRID_WIDTHS.len() - 1),
+        };
+        let stepped = if larger { (size < last).then_some(size + 1) } else { size.checked_sub(1) };
+        let set = |layout: Layout, size: usize| match layout {
+            Layout::Details => services.set_details_size(size),
+            Layout::Grid => services.set_grid_size(size),
+        };
+        if let Some(size) = stepped {
+            set(tab.layout.get(), size);
+            return;
+        }
+        let next = if tab.layout.get() == Layout::Details { Layout::Grid } else { Layout::Details };
+        let last_of_next = match next {
+            Layout::Details => crate::views::DETAILS_SIZES.len() - 1,
+            Layout::Grid => crate::views::GRID_WIDTHS.len() - 1,
+        };
+        set(next, if larger { 0 } else { last_of_next });
+        self.actions
+            .activate_action("layout", Some(&(if next == Layout::Grid { "grid" } else { "details" }).to_variant()));
     }
 
     fn set_state(&self, name: &str, value: &str) {
@@ -513,8 +813,19 @@ impl Window {
                 self.window.remove_css_class(Palette::Dark.class());
                 self.window.remove_css_class(Palette::Light.class());
                 self.window.add_css_class(palette.class());
+                if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+                    sidebar.show_empty_picture();
+                }
             }
             Change::History => self.selection_changed(),
+            Change::Size => {
+                for open in self.tabs.borrow().iter() {
+                    open.tab.resized();
+                }
+                self.sync_sort_state();
+            }
+            Change::Options => self.options_changed(),
+            Change::Look => self.mica.look_changed(),
         }
     }
 
@@ -543,8 +854,21 @@ impl Window {
         }
     }
 
+    /// Open a file (OPS-18, `OpenItemAction` → `NavigationHelpers.OpenPath`): a program runs (in its folder), a
+    /// launcher starts its app, anything else opens with its default app.
     fn open_file(&self, uri: &str) {
-        if let Err(err) = launching::open_target(uri, &mut launching::spawn_here) {
+        let file = gio::File::for_uri(uri);
+        let result = match (file.path(), program_kind(&file)) {
+            (Some(path), Some(Program::Launcher)) => {
+                launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &[])
+            }
+            (Some(path), Some(Program::Runs)) => {
+                let folder = path.parent().map_or_else(|| std::path::PathBuf::from("/"), std::path::Path::to_owned);
+                launching::spawn_in(&[path.to_string_lossy().into_owned()], &folder)
+            }
+            _ => launching::open_target(uri, &mut launching::spawn_here),
+        };
+        if let Err(err) = result {
             dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string());
         }
     }
@@ -583,12 +907,33 @@ impl Window {
         let in_bin = tab.place().is_trash();
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let sources = Self::locations(&items);
+        let deleted = sources.clone();
+        // OPS-04 (`FilesystemHelpers.DeleteItemsAsync`): asked always, only before deleting for good, or never;
+        // unasked, an item that cannot go to a Recycle Bin is deleted for good
+        let to_bin = !in_bin && sources.first().is_some_and(can_go_to_bin);
+        let permanent = permanently || !to_bin;
+        let asked = match self.services.options().delete_confirmation.as_str() {
+            "never" => false,
+            "permanent-only" => permanent,
+            _ => true,
+        };
+        if !asked {
+            let operation = if permanent { Operation::DeletePermanently } else { Operation::Trash };
+            self.run(Request::new(operation, deleted, None));
+            return;
+        }
         let weak = self.me.borrow().clone();
-        dialogs::confirm_delete(self.window.upcast_ref(), &names, permanently || in_bin, move |answer| {
-            let (Some(window), Some(permanently)) = (weak.upgrade(), answer) else { return };
-            let operation = if permanently { Operation::DeletePermanently } else { Operation::Trash };
-            window.run(Request::new(operation, sources.clone(), None));
-        });
+        dialogs::confirm_delete(
+            self.window.upcast_ref(),
+            &names,
+            sources.first(),
+            permanently || in_bin,
+            move |answer| {
+                let (Some(window), Some(permanently)) = (weak.upgrade(), answer) else { return };
+                let operation = if permanently { Operation::DeletePermanently } else { Operation::Trash };
+                window.run(Request::new(operation, deleted.clone(), None));
+            },
+        );
     }
 
     fn rename(&self, item: &Rc<Item>, name: &str) {
@@ -610,7 +955,8 @@ impl Window {
             }
         };
         // SET-FLD-11: Files asks before an extension changes
-        if !is_dir && !old_extension.eq_ignore_ascii_case(&new_extension) {
+        let warn = self.services.options().show_file_extension_warning;
+        if warn && !is_dir && !old_extension.eq_ignore_ascii_case(&new_extension) {
             dialogs::ask(self.window.upcast_ref(), strings::RENAME, strings::EXTENSION_CHANGE, move |yes| {
                 if yes {
                     go();
@@ -631,6 +977,73 @@ impl Window {
             }
             Err(err) => dialogs::tell(self.window.upcast_ref(), strings::NEW_FOLDER, &err.message),
         }
+    }
+
+    /// Ctrl+Shift+I (`AddItemAction`): "Create a new item", then its name.
+    fn add_item(&self) {
+        let entries = new_items::entries(templates().as_deref());
+        let mut kinds = vec![
+            dialogs::NewKind {
+                icon: gio::ThemedIcon::new(&icons::name("glyph.folder")).upcast(),
+                header: strings::FOLDER.to_owned(),
+                subheader: strings::CREATES_AN_EMPTY_FOLDER.to_owned(),
+            },
+            dialogs::NewKind {
+                icon: gio::ThemedIcon::new(&icons::name("glyph.file")).upcast(),
+                header: strings::FILE.to_owned(),
+                subheader: strings::CREATES_AN_EMPTY_FILE.to_owned(),
+            },
+        ];
+        kinds.extend(entries.iter().map(|entry| dialogs::NewKind {
+            icon: entry_icon(entry),
+            header: entry.name.clone(),
+            subheader: entry.extension.clone(),
+        }));
+        let weak = self.me.borrow().clone();
+        dialogs::add_item(self.window.upcast_ref(), &kinds, move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let kind = match index {
+                0 => Kind::Folder,
+                1 => Kind::File,
+                _ => match entries.get(index - 2) {
+                    Some(entry) => Kind::Entry(entry.clone()),
+                    None => return,
+                },
+            };
+            // after the dialog has gone (ContentDialogs show one at a time)
+            glib::idle_add_local_once(move || window.name_new(kind));
+        });
+    }
+
+    /// `CreateFileFromDialogResultTypeAsync`: ask for the name ("Create new folder"), make it, and select it.
+    fn name_new(&self, kind: Kind) {
+        let Some(tab) = self.tab() else { return };
+        let Place::Folder(uri) = tab.place() else { return };
+        let parent = Location::from_uri(&uri);
+        let word = match &kind {
+            Kind::Folder => strings::FOLDER.to_lowercase(),
+            Kind::File | Kind::Entry(_) => strings::FILE.to_lowercase(),
+        };
+        let folder = parent.path();
+        let valid = move |name: &str| operations::check_name(name, folder.as_deref()).is_ok();
+        let weak = self.me.borrow().clone();
+        dialogs::name_item(self.window.upcast_ref(), &word, valid, move |name| {
+            let Some(window) = weak.upgrade() else { return };
+            let made = match &kind {
+                Kind::Folder => operations::new_folder_named(&parent, &name),
+                Kind::File => operations::new_file(&parent, &name),
+                Kind::Entry(entry) => new_items::make(&parent, entry, &name),
+            };
+            match made {
+                Ok((made, record)) => {
+                    jobs::record(&window.services, record);
+                    if let Some(tab) = window.tab() {
+                        tab.select_made(made.uri());
+                    }
+                }
+                Err(err) => dialogs::tell(window.window.upcast_ref(), strings::CREATE_A_NEW_ITEM, &err.message),
+            }
+        });
     }
 
     fn new_file(&self) {
@@ -663,9 +1076,19 @@ impl Window {
         let _ = self.window.clipboard().set_content(Some(&provider)); // a refused clipboard keeps what it had
     }
 
-    fn paste(&self) {
+    /// Paste into the folder shown (Ctrl+V), or into the selected folder (Ctrl+Shift+V: `PasteItemToSelectionAction`).
+    fn paste(&self, to_selection: bool) {
         let Some(tab) = self.tab() else { return };
-        let Place::Folder(destination) = tab.place() else { return };
+        let Place::Folder(here) = tab.place() else { return };
+        let selected = tab.selected();
+        let destination = match selected.as_slice() {
+            [folder] if to_selection && folder.is_dir => {
+                folder.target_uri.clone().unwrap_or_else(|| folder.uri.clone())
+            }
+            [] => here,
+            _ if to_selection => return,
+            _ => here,
+        };
         let clipboard = self.window.clipboard();
         let weak = self.me.borrow().clone();
         glib::spawn_future_local(async move {
@@ -698,10 +1121,49 @@ impl Window {
         });
     }
 
-    fn copy_path(&self) {
+    /// Copy the selected items' paths, a line each (`CopyItemPathAction`), or each in quotes
+    /// (`CopyItemPathWithQuotesAction`); with nothing selected, the folder's.
+    fn copy_path(&self, quoted: bool) {
         let Some(tab) = self.tab() else { return };
-        let text = tab.selected().iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n");
+        let selected = tab.selected();
+        let text = if selected.is_empty() {
+            tab.place().file().map(|f| f.parse_name().to_string()).unwrap_or_default()
+        } else if quoted {
+            selected.iter().map(|i| format!("\"{}\"", i.location)).collect::<Vec<_>>().join("\n")
+        } else {
+            selected.iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n")
+        };
         self.window.clipboard().set_text(&text);
+    }
+
+    /// Open the desktop's terminal (OPS-22) in the selected folder, or in the folder shown (`OpenTerminalAction`).
+    fn open_terminal(&self) {
+        let Some(tab) = self.tab() else { return };
+        let selected = tab.selected();
+        let folder = if selected.is_empty() {
+            tab.place().file().and_then(|f| f.path())
+        } else {
+            selected
+                .iter()
+                .find(|i| i.is_dir)
+                .and_then(|i| Location::from_uri(i.target_uri.as_ref().unwrap_or(&i.uri)).path())
+        };
+        if let Some(folder) = folder {
+            self.open_terminal_in(&folder);
+        }
+    }
+
+    /// Start the desktop's terminal in `folder` (OPS-22).
+    fn open_terminal_in(&self, folder: &std::path::Path) {
+        let Some(terminal) = launching::default_terminal(&self.services.dirs.config_home) else {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, strings::NO_TERMINAL);
+            return;
+        };
+        let entry = terminal.filename().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let argv = vec!["gio".to_owned(), "launch".to_owned(), entry];
+        if let Err(err) = launching::spawn_in(&argv, folder) {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, &err.to_string());
+        }
     }
 
     // ── Menus ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -718,24 +1180,27 @@ impl Window {
             }
             part
         };
+        // ContentPageContextFlyoutFactory's IsPrimary commands, shown as FastContextFlyout's row of icons on top
+        let primary = |items: &[(&str, &str)]| {
+            let row = gio::MenuItem::new_section(None, &section(items));
+            row.set_attribute_value("display-hint", Some(&menu::HORIZONTAL.to_variant()));
+            menu.append_item(&row);
+        };
         match item {
             Some(_) if place.is_trash() => {
-                menu.append_section(
-                    None,
-                    &section(&[(strings::RESTORE, "win.restore"), (strings::DELETE, "win.delete")]),
-                );
-                menu.append_section(None, &section(&[(strings::PROPERTIES, "win.properties")]));
+                primary(&[(strings::DELETE, "win.delete"), (strings::PROPERTIES, "win.properties")]);
+                menu.append_section(None, &section(&[(strings::RESTORE, "win.restore")]));
             }
             Some(item) => {
+                primary(&[
+                    (strings::CUT, "win.cut"),
+                    (strings::COPY, "win.copy"),
+                    (strings::PASTE_TO_SELECTED_FOLDER, "win.paste-to-selection"),
+                    (strings::RENAME, "win.rename"),
+                    (strings::DELETE, "win.delete"),
+                    (strings::PROPERTIES, "win.properties"),
+                ]);
                 menu.append_section(None, &open_section(item, &place));
-                menu.append_section(
-                    None,
-                    &section(&[
-                        (strings::CUT, "win.cut"),
-                        (strings::COPY, "win.copy"),
-                        (strings::COPY_PATH, "win.copy-path"),
-                    ]),
-                );
                 let pinned = self.services.pins.is_pinned(&item.uri).unwrap_or(false);
                 let favorite = self.services.pins.is_favorite(&item.uri).unwrap_or(false);
                 let pin = match (item.is_dir, pinned, favorite) {
@@ -744,12 +1209,11 @@ impl Window {
                     (false, _, true) => (strings::REMOVE_FROM_FAVORITES, "win.remove-favorite"),
                     (false, _, false) => (strings::ADD_TO_FAVORITES, "win.add-favorite"),
                 };
-                menu.append_section(None, &section(&[pin]));
-                menu.append_section(
-                    None,
-                    &section(&[(strings::RENAME, "win.rename"), (strings::DELETE, "win.delete")]),
-                );
-                menu.append_section(None, &section(&[(strings::PROPERTIES, "win.properties")]));
+                menu.append_section(None, &section(&[(strings::COPY_PATH, "win.copy-path"), pin]));
+                // ContentPageContextFlyoutFactory: Open in Terminal when every item selected is a folder
+                if tab.selected().iter().all(|i| i.is_dir) {
+                    menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
+                }
             }
             None if place.is_trash() => {
                 menu.append_section(
@@ -762,32 +1226,35 @@ impl Window {
                 menu.append_section(None, &section(&[(strings::REFRESH, "win.refresh")]));
             }
             None => {
-                let layout = section(&[(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]);
-                let sort = section(&[
-                    (strings::NAME, "win.sort-by::name"),
-                    (strings::DATE_MODIFIED, "win.sort-by::modified"),
-                    (strings::TYPE, "win.sort-by::type"),
-                    (strings::SIZE, "win.sort-by::size"),
+                // FastContextFlyout.Build: the primary row is the menu's first
+                primary(&[
+                    (strings::PASTE_TO_SELECTED_FOLDER, "win.paste-to-selection"),
+                    (strings::PROPERTIES, "win.properties"),
                 ]);
+                // ContentPageContextFlyoutFactory: Layout's commands are toggles; Sort by, its options and direction
+                let layout = gio::Menu::new();
+                for (label, action) in [(strings::DETAILS, "win.layout::details"), (strings::GRID, "win.layout::grid")]
+                {
+                    let item = gio::MenuItem::new(Some(label), Some(action));
+                    item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
+                    layout.append_item(&item);
+                }
                 let view = gio::Menu::new();
-                view.append_submenu(Some(strings::LAYOUT), &layout);
-                view.append_submenu(Some(strings::SORT), &sort);
+                view.append_item(&submenu(strings::LAYOUT, &icons::name("glyph.viewall"), &layout));
+                view.append_item(&submenu(
+                    strings::SORT_BY,
+                    &icons::layered("Sorting"),
+                    &crate::chrome::sort_by_menu(),
+                ));
                 view.append(Some(strings::REFRESH), Some("win.refresh"));
                 menu.append_section(None, &view);
-                let new = section(&[(strings::FOLDER, "win.new-folder"), (strings::NEW_FILE, "win.new-file")]);
+                let new = new_menu();
                 let edit = gio::Menu::new();
-                edit.append(Some(strings::PASTE), Some("win.paste"));
                 edit.append(Some(strings::UNDO), Some("win.undo"));
                 edit.append(Some(strings::REDO), Some("win.redo"));
-                edit.append_submenu(Some(strings::NEW), &new);
+                edit.append_item(&submenu(strings::NEW, &icons::layered("New.Item"), &new));
                 menu.append_section(None, &edit);
-                menu.append_section(
-                    None,
-                    &section(&[
-                        (strings::OPEN_IN_TERMINAL, "win.open-terminal"),
-                        (strings::PROPERTIES, "win.properties"),
-                    ]),
-                );
+                menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
             }
         }
         popup(&menu, widget, Some((x, y)));
@@ -916,6 +1383,11 @@ impl Window {
             });
             self.actions.add_action(&action);
         }
+        self.add_action("go-home", |w| {
+            if let Some(tab) = w.tab() {
+                tab.navigate(Place::Home);
+            }
+        });
         self.add_with_text("go-uri", |w, uri| {
             if let Some(tab) = w.tab() {
                 tab.navigate(Place::Folder(uri));
@@ -929,6 +1401,7 @@ impl Window {
         self.add_action("edit-path", |w| w.edit_path());
         self.add_action("search", |w| w.start_search());
         self.add_action("escape", |w| {
+            w.suggestions_popover.popdown();
             w.nav.omnibar.mode.set_visible_child_name("crumbs");
             if let Some(tab) = w.tab() {
                 tab.focus_view();
@@ -936,10 +1409,30 @@ impl Window {
         });
         self.add_action("new-folder", |w| w.new_folder());
         self.add_action("new-file", |w| w.new_file());
+        self.add_action("add-item", |w| w.add_item());
+        let entry = gio::SimpleAction::new("new-entry", Some(glib::VariantTy::STRING));
+        let weak = self.me.borrow().clone();
+        entry.connect_activate(move |_, key| {
+            let key = key.and_then(|k| k.str().map(str::to_owned)).unwrap_or_default();
+            let found = new_items::entries(templates().as_deref()).into_iter().find(|e| entry_key(e) == key);
+            if let (Some(window), Some(found)) = (weak.upgrade(), found) {
+                window.name_new(Kind::Entry(found));
+            }
+        });
+        self.actions.add_action(&entry);
         self.add_action("cut", |w| w.to_clipboard(true));
         self.add_action("copy", |w| w.to_clipboard(false));
-        self.add_action("paste", |w| w.paste());
-        self.add_action("copy-path", |w| w.copy_path());
+        self.add_action("paste", |w| w.paste(false));
+        self.add_action("paste-to-selection", |w| w.paste(true));
+        self.add_action("copy-path", |w| w.copy_path(false));
+        self.add_action("copy-path-quoted", |w| w.copy_path(true));
+        self.add_action("close-all-tabs", |w| {
+            // CloseAllTabsAction: every tab, and with the last the window
+            let all: Vec<Rc<Tab>> = w.tabs.borrow().iter().map(|open| Rc::clone(&open.tab)).collect();
+            for tab in all {
+                w.close_tab_of(&tab);
+            }
+        });
         self.add_action("rename", |w| {
             if let Some(tab) = w.tab()
                 && let [item] = tab.selected().as_slice()
@@ -1051,8 +1544,33 @@ impl Window {
         self.add_choice("layout", "details", |w, l| {
             if let Some(tab) = w.tab() {
                 tab.set_layout(if l == "grid" { Layout::Grid } else { Layout::Details });
+                w.sync_sort_state(); // the Layout button and its flyout follow
             }
         });
+        let widgets: [WidgetSwitch; 3] = [
+            ("show-quick-access-widget", "show_quick_access_widget", |o| o.show_quick_access_widget),
+            ("show-drives-widget", "show_drives_widget", |o| o.show_drives_widget),
+            ("show-favorites-widget", "show_favorites_widget", |o| o.show_favorites_widget),
+        ];
+        for (name, key, shown) in widgets {
+            self.add_toggle(name, shown(&self.services.options()), move |w, on| {
+                w.services.set_option(key, &neodesk_core::config::Value::Bool(on));
+            });
+        }
+        self.add_action("size-up", |w| w.resize_layout(true));
+        self.add_action("size-down", |w| w.resize_layout(false));
+        for (name, size) in [("details-size", self.services.details_size()), ("grid-size", self.services.grid_size())] {
+            let initial = i32::try_from(size).unwrap_or(0).to_variant();
+            let action = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::INT32), &initial);
+            let (weak, grid) = (self.me.borrow().clone(), name == "grid-size");
+            action.connect_activate(move |_, value| {
+                let size = value.and_then(glib::Variant::get::<i32>).and_then(|n| usize::try_from(n).ok());
+                if let (Some(window), Some(size)) = (weak.upgrade(), size) {
+                    if grid { window.services.set_grid_size(size) } else { window.services.set_details_size(size) }
+                }
+            });
+            self.actions.add_action(&action);
+        }
         self.add_toggle("show-hidden", self.services.show_hidden.get(), |w, on| {
             w.services.set_show_hidden(on);
         });
@@ -1089,24 +1607,19 @@ impl Window {
                 w.run(Request::new(Operation::Restore, items, None));
             }
         });
-        self.add_action("toggle-theme", |w| {
-            let next = if w.services.palette.get() == Palette::Dark { Palette::Light } else { Palette::Dark };
-            w.services.set_palette(next);
-        });
+        self.add_action("toggle-theme", |w| w.services.toggle_palette());
         self.add_action("toggle-sidebar", |w| {
             if let Some(sidebar) = w.sidebar.borrow().as_ref() {
-                sidebar.widget.set_visible(!sidebar.widget.is_visible());
-            }
-        });
-        self.add_action("open-terminal", |w| {
-            let folder = w.tab().and_then(|t| t.place().file()).and_then(|f| f.path());
-            if let Some(folder) = folder {
-                let argv = vec![TERMINAL.to_owned(), "--directory".to_owned(), folder.to_string_lossy().into_owned()];
-                if let Err(err) = launching::spawn_here(&argv) {
-                    dialogs::tell(w.window.upcast_ref(), strings::OPEN_IN_TERMINAL, &err.to_string());
+                let shown = !sidebar.widget.is_visible();
+                if w.minimal.get() {
+                    w.show_sidebar(shown);
+                } else {
+                    w.sidebar_shown.set(shown);
+                    sidebar.widget.set_visible(shown);
                 }
             }
         });
+        self.add_action("open-terminal", |w| w.open_terminal());
         self.add_action("context-menu", |w| {
             // a sidebar item or a card of Home with the keyboard has its own menu
             if let Some(focus) = GtkWindowExt::focus(&w.window) {
@@ -1121,11 +1634,17 @@ impl Window {
                 }
             }
             if let Some(tab) = w.tab() {
-                let item = tab.selected().into_iter().next();
-                w.item_menu(item.as_deref(), &tab.anchor(), 0.0, 0.0);
+                let weak = Rc::downgrade(w);
+                tab.show_selected(move |tab| {
+                    let Some(window) = weak.upgrade() else { return };
+                    let item = tab.selected().into_iter().next();
+                    let (widget, x, y) = tab.menu_place();
+                    window.item_menu(item.as_deref(), &widget, x, y);
+                });
             }
         });
         self.add_action("minimise", |w| w.minimise());
+        self.install_settings_actions();
         self.add_action("toggle-maximised", |w| {
             if w.window.is_maximized() {
                 w.window.unmaximize();
@@ -1190,15 +1709,132 @@ impl Window {
         self.window.add_controller(buttons);
     }
 
+    /// The address bar's suggestions (NAV-05, `PathModeSuggestionItems`): a list under it while a path is typed, which
+    /// the keys move in (Up, Down) and a click or Enter goes to; the entry keeps the keyboard.
+    fn connect_suggestions(&self) {
+        let entry = &self.nav.omnibar.path;
+        self.suggestions.add_css_class("explorer-suggestions");
+        self.suggestions.update_property(&[gtk::accessible::Property::Label(strings::EDIT_PATH)]);
+        self.suggestions_popover.set_child(Some(&self.suggestions));
+        self.suggestions_popover.set_parent(entry);
+        // a popover is not a child GTK takes down with its parent: the window closing takes it off first
+        let popover = self.suggestions_popover.downgrade();
+        entry.connect_destroy(move |_| {
+            if let Some(popover) = popover.upgrade() {
+                popover.unparent();
+            }
+        });
+        let weak = self.me.borrow().clone();
+        entry.connect_changed(move |entry| {
+            if let Some(window) = weak.upgrade().filter(|_| entry.has_focus() || entry.focus_child().is_some()) {
+                window.suggest(&entry.text());
+            }
+        });
+        let weak = self.me.borrow().clone();
+        self.suggestions.connect_row_activated(move |_, row| {
+            if let Some(window) = weak.upgrade()
+                && let Some(path) = window.suggested_path(row)
+            {
+                window.nav.omnibar.path.set_text(&path);
+                window.suggestions.unselect_all();
+                window.nav.omnibar.path.emit_activate();
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.me.borrow().clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let Some(window) = weak.upgrade().filter(|w| w.suggestions_popover.is_visible()) else {
+                return glib::Propagation::Proceed;
+            };
+            let count = i32::try_from(window.shown_suggestions.borrow().len()).unwrap_or(0);
+            let at = window.suggestions.selected_row().map_or(-1, |row| row.index());
+            let to = match key {
+                gdk::Key::Down => (at + 1).min(count - 1),
+                gdk::Key::Up => at - 1,
+                _ => return glib::Propagation::Proceed,
+            };
+            match window.suggestions.row_at_index(to) {
+                Some(row) => window.suggestions.select_row(Some(&row)),
+                None => window.suggestions.unselect_all(),
+            }
+            glib::Propagation::Stop
+        });
+        entry.add_controller(keys);
+    }
+
+    /// Show what `typed` suggests (`PopulateOmnibarSuggestionsForPathMode`), or nothing: listed on a worker, shown when
+    /// it comes if `typed` is still what is typed.
+    fn suggest(&self, typed: &str) {
+        let Some(tab) = self.tab() else { return };
+        let resolved = address::resolve(typed, &tab.place(), &self.services.drives.borrow(), &self.services.dirs.home);
+        let path = resolved.and_then(|place| place.file()).and_then(|f| f.path());
+        let state_home = self.services.dirs.state_home.clone();
+        let ticket = self.asking.borrow_mut().ask(typed);
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        let asked = typed.to_owned();
+        std::thread::spawn(move || {
+            let history = suggestions::history(&state_home);
+            let _ = sender.send(suggestions::suggest(&asked, path.as_deref(), &history)); // the window went
+        });
+        let weak = self.me.borrow().clone();
+        glib::spawn_future_local(async move {
+            let (Ok(found), Some(window)) = (receiver.await, weak.upgrade()) else { return };
+            let current = window.asking.borrow().answer(&ticket, found);
+            if let Some(found) = current {
+                window.show_suggestions(found);
+            }
+        });
+    }
+
+    fn show_suggestions(&self, found: Vec<suggestions::Suggestion>) {
+        while let Some(child) = self.suggestions.first_child() {
+            self.suggestions.remove(&child);
+        }
+        for suggestion in &found {
+            let label = gtk::Label::new(Some(&suggestion.shown));
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            label.add_css_class("explorer-suggestion");
+            self.suggestions.append(&label);
+        }
+        let shown = !found.is_empty() && self.nav.omnibar.path.is_mapped();
+        self.shown_suggestions.replace(found);
+        if shown {
+            self.suggestions_popover.set_size_request(self.nav.omnibar.path.width(), -1);
+            self.suggestions_popover.popup();
+            self.suggestions_popover.present(); // a shown popover takes its new list's height only when presented again
+        } else {
+            self.suggestions_popover.popdown();
+        }
+    }
+
+    /// Where the suggestion at `row` goes.
+    fn suggested_path(&self, row: &gtk::ListBoxRow) -> Option<String> {
+        let index = usize::try_from(row.index()).ok()?;
+        self.shown_suggestions.borrow().get(index).map(|s| s.path.to_string_lossy().into_owned())
+    }
+
     fn connect_omnibar(&self) {
+        self.connect_suggestions();
         let omnibar = &self.nav.omnibar;
         let weak = self.me.borrow().clone();
         omnibar.path.connect_activate(move |entry| {
             let Some(window) = weak.upgrade() else { return };
             let Some(tab) = window.tab() else { return };
-            let typed = entry.text().to_string();
+            // a suggestion chosen with the keys is where Enter goes
+            let chosen = window.suggestions.selected_row().and_then(|row| window.suggested_path(&row));
+            let typed = chosen.unwrap_or_else(|| entry.text().to_string());
+            window.suggestions_popover.popdown();
             match address::resolve(&typed, &tab.place(), &window.services.drives.borrow(), &window.services.dirs.home) {
                 Some(place) => {
+                    // SavePathToHistory: a path gone to from the bar is suggested again
+                    if let Some(path) = place.file().and_then(|f| f.path())
+                        && let Err(err) =
+                            suggestions::remember(&window.services.dirs.state_home, &path.to_string_lossy())
+                    {
+                        glib::g_warning!("neodesk-explorer", "the address bar's history is not kept: {err}");
+                    }
                     window.nav.omnibar.mode.set_visible_child_name("crumbs");
                     tab.navigate(place);
                     tab.focus_view();
@@ -1211,10 +1847,14 @@ impl Window {
             let Some(window) = weak.upgrade() else { return };
             let Some(tab) = window.tab() else { return };
             let query = entry.text().trim().to_owned();
+            if tab.settings_search(&query) {
+                return; // Settings' Omnibar finds settings (SettingsPage.ApplySearchQuery)
+            }
             if query.is_empty() {
                 return;
             }
             let root = match tab.place() {
+                Place::Settings => return,
                 Place::Search { root, .. } => root,
                 Place::Folder(uri) => uri,
                 Place::Home => gio::File::for_path(&window.services.dirs.home).uri().to_string(),
@@ -1302,6 +1942,19 @@ impl Window {
     }
 }
 
+/// A Home widget's toggle: its action, its `[explorer]` key, and whether the options show it.
+type WidgetSwitch = (&'static str, &'static str, fn(&neodesk_core::config::ExplorerConfig) -> bool);
+
+/// The address bar's suggestions' popover: under it, leaving it the keyboard, closed only with it.
+fn suggestions_popover() -> gtk::Popover {
+    gtk::Popover::builder()
+        .autohide(false)
+        .has_arrow(false)
+        .can_focus(false)
+        .position(gtk::PositionType::Bottom)
+        .build()
+}
+
 /// Mouse buttons 8 and 9 (back and forward).
 const MOUSE_BACK: u32 = 8;
 const MOUSE_FORWARD: u32 = 9;
@@ -1314,6 +1967,9 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control>c", "copy"),
     ("<Control>v", "paste"),
     ("<Control><Shift>c", "copy-path"),
+    ("<Control><Alt>c", "copy-path-quoted"),
+    ("<Control><Shift>v", "paste-to-selection"),
+    ("<Control><Shift>w", "close-all-tabs"),
     ("Delete", "delete"),
     ("<Control>d", "delete"),
     ("<Shift>Delete", "delete-permanently"),
@@ -1321,6 +1977,7 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control>y", "redo"),
     ("<Control>a", "select-all"),
     ("<Control><Shift>n", "new-folder"),
+    ("<Control><Shift>i", "add-item"),
     ("<Alt>Return", "properties"),
     ("<Control>f", "search"),
     ("F3", "search"),
@@ -1344,16 +2001,44 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control><Shift>1", "layout::details"),
     ("<Control><Shift>dollar", "layout::grid"),
     ("<Control><Shift>4", "layout::grid"),
+    ("<Control>plus", "size-up"),
+    ("<Control>equal", "size-up"),
+    ("<Control>KP_Add", "size-up"),
+    ("<Control>minus", "size-down"),
+    ("<Control>KP_Subtract", "size-down"),
     ("<Control>h", "show-hidden"),
     ("<Control>b", "toggle-sidebar"),
     ("<Control>grave", "open-terminal"),
     ("<Control><Alt>t", "toggle-theme"),
+    ("<Control>comma", "settings"),
+    ("<Control><Shift>less", "settings-file"),
+    ("<Control><Shift>comma", "settings-file"),
     ("Menu", "context-menu"),
     ("<Shift>F10", "context-menu"),
 ];
 
+/// What a key moves to is ringed; what a click does is not (as in Windows), in menus and flyouts too.
+fn ring_for_keys_only(window: &gtk::ApplicationWindow) {
+    let pointer = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
+    pointer.connect_pressed(|gesture, _, _, _| {
+        if let Some(window) = gesture.widget().and_downcast::<gtk::Window>() {
+            window.set_focus_visible(false);
+        }
+    });
+    window.add_controller(pointer);
+}
+
+/// The class of the sidebar shown over the content.
+const FLOATING: &str = "explorer-sidebar-floating";
+
 impl sidebar::Host for Window {
+    fn open_settings(&self) {
+        self.sidebar_used();
+        self.add_tab(Place::Settings, true);
+    }
+
     fn open(&self, place: Place, new_tab: bool) {
+        self.sidebar_used();
         if new_tab {
             self.add_tab(place, false);
         } else if let Some(tab) = self.tab() {
@@ -1362,6 +2047,7 @@ impl sidebar::Host for Window {
     }
 
     fn open_file(&self, uri: &str) {
+        self.sidebar_used();
         Window::open_file(self, uri);
     }
 
@@ -1399,6 +2085,24 @@ impl sidebar::Host for Window {
         });
     }
 
+    /// `HomePageContextMenu`: Widgets, the widgets File Explorer has, each shown or not (`Show*Widget`); Network
+    /// locations, File tags and Recent files are optional rows not built, and Split pane is PANE's.
+    fn home_menu(&self, widget: &gtk::Widget, x: f64, y: f64) {
+        let widgets = gio::Menu::new();
+        for (label, action) in [
+            (strings::QUICK_ACCESS, "win.show-quick-access-widget"),
+            (strings::DRIVES, "win.show-drives-widget"),
+            (strings::FAVORITES, "win.show-favorites-widget"),
+        ] {
+            let item = gio::MenuItem::new(Some(label), Some(action));
+            item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
+            widgets.append_item(&item);
+        }
+        let shown = gio::Menu::new();
+        shown.append_item(&submenu(strings::WIDGETS, &icons::layered("Settings.General.Widgets"), &widgets));
+        popup(&shown, widget, Some((x, y)));
+    }
+
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64) {
         let menu = gio::Menu::new();
         let target = |label: &str, action: &str, value: &str| {
@@ -1408,14 +2112,27 @@ impl sidebar::Host for Window {
         };
         match entry {
             Entry::Home => return,
+            // SidebarViewModel: a section's header offers to hide it (ShowHideSection)
+            Entry::Section(name) => {
+                let label = strings::with_texts(strings::HIDE_SECTION, &[name]);
+                menu.append_item(&target(&label, "win.entry-hide-section", name));
+            }
+            // SidebarViewModel.GetLocationItemMenuItems, with PinnedFoldersManager's and DriveItem's options
             Entry::Pinned(uri) => {
                 menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", uri));
-                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", uri));
+                menu.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", uri));
                 menu.append_item(&target(strings::PROPERTIES, "win.entry-properties", uri));
+                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", uri));
+                let terminal = gio::Menu::new();
+                terminal.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", uri));
+                menu.append_section(None, &terminal);
             }
             Entry::RecycleBin => {
                 menu.append(Some(strings::EMPTY_RECYCLE_BIN), Some("win.empty-bin"));
                 menu.append(Some(strings::RESTORE_ALL), Some("win.restore-all"));
+                menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", TRASH_URI));
+                menu.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", TRASH_URI));
+                menu.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", TRASH_URI));
             }
             Entry::Favorite(uri) => {
                 menu.append_item(&target(strings::OPEN_FILE_LOCATION, "win.entry-location", uri));
@@ -1427,11 +2144,21 @@ impl sidebar::Host for Window {
                 let Some(drive) = drive else { return };
                 if let Some(root) = &drive.root {
                     menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", root));
-                }
-                if drive.can_eject {
-                    menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));
+                    menu.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", root));
                 }
                 menu.append_item(&target(strings::PROPERTIES, "win.entry-drive-properties", &index.to_string()));
+                if let Some(root) = drive.root.as_ref().filter(|r| !self.services.pins.is_pinned(r).unwrap_or(true)) {
+                    menu.append_item(&target(strings::PIN_TO_SIDEBAR, "win.entry-pin", root));
+                }
+                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01): a fixed disk's Eject would do nothing
+                if drive.kind == DriveKind::Removable && drive.can_eject {
+                    menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));
+                }
+                if let Some(root) = &drive.root {
+                    let terminal = gio::Menu::new();
+                    terminal.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", root));
+                    menu.append_section(None, &terminal);
+                }
             }
         }
         self.ensure_entry_actions();
@@ -1445,8 +2172,35 @@ impl Window {
             return;
         }
         self.add_with_text("entry-new-tab", |w, uri| w.add_tab(Place::Folder(uri), false));
+        self.add_with_text("entry-hide-section", |w, name| {
+            let known = [strings::PINNED, strings::FAVORITES, strings::DRIVES].into_iter().find(|n| *n == name);
+            if let Some(name) = known {
+                w.services.hide_section(name);
+            }
+        });
+        self.add_with_text("entry-new-window", |w, uri| {
+            if let Some(owner) = w.owner.upgrade() {
+                owner.new_window(vec![Place::Folder(uri)]);
+            }
+        });
+        self.add_with_text("entry-pin", |w, uri| {
+            if let Err(err) = w.services.pins.pin(&uri) {
+                dialogs::tell(w.window.upcast_ref(), strings::PIN_TO_SIDEBAR, &err.to_string());
+            }
+            w.services.notify(Change::Pins);
+        });
+        self.add_with_text("entry-terminal", |w, uri| {
+            if let Some(path) = gio::File::for_uri(&uri).path() {
+                w.open_terminal_in(&path);
+            }
+        });
         self.add_with_text("entry-unpin", |w, uri| {
-            if let Err(err) = w.services.pins.unpin(&uri) {
+            let unpinned = if uri == TRASH_URI {
+                w.services.pins.set_recycle_bin_pinned(false)
+            } else {
+                w.services.pins.unpin(&uri)
+            };
+            if let Err(err) = unpinned {
                 dialogs::tell(w.window.upcast_ref(), strings::UNPIN_FROM_SIDEBAR, &err.to_string());
             }
             w.services.notify(Change::Pins);
@@ -1502,6 +2256,13 @@ impl Window {
     }
 }
 
+/// A menu's item that opens `menu`, with the icon called `icon`.
+fn submenu(label: &str, icon: &str, menu: &gio::Menu) -> gio::MenuItem {
+    let item = gio::MenuItem::new_submenu(Some(label), menu);
+    item.set_attribute_value(menu::ICON, Some(&icon.to_variant()));
+    item
+}
+
 /// The "Open" part of an item's menu: Open, Open with (OPS-19), and the folder and search entries.
 fn open_section(item: &Item, place: &Place) -> gio::Menu {
     let open = gio::Menu::new();
@@ -1512,11 +2273,14 @@ fn open_section(item: &Item, place: &Place) -> gio::Menu {
             if let Some(id) = app.id() {
                 let entry = gio::MenuItem::new(Some(&app.display_name()), None);
                 entry.set_action_and_target_value(Some("win.open-with"), Some(&id.to_variant()));
+                if let Some(icon) = app.icon() {
+                    entry.set_icon(&icons::of_app(&icon));
+                }
                 with.append_item(&entry);
             }
         }
         with.append(Some(strings::CHOOSE_ANOTHER_APP), Some("win.choose-app"));
-        open.append_submenu(Some(strings::OPEN_WITH), &with);
+        open.append_item(&submenu(strings::OPEN_WITH, &icons::layered("OpenWith"), &with));
     }
     if item.is_dir {
         open.append(Some(strings::OPEN_IN_NEW_TAB), Some("win.open-new-tab"));
@@ -1528,6 +2292,92 @@ fn open_section(item: &Item, place: &Place) -> gio::Menu {
     open
 }
 
+/// How a file that is a program is opened.
+enum Program {
+    /// It runs: an executable (ELF, a script with its `#!`) that may be run.
+    Runs,
+    /// A launcher (`.desktop`): its app starts.
+    Launcher,
+}
+
+/// Whether `file` is a program (`IsExecutable`, `.lnk`'s launcher counterpart), and how it opens.
+///
+/// Only a file someone made executable is one: its execute bit is set, on a filesystem that keeps the bit (on FAT,
+/// exFAT and NTFS every file has it). Plain text never runs (GIO counts every `text/*` as possibly a script), and a
+/// launcher without the bit opens as the text it is, as file managers do with a `.desktop` downloaded.
+fn program_kind(file: &gio::File) -> Option<Program> {
+    let info = file
+        .query_info("standard::content-type,access::can-execute,standard::type", NOFOLLOW_NONE, gio::Cancellable::NONE)
+        .ok()?;
+    if info.file_type() != gio::FileType::Regular || !info.boolean("access::can-execute") {
+        return None;
+    }
+    let folder = file.parent().and_then(|parent| parent.path())?;
+    if !neodesk_explorer_core::filesystems::keeps_execute_bits(&folder) {
+        return None;
+    }
+    let kind = info.content_type()?;
+    if gio::content_type_is_a(&kind, "application/x-desktop") {
+        return Some(Program::Launcher);
+    }
+    let runs = gio::content_type_can_be_executable(&kind) && !gio::content_type_equals(&kind, "text/plain");
+    runs.then_some(Program::Runs)
+}
+
+const NOFOLLOW_NONE: gio::FileQueryInfoFlags = gio::FileQueryInfoFlags::NONE;
+
+/// Whether `item` can go to a Recycle Bin (`StorageTrashBinService.CanGoTrashBin`): GIO knows, and says it can.
+fn can_go_to_bin(item: &Location) -> bool {
+    item.file()
+        .query_info(
+            gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            gio::Cancellable::NONE,
+        )
+        .is_ok_and(|info| info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH))
+}
+
+/// What "Create a new item" makes.
+enum Kind {
+    Folder,
+    File,
+    Entry(new_items::NewEntry),
+}
+
+/// The XDG templates folder (`~/Templates` when the user's folders do not name one): TB-01's `ShellNew` list.
+fn templates() -> Option<std::path::PathBuf> {
+    glib::user_special_dir(glib::UserDirectory::Templates).or_else(|| Some(glib::home_dir().join("Templates")))
+}
+
+fn entry_key(entry: &new_items::NewEntry) -> String {
+    format!("{}{}", entry.name, entry.extension)
+}
+
+/// A kind of new file's icon: its type's.
+fn entry_icon(entry: &new_items::NewEntry) -> gio::Icon {
+    let (kind, _) = gio::content_type_guess(Some(&format!("a{}", entry.extension)), None);
+    gio::content_type_get_icon(&kind)
+}
+
+/// The "New" menu (`NewItemCommandGroup` and `GetNewItemItems`): Folder, File, then the kinds of new file.
+#[must_use]
+pub fn new_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let fixed = gio::Menu::new();
+    fixed.append(Some(strings::FOLDER), Some("win.new-folder"));
+    fixed.append(Some(strings::FILE), Some("win.new-file"));
+    menu.append_section(None, &fixed);
+    let kinds = gio::Menu::new();
+    for entry in new_items::entries(templates().as_deref()) {
+        let item = gio::MenuItem::new(Some(&entry.name), None);
+        item.set_action_and_target_value(Some("win.new-entry"), Some(&entry_key(&entry).to_variant()));
+        item.set_icon(&entry_icon(&entry));
+        kinds.append_item(&item);
+    }
+    menu.append_section(None, &kinds);
+    menu
+}
+
 /// Read the clipboard's text: GNOME's copied-files form ("copy" or "cut", then URIs) or a URI list (a copy).
 #[must_use]
 pub fn parse_clipboard(text: &str, gnome_form: bool) -> (bool, Vec<String>) {
@@ -1536,13 +2386,10 @@ pub fn parse_clipboard(text: &str, gnome_form: bool) -> (bool, Vec<String>) {
     (cut, lines.map(str::to_owned).collect())
 }
 
-fn tab_icon(place: &Place) -> &'static str {
-    match place {
-        Place::Home => "user-home",
-        Place::Search { .. } => "system-search",
-        p if p.is_trash() => "user-trash",
-        Place::Folder(_) => "folder",
-    }
+fn drive_icon(drive: &neodesk_explorer_core::drives::DriveInfo) -> gio::Icon {
+    let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
+    names.push("drive-harddisk");
+    gio::ThemedIcon::from_names(&names).upcast()
 }
 
 /// The Hyprland address of this process's window titled `title`.
@@ -1561,7 +2408,7 @@ fn own_address(title: &str) -> Option<String> {
 
 /// Show `menu` from `widget`, at a point of it (or below it).
 fn popup(menu: &gio::Menu, widget: &gtk::Widget, at: Option<(f64, f64)>) {
-    crate::menu::popup(menu, menu_keys, widget, at);
+    menu::popup(menu, menu_keys, widget, at);
 }
 
 /// The keys of window action `action` (with `target`), as a menu shows them ("Ctrl+C").
@@ -1574,12 +2421,147 @@ pub fn menu_keys(action: &str, target: Option<&glib::Variant>) -> Option<String>
     };
     let (keys, _) = KEYS.iter().find(|(_, a)| *a == wanted)?;
     let (key, modifiers) = gtk::accelerator_parse(*keys)?;
-    Some(gtk::accelerator_get_label(key, modifiers).to_string())
+    Some(keys_label(key, modifiers))
+}
+
+/// `key` with `modifiers` as Files' `HotKey` says it: "Ctrl+Shift+C", "Alt+Enter".
+fn keys_label(key: gdk::Key, modifiers: gdk::ModifierType) -> String {
+    let mut parts: Vec<String> = [
+        (gdk::ModifierType::ALT_MASK, strings::KEY_ALT),
+        (gdk::ModifierType::CONTROL_MASK, strings::KEY_CTRL),
+        (gdk::ModifierType::SHIFT_MASK, strings::KEY_SHIFT),
+    ]
+    .into_iter()
+    .filter(|(mask, _)| modifiers.contains(*mask))
+    .map(|(_, name)| name.to_owned())
+    .collect();
+    let digit = DIGIT_KEYS.iter().find(|(shifted, _)| *shifted == key).map(|(_, digit)| (*digit).to_owned());
+    parts.push(match key {
+        gdk::Key::Return | gdk::Key::KP_Enter => strings::KEY_ENTER.to_owned(),
+        gdk::Key::Delete => strings::KEY_DELETE.to_owned(),
+        gdk::Key::BackSpace => strings::KEY_BACK.to_owned(),
+        gdk::Key::space => strings::KEY_SPACE.to_owned(),
+        gdk::Key::Escape => strings::KEY_ESCAPE.to_owned(),
+        gdk::Key::Tab | gdk::Key::ISO_Left_Tab => strings::KEY_TAB.to_owned(),
+        gdk::Key::Insert => strings::KEY_INSERT.to_owned(),
+        gdk::Key::Left => strings::KEY_LEFT.to_owned(),
+        gdk::Key::Right => strings::KEY_RIGHT.to_owned(),
+        gdk::Key::Down => strings::KEY_DOWN.to_owned(),
+        gdk::Key::Up => strings::KEY_UP.to_owned(),
+        gdk::Key::Home => strings::KEY_HOME.to_owned(),
+        gdk::Key::End => strings::KEY_END.to_owned(),
+        gdk::Key::Page_Down => strings::KEY_PAGE_DOWN.to_owned(),
+        gdk::Key::Page_Up => strings::KEY_PAGE_UP.to_owned(),
+        // a key of a character is said as it (Files' `GetKeyCharacter`), a function key by its name
+        _ => digit
+            .or_else(|| key.to_upper().to_unicode().map(String::from))
+            .or_else(|| key.name().map(|n| n.to_string()))
+            .unwrap_or_default(),
+    });
+    parts.join("+")
+}
+
+/// The digit keys with Shift, as a US keyboard reports them.
+const DIGIT_KEYS: [(gdk::Key, &str); 2] = [(gdk::Key::exclam, "1"), (gdk::Key::dollar, "4")];
+
+// ── Settings (SET-00, KEY-34, SB-15) ─────────────────────────────────────────────────────────────────────────────
+
+impl Window {
+    fn install_settings_actions(&self) {
+        // OpenSettingsAction: Settings in a new tab
+        self.add_action("settings", |w| w.add_tab(Place::Settings, true));
+        // OpenSettingsFileAction: the settings file in its app (here NeoDesk's config, whose [explorer] they are)
+        self.add_action("settings-file", |w| {
+            let file = gio::File::for_path(w.services.dirs.config_file());
+            w.open_file(&file.uri());
+        });
+        // GeneralViewModel.AddPageCommand: Home, or a folder chosen
+        self.add_with_text("settings-add-page", |w, page| w.add_startup_page(page));
+        self.add_action("settings-browse-page", |w| {
+            let dialog = gtk::FileDialog::builder().modal(true).build();
+            let weak = Rc::downgrade(w);
+            dialog.select_folder(Some(&w.window), gio::Cancellable::NONE, move |chosen| {
+                if let (Some(window), Ok(folder)) = (weak.upgrade(), chosen)
+                    && let Some(path) = folder.path()
+                {
+                    window.add_startup_page(path.to_string_lossy().into_owned());
+                }
+            });
+        });
+    }
+
+    /// Its tabs' places and the one shown (what the session keeps).
+    #[must_use]
+    pub fn places(&self) -> (Vec<Place>, usize) {
+        let places: Vec<Place> = self.tabs.borrow().iter().map(|open| open.tab.place()).collect();
+        if places.is_empty() {
+            // the window closes as its last tab does: that tab is the session, as Files closes it with the window
+            let last = self.closed.borrow().last().cloned();
+            return (last.into_iter().collect(), 0);
+        }
+        (places, self.current.get())
+    }
+
+    /// Show the tab at `index`, if there is one.
+    pub fn select(&self, index: usize) {
+        if index < self.tabs.borrow().len() {
+            self.select_tab(index);
+        }
+    }
+
+    fn add_startup_page(&self, page: String) {
+        let mut pages = self.services.options().startup_pages.clone();
+        pages.push(page);
+        self.services.set_option("startup_pages", &neodesk_core::config::Value::List(pages));
+    }
+
+    /// A setting changed: every tab, Home and the status bar follow it, and the backdrop (SET-APP-02).
+    fn options_changed(&self) {
+        if let Some(me) = self.me() {
+            for open in self.tabs.borrow().iter() {
+                open.tab.options_changed();
+                open.home.rebuild(&self.services, &me);
+            }
+        }
+        self.mica.options_changed();
+        let options = self.services.options().clone();
+        for (name, shown) in [
+            ("show-quick-access-widget", options.show_quick_access_widget),
+            ("show-drives-widget", options.show_drives_widget),
+            ("show-favorites-widget", options.show_favorites_widget),
+        ] {
+            if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_state(&shown.to_variant());
+            }
+        }
+        self.selection_changed();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_said_as_files_says_them() {
+        use gdk::ModifierType as M;
+        for (key, modifiers, label) in [
+            (gdk::Key::c, M::CONTROL_MASK | M::SHIFT_MASK, "Ctrl+Shift+C"),
+            (gdk::Key::Return, M::ALT_MASK, "Alt+Enter"),
+            (gdk::Key::Delete, M::SHIFT_MASK, "Shift+Del"),
+            (gdk::Key::t, M::CONTROL_MASK | M::ALT_MASK, "Alt+Ctrl+T"),
+            (gdk::Key::exclam, M::CONTROL_MASK | M::SHIFT_MASK, "Ctrl+Shift+1"),
+            (gdk::Key::F2, M::empty(), "F2"),
+            (gdk::Key::grave, M::CONTROL_MASK, "Ctrl+`"),
+            (gdk::Key::comma, M::CONTROL_MASK, "Ctrl+,"),
+            (gdk::Key::plus, M::CONTROL_MASK, "Ctrl++"),
+            (gdk::Key::Page_Up, M::CONTROL_MASK, "Ctrl+PageUp"),
+            (gdk::Key::ISO_Left_Tab, M::CONTROL_MASK | M::SHIFT_MASK, "Ctrl+Shift+Tab"),
+            (gdk::Key::Left, M::ALT_MASK, "Alt+Left"),
+        ] {
+            assert_eq!(keys_label(key, modifiers), label);
+        }
+    }
 
     #[test]
     fn the_clipboard_is_read_in_both_forms() {

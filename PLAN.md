@@ -146,8 +146,8 @@ rule has no reason below.
 |---|---|---|---|
 | `E402` | 176 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 51 more |
 | `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
+| `FBT003` | 24 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `PLC0415` | 20 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
-| `FBT003` | 12 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
 | `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
 | `PLR2004` | 5 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `bar/tray.py`, `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
 | `attr-defined` | 5 | an attribute PyGObject adds at run time | `dock/window.py`, `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py` and 1 more |
@@ -288,8 +288,18 @@ Progress:
   back): p95 55.4, 43.6, 33.8 ms (300 ran first in each round, so part is order). First opening after start 20 to
   60 ms, 97.8 once. Suppressions (Rust):
   `unsafe_code` in `gpu.rs` (libgbm, GTK's DMA-BUF builder) and `record.rs` (PR_SET_PDEATHSIG);
-  `examples/copy_probe.rs` allows `unwrap_used`, `expect_used`, `print_stdout`, `missing_docs`. **Open:** the live
-  p95 on a quiet machine (load ≤ 0.6, budget 50 ms), the first opening included: an unprivileged GPU boost is being tried; the other surfaces re-measured so.
+  `examples/copy_probe.rs` allows `unwrap_used`, `expect_used`, `print_stdout`, `missing_docs`; `unsafe_code` in
+  `boost.rs` (four DRM ioctls). i915's clock is raised for the copy without privilege (`boost.rs`, 712abb4). Live A/B
+  on eDP-1 (2026-11-25, load 0.33 to 0.75, 6 rounds of 8 openings a build, order drawn anew): the copy's median 24.1 to
+  20.6 ms (shorter in 6 of 6 rounds, sign-flip p = 0.03); request to after-paint median 30.1 to 26.9, p95 54.9 to 48.8
+  (p = 0.19, within the noise; without each block's first opening p95 41.1 to 48.8, longer). What is left: 4 to 34 ms
+  before Hyprland queues the copy (it redraws the monitor), the GPU's part a steady 6.7. One first opening of the old
+  build took 319.6 ms (copy 309), unexplained. Nested test Hyprlands that crash do so in their own exit within 500 ms of a
+  copy (16 of 16 cores): the nest now waits 0.6 s first (workaround, dropped when Hyprland fixes it) and a crash fails the test. Our
+  shell killed in mid-copy, 130 of 130 times Hyprland lived (nested, debug build, whole screen; 20 before the copy was
+  queued; not a window copy, two outputs or a busy GPU; `reports/screenshot-kill-test.json`). **Open:** the live p95 and worst on a quiet
+  machine (budget 50 ms), the first opening included; experiments planned: orb still, CPU clock, paging, `ready` time (the trace line is built, c9598b0; not run live);
+  the other surfaces re-measured so.
 - **The orb stops when not seen** (owner, 2026-11-24): no frame while its output is off, the session is locked or a
   fullscreen window covers it (`neodesk_services::compositor::sight`); one frame already under way may still be
   drawn. Unseen 0.07–0.2 % CPU and under 1 wakeup/s, seen 2–5 % and 87–102/s. **Open:** the cost while seen is not reduced
@@ -319,11 +329,41 @@ Progress:
   Super+E p95 34.5 ms; 43 drills caught. On `m0-foundation` (9089284): Rust, ruff, mypy, 1 433 of 1 434 unit and
   `test_explorer` tests (the other fixed in b46d328; it assumed two filesystems). The look, search and Hyprland suites
   are the agent's runs. Live on the owner's machine: open, copy, conflict, undo, Properties, status centre, menu work;
-  a missing folder is told and exits 1. **Open, blocking the switch:** the message for a missing folder tiles over half
-  the screen; a 624 px tile cuts the window's right side; a new window's keyboard is in the sidebar; negative minimum
-  sizes; label alignment; context-menu key names; conflict dialog spacing; selection mark; light-mode contrast. One
-  labelled workaround (text redraw, `explorer.css`), its GTK cause not proven. Hardware (USB stick) and the owner's
-  look decisions open.
+  a missing folder is told and exits 1. The nine defects found live on 60aef56 (message box, narrow
+  tiles, initial keyboard, negative sizes, toolbar, menu keys, conflict dialog, selection mark, dropdown edges) are fixed in
+  2fecf76 (agent: 64 of 64 drills, 1 432 unit, conformance and integration and 54 UI tests; four timing tests refused as
+  "machine busy"); eight checked live, light icons not fixed. The six defects found live on 2fecf76 (light icons, stale
+  dates, the keyboard menu's place, added hyphens, Ctrl+B, dropdown edges) were worked on in 6c341f8 (agent: 84 of 84
+  drills), the dates only in part; live on bfa00b1 (2026-11-25): small icons seen on light, the keyboard menu below its row,
+  Ctrl+B kept through narrowing, undo's unticked box uses the Recycle Bin, PSS 105 MB with two windows and flat over
+  three 10 000-item folders, 79.7 MB with none open. Not looked at live: a name without hyphens, the dropdowns' edges,
+  Properties' dates. Round 4 (a230ff8, d209e39; 2026-11-25):
+  Q6 built (Win11 icons, `packaging/win11-icons`, installed), Files' own section pictures (MIT), menu icons, defects G–N;
+  full gate and 91 of 93 drills, the two others fixed and caught; live on d209e39: icons seen on both palettes, the list
+  has the keyboard after a menu, rows scrolled to say the right time, PSS 66 MB after two windows. **Open, blocking the
+  switch:** Phase 1 is every Core row and an audit of all 161 found many not built: `docs/native/files-port-gaps.md`
+  (no drag and drop, programs do not run, no Settings …). K not reproduced since (Shift+Tab as keyboards send it works).
+  The owner decides the icons' look (strict expected failure of the contrast test). One labelled
+  workaround (text redraw, `explorer.css`; agent: GTK's text node bounds, reproduced with one label, upstream's code read, not run). Hardware (USB stick) and the owner's look decisions open.
+- **File Explorer, round 5B: Settings and look** (2026-11-25, agent; `docs/native/files-port-gaps.md` says row by row
+  what is built): Settings in a tab (`settings.rs`, MPL-2.0 from `SettingsPage.xaml`; `settings_pages.rs`, the five
+  pages as data, drawn as the Community Toolkit's cards and searched as `SettingsSearchIndexer`), Ctrl+, and the
+  sidebar's footer; 27 keys of `[explorer]` in both config schemas (conformance cases regenerated), followed from the
+  file (`Services::reload`), so the accent and the wallpaper are taken at once too; Selawik 1.01 shipped
+  (`crates/neodesk-explorer/fonts`, OFL in NOTICE.md and PROVENANCE.toml; Files ships no face, Segoe is Windows');
+  five backdrops (`mica.rs`: the monitor's origin, its own picture and the wallpaper's fit; Acrylic by
+  `backdrop-filter`); "Use system setting" from GTK's `gtk-interface-color-scheme`; the toolbar's ThemedIcons layered;
+  WinUI's brush, caret, expander and switch timings and reduced motion; `chrome.rs` names its seven sources
+  (`BreadcrumbBar.xaml` is MPL-2.0), so the crate is `MIT AND MPL-2.0`; `crates/neodesk-explorer/deny.toml` and
+  `.cargo/mutants.toml` (`just deny-explorer`, `just mutants-explorer`; cargo-deny and cargo-mutants are not
+  installed). Suppression (Rust): `too_many_lines` on `settings_pages::pages` (the five pages as data). Tests:
+  `tests/ui/test_explorer_settings.py` (a settings-portal stand-in, `tests/ui/fake_portal.py`), the special folders,
+  the caret and the ring in `test_explorer_look.py`, `tests/unit/test_explorer_deny.py`; each seen failing with its
+  feature taken out (31 in a drill run before the owner stopped drills, 7 more by hand; no drill entries kept). The
+  sort caret on unsorted columns (fixed after a screenshot) has no test: the pixel checks tried could not tell it.
+  Merged with round 5A, whose `status_bar_item_count` and `open_tab_in_existing_window` Settings now changes live.
+  **Open:** SET-LAY-01 (needs VIEW-09), the Adaptive layout, A11Y-03, THEME-08's menu and
+  page transitions, Mica on two monitors under nested Hyprland, and everything seen on the owner's screen.
 - **The dock shows the open apps; minimised windows wait in it** (2026-11-29, TASK-DOCK-OPEN, AC-DOCK-7 to 9; owner:
   "make the dock show open apps with a badge … when the minimize happens the app closes into the dock then if a user
   clicks it from the dock it restores into the current workspace"). Pinned apps keep their tiles and places; every

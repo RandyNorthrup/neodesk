@@ -1,0 +1,23 @@
+# cargo-mutants (https://mutants.rs): mutation testing of File Explorer's logic (docs/native/files-port.md,
+# "Architecture and crate layout": cargo-mutants on the core crate; PLAN.md's definition of done: a high mutation
+# score on all logic). `just mutants-explorer` runs it, one job at a time (the reference machine has two cores).
+#
+# Only the two crates' own sources are mutated; the GTK program's drawing (what is only seen on screen) is judged by
+# the UI tests and the drills, which cargo-mutants cannot run, so its files are left out except those holding logic
+# that its unit tests test.
+
+examine_globs = [
+  "crates/neodesk-explorer-core/src/**/*.rs",
+  "crates/neodesk-explorer/src/display.rs",
+  "crates/neodesk-explorer/src/session.rs",
+  "crates/neodesk-explorer/src/settings.rs",
+  "crates/neodesk-explorer/src/settings_pages.rs",
+  "crates/neodesk-explorer/src/mica.rs",
+  "crates/neodesk-explorer/src/style.rs",
+  "crates/neodesk-explorer/src/icons.rs",
+]
+exclude_globs = ["crates/neodesk-explorer/examples/**"]
+# the crates' tests, not the whole workspace's
+test_package = ["neodesk-explorer-core", "neodesk-explorer"]
+additional_cargo_args = ["--locked"]
+timeout_multiplier = 3.0

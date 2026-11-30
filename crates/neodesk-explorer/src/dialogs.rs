@@ -11,12 +11,19 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::operations::{Conflict, Resolution};
 
 use crate::services::Palette;
 use crate::strings;
 
 const CHOICES: [&str; 3] = [strings::GENERATE_NEW_NAME, strings::REPLACE_EXISTING, strings::SKIP];
+/// "Apply this action to all": the choices, after "Custom" (they are not all the same).
+const CHOICES_FOR_ALL: [&str; 4] =
+    [strings::CUSTOM, strings::GENERATE_NEW_NAME, strings::REPLACE_EXISTING, strings::SKIP];
+const CHOICE_WIDTH: i32 = 200; // FilesystemOperationDialog.xaml's ComboBoxes
+const CONFLICT_ICON: i32 = 48; // and its icons
+const CONFLICT_WIDTH: i32 = 560;
 const DIALOG_WIDTH: i32 = 480;
 const LIST_HEIGHT: i32 = 240;
 const NAMES_SHOWN: usize = 10;
@@ -55,11 +62,12 @@ fn fill(
     buttons: &[(&str, bool)],
     done: impl Fn(Option<usize>) + 'static,
 ) -> gtk::Window {
-    window.set_default_width(DIALOG_WIDTH);
+    window.set_resizable(false); // its own size (a tiling compositor floats a window that has only one)
     window.add_css_class("explorer-dialog");
     window.add_css_class("explorer");
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.add_css_class("explorer-dialog-content");
+    content.set_size_request(DIALOG_WIDTH, -1);
     let top = gtk::Box::new(gtk::Orientation::Vertical, 0);
     top.add_css_class("explorer-dialog-top");
     top.set_vexpand(true);
@@ -124,6 +132,45 @@ fn fill(
     window
 }
 
+fn drop_down(choices: &[&str], name: &str) -> gtk::DropDown {
+    let choice = gtk::DropDown::from_strings(choices);
+    choice.set_size_request(CHOICE_WIDTH, -1);
+    choice.set_valign(gtk::Align::Center);
+    choice.update_property(&[gtk::accessible::Property::Label(name)]);
+    choice
+}
+
+/// One clash, as `FilesystemOperationDialog.xaml` has it: the icon, the name, where it comes from and goes to, and
+/// what is done with it.
+fn conflict_line(conflict: &Conflict, choice: &gtk::DropDown) -> gtk::Box {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    line.add_css_class("explorer-conflict");
+    let icon = neodesk_explorer_core::listing::item_at(&conflict.source.file())
+        .map_or_else(|_| gio::ThemedIcon::new("text-x-generic").upcast(), |item| crate::views::icon_for(&item));
+    let image = gtk::Image::from_gicon(&icon);
+    image.set_pixel_size(CONFLICT_ICON);
+    let names = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    names.add_css_class("explorer-conflict-names");
+    names.set_hexpand(true);
+    names.set_valign(gtk::Align::Center);
+    let folder = |of: &Location| of.parent().map(|p| p.name()).unwrap_or_default();
+    let name = gtk::Label::new(Some(&conflict.source_info.name));
+    let way = format!("{} → {}", folder(&conflict.source), folder(&conflict.target));
+    let way = gtk::Label::new(Some(&way));
+    way.add_css_class("explorer-conflict-way");
+    let full = |of: &Location| of.parent().map(|p| p.file().parse_name().to_string()).unwrap_or_default();
+    way.set_tooltip_text(Some(&format!("{} → {}", full(&conflict.source), full(&conflict.target))));
+    for label in [&name, &way] {
+        label.set_xalign(0.0);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        names.append(label);
+    }
+    line.append(&image);
+    line.append(&names);
+    line.append(choice);
+    line
+}
+
 /// The name-clash dialog: one answer per conflict (in order), or None when cancelled.
 pub fn conflicts(parent: &gtk::Window, conflicts: &[Conflict], done: impl Fn(Option<Vec<Resolution>>) + 'static) {
     let count = i64::try_from(conflicts.len()).unwrap_or(i64::MAX);
@@ -134,45 +181,54 @@ pub fn conflicts(parent: &gtk::Window, conflicts: &[Conflict], done: impl Fn(Opt
     subtitle.set_wrap(true);
     body.append(&subtitle);
     let all = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    let all_choice = gtk::DropDown::from_strings(&CHOICES);
-    all_choice.update_property(&[gtk::accessible::Property::Label(strings::APPLY_TO_ALL)]);
-    let apply = gtk::Button::with_label(strings::APPLY_TO_ALL);
-    all.append(&all_choice);
+    all.add_css_class("explorer-conflict-all");
+    let apply = gtk::Label::new(Some(strings::APPLY_TO_ALL));
+    wraps(&apply);
+    apply.set_xalign(0.0);
+    let for_all = drop_down(&CHOICES_FOR_ALL, strings::APPLY_TO_ALL);
+    for_all.set_selected(1); // each starts with a new name
     all.append(&apply);
+    all.append(&for_all);
     body.append(&all);
+    let line = gtk::Separator::new(gtk::Orientation::Horizontal);
+    line.add_css_class("explorer-dialog-line");
+    body.append(&line);
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::None);
     let mut choices = Vec::new();
     for conflict in conflicts {
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        line.add_css_class("explorer-conflict");
-        let names = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        names.set_hexpand(true);
-        let name = gtk::Label::new(Some(&conflict.source_info.name));
-        name.set_xalign(0.0);
-        name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        let place = gtk::Label::new(conflict.target.parent().map(|p| p.file().parse_name().to_string()).as_deref());
-        place.set_xalign(0.0);
-        place.add_css_class("explorer-card-detail");
-        place.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        names.append(&name);
-        names.append(&place);
-        let choice = gtk::DropDown::from_strings(&CHOICES);
-        choice.update_property(&[gtk::accessible::Property::Label(&conflict.source_info.name)]);
-        line.append(&names);
-        line.append(&choice);
-        list.append(&line);
+        let choice = drop_down(&CHOICES, &conflict.source_info.name);
+        let row = gtk::ListBoxRow::builder().child(&conflict_line(conflict, &choice)).focusable(false).build();
+        row.set_activatable(false);
+        list.append(&row);
         choices.push(choice);
     }
-    let scroller = gtk::ScrolledWindow::builder().child(&list).min_content_height(LIST_HEIGHT).build();
+    let scroller = gtk::ScrolledWindow::builder()
+        .child(&list)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(LIST_HEIGHT)
+        .build();
     body.append(&scroller);
+    body.set_size_request(CONFLICT_WIDTH, -1);
     let shared = Rc::new(choices);
-    let for_all = Rc::clone(&shared);
-    apply.connect_clicked(move |_| {
-        for choice in for_all.iter() {
-            choice.set_selected(all_choice.selected());
+    let each = Rc::clone(&shared);
+    for_all.connect_selected_notify(move |all| {
+        if let Some(index) = all.selected().checked_sub(1) {
+            for choice in each.iter() {
+                choice.set_selected(index);
+            }
         }
     });
+    for choice in shared.iter() {
+        let (each, for_all) = (Rc::clone(&shared), for_all.downgrade());
+        choice.connect_selected_notify(move |choice| {
+            let same = each.iter().all(|c| c.selected() == choice.selected());
+            if let Some(for_all) = for_all.upgrade() {
+                for_all.set_selected(if same { choice.selected() + 1 } else { 0 });
+            }
+        });
+    }
     let title = strings::format(strings::CONFLICTS_TITLE, &[count]);
     dialog(parent, &title, body.upcast_ref(), &[(strings::CANCEL, false), (strings::CONTINUE, true)], move |pressed| {
         if pressed == Some(1) {
@@ -188,6 +244,7 @@ pub fn conflicts(parent: &gtk::Window, conflicts: &[Conflict], done: impl Fn(Opt
 pub fn confirm_delete(
     parent: &gtk::Window,
     names: &[String],
+    first: Option<&Location>,
     permanently: bool,
     done: impl Fn(Option<bool>) + 'static,
 ) {
@@ -200,21 +257,47 @@ pub fn confirm_delete(
     }
     let list = gtk::Label::new(Some(&shown.join("\n")));
     list.set_xalign(0.0);
+    list.set_max_width_chars(1);
+    list.set_hexpand(true);
     list.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     body.append(&list);
     let check = gtk::CheckButton::with_label(strings::PERMANENTLY_DELETE);
     check.set_active(permanently);
+    check.set_halign(gtk::Align::Start);
     body.append(&check);
+    if let Some(first) = first {
+        only_permanently_without_a_bin(&check, first);
+    }
     let title = strings::format(strings::DELETE_ITEMS_TITLE, &[count]);
     dialog(parent, &title, body.upcast_ref(), &[(strings::CANCEL, false), (strings::DELETE, true)], move |pressed| {
         done((pressed == Some(1)).then(|| check.is_active()));
     });
 }
 
+/// Files lets the box be unticked only where there is a Recycle Bin (`FilesystemHelpers.cs`: `canBeSentToBin`). Asked of
+/// the system once the dialog is up, which it must not keep waiting.
+fn only_permanently_without_a_bin(check: &gtk::CheckButton, item: &Location) {
+    let check = check.downgrade();
+    item.file().query_info_async(
+        gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH,
+        gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+        glib::Priority::DEFAULT,
+        gio::Cancellable::NONE,
+        move |info| {
+            let known = |info: &gio::FileInfo| info.has_attribute(gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH);
+            let cannot = info.is_ok_and(|i| known(&i) && !i.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_TRASH));
+            if let Some(check) = check.upgrade().filter(|_| cannot) {
+                check.set_active(true);
+                check.set_sensitive(false);
+            }
+        },
+    );
+}
+
 /// A yes/no question; the callback gets whether Yes was pressed.
 pub fn ask(parent: &gtk::Window, title: &str, question: &str, done: impl Fn(bool) + 'static) {
     let body = gtk::Label::new(Some(question));
-    body.set_wrap(true);
+    wraps(&body);
     body.set_xalign(0.0);
     dialog(parent, title, body.upcast_ref(), &[(strings::NO, false), (strings::YES, true)], move |pressed| {
         done(pressed == Some(1));
@@ -223,19 +306,239 @@ pub fn ask(parent: &gtk::Window, title: &str, question: &str, done: impl Fn(bool
 
 /// A message with an OK button (a failure, explained).
 pub fn tell(parent: &gtk::Window, title: &str, message: &str) {
-    dialog(parent, title, message_body(message).upcast_ref(), &[(strings::OK, true)], |_| {});
+    let _ = message_over(parent, title, message); // it closes itself
+}
+
+/// One kind of new item in "Create a new item": its icon, name and what it makes.
+pub struct NewKind {
+    /// Its icon.
+    pub icon: gio::Icon,
+    /// Its name ("Folder", "Text Document").
+    pub header: String,
+    /// What it makes ("Creates an empty folder", ".txt").
+    pub subheader: String,
+}
+
+/// `AddItemDialog.xaml` (Ctrl+Shift+I): "Create a new item", "Choose a type for this new item below", then a list
+/// 400 wide of the kinds, each 50 high (a 24 px icon, its name, and in grey what it makes); choosing one closes it.
+pub fn add_item(parent: &gtk::Window, kinds: &[NewKind], done: impl Fn(usize) + 'static) {
+    let body = gtk::Box::new(gtk::Orientation::Vertical, ADD_ROW_SPACING);
+    let description = gtk::Label::new(Some(strings::CHOOSE_A_TYPE));
+    description.set_xalign(0.0);
+    body.append(&description);
+    let list = gtk::ListBox::new();
+    list.add_css_class("explorer-add-item-list");
+    list.set_size_request(ADD_LIST_WIDTH, -1);
+    list.set_halign(gtk::Align::Start);
+    list.set_activate_on_single_click(true);
+    for kind in kinds {
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        line.set_size_request(-1, ADD_ROW_HEIGHT);
+        let image = gtk::Image::from_gicon(&kind.icon);
+        image.set_pixel_size(ADD_ICON);
+        image.set_margin_end(ADD_ICON_GAP);
+        line.append(&image);
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        words.set_valign(gtk::Align::Center);
+        let header = gtk::Label::new(Some(&kind.header));
+        header.set_xalign(0.0);
+        let subheader = gtk::Label::new(Some(&kind.subheader));
+        subheader.set_xalign(0.0);
+        subheader.add_css_class("explorer-add-item-subheader");
+        words.append(&header);
+        words.append(&subheader);
+        line.append(&words);
+        let row = gtk::ListBoxRow::builder().child(&line).build();
+        row.update_property(&[gtk::accessible::Property::Label(&kind.header)]);
+        list.append(&row);
+    }
+    let window = dialog(parent, strings::CREATE_A_NEW_ITEM, body.upcast_ref(), &[(strings::CANCEL, false)], |_| {});
+    body.append(&list);
+    let closing = window.downgrade();
+    list.connect_row_activated(move |_, row| {
+        let Ok(index) = usize::try_from(row.index()) else { return };
+        if let Some(window) = closing.upgrade() {
+            window.close();
+        }
+        done(index);
+    });
+    // AddItemDialog_Loaded: the list has the keyboard
+    if let Some(first) = list.row_at_index(0) {
+        first.grab_focus();
+    }
+}
+
+/// `AddItemDialog.xaml`'s list: 400 wide, rows 50 high, 24 px icons 10 from the text; the grid's `RowSpacing` 25.
+const ADD_LIST_WIDTH: i32 = 400;
+const ADD_ROW_HEIGHT: i32 = 50;
+const ADD_ICON: i32 = 24;
+const ADD_ICON_GAP: i32 = 10;
+const ADD_ROW_SPACING: i32 = 25;
+/// `DynamicDialog.xaml`: `RowSpacing` 20; `GetFor_CreateItemDialog`'s box: `MinWidth` 300.
+const NAME_ROW_SPACING: i32 = 20;
+const NAME_WIDTH: i32 = 300;
+
+/// `DynamicDialogFactory.GetFor_CreateItemDialog`: "Create new {kind}", "Enter an item name", and a name box; Create
+/// can be pressed only for a name `valid` allows, and an invalid one is pointed out (its `TeachingTip`).
+pub fn name_item(
+    parent: &gtk::Window,
+    kind: &str,
+    valid: impl Fn(&str) -> bool + 'static,
+    done: impl Fn(String) + 'static,
+) {
+    let body = gtk::Box::new(gtk::Orientation::Vertical, NAME_ROW_SPACING);
+    let subtitle = gtk::Label::new(Some(strings::ENTER_AN_ITEM_NAME));
+    subtitle.set_xalign(0.0);
+    body.append(&subtitle);
+    let entry = gtk::Entry::builder().placeholder_text(strings::ENTER_AN_ITEM_NAME).build();
+    entry.set_size_request(NAME_WIDTH, -1);
+    entry.add_css_class("explorer-dialog-text");
+    entry.update_property(&[gtk::accessible::Property::Label(strings::ENTER_AN_ITEM_NAME)]);
+    body.append(&entry);
+    let warning = gtk::Popover::builder().autohide(false).has_arrow(true).position(gtk::PositionType::Bottom).build();
+    warning.set_child(Some(&gtk::Label::new(Some(strings::INVALID_FILENAME))));
+    warning.add_css_class("explorer-teaching-tip");
+    warning.set_parent(&entry);
+    let title = strings::with_texts(strings::CREATE_NEW_ITEM, &[kind]);
+    let typed = entry.downgrade();
+    let window = dialog(
+        parent,
+        &title,
+        body.upcast_ref(),
+        &[(strings::CREATE, true), (strings::CANCEL, false)],
+        move |pressed| {
+            if pressed == Some(0)
+                && let Some(entry) = typed.upgrade()
+            {
+                done(entry.text().to_string());
+            }
+        },
+    );
+    let create = button_labelled(&window, strings::CREATE);
+    let valid = Rc::new(valid);
+    let check = {
+        let (create, warning, valid) = (create.clone(), warning.downgrade(), Rc::clone(&valid));
+        move |entry: &gtk::Entry| {
+            let text = entry.text();
+            let ok = valid(&text);
+            if let Some(create) = &create {
+                create.set_sensitive(ok);
+            }
+            if let Some(warning) = warning.upgrade() {
+                if !ok && !text.is_empty() { warning.popup() } else { warning.popdown() }
+            }
+        }
+    };
+    check(&entry);
+    entry.connect_changed(check);
+    entry.connect_activate(move |_| {
+        if let Some(create) = create.as_ref().filter(|c| c.is_sensitive()) {
+            create.emit_clicked();
+        }
+    });
+    let weak = warning.downgrade();
+    entry.connect_destroy(move |_| {
+        if let Some(warning) = weak.upgrade() {
+            warning.unparent();
+        }
+    });
+    // DisplayControlOnLoaded: the name box has the keyboard, after the default button took it
+    let focus = entry.downgrade();
+    window.connect_map(move |_| {
+        if let Some(entry) = focus.upgrade() {
+            entry.grab_focus();
+        }
+    });
+    entry.grab_focus();
+}
+
+/// The button of the dialog `window` labelled `label`.
+fn button_labelled(window: &gtk::Window, label: &str) -> Option<gtk::Button> {
+    let mut stack: Vec<gtk::Widget> = window.child().into_iter().collect();
+    while let Some(widget) = stack.pop() {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>().filter(|b| b.label().as_deref() == Some(label)) {
+            return Some(button.clone());
+        }
+        stack.extend(std::iter::successors(widget.first_child(), gtk::Widget::next_sibling));
+    }
+    None
+}
+
+/// `FileTooLargeDialog.xaml`: `title`, and the paths in a list (300 high at most), with an OK button.
+pub fn tell_paths(parent: &gtk::Window, title: &str, paths: &[String]) {
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    list.add_css_class("explorer-dialog-paths");
+    for path in paths {
+        let line = message_body(path);
+        line.add_css_class("explorer-dialog-path");
+        // the TextBlock's Padding="4" (a label has no padding of its own outside the stylesheet)
+        line.set_margin_top(PATH_PADDING);
+        line.set_margin_bottom(PATH_PADDING);
+        line.set_margin_start(PATH_PADDING);
+        line.set_margin_end(PATH_PADDING);
+        list.append(&line);
+    }
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(PATHS_HIGH)
+        .child(&list)
+        .build();
+    let _ = dialog(parent, title, scroller.upcast_ref(), &[(strings::OK, true)], |_| {});
+}
+
+/// `FileTooLargeDialog.xaml`'s list: `MaxHeight="300"`.
+const PATHS_HIGH: i32 = 300;
+/// `FileTooLargeDialog.xaml`'s lines: `Padding="4"`.
+const PATH_PADDING: i32 = 4;
+
+/// [`tell`], the message kept so that it can say something else.
+pub fn message_over(parent: &gtk::Window, title: &str, message: &str) -> Message {
+    let body = message_body(message);
+    let window = dialog(parent, title, body.upcast_ref(), &[(strings::OK, true)], |_| {});
+    Message { window: window.downgrade(), body: body.downgrade() }
+}
+
+/// A message on screen.
+pub struct Message {
+    window: glib::WeakRef<gtk::Window>,
+    body: glib::WeakRef<gtk::Label>,
+}
+
+impl Message {
+    /// Say `message` in it instead, if it is still there; whether it was.
+    #[must_use]
+    pub fn say(&self, message: &str) -> bool {
+        match (self.window.upgrade().filter(WidgetExt::is_visible), self.body.upgrade()) {
+            (Some(window), Some(body)) => {
+                body.set_text(message);
+                window.present();
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// [`tell`] with no File Explorer window to show it over (nothing asked for could be opened), in `palette`'s colours.
-pub fn tell_alone(app: &gtk::Application, palette: Palette, title: &str, message: &str) {
+pub fn tell_alone(app: &gtk::Application, palette: Palette, title: &str, message: &str) -> Message {
     let window = gtk::Window::builder().application(app).title(title).build();
     window.add_css_class(palette.class());
-    fill(window, title, message_body(message).upcast_ref(), &[(strings::OK, true)], |_| {});
+    let body = message_body(message);
+    let window = fill(window, title, body.upcast_ref(), &[(strings::OK, true)], |_| {});
+    Message { window: window.downgrade(), body: body.downgrade() }
+}
+
+/// Wrap `label` at its dialog's width (its text alone would make the dialog as wide as itself).
+fn wraps(label: &gtk::Label) {
+    crate::views::wraps(label);
+    label.set_max_width_chars(1);
+    label.set_hexpand(true);
 }
 
 fn message_body(message: &str) -> gtk::Label {
     let body = gtk::Label::new(Some(message));
-    body.set_wrap(true);
+    wraps(&body);
     body.set_xalign(0.0);
     body.set_selectable(true);
     body

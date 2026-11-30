@@ -20,7 +20,8 @@ optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard
             'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)'
             'pipewire-pulse: the Sound page (with wireplumber)' 'hyprsunset: night light'
             'power-profiles-daemon: power modes' 'upower: battery status' 'hypridle: idle, lock and sleep timers'
-            'fprintd: fingerprints' 'mako: the Notifications page' 'gimp: Edit in GIMP in the image viewer'
+            'fprintd: fingerprints' 'mako: the Notifications page'
+            'win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)' 'gimp: Edit in GIMP in the image viewer'
             'wf-recorder: screen recording' 'ffmpeg: recording the system sound and the microphone together')
 makedepends=('python-build' 'python-installer' 'python-hatchling' 'rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
@@ -65,6 +66,11 @@ package() {
 	# Its own icons (ThemedIcons, Fluent glyphs), found beside the program (crates/neodesk-explorer/src/icons.rs).
 	find crates/neodesk-explorer/icons/hicolor -name '*.svg' -exec \
 		install -Dm644 -t "$pkgdir/usr/share/neodesk/explorer/icons/hicolor/scalable/actions" {} +
+	(cd crates/neodesk-explorer/icons && find hicolor -name '*.png' -exec \
+		install -Dm644 {} "$pkgdir/usr/share/neodesk/explorer/icons/{}" \;)
+	# Its text face, Selawik (OFL-1.1), given to its own font map only (crates/neodesk-explorer/src/fonts.rs).
+	install -Dm644 -t "$pkgdir/usr/share/neodesk/explorer/fonts" crates/neodesk-explorer/fonts/*.ttf \
+		crates/neodesk-explorer/fonts/OFL.txt
 	install -Dm755 data/bin/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"

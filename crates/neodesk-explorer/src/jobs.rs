@@ -21,10 +21,10 @@ use neodesk_explorer_core::operations::{
 use neodesk_explorer_core::size;
 
 use crate::dialogs;
+use crate::display;
 use crate::ring::{Ring, Share};
 use crate::services::{Change, Services};
 use crate::strings;
-use crate::views::SIZE_UNIT;
 
 /// What a job is for: a new operation (its record goes on the undo list), or an undo or redo (the history is told).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +102,7 @@ struct Row {
 }
 
 fn sized(bytes: u64) -> String {
-    size::size_string(i64::try_from(bytes).unwrap_or(i64::MAX), SIZE_UNIT)
+    size::size_string(i64::try_from(bytes).unwrap_or(i64::MAX), display::size_unit())
 }
 
 impl Row {
@@ -166,6 +166,7 @@ impl Row {
 
     fn finish(&self, text: &str) {
         self.ring.ended(&self.share);
+        neodesk_core::memory::settle(); // what the operation planned is done with
         self.header.set_text(text);
         self.cancel.set_visible(false);
         self.speed.set_text("");
@@ -349,6 +350,13 @@ fn finished(
         }
         Purpose::Undo | Purpose::Redo => finish_history(services, purpose, StepResult::of(outcome)),
     }
+    // ShellFilesystemOperations.CopyItemsAsync: files too large for the drive are listed (OPS-14)
+    if !outcome.too_large.is_empty()
+        && let Some(parent) = window.upgrade()
+    {
+        let paths: Vec<String> = outcome.too_large.iter().map(|l| l.file().parse_name().to_string()).collect();
+        dialogs::tell_paths(&parent, strings::FILE_TOO_LARGE, &paths);
+    }
     if !outcome.not_trashable.is_empty()
         && let Some(parent) = window.upgrade()
     {
@@ -410,19 +418,15 @@ pub fn step(window: &gtk::Window, center: &Rc<StatusCenter>, services: &Rc<Servi
         Step::DeletePermanently(items) => {
             let names: Vec<String> = items.iter().map(Location::name).collect();
             let (window_weak, center, services) = (window.downgrade(), Rc::clone(center), Rc::clone(services));
-            dialogs::confirm_delete(window, &names, true, move |answer| {
+            let deleted = items.clone();
+            dialogs::confirm_delete(window, &names, items.first(), true, move |answer| {
                 let Some(parent) = window_weak.upgrade() else { return };
-                if answer.is_some() {
-                    run(
-                        &parent,
-                        &center,
-                        &services,
-                        Request::new(Operation::DeletePermanently, items.clone(), None),
-                        purpose,
-                    );
-                } else {
+                let Some(permanently) = answer else {
                     finish_history(&services, purpose, StepResult::Cancelled);
-                }
+                    return;
+                };
+                let operation = if permanently { Operation::DeletePermanently } else { Operation::Trash };
+                run(&parent, &center, &services, Request::new(operation, deleted.clone(), None), purpose);
             });
         }
         Step::Transfer(request) => run(window, center, services, request, purpose),

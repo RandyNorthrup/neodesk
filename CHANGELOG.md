@@ -112,6 +112,12 @@ All notable changes to NeoDesk are recorded here. The format follows
   with progress, cancel, conflicts and undo, the shared Recycle Bin, Properties, "Show in folder", dark and light. A
   missing location is told. `neodesk migrate --explorer` puts it in Thunar's place and `--rollback` puts everything
   back; Thunar stays installed.
+- File Explorer's Settings (Ctrl+, or the sidebar's Settings): General, Appearance, Layout, Files & folders and
+  Advanced, as Files has them, with a search; each setting is kept in `[explorer]` (docs/config.md) and taken at once,
+  also when the file is changed elsewhere. Its text is Selawik (shipped, OFL); the backdrop can be None, Acrylic, Thin
+  Acrylic, Mica or Mica Alt; "Use system setting" follows the desktop's colour scheme; the accent follows NeoDesk's
+  theme at once. A window opened with nothing given continues where the last one was left (or opens Home, or chosen
+  pages); a folder opened from elsewhere becomes a tab of the open window.
 
 - The dock shows the open apps: pinned apps keep their tiles, every other app with a window gets one at the arc's
   ends while it is open, and every open app carries a running badge. A window a taskbar or an X11 app asks to have
@@ -121,6 +127,8 @@ All notable changes to NeoDesk are recorded here. The format follows
 ### Changed
 - The window switcher leaves minimised windows out (choosing one used to open the hidden workspace they wait on).
 - A minimised File Explorer window comes back onto the workspace shown, not the one it was minimised from.
+- Screenshots on Intel GPUs (i915): the GPU's clock is raised for the copy, without privilege; on the real screen the
+  copy's median fell from 24.1 to 20.6 ms (the time from request to screen changed within the noise).
 - Settings runs inside the native desktop process; the Python helper is gone. Opening and switching pages are about
   four times faster.
 - The desktop process uses less memory (pictures are kept once, on the GPU; freed memory goes back) and answers keys
@@ -145,6 +153,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- File Explorer: Downloads, Pictures and the other folders of a home without `user-dirs.dirs` have their own icons;
+  a column's sort caret is at its header's end; a status ring waiting at 0 % draws no dot; Mica on a second monitor
+  shows that monitor's part of the wallpaper.
 - The desktop no longer stops when a monitor changes as it starts.
 - Settings' idle timer turned a lit screen off on waking (Hyprland reads `dpms("on")` as a toggle).
 - A surface opened more than 15 s after the last no longer compiles GTK's programs in its first frame.

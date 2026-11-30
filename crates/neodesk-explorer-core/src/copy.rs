@@ -87,13 +87,17 @@ pub fn is_temporary(name: &str) -> bool {
     name.starts_with(TEMPORARY_PREFIX)
 }
 
+/// `errno` for a file larger than the filesystem holds.
+const EFBIG: i32 = 27;
+
 /// Copy the local file `source` to `target`, chunk by chunk, calling `copied` with each chunk's size.
 ///
 /// With `replace`, a file already at `target` is replaced (only once the copy is complete); without it, a file
 /// there is an error (`AlreadyExists`) and nothing is changed. `cancelled` is asked before every chunk.
 ///
 /// # Errors
-/// [`CopyError::Cancelled`] when cancelled, otherwise the filesystem's error; either way the temporary file is
+/// [`CopyError::Cancelled`] when cancelled, `EFBIG` for a file its filesystem cannot hold, otherwise the filesystem's
+/// error; either way the temporary file is
 /// removed and `target` is as it was.
 pub fn copy_file(
     source: &Path,
@@ -105,6 +109,10 @@ pub fn copy_file(
     let from = OpenOptions::new().read(true).custom_flags(NOFOLLOW).open(source)?;
     let metadata = from.metadata()?;
     let folder = target.parent().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // as Windows' copy engine, refused before it starts: FAT holds no file of four gibibytes (OPS-14)
+    if crate::filesystems::largest_file(folder).is_some_and(|largest| metadata.len() > largest) {
+        return Err(CopyError::Io(io::Error::from_raw_os_error(EFBIG)));
+    }
     let (temporary, mut to) = temporary_in(folder)?;
     let result = fill(&from, &mut to, metadata.len(), cancelled, copied).and_then(|()| {
         let tagged = has_user_attributes(&from);

@@ -103,6 +103,7 @@ fn named(name: &str) -> Option<u32> {
         "3" => 4,
         "BackSpace" => 14,
         "Tab" => 15,
+        "grave" => 41,
         "Return" => 28,
         "space" => 57,
         "F1" => 59,
@@ -157,6 +158,7 @@ fn character(c: char) -> Option<(u32, bool)> {
         '^' => (7, true),
         '%' => (6, true),
         '#' => (4, true),
+        ':' => (39, true),
         _ => return None,
     })
 }
@@ -283,6 +285,11 @@ fn main() {
                 }
                 true
             }),
+            // a modifier held (for a drag: Shift moves, Ctrl copies, Alt links) until "hold none"
+            ["hold", name] => {
+                keyboard.modifiers(if *name == "none" { 0 } else { held(name) }, 0, 0, 0);
+                true
+            }
             ["press" | "release", name] => button(name).is_some_and(|code| {
                 let state = if words[0] == "press" {
                     wl_pointer::ButtonState::Pressed

@@ -1,4 +1,5 @@
-# File Explorer's provenance: each Rust file, its licence and the upstream files it translates.
+# File Explorer's provenance: each Rust file, its licence and the upstream files it translates; each picture
+# and font.
 # Generated from the files' headers by tests/explorer_provenance.py (run it with --write); do not edit.
 
 [[file]]
@@ -18,11 +19,67 @@ path = "crates/neodesk-explorer/src/boxes.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/card_layout.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "CommunityToolkit/Windows"
+revision = "a784bad"
+path = "components/SettingsControls/src/SettingsCard/SettingsCard.xaml"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/chrome.rs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/MainPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/TabBar/TabBar.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/NavigationToolbar.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/Toolbar.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/StatusBar.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App.Controls/Omnibar/Omnibar.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App.Controls/BreadcrumbBar/BreadcrumbBar.xaml"
+licence = "MPL-2.0"
+
+[[file]]
+path = "crates/neodesk-explorer/src/clock.rs"
 licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/dialogs.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/display.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/fonts.rs"
 licence = "MIT"
 
 [[file]]
@@ -35,6 +92,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/jobs.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/layout_flyout.rs"
 licence = "MIT"
 
 [[file]]
@@ -58,6 +119,10 @@ path = "crates/neodesk-explorer/src/model.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/overflow.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/properties.rs"
 licence = "MIT"
 
@@ -67,6 +132,98 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/services.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/session.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Application/AppLifecycleHelper.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/MainPageViewModel.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/settings.rs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Settings/SettingsPage.xaml"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Settings/SettingsPage.xaml.cs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Settings/SettingsPageViewModel.cs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Settings/SettingsSearchIndexer.cs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Settings/SettingsSearchResult.cs"
+licence = "MPL-2.0"
+
+[[file]]
+path = "crates/neodesk-explorer/src/settings_pages.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Settings/GeneralPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Settings/AppearancePage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Settings/LayoutPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Settings/FoldersPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Settings/AdvancedPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Settings/GeneralViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Settings/AppearanceViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Settings/LayoutViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Settings/FoldersViewModel.cs"
 licence = "MIT"
 
 [[file]]
@@ -145,6 +302,16 @@ licence = "MIT"
 [[file.source]]
 upstream = "files-community/Files"
 revision = "802ee68"
+path = "src/Files.App/Services/DateTimeFormatter/SystemDateTimeFormatter.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Services/DateTimeFormatter/UniversalDateTimeFormatter.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
 path = "src/Files.App/Strings/en-US/Resources.resw"
 licence = "MIT"
 
@@ -167,6 +334,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/drives.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/filesystems.rs"
 licence = "MIT"
 
 [[file]]
@@ -227,6 +398,25 @@ path = "crates/neodesk-explorer-core/src/item.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/layouts.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Layout/LayoutPreferencesDatabase.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Layout/LayoutPreferencesDatabaseItem.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Helpers/Layout/LayoutPreferencesManager.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/lib.rs"
 licence = "MIT"
 
@@ -264,6 +454,10 @@ licence = "MIT"
 upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/Helpers/NaturalStringComparer.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/new_items.rs"
 licence = "MIT"
 
 [[file]]
@@ -380,6 +574,15 @@ path = "src/Files.App/Helpers/NaturalStringComparer.cs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/suggestions.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/trash.rs"
 licence = "MIT"
 
@@ -394,3 +597,203 @@ licence = "MIT"
 [[file]]
 path = "crates/neodesk-explorer-core/tests/operations.rs"
 licence = "MIT"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/16x16/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-100.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/16x16/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-100.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/16x16/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-100.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/20x20/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-125.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/20x20/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-125.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/20x20/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-125.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/24x24/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-150.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/24x24/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-150.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/24x24/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-150.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/32x32/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-200.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/32x32/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-200.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/32x32/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-200.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/64x64/actions/explorer-section-drives.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Drives.scale-400.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/64x64/actions/explorer-section-home.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Home.scale-400.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/64x64/actions/explorer-section-pinned.png"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/FluentIcons/SidebarSections/Pinned.scale-400.png"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-100-dark.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_100_ThemeDark.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-100-light.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_100_ThemeLight.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-200-dark.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_200_ThemeDark.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-200-light.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_200_ThemeLight.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-48-dark.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_48_ThemeDark.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[picture]]
+path = "crates/neodesk-explorer/icons/hicolor/scalable/actions/explorer-emptysidebar-48-light.svg"
+licence = "MIT"
+upstream = "files-community/Files"
+revision = "802ee68"
+source = "src/Files.App/Assets/Sidebar/EmptySidebar_48_ThemeLight.svg"
+notice = "LICENSE-MIT of the repository; none is given for the picture itself"
+
+[[font]]
+path = "crates/neodesk-explorer/fonts/selawk.ttf"
+licence = "OFL-1.1"
+upstream = "microsoft/Selawik"
+revision = "b65ff9c"
+source = "Selawik_Release.zip: selawk.ttf"
+notice = "crates/neodesk-explorer/fonts/OFL.txt and NOTICE.md"
+
+[[font]]
+path = "crates/neodesk-explorer/fonts/selawkb.ttf"
+licence = "OFL-1.1"
+upstream = "microsoft/Selawik"
+revision = "b65ff9c"
+source = "Selawik_Release.zip: selawkb.ttf"
+notice = "crates/neodesk-explorer/fonts/OFL.txt and NOTICE.md"
+
+[[font]]
+path = "crates/neodesk-explorer/fonts/selawkl.ttf"
+licence = "OFL-1.1"
+upstream = "microsoft/Selawik"
+revision = "b65ff9c"
+source = "Selawik_Release.zip: selawkl.ttf"
+notice = "crates/neodesk-explorer/fonts/OFL.txt and NOTICE.md"
+
+[[font]]
+path = "crates/neodesk-explorer/fonts/selawksb.ttf"
+licence = "OFL-1.1"
+upstream = "microsoft/Selawik"
+revision = "b65ff9c"
+source = "Selawik_Release.zip: selawksb.ttf"
+notice = "crates/neodesk-explorer/fonts/OFL.txt and NOTICE.md"

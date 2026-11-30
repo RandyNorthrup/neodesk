@@ -1201,6 +1201,8 @@ dependencies = [
  "neodesk-indexer",
  "neodesk-services",
  "nix",
+ "pango",
+ "pangocairo",
  "serde_json",
  "tempfile",
 ]
@@ -1210,12 +1212,14 @@ name = "neodesk-explorer-core"
 version = "0.1.0-dev.0"
 dependencies = [
  "gio",
+ "gio-unix",
  "glib",
  "icu_casemap",
  "icu_collator",
  "icu_properties",
  "neodesk-core",
  "neodesk-indexer",
+ "rusqlite",
  "rustix",
  "serde_json",
  "tempfile",

@@ -11,20 +11,21 @@ use std::rc::Rc;
 use futures_util::StreamExt;
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use neodesk_explorer_core::dates::{self, Moment};
+use neodesk_explorer_core::dates::Moment;
 use neodesk_explorer_core::drives::{self, DriveInfo};
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::properties::{self, Totals};
 use neodesk_explorer_core::size;
 
+use crate::clock::Clock;
+use crate::display;
 use crate::strings;
-use crate::views::SIZE_UNIT;
 
 const WIDTH: i32 = 420;
 const ICON: i32 = 48;
 
 fn long_size(bytes: u64) -> String {
-    size::long_size_string(i64::try_from(bytes).unwrap_or(i64::MAX), SIZE_UNIT)
+    size::long_size_string(i64::try_from(bytes).unwrap_or(i64::MAX), display::size_unit())
 }
 
 /// Show `value` in `shown`, named for a screen reader with what it is a value of.
@@ -40,7 +41,7 @@ fn grid_row(grid: &gtk::Grid, row: i32, label: &str, value: &str) -> gtk::Label 
     let shown = gtk::Label::new(Some(value));
     shown.set_xalign(0.0);
     shown.set_selectable(true);
-    shown.set_wrap(true);
+    crate::views::wraps(&shown);
     shown.set_hexpand(true);
     shown.add_css_class("explorer-property-value");
     set_value(&shown, label, value);
@@ -80,12 +81,49 @@ fn window_for(parent: &gtk::Window, title: &str) -> (gtk::Window, gtk::Box) {
     (window, content)
 }
 
+/// `content` in `window`, scrolled when it is taller than there is room for (a long location on a small screen), with
+/// `buttons` always below it.
+fn show_in(window: &gtk::Window, content: &gtk::Box, buttons: Option<&gtk::Box>) {
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .vexpand(true)
+        .child(content)
+        .build();
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    page.append(&scroller);
+    if let Some(buttons) = buttons {
+        page.append(buttons);
+    }
+    window.set_child(Some(&page));
+}
+
 /// A card of the page (Files' `GeneralPage.xaml`), at the end of `content`.
 fn card(content: &gtk::Box) -> gtk::Box {
     let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     card.add_css_class("explorer-properties-card");
     content.append(&card);
     card
+}
+
+/// The dates of `item`, kept true while `window` shows them (Files' `GeneralPage.xaml.cs` says them again every second).
+fn date_rows(window: &gtk::Window, grid: &gtk::Grid, item: &Item, next: &mut impl FnMut() -> i32) {
+    let now = Moment::now();
+    let clock = Clock::new();
+    for (label, value) in
+        [(strings::CREATED, item.created), (strings::MODIFIED, item.modified), (strings::ACCESSED, item.accessed)]
+    {
+        let Some(moment) = value.map(Moment::local) else { continue };
+        let shown = grid_row(grid, next(), label, &display::date(now, moment));
+        clock.keep(&shown, move |shown, now| {
+            let text = display::date(now, moment);
+            if shown.text() != text {
+                set_value(shown, label, &text);
+            }
+            Some(moment)
+        });
+    }
+    window.connect_map(move |_| clock.wake()); // it is kept with the window
 }
 
 /// Properties of `items` (one or more), over `parent`.
@@ -141,16 +179,7 @@ pub fn show_items(parent: &gtk::Window, items: &[Rc<Item>]) {
     let any_folder = items.iter().any(|i| i.is_dir);
     let contains = any_folder.then(|| grid_row(&grid, next(), strings::CONTAINS, ""));
     if items.len() == 1 {
-        let now = Moment::now();
-        for (label, value) in [
-            (strings::CREATED, first.created),
-            (strings::MODIFIED, first.modified),
-            (strings::ACCESSED, first.accessed),
-        ] {
-            if let Some(value) = value {
-                grid_row(&grid, next(), label, &dates::long_label(now, Moment::local(value)));
-            }
-        }
+        date_rows(&window, &grid, first, &mut next);
     }
     let facts = card(&content);
     facts.append(&grid);
@@ -162,8 +191,7 @@ pub fn show_items(parent: &gtk::Window, items: &[Rc<Item>]) {
     let cancel = gtk::Button::with_label(strings::CANCEL);
     buttons.append(&ok);
     buttons.append(&cancel);
-    content.append(&buttons);
-    window.set_child(Some(&content));
+    show_in(&window, &content, Some(&buttons));
     let (closing, error_parent) = (window.downgrade(), parent.downgrade());
     ok.connect_clicked(move |_| {
         let mut failed = Vec::new();
@@ -273,6 +301,6 @@ pub fn show_drive(parent: &gtk::Window, drive: &DriveInfo) {
         grid.attach(&bar, 0, 5, 2, 1);
     }
     card(&content).append(&grid);
-    window.set_child(Some(&content));
+    show_in(&window, &content, None);
     window.present();
 }

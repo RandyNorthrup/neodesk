@@ -10,32 +10,52 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use neodesk_explorer_core::dates::{self, Moment};
+use neodesk_explorer_core::dates::Moment;
 use neodesk_explorer_core::item::{Item, THUMBNAIL_ATTRIBUTES, thumbnail_path};
 use neodesk_explorer_core::options::SortOption;
-use neodesk_explorer_core::size::{self, SizeUnit};
+use neodesk_explorer_core::size;
 
+use crate::clock::{self, Clock};
 use crate::model::item_of;
 use crate::strings;
 
 /// Files' dimmed opacity for hidden items (`Constants.UI.DimItemOpacity`, VIEW-14).
 pub const DIM_OPACITY: f64 = 0.4;
-/// The Details icon size at Files' default "Medium" size (`LayoutSizeKindHelper`: 16/16/20/24/32).
-pub const DETAILS_ICON: i32 = 16;
-/// A Details row's height (Files' default, `GetDetailsViewRowHeight(DetailsViewSizeKind.Small)`).
-const DETAILS_ROW: i32 = 36;
-/// The Grid icon size at Files' default grid size.
-pub const GRID_ICON: i32 = 128;
+/// Files' Details sizes (`DetailsViewSizeKind`, VIEW-02), smallest first: the icon (`LayoutSizeKindHelper.GetIconSize`)
+/// and the row's height (`GetDetailsViewRowHeight`).
+pub const DETAILS_SIZES: [(i32, i32); 5] = [(16, 28), (16, 36), (20, 40), (24, 44), (32, 48)];
+/// Files' default Details size (`LayoutSettingsService.DetailsViewSize`: Small).
+pub const DETAILS_DEFAULT: usize = 1;
+/// Files' twelve Grid sizes (`GridViewSizeKind`, VIEW-05), smallest first: a tile's width (`GetGridViewItemWidth`); its
+/// picture is as high.
+pub const GRID_WIDTHS: [i32; 12] = [80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300];
+/// Files' default Grid size (`GridViewSizeKind.Large`).
+pub const GRID_DEFAULT: usize = 7;
+/// `GetIconSize` for the Grid: 96 at Small, 128 up to Large, 256 above.
+const GRID_ICONS: [(usize, i32); 2] = [(0, 96), (7, 128)];
+const GRID_ICON_LARGEST: i32 = 256;
+/// The picture's margin in a tile (`GridLayoutPage.xaml`'s `PictureBorder` Margin 12, at each side).
+const GRID_PICTURE_MARGINS: i32 = 24;
 const GRID_LABEL_LINES: i32 = 2;
-/// The least height a Details row has (a row is 32 px at the compact spacing, more at the others).
-pub const SMALLEST_ROW: i32 = 32;
-/// A Grid tile's width: Files' default (`GridViewSizeKind.Large`, `LayoutSizeKindHelper.GetGridViewItemWidth`); its
-/// picture is as high, its icon `GetIconSize`'s 128.
-pub const GRID_TILE_WIDTH: i32 = 220;
+/// The least height a Details row has (Compact's).
+pub const SMALLEST_ROW: i32 = DETAILS_SIZES[0].1;
+
+/// The Grid's tile width at size `size` (an index of [`GRID_WIDTHS`]).
+#[must_use]
+pub fn grid_width(size: usize) -> i32 {
+    GRID_WIDTHS[size.min(GRID_WIDTHS.len() - 1)]
+}
+
+/// The icon a Grid tile of size `size` shows: Files' icon size, made smaller where the picture's place is (its `Image`
+/// is `Stretch="Uniform"` within the tile less its margins).
+#[must_use]
+pub fn grid_icon(size: usize) -> i32 {
+    let wanted = GRID_ICONS.iter().find(|(upto, _)| size <= *upto).map_or(GRID_ICON_LARGEST, |(_, icon)| *icon);
+    wanted.min(grid_width(size) - GRID_PICTURE_MARGINS)
+}
+
 /// The width the Grid is taken to have before it is sized.
 const GRID_WIDTH_UNSIZED: i32 = 1024;
-/// The size unit Files shows by default (Settings › Files & folders: binary).
-pub const SIZE_UNIT: SizeUnit = SizeUnit::Binary;
 
 /// Which columns a folder shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,20 +77,36 @@ pub struct Column {
     pub sort: SortOption,
     /// The text of a cell.
     pub text: fn(&Item, Moment) -> String,
+    /// The moment a cell's text is of (Unix seconds), for a column of dates.
+    pub when: Option<fn(&Item) -> Option<i64>>,
     /// Whether it takes the spare width.
     pub expand: bool,
     /// Its width at first.
     pub width: i32,
 }
 
+/// Wrap `label`, at any character if it must (a name or a path may be one long word), and never show a character it
+/// does not have: Pango would end the line with a hyphen.
+pub fn wraps(label: &gtk::Label) {
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    let attributes = gtk::pango::AttrList::new();
+    attributes.insert(gtk::pango::AttrInt::new_insert_hyphens(false));
+    label.set_attributes(Some(&attributes));
+}
+
 fn date(value: Option<i64>, now: Moment) -> String {
-    value.map(|v| dates::short_label(now, Moment::local(v))).unwrap_or_default()
+    value.map(|v| crate::display::date(now, Moment::local(v))).unwrap_or_default()
 }
 
 /// Files' Size column: empty for folders.
 #[must_use]
 pub fn size_text(item: &Item) -> String {
-    if item.is_dir { String::new() } else { size::size_string(i64::try_from(item.size).unwrap_or(i64::MAX), SIZE_UNIT) }
+    if item.is_dir {
+        String::new()
+    } else {
+        size::size_string(i64::try_from(item.size).unwrap_or(i64::MAX), crate::display::size_unit())
+    }
 }
 
 const NAME_WIDTH: i32 = 280;
@@ -85,7 +121,8 @@ pub fn columns(kind: Columns) -> Vec<Column> {
     let name = Column {
         title: strings::NAME,
         sort: SortOption::Name,
-        text: |i, _| i.name.clone(),
+        text: |i, _| crate::display::name(i),
+        when: None,
         expand: true,
         width: NAME_WIDTH,
     };
@@ -93,6 +130,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
         title: strings::DATE_MODIFIED,
         sort: SortOption::DateModified,
         text: |i, now| date(i.modified, now),
+        when: Some(|i| i.modified),
         expand: false,
         width: DATE_WIDTH,
     };
@@ -100,6 +138,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
         title: strings::TYPE,
         sort: SortOption::FileType,
         text: |i, _| i.type_name.clone(),
+        when: None,
         expand: false,
         width: TYPE_WIDTH,
     };
@@ -107,6 +146,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
         title: strings::SIZE,
         sort: SortOption::Size,
         text: |i, _| size_text(i),
+        when: None,
         expand: false,
         width: SIZE_WIDTH,
     };
@@ -118,6 +158,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
                 title: strings::ORIGINAL_PATH,
                 sort: SortOption::OriginalFolder,
                 text: |i, _| i.trash.as_ref().map(|t| parent_of(&t.original_path)).unwrap_or_default(),
+                when: None,
                 expand: false,
                 width: PATH_WIDTH,
             },
@@ -125,6 +166,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
                 title: strings::DATE_DELETED,
                 sort: SortOption::DateDeleted,
                 text: |i, now| date(i.trash.as_ref().and_then(|t| t.deleted), now),
+                when: Some(|i| i.trash.as_ref().and_then(|t| t.deleted)),
                 expand: false,
                 width: DATE_WIDTH,
             },
@@ -137,6 +179,7 @@ pub fn columns(kind: Columns) -> Vec<Column> {
                 title: strings::PATH,
                 sort: SortOption::Path,
                 text: |i, _| i.location.clone(),
+                when: None,
                 expand: false,
                 width: PATH_WIDTH,
             },
@@ -151,16 +194,32 @@ fn parent_of(path: &str) -> String {
     std::path::Path::new(path).parent().map(|p| p.display().to_string()).unwrap_or_default()
 }
 
-/// The icon to show for `item`: its cached thumbnail when asked for one (Grid), else its theme icon.
+/// The theme icon of `item`: a user's own folder's (Documents, Downloads …) for one, as in Windows, else its type's.
 #[must_use]
 pub fn icon_for(item: &Item) -> gio::Icon {
-    let mut names: Vec<&str> = item.icon_names.iter().map(String::as_str).collect();
+    // the user's own folders have their own icons in the list too, as Windows' shell gives Files them
+    let special = item.is_dir.then(|| crate::icons::special_folder_icon(item.target_uri.as_ref().unwrap_or(&item.uri)));
+    let mut names: Vec<&str> = special.flatten().into_iter().collect();
+    names.extend(item.icon_names.iter().map(String::as_str));
     names.push(if item.is_dir { "folder" } else { "text-x-generic" });
     gio::ThemedIcon::from_names(&names).upcast()
 }
 
+/// A primary click on a row or tile, let go (Files' `FileList_ItemTapped`).
+#[derive(Debug, Clone, Copy)]
+pub struct Tap {
+    /// On the item's name (Files' `ItemName` text): a second, slow click there renames it (VIEW-18).
+    pub on_name: bool,
+    /// With a finger (`PointerDeviceType.Touch`), not a mouse or pen (VIEW-19).
+    pub touch: bool,
+    /// With Ctrl or Shift held: the click only selects.
+    pub modified: bool,
+}
+
 /// What a bound row needs from its owner.
 pub trait RowHost: 'static {
+    /// Keeps the dates shown true.
+    fn clock(&self) -> Rc<Clock>;
     /// The URI being renamed in place, if any.
     fn renaming(&self) -> Option<String>;
     /// The new name typed for `item` (None: renaming was cancelled). `by_key`: Enter or Escape ended it, so the items
@@ -170,13 +229,30 @@ pub trait RowHost: 'static {
     fn row_menu(&self, position: u32, widget: &gtk::Widget, x: f64, y: f64);
     /// A middle click on the row at `position`.
     fn row_middle(&self, position: u32);
+    /// A primary click on the row at `position` was let go.
+    fn row_tapped(&self, position: u32, tap: Tap);
+    /// The second press of a double click on the row at `position` (`touch`: with a finger). True when the item was
+    /// opened by the first click already (VIEW-19), so the double click must not open it again.
+    fn row_double_pressed(&self, position: u32, touch: bool) -> bool;
 }
 
 fn bound_item(list_item: &gtk::ListItem) -> Option<Rc<Item>> {
     list_item.item().as_ref().and_then(item_of)
 }
 
-fn row_gestures<H: RowHost>(widget: &gtk::Widget, list_item: &gtk::ListItem, host: &std::rc::Weak<H>) {
+/// Whether the event `gesture` is handling comes from a touchscreen.
+fn by_touch(gesture: &gtk::GestureClick) -> bool {
+    gesture.current_event_device().is_some_and(|device| device.source() == gtk::gdk::InputSource::Touchscreen)
+}
+
+/// The gestures of a row's (or tile's) `widget`: its menu, the middle click, and the primary click Files' layouts
+/// read (`FileList_ItemTapped`, `FileList_DoubleTapped`); `name` is the item's name, where a slow second click renames.
+fn row_gestures<H: RowHost>(
+    widget: &gtk::Widget,
+    list_item: &gtk::ListItem,
+    host: &std::rc::Weak<H>,
+    name: Option<&gtk::Label>,
+) {
     let secondary = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
     let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
     let target = widget.downgrade();
@@ -196,17 +272,87 @@ fn row_gestures<H: RowHost>(widget: &gtk::Widget, list_item: &gtk::ListItem, hos
         }
     });
     widget.add_controller(middle);
+    // Before the list's own click (the list item, an ancestor): it selects as the button is let go, after this.
+    let primary = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
+    let (weak_item, weak_host) = (list_item.downgrade(), host.clone());
+    primary.connect_pressed(move |gesture, presses, _, _| {
+        if presses == 2
+            && let (Some(item), Some(host)) = (weak_item.upgrade(), weak_host.upgrade())
+            && host.row_double_pressed(item.position(), by_touch(gesture))
+        {
+            gesture.set_state(gtk::EventSequenceState::Claimed); // the list must not open it a second time
+        }
+    });
+    let (weak_item, weak_host, target) = (list_item.downgrade(), host.clone(), widget.downgrade());
+    let name = name.map(gtk::Label::downgrade);
+    primary.connect_released(move |gesture, presses, x, y| {
+        let (Some(item), Some(host), Some(target)) = (weak_item.upgrade(), weak_host.upgrade(), target.upgrade())
+        else {
+            return;
+        };
+        if presses != 1 {
+            return;
+        }
+        let picked = target.pick(x, y, gtk::PickFlags::DEFAULT);
+        let on_name = name.as_ref().and_then(glib::WeakRef::upgrade).is_some_and(|name| {
+            picked.is_some_and(|p| p == name.clone().upcast::<gtk::Widget>() || p.is_ancestor(&name))
+        });
+        let modified = gesture
+            .current_event_state()
+            .intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK);
+        host.row_tapped(item.position(), Tap { on_name, touch: by_touch(gesture), modified });
+    });
+    widget.add_controller(primary);
 }
 
-/// The Name cell: icon and name (or the rename box).
-fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItemFactory {
+/// Files' shortcut arrow (`ShortcutGlyphElement`, `App.ThemedIcons.Shortcut`): 10 px at the icon's bottom left in
+/// Details; in Grid 16 px (its 12 px icon in a 16 px `Viewbox`), 14 in from the picture's square's bottom left.
+const DETAILS_ARROW: (i32, i32) = (10, 0);
+const GRID_ARROW: (i32, i32) = (16, 14);
+
+/// Whether `item` is a shortcut (VIEW-25, `ListedItem.IsShortcut`): a symbolic link, or a launcher (a `.desktop`
+/// file, Windows' `.lnk`: OPS-08, Q15).
+#[must_use]
+pub fn is_shortcut(item: &Item) -> bool {
+    item.is_symlink || gio::content_type_is_a(&item.content_type, "application/x-desktop")
+}
+
+/// `picture` with the shortcut arrow over it (`(size, inset)`), shown for a shortcut only.
+fn with_arrow(picture: &gtk::Image, (size, inset): (i32, i32)) -> gtk::Overlay {
+    let arrow = gtk::Image::from_icon_name(&crate::icons::layered("Shortcut"));
+    arrow.set_pixel_size(size);
+    arrow.set_halign(gtk::Align::Start);
+    arrow.set_valign(gtk::Align::End);
+    arrow.set_margin_start(inset);
+    arrow.set_margin_bottom(inset);
+    arrow.set_can_target(false);
+    arrow.set_visible(false);
+    arrow.add_css_class("explorer-shortcut-arrow");
+    // as large as the picture (Details' IconBox), so the arrow is at its corner, not the row's
+    let overlay = gtk::Overlay::builder().child(picture).valign(gtk::Align::Center).build();
+    overlay.add_overlay(&arrow);
+    overlay
+}
+
+/// The picture of an item's overlay, and its arrow, shown when `item` is a shortcut.
+fn picture_of(overlay: &gtk::Overlay, item: &Item) -> Option<gtk::Image> {
+    if let Some(arrow) =
+        overlay.last_child().and_downcast::<gtk::Image>().filter(|a| a.has_css_class("explorer-shortcut-arrow"))
+    {
+        arrow.set_visible(is_shortcut(item));
+    }
+    overlay.child().and_downcast::<gtk::Image>()
+}
+
+/// The Name cell: icon and name (or the rename box), with the icon and row height of the Details size.
+fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(host);
     factory.connect_setup(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         cell.add_css_class("explorer-name-cell");
-        cell.set_size_request(-1, DETAILS_ROW);
+        cell.set_size_request(-1, row_height);
         let image = gtk::Image::new();
         image.set_pixel_size(icon_size);
         image.add_css_class("explorer-item-icon");
@@ -214,9 +360,9 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
         label.set_hexpand(true);
         label.set_xalign(0.0);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        cell.append(&image);
+        cell.append(&with_arrow(&image, DETAILS_ARROW));
         cell.append(&label);
-        row_gestures(cell.upcast_ref(), list_item, &weak);
+        row_gestures(cell.upcast_ref(), list_item, &weak, Some(&label));
         list_item.set_child(Some(&cell));
     });
     let weak = Rc::downgrade(host);
@@ -225,17 +371,13 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32) -> gtk::SignalListItem
         let (Some(item), Some(cell)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Box>()) else {
             return;
         };
-        let Some(image) = cell.first_child().and_downcast::<gtk::Image>() else { return };
-        let Some(label) = image.next_sibling().and_downcast::<gtk::Label>() else { return };
+        let Some(overlay) = cell.first_child().and_downcast::<gtk::Overlay>() else { return };
+        let Some(image) = picture_of(&overlay, &item) else { return };
+        let Some(label) = overlay.next_sibling().and_downcast::<gtk::Label>() else { return };
         image.set_from_gicon(&icon_for(&item));
-        if item.is_symlink {
-            image.add_css_class("explorer-shortcut");
-        } else {
-            image.remove_css_class("explorer-shortcut");
-        }
-        label.set_text(&item.name);
+        label.set_text(&crate::display::name(&item));
         cell.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
-        list_item.set_accessible_label(&item.name);
+        list_item.set_accessible_label(&crate::display::name(&item));
         rename_in_place(&label, list_item, &weak, &item);
     });
     factory
@@ -317,67 +459,110 @@ fn rename_entry<H: RowHost>(label: &gtk::Label, list_item: &gtk::ListItem, host:
 fn text_factory<H: RowHost>(
     host: &Rc<H>,
     text: fn(&Item, Moment) -> String,
-    numeric: bool,
+    when: Option<fn(&Item) -> Option<i64>>,
 ) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(host);
+    let clock = host.clock();
     factory.connect_setup(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let label = gtk::Label::new(None);
-        label.set_xalign(if numeric { 1.0 } else { 0.0 });
+        label.set_xalign(0.0); // Files' columns all are, sizes too (DetailsLayoutRowPanel.cs: a TextBlock's default)
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.add_css_class("explorer-detail-cell");
-        row_gestures(label.upcast_ref(), list_item, &weak);
+        row_gestures(label.upcast_ref(), list_item, &weak, None);
         list_item.set_child(Some(&label));
+        if let Some(when) = when {
+            let weak_item = list_item.downgrade();
+            clock.keep(&label, move |label, now| {
+                let item = weak_item.upgrade().as_ref().and_then(bound_item)?;
+                clock::say(label, &text(&item, now));
+                when(&item).map(Moment::local)
+            });
+        }
     });
+    let clock = host.clock();
     factory.connect_bind(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let (Some(item), Some(label)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Label>()) else {
             return;
         };
         label.set_text(&text(&item, Moment::now()));
+        if when.is_some() {
+            clock.wake();
+        }
         label.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
     });
     factory
 }
 
-/// A Details view over `selection` with the columns of `kind`; header clicks only report (the model sorts).
+/// A Details view over `selection` with the columns of `kind`, at the Details size `size` (an index of
+/// [`DETAILS_SIZES`]); header clicks only report (the model sorts).
 pub fn details<H: RowHost>(
     host: &Rc<H>,
     selection: &gtk::MultiSelection,
     kind: Columns,
+    size: usize,
 ) -> (gtk::ColumnView, Vec<(gtk::ColumnViewColumn, SortOption)>) {
+    let (icon, row) = DETAILS_SIZES[size.min(DETAILS_SIZES.len() - 1)];
     let view = gtk::ColumnView::new(Some(selection.clone()));
     view.add_css_class("explorer-details");
     view.set_reorderable(true);
     view.set_show_column_separators(false);
     view.set_show_row_separators(false);
+    view.set_enable_rubberband(true); // RectangleSelection (VIEW-17)
     view.update_property(&[gtk::accessible::Property::Label(strings::DETAILS)]);
     let mut made = Vec::new();
-    for (index, column) in columns(kind).into_iter().enumerate() {
-        let factory = if index == 0 {
-            name_factory(host, DETAILS_ICON)
-        } else {
-            text_factory(host, column.text, column.sort == SortOption::Size)
-        };
+    let shown = crate::display::now();
+    let (dates, types, sizes) = shown.columns;
+    let wanted = |column: &Column| match column.sort {
+        SortOption::DateModified => dates,
+        SortOption::FileType => types,
+        SortOption::Size => sizes,
+        _ => true,
+    };
+    for (index, column) in columns(kind).into_iter().filter(wanted).enumerate() {
+        let factory =
+            if index == 0 { name_factory(host, icon, row) } else { text_factory(host, column.text, column.when) };
         let made_column = gtk::ColumnViewColumn::new(Some(column.title), Some(factory));
         made_column.set_resizable(true);
-        made_column.set_expand(column.expand);
-        made_column.set_fixed_width(column.width);
+        // fitted, a column is as wide as what it shows (-1: its content's width), the name's too
+        made_column.set_expand(column.expand && !shown.fit_columns);
+        made_column.set_fixed_width(if shown.fit_columns { -1 } else { column.width });
         // A sorter makes the header clickable; the order itself is Files' and comes from the model.
         made_column.set_sorter(Some(&gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal)));
         view.append_column(&made_column);
         made.push((made_column, column.sort));
     }
+    titles_fill_their_headers(&view);
     (view, made)
 }
+
+/// `DataGridHeader.xaml`: a column's title takes the header's width (its `*` column) and the sort caret its end (an
+/// `Auto` column). GTK's column title packs its text and caret together at the start, the caret touching the text.
+fn titles_fill_their_headers(view: &gtk::ColumnView) {
+    let Some(header) = view.first_child() else { return };
+    for title in std::iter::successors(header.first_child(), gtk::Widget::next_sibling) {
+        let Some(row) = title.first_child() else { continue };
+        for part in std::iter::successors(row.first_child(), gtk::Widget::next_sibling) {
+            part.set_hexpand(part.css_name() != SORT_CARET);
+            // the title at the start of the width it now takes, as the header's TextBlock is
+            if let Some(label) = part.downcast_ref::<gtk::Label>() {
+                label.set_xalign(0.0);
+            }
+        }
+    }
+}
+
+/// GTK's name for a column title's sort caret.
+const SORT_CARET: &str = "sort-indicator";
 
 /// The most Grid columns `width` holds. GTK keeps 30 rows of `max_columns` tiles made around the visible place whatever
 /// the real number of columns, so this must be a real bound: unbounded, the Grid made a tile for every item of a
 /// 10 000-item folder (each announced to screen readers, which took minutes).
 #[must_use]
-pub fn columns_that_fit(width: i32) -> u32 {
-    u32::try_from(width / GRID_TILE_WIDTH).unwrap_or(1).max(1)
+pub fn columns_that_fit(width: i32, tile: i32) -> u32 {
+    u32::try_from(width / tile.max(1)).unwrap_or(1).max(1)
 }
 
 /// Put `item`'s cached thumbnail, if it has one, in place of its icon, once it is found (by then the tile may show
@@ -400,31 +585,31 @@ fn show_thumbnail(image: &gtk::Image, list_item: &gtk::ListItem, item: &Rc<Item>
     );
 }
 
-/// A Grid view over `selection`.
-pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::GridView {
+/// A Grid view over `selection`, at the Grid size `size` (an index of [`GRID_WIDTHS`]).
+pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usize) -> gtk::GridView {
+    let (width, icon) = (grid_width(size), grid_icon(size));
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(host);
     factory.connect_setup(move |_, object| {
         let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
         let tile = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tile.add_css_class("explorer-grid-tile");
-        tile.set_size_request(GRID_TILE_WIDTH, -1);
+        tile.set_size_request(width, -1);
         tile.set_halign(gtk::Align::Center);
         let image = gtk::Image::new();
-        image.set_pixel_size(GRID_ICON);
+        image.set_pixel_size(icon);
         image.add_css_class("explorer-grid-picture");
-        image.set_size_request(GRID_TILE_WIDTH, GRID_TILE_WIDTH); // with its margin (`explorer.css`)
+        image.set_size_request(width, width); // with its margin (`explorer.css`)
         let label = gtk::Label::new(None);
-        label.set_wrap(true);
-        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        wraps(&label);
         label.set_lines(GRID_LABEL_LINES);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.set_justify(gtk::Justification::Center);
         label.set_valign(gtk::Align::Start);
         label.add_css_class("explorer-grid-name");
-        tile.append(&image);
+        tile.append(&with_arrow(&image, GRID_ARROW));
         tile.append(&label);
-        row_gestures(tile.upcast_ref(), list_item, &weak);
+        row_gestures(tile.upcast_ref(), list_item, &weak, Some(&label));
         list_item.set_child(Some(&tile));
     });
     let weak = Rc::downgrade(host);
@@ -433,20 +618,22 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection) -> gtk::G
         let (Some(item), Some(tile)) = (bound_item(list_item), list_item.child().and_downcast::<gtk::Box>()) else {
             return;
         };
-        let Some(image) = tile.first_child().and_downcast::<gtk::Image>() else { return };
-        let Some(label) = image.next_sibling().and_downcast::<gtk::Label>() else { return };
+        let Some(overlay) = tile.first_child().and_downcast::<gtk::Overlay>() else { return };
+        let Some(image) = picture_of(&overlay, &item) else { return };
+        let Some(label) = overlay.next_sibling().and_downcast::<gtk::Label>() else { return };
         image.set_from_gicon(&icon_for(&item));
-        if !item.is_dir {
+        if !item.is_dir && crate::display::thumbnails() {
             show_thumbnail(&image, list_item, &item);
         }
-        label.set_text(&item.name);
+        label.set_text(&crate::display::name(&item));
         tile.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
-        list_item.set_accessible_label(&item.name);
+        list_item.set_accessible_label(&crate::display::name(&item));
         rename_in_place(&label, list_item, &weak, &item);
     });
     let view = gtk::GridView::new(Some(selection.clone()), Some(factory));
     view.add_css_class("explorer-grid");
-    view.set_max_columns(columns_that_fit(GRID_WIDTH_UNSIZED)); // until it is sized (Tab::fit_columns)
+    view.set_enable_rubberband(true); // RectangleSelection (VIEW-17)
+    view.set_max_columns(columns_that_fit(GRID_WIDTH_UNSIZED, width)); // until it is sized (Tab::fit_columns)
     view.update_property(&[gtk::accessible::Property::Label(strings::GRID)]);
     view
 }
@@ -462,5 +649,19 @@ mod tests {
         assert_eq!(titles(Columns::RecycleBin), ["Name", "Original path", "Date deleted", "Type", "Size"]);
         assert_eq!(titles(Columns::Search), ["Name", "Path", "Date modified", "Type", "Size"]);
         assert_eq!(parent_of("/home/u/a.txt"), "/home/u");
+    }
+
+    #[test]
+    fn the_sizes_are_files() {
+        // LayoutSizeKindHelper: Details icons 16/16/20/24/32 on rows 28/36/40/44/48
+        assert_eq!(DETAILS_SIZES.map(|(icon, _)| icon), [16, 16, 20, 24, 32]);
+        assert_eq!(DETAILS_SIZES.map(|(_, row)| row), [28, 36, 40, 44, 48]);
+        // Grid: tiles 80 to 300 by 20; icons 96, 128 up to Large, 256 above, within the tile less its margins
+        assert_eq!((grid_width(0), grid_width(7), grid_width(11)), (80, 220, 300));
+        let icons: Vec<i32> = (0..GRID_WIDTHS.len()).map(grid_icon).collect();
+        assert_eq!(icons, [56, 76, 96, 116, 128, 128, 128, 128, 216, 236, 256, 256]);
+        assert_eq!((DETAILS_SIZES[DETAILS_DEFAULT], grid_width(GRID_DEFAULT)), ((16, 36), 220));
+        assert_eq!(columns_that_fit(1000, 220), 4);
+        assert_eq!(columns_that_fit(50, 220), 1);
     }
 }

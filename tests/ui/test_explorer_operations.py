@@ -18,7 +18,7 @@ import pytest
 from tests.ui import explorer_driver, fuse_stick
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.shell_driver import wait_for
-from tests.ui.test_explorer import gio, row, select, wait_title
+from tests.ui.test_explorer import delete_box, focused, gio, row, select, wait_title
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -37,6 +37,7 @@ STICK_SECONDS = 240 * MIB  # some twenty seconds of it: a copy that is let go to
 STICK_FILES = 2000
 TEMPORARY_PREFIX = ".explorer-part-"  # copy.rs: a file being copied
 UNSHARE = shutil.which("unshare") or "/usr/bin/unshare"
+DIALOG_STOPS = 12  # more than a dialog has
 DIALOG_TIMEOUT_S = 30.0
 COPY_TIMEOUT_S = 120.0
 
@@ -81,6 +82,70 @@ def test_a_copy_asks_about_clashes_shows_in_the_status_center_and_is_undone(tmp_
         assert explorer.wait(lambda: any(t == "Delete items" for t in explorer.titles()), DIALOG_TIMEOUT_S)
         explorer.key("Return")
         assert explorer.wait(lambda: sorted(p.name for p in dest.iterdir()) == ["file-001.txt"], COPY_TIMEOUT_S)
+
+
+def tab_to_control(explorer: Explorer, name: str) -> None:
+    """Tab to the control called ``name`` in a dialog."""
+    for _ in range(DIALOG_STOPS):
+        if focused(explorer)[1] == name:
+            return
+        explorer.key("Tab")
+    msg = f"Tab does not reach {name}: {focused(explorer)}"
+    raise AssertionError(msg)
+
+
+def test_undoing_a_copy_can_recycle_the_copies(tmp_path: Path) -> None:
+    """Files' prompt ticks "Permanently delete"; what is unticked goes to the Recycle Bin (FilesystemHelpers.cs)."""
+    with running(tmp_path, prepare=batch, gvfs=True) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        select(explorer, "notes")
+        explorer.key("c", "ctrl")
+        explorer.go(documents / "dest")
+        wait_title(explorer, "dest")
+        explorer.key("v", "ctrl")
+        copy = documents / "dest" / "notes.md"
+        assert explorer.wait(copy.exists)
+        assert explorer.wait(lambda: row(explorer, "notes.md") is not None)
+        explorer.key("z", "ctrl")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+        ticked = [
+            n["checked"] for n in explorer.shell.tree() if (n["name"], n["role"]) == ("Permanently delete", "check box")
+        ]
+        assert ticked == [True], "as in Files"
+        tab_to_control(explorer, "Permanently delete")
+        explorer.key("space")
+        assert explorer.wait(
+            lambda: any(
+                (n["name"], n["role"], n["checked"]) == ("Permanently delete", "check box", False)
+                for n in explorer.shell.tree()
+            )
+        )
+        tab_to_control(explorer, "Delete")
+        explorer.key("Return")
+        assert explorer.wait(lambda: not copy.exists())
+        assert explorer.wait(lambda: str(copy) in gio(explorer, "trash", "--list")), "it is in the Recycle Bin"
+
+
+def test_where_there_is_no_bin_the_prompt_says_so(tmp_path: Path) -> None:
+    """In the Recycle Bin itself: "Permanently delete" is ticked and cannot be unticked (Files: canBeSentToBin)."""
+    with running(tmp_path, gvfs=True) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        select(explorer, "notes")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+        explorer.key("Return")
+        assert explorer.wait(lambda: not (explorer.home / "Documents" / "notes.md").exists())
+        explorer.go("Recycle Bin")
+        wait_title(explorer, "Recycle Bin")
+        assert explorer.wait(lambda: row(explorer, "notes.md") is not None)
+        select(explorer, "notes")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+
+        assert explorer.wait(lambda: delete_box(explorer) == (False, True)), "ticked, and cannot be unticked"
 
 
 def load(home: Path) -> None:
@@ -199,9 +264,12 @@ def on_a_stick(stick: Path, pull: Path) -> list[str]:
 
 @contextlib.contextmanager
 def with_a_stick(
-    tmp_path: Path, payload: Callable[[Path], None], *, gvfs: bool = False
+    tmp_path: Path, payload: Callable[[Path], None], *, gvfs: bool = False, kind: str = "fuse"
 ) -> Iterator[tuple[Explorer, Path, Path]]:
-    """File Explorer with a stick (yielded with what pulls it out), ``payload`` copied and being pasted on it."""
+    """File Explorer with a stick (yielded with what pulls it out), ``payload`` copied and being pasted on it.
+
+    ``kind`` is the stick's type in the mount table: "fuse.vfat" makes it a FAT drive.
+    """
     stick, pull = tmp_path / "media" / "stick", tmp_path / "pull"
     stick.mkdir(parents=True)
 
@@ -209,7 +277,8 @@ def with_a_stick(
         payload(home / "Documents")
 
     try:
-        with running(tmp_path, prepare=put, command=on_a_stick(stick, pull), gvfs=gvfs) as explorer:
+        env = {fuse_stick.KIND: kind}
+        with running(tmp_path, prepare=put, command=on_a_stick(stick, pull), gvfs=gvfs, extra_env=env) as explorer:
             explorer.go(explorer.home / "Documents")
             wait_title(explorer, "Documents")
             select(explorer, "payload")
@@ -221,6 +290,68 @@ def with_a_stick(
     finally:
         pull.touch()  # the stick's process ends
         wait_for(lambda: not stick.exists(), DIALOG_TIMEOUT_S)
+
+
+FAT_LARGEST = 2**32 - 1  # filesystems.rs: four gibibytes less a byte
+
+
+def too_large_for_fat(documents: Path) -> None:
+    folder = documents / "payload"
+    folder.mkdir()
+    with (folder / "film.bin").open("wb") as out:
+        out.truncate(FAT_LARGEST + 1)  # sparse: nothing is written until it is copied
+    (folder / "note.txt").write_text("small\n", encoding="utf-8")
+
+
+def test_a_file_too_large_for_a_fat_drive_is_listed(tmp_path: Path) -> None:
+    """OPS-14: FileTooLargeDialog lists what FAT cannot hold; the rest is copied."""
+    with with_a_stick(tmp_path, too_large_for_fat, kind="fuse.vfat") as (explorer, stick, _pull):
+        title = "The following items are too large to be copied to this drive"
+        assert explorer.wait(lambda: title in explorer.titles(), COPY_TIMEOUT_S), explorer.titles()
+        payload = explorer.home / "Documents" / "payload"
+        assert explorer.has(str(payload / "film.bin")), "the file is listed by its path"
+        assert not explorer.has(str(payload / "note.txt")), "only what is too large"
+        explorer.key("Return")
+        assert explorer.wait(lambda: title not in explorer.titles())
+        explorer.go(stick / "payload")  # the stick is File Explorer's alone (its mount namespace)
+        wait_title(explorer, "payload")
+        assert explorer.wait(lambda: row(explorer, "note.txt") is not None), "the rest is copied"
+        assert row(explorer, "film.bin") is None
+
+
+def one_folder(documents: Path) -> None:
+    (documents / "payload").mkdir()
+    (documents / "payload" / "inside.txt").write_text("x\n", encoding="utf-8")
+
+
+def rename_to(explorer: Explorer, name: str, typed: str) -> None:
+    select(explorer, name)
+    explorer.key("F2")
+    assert explorer.wait(lambda: explorer.editing(name))
+    explorer.key("a", "ctrl")
+    explorer.type(typed)
+    explorer.key("Return")
+
+
+def test_windows_names_only_on_windows_drives(tmp_path: Path) -> None:
+    """OPS-12: "a:b" is a name on a Linux drive; on a FAT one Files' rule refuses it."""
+    with with_a_stick(tmp_path, one_folder, kind="fuse.vfat") as (explorer, stick, _pull):
+        assert explorer.wait(lambda: status_center_says(explorer, 'Copied 1 item to "stick"'), COPY_TIMEOUT_S)
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not explorer.has("Clear completed")), "the status center closes"
+        explorer.go(stick)
+        wait_title(explorer, "stick")
+        assert explorer.wait(lambda: row(explorer, "payload") is not None)
+        rename_to(explorer, "payload", "a:b")
+        said = "The name must not contain the following characters"
+        assert explorer.wait(lambda: any(said in str(n["name"]) for n in explorer.shell.tree()), DIALOG_TIMEOUT_S)
+        explorer.key("Return")
+        assert explorer.wait(lambda: row(explorer, "payload") is not None), "not renamed"
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        rename_to(explorer, "payload", "a:b")
+        assert explorer.wait((documents / "a:b").exists), "a Linux drive takes it"
 
 
 def small_files(documents: Path) -> None:
@@ -252,6 +383,23 @@ def test_a_drive_pulled_during_a_copy_is_told(tmp_path: Path, payload: Callable[
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the window still works"
+
+
+def test_what_the_recycle_bin_refuses_is_offered_to_be_deleted(tmp_path: Path) -> None:
+    """A drive that looks as if it had a Recycle Bin, and has none: nothing is deleted without asking again."""
+    with with_a_stick(tmp_path, small_files) as (explorer, stick, _pull):
+        assert explorer.wait(lambda: status_center_says(explorer, 'Copied 1 item to "stick"'), COPY_TIMEOUT_S)
+        explorer.key("Escape")
+        explorer.go(stick)
+        wait_title(explorer, "stick")
+        select(explorer, "payload")
+        explorer.key("Delete")
+        assert explorer.wait(lambda: "Delete item" in explorer.titles(), DIALOG_TIMEOUT_S)
+        explorer.key("Return")
+        offered = explorer.wait(lambda: "Delete permanently" in explorer.titles(), DIALOG_TIMEOUT_S)
+        assert offered, "it is offered to be deleted permanently"
+        explorer.key("Return")
+        assert explorer.wait(lambda: row(explorer, "payload") is None, DIALOG_TIMEOUT_S), "and is"
 
 
 def test_gvfs_killed_during_a_copy_leaves_the_copy_and_the_window_working(tmp_path: Path) -> None:

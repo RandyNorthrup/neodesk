@@ -9,6 +9,7 @@ accessibility tree, the screen and the files.
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -42,6 +43,7 @@ ATSPI_CLI = Path(__file__).with_name("atspi_cli.py")
 TYPE_AHEAD_S = 1.1
 REQUEST_TIMEOUT_S = 10.0
 GDBUS_TIMEOUT_S = 10.0
+COMPLAINT = re.compile(r"(Gtk|GLib|GLib-GObject|GLib-GIO)-(WARNING|CRITICAL|ERROR)")
 FIXTURE = {
     "Documents/report.txt": "quarterly report\n",
     "Documents/notes.md": "# notes\n",
@@ -223,6 +225,9 @@ def explorer_built() -> None:
     )
 
 
+FIRST_RUN_DONE = Path("neodesk/explorer/first-run-done")  # in XDG_DATA_HOME (the test's "data")
+
+
 def lay_out_home(home: Path, files: dict[str, str] | None = None) -> None:
     """The fixture tree in ``home``."""
     for relative, text in (files if files is not None else FIXTURE).items():
@@ -268,15 +273,23 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
     command: list[str] | None = None,
     sway_config: str = SWAY_CONFIG,
     apps: dict[str, str] | None = None,
+    services: Callable[[dict[str, str]], list[subprocess.Popen[bytes]]] | None = None,
+    run_launched: bool = False,
+    first_run: bool = False,
 ) -> Iterator[Explorer]:
     """Start File Explorer in a headless Sway with the fixture tree in its home (and a window, unless not asked).
 
-    With ``gvfs``, a private GVfs runs on the session's bus first, as in the real session, for the Recycle Bin.
+    With ``gvfs``, a private GVfs runs on the session's bus first, as in the real session, for the Recycle Bin;
+    ``services`` starts other stand-ins there first (given the session's environment), stopped as GVfs is.
     ``command`` runs File Explorer another way (inside a private mount namespace).
     """
     home = tmp_path / "home"
     home.mkdir(parents=True, exist_ok=True)
     lay_out_home(home, files)
+    if not first_run:  # File Explorer's first run pins the default folders (FIRST-01): a scenario pins what it needs
+        done = tmp_path / "data" / FIRST_RUN_DONE
+        done.parent.mkdir(parents=True, exist_ok=True)
+        done.touch()
     if prepare is not None:
         prepare(home)
     command = command or ([str(BINARY), "--open"] if open_window else [str(BINARY)])
@@ -288,6 +301,8 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
         if gvfs:
             gvfs_env = session.env | {"HOME": str(home), "XDG_DATA_HOME": str(tmp_path / "data")} | env
             daemons.extend(_start_gvfs(gvfs_env))
+        if services is not None:  # stand-ins on the session's bus, before File Explorer starts
+            daemons.extend(services(session.env | {"HOME": str(home)} | env))
 
     try:
         with shell_driver.running(
@@ -300,6 +315,7 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
             prepare=with_gvfs,
             sway_config=sway_config,
             apps=apps,
+            run_launched=run_launched,
         ) as shell:
             explorer = Explorer(shell, daemons)
             if not wait_for(explorer.answers, shell_driver.READY_TIMEOUT_S):
@@ -313,6 +329,8 @@ def running(  # noqa: PLR0913 - the options of a scenario, by keyword
                 yield explorer
             finally:
                 stop_gvfs(daemons)
+            complaints = [line for line in shell.output().splitlines() if COMPLAINT.search(line)]
+            assert not complaints, "GTK complained (a defect of the layout, style or code):\n" + "\n".join(complaints)
     finally:
         stop_gvfs(daemons)
 

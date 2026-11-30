@@ -1,15 +1,24 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Mica Alt, File Explorer's default backdrop (THEME-03, Q4; reports/files-spike-mica.md): NeoDesk's wallpaper,
-//! blurred once per wallpaper and monitor on the GPU, cropped at the window's place, with the luminosity blend and
-//! the tint on top. Hyprland sends no event when a window moves, so the place is asked for, and only while the
-//! window may be moving: when it is mapped, resized or activated, and for a short while after a press on its title
-//! bar. At rest nothing is polled.
+//! The window's backdrop (SET-APP-02, THEME-03, Q4; reports/files-spike-mica.md), Files' five
+//! (`AppSystemBackdrop.GetSystemBackdropController`):
 //!
-//! The tint colours are `WinUI`'s (`Common_themeresources_any.xaml`: Mica Alt `#0A0A0A` dark, `#DADADA` light); the
-//! opacities are those the spike settled on until a Windows capture or the owner's eye confirms them. Without a
-//! wallpaper picture (NeoDesk's plain-colour wallpaper) the backdrop is Mica's own tint, `#202020` / `#F3F3F3`.
+//! - Mica and Mica Alt: NeoDesk's wallpaper as the desktop shows it on the window's monitor (its picture for that
+//!   output and its fit), blurred once per wallpaper and monitor on the GPU, cropped at the window's place on that
+//!   monitor, with the luminosity blend and the tint on top. Hyprland sends no event when a window moves, so the
+//!   place is asked for, and only while the window may be moving: when it is mapped, resized or activated, and for a
+//!   short while after a press on its title bar. At rest nothing is polled.
+//! - Acrylic and Thin Acrylic: what is behind the window, blurred by the compositor (`backdrop-filter`, which GTK
+//!   hands to Hyprland through ext-background-effect), under the tint's luminosity and colour layers. The compositor
+//!   blurs; a luminosity blend over its pixels cannot be drawn here, so that layer is drawn as a plain one.
+//! - Solid ("None"): no backdrop, `SolidBackgroundFillColorBase`.
+//!
+//! Mica's tint colours are `WinUI`'s (`#202020` / `#F3F3F3`, Mica Alt `#0A0A0A` / `#DADADA`), its opacities the
+//! spike's until a Windows capture or the owner's eye confirms them; Acrylic's are `WinUI`'s
+//! `AcrylicBackgroundFillColorDefaultBrush` (`DesktopAcrylicController`'s default), Thin Acrylic's Files' own
+//! (`SetThinAcrylicBackdropProperties`). Without a wallpaper picture (NeoDesk's plain-colour wallpaper) Mica is its
+//! tint, the colour Windows' own fallback uses.
 
 use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
@@ -31,30 +40,141 @@ const POLL: Duration = Duration::from_millis(16);
 const FOLLOW_FOR: Duration = Duration::from_secs(3);
 const SOCKET_TIMEOUT: Duration = Duration::from_millis(200);
 const SOCKET_NAME: &str = ".socket.sock";
+/// The class that asks the compositor to blur what is behind the window (`style/settings.css`'s neighbour rule in
+/// `explorer.css`: `backdrop-filter`).
+pub const ACRYLIC_CLASS: &str = "explorer-acrylic";
 
-/// A Mica material: tint colour (grey level) and opacities.
+/// Files' `BackdropMaterialType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backdrop {
+    /// "None": no backdrop.
+    Solid,
+    /// Mica (`MicaKind.Base`).
+    Mica,
+    /// Mica Alt (`MicaKind.BaseAlt`), Files' default.
+    MicaAlt,
+    /// Acrylic (`DesktopAcrylicKind.Base`).
+    Acrylic,
+    /// Thin Acrylic (`DesktopAcrylicKind.Thin`).
+    ThinAcrylic,
+}
+
+impl Backdrop {
+    /// The backdrop called `name` in the config.
+    #[must_use]
+    pub fn named(name: &str) -> Self {
+        match name {
+            "solid" => Self::Solid,
+            "mica" => Self::Mica,
+            "acrylic" => Self::Acrylic,
+            "thin-acrylic" => Self::ThinAcrylic,
+            _ => Self::MicaAlt,
+        }
+    }
+
+    /// Whether the compositor blurs behind it.
+    #[must_use]
+    pub fn is_acrylic(self) -> bool {
+        matches!(self, Self::Acrylic | Self::ThinAcrylic)
+    }
+}
+
+/// A material: tint colour and opacities, and what shows when there is nothing to draw it from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Material {
-    tint: f32,
+    tint: [f32; 3],
     tint_opacity: f32,
     luminosity_opacity: f32,
-    /// What shows with no wallpaper picture: `WinUI`'s Mica tint, the colour Windows' own solid fallback uses.
+    /// What shows with no wallpaper picture, and for Solid.
     solid: f32,
+    /// Drawn over the compositor's blur (Acrylic), not over the wallpaper (Mica).
+    acrylic: bool,
+    /// Only the solid colour (Solid).
+    plain: bool,
 }
 
 fn grey(level: u8) -> f32 {
     f32::from(level) / 255.0
 }
 
-fn mica_alt(palette: Palette) -> Material {
-    match palette {
-        Palette::Dark => Material { tint: grey(0x0a), tint_opacity: 0.0, luminosity_opacity: 1.0, solid: grey(0x20) },
-        Palette::Light => Material { tint: grey(0xda), tint_opacity: 0.5, luminosity_opacity: 1.0, solid: grey(0xf3) },
+fn rgb(level: u8) -> [f32; 3] {
+    [grey(level); 3]
+}
+
+/// The material of `backdrop` in `palette`.
+#[must_use]
+pub fn material(backdrop: Backdrop, palette: Palette) -> Material {
+    let dark = palette == Palette::Dark;
+    let solid = grey(if dark { 0x20 } else { 0xf3 });
+    let base =
+        Material { tint: rgb(0), tint_opacity: 0.0, luminosity_opacity: 1.0, solid, acrylic: false, plain: false };
+    match (backdrop, dark) {
+        (Backdrop::Solid, _) => Material { plain: true, ..base },
+        (Backdrop::Mica, true) => Material { tint: rgb(0x20), tint_opacity: 0.8, ..base },
+        (Backdrop::Mica, false) => Material { tint: rgb(0xf3), tint_opacity: 0.5, ..base },
+        (Backdrop::MicaAlt, true) => Material { tint: rgb(0x0a), tint_opacity: 0.0, ..base },
+        (Backdrop::MicaAlt, false) => Material { tint: rgb(0xda), tint_opacity: 0.5, ..base },
+        (Backdrop::Acrylic, true) => {
+            Material { tint: rgb(0x2c), tint_opacity: 0.15, luminosity_opacity: 0.96, acrylic: true, ..base }
+        }
+        (Backdrop::Acrylic, false) => {
+            Material { tint: rgb(0xfc), tint_opacity: 0.0, luminosity_opacity: 0.85, acrylic: true, ..base }
+        }
+        (Backdrop::ThinAcrylic, true) => {
+            Material { tint: rgb(0x54), tint_opacity: 0.0, luminosity_opacity: 0.64, acrylic: true, ..base }
+        }
+        (Backdrop::ThinAcrylic, false) => {
+            Material { tint: rgb(0xd3), tint_opacity: 0.0, luminosity_opacity: 0.44, acrylic: true, ..base }
+        }
     }
 }
 
+/// How the wallpaper's picture fills its monitor (`[wallpaper] fit`, as NeoDesk's wallpaper draws it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    /// Covers the monitor, cropped (the default).
+    Fill,
+    /// Fits inside it, the wallpaper's colour around it ("fit").
+    Contain,
+    /// At its own size, centred.
+    Centre,
+    /// Stretched to the monitor's shape.
+    Stretch,
+}
+
+impl Fit {
+    fn named(name: &str) -> Self {
+        match name {
+            "fit" => Self::Contain,
+            "centre" => Self::Centre,
+            "stretch" => Self::Stretch,
+            _ => Self::Fill,
+        }
+    }
+}
+
+/// Where a picture of `picture` pixels is drawn on a monitor of `monitor` logical pixels.
+#[must_use]
+pub fn placed(picture: (f32, f32), monitor: (f32, f32), fit: Fit) -> (f32, f32, f32, f32) {
+    let ((w, h), (width, height)) = (picture, monitor);
+    let scale = match fit {
+        Fit::Fill => (width / w).max(height / h),
+        Fit::Contain => (width / w).min(height / h),
+        Fit::Centre => 1.0,
+        Fit::Stretch => return (0.0, 0.0, width, height),
+    };
+    ((width - w * scale) / 2.0, (height - h * scale) / 2.0, w * scale, h * scale)
+}
+
+/// Where the window's part of the wallpaper starts: its place on the compositor's layout less its monitor's origin
+/// (a window on a second monitor is at x = the first monitor's width and more).
+#[must_use]
+pub fn crop_origin(window_at: (f32, f32), monitor_at: (f32, f32)) -> (f32, f32) {
+    (window_at.0 - monitor_at.0, window_at.1 - monitor_at.1)
+}
+
 mod imp {
-    use super::{Cell, Material, RefCell, gdk, graphene, gsk};
+    use super::{Cell, Fit, Material, RefCell, gdk, graphene, gsk};
     use gtk::prelude::*;
     use gtk::subclass::prelude::*;
 
@@ -62,9 +182,14 @@ mod imp {
     pub struct MicaArea {
         pub wallpaper: RefCell<Option<gdk::Texture>>,
         pub baked: RefCell<Option<(gdk::Texture, (f32, f32))>>,
+        /// The monitor's size and its origin on the compositor's layout.
         pub monitor: Cell<(f32, f32)>,
+        pub monitor_at: Cell<(f32, f32)>,
         pub position: Cell<(f32, f32)>,
         pub material: Cell<Option<Material>>,
+        pub fit: Cell<Option<Fit>>,
+        /// The wallpaper's colour, around a fitted picture.
+        pub around: Cell<Option<gdk::RGBA>>,
     }
 
     #[glib::object_subclass]
@@ -80,13 +205,6 @@ mod imp {
 
     impl ObjectImpl for MicaArea {}
 
-    fn cover(texture: &gdk::Texture, width: f32, height: f32) -> graphene::Rect {
-        #[allow(clippy::cast_precision_loss)] // picture sizes are far below 2^24
-        let (w, h) = (texture.width() as f32, texture.height() as f32);
-        let scale = (width / w).max(height / h);
-        graphene::Rect::new((width - w * scale) / 2.0, (height - h * scale) / 2.0, w * scale, h * scale)
-    }
-
     impl MicaArea {
         fn baked(&self, texture: &gdk::Texture) -> Option<gdk::Texture> {
             let monitor = self.monitor.get();
@@ -97,9 +215,15 @@ mod imp {
             }
             let renderer = self.obj().native()?.renderer()?;
             let (width, height) = monitor;
+            #[allow(clippy::cast_precision_loss)] // picture sizes are far below 2^24
+            let picture = (texture.width() as f32, texture.height() as f32);
+            let (x, y, w, h) = super::placed(picture, monitor, self.fit.get().unwrap_or(Fit::Fill));
             let snapshot = gtk::Snapshot::new();
             snapshot.push_blur(f64::from(super::RADIUS));
-            snapshot.append_texture(texture, &cover(texture, width, height));
+            if let Some(around) = self.around.get() {
+                snapshot.append_color(&around, &graphene::Rect::new(0.0, 0.0, width, height));
+            }
+            snapshot.append_texture(texture, &graphene::Rect::new(x, y, w, h));
             snapshot.pop();
             let node = snapshot.to_node()?;
             let baked = renderer.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, width, height)));
@@ -114,14 +238,26 @@ mod imp {
             #[allow(clippy::cast_precision_loss)] // window sizes are far below 2^24
             let bounds = graphene::Rect::new(0.0, 0.0, widget.width() as f32, widget.height() as f32);
             let Some(material) = self.material.get() else { return };
+            let [red, green, blue] = material.tint;
+            let tint = |alpha: f32| gdk::RGBA::new(red, green, blue, alpha);
             let solid = gdk::RGBA::new(material.solid, material.solid, material.solid, 1.0);
+            if material.plain {
+                snapshot.append_color(&solid, &bounds);
+                return;
+            }
+            if material.acrylic {
+                // over the compositor's blur of what is behind: the luminosity layer, then the tint
+                snapshot.append_color(&tint(material.luminosity_opacity), &bounds);
+                snapshot.append_color(&tint(material.tint_opacity), &bounds);
+                return;
+            }
             let wallpaper = self.wallpaper.borrow().clone();
             let Some(baked) = wallpaper.and_then(|t| self.baked(&t)) else {
                 snapshot.append_color(&solid, &bounds); // no picture: the solid fallback
                 return;
             };
             let (width, height) = self.monitor.get();
-            let (left, top) = self.position.get();
+            let (left, top) = super::crop_origin(self.position.get(), self.monitor_at.get());
             snapshot.push_clip(&bounds);
             snapshot.push_blend(gsk::BlendMode::Luminosity);
             snapshot.save();
@@ -129,15 +265,9 @@ mod imp {
             snapshot.append_texture(&baked, &graphene::Rect::new(0.0, 0.0, width, height));
             snapshot.restore();
             snapshot.pop();
-            snapshot.append_color(
-                &gdk::RGBA::new(material.tint, material.tint, material.tint, material.luminosity_opacity),
-                &bounds,
-            );
+            snapshot.append_color(&tint(material.luminosity_opacity), &bounds);
             snapshot.pop();
-            snapshot.append_color(
-                &gdk::RGBA::new(material.tint, material.tint, material.tint, material.tint_opacity),
-                &bounds,
-            );
+            snapshot.append_color(&tint(material.tint_opacity), &bounds);
             snapshot.pop();
         }
     }
@@ -157,16 +287,29 @@ pub struct Mica {
     services: Rc<Services>,
     polling: RefCell<Option<glib::SourceId>>,
     until: Cell<Option<std::time::Instant>>,
+    /// The monitor the wallpaper was loaded for (its connector), and the window.
+    output: RefCell<Option<String>>,
+    window: RefCell<Option<glib::WeakRef<gtk::ApplicationWindow>>>,
 }
 
-/// The wallpaper image NeoDesk shows (`[wallpaper]` mode "image"), with `~` expanded.
-fn wallpaper_path(services: &Services) -> Option<PathBuf> {
+/// The wallpaper picture NeoDesk shows on the output `connector` (`[wallpaper]` mode "image": the output's own picture
+/// from `per_monitor`, else `image`), with `~` expanded.
+fn wallpaper_path(services: &Services, connector: Option<&str>) -> Option<PathBuf> {
     let config = services.config.borrow();
-    if config.wallpaper.mode != "image" || config.wallpaper.image.is_empty() {
+    if config.wallpaper.mode != "image" {
         return None;
     }
-    let image = &config.wallpaper.image;
-    Some(image.strip_prefix("~/").map_or_else(|| PathBuf::from(image), |rest| services.dirs.home.join(rest)))
+    let own = connector.and_then(|connector| {
+        config.wallpaper.per_monitor.iter().find_map(|entry| {
+            let (output, path) = entry.split_once('=')?;
+            (output.trim() == connector).then(|| path.trim().to_owned())
+        })
+    });
+    let image = own.unwrap_or_else(|| config.wallpaper.image.clone());
+    if image.is_empty() {
+        return None;
+    }
+    Some(image.strip_prefix("~/").map_or_else(|| PathBuf::from(&image), |rest| services.dirs.home.join(rest)))
 }
 
 fn hyprland_socket() -> Option<PathBuf> {
@@ -205,14 +348,55 @@ impl Mica {
             services: Rc::clone(services),
             polling: RefCell::default(),
             until: Cell::default(),
+            output: RefCell::default(),
+            window: RefCell::default(),
         });
-        mica.widget.imp().material.set(Some(mica_alt(services.palette.get())));
+        mica.show_material(services.palette.get());
         mica.load_wallpaper();
         mica
     }
 
+    /// The backdrop's material for `palette`, and the compositor's blur for Acrylic.
+    fn show_material(&self, palette: Palette) {
+        let backdrop = Backdrop::named(&self.services.options().backdrop);
+        let shown = material(backdrop, palette);
+        if self.widget.imp().material.replace(Some(shown)) != Some(shown) {
+            self.widget.queue_draw();
+        }
+        if backdrop.is_acrylic() {
+            self.widget.add_css_class(ACRYLIC_CLASS);
+        } else {
+            self.widget.remove_css_class(ACRYLIC_CLASS);
+        }
+    }
+
+    fn palette_of(window: &gtk::ApplicationWindow) -> Palette {
+        if window.has_css_class(Palette::Light.class()) { Palette::Light } else { Palette::Dark }
+    }
+
+    /// The backdrop setting may have changed (SET-APP-02): taken at once.
+    pub fn options_changed(&self) {
+        let window = self.window.borrow().as_ref().and_then(glib::WeakRef::upgrade);
+        self.show_material(window.as_ref().map_or_else(|| self.services.palette.get(), Self::palette_of));
+    }
+
+    /// NeoDesk's wallpaper may have changed: Mica is made from it again.
+    pub fn look_changed(&self) {
+        self.load_wallpaper();
+    }
+
     fn load_wallpaper(&self) {
-        let Some(path) = wallpaper_path(&self.services) else { return };
+        let config = self.services.config.borrow();
+        let imp = self.widget.imp();
+        imp.fit.set(Some(Fit::named(&config.wallpaper.fit)));
+        imp.around.set(gdk::RGBA::parse(&config.wallpaper.colour).ok());
+        drop(config);
+        let Some(path) = wallpaper_path(&self.services, self.output.borrow().as_deref()) else {
+            imp.wallpaper.replace(None);
+            imp.baked.replace(None);
+            self.widget.queue_draw();
+            return;
+        };
         let (sender, receiver) = futures_channel::oneshot::channel::<Option<gdk::Texture>>();
         std::thread::spawn(move || {
             let _ = sender.send(gdk::Texture::from_filename(&path).ok()); // the window went
@@ -227,8 +411,9 @@ impl Mica {
         });
     }
 
-    /// Follow `window`: its monitor's size, its palette, and its place while it may be moving.
+    /// Follow `window`: its monitor, its palette, and its place while it may be moving.
     pub fn follow(self: &Rc<Self>, window: &gtk::ApplicationWindow) {
+        self.window.replace(Some(window.downgrade()));
         let weak = Rc::downgrade(self);
         window.connect_map(move |window| {
             if let Some(mica) = weak.upgrade() {
@@ -240,9 +425,7 @@ impl Mica {
             let weak = Rc::downgrade(self);
             window.connect_notify_local(Some(property), move |window, _| {
                 if let Some(mica) = weak.upgrade() {
-                    let palette =
-                        if window.has_css_class(Palette::Light.class()) { Palette::Light } else { Palette::Dark };
-                    mica.widget.imp().material.set(Some(mica_alt(palette)));
+                    mica.show_material(Self::palette_of(window));
                     mica.monitor_of(window);
                     mica.poll_for(window);
                 }
@@ -265,9 +448,17 @@ impl Mica {
         let Some(monitor) = WidgetExt::display(window).monitor_at_surface(&surface) else { return };
         let geometry = monitor.geometry();
         #[allow(clippy::cast_precision_loss)] // monitor sizes are far below 2^24
-        let size = (geometry.width() as f32, geometry.height() as f32);
-        if self.widget.imp().monitor.replace(size) != size {
+        let (size, at) =
+            ((geometry.width() as f32, geometry.height() as f32), (geometry.x() as f32, geometry.y() as f32));
+        let imp = self.widget.imp();
+        let moved = imp.monitor_at.replace(at) != at;
+        if imp.monitor.replace(size) != size || moved {
             self.widget.queue_draw();
+        }
+        let connector = monitor.connector().map(|c| c.to_string());
+        if *self.output.borrow() != connector {
+            self.output.replace(connector);
+            self.load_wallpaper(); // another monitor may show another picture
         }
     }
 
@@ -286,6 +477,7 @@ impl Mica {
             if let Some(place) = ask_position(&title)
                 && mica.widget.imp().position.replace(place) != place
             {
+                mica.monitor_of(&window); // a window dragged to another monitor
                 mica.widget.queue_draw();
             }
             if mica.until.get().is_some_and(|until| std::time::Instant::now() > until) {
@@ -303,9 +495,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mica_alt_takes_winui_tints() {
-        assert!((mica_alt(Palette::Dark).tint - 10.0 / 255.0).abs() < f32::EPSILON);
-        assert!((mica_alt(Palette::Light).tint - 218.0 / 255.0).abs() < f32::EPSILON);
-        assert!(mica_alt(Palette::Dark).tint_opacity.abs() < f32::EPSILON);
+    fn each_backdrop_has_its_material() {
+        let alt = material(Backdrop::MicaAlt, Palette::Dark);
+        assert!((alt.tint[0] - 10.0 / 255.0).abs() < f32::EPSILON && alt.tint_opacity.abs() < f32::EPSILON);
+        assert!((material(Backdrop::MicaAlt, Palette::Light).tint[0] - 218.0 / 255.0).abs() < f32::EPSILON);
+        assert!((material(Backdrop::Mica, Palette::Dark).tint_opacity - 0.8).abs() < f32::EPSILON);
+        let thin = material(Backdrop::ThinAcrylic, Palette::Light);
+        assert!(thin.acrylic && (thin.luminosity_opacity - 0.44).abs() < f32::EPSILON, "Thin Acrylic's own values");
+        assert!(material(Backdrop::Acrylic, Palette::Dark).acrylic);
+        assert!(material(Backdrop::Solid, Palette::Dark).plain);
+        assert!(!material(Backdrop::Mica, Palette::Dark).acrylic);
+        assert_eq!(Backdrop::named("thin-acrylic"), Backdrop::ThinAcrylic);
+        assert_eq!(Backdrop::named("anything"), Backdrop::MicaAlt, "the default");
+    }
+
+    #[test]
+    fn a_window_on_a_second_monitor_shows_that_monitors_part() {
+        // the second monitor starts where the first ends: a window 100 px into it shows the wallpaper 100 px in
+        assert_eq!(crop_origin((1380.0, 50.0), (1280.0, 0.0)), (100.0, 50.0));
+        assert_eq!(crop_origin((100.0, 50.0), (0.0, 0.0)), (100.0, 50.0));
+    }
+
+    #[test]
+    fn the_picture_is_placed_as_the_wallpaper_places_it() {
+        let (picture, monitor) = ((200.0, 100.0), (100.0, 100.0));
+        assert_eq!(placed(picture, monitor, Fit::Fill), (-50.0, 0.0, 200.0, 100.0));
+        assert_eq!(placed(picture, monitor, Fit::Contain), (0.0, 25.0, 100.0, 50.0));
+        assert_eq!(placed(picture, monitor, Fit::Centre), (-50.0, 0.0, 200.0, 100.0));
+        assert_eq!(placed(picture, monitor, Fit::Stretch), (0.0, 0.0, 100.0, 100.0));
     }
 }

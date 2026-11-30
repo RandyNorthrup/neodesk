@@ -51,6 +51,9 @@ WRITTEN = (  # the files Settings writes, under the home
     ".config/hypr/hyprsunset.conf",
     ".config/mako/config",
 )
+HYPR_SETTINGS = ".config/neodesk/generated/hyprland-settings.lua"
+SCREENSHOT_KEY = '("neodesk screenshot '  # bound by the native process only (AC-ENV-SCREENSHOT): not Settings' doing
+SCREENSHOT_KEYS = 4
 TOOLS = ("wpctl", "pactl", "makoctl", "systemctl", "pkill", "hyprctl", "nmcli")
 MOCKED = (  # (bus name, object path) of the services whose calls are compared
     (NM_BUS, NM_PATH),
@@ -228,8 +231,15 @@ def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None
     reference = outcome(tmp_path / "python", PYTHON_HOST, changes)
     native = outcome(tmp_path / "native", None, changes)
     assert reference["files"] != dict.fromkeys(WRITTEN, ""), "the reference changed files"
-    assert native["files"] == reference["files"], "the same files, byte for byte"
-    assert native["tools"] == reference["tools"], "the same tools, with the same arguments, in the same order"
+    files = dict(native["files"])  # type: ignore[call-overload]
+    lua = files[HYPR_SETTINGS].splitlines(keepends=True)
+    files[HYPR_SETTINGS] = "".join(line for line in lua if SCREENSHOT_KEY not in line)
+    assert len(lua) - files[HYPR_SETTINGS].count("\n") == SCREENSHOT_KEYS, "the native process's screenshot keys"
+    assert files == reference["files"], "the same files, byte for byte"
+    tools = dict(native["tools"])  # type: ignore[call-overload]
+    assert tools["hyprctl"][:2] == [["reload"], ["reload"]], "at start: the dock's key, then the screenshot keys"
+    tools["hyprctl"] = tools["hyprctl"][1:]
+    assert tools == reference["tools"], "the same tools, with the same arguments, in the same order"
     assert native["services"] == reference["services"], "the same calls reached the services"
 
 
