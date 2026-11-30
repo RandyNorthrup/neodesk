@@ -324,6 +324,19 @@ Progress:
   sizes; label alignment; context-menu key names; conflict dialog spacing; selection mark; light-mode contrast. One
   labelled workaround (text redraw, `explorer.css`), its GTK cause not proven. Hardware (USB stick) and the owner's
   look decisions open.
+- **The dock shows the open apps; minimised windows wait in it** (2026-11-29, TASK-DOCK-OPEN, AC-DOCK-7 to 9; owner:
+  "make the dock show open apps with a badge … when the minimize happens the app closes into the dock then if a user
+  clicks it from the dock it restores into the current workspace"). Pinned apps keep their tiles and places; every
+  other app with a window has one at the arc's ends while open (`dock/running.rs`); every open app carries the running
+  badge, an accent pill under its icon. The dock follows Hyprland's window events and hides into
+  `special:minimized` any window a client asks to have minimised (`minimized>>ADDR,1`); a tile click restores the
+  app's most recently used window onto the workspace shown (`Hyprland::restore`, no saved origin), focuses an open
+  one, or starts the app. File Explorer asks the compositor whether its window is minimised (no private state). The
+  switcher leaves minimised windows out. Found: Hyprland 0.57.1 reports nothing for a Wayland app's own
+  `xdg_toplevel.set_minimized` (GTK sends it; no IPC or Lua `window.minimize` event follows, and it does not offer
+  minimising in `wm_capabilities`); it does report a taskbar's request (wlr-foreign-toplevel, proven) and, by the same
+  path, an X11 app's. Native only: the Python reference has no minimise, and its conformance cases (arc, pins,
+  `entry_of`) are unchanged. Screenshots in `reports/dock-open-apps/`; **open:** the owner approves the look.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
   `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,
@@ -519,6 +532,17 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-DOCK-4",
         "AC-DOCK-5",
         "AC-DOCK-6"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-DOCK-OPEN",
+      "statement": "The dock shows the open apps with a running badge and is where minimised windows wait; a click brings a minimised window back onto the workspace shown (owner, 2026-11-29)",
+      "priority": "critical",
+      "acceptance": [
+        "AC-DOCK-7",
+        "AC-DOCK-8",
+        "AC-DOCK-9"
       ],
       "superseded_by": null
     },
@@ -1053,6 +1077,39 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "manual"
       ],
       "manual_reason": "Needs the owner's reference machine (T2 MacBook Air) and a human judgement of on-screen result"
+    },
+    {
+      "id": "AC-DOCK-7",
+      "requirement": "REQ-DOCK-OPEN",
+      "given": "Pinned apps, and windows open of pinned and unpinned apps (Hyprland)",
+      "when": "The dock opens, and windows open and close",
+      "then": "Every pinned app keeps its tile and place around All applications; every other app with a window has a tile at the arc's ends while it is open (newest outermost, each on the shorter side); every app with a window carries the running badge (an accent pill under its icon; described \"Open\", or \"Minimised\" when all its windows are); at most 16 tiles, minimised apps first among the unpinned and never left without one",
+      "checks": [
+        "behavior"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-8",
+      "requirement": "REQ-DOCK-OPEN",
+      "given": "A window that a client asks Hyprland to minimise (its `minimized` event: a taskbar, an X11 app) or File Explorer's minimise button",
+      "when": "The request arrives, then the app's dock tile is clicked from another workspace",
+      "then": "The window moves to the hidden special:minimized workspace and its app keeps its tile and badge; the click brings its most recently used window onto the workspace shown and gives it the keyboard; an open app's tile focuses its most recently used window where it is; an app without a window starts; File Explorer asks the compositor whether its window is minimised, so a window the dock restored is not taken away again",
+      "checks": [
+        "behavior"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-9",
+      "requirement": "REQ-DOCK-OPEN",
+      "given": "A minimised window among the open windows",
+      "when": "The window switcher opens",
+      "then": "The minimised window is not listed (it waits in the dock); the others keep their order",
+      "checks": [
+        "behavior"
+      ],
+      "manual_reason": null
     },
     {
       "id": "AC-ALL-1",
@@ -3957,6 +4014,52 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       ],
       "changes": [],
       "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-DOCK-OPEN",
+      "purpose": "The dock shows open apps with a running badge; minimise hides into the dock and a click restores onto the workspace shown; the switcher leaves minimised windows out (owner, 2026-11-29). Built and tested; the look awaits the owner's approval (reports/dock-open-apps/). A Wayland app's own minimise request is not reported by Hyprland 0.57.1",
+      "acceptance": [
+        "AC-DOCK-7",
+        "AC-DOCK-8",
+        "AC-DOCK-9"
+      ],
+      "depends_on": [
+        "TASK-M5-DOCK"
+      ],
+      "changes": [
+        {
+          "path": "crates/neodesk-shell/src/dock/running.rs",
+          "action": "create"
+        },
+        {
+          "path": "crates/neodesk-shell/src/dock/window.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-core/src/compositor/hyprland.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/switcher/model.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-explorer/src/window.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/examples/test_foreign_minimise.rs",
+          "action": "create"
+        },
+        {
+          "path": "tests/ui/test_shell_dock_windows.py",
+          "action": "create"
+        }
+      ],
+      "status": "active",
       "evidence": [],
       "blocker": null,
       "superseded_by": null

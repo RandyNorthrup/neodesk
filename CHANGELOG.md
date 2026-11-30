@@ -113,7 +113,14 @@ All notable changes to NeoDesk are recorded here. The format follows
   missing location is told. `neodesk migrate --explorer` puts it in Thunar's place and `--rollback` puts everything
   back; Thunar stays installed.
 
+- The dock shows the open apps: pinned apps keep their tiles, every other app with a window gets one at the arc's
+  ends while it is open, and every open app carries a running badge. A window a taskbar or an X11 app asks to have
+  minimised hides into the dock, as File Explorer's own minimise does; clicking its tile brings it back onto the
+  workspace shown and focuses it, and clicking an open app's tile focuses its most recently used window.
+
 ### Changed
+- The window switcher leaves minimised windows out (choosing one used to open the hidden workspace they wait on).
+- A minimised File Explorer window comes back onto the workspace shown, not the one it was minimised from.
 - Settings runs inside the native desktop process; the Python helper is gone. Opening and switching pages are about
   four times faster.
 - The desktop process uses less memory (pictures are kept once, on the GPU; freed memory goes back) and answers keys
