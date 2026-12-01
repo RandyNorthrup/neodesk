@@ -22,6 +22,7 @@ use neodesk_explorer_core::address::{self, Place, TRASH_URI};
 use neodesk_explorer_core::drives::DriveKind;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::location::Location;
+use neodesk_explorer_core::motion;
 use neodesk_explorer_core::new_items;
 use neodesk_explorer_core::operations::{self, Operation, Request};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
@@ -37,7 +38,7 @@ use crate::general_page;
 use crate::home::HomePage;
 use crate::icons;
 use crate::jobs::{self, Purpose, StatusCenter};
-use crate::menu;
+use crate::menu::{self, Opening};
 use crate::mica::Mica;
 use crate::properties;
 use crate::services::{Change, Palette, Services};
@@ -529,7 +530,7 @@ impl Window {
             let elapsed = clock.frame_time() - started.unwrap_or_else(|| clock.frame_time());
             #[allow(clippy::cast_precision_loss)] // microseconds of a slide
             let time = elapsed as f64 / (sidebar_mode::SLIDE_MS * MICROSECONDS_PER_MS) as f64;
-            let gone = sidebar_mode::spline(sidebar_mode::SLIDE_SPLINE, time);
+            let gone = motion::spline(sidebar_mode::SLIDE_SPLINE, time);
             window.pane_away.set(from + (target - from) * gone);
             window.over.queue_allocate();
             if time < 1.0 {
@@ -952,7 +953,7 @@ impl Window {
         for part in [quick, drives].iter().filter(|part| part.n_items() > 0) {
             menu.append_section(None, part);
         }
-        popup(&menu, widget, None);
+        popup(&menu, widget, None, Opening::Unrolled); // PART_ItemChevronDropDownMenuFlyout
     }
 
     /// The icon of `place` (a tab's: Files' `GetIconForPathAsync`).
@@ -993,7 +994,7 @@ impl Window {
                 menu.append_item(&item);
             }
         }
-        popup(&menu, widget, None);
+        popup(&menu, widget, None, Opening::Unrolled); // PART_ItemChevronDropDownMenuFlyout
     }
 
     /// Back's and Forward's history on a right click (NAV-01).
@@ -1019,7 +1020,7 @@ impl Window {
                     menu.append_item(&item);
                 }
                 gesture.set_state(gtk::EventSequenceState::Claimed);
-                popup(&menu, &widget, None);
+                popup(&menu, &widget, None, Opening::AtOnce); // Back/ForwardHistoryFlyout
             });
             button.add_controller(secondary);
         }
@@ -1584,7 +1585,7 @@ impl Window {
                 menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
             }
         }
-        popup(&menu, widget, Some((x, y)));
+        popup(&menu, widget, Some((x, y)), Opening::AtOnce); // FastContextFlyout
     }
 
     // ── Actions and keys ───────────────────────────────────────────────────────────────────────────────────────
@@ -2440,7 +2441,7 @@ impl sidebar::Host for Window {
         }
         let shown = gio::Menu::new();
         shown.append_item(&submenu(strings::WIDGETS, &icons::layered("Settings.General.Widgets"), &widgets));
-        popup(&shown, widget, Some((x, y)));
+        popup(&shown, widget, Some((x, y)), Opening::Unrolled); // a MenuFlyout
     }
 
     /// The menu of a card of Home (HOME-07): `QuickAccessWidgetViewModel` and `DrivesWidgetViewModel`'s
@@ -2530,7 +2531,7 @@ impl sidebar::Host for Window {
             Entry::Home | Entry::RecycleBin | Entry::Section(_) => return,
         }
         self.ensure_entry_actions();
-        popup(&menu, widget, Some((x, y)));
+        popup(&menu, widget, Some((x, y)), Opening::AtOnce); // FastContextFlyout
     }
 
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64) {
@@ -2592,7 +2593,7 @@ impl sidebar::Host for Window {
             }
         }
         self.ensure_entry_actions();
-        popup(&menu, widget, Some((x, y)));
+        popup(&menu, widget, Some((x, y)), Opening::AtOnce); // FastContextFlyout
     }
 }
 
@@ -2864,9 +2865,9 @@ fn own_address(title: &str) -> Option<String> {
         .and_then(|c| c["address"].as_str().map(str::to_owned))
 }
 
-/// Show `menu` from `widget`, at a point of it (or below it).
-fn popup(menu: &gio::Menu, widget: &gtk::Widget, at: Option<(f64, f64)>) {
-    menu::popup(menu, menu_keys, widget, at);
+/// Show `menu` from `widget`, at a point of it (or below it), opening as its `MenuFlyout` in Files does.
+fn popup(menu: &gio::Menu, widget: &gtk::Widget, at: Option<(f64, f64)>, opening: Opening) {
+    menu::popup(menu, menu_keys, widget, at, opening);
 }
 
 /// The keys of window action `action` (with `target`), as a menu shows them ("Ctrl+C").

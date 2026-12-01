@@ -187,6 +187,10 @@ path = "crates/neodesk-explorer/src/menu.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/menu_popover.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/mica.rs"
 licence = "MIT"
 
@@ -642,6 +646,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/location.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/motion.rs"
 licence = "MIT"
 
 [[file]]

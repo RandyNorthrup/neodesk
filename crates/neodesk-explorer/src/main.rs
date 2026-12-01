@@ -25,6 +25,7 @@ mod icons;
 mod jobs;
 mod layout_flyout;
 mod menu;
+mod menu_popover;
 mod mica;
 mod model;
 mod overflow;

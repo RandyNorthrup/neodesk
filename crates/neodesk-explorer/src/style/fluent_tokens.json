@@ -15,6 +15,10 @@
    "why": "Windows sets the SystemAccentColor family; File Explorer defines it from NeoDesk's accent (Q3)"
   },
   "spec_sha256": "5a1bd6891a97cea4708a87697346d2998c5c2bd83d1d57d3d2913ff7c8c87195",
+  "text_scale": {
+   "name": "TextScaleFactor",
+   "why": "WinUI's GetScaledFontSize (TextFormatting.cpp 181-203) at the factor File Explorer sets from GTK's text scale (A11Y-03)"
+  },
   "themes": {
    "dark": "fluent-dark",
    "light": "fluent-light"
@@ -688,6 +692,12 @@
     }
    ]
   },
+  "AppBarButtonSecondarySubItemChevronFontSize-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "AppBarButtonSecondarySubItemChevronFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
+  },
   "AppBarButtonSecondarySubItemChevronMargin": {
    "dark": "0 16px 0 0",
    "key": "AppBarButtonSecondarySubItemChevronMargin",
@@ -711,6 +721,12 @@
      "light": "winui:themeresources/theme[Light]::AppBarButtonSubItemChevronFontSize"
     }
    ]
+  },
+  "AppBarButtonSubItemChevronFontSize-scaled": {
+   "dark": "var(--font-size-8-scaled)",
+   "font_size": "AppBarButtonSubItemChevronFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-8-scaled)"
   },
   "AppBarButtonSubItemChevronForeground": {
    "dark": "rgba(255, 255, 255, 0.7725)",
@@ -1606,6 +1622,12 @@
     }
    ]
   },
+  "BodyTextBlockFontSize-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "BodyTextBlockFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
+  },
   "BreadcrumbBarBackgroundBrush": {
    "dark": "rgba(255, 255, 255, 0)",
    "key": "BreadcrumbBarBackgroundBrush",
@@ -1654,6 +1676,12 @@
     }
    ]
   },
+  "BreadcrumbBarChevronFontSize-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "BreadcrumbBarChevronFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
+  },
   "BreadcrumbBarChevronPadding": {
    "dark": "0 4px 0 4px",
    "key": "BreadcrumbBarChevronPadding",
@@ -1677,6 +1705,12 @@
      "light": "files:src/Files.App.Controls/BreadcrumbBar/BreadcrumbBar.xaml::BreadcrumbBarEllipsisFontSize"
     }
    ]
+  },
+  "BreadcrumbBarEllipsisFontSize-scaled": {
+   "dark": "var(--font-size-16-scaled)",
+   "font_size": "BreadcrumbBarEllipsisFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-16-scaled)"
   },
   "BreadcrumbBarForegroundBrush": {
    "dark": "#FFFFFF",
@@ -1761,6 +1795,12 @@
      "light": "winui:themeresources/theme[Light]::BreadcrumbBarItemThemeFontSize"
     }
    ]
+  },
+  "BreadcrumbBarItemThemeFontSize-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "BreadcrumbBarItemThemeFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "BreadcrumbBarMinWidth": {
    "dark": "120px",
@@ -2061,6 +2101,12 @@
      "light": "winui:themeresources::CaptionTextBlockFontSize"
     }
    ]
+  },
+  "CaptionTextBlockFontSize-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "CaptionTextBlockFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
   },
   "CardBackgroundFillColorDefault": {
    "dark": "rgba(255, 255, 255, 0.051)",
@@ -4414,6 +4460,12 @@
     }
    ]
   },
+  "ControlContentThemeFontSize-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "ControlContentThemeFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
+  },
   "ControlCornerRadius": {
    "dark": "4px 4px 4px 4px",
    "key": "ControlCornerRadius",
@@ -5038,6 +5090,12 @@
     }
    ]
   },
+  "GridViewHeaderItemThemeFontSize-scaled": {
+   "dark": "var(--font-size-20-scaled)",
+   "font_size": "GridViewHeaderItemThemeFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-20-scaled)"
+  },
   "GridViewItemCornerRadius": {
    "dark": "4px 4px 4px 4px",
    "key": "GridViewItemCornerRadius",
@@ -5338,6 +5396,12 @@
     }
    ]
   },
+  "InfoBadgeValueFontSize-scaled": {
+   "dark": "var(--font-size-11-scaled)",
+   "font_size": "InfoBadgeValueFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-11-scaled)"
+  },
   "InfoBarBorderBrush": {
    "dark": "rgba(0, 0, 0, 0.098)",
    "key": "InfoBarBorderBrush",
@@ -5446,6 +5510,12 @@
     }
    ]
   },
+  "InfoBarIconFontSize-scaled": {
+   "dark": "var(--font-size-16-scaled)",
+   "font_size": "InfoBarIconFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-16-scaled)"
+  },
   "InfoBarIconMargin": {
    "dark": "16px 14px 16px 0",
    "key": "InfoBarIconMargin",
@@ -5505,6 +5575,12 @@
      "light": "winui:themeresources::InfoBarMessageFontSize"
     }
    ]
+  },
+  "InfoBarMessageFontSize-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "InfoBarMessageFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "InfoBarMessageFontWeight": {
    "dark": "400",
@@ -5601,6 +5677,12 @@
      "light": "winui:themeresources::InfoBarTitleFontSize"
     }
    ]
+  },
+  "InfoBarTitleFontSize-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "InfoBarTitleFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "InfoBarTitleFontWeight": {
    "dark": "600",
@@ -6994,6 +7076,12 @@
     }
    ]
   },
+  "SubtitleTextBlockFontSize-scaled": {
+   "dark": "var(--font-size-20-scaled)",
+   "font_size": "SubtitleTextBlockFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-20-scaled)"
+  },
   "SubtleFillColorSecondary": {
    "dark": "rgba(255, 255, 255, 0.0588)",
    "key": "SubtleFillColorSecondary",
@@ -7437,6 +7525,12 @@
      "light": "winui:themeresources::TabViewItemHeaderFontSize"
     }
    ]
+  },
+  "TabViewItemHeaderFontSize-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "TabViewItemHeaderFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
   },
   "TabViewItemHeaderForeground": {
    "dark": "rgba(255, 255, 255, 0.7725)",
@@ -8128,6 +8222,12 @@
     }
    ]
   },
+  "TextBoxIconFontSize-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "TextBoxIconFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
+  },
   "TextBoxInnerButtonMargin": {
    "dark": "4px 4px 4px 0",
    "key": "TextBoxInnerButtonMargin",
@@ -8560,6 +8660,12 @@
     }
    ]
   },
+  "TextScaleFactor": {
+   "dark": "1",
+   "kind": "runtime",
+   "light": "1",
+   "why": "WinUI's font scale (Windows' text size); File Explorer sets GTK's"
+  },
   "ThemedIconAccentBrush": {
    "dark": "var(--SystemAccentColorLight2)",
    "key": "ThemedIconAccentBrush",
@@ -8691,6 +8797,12 @@
      "light": "winui:themeresources::TitleTextBlockFontSize"
     }
    ]
+  },
+  "TitleTextBlockFontSize-scaled": {
+   "dark": "var(--font-size-28-scaled)",
+   "font_size": "TitleTextBlockFontSize",
+   "kind": "text-scale",
+   "light": "var(--font-size-28-scaled)"
   },
   "ToggleButtonBackground": {
    "dark": "rgba(255, 255, 255, 0.0588)",
@@ -10208,6 +10320,12 @@
    "resource": "AppBarButtonSubItemChevronFontSize",
    "selector": "part:ToolbarButtonStyle.xaml::ToolBarAppBarButtonFlyoutStyle @|SubItemChevron"
   },
+  "appbar-button-chevron-size-scaled": {
+   "dark": "var(--font-size-8-scaled)",
+   "font_size": "appbar-button-chevron-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-8-scaled)"
+  },
   "appbar-button-compact-min-height": {
    "dark": "var(--AppBarThemeCompactHeight)",
    "kind": "element",
@@ -10304,6 +10422,12 @@
    "property": "FontSize",
    "selector": "part:ToolbarButtonStyle.xaml::ToolBarAppBarButtonFlyoutStyle @|TextLabel"
   },
+  "appbar-button-label-size-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "appbar-button-label-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
+  },
   "appbar-button-min-height": {
    "dark": "var(--AppBarThemeMinHeight)",
    "kind": "element",
@@ -10360,6 +10484,12 @@
    "resource": "BreadcrumbBarChevronFontSize",
    "selector": "part:BreadcrumbBar.xaml::DefaultBreadcrumbBarItemStyle @|PART_ItemChevronIcon"
   },
+  "breadcrumb-chevron-size-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "breadcrumb-chevron-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
+  },
   "breadcrumb-icon-size": {
    "dark": "16px",
    "kind": "element",
@@ -10384,6 +10514,12 @@
    "property": "FontSize",
    "resource": "BreadcrumbBarItemThemeFontSize",
    "selector": "style:BreadcrumbBar.xaml::DefaultBreadcrumbBarItemStyle @"
+  },
+  "breadcrumb-item-font-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "breadcrumb-item-font-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "breadcrumb-item-font-weight": {
    "dark": "var(--BreadcrumbBarItemFontWeight)",
@@ -10443,6 +10579,12 @@
    "selector": "name:ItemSizeTextBlock",
    "surface": "DetailsLayoutPage"
   },
+  "details-column-font-size-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "details-column-font-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
+  },
   "details-column-opacity": {
    "dark": "0.6",
    "kind": "element",
@@ -10478,6 +10620,12 @@
    "resource": "GridViewHeaderItemThemeFontSize",
    "selector": "path:/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/ResourceDictionary[1]/Style[2]/Setter[2]",
    "surface": "DetailsLayoutPage"
+  },
+  "details-group-header-font-size-scaled": {
+   "dark": "var(--font-size-20-scaled)",
+   "font_size": "details-group-header-font-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-20-scaled)"
   },
   "details-group-header-margin": {
    "dark": "0 0 4px 0",
@@ -10577,6 +10725,12 @@
    "resource": "BodyTextBlockFontSize",
    "selector": "name:ItemName",
    "surface": "DetailsLayoutPage"
+  },
+  "details-name-font-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "details-name-font-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "details-name-padding": {
    "dark": "0 0 0 10px",
@@ -10722,6 +10876,69 @@
    "selector": "path:/uc:LocationUnavailableIndicator[1]",
    "surface": "DetailsLayoutPage"
   },
+  "font-size-10-scaled": {
+   "dark": "calc(10px + 11.7409px * var(--TextScaleFactor) - 11.7409px)",
+   "growth": 11.7409,
+   "kind": "text-scale",
+   "light": "calc(10px + 11.7409px * var(--TextScaleFactor) - 11.7409px)",
+   "size": 10.0
+  },
+  "font-size-11-scaled": {
+   "dark": "calc(11px + 11.4818px * var(--TextScaleFactor) - 11.4818px)",
+   "growth": 11.4818,
+   "kind": "text-scale",
+   "light": "calc(11px + 11.4818px * var(--TextScaleFactor) - 11.4818px)",
+   "size": 11.0
+  },
+  "font-size-12-scaled": {
+   "dark": "calc(12px + 11.2453px * var(--TextScaleFactor) - 11.2453px)",
+   "growth": 11.2453,
+   "kind": "text-scale",
+   "light": "calc(12px + 11.2453px * var(--TextScaleFactor) - 11.2453px)",
+   "size": 12.0
+  },
+  "font-size-13-scaled": {
+   "dark": "calc(13px + 11.0277px * var(--TextScaleFactor) - 11.0277px)",
+   "growth": 11.0277,
+   "kind": "text-scale",
+   "light": "calc(13px + 11.0277px * var(--TextScaleFactor) - 11.0277px)",
+   "size": 13.0
+  },
+  "font-size-14-scaled": {
+   "dark": "calc(14px + 10.8263px * var(--TextScaleFactor) - 10.8263px)",
+   "growth": 10.8263,
+   "kind": "text-scale",
+   "light": "calc(14px + 10.8263px * var(--TextScaleFactor) - 10.8263px)",
+   "size": 14.0
+  },
+  "font-size-16-scaled": {
+   "dark": "calc(16px + 10.4633px * var(--TextScaleFactor) - 10.4633px)",
+   "growth": 10.4633,
+   "kind": "text-scale",
+   "light": "calc(16px + 10.4633px * var(--TextScaleFactor) - 10.4633px)",
+   "size": 16.0
+  },
+  "font-size-20-scaled": {
+   "dark": "calc(20px + 9.8568px * var(--TextScaleFactor) - 9.8568px)",
+   "growth": 9.8568,
+   "kind": "text-scale",
+   "light": "calc(20px + 9.8568px * var(--TextScaleFactor) - 9.8568px)",
+   "size": 20.0
+  },
+  "font-size-28-scaled": {
+   "dark": "calc(28px + 8.9421px * var(--TextScaleFactor) - 8.9421px)",
+   "growth": 8.9421,
+   "kind": "text-scale",
+   "light": "calc(28px + 8.9421px * var(--TextScaleFactor) - 8.9421px)",
+   "size": 28.0
+  },
+  "font-size-8-scaled": {
+   "dark": "calc(8px + 12.3475px * var(--TextScaleFactor) - 12.3475px)",
+   "growth": 12.3475,
+   "kind": "text-scale",
+   "light": "calc(8px + 12.3475px * var(--TextScaleFactor) - 12.3475px)",
+   "size": 8.0
+  },
   "grid-name-height": {
    "dark": "60px",
    "kind": "element",
@@ -10748,6 +10965,12 @@
    "resource": "BodyTextBlockFontSize",
    "selector": "path:GridLayoutPage.xaml#/local:BaseGroupableLayoutPage[1]/local:BaseGroupableLayoutPage.Resources[1]/DataTemplate[1]/UserControl[1]/Grid[1]/Grid[2]/TextBlock[1]",
    "surface": "GridLayoutPage"
+  },
+  "grid-name-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "grid-name-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "grid-picture-margin": {
    "dark": "12px 12px 12px 12px",
@@ -10803,6 +11026,12 @@
    "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]/TextBlock[1]",
    "surface": "HomePage"
   },
+  "home-drive-name-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "home-drive-name-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
+  },
   "home-drive-name-weight": {
    "dark": "500",
    "kind": "element",
@@ -10829,6 +11058,12 @@
    "property": "FontSize",
    "selector": "path:DrivesWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]/TextBlock[2]",
    "surface": "HomePage"
+  },
+  "home-drive-space-size-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "home-drive-space-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
   },
   "home-drive-spacing": {
    "dark": "8px",
@@ -10857,6 +11092,12 @@
    "selector": "path:HomePage.xaml#/Page[1]/ScrollViewer[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Expander[1]/Expander.Header[1]/TextBlock[1]",
    "surface": "HomePage"
   },
+  "home-header-size-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "home-header-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
+  },
   "home-header-weight": {
    "dark": "600",
    "kind": "element",
@@ -10883,6 +11124,12 @@
    "property": "FontSize",
    "selector": "path:QuickAccessWidget.xaml#/UserControl[1]/Grid[1]/ItemsRepeater[1]/ItemsRepeater.ItemTemplate[1]/DataTemplate[1]/Button[1]/Grid[1]/TextBlock[1]",
    "surface": "HomePage"
+  },
+  "home-quick-name-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "home-quick-name-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "home-quick-padding": {
    "dark": "8px 8px 8px 8px",
@@ -11022,6 +11269,12 @@
    "property": "FontSize",
    "selector": "path:/Button[1]/FontIcon[1]",
    "surface": "NavigationToolbar"
+  },
+  "nav-button-glyph-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "nav-button-glyph-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "nav-button-height": {
    "dark": "32px",
@@ -11271,6 +11524,12 @@
    "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[2]/Button[1]/FontIcon[1]",
    "surface": "Properties"
   },
+  "properties-bytes-icon-size-scaled": {
+   "dark": "var(--font-size-16-scaled)",
+   "font_size": "properties-bytes-icon-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-16-scaled)"
+  },
   "properties-bytes-padding": {
    "dark": "6px 8px 6px 8px",
    "kind": "element",
@@ -11306,6 +11565,12 @@
    "resource": "CaptionTextBlockFontSize",
    "selector": "name:TitlebarFileNameTextBlock",
    "surface": "Properties"
+  },
+  "properties-caption-size-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "properties-caption-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
   },
   "properties-card-background": {
    "dark": "var(--CardBackgroundFillColorDefaultBrush)",
@@ -11531,6 +11796,12 @@
    "property": "FontSize",
    "selector": "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Expander[1]/Expander.Content[1]/Grid[1]/TextBlock[1]",
    "surface": "Properties"
+  },
+  "properties-name-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "properties-name-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "properties-name-weight": {
    "dark": "600",
@@ -11845,6 +12116,12 @@
    "property": "FontSize",
    "selector": "part:Sidebar/SidebarStyles.xaml::type:Files.App.Controls.SidebarItem @ files:src/Files.App.Controls/Sidebar/|ExpandCollapseChevron"
   },
+  "sidebar-item-chevron-size-scaled": {
+   "dark": "var(--font-size-10-scaled)",
+   "font_size": "sidebar-item-chevron-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-10-scaled)"
+  },
   "sidebar-item-compact-icon-margin": {
    "dark": "0 0 0 8px",
    "kind": "element",
@@ -12096,6 +12373,12 @@
    "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Grid[1]/StackPanel[2]/Button[1]/Button.Content[1]/FontIcon[1]",
    "surface": "StatusCenter"
   },
+  "status-center-action-glyph-size-scaled": {
+   "dark": "var(--font-size-16-scaled)",
+   "font_size": "status-center-action-glyph-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-16-scaled)"
+  },
   "status-center-action-size": {
    "dark": "32px",
    "kind": "element",
@@ -12204,6 +12487,12 @@
    "selector": "name:CloseAllItemsButton",
    "surface": "StatusCenter"
   },
+  "status-center-clear-size-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "status-center-clear-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
+  },
   "status-center-detail-foreground": {
    "dark": "var(--TextFillColorSecondaryBrush)",
    "kind": "element",
@@ -12221,6 +12510,12 @@
    "resource": "CaptionTextBlockFontSize",
    "selector": "name:StatusCenterItemProcessedBytesAndProgressTextBlock",
    "surface": "StatusCenter"
+  },
+  "status-center-detail-size-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "status-center-detail-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
   },
   "status-center-footer-margin": {
    "dark": "0 4px 0 4px",
@@ -12312,6 +12607,12 @@
    "selector": "name:StatusCenterItemHeaderTextBlock",
    "surface": "StatusCenter"
   },
+  "status-center-header-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "status-center-header-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
+  },
   "status-center-icon-size": {
    "dark": "16px",
    "kind": "element",
@@ -12366,6 +12667,12 @@
    "selector": "name:StatusCenterItemCurrentProcessingItemNameTextBlock",
    "surface": "StatusCenter"
   },
+  "status-center-name-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "status-center-name-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
+  },
   "status-center-progress-margin": {
    "dark": "8px 0 8px 0",
    "kind": "element",
@@ -12402,6 +12709,12 @@
    "selector": "name:OperationSpeedPerSecTextBlock",
    "surface": "StatusCenter"
   },
+  "status-center-speed-size-scaled": {
+   "dark": "var(--font-size-13-scaled)",
+   "font_size": "status-center-speed-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-13-scaled)"
+  },
   "status-center-speed-title-foreground": {
    "dark": "var(--TextFillColorSecondaryBrush)",
    "kind": "element",
@@ -12419,6 +12732,12 @@
    "property": "FontSize",
    "selector": "name:OperationSpeedStringTextBlock",
    "surface": "StatusCenter"
+  },
+  "status-center-speed-title-size-scaled": {
+   "dark": "var(--font-size-10-scaled)",
+   "font_size": "status-center-speed-title-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-10-scaled)"
   },
   "status-center-speed-weight": {
    "dark": "600",
@@ -12545,6 +12864,12 @@
    "property": "FontSize",
    "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/Grid[1]/TextBlock[1]",
    "surface": "StatusCenter"
+  },
+  "status-center-title-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "status-center-title-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "status-center-title-weight": {
    "dark": "600",
@@ -12698,6 +13023,12 @@
    "resource": "BodyTextBlockFontSize",
    "selector": "name:DirectoryItemCount",
    "surface": "StatusBar"
+  },
+  "statusbar-text-size-scaled": {
+   "dark": "var(--font-size-14-scaled)",
+   "font_size": "statusbar-text-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-14-scaled)"
   },
   "tab-background": {
    "dark": "var(--TabViewItemHeaderBackground)",
@@ -13007,6 +13338,12 @@
    "property": "FontSize",
    "selector": "path:/TabView.TabStripFooter[1]/Grid[1]/Button[1]/Button.Content[1]/FontIcon[1]",
    "surface": "TabBar"
+  },
+  "tabbar-add-glyph-size-scaled": {
+   "dark": "var(--font-size-12-scaled)",
+   "font_size": "tabbar-add-glyph-size",
+   "kind": "text-scale",
+   "light": "var(--font-size-12-scaled)"
   },
   "tabbar-panes-button-height": {
    "dark": "30px",

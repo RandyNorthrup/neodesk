@@ -26,6 +26,10 @@ then the Segoe names, then ``sans-serif``; vertical linear gradients (WinUI's el
 ``var(--SystemAccentColor…)`` and File Explorer defines those from NeoDesk's accent (Q3). Values with no CSS meaning
 (booleans, strings, styles, flyout definitions) are listed under ``skipped`` with the reason.
 
+Text size (A11Y-03): every font size token has a ``-scaled`` companion, WinUI's ``GetScaledFontSize`` of it at the
+font scale ``--TextScaleFactor`` (1 here; File Explorer sets it from GTK's text scale), written as ``calc()`` because
+the growth of each size is a constant: ``font-size`` takes the companions, lengths keep their pixels.
+
 The output is deterministic (sorted). ``tests/integration/test_files_style.py`` regenerates it and requires the
 committed files to be identical.
 Run: .venv/bin/python -m tests.conformance.make_files_style
@@ -33,6 +37,7 @@ Run: .venv/bin/python -m tests.conformance.make_files_style
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -120,6 +125,42 @@ HEX = 16
 SEPARATORS = re.compile(r"[,\s]+")
 TOKEN_CHARACTERS = re.compile(r"[^A-Za-z0-9_-]")
 THEME_PART = re.compile(r"/theme\[[^]]*\]|/merged\[\d+\]")
+# Text size (A11Y-03). Windows' "Text size" setting is WinUI's font scale; WinUI grows only the font size of text, by
+# `TextFormatting::GetScaledFontSize` (microsoft-ui-xaml 1b5b1a0, src/dxaml/xcp/core/text/common/TextFormatting.cpp
+# lines 181-203): s_o = s_i + max(-e ln s_i + 18, 0) (f - 1), with s_i at least 1. Paddings, margins, widths and
+# heights keep their values; what is sized to its content grows with its text. Icons never grow (FontIcon and
+# SymbolIcon draw their glyph with IsTextScaleFactorEnabled off: src/dxaml/xcp/core/core/elements/icon.cpp lines
+# 383-384 and 816-817), and File Explorer draws WinUI's glyphs as icons, so every font size it has is text.
+TEXT_SCALE_FACTOR = "TextScaleFactor"  # WinUI's UISettings.TextScaleFactor; File Explorer sets it at run time
+TEXT_SCALE_DEFAULT = "1"  # until File Explorer sets it from GTK's text scale (style.rs)
+TEXT_SCALE_GROWTH_BASE = 18.0  # GetScaledFontSize's constant
+FONT_SIZE_KEY = "FontSize"  # WinUI's font-size resources are named …FontSize
+SCALED = "scaled"  # a font size token's companion: the size its text has at the system's text scale
+
+
+def scaled_font_size(size: float, factor: float) -> float:
+    """WinUI's font size ``size`` at the font scale ``factor`` (``GetScaledFontSize``)."""
+    written = max(size, 1.0)
+    return written + text_scale_growth(size) * (factor - 1)
+
+
+def text_scale_growth(size: float) -> float:
+    """How much text of font size ``size`` grows per unit of font scale: ``max(-e ln s + 18, 0)``."""
+    return max(-math.e * math.log(max(size, 1.0)) + TEXT_SCALE_GROWTH_BASE, 0.0)
+
+
+def scaled_size_name(size: float) -> str:
+    """The token of the text size ``size`` at the system's text scale (``font-size-14-scaled``)."""
+    return token_name(f"font-size-{number(str(size))}-{SCALED}")
+
+
+def scaled_size_css(size: float) -> str:
+    """WinUI's scaled size of ``size`` as CSS, the factor being the run-time ``--TextScaleFactor``."""
+    growth = px(str(round(text_scale_growth(size), ALPHA_DIGITS)))
+    base = px(str(max(size, 1.0)))
+    if growth == "0":
+        return base
+    return f"calc({base} + {growth} * var(--{TEXT_SCALE_FACTOR}) - {growth})"
 
 
 class StyleError(ValueError):
@@ -1048,6 +1089,7 @@ class Generator:
             tokens[name] = self.element_token(name, pick)
         for name, token in self.resource_tokens.items():
             tokens.update(self._acrylic_tints(name, token))
+        tokens.update(text_scale_tokens(tokens))
         return tokens
 
     def _acrylic_tints(self, name: str, token: Token) -> dict[str, Token]:
@@ -1070,6 +1112,60 @@ class Generator:
         while "alias" in entry and "final_color" not in entry:
             entry = self.resolver.entry(entry["alias"], theme)
         return entry
+
+
+def is_font_size(token: Token) -> bool:
+    """Whether ``token`` is a font size: an element's ``FontSize``, or a WinUI ``…FontSize`` length resource."""
+    if token.about["kind"] == "element":
+        return bool(token.about["property"] == FONT_SIZE_KEY)
+    return (
+        token.about["kind"] == "resource"
+        and str(token.about["key"]).endswith(FONT_SIZE_KEY)
+        and all(css.endswith("px") for css in token.css.values())
+    )
+
+
+def _final_px(tokens: Mapping[str, Token], css: str, theme: str) -> float:
+    """A length token's value in pixels, following ``var()`` to the token it names."""
+    for _ in range(len(tokens)):
+        named = re.fullmatch(r"var\(--([A-Za-z0-9_-]+)\)", css)
+        if named is None:
+            break
+        css = tokens[named[1]].css[theme]
+    if not css.endswith("px"):
+        msg = f"not a length in pixels: {css!r}"
+        raise StyleError(msg)
+    return float(css.removesuffix("px"))
+
+
+def text_scale_tokens(tokens: Mapping[str, Token]) -> dict[str, Token]:
+    """The text scale's tokens (A11Y-03), beside the font size tokens in ``tokens``.
+
+    ``--TextScaleFactor`` (1 until File Explorer sets it), WinUI's scaled size of each font size the tokens have
+    (``--font-size-14-scaled``), and beside each font size token its scaled companion
+    (``--BodyTextBlockFontSize-scaled``), which the structure gives ``font-size`` (and never ``-gtk-icon-size``).
+    """
+    found: dict[str, Token] = {
+        TEXT_SCALE_FACTOR: Token(
+            TEXT_SCALE_FACTOR,
+            dict.fromkeys(THEMES, TEXT_SCALE_DEFAULT),
+            {"kind": "runtime", "why": "WinUI's font scale (Windows' text size); File Explorer sets GTK's"},
+        )
+    }
+    sizes: set[float] = set()
+    for name, token in sorted(tokens.items()):
+        if not is_font_size(token):
+            continue
+        values = {theme: _final_px(tokens, token.css[theme], theme) for theme in THEMES}
+        sizes.update(values.values())
+        css = {theme: f"var(--{scaled_size_name(size)})" for theme, size in values.items()}
+        companion = f"{name}-{SCALED}"
+        found[companion] = Token(companion, css, {"kind": "text-scale", "font_size": name})
+    for size in sorted(sizes):
+        name = scaled_size_name(size)
+        about: Json = {"kind": "text-scale", "size": size, "growth": round(text_scale_growth(size), ALPHA_DIGITS)}
+        found[name] = Token(name, dict.fromkeys(THEMES, scaled_size_css(size)), about)
+    return found
 
 
 def _accent_names(tokens: Mapping[str, Token]) -> list[str]:
@@ -1100,6 +1196,11 @@ def render_index(tokens: Mapping[str, Token], skipped: Mapping[str, str], spec_b
             "runtime": {
                 "names": _accent_names(tokens),
                 "why": "Windows sets the SystemAccentColor family; File Explorer defines it from NeoDesk's accent (Q3)",
+            },
+            "text_scale": {
+                "name": TEXT_SCALE_FACTOR,
+                "why": "WinUI's GetScaledFontSize (TextFormatting.cpp 181-203) at the factor File Explorer sets from "
+                "GTK's text scale (A11Y-03)",
             },
         },
         "skipped": dict(sorted(skipped.items())),

@@ -1,10 +1,11 @@
-"""A stand-in for xdg-desktop-portal's Settings on the test session's private bus: the desktop's colour scheme.
+"""A stand-in for xdg-desktop-portal's Settings on the test session's private bus: colour scheme and text size.
 
-GTK reads ``org.freedesktop.appearance color-scheme`` from the Settings portal when it starts and follows its
-``SettingChanged`` signal (``gtk-interface-color-scheme``); the Inhibit portal is there for GTK's session monitor.
-Started with the scheme (0 none, 1 dark, 2 light); each line on stdin is a new scheme, answered with "ok" once the
-signal is sent. Runs in the test session only
-(tests/sandbox.py: a private bus), never the owner's.
+GTK reads ``org.freedesktop.appearance color-scheme`` and ``org.gnome.desktop.interface text-scaling-factor`` from the
+Settings portal when it starts and follows its ``SettingChanged`` signal (``gtk-interface-color-scheme``, and
+``gtk-xft-dpi``: GTK 4.24's Wayland back end takes the text scale from the portal only); the Inhibit portal is there
+for GTK's session monitor. Started with the scheme (0 none, 1 dark, 2 light) and, optionally, the text scale; each
+line on stdin is a new scheme, or ``text-scaling-factor X``, answered with "ok" once the signal is sent. Runs in the
+test session only (tests/sandbox.py: a private bus), never the owner's.
 """
 
 import sys
@@ -19,6 +20,7 @@ NAME = "org.freedesktop.portal.Desktop"
 PATH = "/org/freedesktop/portal/desktop"
 INTERFACE = "org.freedesktop.portal.Settings"
 NAMESPACE, KEY = "org.freedesktop.appearance", "color-scheme"
+INTERFACE_NAMESPACE, TEXT_SCALE = "org.gnome.desktop.interface", "text-scaling-factor"
 READ = '<arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/>'
 XML = f"""<node><interface name="{INTERFACE}">
   <method name="ReadAll"><arg type="as" direction="in"/><arg type="a{{sa{{sv}}}}" direction="out"/></method>
@@ -36,9 +38,31 @@ VERSION = 2
 REPLACE_EXISTING = 4  # DBUS_NAME_FLAG_DO_NOT_QUEUE
 
 
+TEXT_SCALE_ARGUMENT = 2  # the text scale, when given, is the second argument
+
+
+def matching(values: dict[tuple[str, str], GLib.Variant], wanted: list[str]) -> dict[str, dict[str, GLib.Variant]]:
+    """The settings ``ReadAll`` answers for the namespace patterns ``wanted`` (all of them for none)."""
+    found: dict[str, dict[str, GLib.Variant]] = {}
+    for (namespace, key), value in values.items():
+        if not wanted or any(namespace.startswith(w.rstrip("*")) for w in wanted):
+            found.setdefault(namespace, {})[key] = value
+    return found
+
+
+def change_of(line: str) -> tuple[tuple[str, str], GLib.Variant]:
+    """The setting a line from the test changes: ``text-scaling-factor X``, or a colour scheme."""
+    words = line.split()
+    if words[0] == TEXT_SCALE:
+        return (INTERFACE_NAMESPACE, TEXT_SCALE), GLib.Variant("d", float(words[1]))
+    return (NAMESPACE, KEY), GLib.Variant("u", int(words[0]))
+
+
 def main() -> int:
-    """Serve the colour scheme given, and each one read from stdin after it."""
-    scheme = [int(sys.argv[1])]
+    """Serve the colour scheme (and text scale) given, and each one read from stdin after it."""
+    values = {(NAMESPACE, KEY): GLib.Variant("u", int(sys.argv[1]))}
+    if len(sys.argv) > TEXT_SCALE_ARGUMENT:
+        values[INTERFACE_NAMESPACE, TEXT_SCALE] = GLib.Variant("d", float(sys.argv[2]))
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
     settings, inhibit = Gio.DBusNodeInfo.new_for_xml(XML).interfaces
 
@@ -51,16 +75,11 @@ def main() -> int:
         parameters: GLib.Variant,
         invocation: Gio.DBusMethodInvocation,
     ) -> None:
-        value = GLib.Variant("u", scheme[0])
         if method == "ReadAll":
-            wanted = parameters.unpack()[0]
-            found = (
-                {NAMESPACE: {KEY: value}}
-                if not wanted or any(NAMESPACE.startswith(w.rstrip("*")) for w in wanted)
-                else {}
-            )
+            found = matching(values, parameters.unpack()[0])
             invocation.return_value(GLib.Variant("(a{sa{sv}})", (found,)))
-        elif parameters.unpack() == (NAMESPACE, KEY):
+        elif (asked := parameters.unpack()) in values:
+            value = values[asked]
             inner = value if method == "ReadOne" else GLib.Variant("v", value)
             invocation.return_value(GLib.Variant("(v)", (inner,)))
         else:
@@ -93,14 +112,9 @@ def main() -> int:
         if not line:
             loop.quit()
             return False
-        scheme[0] = int(line)
-        bus.emit_signal(
-            None,
-            PATH,
-            INTERFACE,
-            "SettingChanged",
-            GLib.Variant("(ssv)", (NAMESPACE, KEY, GLib.Variant("u", scheme[0]))),
-        )
+        changed, value = change_of(line)
+        values[changed] = value
+        bus.emit_signal(None, PATH, INTERFACE, "SettingChanged", GLib.Variant("(ssv)", (*changed, value)))
         bus.flush_sync(None)
         print("ok", flush=True)  # the test's answer
         return True

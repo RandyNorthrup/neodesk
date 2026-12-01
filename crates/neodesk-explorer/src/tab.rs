@@ -1918,7 +1918,8 @@ impl Tab {
         let last = gio::Menu::new();
         last.append(Some(strings::SET_AS_DEFAULT), Some(&format!("{COLUMN_ACTIONS}.{SET_DEFAULT}")));
         menu.append_section(None, &last);
-        crate::menu::popup(&menu, |_, _| None, widget, Some((x, y)));
+        // DetailsLayoutPage.xaml's HeaderGrid ContextFlyout: a MenuFlyout, unrolled
+        crate::menu::popup(&menu, |_, _| None, widget, Some((x, y)), crate::menu::Opening::Unrolled);
     }
 
     /// Start in the default layout and order.

@@ -490,7 +490,8 @@ impl Card {
         let item = gio::MenuItem::new(Some(strings::CANCEL), Some("job.cancel"));
         item.set_attribute_value(menu::ICON, Some(&icons::name("glyph.cancel").to_variant()));
         items.append_item(&item);
-        more.set_popover(Some(&menu::popover(&items, crate::window::menu_keys)));
+        // StatusCenter.xaml's "More options" Button.Flyout: a MenuFlyout, unrolled
+        more.set_popover(Some(&menu::popover(&items, crate::window::menu_keys, menu::Opening::Unrolled)));
         panel.attach(&more, 1, 0, 1, 2);
         widget.append(&panel);
         let start = Instant::now();

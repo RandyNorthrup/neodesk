@@ -28,6 +28,34 @@ pub fn page(skip: usize) -> Value {
     Value::Array(found.into_iter().skip(skip).take(PAGE).collect())
 }
 
+/// The open menus' openings (THEME-08), outermost first: how far each was from its place when it began (null: it
+/// opened at once), how far it is now, and how high it is. Quick enough to be asked every frame of an opening.
+#[must_use]
+pub fn menus() -> Value {
+    fn collect(widget: &gtk::Widget, found: &mut Vec<Value>) {
+        if !widget.is_mapped() {
+            return;
+        }
+        if let Some(menu) = widget.downcast_ref::<crate::menu_popover::MenuPopover>() {
+            let (from, now, opening) = menu.slide();
+            let height = menu.child().and_then(|child| child.parent()).map_or_else(|| menu.height(), |c| c.height());
+            found.push(json!({ "from": from, "now": now, "opening": opening, "height": height }));
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            collect(&next, found);
+            child = next.next_sibling();
+        }
+    }
+    let mut found = Vec::new();
+    for window in gtk::Window::list_toplevels() {
+        if let Some(window) = window.downcast_ref::<gtk::Window>() {
+            collect(window.upcast_ref(), &mut found);
+        }
+    }
+    Value::Array(found)
+}
+
 fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>) {
     if !widget.is_mapped() || !widget.is_visible() {
         return;
@@ -54,6 +82,18 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
                 f64::from(bounds.width()), f64::from(bounds.height()),
             ],
             "text": label.map(|l| l.text().to_string()),
+            // what a label's text takes, laid out at the width it has (wrapped or cut with "…" as it says), and the
+            // label's content box: a box smaller than its text clips it (A11Y-03)
+            "least": label.map(|l| {
+                let (width, height) = l.layout().pixel_size();
+                [width, height]
+            }),
+            "content": label.map(|l| [l.width(), l.height()]),
+            // a menu's opening (THEME-08): how far it was from its place when it began (null: at once), and now
+            "slide": widget.downcast_ref::<crate::menu_popover::MenuPopover>().map(|menu| {
+                let (from, now, opening) = menu.slide();
+                json!({ "from": from, "now": now, "opening": opening })
+            }),
             "xalign": label.map(gtk::Label::xalign),
             "font_px": font.as_ref().map(|(size, _, _)| *size),
             "font_weight": font.as_ref().map(|(_, weight, _)| *weight),

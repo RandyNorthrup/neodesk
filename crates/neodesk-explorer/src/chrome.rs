@@ -28,7 +28,7 @@ use gtk::prelude::*;
 
 use crate::icons;
 use crate::layout_flyout::LayoutFlyout;
-use crate::menu;
+use crate::menu::{self, Opening};
 use crate::overflow::{self, Fitting, Keep};
 use crate::ring::Ring;
 use crate::strings;
@@ -69,7 +69,9 @@ pub fn menu_button(icon_key: &str, label: &str, menu: &gio::Menu, show_label: bo
     if show_label {
         content.append(&gtk::Label::new(Some(label)));
     }
-    let button = gtk::MenuButton::builder().child(&content).popover(&menu::popover(menu, window::menu_keys)).build();
+    // Toolbar.xaml's AppBarButton flyouts and Toolbar.xaml.cs's group menus: MenuFlyouts, unrolled
+    let shown = menu::popover(menu, window::menu_keys, Opening::Unrolled);
+    let button = gtk::MenuButton::builder().child(&content).popover(&shown).build();
     button.set_tooltip_text(Some(label));
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     button
@@ -82,7 +84,8 @@ fn more_button(menu: impl Fn() -> gio::Menu + 'static) -> gtk::MenuButton {
     button.set_tooltip_text(Some(strings::SEE_MORE));
     button.update_property(&[gtk::accessible::Property::Label(strings::SEE_MORE)]);
     button.set_create_popup_func(move |button| {
-        button.set_popover(Some(&menu::popover(&menu(), window::menu_keys)));
+        // CommandBar's overflow (CommandBarOverflowPresenter, with storyboards of its own): not a MenuFlyout
+        button.set_popover(Some(&menu::popover(&menu(), window::menu_keys, Opening::AtOnce)));
     });
     button
 }
@@ -546,7 +549,7 @@ impl CommandBar {
             for index in 0..fresh.n_items() {
                 shown.append_item(&gio::MenuItem::from_model(&fresh, index));
             }
-            button.set_popover(Some(&menu::popover(&shown, window::menu_keys)));
+            button.set_popover(Some(&menu::popover(&shown, window::menu_keys, Opening::Unrolled)));
         });
         new.add_css_class("explorer-appbar-labelled");
         let mut items =

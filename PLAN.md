@@ -362,8 +362,13 @@ Progress:
   feature taken out (31 in a drill run before the owner stopped drills, 7 more by hand; no drill entries kept). The
   sort caret on unsorted columns (fixed after a screenshot) has no test: the pixel checks tried could not tell it.
   Merged with round 5A, whose `status_bar_item_count` and `open_tab_in_existing_window` Settings now changes live.
-  **Open:** SET-LAY-01 (needs VIEW-09), the Adaptive layout, A11Y-03, THEME-08's menu and
-  page transitions, Mica on two monitors under nested Hyprland, and everything seen on the owner's screen.
+  **Open:** SET-LAY-01 (needs VIEW-09), the Adaptive layout, Mica on two monitors under nested Hyprland, and
+  everything seen on the owner's screen. A11Y-03 and THEME-08's menus were built later (2026-12-01, test session
+  only; `docs/native/files-port-gaps.md`, Round 5B): text takes WinUI's `GetScaledFontSize` at GTK's text scale
+  (every font size token has a `-scaled` companion, the only thing `font-size` takes), menus open with WinUI's
+  `MenuPopupThemeTransition` (`menu_popover.rs`); Files has no page or tab transitions to recreate. Tests:
+  `tests/ui/test_explorer_text_scale.py`, `tests/ui/test_explorer_motion.py`, `tests/unit/test_files_style.py`,
+  `style.rs` and `motion.rs`; each seen failing with its feature taken out.
 - **The dock shows the open apps; minimised windows wait in it** (2026-11-29, TASK-DOCK-OPEN, AC-DOCK-7 to 9; owner:
   "make the dock show open apps with a badge … when the minimize happens the app closes into the dock then if a user
   clicks it from the dock it restores into the current workspace"). Pinned apps keep their tiles and places; every
