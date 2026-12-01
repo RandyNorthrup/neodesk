@@ -16,6 +16,18 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::icons;
+use crate::menu_popover::MenuPopover;
+use neodesk_explorer_core::motion;
+
+/// How a menu opens (THEME-08), as its `MenuFlyout` in Files has `AreOpenCloseAnimationsEnabled`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    /// `WinUI`'s `MenuPopupThemeTransition` (the default): it comes down (or up) from half its height away.
+    Unrolled,
+    /// At once: `AreOpenCloseAnimationsEnabled="False"` (`FastContextFlyout`'s menus of items, cards and the sidebar;
+    /// the Back and Forward history).
+    AtOnce,
+}
 
 /// The keys of a window action, for showing at a menu item's end ("Ctrl+C"), or None.
 pub type Keys = fn(&str, Option<&glib::Variant>) -> Option<String>;
@@ -243,7 +255,8 @@ fn fill(
                 content.append(&gtk::Image::from_icon_name(&icons::name("glyph.chevron")));
             }
             opener.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
-            let inner = popover(&submenu, keys);
+            // a submenu always comes down from two thirds of its height (MenuFlyoutSubItem), whatever its menu does
+            let inner = built(&submenu, keys, Some(motion::SUBMENU_CLOSED_RATIO));
             inner.set_parent(&opener);
             let child = inner.downgrade();
             opener.connect_destroy(move |_| {
@@ -448,13 +461,24 @@ fn opens_submenu(widget: &gtk::Widget) -> bool {
 /// The class of a submenu's popover.
 const SUBMENU: &str = "explorer-submenu";
 
-/// `model` as a popover of named items.
+/// `model` as a popover of named items, opening as `opening` says.
 #[must_use]
-pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys) -> gtk::Popover {
+pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys, opening: Opening) -> gtk::Popover {
+    let ratio = match opening {
+        Opening::Unrolled => Some(motion::MENU_CLOSED_RATIO),
+        Opening::AtOnce => None,
+    };
+    built(model, keys, ratio)
+}
+
+/// `model` as a popover of named items, coming from `ratio` of its height away (None: at once).
+fn built(model: &impl IsA<gio::MenuModel>, keys: Keys, ratio: Option<f64>) -> gtk::Popover {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
     list.add_css_class("explorer-menu");
     list.set_accessible_role(gtk::AccessibleRole::Menu);
-    let menu = gtk::Popover::builder().child(&list).has_arrow(false).build();
+    let menu: gtk::Popover = MenuPopover::new(ratio).upcast();
+    menu.set_child(Some(&list));
+    menu.set_has_arrow(false);
     menu.add_css_class("explorer-menu-popover");
     let model = model.upcast_ref();
     fill(&list, model, keys, &menu.downgrade(), (has_icons(model), has_checks(model)));
@@ -462,9 +486,16 @@ pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys) -> gtk::Popover {
     menu
 }
 
-/// Show `model` from `widget` (at a point of it, or below it); the menu goes when it closes.
-pub fn popup(model: &impl IsA<gio::MenuModel>, keys: Keys, widget: &gtk::Widget, at: Option<(f64, f64)>) {
-    let menu = popover(model, keys);
+/// Show `model` from `widget` (at a point of it, or below it), opening as `opening` says; the menu goes when it
+/// closes.
+pub fn popup(
+    model: &impl IsA<gio::MenuModel>,
+    keys: Keys,
+    widget: &gtk::Widget,
+    at: Option<(f64, f64)>,
+    opening: Opening,
+) {
+    let menu = popover(model, keys, opening);
     menu.set_parent(widget);
     if let Some((x, y)) = at {
         #[allow(clippy::cast_possible_truncation)] // widget coordinates

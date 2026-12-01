@@ -383,6 +383,7 @@ impl Explorer {
                 Ok(crate::boxes::page(skip))
             }),
         );
+        handlers.insert("menus".to_owned(), Box::new(|_| Ok(crate::boxes::menus())));
         handlers.insert(
             "drag".to_owned(),
             Box::new(|_| {

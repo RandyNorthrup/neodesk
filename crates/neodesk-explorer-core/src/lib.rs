@@ -29,6 +29,7 @@ pub mod item;
 pub mod layouts;
 pub mod listing;
 pub mod location;
+pub mod motion;
 pub mod names;
 pub mod natural;
 pub mod new_items;

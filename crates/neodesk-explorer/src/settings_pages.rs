@@ -531,7 +531,7 @@ fn startup_pages(services: &Rc<Services>, refreshers: &Refreshers) -> gtk::Box {
     content.append(&gtk::Label::new(Some(s::ADD_PAGE)));
     let add = gtk::MenuButton::builder()
         .child(&content)
-        .popover(&crate::menu::popover(&add_menu, crate::window::menu_keys))
+        .popover(&crate::menu::popover(&add_menu, crate::window::menu_keys, crate::menu::Opening::Unrolled))
         .halign(gtk::Align::Start)
         .build();
     add.update_property(&[gtk::accessible::Property::Label(s::ADD_PAGE)]);

@@ -43,7 +43,8 @@ pub const OPEN_PANE_LENGTH: i32 = 240;
 pub const OPEN_PANE_MAX: i32 = 480;
 /// The Minimal pane's slide (`MinimalCollapsed` ↔ `MinimalExpanded`): its time …
 pub const SLIDE_MS: i64 = 350;
-/// … and its `KeySpline` (the control points (x1, y1) and (x2, y2) of a cubic Bézier from (0, 0) to (1, 1)).
+/// … and its `KeySpline` (the control points (x1, y1) and (x2, y2) of a cubic Bézier from (0, 0) to (1, 1), eased by
+/// [`crate::motion::spline`]).
 pub const SLIDE_SPLINE: [f64; 4] = [0.1, 0.9, 0.2, 1.0];
 
 /// How the sidebar of a window `width` wide is shown when the user chose it `expanded` (`IsSidebarOpen`).
@@ -96,34 +97,6 @@ pub const fn toggled(mode: DisplayMode) -> Option<DisplayMode> {
     }
 }
 
-/// How far a `SplineDoubleKeyFrame` with the `KeySpline` `spline` has gone at the fraction `time` of its time: the y of
-/// the cubic Bézier through (0, 0), (x1, y1), (x2, y2), (1, 1) at the point whose x is `time` (0 before, 1 after).
-#[must_use]
-pub fn spline(spline: [f64; 4], time: f64) -> f64 {
-    let [x1, y1, x2, y2] = spline;
-    if time <= 0.0 {
-        return 0.0;
-    }
-    if time >= 1.0 {
-        return 1.0;
-    }
-    let bezier = |a: f64, b: f64, s: f64| 3.0 * a * s * (1.0 - s).powi(2) + 3.0 * b * s.powi(2) * (1.0 - s) + s.powi(3);
-    // x(s) rises from 0 to 1 (both x control points lie in [0, 1]): halve the interval until x(s) is `time`
-    let (mut low, mut high) = (0.0_f64, 1.0_f64);
-    for _ in 0..SPLINE_STEPS {
-        let middle = f64::midpoint(low, high);
-        if bezier(x1, x2, middle) < time {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    bezier(y1, y2, f64::midpoint(low, high))
-}
-
-/// Halvings of the curve's parameter: 2^-40 is far below a pixel of any slide.
-const SPLINE_STEPS: u32 = 40;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,26 +131,5 @@ mod tests {
         assert_eq!(toggled(DisplayMode::Expanded), Some(DisplayMode::Compact));
         assert_eq!(toggled(DisplayMode::Compact), Some(DisplayMode::Expanded));
         assert_eq!(toggled(DisplayMode::Minimal), None);
-    }
-
-    #[test]
-    fn the_slide_follows_winui_s_key_spline() {
-        assert!((spline(SLIDE_SPLINE, 0.0)).abs() < f64::EPSILON);
-        assert!((spline(SLIDE_SPLINE, 1.0) - 1.0).abs() < f64::EPSILON);
-        assert!((spline(SLIDE_SPLINE, -1.0)).abs() < f64::EPSILON);
-        assert!((spline(SLIDE_SPLINE, 2.0) - 1.0).abs() < f64::EPSILON);
-        // a linear spline is the identity
-        for t in [0.1, 0.25, 0.5, 0.9] {
-            assert!((spline([0.0, 0.0, 1.0, 1.0], t) - t).abs() < 1e-9, "{t}");
-        }
-        // 0.1,0.9 0.2,1.0 is a fast start: 85 % of the way at a quarter of the time, and never going back
-        let quarter = spline(SLIDE_SPLINE, 0.25);
-        assert!((quarter - 0.849_469_5).abs() < 1e-6, "{quarter}");
-        let mut last = 0.0;
-        for step in 1..=100 {
-            let now = spline(SLIDE_SPLINE, f64::from(step) / 100.0);
-            assert!(now >= last, "at {step}: {now} < {last}");
-            last = now;
-        }
     }
 }
