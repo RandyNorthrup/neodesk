@@ -161,6 +161,10 @@ All notable changes to NeoDesk are recorded here. The format follows
 ### Changed
 - The window switcher leaves minimised windows out (choosing one used to open the hidden workspace they wait on).
 - A minimised File Explorer window comes back onto the workspace shown, not the one it was minimised from.
+- File Explorer's thumbnailers run in bubblewrap under gnome-desktop's seccomp filter too: the system calls a
+  thumbnailer never needs (new namespaces and mounts, `ptrace`, the kernel's keyring and log, typing into a terminal,
+  sockets but local, IP and netlink ones) are refused, and a call through another ABI kills it. The package now
+  depends on libseccomp, and suggests bubblewrap (without it no thumbnail is made).
 - Screenshots on Intel GPUs (i915): the GPU's clock is raised for the copy, without privilege; on the real screen the
   copy's median fell from 24.1 to 20.6 ms (the time from request to screen changed within the noise).
 - Settings runs inside the native desktop process; the Python helper is gone. Opening and switching pages are about

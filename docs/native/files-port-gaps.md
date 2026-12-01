@@ -215,9 +215,32 @@ Cleanup) is offered only for a mounted drive: Files' `CleanupVisibility` and `Op
 type alone, because Windows lists no drive without a mounted volume; a volume not mounted has nothing to clean, so
 that condition is made here. Tested with a fstab volume on the root's own disk (`LIBMOUNT_FSTAB`) and on C:.
 
-Open hardening item (not built): the thumbnailers' bubblewrap sandbox (VIEW-12, `thumbnailing.rs`) has no seccomp
-filter, which gnome-desktop's has (`gnome-desktop-thumbnail-script.c` refuses a list of system calls a thumbnailer
-never needs); here only the sandbox's own namespaces stand in for it.
+Hardening item closed (2026-12-01, agent; built and tested in the test session, nothing to see on screen): the
+thumbnailers' bubblewrap sandbox (VIEW-12, `thumbnailing.rs`) now has gnome-desktop's seccomp filter
+(`seccomp.rs`). Source: gnome-desktop 51.0, the version Arch ships and builds with libseccomp,
+`libgnome-desktop/gnome-desktop-thumbnail-script.c` `setup_seccomp` (lines 337-642, Flatpak's filter) as its caller
+uses it (lines 879-895: the build's architecture, `PER_LINUX`, no multiarch, no development mode): every call allowed
+but its 31 refused ones (EPERM; `clone3` and the new mount calls ENOSYS; `clone` only with `CLONE_NEWUSER`, `ioctl`
+only `TIOCSTI`/`TIOCLINUX`), `modify_ldt`, `perf_event_open`, `ptrace` and `personality` but `PER_LINUX` (EPERM),
+sockets but `AF_UNSPEC`/`AF_LOCAL`/`AF_INET`/`AF_INET6`/`AF_NETLINK` (EAFNOSUPPORT), and the native architecture only
+(an i386 `int 0x80` or x32 call kills the thread). Built with libseccomp 2.6 (systemd's dependency; a binding of seven
+calls) rather than by hand: the program is libseccomp's (its architecture and x32 checks, its bad-architecture action,
+its 64-bit comparisons), so the same library makes the same program; the PKGBUILD depends on `libseccomp` (and now
+suggests `bubblewrap`). Given as gnome-desktop gives it: `bwrap --seccomp FD`, the program in an anonymous file left
+open only in bubblewrap's child (`child_setup`). If the filter cannot be made, no thumbnailer runs. Licence:
+gnome-desktop is LGPL-2.0+ (the filter LGPL-2.1+), which the explorer crates cannot take, so no code is translated:
+the filter's content (which call, which error, which condition: facts about the kernel's interface) is taken as a
+specification and the code is NeoDesk's own (MIT, no new upstream in `tests/explorer_provenance.py`). Tests: the
+program's start (this architecture, any other killed) and rules (`seccomp.rs`); a probe thumbnailer
+(`examples/sandbox_probe.rs`, raw x86-64 calls) run in the real sandbox is answered by the filter for every refused
+call and let through for the rest (`a_thumbnailer_is_refused_the_calls_gnome_desktop_refuses`); the UI probe sees
+`Seccomp: 2` and `unshare --user` refused (`test_a_thumbnailer_runs_inside_bubblewrap`). Red without `--seccomp`:
+the probe's report showed `unshare`, `clone CLONE_NEWUSER`, `modify_ldt`, `personality` and both other ABIs let
+through and `Seccomp: 0`. Three answers are the same with or without the filter on this machine (`syslog` and `acct`:
+EPERM anyway; families whose module is not loaded: EAFNOSUPPORT anyway); `AF_XDP` (built in) tells the families'
+rule apart. The thumbnail UI tests pass (a PNG made by glycin), and every thumbnailer installed here still makes its
+thumbnail under the filter (a one-off run through `Thumbnailing::make`, not kept as a test): glycin's for PNG, JPEG,
+BMP, WebP, GIF, SVG, AVIF, HEIC and JXL, and Papers' for PDF; gdk-pixbuf-thumbnailer is not installed.
 
 ## Found in the live check of 7ad5d56 (2026-11-27)
 
