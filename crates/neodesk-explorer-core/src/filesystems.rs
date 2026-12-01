@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Randy Northrup
 
 //! What a folder's filesystem allows: Windows' naming rules on Windows' own filesystems (FAT, exFAT, NTFS: OPS-12),
-//! and FAT's largest file (OPS-14). Elsewhere a name may hold anything but `/` and NUL.
+//! and FAT's largest file (OPS-14). Elsewhere a name may hold anything but `/` and NUL. Also a drive's filesystem as
+//! Windows names it (PROP-04's "File system").
 
 use std::path::Path;
 
@@ -99,8 +100,94 @@ pub fn largest_file(path: &Path) -> Option<u64> {
     }
 }
 
+/// The mount holding `path` in a `/proc/self/mountinfo` table: its device (`major:minor`) and its type, the deepest
+/// mount point the path is in.
+fn mount_of(table: &str, path: &Path) -> Option<(String, String)> {
+    table
+        .lines()
+        .filter_map(|line| {
+            // "id parent major:minor root point options [optional fields] - type source super-options"
+            let (before, after) = line.split_once(" - ")?;
+            let mut fields = before.split(' ');
+            let device = fields.nth(2)?.to_owned();
+            let point = fields.nth(1)?.replace("\\040", " ");
+            let kind = after.split(' ').next()?.to_owned();
+            path.starts_with(&point).then_some((point.len(), device, kind))
+        })
+        .max_by_key(|(depth, ..)| *depth)
+        .map(|(_, device, kind)| (device, kind))
+}
+
+/// A value of udev's record of a block device (`/run/udev/data/b<major>:<minor>`: lines `E:KEY=value`).
+fn udev_value<'a>(record: &'a str, key: &str) -> Option<&'a str> {
+    record.lines().find_map(|line| line.strip_prefix("E:")?.strip_prefix(key)?.strip_prefix('='))
+}
+
+/// Windows' name of a filesystem (what `GetVolumeInformation` gives Files' `System.Volume.FileSystem`: "FAT", "FAT32",
+/// "exFAT", "NTFS", "UDF", "CDFS"), from blkid's type and version (udev's `ID_FS_TYPE`, `ID_FS_VERSION`) or the mount
+/// table's type; a filesystem Windows has no name for keeps the kernel's ("ext4", "btrfs").
+fn windows_format_name(kind: &str, version: Option<&str>) -> String {
+    match kind {
+        "vfat" | "msdos" if version == Some("FAT32") => "FAT32".to_owned(),
+        "vfat" | "msdos" => "FAT".to_owned(), // FAT12 and FAT16: Windows says "FAT"
+        "exfat" => "exFAT".to_owned(),
+        "ntfs" | "ntfs3" | "ntfs-3g" => "NTFS".to_owned(),
+        "udf" => "UDF".to_owned(),
+        "iso9660" => "CDFS".to_owned(),
+        other => other.strip_prefix("fuse.").unwrap_or(other).to_owned(),
+    }
+}
+
+/// The file system of the drive holding `path` as Windows names it (Properties' "File system"): GIO's
+/// `filesystem::type` comes from statfs' number, which cannot tell ext2, ext3 and ext4 apart ("ext3/ext4") nor FAT16
+/// from FAT32 ("msdos"); the mount table and udev's blkid record can.
+#[must_use]
+pub fn format_name(path: &Path) -> Option<String> {
+    let path = path.canonicalize().ok()?;
+    let (device, mount_kind) = mount_of(&std::fs::read_to_string("/proc/self/mountinfo").ok()?, &path)?;
+    let record = std::fs::read_to_string(format!("/run/udev/data/b{device}")).unwrap_or_default();
+    let kind = udev_value(&record, "ID_FS_TYPE").unwrap_or(&mount_kind);
+    Some(windows_format_name(kind, udev_value(&record, "ID_FS_VERSION")))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn the_mount_holding_a_path_is_the_deepest_one() {
+        let table = "22 1 259:5 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p5 rw\n\
+                     40 22 8:17 / /run/media/u/My\\040Stick rw,nosuid shared:9 - vfat /dev/sdb1 rw,fmask=0022\n\
+                     41 22 0:52 / /run/media/u/Disk rw shared:10 - fuseblk /dev/sdc1 rw,user_id=0";
+        let at = |p: &str| super::mount_of(table, Path::new(p));
+        assert_eq!(at("/home/u"), Some(("259:5".to_owned(), "ext4".to_owned())));
+        assert_eq!(at("/run/media/u/My Stick/a"), Some(("8:17".to_owned(), "vfat".to_owned())));
+        assert_eq!(at("/run/media/u/Disk"), Some(("0:52".to_owned(), "fuseblk".to_owned())));
+    }
+
+    #[test]
+    fn udev_records_give_blkid_type_and_version() {
+        let record = "S:disk/by-uuid/1234-ABCD\nE:ID_FS_TYPE=vfat\nE:ID_FS_VERSION=FAT32\nE:ID_FS_TYPE_EXTRA=x\n";
+        assert_eq!(super::udev_value(record, "ID_FS_TYPE"), Some("vfat"));
+        assert_eq!(super::udev_value(record, "ID_FS_VERSION"), Some("FAT32"));
+        assert_eq!(super::udev_value(record, "ID_FS_LABEL"), None);
+    }
+
+    #[test]
+    fn filesystems_have_windows_names_and_others_keep_the_kernels() {
+        let name = |kind, version| super::windows_format_name(kind, version);
+        assert_eq!(name("vfat", Some("FAT32")), "FAT32");
+        assert_eq!(name("vfat", Some("FAT16")), "FAT");
+        assert_eq!(name("exfat", Some("1.0")), "exFAT");
+        assert_eq!(name("ntfs", None), "NTFS");
+        assert_eq!(name("ntfs3", None), "NTFS");
+        assert_eq!(name("iso9660", Some("Joliet Extension")), "CDFS");
+        assert_eq!(name("udf", Some("2.01")), "UDF");
+        assert_eq!(name("ext4", Some("1.0")), "ext4", "not GIO's \"ext3/ext4\"");
+        assert_eq!(name("btrfs", None), "btrfs");
+        assert_eq!(name("fuse.sshfs", None), "sshfs");
+    }
+
     #[test]
     fn windows_filesystems_are_known_by_name_also_through_fuse() {
         let windows = |name| super::named(name, &super::WINDOWS_TYPES);

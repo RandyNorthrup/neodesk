@@ -307,7 +307,19 @@ def test_the_system_drive_is_never_offered_for_formatting(tmp_path: Path) -> Non
         open_properties(explorer)
         assert explorer.wait(lambda: explorer.has("Cleanup your drive contents", "button"))
         assert not explorer.showing("Format drive"), "the system drive is not formatted"
+        kind = root_filesystem()
+        assert explorer.has(f"File system: {kind}", "label"), f"the mount's {kind}, not GIO's statfs name (ext3/ext4)"
         name_stays(explorer, SYSTEM_DRIVE)
+
+
+def root_filesystem() -> str:
+    """The mount table's type of the root file system ("ext4" on the owner's machine; Windows has no name for it)."""
+    for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+        fields, _, rest = line.partition(" - ")
+        if fields.split()[4] == "/":
+            return rest.split()[0]
+    msg = "no root file system"
+    raise AssertionError(msg)
 
 
 def root_device() -> str:

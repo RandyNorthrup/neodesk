@@ -588,8 +588,12 @@ fn action_card(page: &gtk::Box, header: &str, clicked: impl Fn() + 'static) {
     page.append(&button);
 }
 
-/// The file system of the drive at `root` (`System.Volume.FileSystem`), when it says.
+/// The file system of the drive at `root` (`System.Volume.FileSystem`), when it says: as Windows names it for a local
+/// drive ([`neodesk_explorer_core::filesystems::format_name`]), GIO's name for others (a share).
 fn file_system(root: &gio::File) -> Option<String> {
+    if let Some(name) = root.path().as_deref().and_then(neodesk_explorer_core::filesystems::format_name) {
+        return Some(name);
+    }
     root.query_filesystem_info("filesystem::type", gio::Cancellable::NONE)
         .ok()
         .and_then(|info| info.attribute_string("filesystem::type"))
