@@ -623,8 +623,8 @@ Seen working on the owner's screen (Hyprland 0.57.1, the package of f520b27), so
 Found and fixed: the navigation buttons' "See more" showed Forward and Up without icons, where Files gives each item
 its command's glyph (`NavigationToolbar.xaml` 159-172, the buttons' own glyphs): `menu.rs` now gives `win.forward` and
 `win.up` the navigation buttons' icons. `test_each_see_more_opens_where_files_places_it` requires an icon on each of
-the menu's three items (red without the fix: "a navigation menu item without its icon"; green with it). Not yet seen
-live (the next package).
+the menu's three items (red without the fix: "a navigation menu item without its icon"; green with it). Seen on
+the owner's screen in b60bc14's package: Forward (greyed, nowhere to go), Up and Refresh, each with its icon.
 
 For the owner (decisions, nothing more to build without them): THEME-08's windowed flyouts use WinJS's timings
 (Windows' own theme data cannot be read here); the command bar's "See more" closes at once (WinUI's 167 ms closing
