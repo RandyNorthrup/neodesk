@@ -252,9 +252,7 @@ class ExplorerConfig:
     show_type_column: bool = _setting(True, "Show Details' Type column")  # noqa: FBT003
     show_date_column: bool = _setting(True, "Show Details' Date modified column")  # noqa: FBT003
     show_date_deleted_column: bool = _setting(default=True, doc="Show Details' Date deleted column (the Recycle Bin)")
-    show_original_path_column: bool = _setting(
-        default=True, doc="Show Details' Original path column (the Recycle Bin)"
-    )
+    show_original_path_column: bool = _setting(default=True, doc="Show Details' Original path column (the Recycle Bin)")
     show_path_column: bool = _setting(default=True, doc="Show Details' Path column (search results)")
     name_column_width: int = _setting(240, "Width of Details' Name column", min=50, max=1000)
     date_modified_column_width: int = _setting(200, "Width of Details' Date modified column", min=50, max=800)
