@@ -1466,6 +1466,148 @@ def test_new_s_menu_is_edge_aligned_left_and_the_others_centred(tmp_path: Path, 
             assert explorer.wait(lambda: not any("explorer-menu-item" in b["classes"] for b in explorer.boxes()))
 
 
+SUBMENU_OVERLAP = 4  # CascadingMenuHelper::m_subMenuOverlapPixels (CascadingMenuHelper.h line 121)
+# Right-clicks on the Documents folder's background (1280 by 800, the window filling it): its FastContextFlyout opens
+# down from the first, so a submenu fits below its item, and slid against the right edge from the second, so a
+# submenu has no room on the right. The click with no room below is worked out from what the first shows.
+ROOM_BELOW, NO_ROOM_RIGHT = (700, 420), (1270, 420)
+EDGE_ROOM = 2  # pixels left between the menu and the screen's bottom
+CLICK_TRIES, CLICK_WAIT_S = 3, 5.0  # a right-click the compositor dropped is clicked again (see open_submenu)
+
+
+def menu_item(s: Screen, text: str) -> Box:
+    """The open menu's item whose own label is ``text`` (a submenu, under its item, comes after that label)."""
+    for box in s.many("explorer-menu-item"):
+        labels = [b.data["text"] for b in s.below(box) if b.data["text"] is not None]
+        if labels[:1] == [text]:
+            return box
+    msg = f"no menu item {text!r} on screen"
+    raise AssertionError(msg)
+
+
+def open_submenu(explorer: Explorer, at: tuple[int, int], item: str) -> tuple[Screen, Box, Box, dict[str, Any]]:
+    """Right-click the folder's background at ``at`` and open ``item``'s submenu.
+
+    The screen, the item, the submenu's box and its opening (``slide``).
+    """
+
+    def menu_open() -> bool:
+        answer = explorer.request("menus")
+        return isinstance(answer, list) and bool(answer)
+
+    # the click comes from the test's own pointer, another client than File Explorer: right after a menu closed, the
+    # compositor may take it before it has the closed menu's surface gone (its grab ends with it), and drop it there
+    for _ in range(CLICK_TRIES):
+        explorer.shell.click(*at, button="right")
+        if explorer.wait(menu_open, CLICK_WAIT_S):
+            break
+    assert menu_open(), f"no menu from a right-click at {at}"
+    assert explorer.act(item, "menu item")
+    settled: list[Screen] = []
+
+    def shown() -> bool:
+        s = Screen(explorer)
+        inner = s.many("explorer-submenu")
+        ready = bool(inner) and not inner[0].data["slide"]["opening"] and inner[0].data["slide"]["now"] == 0
+        settled[:] = [s]
+        return ready
+
+    assert explorer.wait(shown), f"{item}'s submenu did not open"
+    s = settled[0]
+    popover = s.one("explorer-submenu")
+    return s, menu_item(s, item), s.node(popover, "contents"), popover.data["slide"]
+
+
+def close_menus(explorer: Explorer) -> None:
+    """Escape until no menu is open (each Escape closes the innermost)."""
+
+    def count() -> int:
+        answer = explorer.request("menus")
+        assert isinstance(answer, list)
+        return len(answer)
+
+    def fewer(before: int) -> bool:
+        return count() < before
+
+    for _ in range(3):
+        before = count()
+        if not before:
+            return
+        explorer.key("Escape")
+        assert explorer.wait(partial(fewer, before)), "Escape did not close a menu"
+    assert not count()
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_a_submenu_opens_beside_its_item_as_winui_places_it(tmp_path: Path, theme: str) -> None:
+    """A submenu where WinUI's ``CascadingMenuHelper`` puts it, and coming the way it opened.
+
+    Beside its item, overlapping it by ``m_subMenuOverlapPixels`` (4) on the right (``CascadingMenuHelper.cpp`` 713-720)
+    or, with no room there, on the left (1091-1111); its top level with the item's, or, with no room below, its bottom
+    level with the item's, opening upward (1138-1174), so it comes from below (``isSubMenuDirectionUp``,
+    ``MenuFlyoutSubItem_Partial.cpp`` 726-751). GTK alone centred it on its item.
+    """
+
+    def themed(home: Path) -> None:
+        path = home / ".config" / "neodesk" / "config.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'[explorer]\ntheme = "{theme}"\n', encoding="utf-8")
+
+    with running(tmp_path, prepare=themed) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        screen = explorer.shell.screen()
+        # room below: on the right of its item, its top level with the item's, coming down
+        s, item, inner, slide = open_submenu(explorer, ROOM_BELOW, "Layout")
+        if SHOTS_DIR:
+            explorer.shell.save_screen(Path(SHOTS_DIR) / f"submenu-down-{theme}.png")
+        _, top = origin(explorer, item.data["window"])
+        assert top + item.y + inner.h <= screen.height, "the scenario: Layout's submenu fits below its item"
+        assert abs(inner.x - (item.right - SUBMENU_OVERLAP)) <= TEXT_TOLERANCE, (
+            f"the submenu starts at {inner.x:g}, its item ends at {item.right:g}: not 4 pixels over it"
+        )
+        assert abs(inner.y - item.y) <= TEXT_TOLERANCE, f"the submenu's top {inner.y:g}, its item's {item.y:g}"
+        assert slide["from"] is not None, slide
+        assert slide["from"] < 0, f"level with its item, it comes down from above: {slide}"
+        close_menus(explorer)
+        # no room below: the menu opened down from a point low enough that Sort by's submenu does not fit below its
+        # item (the menu's and the submenu's heights and the item's place in the menu as the first click showed them)
+        s, item, inner, _ = open_submenu(explorer, ROOM_BELOW, "Sort by")
+        menu = s.node(s.many("explorer-menu-popover")[0], "contents")
+        _, top = origin(explorer, item.data["window"])
+        below = round(screen.height - menu.h - (top + menu.y - ROOM_BELOW[1]) - EDGE_ROOM)
+        assert below + (item.y - menu.y) + (top + menu.y - ROOM_BELOW[1]) + inner.h > screen.height, (
+            "the scenario: a menu that fits below the point, and a submenu that does not fit below its item"
+        )
+        close_menus(explorer)
+        s, item, inner, slide = open_submenu(explorer, (ROOM_BELOW[0], below), "Sort by")
+        if SHOTS_DIR:
+            explorer.shell.save_screen(Path(SHOTS_DIR) / f"submenu-up-{theme}.png")
+        _, top = origin(explorer, item.data["window"])
+        assert top + item.y + inner.h > screen.height, "the scenario: Sort by's submenu does not fit below its item"
+        assert top + item.bottom >= inner.h, "the scenario: it fits above its item's bottom"
+        assert abs(inner.x - (item.right - SUBMENU_OVERLAP)) <= TEXT_TOLERANCE, (
+            f"the submenu starts at {inner.x:g}, its item ends at {item.right:g}"
+        )
+        assert abs(inner.bottom - item.bottom) <= TEXT_TOLERANCE, (
+            f"the submenu's bottom {inner.bottom:g}, its item's {item.bottom:g}: not level"
+        )
+        assert slide["from"] is not None, slide
+        assert slide["from"] > 0, f"opening upward, it comes up from below: {slide}"
+        close_menus(explorer)
+        # no room on the right: on the left of its item, 4 pixels over its left edge
+        s, item, inner, slide = open_submenu(explorer, NO_ROOM_RIGHT, "Layout")
+        if SHOTS_DIR:
+            explorer.shell.save_screen(Path(SHOTS_DIR) / f"submenu-left-{theme}.png")
+        left, _ = origin(explorer, item.data["window"])
+        assert left + item.right + inner.w > screen.width, "the scenario: no room on the right"
+        assert abs(inner.right - (item.x + SUBMENU_OVERLAP)) <= TEXT_TOLERANCE, (
+            f"the submenu ends at {inner.right:g}, its item starts at {item.x:g}: not 4 pixels over it"
+        )
+        assert abs(inner.y - item.y) <= TEXT_TOLERANCE, f"the submenu's top {inner.y:g}, its item's {item.y:g}"
+        close_menus(explorer)
+
+
 # ── TB-06 and its kin: nothing of the desktop's GTK theme shows (THEME-01) ─────────────────────────────────────────
 
 # The GTK widgets File Explorer shows whose parts a GTK theme draws: each must be drawn from Files' values alone.

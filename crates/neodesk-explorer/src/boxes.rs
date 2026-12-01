@@ -65,7 +65,14 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
     {
         let (left, top) = native.surface_transform();
         let popup = native.surface().and_downcast::<gtk::gdk::Popup>();
-        let at = popup.as_ref().map_or((0, 0), |p| (p.position_x(), p.position_y()));
+        // where its surface is in its window's: a popup's place is in its parent's surface, which for a submenu is its
+        // menu's own popup
+        let mut at = (0, 0);
+        let mut surface = popup.clone();
+        while let Some(inner) = surface {
+            at = (at.0 + inner.position_x(), at.1 + inner.position_y());
+            surface = inner.parent().and_downcast::<gtk::gdk::Popup>();
+        }
         let label = widget.downcast_ref::<gtk::Label>();
         let font = label.and_then(font_of);
         let color = widget.color();

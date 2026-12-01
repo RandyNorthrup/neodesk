@@ -7,8 +7,20 @@
 //! windowed popup's window does. It closes at once. A menu Files opens without its animation
 //! (`AreOpenCloseAnimationsEnabled="False"`), and every menu while animations are off (gtk-enable-animations,
 //! NeoDesk's reduced motion), opens at once.
+//!
+//! A submenu opens where `WinUI`'s `CascadingMenuHelper` puts it (`motion` has the numbers and lines): beside its
+//! item, 4 pixels over it, its top level with the item's; on the left when it does not fit on the right; when it does
+//! not fit below, its bottom level with the item's, or, fitting neither way, its top at the screen's. A Wayland client
+//! does not know where it is on the screen, so the compositor finds the room: the submenu is asked for level with the
+//! item's top (`valign` Start: `NORTH_EAST` on `NORTH_WEST`, flipped to the left, slid up or down to fit,
+//! `gtkpopover.c` `create_popup_layout`); if it had to slide up, it did not fit below, and it is asked again for its
+//! bottom level with the item's (`valign` End), which the compositor slides down only as far as the screen's top.
+//! The first answer is the surface's place from the first frame's layout on (`gdkpopup-wayland.c`
+//! `gdk_wayland_popup_compute_size`), where the second request is made, and GDK waits for its answer
+//! (`gdk_wayland_surface_present_popup`): the first frame is drawn where the submenu stays.
 
 use gtk::glib;
+use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use neodesk_explorer_core::motion::{self, Direction};
 
@@ -35,6 +47,8 @@ mod imp {
         pub from: Cell<Option<f64>>,
         /// … and how far it is now.
         pub now: Cell<f64>,
+        /// Whether it is a submenu, opening beside its item (`CascadingMenuHelper`).
+        pub beside: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -47,6 +61,20 @@ mod imp {
     impl ObjectImpl for MenuPopover {}
 
     impl WidgetImpl for MenuPopover {
+        fn realize(&self) {
+            self.parent_realize();
+            // a popup's place, as the compositor answered, is its surface's from the frame's layout on
+            // (`gdk_wayland_popup_compute_size`), before that frame is drawn
+            if let Some(surface) = self.obj().surface() {
+                let menu = self.obj().downgrade();
+                surface.connect_layout(move |_, _, _| {
+                    if let Some(menu) = menu.upgrade() {
+                        menu.imp().fit_beside();
+                    }
+                });
+            }
+        }
+
         fn map(&self) {
             self.parent_map();
             let menu = self.obj();
@@ -112,8 +140,23 @@ mod imp {
             offset
         }
 
-        /// Where the menu comes from, now that its surface is placed: from below when it is above where it was
-        /// asked to be (it opened upward, above its button, or a submenu slid up because it did not fit below).
+        /// A submenu asked for level with its item's top that the compositor had to slide up, because it does not fit
+        /// below: asked again for its bottom level with the item's (`CascadingMenuHelper.cpp` lines 1138-1174). GDK
+        /// waits for the compositor's answer, so the first frame drawn is at its place.
+        fn fit_beside(&self) {
+            let menu = self.obj();
+            if self.beside.get()
+                && menu.is_mapped()
+                && menu.valign() == gtk::Align::Start
+                && self.placed() == Direction::FromBottom
+            {
+                menu.set_valign(gtk::Align::End);
+                menu.present();
+            }
+        }
+
+        /// Where the menu comes from, now that its surface is placed: from below when its box's top is above the top
+        /// of what it opens from (it opened upward, above its button, or a submenu did not fit below its item).
         fn placed(&self) -> Direction {
             let menu = self.obj();
             let surface = menu.native().and_then(|native| native.surface()).and_downcast::<gtk::gdk::Popup>();
@@ -129,12 +172,14 @@ mod imp {
             };
             let (_, surface_top) = native.surface_transform();
             let anchor = motion::Span { top: f64::from(point.y()) + surface_top, height: f64::from(height) };
-            let placed = motion::Span { top: f64::from(surface.position_y()), height: f64::from(surface.height()) };
-            let side = match menu.position() {
-                gtk::PositionType::Left | gtk::PositionType::Right => motion::Side::Beside,
-                _ => motion::Side::AboveOrBelow,
-            };
-            Direction::placed(side, placed, anchor)
+            // where the menu's box is: its surface's place less the surface's edge around the box (the shadow's
+            // room GDK leaves, `gdk_wayland_popup_compute_size`), which the compositor's answer does not count
+            let (_, inside) = menu.surface_transform();
+            let shown = menu.child().and_then(|child| child.parent()).and_then(|box_| box_.compute_bounds(&*menu));
+            let (top, height) = shown
+                .map_or((0.0, f64::from(surface.height())), |b| (f64::from(b.y()) + inside, f64::from(b.height())));
+            let placed = motion::Span { top: f64::from(surface.position_y()) + top, height };
+            Direction::placed(placed, anchor)
         }
     }
 }
@@ -153,6 +198,32 @@ impl MenuPopover {
         let menu: Self = glib::Object::new();
         menu.imp().ratio.set(closed_ratio);
         menu
+    }
+
+    /// Make it a submenu of the item it hangs from (its parent), opening beside it as `WinUI`'s does.
+    pub fn set_beside(&self) {
+        self.imp().beside.set(true);
+        self.set_position(gtk::PositionType::Right);
+    }
+
+    /// Open beside its item (see the module's notes): first asked for its top level with the item's, 4 pixels over the
+    /// item's right edge, or over its left edge when the compositor flips it for want of room on the right.
+    pub fn open_beside(&self) {
+        if let Some(item) = self.parent()
+            && let Some(bounds) = item.compute_bounds(&item)
+        {
+            let (left, width) = motion::submenu_anchor(f64::from(bounds.x()), f64::from(bounds.width()));
+            #[allow(clippy::cast_possible_truncation)] // pixels of a menu item
+            let rect = gtk::gdk::Rectangle::new(
+                left.round() as i32,
+                bounds.y().round() as i32,
+                width.round() as i32,
+                bounds.height().round() as i32,
+            );
+            self.set_pointing_to(Some(&rect));
+        }
+        self.set_valign(gtk::Align::Start);
+        self.popup();
     }
 
     /// For the look checks: how far the menu was from its place when it began to open (None: it opens at once), how

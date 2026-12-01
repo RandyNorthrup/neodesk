@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! File Explorer's menus (Files' `MenuFlyout`s: CTX-01, CTX-02, TB-04, TB-06, NAV-01, NAV-04): a menu model drawn as
-//! a popover of named items. GTK's own model menu gives its items no accessible name (GTK 4.24 exposes them as
-//! nameless "menu item"s), so a screen reader could not say them (AC-FILES-1-10); here each item is a button with
-//! the menu-item role and its label as its name, running the same window action. Sections are divided by
-//! separators, submenus open beside their item, and an item's keys are shown at its end, as Windows shows them. Each
-//! command has Files' icon (`ContentPageContextFlyoutFactory.cs` and the actions' `Glyph`), each app its own; in a menu
-//! with icons the items without one keep their place (`MenuFlyoutItemPlaceholderThemeThickness`).
+//! File Explorer's menus (Files' `MenuFlyout`s: CTX-01, CTX-02, TB-04, TB-06, NAV-01, NAV-04): a menu model drawn as a
+//! popover of named items. GTK's own model menu gives its items no accessible name (GTK 4.24 exposes them as nameless
+//! "menu item"s), so a screen reader could not say them (AC-FILES-1-10); here each item is a button with the menu-item
+//! role and its label as its name, running the same window action. Sections are divided by separators, submenus open
+//! beside their item (as `WinUI`'s `CascadingMenuHelper` places them), and an item's keys are shown at its end, as
+//! Windows shows them. Each command has Files' icon (`ContentPageContextFlyoutFactory.cs` and the actions' `Glyph`),
+//! each app its own; in a menu with icons the items without one keep their place
+//! (`MenuFlyoutItemPlaceholderThemeThickness`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -264,12 +265,15 @@ fn fill(
                     inner.unparent(); // a popover is not a child GTK takes down with its parent
                 }
             });
-            inner.set_position(gtk::PositionType::Right);
+            // beside its item, where WinUI's CascadingMenuHelper puts it (menu_popover)
+            if let Some(beside) = inner.downcast_ref::<MenuPopover>() {
+                beside.set_beside();
+            }
             inner.add_css_class(SUBMENU);
             let shown = inner.downgrade();
             opener.connect_clicked(move |_| {
-                if let Some(inner) = shown.upgrade() {
-                    inner.popup();
+                if let Some(inner) = shown.upgrade().and_downcast::<MenuPopover>() {
+                    inner.open_beside();
                 }
             });
             // choosing in the submenu closes the whole menu (its items say so themselves: see below); closing it

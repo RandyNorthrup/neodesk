@@ -243,7 +243,8 @@ sources into `~/.cache/neodesk-tests/gtk-src-4.24.1-css`.
 - Seen, not fixed (placement, older than this work): the command bar's menus are centred under their button, where
   Files places New and Open with `BottomEdgeAlignedLeft` and the others `Bottom` (`Toolbar.xaml.cs` 231-236); a
   submenu is centred on its item by GTK, where WinUI puts its top level with the item's
-  (`CascadingMenuHelper.cpp` 1142-1166). The opening's direction follows where each one actually is.
+  (`CascadingMenuHelper.cpp` 1142-1166). The opening's direction follows where each one actually is. (A submenu's
+  place: built, see "A submenu's place" below.)
 
 The owner's decision on PROP-04/OPS-38 (2026-11-30, from the review of 66a151c): this Mac's disk holds the macOS
 partition (APFS, listed as "35 GB Volume (D:)"), and on a T2 Mac macOS installs the firmware updates, so a drive on
@@ -483,10 +484,45 @@ from the owner's settings portal, the text, rows and cards grow and a long sideb
 the scale was put back to 1.0). THEME-08's menus are tested in the test session; the timing test waits for an idle
 machine (with the dock's three timing tests).
 
-Still open from this file: THEME-08's other flyouts (`PopupThemeTransition`, timings in uxtheme's data, not in
-WinUI's sources) and the command bar's "See more"; a submenu's place (GTK centres it on its item, WinUI puts its top
-level with the item's); not seen live: THEME-04 (accent changed while open), THEME-02 (System default), KEY-34,
-WIN-08 after a logout, EmptySidebar, the waiting ring; not testable on this machine without a stick: OPS-14, DRV-01.
+Still open from this file: THEME-08's other flyouts (`PopupThemeTransition`, timings in uxtheme's data, not in WinUI's
+sources) and the command bar's "See more"; a submenu's place (GTK centres it on its item, WinUI puts its top level with
+the item's; built since, see "A submenu's place" below); not seen live: THEME-04 (accent changed while open), THEME-02
+(System default), KEY-34, WIN-08 after a logout, EmptySidebar, the waiting ring; not testable on this machine without a
+stick: OPS-14, DRV-01.
+
+## A submenu's place (2026-12-01, agent; built and tested in the test session, not yet seen on the owner's screen)
+
+WinUI (microsoft-ui-xaml 1b5b1a0; `CascadingMenuHelper.h` fetched into `~/.cache/neodesk-tests/a0761-winui-more`,
+data only): a `MenuFlyoutSubItem`'s submenu is positioned absolutely (`MenuFlyoutSubItem_Partial.h` 38-41) at its
+item's right edge less `m_subMenuOverlapPixels`, 4 (`CascadingMenuHelper.h` 121; `CascadingMenuHelper.cpp` 713-720),
+its top level with the item's; when it is wider than the room on the right, at the item's left edge less its width
+plus 4, or against the right of the screen if it fits on neither side (1091-1111); when it is taller than the room
+below the item's top, its bottom level with the item's bottom, or, taller than the room above that too, its top at the
+top of the screen, both with `isSubMenuDirectionUp` (1138-1174), which makes it come up from below.
+
+Built (`menu_popover.rs`, `motion::submenu_anchor`, `motion::SUBMENU_OVERLAP`): a Wayland client does not know its
+place on the screen, so the compositor finds the room. The submenu points at its item less 4 pixels at each end, top
+edges level (`valign` Start: GTK's `NORTH_EAST` on `NORTH_WEST`, flipped to the left when it does not fit, slid up or
+down otherwise, `gtkpopover.c` `create_popup_layout`); if the compositor had to slide it up, it did not fit below,
+and it is asked again with its bottom level with the item's (`valign` End), which the compositor slides down only as
+far as the screen's top. The first answer is applied at the first frame's layout (`gdk_wayland_popup_compute_size`,
+GTK 4.24.1's `gdkpopup-wayland.c`, fetched into `~/.cache/neodesk-tests/a0761-gtk-4.24.1-wayland`), where the
+second request is made; GDK waits for its answer, so the first frame is drawn where the submenu stays. The direction
+of its opening (THEME-08) follows: a submenu's box above its item's top comes up from below. `boxes.rs` now gives a
+submenu's place in its window (a popup's place is in its parent's surface, a submenu's parent being its menu).
+
+Tested (`tests/ui/test_explorer_look.py::test_a_submenu_opens_beside_its_item_as_winui_places_it`, both palettes):
+with room below, Layout's submenu starts 4 pixels before its item's right edge, tops level, coming down; with no room
+below (Sort by's, the click worked out from the menu's measured size), bottoms level, coming up from below; with no
+room on the right (the menu against the screen's right edge), it ends 4 pixels after its item's left edge. Seen
+failing on the old code (the submenu at the item's right edge, centred on it), passing on the new.
+
+Where GTK cannot say what WinUI does (not built; for the owner): GTK fixes a side popover's adjustments to flip on X
+and slide on Y (`gtkpopover.c` 525-574), so a submenu that fits on neither side stays on the right, partly off the
+screen, where WinUI puts it against the screen's right edge; and the compositor flips it to the left when it does not
+fit from 4 pixels inside the item's right edge, where WinUI flips it when it does not fit from the item's right edge
+itself, so within 4 pixels of the screen's edge the two differ. Not tested in a UI test: the case that fits neither
+above nor below (it needs a screen shorter than about twice the submenu with its item in the middle).
 
 ## Phase 1's own checks still open
 

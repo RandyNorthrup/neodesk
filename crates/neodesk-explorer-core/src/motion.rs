@@ -14,6 +14,12 @@
 //! presenter (the clip's animation is skipped: `Popup.cpp` lines 1797-1821) and the unload transition (an 83 ms fade)
 //! is cancelled: a menu closes at once (`Popup.cpp` lines 748-755). With animations turned off in the system,
 //! nothing moves (`LayoutTransition.cpp` lines 228-235).
+//!
+//! Where a submenu opens decides which way it comes, so its place is here too (`CascadingMenuHelper.cpp`): its top
+//! level with its item's top, beside the item and overlapping it by 4 pixels (`m_subMenuOverlapPixels`,
+//! `CascadingMenuHelper.h` line 121; lines 713-720 for the first place, 1091-1111 for the other side); when it does
+//! not fit below, its bottom level with the item's bottom, and when it fits neither way, its top at the top of the
+//! screen, both opening upward (lines 1138-1174).
 
 /// `MenuPopupThemeTransition::s_OpenDuration`: a menu's opening, in milliseconds.
 pub const MENU_OPEN_MS: f64 = 250.0;
@@ -24,26 +30,16 @@ pub const MENU_CLOSED_RATIO: f64 = 0.5;
 /// `MenuFlyoutSubItem::OnPresenterSizeChanged`'s `closedRatioConstant`, for a submenu.
 pub const SUBMENU_CLOSED_RATIO: f64 = 0.67;
 
-/// Where a menu comes from (`WinUI`'s `AnimationDirection`): a menu below what it opens from comes down from above its
-/// place (`Top`); one above it (`FlyoutBase::MajorPlacementMode::Top`), and a submenu that opens upward because it
-/// does not fit below (`CascadingMenuHelper::GetPositionAndDirection`), comes up from below (`Bottom`).
+/// Where a menu comes from (`WinUI`'s `AnimationDirection`): a menu below what it opens from (or a submenu level with
+/// its item) comes down from above its place (`Top`); one above it (`FlyoutBase::MajorPlacementMode::Top`), and a
+/// submenu that opens upward because it does not fit below (`CascadingMenuHelper::GetPositionAndDirection`'s
+/// `isSubMenuDirectionUp`), comes up from below (`Bottom`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     /// `AnimationDirection_Top`: from above, the menu opening downward.
     FromTop,
     /// `AnimationDirection_Bottom`: from below, the menu opening upward.
     FromBottom,
-}
-
-/// Where a menu was asked to open, beside what it opens from (a GTK popover's position).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    /// Below or above (a menu button's menu, a context menu at a point), flipped to the other side if it must: it
-    /// opens upward when its top is above the top of what it opens from (it may overlap that by a pixel or two).
-    AboveOrBelow,
-    /// Beside, centred on it (GTK's left or right popover: a submenu beside its item), slid up or down to fit: it
-    /// opens upward when slid up.
-    Beside,
 }
 
 /// A box's top and height, in the coordinates of the surface a menu opens from.
@@ -59,16 +55,27 @@ pub struct Span {
 const PLACE_SLACK: f64 = 0.5;
 
 impl Direction {
-    /// The direction of a menu asked to open on `side` of `anchor` that was placed at `menu`: it opens upward when
-    /// it is above where it was asked to be (`WinUI`: placement Top, or a submenu that did not fit below its item).
+    /// The direction of a menu asked to open below `anchor` (or beside it, its top level with the anchor's) that was
+    /// placed at `menu`: it opens upward when its top is above the anchor's (`WinUI`: placement Top, or a submenu that
+    /// did not fit below its item). It may overlap what it opens from by a pixel or two and still open downward.
     #[must_use]
-    pub fn placed(side: Side, menu: Span, anchor: Span) -> Self {
-        let upward = match side {
-            Side::AboveOrBelow => menu.top + PLACE_SLACK < anchor.top,
-            Side::Beside => menu.top + PLACE_SLACK < anchor.top + (anchor.height - menu.height) / 2.0,
-        };
-        if upward { Self::FromBottom } else { Self::FromTop }
+    pub fn placed(menu: Span, anchor: Span) -> Self {
+        if menu.top + PLACE_SLACK < anchor.top { Self::FromBottom } else { Self::FromTop }
     }
+}
+
+/// `CascadingMenuHelper::m_subMenuOverlapPixels` (`CascadingMenuHelper.h` line 121): how far a submenu overlaps its
+/// item, on whichever side it opens.
+pub const SUBMENU_OVERLAP: f64 = 4.0;
+
+/// The part of an item (its box's `left` and `width`) a submenu opens beside: the box less the overlap at each end, so
+/// that a submenu on the right starts 4 pixels before the item's right edge (`subItemWidth - m_subMenuOverlapPixels`,
+/// `CascadingMenuHelper.cpp` line 719) and one flipped to the left ends 4 pixels after its left edge
+/// (`ownerPosition.X - presenterWidth + m_subMenuOverlapPixels`, line 1104). Never narrower than a pixel.
+#[must_use]
+pub fn submenu_anchor(left: f64, width: f64) -> (f64, f64) {
+    let inner = (width - 2.0 * SUBMENU_OVERLAP).max(1.0);
+    (left + (width - inner) / 2.0, inner)
 }
 
 /// How far a menu `height` high is from its place `elapsed_ms` after it began to open with `closed_ratio` from
@@ -158,19 +165,28 @@ mod tests {
     }
 
     #[test]
+    fn a_submenu_overlaps_its_item_by_four_pixels_on_either_side() {
+        // an item 240 wide at 10: a submenu on the right starts at 246 (10 + 240 - 4), one on the left ends at 14
+        let (left, width) = submenu_anchor(10.0, 240.0);
+        assert!((left - 14.0).abs() < 1e-9 && (left + width - 246.0).abs() < 1e-9, "{left} {width}");
+        // an item too narrow to lose 8 pixels still gives a pixel, in its middle
+        let (left, width) = submenu_anchor(0.0, 6.0);
+        assert!((width - 1.0).abs() < 1e-9 && (left - 2.5).abs() < 1e-9, "{left} {width}");
+    }
+
+    #[test]
     fn a_menu_above_its_button_and_a_submenu_come_their_own_ways() {
         assert!((menu_offset(0.0, 200.0, MENU_CLOSED_RATIO, Direction::FromBottom) - 100.0).abs() < 1e-9);
         assert!((menu_offset(0.0, 300.0, SUBMENU_CLOSED_RATIO, Direction::FromTop) + 201.0).abs() < 1e-9);
         let button = Span { top: 8.0, height: 32.0 };
         let menu = |top: f64| Span { top, height: 120.0 };
-        let side = Side::AboveOrBelow;
-        assert_eq!(Direction::placed(side, menu(40.0), button), Direction::FromTop, "below its button");
-        assert_eq!(Direction::placed(side, menu(38.0), button), Direction::FromTop, "overlapping it a little");
-        assert_eq!(Direction::placed(side, menu(-112.0), button), Direction::FromBottom, "above it");
-        // a submenu beside its item, centred on it as GTK places it (-36 = 8 + (32 - 120) / 2), or slid down to fit:
-        // from above; slid up because it does not fit below: from below
-        assert_eq!(Direction::placed(Side::Beside, menu(-36.0), button), Direction::FromTop, "centred");
-        assert_eq!(Direction::placed(Side::Beside, menu(8.0), button), Direction::FromTop, "slid down");
-        assert_eq!(Direction::placed(Side::Beside, menu(-90.0), button), Direction::FromBottom, "slid up");
+        assert_eq!(Direction::placed(menu(40.0), button), Direction::FromTop, "below its button");
+        assert_eq!(Direction::placed(menu(38.0), button), Direction::FromTop, "overlapping it a little");
+        assert_eq!(Direction::placed(menu(-112.0), button), Direction::FromBottom, "above it");
+        // a submenu beside its item: level with its top, from above; its bottom level with the item's (-80 = 8 + 32 -
+        // 120) or its top at the screen's, because it does not fit below: from below
+        assert_eq!(Direction::placed(menu(8.0), button), Direction::FromTop, "level with its item");
+        assert_eq!(Direction::placed(menu(-80.0), button), Direction::FromBottom, "bottoms level");
+        assert_eq!(Direction::placed(menu(0.0), button), Direction::FromBottom, "at the screen's top");
     }
 }
