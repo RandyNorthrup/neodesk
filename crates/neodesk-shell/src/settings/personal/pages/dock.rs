@@ -267,6 +267,15 @@ impl DockPage {
                         "",
                     ),
                     self.number("Orb size", (48.0, 128.0, 4.0), |d| d.orb_size as f64, "orb_size", true, " px", ""),
+                    self.number(
+                        "Tile size",
+                        (40.0, 72.0, 2.0),
+                        |d| d.tile_size as f64,
+                        "tile_size",
+                        true,
+                        " px",
+                        "Glass, icon and badge together; with many apps the tiles still shrink to fit",
+                    ),
                     self.number("Arc spacing", (0.6, 1.6, 0.1), |d| d.arc_spacing, "arc_spacing", false, "x", ""),
                     self.number(
                         "Animation speed",
@@ -368,5 +377,15 @@ mod tests {
         let Some(Control::Slider(size)) = found.get("Size") else { panic!("no size") };
         assert!((size.set)(2.1).is_err_and(|err| err.0.contains("expected a value from")));
         assert_eq!(page.monitors(), options(&[ANY_MONITOR]));
+        // Tile size (owner, 2026-11-30): the whole tile, whole pixels, 40 to 72, by default today's 56.
+        let Some(Control::Slider(tile)) = found.get("Tile size") else { panic!("no tile size") };
+        assert_eq!((tile.get)(), Ok(56.0));
+        assert_eq!((tile.set)(64.9), Ok(()));
+        assert_eq!(desktop.load().map(|c| c.dock.tile_size), Ok(64));
+        for rejected in [39.0, 73.0] {
+            let refused = (tile.set)(rejected);
+            assert!(refused.is_err_and(|err| err.0.contains("expected a value from 40 to 72")), "{rejected}");
+        }
+        assert_eq!(desktop.load().map(|c| c.dock.tile_size), Ok(64), "nothing changed");
     }
 }

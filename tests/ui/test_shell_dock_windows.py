@@ -32,7 +32,7 @@ from tests.ui.shell_driver import INPUT, Screen, Shell, extents, running, wait_f
 from tests.ui.test_shell_dock import QUIET, config, frame
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built", "explorer_built")]
 __all__ = ["explorer_built"]
@@ -51,6 +51,11 @@ OPEN, HIDDEN = "Open", "Minimised"
 ACCENT = model.builtin("rose-gold").accent
 BADGE_BELOW_CENTRE = 22  # logical pixels from a 56 px tile's centre to its badge's (half the tile, less inset and half)
 NEAR, FAR = 40, 80  # a colour this close to the accent is the badge; this far, not
+TILE_SIZES = (40, 72)  # the [dock] tile_size range's ends (default 56)
+BADGE_WIDTH, BADGE_HEIGHT = 0.25, 0.07  # the running badge's share of its tile (crates/neodesk-shell dock/window.rs)
+LOWER_PART = 0.75  # the badge is in the tile's lowest quarter (the icon above it)
+ICON_WHITE = 200  # every channel at least this: the test icon's white page
+SHARE_SLACK = 0.04  # a share measured on screen is this close (edges anti-aliased over two screen pixels)
 SETTLE_S = 1.0  # the burst is over; a key had time to act
 SUPER = 64  # Hyprland's modmask for Super (Mod4)
 # The desktop process binds its own keys in its generated file and asks Hyprland to reload: the nested Hyprland loads
@@ -248,6 +253,71 @@ def test_an_app_with_several_windows_brings_back_the_one_used_last(tmp_path: Pat
         assert shell.act(CALCULATOR, "button")
         assert wait_for(lambda: workspace_of(shell, first) == "4"), "the minimised one used last comes back"
         assert workspace_of(shell, second) == MINIMISED, "the other waits"
+
+
+type Box = tuple[int, int, int, int]  # left, top, right, bottom (inclusive), in screen pixels
+
+
+def bounds(screen: Screen, area: Box, wanted: Callable[[tuple[int, int, int]], bool]) -> Box | None:
+    """The smallest box around the pixels in ``area`` whose colour is ``wanted`` (None: there are none)."""
+    left, top, right, bottom = area
+    found = [(x, y) for y in range(top, bottom + 1) for x in range(left, right + 1) if wanted(screen.at(x, y))]
+    if not found:
+        return None
+    xs, ys = [x for x, _y in found], [y for _x, y in found]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def shares(shell: Shell, name: str) -> dict[str, float]:
+    """Tile ``name`` of the open dock, measured on screen as a share of its width: its icon's and badge's sizes.
+
+    The tile's box is its accessible extents; the icon is the white of the test icon (the theme's missing-image page:
+    the test session has no icon theme), the badge is the accent pill in the tile's lower part.
+    """
+    tree, screen = shell.tree(), shell.screen()
+    fx, fy, _w, _h = frame(tree)
+    node = next(n for n in tree if n["showing"] and n["role"] == "button" and n["name"] == name)
+    x, y, width, height = extents(node)
+    scale = hyprland_nest.SCALE
+    left, top = round((fx + x) * scale), round((fy + y) * scale)
+    area = (left, top, left + round(width * scale) - 1, top + round(height * scale) - 1)
+    lower = (left, top + round(height * scale * LOWER_PART), area[2], area[3])
+    icon = bounds(screen, area, lambda c: min(c) >= ICON_WHITE)
+    badge = bounds(screen, lower, lambda c: distance(c) <= NEAR)
+    assert icon is not None, f"{name} shows its icon"
+    assert badge is not None, f"{name} shows its badge"
+    across = width * scale
+    return {
+        "tile": float(width),
+        "icon": (icon[2] - icon[0] + 1) / across,
+        "icon centre": ((icon[0] + icon[2]) / 2 - area[0]) / across,
+        "badge": (badge[2] - badge[0] + 1) / across,
+        "badge height": (badge[3] - badge[1] + 1) / across,
+    }
+
+
+def test_the_tile_size_sizes_each_tile_as_a_whole(tmp_path: Path) -> None:
+    """Owner, 2026-11-30: the tile size is the whole tile's: its icon and running badge keep their share of it."""
+    sized = functools.partial(config, PINS, QUIET, GREY, "[dock]\nmagnify = false\n")
+    with (
+        running(tmp_path, sized("[dock]\ntile_size = 40\n"), hyprland="", apps=APPS) as shell,
+        app_window(shell, "test-calculator", "Sums"),
+    ):
+        measured = {}
+        for size in TILE_SIZES:
+            shell.configure(sized(f"[dock]\ntile_size = {size}\n"))
+            arc_shows(shell, [(CALCULATOR, OPEN), ("All applications", ""), (BROWSER, "")])
+            time.sleep(SETTLE_S)  # past the burst
+            measured[size] = shares(shell, CALCULATOR)
+            close_dock(shell)
+        small, large = (measured[size] for size in TILE_SIZES)
+        for size, found in measured.items():
+            assert abs(found["tile"] - size) <= 1, f"the tile is {size} px wide: {found}"
+            assert abs(found["badge"] - BADGE_WIDTH) <= SHARE_SLACK, f"at {size} the badge is a quarter: {found}"
+            assert abs(found["badge height"] - BADGE_HEIGHT) <= SHARE_SLACK, f"at {size}: {found}"
+            assert abs(found["icon centre"] - 0.5) <= SHARE_SLACK, f"at {size} the icon is centred: {found}"
+        assert abs(small["icon"] - large["icon"]) <= SHARE_SLACK, f"the icon keeps its share: {small} {large}"
+        assert abs(small["badge"] - large["badge"]) <= SHARE_SLACK, f"so does the badge: {small} {large}"
 
 
 @contextlib.contextmanager

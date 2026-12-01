@@ -184,6 +184,16 @@ class DockPage:
                         unit=" px",
                     ),
                     c.Slider(
+                        "Tile size",
+                        40,
+                        72,
+                        2,
+                        lambda: self.dock().tile_size,
+                        lambda v: self.desktop.set_config("dock", "tile_size", int(v)),
+                        unit=" px",
+                        description="Glass, icon and badge together; with many apps the tiles still shrink to fit",
+                    ),
+                    c.Slider(
                         "Arc spacing",
                         0.6,
                         1.6,

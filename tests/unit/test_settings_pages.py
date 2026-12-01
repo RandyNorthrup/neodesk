@@ -134,6 +134,14 @@ def test_dock_controls(desktop: Desktop) -> None:
     desktop.set_config("dock", "magnification", 1.2)  # changed elsewhere (the config file, another Settings)
     assert (ctl["Arc spacing"].get(), ctl["Size"].get()) == (1.3, 1.2), "the page shows the saved values"
     assert ctl["Monitor"].options() == [("", "Chosen by the compositor")]
+    # Tile size (owner, 2026-11-30): the whole tile, whole pixels, 40 to 72, by default today's 56.
+    assert ctl["Tile size"].get() == 56
+    ctl["Tile size"].set(64.9)
+    assert desktop.load().dock.tile_size == 64
+    for rejected in (39.0, 73.0):
+        with pytest.raises(c.SettingError, match=rf"expected a value from 40 to 72, got {int(rejected)}"):
+            ctl["Tile size"].set(rejected)
+    assert desktop.load().dock.tile_size == 64, "nothing changed"
 
 
 def test_dock_wake_key_needs_hyprland(desktop: Desktop) -> None:

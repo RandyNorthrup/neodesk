@@ -340,6 +340,7 @@ DOCK_STEPS: list[list[tuple[str, object]]] = [
     [("wake_key", "super-tap"), ("wake_key", "super-tap")],
     [("wake_distance", 250.7), ("wake_distance", 30.0), ("wake_distance", 410.0)],
     [("orb_size", 96.9), ("orb_size", 47.0)],
+    [("tile_size", 64.9), ("tile_size", 39.0), ("tile_size", 73.0)],
     [("arc_spacing", 1.3), ("arc_spacing", 0.5), ("arc_spacing", 1.7)],
     [("magnification", 1.8), ("magnification", 2.1)],
     [("animation_speed", 2.5), ("animation_speed", 0.2)],
@@ -373,6 +374,7 @@ def dock_step_case(steps: list[tuple[str, object]]) -> dict[str, object]:
         sliders = {
             "wake_distance": lambda v: desktop.set_config("dock", "wake_distance", int(v)),
             "orb_size": lambda v: desktop.set_config("dock", "orb_size", int(v)),
+            "tile_size": lambda v: desktop.set_config("dock", "tile_size", int(v)),
             "arc_spacing": lambda v: desktop.set_config("dock", "arc_spacing", float(v)),
             "magnification": lambda v: desktop.set_config("dock", "magnification", float(v)),
             "animation_speed": lambda v: desktop.set_config("dock", "animation_speed", float(v)),

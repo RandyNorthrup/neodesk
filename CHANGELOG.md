@@ -126,6 +126,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 - Super+M minimises the focused window into the dock, for the apps that cannot ask for it themselves (Hyprland does
   not offer Wayland apps a minimise of their own); it works on a fullscreen window and on a workspace's last window,
   and not while the session is locked.
+- The dock's tile size is a setting (`[dock] tile_size`, 40 to 72, default 56; Settings > Dock > Advanced > Tile
+  size): the whole tile scales, its glass, corners, rim, icon, running badge and glow together, and the running
+  dock follows at once, as it does the magnification.
 
 ### Changed
 - The window switcher leaves minimised windows out (choosing one used to open the hidden workspace they wait on).

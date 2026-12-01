@@ -42,6 +42,7 @@ colour or image is ignored, and a relative search folder stops the file index. C
 | `wake_on_approach` | `true` | `true`, `false` | Wake the orb when the pointer comes near |
 | `wake_distance` | `90` | 40 to 400 | How near (logical pixels) the pointer must come |
 | `orb_size` | `72` | 48 to 128 | Diameter of the awake orb |
+| `tile_size` | `56` | 40 to 72 | Size of a dock tile in logical pixels: the glass square, its corners and rim, the icon, the running badge and its glow scale together, and magnification grows the whole tile (Settings > Dock > Tile size). With many apps on the arc the tiles still shrink to fit (never below 32) |
 | `arc_spacing` | `1.0` | 0.6 to 1.6 | Gap between the tiles on the arc, as a multiple of the dock's own (the arc never grows past its full width: with many pins the tiles shrink instead) |
 | `magnify` | `true` | `true`, `false` | Magnify the tiles under the pointer while the dock is open, as the macOS dock (Settings > Dock > Magnification) |
 | `magnification` | `1.5` | 1.0 to 2.0 | How much the tile under the pointer grows when `magnify` is on; its neighbours grow less (none with reduced or no animations) |
