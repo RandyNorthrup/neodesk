@@ -23,7 +23,7 @@ use neodesk_explorer_core::drives::DriveKind;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::new_items;
-use neodesk_explorer_core::operations::{self, Operation, Request};
+use neodesk_explorer_core::operations::{self, Operation, Request, Touched};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::sidebar_mode::{self, DisplayMode, Dragged};
 use neodesk_explorer_core::size;
@@ -262,6 +262,14 @@ impl Window {
         self.services.listen(move |change| {
             let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
             window.shared_changed(change);
+            glib::ControlFlow::Continue
+        });
+        let weak = self.me.borrow().clone();
+        self.services.listen_touched(move |touched| {
+            let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
+            for open in window.tabs.borrow().iter() {
+                open.tab.touched(touched);
+            }
             glib::ControlFlow::Continue
         });
         let weak = self.me.borrow().clone();
@@ -692,11 +700,10 @@ impl Window {
             }
             Effect::Move => self.run(Request::new(Operation::Move, sources, Some(destination))),
             Effect::Copy => self.run(Request::new(Operation::Copy, sources, Some(destination))),
-            Effect::Link => {
-                if let Err(err) = operations::make_shortcuts(&sources, &destination) {
-                    dialogs::tell(self.window.upcast_ref(), strings::APP_NAME, &err.message);
-                }
-            }
+            Effect::Link => match operations::make_shortcuts(&sources, &destination) {
+                Ok(_) => jobs::touched(&self.services, &Touched::in_folder(&destination)),
+                Err(err) => dialogs::tell(self.window.upcast_ref(), strings::APP_NAME, &err.message),
+            },
             Effect::OpenWith => self.open_program_with(&dropped.destination, &dropped.files),
             Effect::Pin => {}
         }

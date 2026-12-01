@@ -30,7 +30,7 @@ use gtk::{gio, glib};
 use neodesk_explorer_core::history::{Record, Step, StepResult};
 use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::operations::{
-    self, Cancel, ErrorKind, Operation, Outcome, Plan, Progress, Request, Resolution, Status,
+    self, Cancel, ErrorKind, Operation, Outcome, Plan, Progress, Request, Resolution, Status, Touched,
 };
 use neodesk_explorer_core::size;
 
@@ -808,6 +808,7 @@ pub fn run(
     });
     let (window, center, services) = (window.downgrade(), Rc::clone(center), Rc::clone(services));
     glib::spawn_future_local(async move {
+        let mut planned: Option<Plan> = None;
         while let Some(message) = receiver.next().await {
             match message {
                 Message::Planned(Err(err)) => {
@@ -818,6 +819,7 @@ pub fn run(
                     return;
                 }
                 Message::Planned(Ok(plan)) => {
+                    planned = Some(plan.clone());
                     if plan.conflicts.is_empty() {
                         let _ = resolve_send.send(Some(Vec::new()));
                     } else if let Some(parent) = window.upgrade() {
@@ -839,6 +841,9 @@ pub fn run(
                 }
                 Message::Progress(progress) => card.report(&center, &progress, false, false),
                 Message::Done(outcome) => {
+                    if let Some(plan) = &planned {
+                        touched(&services, &Touched::of_job(plan, &outcome));
+                    }
                     finished(&window, &center, &services, &card, &outcome, operation, count, &place, purpose);
                     return;
                 }
@@ -922,8 +927,17 @@ fn finish_history(services: &Services, purpose: Purpose, result: StepResult) {
     services.notify(Change::History);
 }
 
-/// Record a simple operation done on the main thread (rename, new folder).
+/// Tell every open folder what an operation changed (`Touched`): the items it lists that this covers are read again,
+/// as Windows reports a subfolder's last write to the folder it is in.
+pub fn touched(services: &Services, touched: &Touched) {
+    if !touched.is_empty() {
+        services.touched(touched);
+    }
+}
+
+/// Record a simple operation done on the main thread (rename, new folder), and tell the open folders what it changed.
 pub fn record(services: &Services, record: Record) {
+    touched(services, &Touched::of_record(&record));
     services.history.borrow_mut().push(record);
     services.notify(Change::History);
 }
@@ -941,8 +955,12 @@ pub fn step(window: &gtk::Window, center: &Rc<StatusCenter>, services: &Rc<Servi
         Step::Rename(items) => {
             let mut result = StepResult::Done(None);
             for (item, name) in items {
-                if let Err(err) = operations::rename_unique(&item, &name) {
-                    result = if err.kind == ErrorKind::NotFound { StepResult::Gone } else { StepResult::Done(None) };
+                match operations::rename_unique(&item, &name) {
+                    Ok((_, renamed)) => touched(services, &Touched::of_record(&renamed)),
+                    Err(err) => {
+                        result =
+                            if err.kind == ErrorKind::NotFound { StepResult::Gone } else { StepResult::Done(None) };
+                    }
                 }
             }
             finish_history(services, purpose, result);

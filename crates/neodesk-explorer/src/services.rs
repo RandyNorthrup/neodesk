@@ -18,6 +18,7 @@ use gtk::{gio, glib};
 use neodesk_core::config;
 use neodesk_core::paths::XdgDirs;
 use neodesk_explorer_core::drives::{self, DriveInfo, LetterBook};
+use neodesk_explorer_core::operations::Touched;
 use neodesk_explorer_core::pins::Pins;
 
 use crate::strings;
@@ -129,6 +130,7 @@ pub fn on_change(
 }
 
 type Listener = Rc<dyn Fn(Change) -> glib::ControlFlow>;
+type TouchListener = Rc<dyn Fn(&Touched) -> glib::ControlFlow>;
 
 /// How long the last listing or search took to show, from its start: its first items on screen and all of them
 /// (AC-FILES-1-2, AC-FILES-1-5), in milliseconds.
@@ -184,6 +186,7 @@ pub struct Services {
     /// Each folder's own layout and sort (VIEW-09), when its database can be opened.
     pub layouts: Option<neodesk_explorer_core::layouts::Book>,
     listeners: RefCell<Vec<Listener>>,
+    touch_listeners: RefCell<Vec<TouchListener>>,
     watches: RefCell<Vec<gio::FileMonitor>>,
 }
 
@@ -229,6 +232,7 @@ impl Services {
             problems: RefCell::new(problems),
             layouts,
             listeners: RefCell::default(),
+            touch_listeners: RefCell::default(),
             watches: RefCell::default(),
             dirs,
         });
@@ -520,6 +524,22 @@ impl Services {
     /// Be told about changes, until `listener` says that what it told is gone.
     pub fn listen(&self, listener: impl Fn(Change) -> glib::ControlFlow + 'static) {
         self.listeners.borrow_mut().push(Rc::new(listener));
+    }
+
+    /// Be told what each operation of this program changed (`operations::Touched`), until `listener` breaks.
+    pub fn listen_touched(&self, listener: impl Fn(&Touched) -> glib::ControlFlow + 'static) {
+        self.touch_listeners.borrow_mut().push(Rc::new(listener));
+    }
+
+    /// Tell every open folder what an operation changed: each re-reads the items it lists that this covers (a
+    /// subfolder's date after a paste into it, which no folder's monitor reports).
+    pub fn touched(&self, touched: &Touched) {
+        let told = self.touch_listeners.borrow().clone();
+        for listener in told {
+            if listener(touched).is_break() {
+                self.touch_listeners.borrow_mut().retain(|l| !Rc::ptr_eq(l, &listener));
+            }
+        }
     }
 
     /// Tell everyone about a change.

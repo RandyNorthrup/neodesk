@@ -16,6 +16,8 @@ use neodesk_explorer_core::address::Place;
 use neodesk_explorer_core::drop;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::listing::{self, ListError};
+use neodesk_explorer_core::location;
+use neodesk_explorer_core::operations::Touched;
 use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::search::Search;
 use neodesk_explorer_core::sorting::SortSettings;
@@ -1325,6 +1327,24 @@ impl Tab {
             self.show_message(strings::EMPTY_FOLDER);
         }
         self.emit(Event::Selection);
+    }
+
+    /// An operation of this program changed `touched`: each listed item it covers is read again, as a monitor's
+    /// change is (its Date modified, its size), keeping the selection. The folder's monitor is not told about a
+    /// subfolder written into (inotify reports to a folder only its own entries); Windows is, and Files shows it.
+    pub fn touched(&self, touched: &Touched) {
+        let covered: Vec<String> = self
+            .model
+            .all()
+            .iter()
+            .filter(|item| touched.covers(&location::Location::from_uri(&item.uri)))
+            .map(|item| item.uri.clone())
+            .collect();
+        if covered.is_empty() {
+            return;
+        }
+        self.changes.borrow_mut().extend(covered.into_iter().map(|uri| (uri, true)));
+        self.apply_changes();
     }
 
     fn upsert(&self, file: &gio::File) {

@@ -422,6 +422,111 @@ pub struct Outcome {
     pub undo: Option<Record>,
 }
 
+/// What an operation changed beyond the items it names: the folders an item was put into or taken out of, whose own
+/// Date modified changed, and the items it made by copying, moving or restoring, which (with every folder inside
+/// them) were written into after they appeared.
+///
+/// Files sees those changes in an open folder's listing because Windows tells it: `ShellViewModel` watches the folder
+/// with `ReadDirectoryChangesW` and `FILE_NOTIFY_CHANGE_LAST_WRITE` (`ShellViewModel.cs` 2948, 2967-2972), which
+/// reports a subfolder whose last write changed. Linux's inotify, under GIO's directory monitor, tells a folder
+/// nothing when an item is added to or removed from one of its subfolders, so a listed subfolder kept its old date
+/// after a paste into it (seen live, 2026-12-01). File Explorer made those changes itself, so it knows them: each
+/// operation's `Touched` goes to every open folder, which reads again each listed item it [`covers`](Self::covers).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Touched {
+    /// Folders whose entries changed.
+    pub folders: Vec<Location>,
+    /// Items made, each written into (with everything in it) after it was made.
+    pub made: Vec<Location>,
+}
+
+impl Touched {
+    fn folder_of(&mut self, item: &Location) {
+        if let Some(parent) = item.parent()
+            && !self.folders.contains(&parent)
+        {
+            self.folders.push(parent);
+        }
+    }
+
+    fn made(&mut self, item: &Location) {
+        if !self.made.contains(item) {
+            self.made.push(item.clone());
+        }
+    }
+
+    /// What a job changed: for each item planned, the folder it left (move, trash, delete, restore) and the folder it
+    /// went into, whether or not it got there (a failed copy may have written part of it); and each item it made.
+    #[must_use]
+    pub fn of_job(plan: &Plan, outcome: &Outcome) -> Self {
+        let operation = plan.request.operation;
+        let removes = !matches!(operation, Operation::Copy);
+        let makes = matches!(operation, Operation::Copy | Operation::Move | Operation::Restore);
+        let mut touched = Self::default();
+        for entry in &plan.entries {
+            if removes {
+                touched.folder_of(&entry.source);
+            }
+            if let Some(target) = &entry.target {
+                touched.folder_of(target);
+            }
+        }
+        for (source, target) in &outcome.done {
+            if removes {
+                touched.folder_of(source);
+            }
+            if makes {
+                touched.folder_of(target); // a name taken at once ("Keep both") is a new name in the same folder
+                touched.made(target);
+            }
+        }
+        touched
+    }
+
+    /// What an operation done at once changed (a rename, a new item), from its history record.
+    #[must_use]
+    pub fn of_record(record: &Record) -> Self {
+        let mut touched = Self::default();
+        match record {
+            Record::Create(made) => made.iter().for_each(|item| touched.folder_of(item)),
+            Record::Delete(gone) => gone.iter().for_each(|item| touched.folder_of(item)),
+            Record::Rename { from, to } => {
+                touched.folder_of(from);
+                touched.folder_of(to);
+            }
+            Record::Copy(pairs) | Record::Move(pairs) | Record::Trash(pairs) | Record::Restore(pairs) => {
+                for (from, to) in pairs {
+                    touched.folder_of(from);
+                    touched.folder_of(to);
+                    if !matches!(record, Record::Trash(_)) {
+                        touched.made(to);
+                    }
+                }
+            }
+        }
+        touched
+    }
+
+    /// What making items in `folder` changed (shortcuts, a folder's hidden list): the folder itself.
+    #[must_use]
+    pub fn in_folder(folder: &Location) -> Self {
+        Self { folders: vec![folder.clone()], made: Vec::new() }
+    }
+
+    /// Whether `item`, listed in an open folder, may show something old now: it is a folder whose entries changed, or
+    /// an item made (or inside one made) by the operation.
+    #[must_use]
+    pub fn covers(&self, item: &Location) -> bool {
+        self.folders.iter().any(|folder| folder.is_same(item)) || self.made.iter().any(|made| item.is_within(made))
+    }
+
+    /// Whether it changed nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.folders.is_empty() && self.made.is_empty()
+    }
+}
+
 fn info_of(file: &gio::File, cancel: &Cancel) -> Result<gio::FileInfo, glib::Error> {
     file.query_info(ATTRIBUTES, NOFOLLOW, Some(cancel.cancellable()))
 }

@@ -314,8 +314,22 @@ Seen working on the owner's screen; the macOS partition's Properties (name read-
   shows it among a selection's own commands, not built). Test:
   `test_explorer_look.py::test_new_s_menu_is_edge_aligned_left_and_the_others_centred` (red on 29ae239: New's menu
   at 164, its button at 246).
-- Open, small (VIEW-02): after a paste into a subfolder (Ctrl+Shift+V into Inbox) its Date modified stays as it was in
-  the list; the folder's change is not reported to its parent's monitor, but File Explorer made the change itself.
+- Fixed (VIEW-02; built and tested in the test session, not yet seen on the owner's screen): after a paste into a
+  subfolder (Ctrl+Shift+V into Inbox) its Date modified stayed as it was in the list. Cause: Windows reports a
+  subfolder's last write to the folder it is in (Files watches with `ReadDirectoryChangesW` and
+  `FILE_NOTIFY_CHANGE_LAST_WRITE`, `ShellViewModel.cs` 2948, 2967-2972); inotify, under GIO's directory monitor, tells
+  a folder only about its own entries, so nothing re-read Inbox. Fix at the source of every change File Explorer makes:
+  each operation says what it changed (`operations::Touched`: the folders an item went into or left, and the items it
+  made, with everything inside them), and every open folder of every window re-reads the listed items that covers
+  (`Tab::touched`, as a monitor's change is applied; the selection is kept). Covered: every job (copy, paste, paste
+  into the selected folder, cut and paste, a drop's move or copy, Recycle Bin, permanent delete, restore, and their
+  undo and redo), every operation done at once that is recorded (rename in place or by Properties, new folder, new
+  file, new item from a template), undoing a rename, shortcuts made by a drop, and Hidden ticked in Properties (the
+  folder's `.hidden` is written). Tests: `test_explorer_operations.py::test_a_listed_folder_shows_its_new_date_after_
+  an_operation_in_it` (paste into, drop onto, cut out, new folder inside, rename inside; red on 29ae239: "Inbox still
+  says '3 hours ago'" in all five), and the engine's `a_job_tells_which_folders_and_items_it_changed`,
+  `an_operation_done_at_once_tells_its_folder`. Still different from Windows: a change another program makes inside
+  a listed subfolder is not seen until the folder is listed again (it would take a watch on every listed subfolder).
 - Seen working on the owner's screen (5A part 1): OPS-01 (paste into the selected folder), OPS-09/KEY-06, OPS-12 (`a:b`
   on ext4), OPS-18 (a script runs only with its execute bit; without it, it opens in the editor), OPS-22, KEY-20,
   CTX-02, TB-01/KEY-10 (but for the menu's place, above), STAT-01, WIN-03, FIRST-01, SB-13 (the menus), the
