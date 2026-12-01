@@ -89,15 +89,27 @@ fn edge_aligned_left(popover: &gtk::Popover) {
     popover.set_halign(gtk::Align::Start);
 }
 
-/// The "See more" button of a row that cannot show everything: its menu is made from what is left out when it opens.
-fn more_button(menu: impl Fn() -> gio::Menu + 'static) -> gtk::MenuButton {
+/// Place the command bar's "See more" as `WinUI`'s `CommandBar` places its overflow: below the bar, its right edge on
+/// the bar's (`CommandBar_Partial.cpp` 2651-2706, `CalculateOverflowContentHorizontalOffset`: "By default align the
+/// menu with the right edge of the `CommandBar`"; on the bar's left edge, or the window's, only when it would go off the
+/// window). Files' bar is `HorizontalAlignment="Left"` (`Toolbar.xaml` 77-85), so its right edge is its "See more"
+/// button's. GTK puts a bottom popover's right edge on its parent's when its `halign` is `END` (`gtkpopover.c`
+/// `create_popup_layout`: `SOUTH_EAST` on `NORTH_EAST`), sliding along X to stay on screen.
+fn edge_aligned_right(popover: &gtk::Popover) {
+    popover.set_halign(gtk::Align::End);
+}
+
+/// The "See more" button of a row that cannot show everything: its menu is made from what is left out when it opens,
+/// opens as `opening` says, and is placed by `place` (centred below the button when it does nothing).
+fn more_button(menu: impl Fn() -> gio::Menu + 'static, opening: Opening, place: fn(&gtk::Popover)) -> gtk::MenuButton {
     let button = gtk::MenuButton::builder().icon_name(icons::name("glyph.more")).build();
     button.set_valign(gtk::Align::Center);
     button.set_tooltip_text(Some(strings::SEE_MORE));
     button.update_property(&[gtk::accessible::Property::Label(strings::SEE_MORE)]);
     button.set_create_popup_func(move |button| {
-        // CommandBar's overflow (CommandBarOverflowPresenter, with storyboards of its own): not a MenuFlyout
-        button.set_popover(Some(&menu::popover(&menu(), window::menu_keys, Opening::AtOnce)));
+        let popover = menu::popover(&menu(), window::menu_keys, opening);
+        place(&popover);
+        button.set_popover(Some(&popover));
     });
     button
 }
@@ -119,17 +131,23 @@ fn fitting(items: Vec<(gtk::Widget, InMenu)>) -> gtk::Box {
     for (widget, _) in &items {
         row.append(widget);
     }
-    let more = more_button(move || {
-        let menu = gio::Menu::new();
-        for (_, what) in items.iter().filter(|(widget, _)| overflow::left_out(widget)) {
-            match what {
-                InMenu::Action(label, action) => menu.append(Some(label), Some(action)),
-                InMenu::Menu(label, submenu) => menu.append_submenu(Some(label), submenu),
-                InMenu::Nothing => {}
+    // CommandBar's overflow (CommandBarOverflowPresenter): not a MenuFlyout, it comes out of the bar's edge as the
+    // CommandBar's own storyboards move it (motion::OVERFLOW)
+    let more = more_button(
+        move || {
+            let menu = gio::Menu::new();
+            for (_, what) in items.iter().filter(|(widget, _)| overflow::left_out(widget)) {
+                match what {
+                    InMenu::Action(label, action) => menu.append(Some(label), Some(action)),
+                    InMenu::Menu(label, submenu) => menu.append_submenu(Some(label), submenu),
+                    InMenu::Nothing => {}
+                }
             }
-        }
-        menu
-    });
+            menu
+        },
+        Opening::Overflow,
+        edge_aligned_right,
+    );
     more.add_css_class("explorer-appbar-more");
     row.append(&more);
     row
@@ -348,14 +366,21 @@ impl Omnibar {
         }
         let steps: Rc<RefCell<Vec<gtk::Widget>>> = Rc::default();
         let (shown, all) = (Rc::clone(&steps), names.to_vec());
-        let more = more_button(move || {
-            let menu = gio::Menu::new();
-            let steps = shown.borrow();
-            for (index, name) in all.iter().enumerate().filter(|(i, _)| steps.get(*i).is_some_and(overflow::left_out)) {
-                menu.append(Some(name), Some(&format!("win.go-step({index})")));
-            }
-            menu
-        });
+        let more = more_button(
+            move || {
+                let menu = gio::Menu::new();
+                let steps = shown.borrow();
+                for (index, name) in
+                    all.iter().enumerate().filter(|(i, _)| steps.get(*i).is_some_and(overflow::left_out))
+                {
+                    menu.append(Some(name), Some(&format!("win.go-step({index})")));
+                }
+                menu
+            },
+            // PART_ItemEllipsisDropDownMenuFlyout: a MenuFlyout with its animation on (BreadcrumbBar.xaml 140-143)
+            Opening::Unrolled,
+            |_| {}, // Placement="Bottom": centred
+        );
         more.add_css_class("explorer-crumb-ellipsis");
         self.crumbs.append(&more);
         // Files' root item: Home's picture, which goes there, and what is there
@@ -452,10 +477,15 @@ impl NavBar {
         sidebar.update_property(&[gtk::accessible::Property::Label(strings::TOGGLE_SIDEBAR)]);
         sidebar.add_css_class("explorer-nav-button");
         widget.append(&sidebar);
-        let more = more_button(|| {
-            menu(&[(strings::FORWARD, "win.forward"), (strings::UP, "win.up"), (strings::REFRESH, "win.refresh")])
-        });
+        let more = more_button(
+            || menu(&[(strings::FORWARD, "win.forward"), (strings::UP, "win.up"), (strings::REFRESH, "win.refresh")]),
+            // FlyoutButton's MenuFlyout, its animation on, Placement="BottomEdgeAlignedLeft" (NavigationToolbar.xaml
+            // 150-176)
+            Opening::Unrolled,
+            edge_aligned_left,
+        );
         more.add_css_class("explorer-nav-button");
+        more.add_css_class("explorer-nav-more");
         more.set_visible(false);
         for button in [&back, &forward, &up, &refresh] {
             button.add_css_class("explorer-nav-button");

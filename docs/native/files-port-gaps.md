@@ -235,15 +235,17 @@ sources into `~/.cache/neodesk-tests/gtk-src-4.24.1-css`.
   and the tab's first page passes `SuppressNavigationTransitionInfo`, the tab's `ContentPresenter` (`MainPage.xaml`)
   has none, and the layouts' lists set `ItemContainerTransitions` to none; the Properties window's
   `EntranceNavigationTransitionInfo` has no `NavigationThemeTransition` to play it. Pages appear at once, as here.
-- Not built: the other flyouts' `PopupThemeTransition` (the Layout flyout, the status center, the compact sidebar's
-  flyouts): its timings are Windows' own (`ThemeGenerator::AddTimelinesForThemeAnimation` asks uxtheme's "Animations"
-  data, `OpenThemeData(NULL, L"Animations")`), not in WinUI's sources, so they open at once; the command bar's "See
-  more" (`CommandBarOverflowPresenter`, storyboards of its own in `CommandBar_themeresources.xaml` bound to template
+- Not built (since built in part, see "THEME-08: the other flyouts and 'See more'" below): the other flyouts'
+  `PopupThemeTransition` (the Layout flyout, the status center, the compact sidebar's flyouts): its timings are Windows'
+  own (`ThemeGenerator::AddTimelinesForThemeAnimation` asks uxtheme's "Animations" data, `OpenThemeData(NULL,
+  L"Animations")`), not in WinUI's sources, so they open at once; the command bar's "See more"
+  (`CommandBarOverflowPresenter`, storyboards of its own in `CommandBar_themeresources.xaml` bound to template
   settings), at once; the status center's `RepositionThemeTransition` (also uxtheme's).
 - Seen, not fixed (placement, older than this work): the command bar's menus are centred under their button, where
   Files places New and Open with `BottomEdgeAlignedLeft` and the others `Bottom` (`Toolbar.xaml.cs` 231-236); a
   submenu is centred on its item by GTK, where WinUI puts its top level with the item's
-  (`CascadingMenuHelper.cpp` 1142-1166). The opening's direction follows where each one actually is.
+  (`CascadingMenuHelper.cpp` 1142-1166). The opening's direction follows where each one actually is. (A submenu's
+  place: built, see "A submenu's place" below.)
 
 The owner's decision on PROP-04/OPS-38 (2026-11-30, from the review of 66a151c): this Mac's disk holds the macOS
 partition (APFS, listed as "35 GB Volume (D:)"), and on a T2 Mac macOS installs the firmware updates, so a drive on
@@ -483,13 +485,127 @@ from the owner's settings portal, the text, rows and cards grow and a long sideb
 the scale was put back to 1.0). THEME-08's menus are tested in the test session; the timing test waits for an idle
 machine (with the dock's three timing tests).
 
-Still open from this file: THEME-08's other flyouts (`PopupThemeTransition`, timings in uxtheme's data, not in
-WinUI's sources) and the command bar's "See more"; a submenu's place (GTK centres it on its item, WinUI puts its top
-level with the item's); not seen live: THEME-04 (accent changed while open) and THEME-02 (System default), which mean
-changing the whole desktop's colour scheme or accent, left for when the owner is there; WIN-08 after a logout;
-EmptySidebar; the status center's waiting ring; not testable on this machine without a stick: OPS-14, DRV-01. KEY-34
-seen live (Ctrl+Shift+, opened `config.toml` in the default editor for TOML). The dock's three timing tests and
-THEME-08's menu timing passed on the idle machine (e6612e3: timings wait for the load average to settle).
+Still open from this file: THEME-08's other flyouts and the command bar's "See more", and a submenu's place, built
+since (see the two sections below; not yet seen on the owner's screen); not seen live: THEME-04 (accent changed while
+open) and THEME-02 (System default), which mean changing the whole desktop's colour scheme or accent, left for when the
+owner is there; WIN-08 after a logout; EmptySidebar; the status center's waiting ring; not testable on this machine
+without a stick: OPS-14, DRV-01. KEY-34 seen live (Ctrl+Shift+, opened `config.toml` in the default editor for TOML).
+The dock's three timing tests and THEME-08's menu timing passed on the idle machine (e6612e3: timings wait for the
+load average to settle).
+
+## A submenu's place (2026-12-01, agent; built and tested in the test session, not yet seen on the owner's screen)
+
+WinUI (microsoft-ui-xaml 1b5b1a0; `CascadingMenuHelper.h` fetched into `~/.cache/neodesk-tests/a0761-winui-more`,
+data only): a `MenuFlyoutSubItem`'s submenu is positioned absolutely (`MenuFlyoutSubItem_Partial.h` 38-41) at its
+item's right edge less `m_subMenuOverlapPixels`, 4 (`CascadingMenuHelper.h` 121; `CascadingMenuHelper.cpp` 713-720),
+its top level with the item's; when it is wider than the room on the right, at the item's left edge less its width
+plus 4, or against the right of the screen if it fits on neither side (1091-1111); when it is taller than the room
+below the item's top, its bottom level with the item's bottom, or, taller than the room above that too, its top at the
+top of the screen, both with `isSubMenuDirectionUp` (1138-1174), which makes it come up from below.
+
+Built (`menu_popover.rs`, `motion::submenu_anchor`, `motion::SUBMENU_OVERLAP`): a Wayland client does not know its
+place on the screen, so the compositor finds the room. The submenu points at its item less 4 pixels at each end, top
+edges level (`valign` Start: GTK's `NORTH_EAST` on `NORTH_WEST`, flipped to the left when it does not fit, slid up or
+down otherwise, `gtkpopover.c` `create_popup_layout`); if the compositor had to slide it up, it did not fit below,
+and it is asked again with its bottom level with the item's (`valign` End), which the compositor slides down only as
+far as the screen's top. The first answer is applied at the first frame's layout (`gdk_wayland_popup_compute_size`,
+GTK 4.24.1's `gdkpopup-wayland.c`, fetched into `~/.cache/neodesk-tests/a0761-gtk-4.24.1-wayland`), where the
+second request is made; GDK waits for its answer, so the first frame is drawn where the submenu stays. The direction
+of its opening (THEME-08) follows: a submenu's box above its item's top comes up from below. `boxes.rs` now gives a
+submenu's place in its window (a popup's place is in its parent's surface, a submenu's parent being its menu).
+
+Tested (`tests/ui/test_explorer_look.py::test_a_submenu_opens_beside_its_item_as_winui_places_it`, both palettes):
+with room below, Layout's submenu starts 4 pixels before its item's right edge, tops level, coming down; with no room
+below (Sort by's, the click worked out from the menu's measured size), bottoms level, coming up from below; with no
+room on the right (the menu against the screen's right edge), it ends 4 pixels after its item's left edge. Seen
+failing on the old code (the submenu at the item's right edge, centred on it), passing on the new.
+
+Where GTK cannot say what WinUI does (not built; for the owner): GTK fixes a side popover's adjustments to flip on X
+and slide on Y (`gtkpopover.c` 525-574), so a submenu that fits on neither side stays on the right, partly off the
+screen, where WinUI puts it against the screen's right edge; and the compositor flips it to the left when it does not
+fit from 4 pixels inside the item's right edge, where WinUI flips it when it does not fit from the item's right edge
+itself, so within 4 pixels of the screen's edge the two differ. Not tested in a UI test: the case that fits neither
+above nor below (it needs a screen shorter than about twice the submenu with its item in the middle).
+
+## THEME-08: the other flyouts and "See more" (2026-12-01, agent; test session only, not seen on the owner's screen)
+
+Sources fetched for this, data only: `~/.cache/neodesk-tests/a0761-winui-more` (microsoft-ui-xaml 1b5b1a0:
+`CommandBar_themeresources.xaml`, `CommandBar_Partial.cpp`, `AppBar_Partial.cpp/.h`, the transitions' headers and
+type model), `~/.cache/neodesk-tests/a0761-winui-main` (microsoft-ui-xaml `main` 9dbfcbc's file list and
+`ThemeGenerator.cpp`), `~/.cache/neodesk-tests/a0761-winjs` (winjs/winjs b9e0b33 `src/js/WinJS/Animations.js`, MIT).
+
+- The command bar's "See more", built (`motion::OVERFLOW`, `menu::Opening::Overflow`, `chrome.rs`): from WinUI's own
+  XAML. Opening the bar goes from `CompactClosed` to `CompactOpenDown` through a visual transition
+  (`CommandBar_themeresources.xaml` 196-228) that moves the overflow popup's `OverflowContentTransform` from
+  `NegativeOverflowContentHeight` to 0 in `ControlNormalAnimationDuration` (250 ms) on `ControlFastOutSlowInKeySpline`
+  (0,0,0,1) (`Common_themeresources_any.xaml` 602-603); upward (`CompactOpenUp`, 124-162) from
+  `OverflowContentHeight`. That height is the overflow's less the bar's compact height (`CommandBar_Partial.cpp`
+  2277-2304), and the overflow is the presenter plus a padding row as high as the bar (`WindowedPopupPadding`, line
+  883), which with Files' right-labelled buttons is the compact height (`AppBar_Partial.cpp` 491-515): the
+  presenter's own height. The transform is the windowed popup's `TransitionTarget` (`CommandBar_Partial.cpp`
+  1283-1330), so the popup's window clips it: "See more" comes out from under the bar's edge, its whole height, as
+  `menu_popover.rs` now draws it. The other storyboard parts do nothing for Files' bar (`ClipGeometryTransform` and
+  `ContentTransform` move by `CompactVerticalDelta`, 0 when the compact height is the content height; the popup's own
+  `OverflowContentRootTransform` from `AppBarThemeCompactHeight`, 48, to the bar's height, 48 at least).
+  Not built: the closing (`CompactOpenDown` to `CompactClosed`, 230-254: back up in `ControlFastAnimationDuration`,
+  167 ms, then hidden; the popup closes once the state has changed, `AppBar_Partial.cpp` 1229-1252,
+  `CommandBar_Partial.cpp` 1439-1446). GTK hides a popover at once inside `gtk_widget_hide` (Escape, a chosen item,
+  the button pressed again, and the compositor's `popup_done` when the pointer goes outside), with no way to keep it
+  drawn while it moves; doing it would mean overriding the popover's `hide` and not chaining up until the motion
+  ends, against GTK's contract (`gtkwidget.c` 2900-2940 notifies `visible` before the class handler runs), and after
+  the compositor's `popup_done` the surface is already gone. For the owner: leave it closing at once, or build that
+  override as a labelled workaround.
+- The Layout flyout and the status center, built (`motion::POPUP`, `layout_flyout.rs`, `jobs.rs`): both are windowed
+  `Flyout`s (`ShouldConstrainToRootBounds="False"`, `Toolbar.xaml` 258, `NavigationToolbar.xaml` 493), so their
+  `PopupThemeTransition` moves the presenter's child inside the popup's window, which clips it
+  (`FlyoutBase_partial.cpp` 1987-2010), and the unload transition is cancelled, so they close at once (`Popup.cpp`
+  748-755). The start is WinUI's: 50 pixels from the side the flyout opens from (`g_entranceThemeOffset`,
+  `FlyoutBase_partial.cpp` 74; `SetTransitionParameters`, 2032-2063: both open below their button, so from 50 above).
+  **The timings are not WinUI's.** WinUI has no values of its own: `ThemeGenerator.cpp` (718-787) reads the
+  storyboard `TAS_SHOWPOPUP` from uxtheme's `OpenThemeData(NULL, L"Animations")` and adds nothing when there is none;
+  `main` (9dbfcbc) is the same; WinUI 2 and the Windows App SDK have no `PopupThemeTransition` of their own; the
+  `vssym32.h` identifiers have no values; Microsoft's documentation of the transition and of pop-up animations
+  (`PopupThemeTransition` class, "Pop-up UI animations", "Animating pop-up UI (HTML)" hh465259) gives only the
+  50-pixel move with a fade. Built with the numbers of the same animation in WinJS, Microsoft's implementation of the
+  Windows animation library for HTML apps (`showPopup`, `Animations.js` 1161-1181): the move in 367 ms on the cubic
+  Bézier (0.1, 0.9, 0.2, 1), and a fade from transparent to opaque from 83 to 166 ms, linear. Whether Windows 11's
+  theme data still holds these numbers cannot be read without Windows (a dump of `aero.msstyles`' Animations class,
+  storyboard 1 `TAS_SHOWPOPUP`, would settle it). For the owner: keep WinJS's numbers, or have them read from a
+  Windows machine.
+- Not built, the compact sidebar's flyouts (`SidebarStyles.xaml` 197, `ChildrenFlyout`, Placement Right) and the
+  Properties window's bytes flyout (`general_page.rs`): `Flyout`s left at the default, constrained to the window
+  (Files sets `ShouldConstrainToRootBounds="False"` only on its own two; the property says "true if the flyout should
+  be shown within the bounds of the XAML root"), so their popup is not windowed and the transition moves the flyout
+  over the window, unclipped, from 50 pixels to the left (Placement Right) and fades it out over 83 ms when it closes
+  (WinJS `hidePopup`, 1201-1211). A GTK popover draws only inside its own surface, which the compositor places at the
+  flyout's place, so the part of the move outside it cannot be drawn; a transparent margin around the surface (a
+  shadow GTK leaves out of the placement) would be a workaround. The same timings question applies. They open at
+  once, as before.
+- The status center's `RepositionThemeTransition`: nothing to build. Files puts it on each card's own root `Grid`
+  inside its list item (`StatusCenter.xaml` 88-92). A layout transition starts when the element's offset in its
+  parent or its size changes by more than 5 pixels (`LayoutTransition.cpp` 851-880, `GetActualOffsetX/Y`), and moves
+  it from its old offset to its new one (`LayoutTransition_partial.cpp` 344); a card's root never moves within its
+  list item (the items move), so the move is always 0: nothing is seen when cards come and go (its timings are also
+  uxtheme's, `TAS_REPOSITION`).
+- Found by the agent, fixed at the merge: the breadcrumbs' "See more" is a `MenuFlyout` with its animation left on
+  (`BreadcrumbBar.xaml` 140-143, `PART_ItemEllipsisDropDownMenuFlyout`, Placement Bottom), and so is the navigation
+  buttons' "See more" (`NavigationToolbar.xaml` 150-176, `FlyoutButton`, Placement `BottomEdgeAlignedLeft`); both
+  opened at once here. Both now open as a menu (`Opening::Unrolled`), the second edge-aligned left (`chrome.rs`).
+  Found at the merge too: the command bar's "See more" opened centred under its button, where WinUI aligns the
+  overflow with the right edge of the `CommandBar` (`CommandBar_Partial.cpp` 2651-2706), which in Files ends at that
+  button (`Toolbar.xaml` 77-85, `HorizontalAlignment="Left"`); now its right edge is the button's (`chrome.rs`,
+  `edge_aligned_right`). Tested by `test_explorer_look.py::test_each_see_more_opens_where_files_places_it` (both
+  palettes; red on the old placement: the overflow ended at 328 with its button at 242, the navigation menu started at
+  6 with its button at 84) and `test_explorer_motion.py::test_the_breadcrumbs_and_navigation_see_more_come_down_as_menus`
+  (red on the old opening: the breadcrumbs' menu `from: None`).
+
+Tested (`tests/ui/test_explorer_motion.py`): `test_the_flyouts_and_see_more_come_their_own_ways` (both palettes: the
+Layout flyout and the status center from 50 pixels above, "See more" from its whole height, all at once with
+reduced motion) and `test_a_flyout_fades_in_on_its_way_and_see_more_comes_out_in_a_quarter_second` (idle machine:
+each seen on its way, only toward its place, a flyout transparent at first and only growing more opaque, there within
+367 ms and 250 ms). Seen failing on the old code (the flyouts never seen moving; "See more" at once) and passing on the
+new. `shell_driver.resize_screen` now gives the test pointer the screen's new size (`test_input`'s `extent`): a click
+after a resize landed at the old size's fraction (on New instead of "See more").
 
 ## Phase 1's own checks still open
 

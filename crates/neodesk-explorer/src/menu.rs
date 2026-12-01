@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! File Explorer's menus (Files' `MenuFlyout`s: CTX-01, CTX-02, TB-04, TB-06, NAV-01, NAV-04): a menu model drawn as
-//! a popover of named items. GTK's own model menu gives its items no accessible name (GTK 4.24 exposes them as
-//! nameless "menu item"s), so a screen reader could not say them (AC-FILES-1-10); here each item is a button with
-//! the menu-item role and its label as its name, running the same window action. Sections are divided by
-//! separators, submenus open beside their item, and an item's keys are shown at its end, as Windows shows them. Each
-//! command has Files' icon (`ContentPageContextFlyoutFactory.cs` and the actions' `Glyph`), each app its own; in a menu
-//! with icons the items without one keep their place (`MenuFlyoutItemPlaceholderThemeThickness`).
+//! File Explorer's menus (Files' `MenuFlyout`s: CTX-01, CTX-02, TB-04, TB-06, NAV-01, NAV-04): a menu model drawn as a
+//! popover of named items. GTK's own model menu gives its items no accessible name (GTK 4.24 exposes them as nameless
+//! "menu item"s), so a screen reader could not say them (AC-FILES-1-10); here each item is a button with the menu-item
+//! role and its label as its name, running the same window action. Sections are divided by separators, submenus open
+//! beside their item (as `WinUI`'s `CascadingMenuHelper` places them), and an item's keys are shown at its end, as
+//! Windows shows them. Each command has Files' icon (`ContentPageContextFlyoutFactory.cs` and the actions' `Glyph`),
+//! each app its own; in a menu with icons the items without one keep their place
+//! (`MenuFlyoutItemPlaceholderThemeThickness`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -27,6 +28,8 @@ pub enum Opening {
     /// At once: `AreOpenCloseAnimationsEnabled="False"` (`FastContextFlyout`'s menus of items, cards and the sidebar;
     /// the Back and Forward history).
     AtOnce,
+    /// The command bar's "See more" (`CommandBarOverflowPresenter`): out of the bar's edge, its whole height.
+    Overflow,
 }
 
 /// The keys of a window action, for showing at a menu item's end ("Ctrl+C"), or None.
@@ -256,7 +259,7 @@ fn fill(
             }
             opener.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
             // a submenu always comes down from two thirds of its height (MenuFlyoutSubItem), whatever its menu does
-            let inner = built(&submenu, keys, Some(motion::SUBMENU_CLOSED_RATIO));
+            let inner = built(&submenu, keys, Some(motion::SUBMENU));
             inner.set_parent(&opener);
             let child = inner.downgrade();
             opener.connect_destroy(move |_| {
@@ -264,12 +267,15 @@ fn fill(
                     inner.unparent(); // a popover is not a child GTK takes down with its parent
                 }
             });
-            inner.set_position(gtk::PositionType::Right);
+            // beside its item, where WinUI's CascadingMenuHelper puts it (menu_popover)
+            if let Some(beside) = inner.downcast_ref::<MenuPopover>() {
+                beside.set_beside();
+            }
             inner.add_css_class(SUBMENU);
             let shown = inner.downgrade();
             opener.connect_clicked(move |_| {
-                if let Some(inner) = shown.upgrade() {
-                    inner.popup();
+                if let Some(inner) = shown.upgrade().and_downcast::<MenuPopover>() {
+                    inner.open_beside();
                 }
             });
             // choosing in the submenu closes the whole menu (its items say so themselves: see below); closing it
@@ -464,19 +470,20 @@ const SUBMENU: &str = "explorer-submenu";
 /// `model` as a popover of named items, opening as `opening` says.
 #[must_use]
 pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys, opening: Opening) -> gtk::Popover {
-    let ratio = match opening {
-        Opening::Unrolled => Some(motion::MENU_CLOSED_RATIO),
+    let motion = match opening {
+        Opening::Unrolled => Some(motion::MENU),
         Opening::AtOnce => None,
+        Opening::Overflow => Some(motion::OVERFLOW),
     };
-    built(model, keys, ratio)
+    built(model, keys, motion)
 }
 
-/// `model` as a popover of named items, coming from `ratio` of its height away (None: at once).
-fn built(model: &impl IsA<gio::MenuModel>, keys: Keys, ratio: Option<f64>) -> gtk::Popover {
+/// `model` as a popover of named items, opening as `motion` says (None: at once).
+fn built(model: &impl IsA<gio::MenuModel>, keys: Keys, motion: Option<motion::Opening>) -> gtk::Popover {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
     list.add_css_class("explorer-menu");
     list.set_accessible_role(gtk::AccessibleRole::Menu);
-    let menu: gtk::Popover = MenuPopover::new(ratio).upcast();
+    let menu: gtk::Popover = MenuPopover::new(motion).upcast();
     menu.set_child(Some(&list));
     menu.set_has_arrow(false);
     menu.add_css_class("explorer-menu-popover");
