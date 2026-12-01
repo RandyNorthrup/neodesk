@@ -315,6 +315,17 @@ Seen working on the owner's screen; the macOS partition's Properties (name read-
   CTX-02, TB-01/KEY-10 (but for the menu's place, above), STAT-01, WIN-03, FIRST-01, SB-13 (the menus), the
   chevrons and gap, Home's cards. Not testable live: OPS-14 (no FAT drive but the EFI partition, which is not written
   to), DRV-01 (no removable drive). SB-05 and SB-12 wait for 93333e0 on the owner's screen.
+- Seen working on the owner's screen (live check of 93333e0): SB-05 (the Recycle Bin unpinned by a right click's menu,
+  the window answering) and SB-12 (a section hidden from its header's menu, kept in the config); 5A part 2: VIEW-18
+  (a second slow click renames, the name without its extension selected), OPS-04 (Shift+Delete asks, "Permanently
+  delete" ticked, nothing in the Recycle Bin), VIEW-02/05 (Ctrl+minus and Ctrl+plus between Compact and Small),
+  VIEW-08/KEY-25, VIEW-09/SET-LAY-01 (a folder keeps Grid), VIEW-25, NAV-05 (a typed path's suggestions), TB-04,
+  HOME-01, VIEW-19 (one mouse click selects); 5B: SET-00 and SB-15 (Settings in a tab, its five pages as Files has
+  them), SET-GEN/APP/LAY/FLD/ADV's rows, Q5 (Selawik), Q4/THEME-03 (Mica Alt), THEME-05, the special folders' icons,
+  the sort caret. Not seen live yet: THEME-04 (the accent changed while open), THEME-02 (System default), KEY-34,
+  WIN-08's logout, EmptySidebar, the waiting ring.
+- Open, small (TB-06): the Size slider's track has borders from the GTK theme: Adwaita's blue (`#3584e4`) around the
+  filled part and a light grey around the rest; WinUI's Slider draws its track without a border.
 - Test method, not File Explorer: a drag driven by `hyprctl` pointer warps starts only at the button's release on the
   owner's Hyprland, and then stays live until the next click; relative motion (`ydotool mousemove`), as a mouse moves,
   drags and drops normally. Live drags are driven that way.
