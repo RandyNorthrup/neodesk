@@ -183,7 +183,14 @@ class Box:
         return self.y + self.h
 
     def inside(self, other: Box) -> bool:
-        return other.x <= self.x and self.right <= other.right and other.y <= self.y and self.bottom <= other.bottom
+        """Whether this box lies within ``other``, in the same window (boxes are measured in their own window)."""
+        return (
+            self.data["window"] == other.data["window"]
+            and other.x <= self.x
+            and self.right <= other.right
+            and other.y <= self.y
+            and self.bottom <= other.bottom
+        )
 
 
 class Screen:
