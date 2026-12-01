@@ -7,11 +7,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use gio::prelude::*;
 use neodesk_explorer_core::copy::{self, CHUNK_BYTES};
+use neodesk_explorer_core::hidden;
 use neodesk_explorer_core::history::{self, History, Record, Step, StepResult};
 use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::operations::{
@@ -387,4 +388,194 @@ fn a_move_to_another_filesystem_keeps_a_source_it_could_not_copy_whole() {
     assert!(outcome.failures[1].1.contains("was copied and left where it was"), "{:?}", outcome.failures);
     assert!(outcome.done.is_empty() && outcome.undo.is_none());
     fs::set_permissions(source.join("inner/locked.jpg"), fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+// The Hidden attribute goes with the item (decision Q12; Windows keeps it with the file) ─────────────────────────────
+
+fn listed(folder: &Path) -> Option<String> {
+    fs::read_to_string(folder.join(hidden::HIDDEN_LIST)).ok()
+}
+
+/// A folder `docs` holding `shown.txt` and `secret.txt`, which its list hides.
+fn with_a_hidden_item(root: &Path) -> PathBuf {
+    let docs = root.join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("shown.txt"), b"shown").unwrap();
+    fs::write(docs.join("secret.txt"), b"secret").unwrap();
+    hidden::set_hidden(&docs.join("secret.txt"), true).unwrap();
+    docs
+}
+
+fn undo(record: Record) {
+    let mut history = History::new();
+    history.push(record);
+    let step = history.undo().unwrap();
+    history.finish_undo(history::run(&step, &Cancel::new(), &|_| Some(vec![]), &|_| true, &quiet));
+}
+
+#[test]
+fn a_renamed_hidden_item_stays_hidden_and_its_old_name_hides_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = with_a_hidden_item(dir.path());
+    let (renamed, record) = operations::rename(&at(&docs.join("secret.txt")), "secret2.txt").unwrap();
+    assert_eq!(renamed, at(&docs.join("secret2.txt")));
+    assert!(hidden::is_hidden(&docs.join("secret2.txt")).unwrap(), "the new name is hidden");
+    assert_eq!(listed(&docs).as_deref(), Some("secret2.txt\n"), "the old name is gone from the list");
+    fs::write(docs.join("secret.txt"), b"new").unwrap();
+    assert!(!hidden::is_hidden(&docs.join("secret.txt")).unwrap(), "a later item of the old name is not hidden");
+    // undone (Ctrl+Z renames through the same path): the old name is hidden again
+    fs::remove_file(docs.join("secret.txt")).unwrap();
+    undo(record);
+    assert_eq!(listed(&docs).as_deref(), Some("secret.txt\n"));
+    // a shown item renamed to a name a stale entry lists is not hidden by it
+    fs::write(docs.join(".hidden"), "secret.txt\nstale.txt\n").unwrap();
+    operations::rename(&at(&docs.join("shown.txt")), "stale.txt").unwrap();
+    assert_eq!(listed(&docs).as_deref(), Some("secret.txt\n"));
+}
+
+#[test]
+fn a_rename_whose_attribute_cannot_be_kept_is_put_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let docs = with_a_hidden_item(dir.path());
+    // the list can be read but not written: a link to a list in a folder that cannot be written
+    let locked = dir.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::rename(docs.join(".hidden"), locked.join("list")).unwrap();
+    std::os::unix::fs::symlink(locked.join("list"), docs.join(".hidden")).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let writable = fs::write(locked.join("probe"), b"").is_ok();
+    let refused = operations::rename(&at(&docs.join("secret.txt")), "secret2.txt");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    if writable {
+        return; // privileges that ignore modes: nothing is refused
+    }
+    let err = refused.unwrap_err();
+    assert!(err.message.contains("its Hidden attribute could not be kept"), "{err:?}");
+    assert!(docs.join("secret.txt").exists() && !docs.join("secret2.txt").exists(), "the old name is back");
+    assert_eq!(listed(&docs).as_deref(), Some("secret.txt\n"), "and still hidden");
+}
+
+#[test]
+fn a_moved_hidden_item_is_hidden_where_it_went_and_undoes() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = with_a_hidden_item(dir.path());
+    let dst = dir.path().join("dst");
+    fs::create_dir(&dst).unwrap();
+    fs::write(dst.join(".hidden"), "mine\n").unwrap();
+    let sources = vec![at(&docs.join("secret.txt")), at(&docs.join("shown.txt"))];
+    let request = Request::new(Operation::Move, sources, Some(at(&dst)));
+    let outcome = operations::run(request, Resolution::Skip, &Cancel::new(), &quiet).unwrap();
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert_eq!(listed(&dst).as_deref(), Some("mine\nsecret.txt\n"), "hidden there; the shown one is not");
+    assert_eq!(listed(&docs), None, "no stale entry where it was");
+    undo(outcome.undo.unwrap());
+    assert_eq!(listed(&docs).as_deref(), Some("secret.txt\n"), "moved back, hidden again");
+    assert_eq!(listed(&dst).as_deref(), Some("mine\n"));
+}
+
+#[test]
+fn a_copied_hidden_item_is_hidden_and_the_source_stays_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = with_a_hidden_item(dir.path());
+    let dst = dir.path().join("dst");
+    fs::create_dir(&dst).unwrap();
+    let outcome = copy(&[&docs.join("secret.txt"), &docs.join("shown.txt")], &dst, Resolution::Skip);
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert_eq!(listed(&dst).as_deref(), Some("secret.txt\n"), "CopyFile copies the attributes");
+    assert_eq!(listed(&docs).as_deref(), Some("secret.txt\n"));
+    // pasted where it is: the copy takes a new name, hidden too
+    let outcome = copy(&[&docs.join("secret.txt")], &docs, Resolution::Skip);
+    assert_eq!(outcome.done[0].1, at(&docs.join("secret (1).txt")));
+    assert_eq!(listed(&docs).as_deref(), Some("secret.txt\nsecret (1).txt\n"));
+    // a shown file replacing a hidden one takes the shown one's attribute (CopyFile gives the source's)
+    fs::write(dst.join("shown.txt"), b"old").unwrap();
+    hidden::set_hidden(&dst.join("shown.txt"), true).unwrap();
+    copy(&[&docs.join("shown.txt")], &dst, Resolution::Replace);
+    assert_eq!(fs::read(dst.join("shown.txt")).unwrap(), b"shown");
+    assert_eq!(listed(&dst).as_deref(), Some("secret.txt\n"));
+}
+
+#[test]
+fn a_folders_hidden_items_are_carried_item_by_item_into_a_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    let docs = with_a_hidden_item(&src);
+    hidden::set_hidden(&docs, true).unwrap();
+    let dst = dir.path().join("dst");
+    fs::create_dir_all(dst.join("docs")).unwrap();
+    fs::write(dst.join("docs/mine.txt"), b"mine").unwrap();
+    fs::write(dst.join("docs/shown.txt"), b"old").unwrap();
+    fs::write(dst.join("docs/.hidden"), "mine.txt\nshown.txt\n").unwrap();
+    let outcome = copy(&[&docs], &dst, Resolution::Replace);
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert_eq!(
+        listed(&dst.join("docs")).as_deref(),
+        Some("mine.txt\nsecret.txt\n"),
+        "what the destination hid stays hidden, the replaced file takes the source's, the copied hidden one is hidden"
+    );
+    assert_eq!(listed(&dst).as_deref(), Some("docs\n"), "Files sets Hidden on a merged folder whose source has it");
+    // a fresh copy of the tree: its list holds the source's hidden items, and none of its stale entries
+    fs::write(docs.join(".hidden"), "secret.txt\nlong-gone.txt\n").unwrap();
+    let fresh = dir.path().join("fresh");
+    fs::create_dir(&fresh).unwrap();
+    let seen = Mutex::new(None);
+    let plan =
+        operations::plan(Request::new(Operation::Copy, vec![at(&docs)], Some(at(&fresh))), &Cancel::new()).unwrap();
+    let outcome =
+        operations::execute(&plan, &[], &Cancel::new(), &|p: &Progress| *seen.lock().unwrap() = Some(p.clone()));
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert_eq!(listed(&fresh.join("docs")).as_deref(), Some("secret.txt\n"));
+    assert_eq!(listed(&fresh).as_deref(), Some("docs\n"));
+    let last = seen.lock().unwrap().clone().unwrap();
+    assert_eq!((last.done_items, last.done_bytes), (last.total_items, last.total_bytes), "the list counts as done");
+}
+
+#[test]
+fn a_moved_folder_merged_into_one_keeps_both_folders_hidden_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    let docs = with_a_hidden_item(&src);
+    let dst = dir.path().join("dst");
+    fs::create_dir_all(dst.join("docs")).unwrap();
+    fs::write(dst.join("docs/mine.txt"), b"mine").unwrap();
+    fs::write(dst.join("docs/.hidden"), "mine.txt\n").unwrap();
+    let request = Request::new(Operation::Move, vec![at(&docs)], Some(at(&dst)));
+    let outcome = operations::run(request, Resolution::Replace, &Cancel::new(), &quiet).unwrap();
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert!(!docs.exists(), "the emptied folder and its list are gone");
+    assert_eq!(listed(&dst.join("docs")).as_deref(), Some("mine.txt\nsecret.txt\n"));
+    assert_eq!(names(&dst.join("docs")), [".hidden", "mine.txt", "secret.txt", "shown.txt"]);
+}
+
+#[test]
+fn a_deleted_hidden_item_leaves_no_stale_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = with_a_hidden_item(dir.path());
+    fs::write(docs.join(".hidden"), "secret.txt\nother\n").unwrap();
+    let request = Request::new(Operation::DeletePermanently, vec![at(&docs.join("secret.txt"))], None);
+    let outcome = operations::run(request, Resolution::Skip, &Cancel::new(), &quiet).unwrap();
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert_eq!(listed(&docs).as_deref(), Some("other\n"));
+    fs::write(docs.join("secret.txt"), b"a new one").unwrap();
+    assert!(!hidden::is_hidden(&docs.join("secret.txt")).unwrap(), "a new item of that name is not hidden");
+}
+
+#[test]
+fn a_hidden_item_moved_to_another_filesystem_is_hidden_there() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let Ok(other) = tempfile::tempdir_in(Path::new("/dev/shm")) else { return }; // no second filesystem
+    if fs::metadata(dir.path()).unwrap().dev() == fs::metadata(other.path()).unwrap().dev() {
+        return; // one filesystem: the copy-then-delete path is forced in operations.rs' own tests
+    }
+    let docs = with_a_hidden_item(dir.path());
+    hidden::set_hidden(&docs, true).unwrap();
+    let request = Request::new(Operation::Move, vec![at(&docs)], Some(at(other.path())));
+    let outcome = operations::run(request, Resolution::Skip, &Cancel::new(), &quiet).unwrap();
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert!(!docs.exists());
+    assert_eq!(listed(other.path()).as_deref(), Some("docs\n"));
+    assert_eq!(listed(&other.path().join("docs")).as_deref(), Some("secret.txt\n"));
+    assert_eq!(listed(dir.path()), None, "no stale entry where it was");
 }

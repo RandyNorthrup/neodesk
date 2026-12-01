@@ -1547,7 +1547,7 @@ impl Tab {
 /// Whether `uri` is the `.hidden` list of the folder at `folder`.
 fn is_hidden_list_of(uri: &str, folder: &str) -> bool {
     let file = gio::File::for_uri(uri);
-    file.basename().is_some_and(|name| name == std::path::Path::new(neodesk_explorer_core::properties::HIDDEN_LIST))
+    file.basename().is_some_and(|name| name == std::path::Path::new(neodesk_explorer_core::hidden::HIDDEN_LIST))
         && file.parent().is_some_and(|parent| parent.equal(&gio::File::for_uri(folder)))
 }
 

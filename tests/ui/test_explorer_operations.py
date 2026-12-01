@@ -521,3 +521,113 @@ def test_a_full_drive_stops_the_copy_with_windows_message(tmp_path: Path) -> Non
         assert explorer.wait(lambda: CANNOT_BE_DONE not in explorer.titles())
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
+
+
+# The Hidden attribute goes with the item (decision Q12, PROP-03; found in the live check of 97474f9) ──────────────
+# On Windows Hidden is the file's own attribute: a rename or move keeps it and CopyFile copies it. On a Linux drive it
+# is the name in the folder's `.hidden`, which File Explorer carries.
+
+HIDDEN_LIST = ".hidden"
+
+
+def listed(folder: Path) -> str | None:
+    """The folder's `.hidden` list, or None when it has none."""
+    try:
+        return (folder / HIDDEN_LIST).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def hidden_notes(home: Path) -> None:
+    """notes.md hidden by its folder's list, a folder to put it in, and hidden items shown so it can be selected."""
+    documents = home / "Documents"
+    (documents / HIDDEN_LIST).write_text("notes.md\n", encoding="utf-8")
+    (documents / "dest").mkdir()
+    config = home / ".config" / "neodesk" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("[explorer]\nshow_hidden_items = true\n", encoding="utf-8")
+
+
+def to_documents(explorer: Explorer) -> Path:
+    documents = explorer.home / "Documents"
+    explorer.go(documents)
+    wait_title(explorer, "Documents")
+    assert explorer.wait(lambda: row(explorer, "notes.md") is not None), "hidden items are shown"
+    return documents
+
+
+def hidden_items_off(explorer: Explorer) -> None:
+    """Ctrl+H: hidden items are no longer shown (the setting starts on in these scenarios)."""
+    assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+    explorer.key("h", "ctrl")
+
+
+def test_f2_keeps_a_hidden_item_hidden_under_its_new_name(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=hidden_notes) as explorer:
+        documents = to_documents(explorer)
+        rename_to(explorer, "notes.md", "notes2.md")
+        assert explorer.wait((documents / "notes2.md").exists)
+        assert explorer.wait(lambda: listed(documents) == "notes2.md\n"), listed(documents)
+        hidden_items_off(explorer)
+        assert explorer.wait(lambda: row(explorer, "notes2.md") is None), "the renamed item is hidden"
+        (documents / "notes.md").write_text("a new one\n", encoding="utf-8")
+        assert explorer.wait(lambda: row(explorer, "notes.md") is not None), "the old name hides nothing"
+
+
+def test_a_hidden_item_cut_and_pasted_into_a_folder_is_hidden_there(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=hidden_notes) as explorer:
+        documents = to_documents(explorer)
+        select(explorer, "notes")
+        explorer.key("x", "ctrl")
+        explorer.go(documents / "dest")
+        wait_title(explorer, "dest")
+        explorer.key("v", "ctrl")
+        dest = documents / "dest"
+        assert explorer.wait((dest / "notes.md").exists, COPY_TIMEOUT_S)
+        assert explorer.wait(lambda: listed(dest) == "notes.md\n"), listed(dest)
+        assert listed(documents) is None, "no stale entry where it was"
+        assert explorer.wait(lambda: row(explorer, "notes.md") is not None)
+        explorer.key("h", "ctrl")
+        assert explorer.wait(lambda: row(explorer, "notes.md") is None), "hidden where it went"
+
+
+def test_a_hidden_item_copied_into_a_folder_is_hidden_there_too(tmp_path: Path) -> None:
+    with running(tmp_path, prepare=hidden_notes) as explorer:
+        documents = to_documents(explorer)
+        select(explorer, "notes")
+        explorer.key("c", "ctrl")
+        explorer.go(documents / "dest")
+        wait_title(explorer, "dest")
+        explorer.key("v", "ctrl")
+        dest = documents / "dest"
+        assert explorer.wait((dest / "notes.md").exists, COPY_TIMEOUT_S)
+        assert explorer.wait(lambda: listed(dest) == "notes.md\n"), listed(dest)
+        assert listed(documents) == "notes.md\n", "the source stays hidden"
+        assert explorer.wait(lambda: row(explorer, "notes.md") is not None)
+        explorer.key("h", "ctrl")
+        assert explorer.wait(lambda: row(explorer, "notes.md") is None), "the copy is hidden"
+
+
+def test_a_hidden_item_moved_to_another_drive_is_hidden_there(tmp_path: Path) -> None:
+    """A move across filesystems is a copy and a delete: the attribute goes with it all the same."""
+    stick = tmp_path / "stick"
+    stick.mkdir()
+    # a second filesystem: a tmpfs in a private mount namespace (the user's own, no root), as in the full-drive test
+    command = [
+        UNSHARE, "--user", "--map-root-user", "--mount", "sh", "-c",
+        f'mount -t tmpfs -o size={STICK_MIB}m stick "$0" && exec "$1" --user --map-user=$2 --map-group=$3 "$4" --open',
+        str(stick), UNSHARE, str(os.getuid()), str(os.getgid()), str(explorer_driver.BINARY),
+    ]  # fmt: skip
+    with running(tmp_path, prepare=hidden_notes, command=command) as explorer:
+        documents = to_documents(explorer)
+        select(explorer, "notes")
+        explorer.key("x", "ctrl")
+        explorer.go(stick)
+        wait_title(explorer, "stick")
+        explorer.key("v", "ctrl")
+        assert explorer.wait(lambda: not (documents / "notes.md").exists(), COPY_TIMEOUT_S), "moved"
+        assert listed(documents) is None, "no stale entry where it was"
+        assert explorer.wait(lambda: row(explorer, "notes.md") is not None), "it is on the stick"
+        explorer.key("h", "ctrl")
+        # the stick is File Explorer's alone (its mount namespace): what it lists is what the stick's list hides
+        assert explorer.wait(lambda: row(explorer, "notes.md") is None), "hidden on the stick"

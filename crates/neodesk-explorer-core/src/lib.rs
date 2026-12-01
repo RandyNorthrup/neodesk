@@ -24,6 +24,7 @@ pub mod drop;
 pub mod filesystems;
 pub mod format;
 pub mod grouping;
+pub mod hidden;
 pub mod history;
 pub mod item;
 pub mod layouts;
