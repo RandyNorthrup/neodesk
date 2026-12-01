@@ -75,6 +75,18 @@ pub fn menu_button(icon_key: &str, label: &str, menu: &gio::Menu, show_label: bo
     button
 }
 
+/// Place a toolbar group's menu as Files places New's and Open with's (`Toolbar.xaml.cs` 233-235: `NewItemCommandGroup
+/// or OpenWithCommandGroup` get `FlyoutPlacementMode.BottomEdgeAlignedLeft`, every other group `Bottom`): below its
+/// button, their left edges together. `WinUI` justifies such a flyout to the anchor's left (`FlyoutBase_partial.cpp`
+/// 97-99 and `TestAndCenterAlignWithinLimits` 337-340: the flyout's left is the anchor's, slid back only to stay on
+/// screen); a `Bottom` one is centred (lines 92-96 and 333-335), as a `GtkPopover` with its default `halign` is. GTK
+/// puts a bottom popover's left edge on its parent's when its `halign` is `START` (`gtkpopover.c`
+/// `create_popup_layout`, `GTK_POS_BOTTOM`: `SOUTH_WEST` on `NORTH_WEST`, sliding along X to stay on screen). The
+/// toolbar has no Open with group (Files shows it only for a selection's own commands, not built here).
+fn edge_aligned_left(popover: &gtk::Popover) {
+    popover.set_halign(gtk::Align::Start);
+}
+
 /// The "See more" button of a row that cannot show everything: its menu is made from what is left out when it opens.
 fn more_button(menu: impl Fn() -> gio::Menu + 'static) -> gtk::MenuButton {
     let button = gtk::MenuButton::builder().icon_name(icons::name("glyph.more")).build();
@@ -546,7 +558,9 @@ impl CommandBar {
             for index in 0..fresh.n_items() {
                 shown.append_item(&gio::MenuItem::from_model(&fresh, index));
             }
-            button.set_popover(Some(&menu::popover(&shown, window::menu_keys)));
+            let popover = menu::popover(&shown, window::menu_keys);
+            edge_aligned_left(&popover);
+            button.set_popover(Some(&popover));
         });
         new.add_css_class("explorer-appbar-labelled");
         let mut items =

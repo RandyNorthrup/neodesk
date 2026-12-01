@@ -1406,3 +1406,59 @@ def test_a_waiting_ring_draws_nothing_but_its_track_and_badge(tmp_path: Path) ->
             if differs(x, y) >= tracked + SEEN
         ]
         assert not seen, f"the ring at 0 % draws {len(seen)} pixels above its badge past its track, from {seen[0]}"
+
+
+def toolbar_button(s: Screen, name: str) -> Box:
+    """The toolbar's menu button ``name``.
+
+    New is found by its label; Selection and Sort, shown without theirs (Toolbar.xaml's LabelPosition="Collapsed"), by
+    their place among the options' buttons (Selection, Sort, Layout).
+    """
+    buttons = [b for b in s.boxes if b.data["node"] == "menubutton" and not b.data["popup"]]
+    if name == APPBAR_LABEL:
+        return next(b for b in buttons if any(inner.data["text"] == name for inner in s.below(b)))
+    options = [b for b in buttons if "explorer-appbar-options" in b.data["classes"]]
+    return options[["Selection", "Sort", "Layout"].index(name)]
+
+
+SHOTS_DIR = os.environ.get("NEODESK_SHOTS", "")
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_new_s_menu_is_edge_aligned_left_and_the_others_centred(tmp_path: Path, theme: str) -> None:
+    """TB-01: Files gives New's menu `FlyoutPlacementMode.BottomEdgeAlignedLeft` and the others `Bottom`.
+
+    `Toolbar.xaml.cs` 233-235; WinUI puts a left-justified flyout's left on its button's (`FlyoutBase_partial.cpp`
+    `TestAndCenterAlignWithinLimits`), a `Bottom` one centred on it. Seen live (2026-12-01): New's menu was centred.
+    """
+
+    def themed(home: Path) -> None:
+        path = home / ".config" / "neodesk" / "config.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'[explorer]\ntheme = "{theme}"\n', encoding="utf-8")
+
+    with running(tmp_path, prepare=themed) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        for name, edge in (("New", True), ("Selection", False), ("Sort", False)):
+            assert explorer.act(name)
+            assert explorer.wait(lambda: any("explorer-menu-item" in b["classes"] for b in explorer.boxes()))
+            s = Screen(explorer)
+            menu = s.node(s.one("explorer-menu-popover"), "contents")
+            button = toolbar_button(s, name)
+            if SHOTS_DIR:
+                explorer.shell.save_screen(Path(SHOTS_DIR) / f"tb01-{name.lower()}-{theme}.png")
+            assert menu.y >= button.bottom - TEXT_TOLERANCE, f"{name}'s menu is below its button"
+            centre_apart = (menu.x + menu.w / 2) - (button.x + button.w / 2)
+            # WinUI and GTK both slide a menu back that would go past the screen's edge (Sort's, at the right)
+            fits_centred = button.x + button.w / 2 + menu.w / 2 <= explorer.shell.screen().width
+            if edge:
+                assert abs(menu.x - button.x) <= TEXT_TOLERANCE, (
+                    f"{name}'s menu starts at {menu.x:g}, its button at {button.x:g}: not BottomEdgeAlignedLeft"
+                )
+            elif fits_centred:
+                assert abs(centre_apart) <= TEXT_TOLERANCE, f"{name}'s menu is {centre_apart:g} off its button's centre"
+            else:
+                assert menu.x < button.x - TEXT_TOLERANCE, f"{name}'s menu is not centred but left-aligned"
+            explorer.key("Escape")
+            assert explorer.wait(lambda: not any("explorer-menu-item" in b["classes"] for b in explorer.boxes()))

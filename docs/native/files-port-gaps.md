@@ -305,9 +305,15 @@ Seen working on the owner's screen; the macOS partition's Properties (name read-
   index now. To be seen on the owner's screen.
 - Open, small (VIEW-17): the rubber band is GTK's own, which selects only when the button is let go; Files'
   `RectangleSelection_ListViewBase.RectangleSelection_PointerMoved` selects while the pointer moves.
-- Open, small (TB-01): the New menu is centred under its button; Files places New's and Open with's menus
-  `BottomEdgeAlignedLeft` (`Toolbar.xaml.cs`, the `NewItemCommandGroup or OpenWithCommandGroup` rule), the others
-  `Bottom`.
+- Fixed (TB-01; built and tested in the test session, not yet seen on the owner's screen): the New menu was centred
+  under its button; Files places New's and Open with's menus `BottomEdgeAlignedLeft` (`Toolbar.xaml.cs` 233-235, the
+  `NewItemCommandGroup or OpenWithCommandGroup` rule), the others `Bottom`. WinUI puts such a flyout's left edge on
+  its button's (`FlyoutBase_partial.cpp` 97-99, `TestAndCenterAlignWithinLimits` 337-340); New's popover now has
+  `halign` START, which GTK places the same way (`gtkpopover.c` `create_popup_layout`); Selection and Sort stay
+  centred (Sort's slides back from the screen's edge, as WinUI's does). The toolbar has no Open with group (Files
+  shows it among a selection's own commands, not built). Test:
+  `test_explorer_look.py::test_new_s_menu_is_edge_aligned_left_and_the_others_centred` (red on 29ae239: New's menu
+  at 164, its button at 246).
 - Open, small (VIEW-02): after a paste into a subfolder (Ctrl+Shift+V into Inbox) its Date modified stays as it was in
   the list; the folder's change is not reported to its parent's monitor, but File Explorer made the change itself.
 - Seen working on the owner's screen (5A part 1): OPS-01 (paste into the selected folder), OPS-09/KEY-06, OPS-12 (`a:b`

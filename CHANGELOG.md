@@ -191,6 +191,8 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- File Explorer: the toolbar's New menu opens left-aligned under its button, as Files places it (it was
+  centred).
 - File Explorer: Downloads, Pictures and the other folders of a home without `user-dirs.dirs` have their own icons;
   a column's sort caret is at its header's end; a status ring waiting at 0 % draws no dot; Mica on a second monitor
   shows that monitor's part of the wallpaper.
