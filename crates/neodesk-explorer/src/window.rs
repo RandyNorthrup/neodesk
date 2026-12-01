@@ -2125,9 +2125,7 @@ impl Window {
     }
 
     fn show_suggestions(&self, found: Vec<suggestions::Suggestion>) {
-        while let Some(child) = self.suggestions.first_child() {
-            self.suggestions.remove(&child);
-        }
+        menu::clear_rows(&self.suggestions);
         for suggestion in &found {
             let label = gtk::Label::new(Some(&suggestion.shown));
             label.set_xalign(0.0);

@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from tests.ui.explorer_driver import Explorer, explorer_built, running
-from tests.ui.test_explorer import row, select, shows, tab_to, wait_title
+from tests.ui.test_explorer import pinned, row, select, shows, tab_to, wait_title
+from tests.ui.test_explorer_dnd import point, sidebar_item
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
@@ -232,6 +233,25 @@ def test_the_sidebar_menus_are_files_and_the_recycle_bin_unpins(tmp_path: Path) 
         assert explorer.act("Unpin from Sidebar", "menu item")
         assert explorer.wait(lambda: not explorer.has("Recycle Bin", "list item")), "unpinned"
         assert list(tmp_path.rglob("recycle-bin-unpinned")), "and it stays so"
+
+
+@pytest.mark.parametrize("item", ["Recycle Bin", "Music"])
+def test_unpinning_from_a_right_clicks_menu_leaves_the_window_working(tmp_path: Path, item: str) -> None:
+    """SB-05, SB-13: Unpin chosen from the menu a right click opened on the sidebar unpins, and the window goes on.
+
+    That menu hangs from the sidebar's list itself; the list was emptied by removing its first child until there was
+    none, which never ended while the menu's popover was still there (seen live, 2026-12-01: the window hung).
+    """
+    with running(tmp_path, prepare=pinned) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        box = sidebar_item(explorer, item)
+        explorer.shell.click(*point(explorer, box), "right")
+        assert explorer.wait(lambda: explorer.has("Unpin from Sidebar", "menu item")), menu_items(explorer)
+        assert explorer.act("Unpin from Sidebar", "menu item")
+        assert explorer.wait(lambda: not explorer.has(item, "list item")), "unpinned"
+        explorer.key("l", "ctrl")  # the window still answers: Ctrl+L gives the address bar the keyboard
+        assert explorer.wait(explorer.address_bar_has_keys), "the window hung"
 
 
 def box_of(explorer: Explorer, cls: str, index: int = 0) -> list[float]:

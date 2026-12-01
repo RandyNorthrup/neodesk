@@ -462,6 +462,16 @@ pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys) -> gtk::Popover {
     menu
 }
 
+/// Take every row out of `list`, and nothing else. A menu shown from a point of a list hangs from the list itself, so
+/// its popover is a child that is not a row; `gtk_list_box_remove` refuses such a child with a warning, and
+/// `gtk_list_box_remove_all` (GTK 4.24 `gtklistbox.c`) removes the first child until there is none, which then never
+/// ends: the window hung when a menu's own action (Unpin) remade the sidebar.
+pub fn clear_rows(list: &gtk::ListBox) {
+    while let Some(row) = list.row_at_index(0) {
+        list.remove(&row);
+    }
+}
+
 /// Show `model` from `widget` (at a point of it, or below it); the menu goes when it closes.
 pub fn popup(model: &impl IsA<gio::MenuModel>, keys: Keys, widget: &gtk::Widget, at: Option<(f64, f64)>) {
     let menu = popover(model, keys);

@@ -22,6 +22,7 @@ use neodesk_explorer_core::address::{Place, TRASH_URI};
 use neodesk_explorer_core::drop::{self, Decision, Effect};
 
 use crate::icons;
+use crate::menu;
 use crate::services::{Palette, Services};
 use crate::strings;
 
@@ -654,9 +655,7 @@ impl Sidebar {
     pub fn rebuild(&self, services: &Rc<Services>) {
         self.services.replace(Some(Rc::clone(services)));
         self.close_flyout(); // its header is made again
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
-        }
+        menu::clear_rows(&self.list); // a right click's menu may hang from the list while its action remakes it
         let mut entries: Vec<Option<Entry>> = Vec::new();
         let mut add = |row: gtk::ListBoxRow, entry: Option<Entry>| {
             self.list.append(&row);
