@@ -333,6 +333,11 @@ licence = "MIT"
 [[file]]
 path = "crates/neodesk-explorer/src/views.rs"
 licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs"
+licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/window.rs"
@@ -368,6 +373,35 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/cleanup.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/columns.rs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Items/DetailsLayoutColumnDefinitions.cs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Items/DetailsLayoutColumnOrder.cs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Items/DetailsLayoutColumnItem.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Models/ColumnsViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs"
 licence = "MIT"
 
 [[file]]

@@ -67,7 +67,15 @@ DOTNET_RUNTIME = Upstream(
     "6aa72daa24f66c01c3d7b6a32519e9d21396deec",
     ("LICENSE.TXT", "src/native/libs/System.Globalization.Native/pal_collation.c"),
 )
-UPSTREAMS = {upstream.repository: upstream for upstream in (FILES, BYTESIZE, DOTNET_RUNTIME)}
+# The Windows Community Toolkit's SettingsCard (crates/neodesk-explorer/src/card_layout.rs): Files' Settings pages are
+# built of it.
+COMMUNITY_TOOLKIT = Upstream(
+    "community-toolkit",
+    "CommunityToolkit/Windows",
+    "a784bad65e897e65794c5646dadb142d15756274",
+    ("License.md", "components/SettingsControls/src/SettingsCard/SettingsCard.xaml"),
+)
+UPSTREAMS = {upstream.repository: upstream for upstream in (FILES, BYTESIZE, DOTNET_RUNTIME, COMMUNITY_TOOLKIT)}
 # WinUI's controls' theme resources and default styles as its release build merges them: the build's own lists
 # (ProjectImports.targets and each feature's .vcxitems, which give every page's type and priority), the pages they
 # list for themeresources.xaml and generic.xaml (not the perf2026 set, which Files does not enable), and the

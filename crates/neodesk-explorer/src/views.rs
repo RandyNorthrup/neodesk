@@ -554,6 +554,7 @@ pub fn details<H: RowHost>(
     }
     view.append_column(&filler());
     titles_fill_their_headers(&view, &made);
+    titles_sort_on_click(&view, &made);
     set_widths(&view, &made, layout, icon);
     keep_widths_within_limits(&view, &made, icon);
     (view, made)
@@ -791,6 +792,41 @@ fn titles_fill_their_headers(view: &gtk::ColumnView, made: &Made) {
                 label.set_xalign(0.0);
             }
         }
+    }
+}
+
+/// Workaround for a GTK 4.24 defect: a column title claims every press it gets (`gtkcolumnviewtitle.c`'s
+/// `click_pressed_cb` is one call, `gtk_gesture_set_state (gesture, GTK_EVENT_SEQUENCE_CLAIMED)`), and that claim
+/// denies the header's own drag (`header_drag_begin`, on the header in the capture phase, which claims only past the
+/// drag threshold), so a header can never be dragged to another place (`HeaderGrid_ReorderPointerReleased`'s reorder,
+/// COL-03). Seen in the test session: the header's drag began, the title's click claimed at the press, the drag was
+/// denied before the first motion. So the title's own click is turned off, and a click of ours, which claims nothing at
+/// the press, sorts at the release as GTK's `click_released_cb` does (`gtk_column_view_sorter_toggle_column`: the
+/// column sorted by now is turned the other way, another column sorts ascending). The header's drag, once past its
+/// threshold, claims the press, and the click is then denied: a dragged header does not sort.
+fn titles_sort_on_click(view: &gtk::ColumnView, made: &Made) {
+    for (title, id) in titles(view, made) {
+        for controller in title.observe_controllers().iter::<glib::Object>().filter_map(Result::ok) {
+            if let Some(own) = controller.downcast_ref::<gtk::GestureClick>() {
+                own.set_propagation_phase(gtk::PropagationPhase::None);
+            }
+        }
+        let click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
+        let (weak_view, made) = (view.downgrade(), made.clone());
+        click.connect_released(move |_, _, _, _| {
+            let Some(view) = weak_view.upgrade() else { return };
+            let Some((column, _)) = made.iter().find(|(_, made_id)| *made_id == id) else { return };
+            let sorter = view.sorter().and_downcast::<gtk::ColumnViewSorter>();
+            let turned = sorter.is_some_and(|sorter| {
+                sorter.primary_sort_column().as_ref() == Some(column)
+                    && sorter.primary_sort_order() == gtk::SortType::Ascending
+            });
+            view.sort_by_column(
+                Some(column),
+                if turned { gtk::SortType::Descending } else { gtk::SortType::Ascending },
+            );
+        });
+        title.add_controller(click);
     }
 }
 

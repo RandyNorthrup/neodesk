@@ -79,6 +79,25 @@ struck):
   is tested up to the call); whether exFAT's kernel driver answers the FAT ioctls (if not, `.hidden` is used there).
 - Needs packages for Format: `dosfstools` (FAT32) and `ntfs-3g` (NTFS) are not installed; exFAT and ext4 are.
 
+COL-03's work (2026-11-30, agent; tested in the test session, not yet seen on the owner's screen, so nothing above is
+struck):
+
+- Built and tested (`tests/ui/test_explorer_round6.py`, both palettes): every column the place has is made in the
+  folder's order and shown or hidden; the header's menu (`HeaderGridMenuFlyout`: "Size all columns to fit", a check
+  item per column but Name, "Set as default"); a divider dragged stops at Files' 50 and 800 (Name 1000, Path and
+  Original path 500); a double click on a divider fits the column by `ResizeColumnToFit`; a header dragged to another
+  place moves its column and does not sort; a click on a title sorts, the other way at a second click; each folder
+  keeps its columns' order, widths and hidden ones (or Settings' defaults, under "sync folder preferences");
+  "Set as default" writes the defaults, a hidden column's width left as it was (`LayoutSettingsService`).
+- A workaround, for a GTK 4.24 defect: GTK's column title claims every press (`click_pressed_cb` is one call to
+  `gtk_gesture_set_state (…, CLAIMED)`; read from the GTK 4.24.1 debug information), which denies the header's own
+  drag before it can move a column, so no column of any GTK 4.24 column view can be dragged elsewhere while its title
+  takes clicks. Seen in the test session: the header's drag began, the title claimed at the press, the drag was
+  denied before the first motion. `views.rs` turns the title's own click off and sorts at the release with a click
+  that claims nothing (`titles_sort_on_click`). To be dropped once GTK no longer claims at the press.
+- Different from Files: the Icon column is part of the Name cell here, so the icon moves with Name when Name is
+  dragged elsewhere; "More" (columns of other properties) is COL-07's, an optional row.
+
 ## Found in the live check of 7ad5d56 (2026-11-27)
 
 - Fixed in the commit after it: the command toolbar showed on Home and Settings (Files: `ShowToolbar` hides it); the
@@ -107,7 +126,7 @@ Built and tested in the test session, not yet seen on the owner's screen:
   NAV-05; SORT-05 was already built.
 - Round 5B: as listed above.
 
-Left (round 5C, running): OPS-16, SB-04, SB-02, PROP-01/02/03/04, VIEW-12, COL-03, STAT-04, HOME-07, WIN-08's reopen
+Left (round 5C, running): OPS-16, SB-04, SB-02, PROP-01/02/03/04, VIEW-12, COL-03 (built, above), STAT-04, HOME-07, WIN-08's reopen
 stack. Waiting for the owner: WIN-02/Q17 (neither the dock nor the switcher brings back any app's minimised window;
 it is a change to the whole desktop), and whether the Layout flyout keeps "Show dot files" (Files has "File
 extensions" and "Adaptive" there). Not to build: EmptyShelf waits for the Shelf (SHELF-01, Phase 2); `error.png` and

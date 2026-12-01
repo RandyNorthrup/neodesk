@@ -124,6 +124,10 @@ All notable changes to NeoDesk are recorded here. The format follows
   space used, its label (set through udisks2), "Cleanup your drive contents" (Windows' Disk Cleanup for that drive:
   its Recycle Bin, thumbnails, week-old temporary files, the cache) and "Format drive" (Windows' Format dialog through
   udisks2, asking first and never for the drive the system runs from).
+- File Explorer's Details columns as Files has them: the header's right-click menu shows or hides each column, "Size
+  all columns to fit" and "Set as default"; a divider is dragged within 50 to 800 px (Name to 1000, paths to 500) and a
+  double click on it fits the column by Files' rule; a header is dragged to another place; each folder keeps its own
+  columns (or every folder shares the defaults). New `[explorer]` keys keep the defaults (docs/config.md).
 
 - The dock shows the open apps: pinned apps keep their tiles, every other app with a window gets one at the arc's
   ends while it is open, and every open app carries a running badge. A window a taskbar or an X11 app asks to have
