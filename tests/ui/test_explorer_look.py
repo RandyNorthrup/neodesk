@@ -1142,6 +1142,43 @@ def test_a_menu_from_the_keyboard_is_at_the_item(tmp_path: Path, key: str, layou
             assert explorer.wait(lambda: not menu_shown())
 
 
+@pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
+def test_keys_typed_as_a_menu_closes_reach_the_items(tmp_path: Path, layout: str) -> None:
+    """The keyboard is back on the item the moment the menu goes, not a frame later: a name typed at once is jumped to.
+
+    GTK's popdown gives the keyboard to what the menu hangs from (the items' scrolled area) just after ``closed``; given
+    back from an idle callback, keys typed before it ran went to the scrolled area, and the selection was lost.
+    """
+
+    def many(home: Path) -> None:
+        (home / "Documents" / "many").mkdir(parents=True, exist_ok=True)
+        for i in range(90):
+            (home / "Documents" / "many" / f"item-{i:02}.txt").write_text("x", encoding="utf-8")
+
+    def menu_shown() -> bool:
+        return any("explorer-menu-item" in b["classes"] for b in explorer.boxes())
+
+    with running(tmp_path, prepare=many) as explorer:
+        explorer.go(explorer.home / "Documents" / "many")
+        wait_title(explorer, "many")
+        explorer.key(layout, "ctrl-shift")
+        shape = "explorer-details" if layout == "1" else "explorer-grid-tile"
+        assert explorer.wait(lambda: any(shape in b["classes"] for b in explorer.boxes()))
+        select(explorer, "item-03")
+        explorer.key("Menu")
+        assert explorer.wait(menu_shown)
+        explorer.key("Escape")
+        explorer.type("item-60")  # at once
+
+        def chosen() -> set[str]:  # a row of Details is selected with its cells
+            return {r.split()[0] for r in explorer.selected_rows() if r.startswith("item-")}
+
+        assert explorer.wait(lambda: chosen() == {"item-60.txt"}), explorer.selected_rows()
+        assert explorer.wait(lambda: focused(explorer)[1].startswith("item-60.txt")), (
+            f"the keyboard is on {focused(explorer)}"
+        )
+
+
 def test_a_name_is_never_shown_with_a_hyphen_it_does_not_have(tmp_path: Path) -> None:
     def long(home: Path) -> None:
         (home / "Documents" / LONG_NAME).mkdir(parents=True)

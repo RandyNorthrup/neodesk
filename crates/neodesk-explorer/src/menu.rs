@@ -9,6 +9,9 @@
 //! command has Files' icon (`ContentPageContextFlyoutFactory.cs` and the actions' `Glyph`), each app its own; in a menu
 //! with icons the items without one keep their place (`MenuFlyoutItemPlaceholderThemeThickness`).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
@@ -473,15 +476,40 @@ pub fn popup(model: &impl IsA<gio::MenuModel>, keys: Keys, widget: &gtk::Widget,
     let from = widget.downgrade();
     menu.connect_closed(move |menu| {
         let (menu, before, from) = (menu.downgrade(), before.clone(), from.clone());
+        // gtk_popover_popdown gives the keyboard to `from` just after `closed` (gtkpopover.c, cascade_popdown): it goes
+        // back the moment it gets there, in the same call, so a key typed right after the menu closes (a name to jump
+        // to) reaches what had it and never `from` (where it was lost or changed what was selected)
+        let window = from.upgrade().and_then(|from| from.root()).and_downcast::<gtk::Window>();
+        let waiting: Rc<Cell<Option<glib::SignalHandlerId>>> = Rc::default();
+        if let Some(window) = &window {
+            let (before, from, handler) = (before.clone(), from.clone(), Rc::clone(&waiting));
+            waiting.set(Some(window.connect_focus_widget_notify(move |window| {
+                let Some(from) = from.upgrade() else { return };
+                if GtkWindowExt::focus(window).as_ref() != Some(&from) {
+                    return; // on its way there
+                }
+                if let Some(id) = handler.take() {
+                    window.disconnect(id);
+                }
+                if let Some(before) = before.as_ref().and_then(glib::WeakRef::upgrade).filter(WidgetExt::is_mapped) {
+                    before.grab_focus();
+                }
+            })));
+        }
         glib::idle_add_local_once(move || {
             // after its action has run
             if let Some(menu) = menu.upgrade().filter(|menu| menu.parent().is_some()) {
                 menu.unparent();
             }
+            let Some(id) = waiting.take() else { return }; // given back already
+            if let Some(window) = &window {
+                window.disconnect(id);
+            }
+            // GTK did not move it (`from` had it when the menu closed): as above, unless the menu's action gave it to
+            // something else (a name being typed)
             let before = before.and_then(|before| before.upgrade()).filter(WidgetExt::is_mapped);
             let (Some(before), Some(from)) = (before, from.upgrade()) else { return };
             let now = from.root().and_then(|root| root.focus());
-            // unless its action gave it to something else (a name being typed)
             if now.is_none_or(|now| now == from || before.is_ancestor(&now)) {
                 before.grab_focus();
             }
