@@ -14,11 +14,13 @@ accent-coloured parts (NeoDesk's accent, not Windows').
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -1462,3 +1464,184 @@ def test_new_s_menu_is_edge_aligned_left_and_the_others_centred(tmp_path: Path, 
                 assert menu.x < button.x - TEXT_TOLERANCE, f"{name}'s menu is not centred but left-aligned"
             explorer.key("Escape")
             assert explorer.wait(lambda: not any("explorer-menu-item" in b["classes"] for b in explorer.boxes()))
+
+
+# ── TB-06 and its kin: nothing of the desktop's GTK theme shows (THEME-01) ─────────────────────────────────────────
+
+# The GTK widgets File Explorer shows whose parts a GTK theme draws: each must be drawn from Files' values alone.
+THEMED = ("scale", "switch", "checkbutton", "entry", "spinbutton", "progressbar", "levelbar", "scrollbar", "dropdown")
+LEAK_THEME = "NeoDeskLeakCheck"
+# GTK's own default theme (what the owner's GTK 4 draws: their gtk-theme, RoseGold, has no gtk-4.0 part), then a rule
+# giving every part of those widgets loud borders, fills, text, shadows and outlines, and the slider's parts their own
+# sizes: whatever File Explorer leaves to a theme is drawn differently from GTK's own theme.
+LEAK_CSS = (
+    '@import url("resource:///org/gtk/libgtk/theme/Default/Default-light.css");\n'
+    + ", ".join(f"{node}, {node} *" for node in THEMED)
+    + " {\n  border: 3px solid #ff00ff;\n  background: #00ff00;\n  color: #ff0000;\n"
+    "  box-shadow: 0 0 0 3px #0000ff;\n  outline: 3px solid #ffff00;\n  outline-offset: 0;\n}\n"
+    "scale, scale * {\n  padding: 7px;\n  margin: 5px;\n  min-width: 9px;\n  min-height: 9px;\n"
+    "  border-radius: 0;\n}\n"
+)
+ADWAITA_BLUE = (0x35, 0x84, 0xE4)  # GTK's own theme's $selected_bg_color: the highlight's border seen live
+FIXED_TIME = 1768478400  # 2026-01-15: every date shown is the same in both runs
+AROUND = 4  # pixels around a widget's box (its shadow and outline are drawn there)
+NO_OVERLAY = "[Settings]\ngtk-overlay-scrolling=false\ngtk-cursor-blink=false\n"  # scroll bars always drawn, still
+SETTLES_S = 0.6  # a flyout or page shown, its transitions ended
+
+
+def leak_home(theme: str) -> Callable[[Path], None]:
+    """Files whose dates never change, a folder long enough to scroll, the palette, and still scroll bars and carets."""
+
+    def prepare(home: Path) -> None:
+        many = home / "Documents" / "many"
+        many.mkdir(parents=True, exist_ok=True)
+        for i in range(60):
+            (many / f"item-{i:02}.txt").write_text("x", encoding="utf-8")
+        for path in [home, *home.rglob("*")]:
+            os.utime(path, (FIXED_TIME, FIXED_TIME), follow_symlinks=False)
+        config_file = home / ".config" / "neodesk" / "config.toml"
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        config_file.write_text(f'[explorer]\ntheme = "{theme}"\n\n[appearance]\nanimations = "off"\n', encoding="utf-8")
+        settings = home / ".config" / "gtk-4.0" / "settings.ini"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(NO_OVERLAY, encoding="utf-8")
+
+    return prepare
+
+
+Picture = tuple[tuple[float, float], list[tuple[int, int, int]]]
+
+
+def themed_widgets(explorer: Explorer, surface: str, found: dict[str, Picture], tag: str) -> None:
+    """Keep the size and pixels of each themed widget on screen, by ``surface``, its node and its place."""
+    time.sleep(SETTLES_S)
+    s = Screen(explorer)
+    picture = explorer.shell.screen()
+    if SHOTS_DIR:
+        explorer.shell.save_screen(Path(SHOTS_DIR) / f"tb06-{tag}-{surface}.png")
+    origins: dict[str, tuple[int, int]] = {}
+    counted: dict[str, int] = {}
+    for box in s.boxes:
+        node = box.data["node"]
+        if node not in THEMED:
+            continue
+        window = box.data["window"]
+        if window not in origins:
+            origins[window] = origin(explorer, window)
+        left, top = origins[window]
+        x0, y0 = max(0, round(left + box.x) - AROUND), max(0, round(top + box.y) - AROUND)
+        x1 = min(picture.width, round(left + box.right) + AROUND)
+        y1 = min(picture.height, round(top + box.bottom) + AROUND)
+        pixels = [picture.at(x, y) for y in range(y0, y1) for x in range(x0, x1)]
+        index = counted.get(node, 0)
+        counted[node] = index + 1
+        found[f"{surface}: {node} {index}"] = ((box.w, box.h), pixels)
+
+
+def page_shown(explorer: Explorer, page: str) -> bool:
+    """Whether Settings shows ``page`` (its title as well as its sidebar item)."""
+    return len(explorer.showing(page, "label")) > 1
+
+
+def visit_themed_surfaces(explorer: Explorer, tag: str) -> dict[str, Picture]:
+    """Every surface with themed widgets, as a user opens them.
+
+    Home (the drives' level bars), a long folder, the Layout flyout, the address being typed, a file's Properties,
+    the delete prompt (its check box), "Create a new item", and each page of Settings.
+    """
+    found: dict[str, Picture] = {}
+    explorer.shell.pointer(1270, 790)  # out of the way, the same in both runs
+    wait_title(explorer, "Home")
+    assert explorer.wait(lambda: any(b["node"] == "levelbar" for b in explorer.boxes()))
+    themed_widgets(explorer, "home", found, tag)
+    explorer.go(explorer.home / "Documents" / "many")
+    wait_title(explorer, "many")
+    assert explorer.wait(lambda: row(explorer, "item-00.txt") is not None)
+    themed_widgets(explorer, "folder", found, tag)
+    assert explorer.act("Layout")
+    assert explorer.wait(lambda: any("explorer-size-slider" in b["classes"] for b in explorer.boxes()))
+    themed_widgets(explorer, "layout flyout", found, tag)
+    explorer.key("Escape")
+    assert explorer.wait(lambda: not any("explorer-size-slider" in b["classes"] for b in explorer.boxes()))
+    explorer.key("l", "ctrl")
+    assert explorer.wait(explorer.address_bar_has_keys)
+    themed_widgets(explorer, "address", found, tag)
+    explorer.key("Escape")
+    select(explorer, "item-00")
+    explorer.key("Return", "alt")
+    assert explorer.wait(lambda: "Properties" in explorer.titles()), explorer.titles()
+    themed_widgets(explorer, "properties", found, tag)
+    explorer.shell.close_window()
+    assert explorer.wait(lambda: "Properties" not in explorer.titles())
+    explorer.key("Delete")
+    assert explorer.wait(lambda: "Delete item" in explorer.titles()), explorer.titles()
+    assert explorer.wait(lambda: any(b["node"] == "checkbutton" for b in explorer.boxes()))
+    themed_widgets(explorer, "delete", found, tag)
+    explorer.key("Escape")
+    assert explorer.wait(lambda: "Delete item" not in explorer.titles())
+    explorer.key("i", "ctrl-shift")
+    assert explorer.wait(lambda: "Create a new item" in explorer.titles()), explorer.titles()
+    themed_widgets(explorer, "new item", found, tag)
+    explorer.key("Escape")
+    assert explorer.wait(lambda: "Create a new item" not in explorer.titles())
+    explorer.key(",", "ctrl")
+    wait_title(explorer, "Settings")
+    for page in ("General", "Appearance", "Layout", "Files & folders", "Advanced"):
+        s = Screen(explorer)
+        items = [b for b in s.many("explorer-sidebar-item") if any(n.data["text"] == page for n in s.below(b))]
+        assert items, f"no Settings page {page!r}"
+        left, top = origin(explorer, items[-1].data["window"])
+        explorer.shell.click(left + items[-1].x + items[-1].w / 2, top + items[-1].y + items[-1].h / 2)
+        assert explorer.wait(partial(page_shown, explorer, page)), f"{page} is not shown"
+        explorer.shell.pointer(1270, 790)
+        themed_widgets(explorer, f"settings {page}", found, tag)
+    return found
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_no_part_of_the_gtk_theme_shows(tmp_path: Path, theme: str) -> None:
+    """TB-06, THEME-01: the themed widgets look the same under GTK's own theme and under one that styles them loudly.
+
+    Every scale, switch, check box, entry, spin button, progress bar, level bar, scroll bar and drop-down shown.
+
+    Seen live (2026-12-01): the Size slider's filled track had Adwaita's 2 px blue border (#3584e4) and the rest a light
+    grey one, from GTK's theme (`_common.scss` `%scale_highlight`, `%scale_trough`); WinUI's Slider draws its track
+    with no border (`Slider_themeresources.xaml`: `SliderBorderThemeThickness` 0, a 4 px `HorizontalTrackRect`).
+    """
+    runs: dict[str, dict[str, Picture]] = {}
+    run_path = tmp_path / "run"  # the same folder for both, so every path shown is the same
+    for name, extra in (("gtk", {}), ("loud", {"GTK_THEME": LEAK_THEME})):
+        shutil.rmtree(run_path, ignore_errors=True)
+
+        def with_theme(home: Path, run_path: Path = run_path) -> None:
+            leak_home(theme)(home)
+            css = run_path / "data" / "themes" / LEAK_THEME / "gtk-4.0" / "gtk.css"
+            css.parent.mkdir(parents=True, exist_ok=True)
+            css.write_text(LEAK_CSS, encoding="utf-8")
+
+        with running(run_path, prepare=with_theme, extra_env=extra) as explorer:
+            runs[name] = visit_themed_surfaces(explorer, f"{theme}-{name}")
+    gtk, loud = runs["gtk"], runs["loud"]
+    # what was seen live: GTK's own theme's highlight border, Adwaita's blue, around the track's filled part
+    _, slider = gtk["layout flyout: scale 0"]
+    blue = [p for p in slider if sum(abs(a - b) for a, b in zip(p, ADWAITA_BLUE, strict=True)) <= SEEN]
+    assert not blue, f"the Size slider shows GTK's blue ({len(blue)} pixels)"
+    assert any(key.startswith("layout flyout: scale") for key in gtk), sorted(gtk)
+    leaks = [f"{key}: shown under one theme only (the layout moved)" for key in sorted(set(gtk) ^ set(loud))]
+    for key, (size, pixels) in gtk.items():
+        if key not in loud:
+            continue
+        loud_size, loud_pixels = loud[key]
+        if size != loud_size:
+            leaks.append(
+                f"{key}: {size[0]:g}x{size[1]:g} under GTK's theme, {loud_size[0]:g}x{loud_size[1]:g} under another"
+            )
+            continue
+        differ = sum(
+            1
+            for a, b in zip(pixels, loud_pixels, strict=True)
+            if sum(abs(p - q) for p, q in zip(a, b, strict=True)) > SEEN
+        )
+        if differ:
+            leaks.append(f"{key}: {differ} pixels differ")
+    assert not leaks, "the GTK theme shows through:\n" + "\n".join(leaks)

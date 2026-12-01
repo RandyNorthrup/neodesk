@@ -191,6 +191,8 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- File Explorer: no part of the GTK theme shows on its sliders, switches, check boxes, entries, scroll bars, level
+  bars, progress bars and drop-downs (the Size slider had the theme's blue border around its filled track).
 - File Explorer: the selection rectangle selects while it is drawn, Ctrl turning the earlier selection over and
   Shift adding to it, and scrolls the list at its top and bottom edges, as Files' does (it selected only when the
   button was let go).

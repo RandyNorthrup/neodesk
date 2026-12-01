@@ -361,8 +361,25 @@ Seen working on the owner's screen; the macOS partition's Properties (name read-
   them), SET-GEN/APP/LAY/FLD/ADV's rows, Q5 (Selawik), Q4/THEME-03 (Mica Alt), THEME-05, the special folders' icons,
   the sort caret. Not seen live yet: THEME-04 (the accent changed while open), THEME-02 (System default), KEY-34,
   WIN-08's logout, EmptySidebar, the waiting ring.
-- Open, small (TB-06): the Size slider's track has borders from the GTK theme: Adwaita's blue (`#3584e4`) around the
-  filled part and a light grey around the rest; WinUI's Slider draws its track without a border.
+- Fixed (TB-06; built and tested in the test session, not yet seen on the owner's screen): the Size slider's track
+  had borders from the GTK theme: Adwaita's blue (`#3584e4`) around the filled part and a light grey around the rest;
+  WinUI's Slider draws its track without a border. The owner's `gtk-theme` is RoseGold, which has no `gtk-4.0` part,
+  so GTK 4 draws its own Default theme there, as in the test session (no theme set): `_common.scss` `%scale_trough`
+  and `%scale_highlight` give the trough and highlight 1 px borders (and the highlight a -1 px margin). Cause, in
+  general: `explorer.css`'s reset named only buttons and entries, so any part of another GTK widget whose property
+  File Explorer did not set was the theme's. The reset now takes every border, fill, colour, shadow and outline off
+  each widget a theme draws in parts and off all its parts (scales, switches, check boxes, entries, spin buttons,
+  progress bars, level bars, scroll bars, drop-downs' buttons), and the slider is fully given from WinUI's
+  `Slider_themeresources.xaml` (32 high, the 4 px track between the 14 px margins, radius 2, no border, ticks 4 high
+  4 below, Files' padding 4 and the system focus visual's -7,0,-7,0); scroll bars get WinUI's transparent bar and
+  `ScrollBarThumbFill` thumb, rounded 3 (their sizes stay GTK's). Test:
+  `test_explorer_look.py::test_no_part_of_the_gtk_theme_shows` (both palettes): every such widget on Home, a long
+  folder, the Layout flyout, the address box, Properties, the delete prompt, "Create a new item" and each Settings
+  page is drawn the same under GTK's own theme and under one styling all their parts loudly, and the slider shows no
+  Adwaita blue (red on 29ae239: "the Size slider shows GTK's blue (156 pixels)"; and under the loud theme the
+  slider, switches, drop-downs, entries and scroll bars all changed). Not covered by that test: a running job's and
+  the format dialog's progress bars (reset with the rest, not drawn in it); the drop-down's open list (a menu of its
+  own, still the theme's row hover).
 - Test method, not File Explorer: a drag driven by `hyprctl` pointer warps starts only at the button's release on the
   owner's Hyprland, and then stays live until the next click; relative motion (`ydotool mousemove`), as a mouse moves,
   drags and drops normally. Live drags are driven that way.
