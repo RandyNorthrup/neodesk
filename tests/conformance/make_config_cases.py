@@ -71,6 +71,13 @@ TEXTS = [
     "[appearance]\nglass_blur = false\n",
     "[dock]\norb_size = 20\n[appearance]\nglass_blur = 3\n",
     "[appearance]\nglass_blur = 0\ncorner_radius = 5\n",
+    # the dock tiles' size (owner, 2026-11-30): its range, a float and a string refused
+    "[dock]\ntile_size = 40\n",
+    "[dock]\ntile_size = 72\n",
+    "[dock]\ntile_size = 39\n",
+    "[dock]\ntile_size = 73\n",
+    "[dock]\ntile_size = 64.0\n",
+    '[dock]\ntile_size = "big"\n',
 ]
 
 
@@ -89,6 +96,7 @@ def main() -> int:
     cases = [{"text": text, **outcome(text, strict=False), "strict": outcome(text, strict=True)} for text in TEXTS]
     edits: list[tuple[str, str, config.Value | list[str]]] = [
         ("dock", "magnification", 1.8),
+        ("dock", "tile_size", 64),
         ("dock", "pinned", ["x.desktop"]),
         ("appearance", "theme", "pink"),
         ("nope", "x", 1),

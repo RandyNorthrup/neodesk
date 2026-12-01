@@ -33,6 +33,7 @@ from neodesk.ui import flip, latency, orb
 
 OUT = Path(__file__).with_name("shell_cases.json")
 NOW = 1_763_700_000.0  # a fixed "now" (2025-11-21) for recency and the slideshow
+TILE_SIZES = (40, 48, 64, 72)  # [dock] tile_size: the ends of its range and two sizes between
 
 
 def num(value: float) -> object:
@@ -62,19 +63,43 @@ def arc_cases() -> list[dict[str, object]]:
             layout.arc(pinned, spacing)
         except ValueError as err:
             found.append({"pinned": pinned, "spacing": spacing, "error": str(err)})
+    # The [dock] tile_size setting: cases without "tile" are at the default size.
+    for tile in TILE_SIZES:
+        for pinned in range(layout.MAX_PINS + 1):
+            for spacing in (0.6, 1.0, 1.6):
+                slots, apex = layout.arc(pinned, spacing, tile)
+                found.append(
+                    {
+                        "pinned": pinned,
+                        "spacing": spacing,
+                        "tile": tile,
+                        "apex": apex,
+                        "slots": [[s.x, s.y, s.size, s.index] for s in slots],
+                    }
+                )
+    for refused in (31.5, 20.0, math.nan):
+        try:
+            layout.arc(4, 1.0, refused)
+        except ValueError as err:
+            found.append({"pinned": 4, "spacing": 1.0, "tile": num(refused), "error": str(err)})
     return found
 
 
 def magnify_cases() -> list[dict[str, object]]:
     found: list[dict[str, object]] = []
     pointers: list[tuple[float, float] | None] = [None, (0.0, -112.0), (-150.0, -90.0), (40.0, -200.0), (300.0, 50.0)]
-    for pinned, spacing in ((0, 1.0), (4, 1.0), (7, 1.6), (16, 0.6)):
-        slots, _apex = layout.arc(pinned, spacing)
+    # Cases without "tile" are at the default size.
+    arcs: list[tuple[int, float, int | None]] = [(0, 1.0, None), (4, 1.0, None), (7, 1.6, None), (16, 0.6, None)]
+    arcs += [(4, 1.0, TILE_SIZES[0]), (7, 1.6, TILE_SIZES[-1]), (16, 1.0, TILE_SIZES[-1])]
+    for pinned, spacing, tile in arcs:
+        slots, _apex = layout.arc(pinned, spacing) if tile is None else layout.arc(pinned, spacing, tile)
+        sized = {} if tile is None else {"tile": tile}
         pointers_here = [*pointers, (slots[0].x, slots[0].y), (slots[-1].x + 10, slots[-1].y - 30)]
         found.extend(
             {
                 "pinned": pinned,
                 "spacing": spacing,
+                **sized,
                 "pointer": list(pointer) if pointer else None,
                 "magnification": magnification,
                 "scales": layout.magnified(slots, pointer, magnification),
@@ -86,6 +111,7 @@ def magnify_cases() -> list[dict[str, object]]:
             {
                 "pinned": pinned,
                 "spacing": spacing,
+                **sized,
                 "extent_magnification": magnification,
                 "extent": list(layout.extent(slots, magnification)),
             }
@@ -128,6 +154,24 @@ def burst_cases() -> list[dict[str, object]]:
                     "frames": frames,
                 }
             )
+    # The burst at the largest tile size (cases without "tile" are at the default size).
+    tile = TILE_SIZES[-1]
+    slots, apex = layout.arc(3, 1.0, tile)
+    frames = [
+        [slot.index, elapsed, f.dx, f.dy, f.scale, f.opacity]
+        for slot in slots
+        for elapsed in (0.0, 100.0, 380.0, 2000.0)
+        for f in [dock_window.burst_frame(slot, apex, elapsed, speed=1.0)]
+    ]
+    found.append(
+        {
+            "pinned": 3,
+            "tile": tile,
+            "speed": 1.0,
+            "total": dock_window.burst_total_ms(slots, apex, 1.0),
+            "frames": frames,
+        }
+    )
     return found
 
 

@@ -178,5 +178,5 @@ def test_click_catchers_are_never_fully_transparent() -> None:
 
     alpha = float(layer_shell.CATCHER_BACKGROUND.rsplit(",", 1)[1].rstrip(") "))
     assert 0 < alpha < 0.01, "invisible, but a surface the compositor maps"
-    assert f".dock-catcher {{ background: {layer_shell.CATCHER_BACKGROUND}; }}" in dock_window.CSS
+    assert f".dock-catcher {{ background: {layer_shell.CATCHER_BACKGROUND}; }}" in dock_window.css(56)
     assert f"window.click-catcher {{ background: {layer_shell.CATCHER_BACKGROUND}; }}" in frame.CSS

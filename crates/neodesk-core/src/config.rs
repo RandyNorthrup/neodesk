@@ -384,6 +384,8 @@ section! {
             "How near (logical pixels) the pointer must come to the resting orb to wake it";
         orb_size: i64 = 72, Kind::Int(Some((Limit::Int(48), Limit::Int(128)))),
             "Diameter of the awake orb in logical pixels";
+        tile_size: i64 = 56, Kind::Int(Some((Limit::Int(40), Limit::Int(72)))),
+            "Size of a dock tile in logical pixels: its glass, icon and badge scale together";
         arc_spacing: f64 = 1.0, Kind::Float(Some((Limit::Float(0.6), Limit::Float(1.6)))),
             "Gap between the tiles on the arc (1 = the dock's own spacing, 1.5 = half as wide again)";
         magnify: bool = true, Kind::Bool,

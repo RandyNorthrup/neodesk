@@ -318,7 +318,7 @@ fn dock_saves_what_the_reference_saved() {
                     "pins" => page.set_pins(strings(value)),
                     "add_pin" => page.add_pin(text(value)),
                     "wake_key" => page.set_wake_key(text(value)),
-                    "wake_distance" | "orb_size" => desktop.set_config("dock", name, &whole(value)),
+                    "wake_distance" | "orb_size" | "tile_size" => desktop.set_config("dock", name, &whole(value)),
                     "arc_spacing" | "magnification" | "animation_speed" => {
                         desktop.set_config("dock", name, &ConfigValue::Float(value.as_f64().unwrap()))
                     }

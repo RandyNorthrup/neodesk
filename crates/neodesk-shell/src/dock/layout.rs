@@ -8,9 +8,10 @@
 //! rather than overlap.
 //!
 //! `spacing` scales the gap between neighbouring tiles: both the gap they keep when there is room and the least gap
-//! they keep before they shrink (1 is the dock's own spacing). `magnification` is how much a tile under the pointer
-//! grows while the dock is open, as on the macOS dock: neighbours grow less the farther along the arc they are, and
-//! every tile keeps its centre, so it stays where it can be clicked.
+//! they keep before they shrink (1 is the dock's own spacing). `tile` is a full-size tile's size (the `[dock]`
+//! `tile_size` setting): the arc keeps its angles, so bigger tiles leave a smaller natural gap. `magnification` is how
+//! much a tile under the pointer grows while the dock is open, as on the macOS dock: neighbours grow less the farther
+//! along the arc they are, and every tile keeps its centre, so it stays where it can be clicked.
 
 use std::f64::consts::PI;
 
@@ -20,9 +21,9 @@ pub const RADIUS_PX: f64 = 754.0;
 pub const MAX_STEP_RAD: f64 = 0.112;
 /// The whole arc never spans more than this.
 pub const ARC_SPREAD_RAD: f64 = 0.9;
-/// A full-size tile.
+/// A full-size tile by default (the `[dock]` `tile_size` setting).
 pub const TILE_PX: f64 = 56.0;
-/// Tiles never shrink below this.
+/// Tiles never shrink below this, so a full-size tile is never smaller.
 pub const MIN_TILE_PX: f64 = 32.0;
 /// The least gap between tiles before they shrink (at spacing 1).
 pub const TILE_GAP_PX: f64 = 6.0;
@@ -35,10 +36,16 @@ pub const MAGNIFY_REACH_TILES: f64 = 2.5;
 /// Growth fades out over this many tile widths as the pointer leaves the row of tiles.
 pub const MAGNIFY_FADE_TILES: f64 = 0.5;
 
-/// The gap full-size tiles keep at spacing 1 when there is room: the chord of [`MAX_STEP_RAD`] less a tile.
+/// Neighbouring centres at the widest step: the chord of [`MAX_STEP_RAD`].
 #[must_use]
-pub fn natural_gap_px() -> f64 {
-    2.0 * RADIUS_PX * (MAX_STEP_RAD / 2.0).sin() - TILE_PX
+pub fn widest_pitch_px() -> f64 {
+    2.0 * RADIUS_PX * (MAX_STEP_RAD / 2.0).sin()
+}
+
+/// The gap full-size tiles of `tile` keep at spacing 1 when there is room: the widest pitch less a tile.
+#[must_use]
+pub fn natural_gap_px(tile: f64) -> f64 {
+    widest_pitch_px() - tile
 }
 
 /// One tile's resting place, relative to the orb's centre (x right, y down), and its size.
@@ -74,24 +81,28 @@ fn count(n: usize) -> f64 {
 /// Slots for `pinned` apps plus All applications, left to right, and the index of the apex slot.
 ///
 /// # Errors
-/// More than [`MAX_PINS`] apps, or a spacing that is not positive.
-pub fn arc(pinned: usize, spacing: f64) -> Result<(Vec<Slot>, usize), LayoutError> {
+/// More than [`MAX_PINS`] apps, a spacing that is not positive, or a tile smaller than [`MIN_TILE_PX`].
+pub fn arc(pinned: usize, spacing: f64, tile: f64) -> Result<(Vec<Slot>, usize), LayoutError> {
     if pinned > MAX_PINS {
         return Err(LayoutError(format!("between 0 and {MAX_PINS} apps can be pinned, not {pinned}")));
     }
     if spacing.is_nan() || spacing <= 0.0 {
         return Err(LayoutError(format!("the spacing must be positive, not {}", neodesk_core::pyrepr::float(spacing))));
     }
+    if tile.is_nan() || tile < MIN_TILE_PX {
+        let given = neodesk_core::pyrepr::float(tile); // the least size is whole, as Python prints it
+        return Err(LayoutError(format!("the tile size must be at least {MIN_TILE_PX}, not {given}")));
+    }
     let left = pinned.div_ceil(2);
     // Full-size tiles want this far between centres; as an angle on the arc:
-    let wanted_step = 2.0 * ((TILE_PX + spacing * natural_gap_px()) / (2.0 * RADIUS_PX)).asin();
+    let wanted_step = 2.0 * ((tile + spacing * natural_gap_px(tile)) / (2.0 * RADIUS_PX)).asin();
     // One step between all neighbours, never spreading the whole arc past the spread; centred over the orb.
     let gaps = count(pinned);
     let step = if pinned > 0 { wanted_step.min(ARC_SPREAD_RAD / gaps) } else { wanted_step };
     let angles: Vec<f64> = (0..=pinned).map(|i| (count(i) - gaps / 2.0) * step).collect();
     let closest = step;
     let chord = 2.0 * RADIUS_PX * (closest / 2.0).sin();
-    let size = MIN_TILE_PX.max(TILE_PX.min(chord - spacing * TILE_GAP_PX));
+    let size = MIN_TILE_PX.max(tile.min(chord - spacing * TILE_GAP_PX));
     let slots = angles
         .iter()
         .enumerate()
@@ -156,11 +167,11 @@ mod tests {
 
     #[test]
     fn the_apex_is_all_applications_and_both_halves_balance() {
-        let (slots, apex) = arc(4, 1.0).unwrap();
+        let (slots, apex) = arc(4, 1.0, TILE_PX).unwrap();
         assert_eq!((slots.len(), apex), (5, 2));
         assert!(slots[apex].x.abs() < 1e-9 && (slots[apex].y + ORB_TO_APEX_PX).abs() < 1e-9);
         assert!((slots[0].x + slots[4].x).abs() < 1e-9, "the arc does not tip");
-        let (odd, apex) = arc(3, 1.0).unwrap();
+        let (odd, apex) = arc(3, 1.0, TILE_PX).unwrap();
         assert_eq!(apex, 2);
         assert!((odd[0].x + odd[3].x).abs() < 1e-9, "an odd number of apps is centred over the orb too");
         let gaps: Vec<f64> = odd.windows(2).map(|p| (p[1].x - p[0].x).hypot(p[1].y - p[0].y)).collect();
@@ -170,25 +181,40 @@ mod tests {
 
     #[test]
     fn bad_requests_are_refused_with_the_reference_messages() {
-        assert_eq!(arc(17, 1.0).unwrap_err().0, "between 0 and 16 apps can be pinned, not 17");
-        assert_eq!(arc(2, 0.0).unwrap_err().0, "the spacing must be positive, not 0.0");
-        assert_eq!(arc(2, -1.5).unwrap_err().0, "the spacing must be positive, not -1.5");
+        assert_eq!(arc(17, 1.0, TILE_PX).unwrap_err().0, "between 0 and 16 apps can be pinned, not 17");
+        assert_eq!(arc(2, 0.0, TILE_PX).unwrap_err().0, "the spacing must be positive, not 0.0");
+        assert_eq!(arc(2, -1.5, TILE_PX).unwrap_err().0, "the spacing must be positive, not -1.5");
     }
 
     #[test]
     fn many_pins_shrink_the_tiles_but_never_below_the_minimum() {
-        let (few, _) = arc(2, 1.0).unwrap();
-        let (many, _) = arc(16, 1.6).unwrap();
+        let (few, _) = arc(2, 1.0, TILE_PX).unwrap();
+        let (many, _) = arc(16, 1.6, TILE_PX).unwrap();
         assert!((few[0].size - TILE_PX).abs() < 1e-9);
         assert!(many[0].size < TILE_PX && many[0].size >= MIN_TILE_PX);
     }
 
     #[test]
     fn no_pointer_or_no_magnification_grows_nothing() {
-        let (slots, _) = arc(4, 1.0).unwrap();
+        let (slots, _) = arc(4, 1.0, TILE_PX).unwrap();
         assert_eq!(magnified(&slots, None, 2.0), vec![1.0; 5]);
         assert_eq!(magnified(&slots, Some((0.0, -112.0)), 1.0), vec![1.0; 5]);
         let grown = magnified(&slots, Some((slots[2].x, slots[2].y)), 2.0);
         assert!((grown[2] - 2.0).abs() < 1e-9 && grown[1] < 2.0 && grown[1] > 1.0);
+    }
+
+    #[test]
+    fn the_tile_size_sizes_full_tiles_on_the_same_arc_and_a_full_arc_still_shrinks_them() {
+        let (own, _) = arc(4, 1.0, TILE_PX).unwrap();
+        for tile in [40.0, 72.0] {
+            let (sized, _) = arc(4, 1.0, tile).unwrap();
+            assert!(sized.iter().all(|s| (s.size - tile).abs() < 1e-9), "{tile}: few apps keep the full size");
+            let same = sized.iter().zip(&own).all(|(a, b)| (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9);
+            assert!(same, "{tile}: the arc keeps its places at spacing 1");
+            let (full, _) = arc(16, 1.0, tile).unwrap();
+            assert!(full[0].size < tile && full[0].size >= MIN_TILE_PX, "{tile}: a full arc shrinks its tiles");
+        }
+        assert_eq!(arc(4, 1.0, 31.5).unwrap_err().0, "the tile size must be at least 32, not 31.5");
+        assert_eq!(arc(4, 1.0, f64::NAN).unwrap_err().0, "the tile size must be at least 32, not nan");
     }
 }

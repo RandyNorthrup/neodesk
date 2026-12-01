@@ -13,6 +13,7 @@ import pytest
 
 from tests.idle import require_idle
 from tests.ui.shell_driver import SCREEN, Shell, extents, name_of, running, wait_for
+from tests.ui.test_shell_settings import tab_to
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
@@ -254,6 +255,59 @@ def test_tiles_grow_under_the_pointer_by_the_magnification_and_spacing_scales_th
         shell.pointer(*flat["Test Browser"][:2])
         time.sleep(SETTLE_S)
         assert abs(tile_sizes(shell)["Test Browser"][2] - flat["Test Browser"][2]) < 1, "magnify off: none grows"
+
+
+def slide_to_end(shell: Shell, name: str, key: str, *, forward: bool = False) -> None:
+    """In Settings, move the slider called ``name`` to an end with the keyboard (End: its highest, Home: its lowest).
+
+    The keyboard gets there with Tab (``forward``) or Shift+Tab, as ``tests.ui.test_shell_settings.tab_to`` explains.
+    """
+    tab_to(shell, name, ("slider",), forward=forward)
+    shell.key(key)
+
+
+def test_the_tile_size_and_magnification_set_in_settings_reach_the_running_dock(tmp_path: Path) -> None:
+    """Owner, 2026-11-30: the tiles' size and the magnification are set in Settings > Dock; the dock follows at once."""
+    with running(tmp_path, config(PINS, QUIET)) as shell:
+        set_open(shell, open_=True)
+        assert wait_for(lambda: len(tile_sizes(shell)) == len(TILES))
+        time.sleep(SETTLE_S)
+        assert all(abs(w - 56) < 1 for _x, _y, w in tile_sizes(shell).values()), "56 px by default"
+        set_open(shell, open_=False)
+        assert shell.request("settings", page="dock") == {"open": True}
+        advanced = "Advanced Dock settings"
+        assert wait_for(lambda: bool(shell.showing(advanced))), "the Dock page is shown"
+        assert shell.act(advanced), "its Advanced settings open"
+        assert wait_for(lambda: bool(shell.showing("Tile size", "slider")))
+        slide_to_end(shell, "Tile size", "End")
+        slide_to_end(shell, "Size", "End")  # Magnification > Size
+        saved = shell.config_file
+        assert wait_for(lambda: saved.exists() and "tile_size = 72" in saved.read_text(encoding="utf-8")), "saved"
+        assert wait_for(lambda: "magnification = 2.0" in saved.read_text(encoding="utf-8")), "saved"
+
+        def opened_at(size: float) -> dict[str, tuple[float, float, float]]:
+            set_open(shell, open_=True)
+            assert wait_for(lambda: len(tile_sizes(shell)) == len(TILES))
+            time.sleep(SETTLE_S)
+            found = tile_sizes(shell)
+            # (extents are whole pixels around a tile that may sit half a pixel off the grid)
+            assert all(abs(w - size) <= 1 for _x, _y, w in found.values()), f"{size} px tiles: {found}"
+            return found
+
+        large = opened_at(72)
+        shell.pointer(*large["Test Browser"][:2])
+        assert wait_for(lambda: tile_sizes(shell)["Test Browser"][2] > 72 * 1.9), "the whole tile grows by 2"
+        grown = tile_sizes(shell)
+        assert 72 < grown["All applications"][2] < 72 * 1.9, f"its neighbour less: {grown}"
+        assert grown["Calculator"][2] < grown["All applications"][2], f"the next one less again: {grown}"
+        shell.pointer(large["Test Browser"][0], SCREEN[1] - 10)
+        set_open(shell, open_=False)
+        assert shell.request("settings", page="dock") == {"open": True}
+        assert wait_for(lambda: bool(shell.showing("Tile size", "slider")))
+        slide_to_end(shell, "Tile size", "Home", forward=True)  # from Size, where the keyboard was left
+        assert wait_for(lambda: "tile_size = 40" in saved.read_text(encoding="utf-8")), "saved"
+        small = opened_at(40)
+        assert all(math.dist(small[n][:2], large[n][:2]) < 1 for n in TILES), "the tiles keep their places on the arc"
 
 
 def test_wake_on_approach_and_the_wake_distance_are_followed(tmp_path: Path) -> None:

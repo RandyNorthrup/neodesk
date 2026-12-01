@@ -15,6 +15,7 @@ ADVANCED
  Orb and burst
   Slider 'Wake distance' [40..400 step 10 px]
   Slider 'Orb size' [48..128 step 4 px]
+  Slider 'Tile size' — Glass, icon and badge together; with many apps the tiles still shrink to fit [40..72 step 2 px]
   Slider 'Arc spacing' [0.6..1.6 step 0.1x]
   Slider 'Animation speed' [0.25..4 step 0.25x]
  Placement

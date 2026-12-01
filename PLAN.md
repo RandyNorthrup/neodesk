@@ -387,6 +387,23 @@ Progress:
   workspace shown (minimised on 5, restored on 6) with the keyboard; File Explorer's own minimise button hid it into
   the dock. Not provable live: the key itself, because no Super chord sent by `wtype` reaches Hyprland's bindings here
   (Super+4 neither); the nested test presses it.
+- **The dock's tile size is a setting** (2026-11-30, TASK-DOCK-TILES, AC-DOCK-11 and 12; owner: "a user should be
+  able to adjust the size of the dock icons and the magnification level in setting", then "no i mean the tiles in
+  whole"). `[dock] tile_size`, 40 to 72 logical px, default 56 (today's dock, unchanged: every shell conformance case
+  at 56 is the same bit for bit, the dock's pixel goldens still match). The arc keeps its angles: at spacing 1 the
+  centres stay 84.4 px apart (the chord of the widest step), so a bigger tile leaves a smaller natural gap. 72 keeps a
+  12 px gap, twice the least gap of 6 (above 78 the least-gap rule would shrink every tile anyway); 40 keeps the
+  shrink floor (32) below the size, and a full arc (16 apps, 0.9 rad) still shrinks tiles of any size to about 36 px.
+  A tile is built at its size (its icon and running badge are shares of it, as before) and its corners, rim and glow
+  are scaled in the dock's stylesheet (`css(tile_size)`, reloaded when the setting changes); tiles are not drawn
+  under a scale transform at rest, which on the nested test Hyprland left a faint square outside the rounded corners
+  of a scaled tile (as it does for a magnified tile at 56; on Sway at scale 1 and 2 the same build is clean). Settings
+  > Dock > Advanced: Tile size beside Orb size and Arc spacing, in both implementations. Magnification was already a
+  setting; it is now proven end to end from Settings' own slider to the running dock (with Tile size, in
+  `tests/ui/test_shell_dock.py`). The icon's and badge's share of the tile are measured on screen at 40 and 72
+  (`tests/ui/test_shell_dock_windows.py`). Each test seen failing by hand with its feature taken out (no drills, by
+  the owner's decision). The red drills' anchors on `NATURAL_GAP_PX` and `layout.arc(len(apps), ...)` in
+  `tests/red/drills.py` no longer match the source and need updating when drills resume.
 - **File Explorer, phase 0** (2026-11-23, TASK-FILES): crates `neodesk-explorer-core` and `neodesk-explorer`
   with per-file SPDX headers, `PROVENANCE.toml` and its check (also against Files at 802ee68); licence texts in
   `/usr/share/licenses/neodesk/`. AC-FILES-0-1: `files_look_spec.json` (seven surfaces, light and dark,
@@ -594,6 +611,16 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-DOCK-8",
         "AC-DOCK-9",
         "AC-DOCK-10"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-DOCK-TILES",
+      "statement": "The size of the dock's tiles is a setting, of the whole tile (its glass, corners, rim, icon, running badge and glow together), and Settings > Dock sets it and the magnification for the running dock (owner, 2026-11-30)",
+      "priority": "high",
+      "acceptance": [
+        "AC-DOCK-11",
+        "AC-DOCK-12"
       ],
       "superseded_by": null
     },
@@ -1168,6 +1195,28 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "given": "A focused window (any app; the last of its workspace; a fullscreen one), the desktop process started",
       "when": "Super+M is pressed",
       "then": "Hyprland moves the window to special:minimized itself (no process started), the view staying; the dock shows its app's tile as minimised and the tile brings it back onto the workspace shown; while the session is locked the key does nothing",
+      "checks": [
+        "behavior"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-11",
+      "requirement": "REQ-DOCK-TILES",
+      "given": "[dock] tile_size from 40 to 72 (default 56) and any number of apps on the arc",
+      "when": "The dock opens",
+      "then": "With room on the arc the tiles are that size on the same places (the natural gap gives way); a full arc still shrinks them, never below 32 and never overlapping; the icon and the running badge keep their share of the tile and its corners, rim and glow scale with it; at 56 every arc, magnification and burst case is as before, bit for bit",
+      "checks": [
+        "behavior"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DOCK-12",
+      "requirement": "REQ-DOCK-TILES",
+      "given": "The desktop process running",
+      "when": "Tile size (Settings > Dock > Advanced) or Magnification > Size is changed in Settings",
+      "then": "The value is saved and the running dock opens with the new tile size and grows the tile under the pointer by the new magnification, without a restart; values outside the range are refused and nothing is saved",
       "checks": [
         "behavior"
       ],
@@ -4124,6 +4173,67 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "crates/neodesk-shell/src/dock/keys.rs",
           "action": "create"
+        }
+      ],
+      "status": "implemented",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-DOCK-TILES",
+      "purpose": "The dock's tile size as a setting (owner, 2026-11-30: \"a user should be able to adjust the size of the dock icons and the magnification level in setting\"; then \"no i mean the tiles in whole\"): [dock] tile_size 40-72 (default 56), the arc, extent and magnification from it in both implementations, Tile size in both Settings pages; the magnification setting checked end to end",
+      "acceptance": [
+        "AC-DOCK-11",
+        "AC-DOCK-12"
+      ],
+      "depends_on": [
+        "TASK-DOCK-OPEN"
+      ],
+      "changes": [
+        {
+          "path": "crates/neodesk-core/src/config.rs",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/config.py",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/dock/layout.rs",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/dock/layout.py",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/dock/window.rs",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/dock/window.py",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/settings/personal/pages/dock.rs",
+          "action": "modify"
+        },
+        {
+          "path": "src/neodesk/settings/pages/dock_page.py",
+          "action": "modify"
+        },
+        {
+          "path": "docs/config.md",
+          "action": "modify"
+        },
+        {
+          "path": "tests/ui/test_shell_dock.py",
+          "action": "modify"
+        },
+        {
+          "path": "tests/ui/test_shell_dock_windows.py",
+          "action": "modify"
         }
       ],
       "status": "implemented",

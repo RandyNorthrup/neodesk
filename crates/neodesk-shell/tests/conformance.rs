@@ -61,12 +61,17 @@ fn list(value: &Value) -> &Vec<Value> {
     value.as_array().unwrap_or_else(|| panic!("not a list: {value}"))
 }
 
+/// A dock case's tile size: the case's own, or the default for cases written before the setting.
+fn tile(case: &Value) -> f64 {
+    case.get("tile").map_or(layout::TILE_PX, f)
+}
+
 #[test]
 fn the_arc_is_laid_out_as_the_reference_lays_it_out() {
     let all = cases();
     assert!(list(&all["arc"]).len() > 80, "there are cases");
     for case in list(&all["arc"]) {
-        let result = layout::arc(usize_of(&case["pinned"]), f(&case["spacing"]));
+        let result = layout::arc(usize_of(&case["pinned"]), f(&case["spacing"]), tile(case));
         if let Some(error) = case.get("error") {
             assert_eq!(result.unwrap_err().0, text(error), "{case}");
             continue;
@@ -83,7 +88,7 @@ fn the_arc_is_laid_out_as_the_reference_lays_it_out() {
 fn magnification_and_the_extent_match() {
     let all = cases();
     for case in list(&all["magnify"]) {
-        let (slots, _) = layout::arc(usize_of(&case["pinned"]), f(&case["spacing"])).unwrap();
+        let (slots, _) = layout::arc(usize_of(&case["pinned"]), f(&case["spacing"]), tile(case)).unwrap();
         if let Some(magnification) = case.get("extent_magnification") {
             let (w, h) = layout::extent(&slots, f(magnification));
             assert_eq!(vec![w, h], floats(&case["extent"]), "{case}");
@@ -108,7 +113,7 @@ fn the_orb_wakes_as_the_pointer_approaches_exactly_as_before() {
 fn the_burst_moves_every_tile_on_the_same_frames() {
     let all = cases();
     for case in list(&all["burst"]) {
-        let (slots, apex) = layout::arc(usize_of(&case["pinned"]), 1.0).unwrap();
+        let (slots, apex) = layout::arc(usize_of(&case["pinned"]), 1.0, tile(case)).unwrap();
         let speed = f(&case["speed"]);
         assert_eq!(motion::burst_total_ms(&slots, apex, speed), f(&case["total"]), "{case}");
         for frame in list(&case["frames"]) {

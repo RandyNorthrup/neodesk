@@ -3,7 +3,9 @@
 At rest only a small zone around the orb receives the pointer (the rest of the surface lets clicks through to the
 windows below), and the orb grows as the pointer approaches. Clicking the orb (or Enter while it has focus) bursts
 the pinned apps out; clicking a tile launches it and folds the dock back. Esc or leaving the dock closes it. While it
-is open, the tiles near the pointer grow by the ``magnification`` setting (not with reduced motion).
+is open, the tiles near the pointer grow by the ``magnification`` setting (not with reduced motion). The
+``tile_size`` setting sizes each tile as a whole: its glass and icon are built at the tile's size and its corners and
+rim scale with it (``tile_scale``), so they keep their proportions.
 """
 
 import functools
@@ -43,16 +45,35 @@ US_PER_S = 1_000_000
 ORB_EASE_S = 0.12  # the orb covers ~95 % of a change in size or brightness in three of these
 SETTLED = 0.002  # close enough to the target to stop easing
 FALLBACK_FPS = 60  # the first eased frame has no previous frame to measure from
-CSS = (
+TILE_RADIUS_PX = 16  # a tile's corners at the default tile size
+TILE_RIM_PX = 1  # its rim at the default tile size (the glass's own)
+CSS_DECIMALS = 2  # sizes in the stylesheet are written to this many decimals
+
+
+def tile_scale(tile_size: int) -> float:
+    """How the ``tile_size`` setting scales a tile's corners and rim: the setting over the default size.
+
+    A tile is built at its size (its glass and icon, a share of it), and its corners and rim are the default size's
+    scaled by this, so every part keeps its proportion to the tile. The tile is drawn at its size, not scaled.
     """
-.dock-tile { border-radius: 16px; padding: 0; min-width: 0; min-height: 0; }
-.dock-orb { background: none; border: none; padding: 0; border-radius: 999px; }
-.dock-orb:focus-visible { box-shadow: 0 0 0 2px #ffffff; }
-.dock-catcher { background: """
-    + layer_shell.CATCHER_BACKGROUND
-    + """; }
+    return tile_size / layout.TILE_PX
+
+
+def _css_px(length: float) -> str:
+    """A length for the stylesheet, rounded to CSS_DECIMALS (16, not 16.0)."""
+    return f"{round(length, CSS_DECIMALS):g}px"
+
+
+def css(tile_size: int) -> str:
+    """The dock's own styling for tiles of ``tile_size``."""
+    scale = tile_scale(tile_size)
+    radius, rim = _css_px(TILE_RADIUS_PX * scale), _css_px(TILE_RIM_PX * scale)
+    return f"""
+.dock-tile {{ border-radius: {radius}; border-width: {rim}; padding: 0; min-width: 0; min-height: 0; }}
+.dock-orb {{ background: none; border: none; padding: 0; border-radius: 999px; }}
+.dock-orb:focus-visible {{ box-shadow: 0 0 0 2px #ffffff; }}
+.dock-catcher {{ background: {layer_shell.CATCHER_BACKGROUND}; }}
 """
-)
 
 
 def placed(x: float, y: float, scale: float, half: float) -> Gsk.Transform:
@@ -149,8 +170,8 @@ class Dock:
         self.window.add_css_class("neodesk-surface")
         layer_shell.init(self.window, "neodesk-dock", layer_shell.Layer.TOP, layer_shell.Keyboard.NONE)
         layer_shell.anchor(self.window, {layer_shell.Edge.BOTTOM})
-        provider = Gtk.CssProvider()
-        provider.load_from_string(CSS)
+        provider = self._provider = Gtk.CssProvider()
+        provider.load_from_string(css(settings.tile_size))
         display = Gdk.Display.get_default()
         if display is not None:
             Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
@@ -196,6 +217,8 @@ class Dock:
 
     def apply_settings(self, settings: config.DockConfig, apps: Sequence[desktop_entries.App]) -> None:
         """Use new dock settings (sizes, spacing, magnification, wake behaviour, pins, monitor) at once."""
+        if settings.tile_size != self.settings.tile_size:
+            self._provider.load_from_string(css(settings.tile_size))  # the corners and rim
         self.settings = settings
         self.orb.set_size_request(settings.orb_size, settings.orb_size)
         self.set_pins(resolve_pins(settings, apps))
@@ -256,7 +279,7 @@ class Dock:
             self.fixed.remove(tile)
         if self.orb_button.get_parent() is not None:
             self.fixed.remove(self.orb_button)
-        self.slots, self.apex = layout.arc(len(apps), self.settings.arc_spacing)
+        self.slots, self.apex = layout.arc(len(apps), self.settings.arc_spacing, self.settings.tile_size)
         ordered: list[desktop_entries.App | None] = [*apps[: self.apex], None, *apps[self.apex :]]
         self.tiles = []
         for slot, app in zip(self.slots, ordered, strict=True):

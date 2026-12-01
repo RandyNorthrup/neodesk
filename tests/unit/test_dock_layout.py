@@ -7,6 +7,7 @@ import pytest
 
 from neodesk.dock import layout, wake
 from neodesk.dock.window import burst_frame, burst_total_ms
+from neodesk.dock.window import css as dock_css
 
 SPACINGS = (0.6, 1.0, 1.6)  # the [dock] arc_spacing range and its default
 # The dock's own spacing: full-size tiles 0.112 rad apart on the 754 px circle, so their centres are a chord apart.
@@ -119,6 +120,55 @@ def test_every_neighbour_is_as_far_apart_and_the_arc_is_centred(pinned: int) -> 
 def test_few_pins_use_full_size_tiles_and_many_shrink() -> None:
     assert layout.arc(8)[0][0].size == layout.TILE_PX
     assert layout.arc(16)[0][0].size < layout.TILE_PX
+
+
+TILE_SIZES = (40, 72)  # the [dock] tile_size range's ends (default 56)
+
+
+@pytest.mark.parametrize("tile", TILE_SIZES)
+def test_the_tile_size_sizes_full_tiles_on_the_same_arc(tile: int) -> None:
+    """Owner, 2026-11-30: the tiles' size is a setting; the arc keeps its places, the natural gap gives way."""
+    own, apex = layout.arc(4)
+    sized, _ = layout.arc(4, 1.0, tile)
+    assert all(s.size == tile for s in sized), "with room to spare the tiles are the size asked for"
+    assert [c for s in sized for c in (s.x, s.y)] == pytest.approx([c for s in own for c in (s.x, s.y)]), "same places"
+    assert pitch(sized, apex) - tile == pytest.approx(OWN_PITCH_PX - tile), "the gap is what the tile leaves"
+    wide, _ = layout.arc(4, 1.6, tile)
+    assert pitch(wide, apex) - tile == pytest.approx(1.6 * (OWN_PITCH_PX - tile)), "spacing scales that gap"
+
+
+@pytest.mark.parametrize("spacing", SPACINGS)
+@pytest.mark.parametrize("tile", TILE_SIZES)
+def test_a_full_arc_still_shrinks_tiles_of_any_size_and_they_never_overlap(tile: int, spacing: float) -> None:
+    slots, _apex = layout.arc(layout.MAX_PINS, spacing, tile)
+    angles = [math.asin(s.x / layout.RADIUS_PX) for s in slots]
+    assert max(angles) - min(angles) <= layout.ARC_SPREAD_RAD + 1e-9, "the arc never spreads wider"
+    assert layout.MIN_TILE_PX <= slots[0].size < tile, "the tiles shrink, never below the minimum"
+    for a, b in itertools.pairwise(slots):
+        assert math.hypot(b.x - a.x, b.y - a.y) >= (a.size + b.size) / 2 + spacing * 6 - 1e-9, "tiles too close"
+
+
+def test_a_tile_size_below_the_least_size_is_refused() -> None:
+    assert layout.arc(4, 1.0, layout.MIN_TILE_PX)[0][0].size == layout.MIN_TILE_PX
+    with pytest.raises(ValueError, match=r"the tile size must be at least 32, not 31\.5"):
+        layout.arc(4, 1.0, 31.5)
+    with pytest.raises(ValueError, match="at least 32, not nan"):
+        layout.arc(4, 1.0, math.nan)
+
+
+def test_magnification_reaches_as_many_tiles_at_any_tile_size() -> None:
+    for tile in TILE_SIZES:
+        slots, apex = layout.arc(8, 1.0, tile)
+        scales = layout.magnified(slots, centre(slots[apex]), 2.0)
+        assert scales[apex] == pytest.approx(2.0), "the tile under the pointer grows by the magnification"
+        assert 1 < scales[apex + 1] < 2, "its neighbour less"
+        assert layout.extent(slots, 2.0)[1] == pytest.approx(layout.extent(slots)[1] + tile), "room for it grown"
+
+
+def test_the_tile_size_scales_the_tiles_corners_and_rim_and_the_default_is_as_before() -> None:
+    assert ".dock-tile { border-radius: 16px; border-width: 1px;" in dock_css(56)
+    assert ".dock-tile { border-radius: 20.57px; border-width: 1.29px;" in dock_css(72), "72 / 56 of each"
+    assert ".dock-tile { border-radius: 11.43px; border-width: 0.71px;" in dock_css(40)
 
 
 def test_pin_count_is_bounded() -> None:

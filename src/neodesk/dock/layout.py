@@ -7,9 +7,10 @@ odd number it sits half a step beside it (owner, 2026-11-29: even spacing, the a
 spans more than ARC_SPREAD; when many apps are pinned the spacing tightens, and tiles shrink rather than overlap.
 
 ``spacing`` scales the gap between neighbouring tiles: both the gap they keep when there is room and the least gap
-they keep before they shrink (1 is the dock's own spacing). ``magnification`` is how much a tile under the pointer
-grows while the dock is open, as on the macOS dock: neighbours grow less the farther along the arc they are, and
-every tile keeps its centre, so it stays where it can be clicked.
+they keep before they shrink (1 is the dock's own spacing). ``tile`` is a full-size tile's size (the [dock]
+``tile_size`` setting): the arc keeps its angles, so bigger tiles leave a smaller natural gap. ``magnification`` is
+how much a tile under the pointer grows while the dock is open, as on the macOS dock: neighbours grow less the farther
+along the arc they are, and every tile keeps its centre, so it stays where it can be clicked.
 """
 
 import math
@@ -18,13 +19,13 @@ from dataclasses import dataclass
 RADIUS_PX = 754
 MAX_STEP_RAD = 0.112
 ARC_SPREAD_RAD = 0.9
-TILE_PX = 56
-MIN_TILE_PX = 32
+TILE_PX = 56  # a full-size tile by default (the [dock] tile_size setting)
+MIN_TILE_PX = 32  # tiles never shrink below this, so a full-size tile is never smaller
 TILE_GAP_PX = 6
 ORB_TO_APEX_PX = 112  # the apex tile sits this far above the orb's centre
 MAX_PINS = 16
-# The gap full-size tiles keep at spacing 1 when there is room: the chord of MAX_STEP_RAD less a tile.
-NATURAL_GAP_PX = 2 * RADIUS_PX * math.sin(MAX_STEP_RAD / 2) - TILE_PX
+# Neighbouring centres at the widest step: the chord of MAX_STEP_RAD.
+WIDEST_PITCH_PX = 2 * RADIUS_PX * math.sin(MAX_STEP_RAD / 2)
 MAGNIFY_REACH_TILES = 2.5  # a tile this many tile widths along the arc from the pointer does not grow
 MAGNIFY_FADE_TILES = 0.5  # growth fades out over this many tile widths as the pointer leaves the row of tiles
 
@@ -39,7 +40,12 @@ class Slot:
     index: int  # position from the left
 
 
-def arc(pinned: int, spacing: float = 1.0) -> tuple[list[Slot], int]:
+def natural_gap_px(tile: float = TILE_PX) -> float:
+    """The gap full-size tiles of ``tile`` keep at spacing 1 when there is room: the widest pitch less a tile."""
+    return WIDEST_PITCH_PX - tile
+
+
+def arc(pinned: int, spacing: float = 1.0, tile: float = TILE_PX) -> tuple[list[Slot], int]:
     """Slots for ``pinned`` apps plus All applications, left to right, and the index of the apex slot."""
     if not 0 <= pinned <= MAX_PINS:
         msg = f"between 0 and {MAX_PINS} apps can be pinned, not {pinned}"
@@ -47,15 +53,18 @@ def arc(pinned: int, spacing: float = 1.0) -> tuple[list[Slot], int]:
     if spacing <= 0:
         msg = f"the spacing must be positive, not {spacing}"
         raise ValueError(msg)
+    if not tile >= MIN_TILE_PX:
+        msg = f"the tile size must be at least {MIN_TILE_PX}, not {tile}"
+        raise ValueError(msg)
     left = math.ceil(pinned / 2)
     # Full-size tiles want this far between centres; as an angle on the arc:
-    wanted_step = 2 * math.asin((TILE_PX + spacing * NATURAL_GAP_PX) / (2 * RADIUS_PX))
+    wanted_step = 2 * math.asin((tile + spacing * natural_gap_px(tile)) / (2 * RADIUS_PX))
     # One step between all neighbours, never spreading the whole arc past the spread; centred over the orb.
     step = min(wanted_step, ARC_SPREAD_RAD / pinned) if pinned else wanted_step
     angles = [(i - pinned / 2) * step for i in range(pinned + 1)]
     closest = step
     chord = 2 * RADIUS_PX * math.sin(closest / 2)
-    size = max(MIN_TILE_PX, min(TILE_PX, chord - spacing * TILE_GAP_PX))
+    size = max(MIN_TILE_PX, min(tile, chord - spacing * TILE_GAP_PX))
     slots = [
         Slot(x=RADIUS_PX * math.sin(a), y=-ORB_TO_APEX_PX + RADIUS_PX * (1 - math.cos(a)), size=size, index=i)
         for i, a in enumerate(angles)

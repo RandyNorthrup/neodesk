@@ -4,7 +4,8 @@
 //! arc, and clicking a tile launches it and folds the dock back. At rest only a strip around the orb takes the
 //! pointer (the rest of the surface lets clicks through), and the orb grows as the pointer approaches. Esc or leaving
 //! the dock closes it. While it is open, the tiles near the pointer grow by the magnification setting (not with
-//! reduced motion).
+//! reduced motion). The tile size setting sizes each tile as a whole: its glass, icon and running badge are built at
+//! the tile's size and its corners, rim and glow scale with it ([`tile_scale`]), so they keep their proportions.
 //!
 //! The apps tile at the apex opens All applications on the same surface (agreed with the owner on 2026-11-21): the
 //! glass sheet grows out of the apps tile, each pinned tile glides from the arc to its place in the grid, the other
@@ -75,22 +76,58 @@ const FALLBACK_FPS: f64 = 60.0; // the first eased frame has no previous frame t
 const US_PER_S: f64 = 1_000_000.0;
 const US_PER_MS: f64 = 1000.0;
 const WAKE_GRACE: Duration = Duration::from_millis(50);
-/// A dock tile's corner radius (the growing sheet starts from it).
+/// A dock tile's corner radius at the default tile size (the growing sheet starts from it, scaled with the tile).
 pub const TILE_RADIUS_PX: i32 = 16;
+
+/// A dock tile's rim at the default tile size (the glass's own, `neodesk_css`).
+pub const TILE_RIM_PX: f64 = 1.0;
+/// The running badge's glow at the default tile size.
+pub const BADGE_GLOW_PX: f64 = 4.0;
+/// Sizes in the dock's stylesheet are written to this many decimals.
+const CSS_DECIMALS: i32 = 2;
+
+/// How the `[dock]` `tile_size` setting scales a tile's corners, rim and glow: the setting over the default size.
+///
+/// A tile is built at its size (its glass, icon and running badge, which are shares of it), and its corners, rim and
+/// glow are the default size's scaled by this, so every part keeps its proportion to the tile (owner, 2026-11-30:
+/// "the tiles in whole"). The tile is drawn at its size, not scaled: at rest it is as sharp as at the default size.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // a size setting of at most a few dozen pixels
+pub fn tile_scale(tile_size: i64) -> f64 {
+    tile_size as f64 / layout::TILE_PX
+}
+
+/// The corner radius, in whole pixels, of tiles at `scale` ([`tile_scale`]; the growing sheet starts from it).
+#[must_use]
+pub fn tile_radius(scale: f64) -> i32 {
+    #[allow(clippy::cast_possible_truncation)] // a radius of a few dozen pixels
+    let radius = (f64::from(TILE_RADIUS_PX) * scale).round() as i32;
+    radius
+}
 const SHEET_RADII: std::ops::RangeInclusive<i32> = 6..=36;
 
-/// The dock's own styling, above the theme stylesheet: the reference's, and the transition's growing glass.
+/// A length for the stylesheet: rounded to [`CSS_DECIMALS`], written as Rust writes it (16, not 16.0).
+fn css_px(length: f64) -> f64 {
+    let unit = 10f64.powi(CSS_DECIMALS);
+    (length * unit).round() / unit
+}
+
+/// The dock's own styling for tiles of `tile_size`, above the theme stylesheet: the reference's, and the
+/// transition's growing glass.
 #[must_use]
-pub fn css() -> String {
+pub fn css(tile_size: i64) -> String {
+    let scale = tile_scale(tile_size);
+    let (radius, rim, glow) =
+        (css_px(f64::from(TILE_RADIUS_PX) * scale), css_px(TILE_RIM_PX * scale), css_px(BADGE_GLOW_PX * scale));
     let mut css = format!(
         "
-.dock-tile {{ border-radius: 16px; padding: 0; min-width: 0; min-height: 0; }}
+.dock-tile {{ border-radius: {radius}px; border-width: {rim}px; padding: 0; min-width: 0; min-height: 0; }}
 .dock-orb {{ background: none; border: none; padding: 0; border-radius: 999px; }}
 .dock-orb:focus-visible {{ box-shadow: 0 0 0 2px #ffffff; }}
 .dock-catcher {{ background: {}; }}
 .dock-ghost {{ padding: 0; min-width: 0; min-height: 0; }}
 .dock-badge {{ background: var(--neodesk-accent); border-radius: 999px; min-width: 0; min-height: 0;
-              box-shadow: 0 0 4px var(--neodesk-accent); }}
+              box-shadow: 0 0 {glow}px var(--neodesk-accent); }}
 ",
         layer::CATCHER_BACKGROUND
     );
@@ -203,7 +240,8 @@ struct Inner {
     state: RefCell<State>,
     /// What can be seen of the outputs (the orb draws only while it can be seen).
     sight: RefCell<Option<neodesk_services::compositor::sight::Sight>>,
-    _provider: gtk::CssProvider,
+    /// The dock's stylesheet ([`css`]), loaded again when the tile size changes.
+    provider: gtk::CssProvider,
 }
 
 /// The dock surface. [`Dock::set_pins`] rebuilds the tiles; [`Dock::toggle`] opens/closes; [`Dock::wake`] wakes the
@@ -235,7 +273,7 @@ impl Dock {
         window.add_css_class("neodesk-surface");
         layer::init(&window, "neodesk-dock", Layer::Top, KeyboardMode::None);
         layer::anchor(&window, &[Edge::Bottom], &[]);
-        let provider = style::add_provider(&css(), gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        let provider = style::add_provider(&css(settings.tile_size), gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         let stage = Stage::default();
         window.set_child(Some(&stage));
         let orb = orb::Orb::new(theme);
@@ -303,7 +341,7 @@ impl Dock {
                 sheet_radius: 24,
             }),
             sight: RefCell::new(None),
-            _provider: provider,
+            provider,
         });
         let dock = Self { inner };
         let stage = &dock.inner.stage;
@@ -419,6 +457,9 @@ impl Dock {
         let orb_px = i32::try_from(settings.orb_size).unwrap_or(72);
         self.inner.orb.widget().set_size_request(orb_px, orb_px);
         let pins = (self.inner.env.resolve)(&settings, apps);
+        if settings.tile_size != self.inner.state.borrow().settings.tile_size {
+            self.inner.provider.load_from_string(&css(settings.tile_size)); // the corners, rim and glow
+        }
         self.inner.state.borrow_mut().settings = settings;
         self.set_pins(&pins);
         self.update_input_region();
@@ -520,9 +561,14 @@ impl Dock {
         for tile in std::mem::take(&mut inner.state.borrow_mut().tiles) {
             inner.stage.remove(&tile.button);
         }
-        let spacing = inner.state.borrow().settings.arc_spacing;
-        let (slots, apex) = layout::arc(apps.len().min(layout::MAX_PINS), spacing).unwrap_or_else(|_| {
-            layout::arc(0, 1.0)
+        let (spacing, tile_size) = {
+            let state = inner.state.borrow();
+            (state.settings.arc_spacing, state.settings.tile_size)
+        };
+        #[allow(clippy::cast_precision_loss)] // a size setting of at most a few dozen pixels
+        let full = tile_size as f64;
+        let (slots, apex) = layout::arc(apps.len().min(layout::MAX_PINS), spacing, full).unwrap_or_else(|_| {
+            layout::arc(0, 1.0, layout::TILE_PX)
                 .unwrap_or((vec![Slot { x: 0.0, y: -layout::ORB_TO_APEX_PX, size: layout::TILE_PX, index: 0 }], 0))
         });
         let mut ordered: Vec<Option<&DockApp>> = apps.iter().take(apex).map(Some).collect();
@@ -1622,7 +1668,7 @@ impl Dock {
         inner.scrim.set_opacity(motion::ease_in_out(p));
         card.set_opacity(motion::content_opacity(p));
         let card_rect = card.compute_bounds(surface).map(|b| self.in_frame(&b));
-        let (dock_tiles, frames, grown, slots, apex, centre, radius_to) = {
+        let (dock_tiles, frames, grown, slots, apex, centre, radius_to, scale) = {
             let state = inner.state.borrow();
             let pairs: Vec<(gtk::Button, Option<String>)> =
                 state.tiles.iter().map(|t| (t.button.clone(), t.app.as_ref().map(|a| a.id.clone()))).collect();
@@ -1634,6 +1680,7 @@ impl Dock {
                 state.apex,
                 Self::orb_centre_at(&state, 1.0),
                 state.sheet_radius,
+                tile_scale(state.settings.tile_size),
             )
         };
         let tile_rect = |i: usize| -> Rect {
@@ -1652,7 +1699,7 @@ impl Dock {
         if let Some(card_rect) = card_rect.filter(|_| apex < slots.len()) {
             let rect = motion::sheet_rect(tile_rect(apex), card_rect, p);
             surface.place(&inner.ghost, Place::Rect(rect.x, rect.y, rect.width, rect.height));
-            let now = motion::sheet_radius(TILE_RADIUS_PX, radius_to, p);
+            let now = motion::sheet_radius(tile_radius(scale), radius_to, p);
             for r in SHEET_RADII {
                 if r == now {
                     inner.ghost.add_css_class(&format!("dock-r{r}"));
@@ -1827,5 +1874,25 @@ impl Dock {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tile_size_scales_the_corners_rim_and_glow_and_the_default_is_as_before() {
+        let default = css(56);
+        assert!(default.contains(".dock-tile { border-radius: 16px; border-width: 1px;"), "{default}");
+        assert!(default.contains("box-shadow: 0 0 4px var(--neodesk-accent)"), "{default}");
+        let large = css(72); // 72 / 56 of each
+        assert!(large.contains(".dock-tile { border-radius: 20.57px; border-width: 1.29px;"), "{large}");
+        assert!(large.contains("box-shadow: 0 0 5.14px var(--neodesk-accent)"), "{large}");
+        let small = css(40);
+        assert!(small.contains(".dock-tile { border-radius: 11.43px; border-width: 0.71px;"), "{small}");
+        let radii = [40, 56, 72].map(|size| tile_radius(tile_scale(size)));
+        assert_eq!(radii, [11, 16, 21], "the growing sheet starts from the tile's corners");
+        assert!(radii.iter().all(|r| SHEET_RADII.contains(r)), "and has a style for each");
     }
 }
