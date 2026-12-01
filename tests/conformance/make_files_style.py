@@ -673,6 +673,12 @@ ELEMENTS: dict[str, Pick] = {
     "sidebar-floating-items-margin": Pick(
         f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[7]", "MenuItemsHost.Margin", "Sidebar"
     ),
+    # the pane's own background (MainPage.xaml's PaneBackgroundBrush) and, with the floating chrome, PaneBackground's
+    # behind the pane and the content (PaneChromeFloating's first setter)
+    "sidebar-pane-background": Pick("name:SidebarControl", "PaneBackgroundBrush", "MainPage"),
+    "sidebar-floating-background": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[1]", "PaneBackground.Background", "Sidebar"
+    ),
     # DetailsLayoutPage
     "details-list-padding": Pick("name:FileList", "Padding", "DetailsLayoutPage"),
     "details-header-height": Pick(DETAILS_HEADER, "Height", "DetailsLayoutPage"),

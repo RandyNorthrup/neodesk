@@ -748,6 +748,16 @@
     "type": "SolidColorBrush"
    }
   },
+  "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.Sidebar.BackgroundBrush": {
+   "dark": {
+    "Color": {
+     "id": "winui:themeresources/theme[Default]::CardBackgroundFillColorSecondary",
+     "ref": "CardBackgroundFillColorSecondary"
+    },
+    "final_color": "#08FFFFFF",
+    "type": "SolidColorBrush"
+   }
+  },
   "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.Toolbar.BackgroundBrush": {
    "dark": {
     "Color": {
@@ -828,6 +838,16 @@
      "ref": "App.Theme.FillColorAttention"
     },
     "final_color": "#FF0070CB",
+    "type": "SolidColorBrush"
+   }
+  },
+  "files:src/Files.App/App.xaml/merged[6]/theme[Light]::App.Theme.Sidebar.BackgroundBrush": {
+   "light": {
+    "Color": {
+     "id": "winui:themeresources/theme[Light]::CardBackgroundFillColorSecondary",
+     "ref": "CardBackgroundFillColorSecondary"
+    },
+    "final_color": "#80F6F6F6",
     "type": "SolidColorBrush"
    }
   },
@@ -68443,7 +68463,7 @@
    "TabBar": 38,
    "Toolbar": 717
   },
-  "resources_resolved": 1733,
+  "resources_resolved": 1735,
   "styles": 301,
   "unresolved_keys": 10,
   "unresolved_references": 30
@@ -83606,6 +83626,15 @@
        "from": "local",
        "value": {
         "binding": "{x:Bind UserSettingsService.AppearanceSettingsService.SidebarWidth, Mode=TwoWay}"
+       }
+      },
+      "PaneBackgroundBrush": {
+       "from": "local",
+       "value": {
+        "dark": "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.Sidebar.BackgroundBrush",
+        "kind": "ThemeResource",
+        "light": "files:src/Files.App/App.xaml/merged[6]/theme[Light]::App.Theme.Sidebar.BackgroundBrush",
+        "ref": "App.Theme.Sidebar.BackgroundBrush"
        }
       }
      },

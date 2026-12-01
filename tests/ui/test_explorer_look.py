@@ -36,6 +36,9 @@ __all__ = ["explorer_built"]
 
 STYLE = explorer_driver.ROOT / "crates" / "neodesk-explorer" / "src" / "style" / "fluent.css"
 PALETTE = explorer_driver.ROOT / "crates" / "neodesk-explorer" / "icons" / "palette.css"
+# SidebarView's PaneBackground, behind the sidebar and the content (PaneChromeFloating), and the sidebar's card on it
+VIEW = "sidebar-floating-background"
+PANE = (VIEW, "sidebar-pane-background")
 SOLID = {"dark": (0x20, 0x20, 0x20), "light": (0xF3, 0xF3, 0xF3)}  # Mica's tint: the backdrop with no picture
 CHANNEL_TOLERANCE = 2  # rounding of a translucent fill, and GTK's colour conversion
 TEXT_TOLERANCE = 1.0  # a box as big as its text
@@ -377,16 +380,19 @@ def toolbar(c: Check) -> None:
     labels = [b.data["text"] for button in options for b in s.boxes if b.data["node"] == "label" and b.inside(button)]
     c.equal("selection, sort and layout labels (Toolbar.xaml: LabelPosition Collapsed)", labels, [])
     c.size("toolbar padding", new.x - bar.x, border[3] + c.spec.sides("toolbar-commandbar-padding")[3])
-    c.fill("toolbar", bar, (bar.w * 0.6, 4), "toolbar-background")
+    c.fill("toolbar", bar, (bar.w * 0.6, 4), VIEW, "toolbar-background")
 
 
 def sidebar(c: Check) -> None:
+    """SidebarView with PaneChromeFloating, which MainPage's UseFloatingPaneStyle gives every display mode."""
     s = Screen(c.explorer)
-    pane, items = s.one("explorer-sidebar-pane"), s.one("explorer-sidebar")
-    c.px("sidebar width", pane.w, "sidebar-width")
-    margin = c.spec.sides("sidebar-items-margin")
-    c.size("sidebar items' margin", items.x - pane.x, margin[3])
-    c.size("sidebar padding", items.y - pane.y, c.spec.sides("sidebar-scroller-padding")[0])
+    column, pane, items = s.one("explorer-sidebar-column"), s.one("explorer-sidebar-pane"), s.one("explorer-sidebar")
+    c.px("sidebar width", column.w, "sidebar-width")
+    margin, border = c.spec.sides("sidebar-floating-margin"), c.spec.sides("sidebar-floating-border-width")
+    c.size("sidebar pane's margin, left", pane.x - column.x, margin[3])
+    c.size("sidebar pane's margin, right", column.right - pane.right, margin[1])
+    c.size("sidebar items' margin", items.x - pane.x, border[3] + c.spec.sides("sidebar-floating-items-margin")[3])
+    c.size("sidebar padding", items.y - pane.y, border[0] + c.spec.sides("sidebar-floating-scroller-padding")[0])
     footer = s.one("explorer-sidebar-footer")  # Settings, below the scrolled list (SB-15)
     rows = [b for b in s.boxes if b.data["node"] == "row" and b.x < pane.right and b.y < footer.y]
     pitch = c.spec.px("sidebar-item-height") + sum(c.spec.sides("sidebar-item-margin")[::2])
@@ -412,15 +418,15 @@ def sidebar(c: Check) -> None:
     c.size("sidebar header's icon's place", icon.x - header.x, place)
     c.px("sidebar header's icon", icon.w, "sidebar-item-icon-size")
     c.size("sidebar header's place", label.x - icon.right, c.spec.sides("sidebar-section-label-margin")[3])
-    c.fill("backdrop", rows[0], (6, rows[0].h * 2 + 8))
+    c.fill("sidebar pane", rows[0], (6, rows[0].h * 2 + 8), *PANE)
 
 
-def pill(c: Check, what: str, item: Box, left: float, background: str) -> None:
+def pill(c: Check, what: str, item: Box, left: float, *background: str) -> None:
     """WinUI's selection indicator: 3 by 16, rounded, ``left`` in and in the middle; nothing above or below it."""
     middle = item.h / 2
     c.fill(f"{what} selection indicator", item, (left + 1, middle), "AccentFillColorDefaultBrush")
     c.fill(f"{what} selection indicator's end", item, (left + 1, middle + 6), "AccentFillColorDefaultBrush")
-    c.fill(f"{what}, below its selection indicator", item, (left + 2, middle + 11), background)
+    c.fill(f"{what}, below its selection indicator", item, (left + 2, middle + 11), *background)
 
 
 def home(c: Check) -> None:
@@ -428,8 +434,8 @@ def home(c: Check) -> None:
     item = s.one("explorer-sidebar-item")
     selected = s.one("explorer-current")
     c.text("selected sidebar item", s.label(item), "TextFillColorPrimaryBrush")
-    c.fill("selected sidebar item", selected, (-6, selected.h / 2), "sidebar-item-background-selected")
-    pill(c, "sidebar", selected, 0, "sidebar-item-background-selected")
+    c.fill("selected sidebar item", selected, (-6, selected.h / 2), *PANE, "sidebar-item-background-selected")
+    pill(c, "sidebar", selected, 0, *PANE, "sidebar-item-background-selected")
     title = s.many("explorer-home-header")[-1]
     c.font("section", title, "home-header-size", "home-header-weight")
     c.text("section", title, "home-header-foreground")
@@ -447,7 +453,7 @@ def home(c: Check) -> None:
     c.text("drive name", name, "ButtonForeground")
     c.size("drive bar (WinUI ProgressBarMinHeight)", bar.h, 3)
     c.size("cards' margin", card.x - s.one("explorer-home").x, c.spec.sides("ExpanderContentPadding")[3])
-    c.fill("drive card", card, (-10, 6), "home-card-background")
+    c.fill("drive card", card, (-10, 6), VIEW, "home-card-background")
 
 
 def details(c: Check) -> None:
@@ -487,7 +493,7 @@ def details(c: Check) -> None:
     c.font("column", column, "details-name-font-size")
     chosen = next(b for b in rows if b.data["selected"])
     c.text("selected row's name", s.inside(chosen, lambda b: b.data["text"] == "notes.md"), "TextFillColorPrimaryBrush")
-    c.fill("selected row", chosen, (chosen.w * 0.45, 6), "SubtleFillColorSecondaryBrush")
+    c.fill("selected row", chosen, (chosen.w * 0.45, 6), VIEW, "SubtleFillColorSecondaryBrush")
     status = s.one("explorer-statusbar")
     c.px("status bar height", status.h, "statusbar-min-height")
     text = s.label(status)
@@ -495,7 +501,7 @@ def details(c: Check) -> None:
     c.font("status bar", text, "statusbar-text-size")
     c.text("status bar", text, "statusbar-text-foreground")
     chosen = next(b for b in rows if b.data["selected"])
-    pill(c, "details", chosen, 4, "SubtleFillColorSecondaryBrush")
+    pill(c, "details", chosen, 4, VIEW, "SubtleFillColorSecondaryBrush")
     said = next(b for b in s.boxes if b.data["node"] == "label" and b.inside(chosen))
     c.text("selected row", said, "TextFillColorPrimaryBrush")
 
@@ -561,7 +567,7 @@ def grid_selection(c: Check) -> None:
     tile = next(b for b in s.boxes if b.data["node"] == "child" and b.data["selected"])
     for what, at in (("left", (1, tile.h / 2)), ("top", (tile.w / 2, 1)), ("right", (-2, tile.h / 2))):
         c.fill(f"selected tile's border, {what}", tile, at, "AccentFillColorDefaultBrush")
-    c.fill("selected tile", tile, (6, tile.h / 2), "CardBackgroundFillColorDefaultBrush")
+    c.fill("selected tile", tile, (6, tile.h / 2), VIEW, "CardBackgroundFillColorDefaultBrush")
 
 
 def press(explorer: Explorer, box: Box, button: str = "left") -> None:
@@ -746,10 +752,10 @@ def hovers(c: Check) -> None:
     s = Screen(c.explorer)
     nav = "nav-bar-background"
     hovered(c, "nav button, pointer over", s.many("explorer-nav-button")[0], (4, 4), nav, "nav-button-background-hover")
-    over = ("toolbar-background", "toolbar-button-background-hover")
+    over = (VIEW, "toolbar-background", "toolbar-button-background-hover")
     hovered(c, "toolbar button, pointer over", s.one("explorer-appbar"), (4, 8), *over)
     rows = [b for b in s.boxes if b.data["node"] == "row"]
-    hovered(c, "sidebar item, pointer over", rows[2], (-8, 6), "sidebar-item-background-hover")
+    hovered(c, "sidebar item, pointer over", rows[2], (-8, 6), *PANE, "sidebar-item-background-hover")
 
 
 def conflict_dialog(c: Check) -> None:

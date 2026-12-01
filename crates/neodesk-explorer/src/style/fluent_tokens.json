@@ -14,7 +14,7 @@
    ],
    "why": "Windows sets the SystemAccentColor family; File Explorer defines it from NeoDesk's accent (Q3)"
   },
-  "spec_sha256": "aa71e1477f8abc9194f894527afd675fb1d1acd78a791f5a1181ea00af390817",
+  "spec_sha256": "5a1bd6891a97cea4708a87697346d2998c5c2bd83d1d57d3d2913ff7c8c87195",
   "themes": {
    "dark": "fluent-dark",
    "light": "fluent-light"
@@ -313,6 +313,18 @@
     {
      "dark": "files:src/Files.App/Styles/PathIcons.xaml/merged[0]/theme[Dark]::App.Theme.IconBaseBrush",
      "light": "files:src/Files.App/Styles/PathIcons.xaml/merged[0]/theme[Light]::App.Theme.IconBaseBrush"
+    }
+   ]
+  },
+  "App-Theme-Sidebar-BackgroundBrush": {
+   "dark": "rgba(255, 255, 255, 0.0314)",
+   "key": "App.Theme.Sidebar.BackgroundBrush",
+   "kind": "resource",
+   "light": "rgba(246, 246, 246, 0.502)",
+   "sources": [
+    {
+     "dark": "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.Sidebar.BackgroundBrush",
+     "light": "files:src/Files.App/App.xaml/merged[6]/theme[Light]::App.Theme.Sidebar.BackgroundBrush"
     }
    ]
   },
@@ -11646,6 +11658,15 @@
    "selector": "name:ContentPresenter",
    "surface": "Sidebar"
   },
+  "sidebar-floating-background": {
+   "dark": "var(--LayerOnMicaBaseAltFillColorDefaultBrush)",
+   "kind": "element",
+   "light": "var(--LayerOnMicaBaseAltFillColorDefaultBrush)",
+   "property": "PaneBackground.Background",
+   "resource": "LayerOnMicaBaseAltFillColorDefaultBrush",
+   "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[2]/VisualState[3]/VisualState.Setters[1]/Setter[1]",
+   "surface": "Sidebar"
+  },
   "sidebar-floating-border-colour": {
    "dark": "var(--CardStrokeColorDefaultBrush)",
    "kind": "element",
@@ -11979,6 +12000,15 @@
    "resource": "SidebarOpenPaneLength",
    "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[4]/VisualState.Setters[1]/Setter[1]",
    "surface": "Sidebar"
+  },
+  "sidebar-pane-background": {
+   "dark": "var(--App-Theme-Sidebar-BackgroundBrush)",
+   "kind": "element",
+   "light": "var(--App-Theme-Sidebar-BackgroundBrush)",
+   "property": "PaneBackgroundBrush",
+   "resource": "App-Theme-Sidebar-BackgroundBrush",
+   "selector": "name:SidebarControl",
+   "surface": "MainPage"
   },
   "sidebar-resizer-margin": {
    "dark": "60px 0 40px 0",

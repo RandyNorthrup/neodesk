@@ -120,10 +120,13 @@ struck):
   used from the keyboard without tabbing through the page (AC-FILES-1-10).
 - Made here: the paned's drag claims each press on the divider, which ends a click gesture's count there, so the
   second press of a double click is told by GTK's own double-click time and distance (`follow_sidebar_width`).
-- Not built: Files draws the pane as a card on `App.Theme.Sidebar.BackgroundBrush` in every mode, over
-  `LayerOnMicaBaseAltFillColorDefaultBrush` behind the pane and the content (`PaneChromeFloating`, `PaneBackground`);
-  the port's Expanded sidebar has had neither since SB-01, so Compact has the card's margin, border and corners
-  without its background, as Expanded has none; giving both the card is a look change of SB-01's. The content's
+- Built since (2026-12-01): Files draws the pane as a card on `App.Theme.Sidebar.BackgroundBrush` (MainPage's
+  `PaneBackgroundBrush`) in every mode, over `LayerOnMicaBaseAltFillColorDefaultBrush` behind the pane and the
+  content (`PaneChromeFloating`, which `UseFloatingPaneStyle` gives Expanded, Compact and Minimal alike;
+  `PaneBackground`); Expanded and Compact now both have the card's margin, border, corners and background, and
+  Minimal its Acrylic. The sidebar items' backgrounds are the same in every mode (`SidebarStyles.xaml`: only the
+  pointer and selection states set `ElementGrid.Background`).
+- Not built: the file area's own background (`App.Theme.FileArea.BackgroundBrush`). The content's
   margins (2,0,8,0 beside the sidebar, 8,0,8,0 while Minimal) are not the port's either. The slides between the
   docked modes and Minimal as the window crosses 641 (`Compact`/`Expanded` ↔ `MinimalCollapsed`); only the pane's own
   opening and closing slide. The toggle's animation (`AnimatedGlobalNavigationButtonVisualSource`, a Lottie

@@ -168,6 +168,7 @@ impl Window {
         paned.set_shrink_start_child(false);
         paned.set_resize_start_child(false);
         let over = gtk::Overlay::builder().child(&paned).vexpand(true).build();
+        over.add_css_class("explorer-sidebar-view"); // SidebarView: its PaneBackground is behind the pane and content
         let dismiss = gtk::Box::builder().visible(false).build(); // a click outside the sidebar closes it
         over.add_overlay(&dismiss);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);

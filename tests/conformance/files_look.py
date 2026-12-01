@@ -87,6 +87,8 @@ LOOK_PROPERTIES = frozenset(
         "Orientation",
         "TextWrapping",
         "TextTrimming",
+        # MainPage.xaml's SidebarView: the pane's background (SidebarView.xaml binds PaneColumnGrid.Background to it)
+        "PaneBackgroundBrush",
         # StatusCenterStyles.xaml's StatusCenterStateToBrushConverter: a status center card's state colours
         *(
             f"{state}{part}Brush"

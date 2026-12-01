@@ -475,28 +475,34 @@ button.explorer-appbar-labelled:disabled {
 }
 
 /* SB-02 (SidebarView.xaml). The column's width is the window's (the paned's position) beside the content, and Minimal's
-   SidebarOpenPaneLength over it; the pane in it has PaneChromeFloating (MainPage.xaml: UseFloatingPaneStyle) while
-   Compact and Minimal: a margin inside its column, a card's border and corners, its items without their margin. */
+   SidebarOpenPaneLength over it. MainPage.xaml sets UseFloatingPaneStyle, so UpdateDisplayMode gives every display
+   mode PaneChromeFloating: PaneBackground (behind the pane and the content) on LayerOnMicaBaseAlt, and the pane a card
+   in its column on MainPage's PaneBackgroundBrush (App.Theme.Sidebar.BackgroundBrush): a margin inside the column,
+   the card's border and corners, its items without their margin. */
+.explorer-sidebar-view {
+  background: var(--sidebar-floating-background);
+}
+
 .explorer-sidebar-floating {
   min-width: var(--sidebar-minimal-width);
 }
 
-.explorer-sidebar-compact > .explorer-sidebar-pane,
-.explorer-sidebar-floating > .explorer-sidebar-pane {
+.explorer-sidebar-column > .explorer-sidebar-pane {
   margin: var(--sidebar-floating-margin);
   padding: var(--sidebar-floating-scroller-padding);
   border-width: var(--sidebar-floating-border-width);
   border-style: solid;
   border-color: var(--sidebar-floating-border-colour);
   border-radius: var(--sidebar-floating-radius);
+  background: var(--sidebar-pane-background);
 }
 
-.explorer-sidebar-compact .explorer-sidebar,
-.explorer-sidebar-floating .explorer-sidebar {
+.explorer-sidebar-column .explorer-sidebar {
   margin: var(--sidebar-floating-items-margin);
 }
 
-/* MinimalExpanded: on Acrylic, with ThemeShadow (Translation Z 32) */
+/* MinimalCollapsed and MinimalExpanded set the pane on Acrylic, and MinimalExpanded gives it ThemeShadow
+   (Translation Z 32) */
 .explorer-sidebar-floating > .explorer-sidebar-pane {
   background: var(--sidebar-minimal-background);
   box-shadow: 0 8px 16px alpha(black, 0.26);
