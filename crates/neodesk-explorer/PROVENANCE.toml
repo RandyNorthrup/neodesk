@@ -407,6 +407,10 @@ path = "crates/neodesk-explorer-core/examples/ops.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/examples/sandbox_probe.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/examples/sort_timing.rs"
 licence = "MIT"
 
@@ -726,6 +730,10 @@ licence = "MIT"
 upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/Utils/Storage/Search/FolderSearch.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/seccomp.rs"
 licence = "MIT"
 
 [[file]]

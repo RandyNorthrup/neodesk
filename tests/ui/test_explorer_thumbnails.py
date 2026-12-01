@@ -39,7 +39,11 @@ BUCKETS = {"normal": 128, "large": 256, "x-large": 512, "xx-large": 1024}
 GRID_ICON = 128  # the Grid's picture at Files' default size (Large)
 PROBE = "Documents/probe.txt"
 PROBE_TEXT = "probe text"
-PROBE_SAID = re.compile(r"probe (pid=\S+ home=\S+ homes=\S+ net=\S+ input=\S+ content=.*)$", re.MULTILINE)
+PROBE_SAID = re.compile(
+    r"probe (pid=\S+ home=\S+ homes=\S+ net=\S+ input=\S+ seccomp=\S+ unshare=\S+ content=.*)$", re.MULTILINE
+)
+PROBE_FIELDS = 8
+SECCOMP_FILTERING = "2"  # /proc/self/status "Seccomp:": a filter is on
 SANDBOX_VARIABLE = "NEODESK_THUMBNAILER_SANDBOX"  # a missing path: bubblewrap counts as missing
 BWRAP_MISSING = "/usr/bin/bwrap is missing"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -75,15 +79,18 @@ def probe_thumbnailer(home: Path) -> str:
 
     Its command is split as a shell would split it, with no shell. The script reports its process number (in its own
     namespace: 1 or 2), whether the private home and /home exist, its network devices, whether the file to thumbnail
-    can be written to, and the file's first line.
+    can be written to, its seccomp mode and whether util-linux's ``unshare`` can make a user namespace (gnome-desktop's
+    filter refuses ``unshare``), and the file's first line.
     """
     script = (
         f'if [ -e "{home}" ]; then h=visible; else h=hidden; fi; '
         "if [ -e /home ]; then hs=visible; else hs=none; fi; "
         'n=$(tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d " " | paste -sd,); '
         'if (echo x >> "$1") 2>/dev/null; then w=writable; else w=read-only; fi; '
+        's=$(sed -n "s/^Seccomp:[[:space:]]*//p" /proc/self/status); '
+        "if /usr/bin/unshare --user /usr/bin/true 2>/dev/null; then u=made; else u=refused; fi; "
         'read -r line < "$1"; '
-        'echo "probe pid=$$ home=$h homes=$hs net=$n input=$w content=$line" >&2; '
+        'echo "probe pid=$$ home=$h homes=$hs net=$n input=$w seccomp=$s unshare=$u content=$line" >&2; '
         "exit 3"
     )
     return f"[Thumbnailer Entry]\nExec=/usr/bin/sh -c '{script}' probe %i %o\nMimeType=text/plain;\n"
@@ -208,7 +215,8 @@ def test_a_picture_without_a_thumbnail_gets_one_made_and_shown(
 def test_a_thumbnailer_runs_inside_bubblewrap(tmp_path: Path) -> None:
     """The thumbnailer sees no home, no network, its own processes only, and the file read-only.
 
-    It failed, so the failure is recorded under this program's name.
+    It runs under gnome-desktop's seccomp filter, which refuses it a new namespace. It failed, so the failure is
+    recorded under this program's name.
     """
     files = {PROBE: PROBE_TEXT + "\n"}
     with running(tmp_path, files=files, prepare=lay_out(probe=True)) as explorer:
@@ -216,12 +224,14 @@ def test_a_thumbnailer_runs_inside_bubblewrap(tmp_path: Path) -> None:
         assert explorer.wait(lambda: PROBE_SAID.search(explorer.shell.output())), explorer.shell.output()[-3000:]
         found = PROBE_SAID.search(explorer.shell.output())
         assert found is not None
-        report = dict(part.split("=", 1) for part in found.group(1).split(" ", 5))
+        report = dict(part.split("=", 1) for part in found.group(1).split(" ", PROBE_FIELDS - 1))
         assert report["pid"] in {"1", "2"}, f"its own process namespace: {report}"
         assert report["home"] == "hidden", f"the private home is not there: {report}"
         assert report["homes"] == "none", f"no /home at all: {report}"
         assert report["net"] == "lo", f"no network but its own loopback: {report}"
         assert report["input"] == "read-only", report
+        assert report["seccomp"] == SECCOMP_FILTERING, f"a seccomp filter is on: {report}"
+        assert report["unshare"] == "refused", f"no namespace of its own: {report}"
         assert report["content"] == PROBE_TEXT, f"the file itself is there: {report}"
         assert (explorer.home / PROBE).read_text(encoding="utf-8") == PROBE_TEXT + "\n", "the file is untouched"
         uri = (explorer.home / PROBE).as_uri()

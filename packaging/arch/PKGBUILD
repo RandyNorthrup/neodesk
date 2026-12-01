@@ -11,10 +11,11 @@ license=('MIT')
 # (fontconfig, freetype2, harfbuzz, pixman, through ctypes); grim captures the thumbnails; the native file index links
 # the system SQLite, the same library the Python launcher reads the index with; the native desktop process links
 # GTK, gtk4-layer-shell, libGLESv2 (the orb) and libsoup (the launcher's web suggestions); the native bar links GTK,
-# gtk4-layer-shell, Pango, cairo, gdk-pixbuf and WirePlumber.
+# gtk4-layer-shell, Pango, cairo, gdk-pixbuf and WirePlumber; File Explorer links libseccomp for its thumbnailers'
+# seccomp filter (gnome-desktop's, given to bubblewrap).
 depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'libglvnd' 'python-tomli-w' 'libnm'
          'libsecret' 'libwireplumber' 'grim' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
-         'pixman' 'sqlite' 'libsoup3')
+         'pixman' 'sqlite' 'libsoup3' 'libseccomp')
 optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links'
             'networkmanager: the Network page' 'bluez: the Bluetooth page'
             'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)'
@@ -22,6 +23,7 @@ optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard
             'power-profiles-daemon: power modes' 'upower: battery status' 'hypridle: idle, lock and sleep timers'
             'fprintd: fingerprints' 'mako: the Notifications page'
             'win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)' 'gimp: Edit in GIMP in the image viewer'
+            'bubblewrap: File Explorer'\''s thumbnails (thumbnailers run only in its sandbox)'
             'wf-recorder: screen recording' 'ffmpeg: recording the system sound and the microphone together')
 makedepends=('python-build' 'python-installer' 'python-hatchling' 'rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);

@@ -11,8 +11,11 @@
 //! the user's files only the one being thumbnailed, read-only. It writes into a private folder, and what it wrote
 //! is checked (a regular file, not too large, a well-formed PNG no larger than asked) before it is put into the
 //! cache under the standard's text ([`crate::thumbnails::thumbnail_png`]). Without bubblewrap no thumbnail is made
-//! (it is said once): a thumbnailer is never run unsandboxed. gnome-desktop also gives the sandbox a seccomp filter;
-//! here the network is closed by the sandbox's own network namespace instead.
+//! (it is said once): a thumbnailer is never run unsandboxed. bubblewrap also gives the thumbnailer gnome-desktop's
+//! seccomp filter ([`crate::seccomp`], `--seccomp FD` as gnome-desktop gives it), which refuses the system calls a
+//! thumbnailer never needs (new namespaces and mounts, `ptrace`, the kernel's keyring and log, typing into a
+//! terminal, sockets but local, IP and netlink ones) and any call through another ABI; without the filter no
+//! thumbnail is made either.
 //!
 //! The work is done by two threads (Files lets eight thumbnails be made at once, `ShellViewModel`'s
 //! `loadThumbnailSemaphore`; this machine class has two cores, and the window must stay responsive), in the order
@@ -23,6 +26,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io::Read;
+use std::os::fd::RawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -30,6 +34,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::seccomp::{self, ProgramFile};
 use crate::thumbnailers::{self, Inputs, Thumbnailer};
 use crate::thumbnails::{self, Bucket};
 
@@ -122,13 +127,15 @@ pub fn inside_input(path: &Path) -> String {
     }
 }
 
-/// bubblewrap's arguments to run `command` on `input` (seen at `inside`), writing into `output_folder`.
+/// bubblewrap's arguments to run `command` on `input` (seen at `inside`), writing into `output_folder`, under the
+/// seccomp filter it reads from the file `filter` (left open for it).
 #[must_use]
 pub fn sandbox_args(
     root: &[(String, RootFolder)],
     input: &Path,
     inside: &str,
     output_folder: &Path,
+    filter: RawFd,
     command: &[String],
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
@@ -153,6 +160,8 @@ pub fn sandbox_args(
     for (name, value) in ENVIRONMENT {
         add(&["--setenv".as_ref(), name.as_ref(), value.as_ref()]);
     }
+    let filter = filter.to_string();
+    add(&["--seccomp".as_ref(), filter.as_ref()]);
     add(&["--".as_ref()]);
     args.extend(command.iter().map(OsString::from));
     args
@@ -218,11 +227,17 @@ struct Job {
     done: Done,
 }
 
+/// The sandbox: bubblewrap, and the compiled seccomp filter it gives each thumbnailer.
+struct Sandbox {
+    program: PathBuf,
+    filter: Vec<u8>,
+}
+
 /// What the workers need, found once.
 struct Setup {
     cache_home: PathBuf,
     thumbnailers: Vec<Thumbnailer>,
-    sandbox: Option<PathBuf>,
+    sandbox: Option<Sandbox>,
     root: Vec<(String, RootFolder)>,
 }
 
@@ -256,13 +271,25 @@ impl Thumbnailing {
             glib::g_message!(LOG_DOMAIN, "{}: {err}", path.display());
         });
         let missing = std::env::var_os(MISSING_SANDBOX_VARIABLE);
-        let sandbox = sandbox_program(missing.as_deref(), Path::exists);
-        if sandbox.is_none() {
-            glib::g_warning!(
-                LOG_DOMAIN,
-                "{BWRAP} is missing: no thumbnails are made (thumbnailers run only sandboxed)"
-            );
-        }
+        let sandbox = match sandbox_program(missing.as_deref(), Path::exists) {
+            None => {
+                glib::g_warning!(
+                    LOG_DOMAIN,
+                    "{BWRAP} is missing: no thumbnails are made (thumbnailers run only sandboxed)"
+                );
+                None
+            }
+            Some(program) => match seccomp::thumbnailer_filter() {
+                Ok(filter) => Some(Sandbox { program, filter }),
+                Err(err) => {
+                    glib::g_warning!(
+                        LOG_DOMAIN,
+                        "no seccomp filter for the thumbnailers ({err}): no thumbnails are made"
+                    );
+                    None
+                }
+            },
+        };
         Self::with(Setup { cache_home: glib::user_cache_dir(), thumbnailers, sandbox, root: root_folders() })
     }
 
@@ -347,7 +374,7 @@ impl Thumbnailing {
     }
 
     /// Run `thumbnailer` sandboxed on `request`'s file, in the private folder `run`.
-    fn run(&self, sandbox: &Path, thumbnailer: &Thumbnailer, request: &Request, run: &Path, wanted: &Wanted) -> Ran {
+    fn run(&self, sandbox: &Sandbox, thumbnailer: &Thumbnailer, request: &Request, run: &Path, wanted: &Wanted) -> Ran {
         let output_folder = run.join(OUTPUT_FOLDER);
         if let Err(err) = std::fs::DirBuilder::new().mode(PRIVATE_FOLDER).create(&output_folder) {
             return Ran::Failed(format!("no output folder: {err}"), String::new());
@@ -366,17 +393,24 @@ impl Thumbnailing {
                 Ok(file) => file,
                 Err(err) => return Ran::Failed(format!("no error file: {err}"), String::new()),
             };
-        let child = Command::new(sandbox)
-            .args(sandbox_args(&self.setup.root, &request.path, &inside, &output_folder, &command))
+        let filter = match ProgramFile::new(&sandbox.filter) {
+            Ok(filter) => filter,
+            Err(err) => return Ran::Failed(format!("no file for the seccomp filter: {err}"), String::new()),
+        };
+        let mut bwrap = Command::new(&sandbox.program);
+        bwrap
+            .args(sandbox_args(&self.setup.root, &request.path, &inside, &output_folder, filter.fd(), &command))
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(errors)
-            .spawn();
-        let mut child = match child {
+            .stderr(errors);
+        let mut child = match filter.spawn(&mut bwrap) {
             Ok(child) => child,
-            Err(err) => return Ran::Failed(format!("{} did not start: {err}", sandbox.display()), String::new()),
+            Err(err) => {
+                return Ran::Failed(format!("{} did not start: {err}", sandbox.program.display()), String::new());
+            }
         };
+        drop(filter); // bubblewrap has its own
         let started = Instant::now();
         let status: std::io::Result<ExitStatus> = loop {
             match child.try_wait() {
@@ -508,6 +542,7 @@ mod tests {
             Path::new("/home/u/My Pictures/a.png"),
             "/tmp/file-to-thumbnail.png",
             Path::new("/run/x/output"),
+            7,
             &command,
         );
         let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -528,6 +563,8 @@ mod tests {
         // the command comes last, after the end of the options, as it was given
         let end = args.iter().position(|a| a == "--").expect("--");
         assert_eq!(args[end + 1..], command);
+        // the seccomp filter, from the file bubblewrap is given, among the options
+        assert!(args[..end].windows(2).any(|w| w == ["--seccomp", "7"]), "{args:?}");
         // the private folder is mounted before the paths inside it
         let at = |a: &str| args.iter().position(|x| x == a).expect(a);
         assert!(at("--tmpfs") < at("/tmp/output") && at("--tmpfs") < at("/tmp/file-to-thumbnail.png"));
@@ -564,6 +601,11 @@ mod tests {
         }
     }
 
+    /// bubblewrap with gnome-desktop's filter, as the workers have it.
+    fn bubblewrap() -> Sandbox {
+        Sandbox { program: BWRAP.into(), filter: seccomp::thumbnailer_filter().expect("the filter") }
+    }
+
     fn outcome(thumbnailing: &Thumbnailing, request: &Request) -> Option<PathBuf> {
         let wanted: Wanted = Box::new(|| true);
         match thumbnailing.make(request, &wanted) {
@@ -588,7 +630,7 @@ mod tests {
             bucket: Bucket::Normal,
         };
         let cache = root.path().join("cache");
-        let setup = |exec: &[&str], sandbox: Option<PathBuf>| Setup {
+        let setup = |exec: &[&str], sandbox: Option<Sandbox>| Setup {
             cache_home: cache.clone(),
             thumbnailers: vec![thumbnailer(exec)],
             sandbox,
@@ -603,21 +645,127 @@ mod tests {
         assert!(!cache.exists(), "nothing written");
 
         // a thumbnail, in the cache, with the standard's text
-        let made = outcome(&Thumbnailing::with(setup(copying, Some(BWRAP.into()))), &request).expect("made");
+        let made = outcome(&Thumbnailing::with(setup(copying, Some(bubblewrap()))), &request).expect("made");
         assert_eq!(made, thumbnails::cache_path(&cache, Bucket::Normal, &uri));
         assert!(thumbnails::is_valid(&std::fs::read(&made).expect("read"), &uri, mtime));
         std::fs::remove_file(&made).expect("removed");
 
         // a failure is recorded, and not tried again while the file is as it was
-        assert_eq!(outcome(&Thumbnailing::with(setup(failing, Some(BWRAP.into()))), &request), None);
+        assert_eq!(outcome(&Thumbnailing::with(setup(failing, Some(bubblewrap()))), &request), None);
         let record = thumbnails::fail_path(&cache, &uri);
         assert!(thumbnails::is_valid(&std::fs::read(&record).expect("a record"), &uri, mtime));
-        let copying_now = Thumbnailing::with(setup(copying, Some(BWRAP.into())));
+        let copying_now = Thumbnailing::with(setup(copying, Some(bubblewrap())));
         assert_eq!(outcome(&copying_now, &request), None, "not tried again");
         // once the file has changed, it is
         let later = std::time::SystemTime::now() + Duration::from_secs(10);
         std::fs::File::options().write(true).open(&picture).expect("opened").set_modified(later).expect("touched");
         assert_eq!(outcome(&copying_now, &request), Some(made));
+    }
+
+    /// The probe thumbnailer (`examples/sandbox_probe.rs`), which `cargo test` builds with the tests, beside them.
+    #[cfg(target_arch = "x86_64")]
+    fn probe() -> PathBuf {
+        // target/<profile>/deps/<this test program> and target/<profile>/examples/sandbox_probe
+        let tests = std::env::current_exe().expect("the test program");
+        let profile = tests.parent().and_then(Path::parent).expect("the target's profile folder");
+        let probe = profile.join("examples").join("sandbox_probe");
+        assert!(
+            probe.is_file(),
+            "{} is not built (`cargo test` builds the examples; `--lib` does not)",
+            probe.display()
+        );
+        probe
+    }
+
+    /// A real run in bubblewrap of a thumbnailer that makes the calls gnome-desktop's filter refuses
+    /// (`gnome-desktop-thumbnail-script.c` 51.0, lines 366-613) and reports what each returned. The expected
+    /// answers are the filter's (gnome-desktop's list). The probe's arguments make the kernel answer otherwise
+    /// without the filter (they fail harmlessly then, with another error, or succeed), but for three here: `syslog`
+    /// and `acct` (refused with EPERM anyway: `dmesg_restrict`, no `CAP_SYS_PACCT`) and the families whose module is
+    /// not loaded (EAFNOSUPPORT anyway); `AF_XDP`, built into the kernel, tells the families' rule apart.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_thumbnailer_is_refused_the_calls_gnome_desktop_refuses() {
+        use std::collections::BTreeMap;
+        const EPERM: &str = "E1";
+        const EBADF: &str = "E9";
+        const ENOSYS: &str = "E38";
+        const EAFNOSUPPORT: &str = "E97";
+        const SIGSYS_KILLED: &str = "killed 31";
+        let root = tempfile::tempdir().expect("a folder");
+        let thumbnailing = Thumbnailing::with(Setup {
+            cache_home: root.path().join("cache"),
+            thumbnailers: Vec::new(),
+            sandbox: Some(bubblewrap()),
+            root: root_folders(),
+        });
+        // the file to thumbnail is the probe itself, and the thumbnailer runs it: `%i %o`
+        let path = probe();
+        let uri = glib::filename_to_uri(&path, None).expect("a URI").to_string();
+        let request =
+            Request { path, uri, content_type: "application/x-executable".to_owned(), bucket: Bucket::Normal };
+        let run = root.path().join("run");
+        std::fs::create_dir(&run).expect("a run folder");
+        let wanted: Wanted = Box::new(|| true);
+        let sandbox = thumbnailing.setup.sandbox.as_ref().expect("sandboxed");
+        let report = match thumbnailing.run(sandbox, &thumbnailer(&["%i", "%o"]), &request, &run, &wanted) {
+            Ran::Output(report) => String::from_utf8(report).expect("the report is text"),
+            Ran::Failed(why, said) => panic!("the probe failed: {why}: {said}"),
+            Ran::Dropped => panic!("dropped though wanted"),
+        };
+        let found: BTreeMap<&str, &str> = report.lines().filter_map(|line| line.split_once(": ")).collect();
+        let mut expected: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut answer = |calls: &[&'static str], answer: &'static str| {
+            expected.extend(calls.iter().map(|call| (*call, answer)));
+        };
+        answer(
+            &[
+                "syslog",
+                "uselib",
+                "acct",
+                "quotactl",
+                "add_key",
+                "keyctl",
+                "request_key",
+                "move_pages",
+                "mbind",
+                "get_mempolicy",
+                "set_mempolicy",
+                "migrate_pages",
+                "unshare",
+                "setns",
+                "mount",
+                "umount2",
+                "pivot_root",
+                "chroot",
+                "clone CLONE_NEWUSER",
+                "ioctl TIOCSTI",
+                "ioctl TIOCLINUX",
+                "ioctl TIOCSTI high", // only the request's low 32 bits count, as the kernel reads it
+                "modify_ldt",
+                "perf_event_open",
+                "personality query", // any personality but PER_LINUX
+                "ptrace",
+            ],
+            EPERM,
+        );
+        answer(
+            &["clone3", "open_tree", "move_mount", "fsopen", "fsconfig", "fsmount", "fspick", "mount_setattr"],
+            ENOSYS,
+        );
+        answer(
+            &["socket AF_AX25", "socket AF_KEY", "socket AF_PACKET", "socket AF_BLUETOOTH", "socket AF_XDP"],
+            EAFNOSUPPORT,
+        );
+        // let through: a plain clone (fork), PER_LINUX, the allowed families (AF_UNSPEC makes no socket), another
+        // ioctl (no such file)
+        answer(&["clone", "personality PER_LINUX"], "ok");
+        answer(&["socket AF_UNIX", "socket AF_INET", "socket AF_INET6", "socket AF_NETLINK"], "ok");
+        answer(&["ioctl FIONREAD"], EBADF);
+        // another ABI: the thread is killed (SIGSYS), libseccomp's bad-architecture action
+        answer(&["i386 getpid", "x32 getpid"], SIGSYS_KILLED);
+        answer(&["seccomp"], "2"); // /proc/self/status: a filter is on
+        assert_eq!(found, expected, "the report:\n{report}");
     }
 
     #[test]
