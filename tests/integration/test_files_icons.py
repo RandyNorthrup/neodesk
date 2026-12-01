@@ -75,8 +75,16 @@ def test_a_second_run_is_byte_identical(runs: tuple[dict[str, bytes], dict[str, 
 
 def test_the_index_lists_every_icon_file() -> None:
     index = json.loads(icons.INDEX.read_text(encoding="utf-8"))
-    assert sorted(index["icons"]) == sorted(p.name for p in icons.ACTIONS.glob("*.svg"))
-    assert sorted(index["pictures"]) == sorted(str(p.relative_to(icons.ICONS)) for p in icons.ICONS.rglob("*.png"))
+    # Files' empty-sidebar pictures are SVGs kept as they are, beside the icons: pictures, not icons
+    empty_sidebar = {
+        icons.EMPTY_SIDEBAR_FILE.format(size=size, theme=theme.lower())
+        for size in icons.EMPTY_SIDEBAR_SIZES
+        for theme in icons.EMPTY_SIDEBAR_THEMES
+    }
+    svgs = {str(p.relative_to(icons.ICONS)): p.name for p in icons.ACTIONS.glob("*.svg")}
+    assert sorted(index["icons"]) == sorted(name for path, name in svgs.items() if path not in empty_sidebar)
+    pngs = {str(p.relative_to(icons.ICONS)) for p in icons.ICONS.rglob("*.png")}
+    assert sorted(index["pictures"]) == sorted(pngs | empty_sidebar)
     roles = {entry.get("role") for entry in index["icons"].values()}
     assert {"minimise", "maximise", "restore", "close"} <= roles
     assert "explorer-navback-symbolic.svg" in index["icons"]
@@ -88,7 +96,10 @@ def test_every_icon_draws_inside_its_box_and_carries_its_notice() -> None:
     gi.require_version("Rsvg", "2.0")
     from gi.repository import Rsvg  # noqa: PLC0415 - only this test draws SVG
 
+    pictures = json.loads(icons.INDEX.read_text(encoding="utf-8"))["pictures"]
     for path in sorted(icons.ACTIONS.glob("*.svg")):
+        if str(path.relative_to(icons.ICONS)) in pictures:
+            continue  # a picture of Files' kept as it is (its source and licence are in the index)
         text = path.read_text(encoding="utf-8")
         fluent = any(kind in path.name for kind in ("-caption-", "-glyph-", "-section-"))
         notice = icons.FLUENT_NOTICE if fluent else icons.FILES_NOTICE
