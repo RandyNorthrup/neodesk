@@ -33,6 +33,7 @@ SIZE_BYTES = 2000  # 1.95 KiB in binary units, 2 KB in decimal
 FAKE_PORTAL = Path(__file__).with_name("fake_portal.py")
 DARK, LIGHT = 1, 2  # org.freedesktop.appearance color-scheme
 WALLPAPER = 64  # a red square, as wide as high
+TAB_STRIP_IN = 6  # a point this far below the window's top is in its tab strip (TabBar: 40 px high)
 
 
 def kept(explorer: Explorer) -> dict[str, object]:
@@ -352,9 +353,9 @@ def test_the_backdrop_is_the_one_chosen(tmp_path: Path, backdrop: str) -> None:
         asked = "explorer-acrylic" in area.data["classes"]
         assert asked == (backdrop == "acrylic"), f"the compositor's blur asked for: {asked}"
         left, top = origin(explorer, area.data["window"])
-        status = s.one("explorer-statusbar") if s.many("explorer-statusbar") else None
-        y = round(top + (status.y + 2 if status else area.bottom - 4))
-        colour = explorer.shell.screen().at(round(left + area.x + area.w - 8), y)
+        # the tab strip's empty middle: the window's own backdrop (MainPage's root); below the address bar the pane and
+        # the content sit on SidebarView's PaneBackground (LayerOnMicaBaseAlt), not on the backdrop itself
+        colour = explorer.shell.screen().at(round(left + area.x + area.w / 2), round(top + area.y + TAB_STRIP_IN))
         red, _, blue = colour
         if backdrop == "solid":
             assert colour == (0x20, 0x20, 0x20), colour
