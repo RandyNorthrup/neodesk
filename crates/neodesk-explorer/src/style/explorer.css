@@ -1207,7 +1207,7 @@ window.explorer entry.explorer-properties-name {
   color: var(--TextControlForeground);
 }
 
-window.explorer entry.explorer-properties-name:hover {
+window.explorer entry.explorer-properties-name:hover:not(.explorer-properties-name-fixed) {
   background: var(--TextControlBackgroundPointerOver);
 }
 

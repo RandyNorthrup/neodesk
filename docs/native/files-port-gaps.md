@@ -203,6 +203,15 @@ offered for such a drive and its name box does not take a new label; `Refusal::S
 is asked anyway; `udisks.rs` refuses `SetLabel` and `Format` for it, and for a path that cannot be read as a device,
 whatever the page did. Removable and other disks are unchanged.
 
+Found in the live check of 30c2697 (2026-12-01, coordinator) and fixed (agent; tested in the test session, not yet
+seen on the owner's screen): on "35 GB Volume (D:)" the name box still took a click, dropped the letter and showed a
+caret (only `set_editable(false)` was set, and the letter's focus handler was still attached), so it looked editable.
+Now the name box of the system drive or of a drive on the system's disk takes no keyboard (`can_focus` off), keeps
+its letter and has no pointer-over look; Save gives no label for it. "Cleanup your drive contents" (and Home's
+Cleanup) is offered only for a mounted drive: Files' `CleanupVisibility` and `OpenStorageSenseAction` test the drive's
+type alone, because Windows lists no drive without a mounted volume; a volume not mounted has nothing to clean, so
+that condition is made here. Tested with a fstab volume on the root's own disk (`LIBMOUNT_FSTAB`) and on C:.
+
 Open hardening item (not built): the thumbnailers' bubblewrap sandbox (VIEW-12, `thumbnailing.rs`) has no seccomp
 filter, which gnome-desktop's has (`gnome-desktop-thumbnail-script.c` refuses a list of system calls a thumbnailer
 never needs); here only the sandbox's own namespaces stand in for it.

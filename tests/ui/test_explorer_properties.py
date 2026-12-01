@@ -26,6 +26,7 @@ from tests.ui import fuse_stick
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.shell_driver import wait_for
 from tests.ui.test_explorer import row, select, wait_title
+from tests.ui.test_explorer_commands import sidebar_menu
 from tests.ui.test_explorer_look import Box, Screen, origin
 from tests.ui.test_explorer_operations import MEDIA, on_a_stick, stick_gone
 from tests.ui.test_explorer_views import click, config
@@ -47,6 +48,12 @@ CACHED_BYTES = 4096  # a dialog that would follow an answer would be there by no
 # The stick says 3/8 of its blocks are free: 62.5 % used, "63%" as .NET rounds it (Rust's own format gives "62").
 STICK_FREE = fuse_stick.BLOCKS * 3 // 8
 STICK_PERCENT = "63%"
+ITEM_NAME = "Item Name"  # the name box's accessible name (its placeholder)
+SYSTEM_DRIVE = "Local Disk (C:)"
+# A volume in fstab, not mounted, on the system's disk as the owner's Mac partition is: the block device the root is
+# on, or, where the root is no block device (a container), a device that cannot be read, which counts as the system's.
+NOT_MOUNTED = "Backup"
+NO_DEVICE = "/dev/neodesk-test-no-device"
 FORMAT_WARNING = (
     "WARNING: Formatting will erase ALL data on this disk.\nTo format the disk, click OK. To quit, click CANCEL."
 )
@@ -65,6 +72,21 @@ def themed(theme: str) -> Callable[[Path], None]:
 def open_properties(explorer: Explorer) -> None:
     explorer.key("Return", "alt")
     assert explorer.wait(lambda: PROPERTIES in explorer.titles()), explorer.titles()
+
+
+def name_box(explorer: Explorer) -> dict[str, object]:
+    """The Properties window's name box, as a screen reader has it."""
+    return next(n for n in explorer.shell.tree() if n["name"] == ITEM_NAME and n["showing"] and "text" in n)
+
+
+def name_stays(explorer: Explorer, name: str) -> None:
+    """The name box shows ``name`` and offers no editing: a click gives it no keyboard, and typing changes nothing."""
+    assert name_box(explorer)["text"] == name
+    click(explorer, Screen(explorer).one("explorer-properties-name", window=PROPERTIES))
+    explorer.type("x")
+    box = name_box(explorer)
+    assert not box["focused"], "the click gave it the keyboard"
+    assert box["text"] == name, f"no letter taken off, nothing typed: {box['text']!r}"
 
 
 def properties_closed(explorer: Explorer) -> bool:
@@ -269,19 +291,53 @@ def test_a_drives_page_has_its_ring_and_both_cards(tmp_path: Path, theme: str) -
         assert explorer.has("Format drive", "button")
         assert not explorer.showing("Attributes"), "a drive has no attributes"
         shoot(explorer, f"prop-drive-{theme}")
+        click(explorer, Screen(explorer).one("explorer-properties-name", window=PROPERTIES))
+        assert explorer.wait(lambda: name_box(explorer)["focused"]), "a stick's name can be changed"
+        assert explorer.wait(lambda: name_box(explorer)["text"] == "stick"), "letter off (GettingFocus)"
         assert explorer.act("Bytes", "toggle button")
         assert explorer.wait(lambda: explorer.has("2.5 GiB (2,684,354,560 bytes)", "label")), "the long size"
         shoot(explorer, f"prop-bytes-{theme}")
 
 
 def test_the_system_drive_is_never_offered_for_formatting(tmp_path: Path) -> None:
-    """PROP-04, OPS-38: C:'s page has Clean up and no Format (`FormatVisibility`)."""
+    """PROP-04, OPS-38: C:'s page has Clean up and no Format (`FormatVisibility`), and its name is read-only."""
     with running(tmp_path) as explorer:
         explorer.go("/")
         assert explorer.wait(lambda: any("(C:)" in t for t in explorer.titles())), explorer.titles()
         open_properties(explorer)
         assert explorer.wait(lambda: explorer.has("Cleanup your drive contents", "button"))
         assert not explorer.showing("Format drive"), "the system drive is not formatted"
+        name_stays(explorer, SYSTEM_DRIVE)
+
+
+def root_device() -> str:
+    """The block device the root file system is on, or :data:`NO_DEVICE` when it is on none."""
+    for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+        fields, _, rest = line.partition(" - ")
+        source = rest.split()[1]
+        if fields.split()[4] == "/" and source.startswith("/dev/") and Path(source).is_block_device():
+            return source
+    return NO_DEVICE
+
+
+def test_a_volume_not_mounted_on_the_systems_disk_has_no_cleanup_and_a_fixed_name(tmp_path: Path) -> None:
+    """PROP-04: a partition of the system's disk not mounted has Properties alone, without Clean up or a new name.
+
+    As the owner's Mac partition, which Linux cannot mount: its page has no Clean up (nothing is there to clean until
+    it is mounted), no Format, and a read-only name (the owner's rule: nothing on the system's disk is relabelled).
+    GIO lists it from fstab (``LIBMOUNT_FSTAB``, read by libmount for GLib): a "user" entry, not mounted.
+    """
+    fstab = tmp_path / "fstab"
+    fstab.write_text(f"{root_device()} {MEDIA / NOT_MOUNTED} ext4 noauto,user 0 0\n", encoding="utf-8")
+    with running(tmp_path, extra_env={"LIBMOUNT_FSTAB": str(fstab)}) as explorer:
+        assert sidebar_menu(explorer, NOT_MOUNTED) == [PROPERTIES], "only Properties"
+        assert explorer.act(PROPERTIES, "menu item")
+        assert explorer.wait(lambda: PROPERTIES in explorer.titles()), explorer.titles()
+        assert explorer.wait(lambda: explorer.has("Type: Unmounted Drive", "label")), "the drive's own page"
+        shoot(explorer, "prop-not-mounted")
+        assert not explorer.showing("Cleanup your drive contents"), "nothing to clean on a volume not mounted"
+        assert not explorer.showing("Format drive"), "on the system's disk"
+        name_stays(explorer, NOT_MOUNTED)
 
 
 @pytest.mark.parametrize("theme", THEMES)

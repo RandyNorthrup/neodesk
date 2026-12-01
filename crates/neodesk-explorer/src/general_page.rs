@@ -48,6 +48,8 @@ const SIZE_COLUMN: i32 = 2;
 const BYTES_COLUMN: i32 = 3;
 /// The drive card's three rows the ring spans (`Grid.RowSpan` 3).
 const DRIVE_ROWS: i32 = 3;
+/// The class of a drive's name box that cannot be changed (no pointer-over look: nothing there answers a click).
+const READ_ONLY_NAME: &str = "explorer-properties-name-fixed";
 
 /// A page: what it shows, and what Save does with what was changed on it.
 pub struct Page {
@@ -604,19 +606,30 @@ fn beside_system(services: &Services, drive: &DriveInfo) -> bool {
         .is_some_and(|device| !matches!(drives::on_system_disk(device, &services.dirs.home), Ok(false)))
 }
 
-/// Whether "Cleanup" is offered for `drive` (`OpenStorageSenseAction`: not for a network drive), here and in Home's
-/// drive menu (HOME-07).
+/// Whether `drive` is the system drive (C:, mounted on `/`).
+fn system_drive(drive: &DriveInfo) -> bool {
+    drive.mount_point.as_deref() == Some(std::path::Path::new("/"))
+}
+
+/// Whether "Cleanup" is offered for `drive` (`OpenStorageSenseAction`, `CleanupVisibility`: not for a network drive),
+/// here and in Home's drive menu (HOME-07), and only while it is mounted: Windows lists no drive without a mounted
+/// volume, so Files never shows one, and a volume not mounted has nothing on it to clean (made here).
 #[must_use]
 pub fn cleanup_offered(drive: &DriveInfo) -> bool {
-    drive.kind != DriveKind::Network
+    drive.kind != DriveKind::Network && drive.root.is_some()
 }
 
 /// Whether "Format" is offered for `drive` (`FormatDriveAction`, [`format::offered_for`]: not the system drive, nor a
 /// network drive, nor one on the system's disk), here and in Home's drive menu (HOME-07).
 #[must_use]
 pub fn format_offered(services: &Services, drive: &DriveInfo) -> bool {
-    let system = drive.mount_point.as_deref() == Some(std::path::Path::new("/"));
-    format::offered_for(drive, system, beside_system(services, drive))
+    format::offered_for(drive, system_drive(drive), beside_system(services, drive))
+}
+
+/// Whether `drive`'s name may be changed: as for Format, not the system drive nor one on the system's disk (the
+/// owner's rule); otherwise its name box is read-only and takes no keyboard, as Windows shows a label it cannot change.
+fn relabel_offered(services: &Services, drive: &DriveInfo) -> bool {
+    !system_drive(drive) && !beside_system(services, drive)
 }
 
 /// The General page of `drive` in `window`; Save tells what failed over `parent`.
@@ -627,10 +640,16 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
     let shown_name = drive.display_name();
     let mut top = overview(&icon, Some(&shown_name));
     let token = letter_token(drive);
-    let beside_system = beside_system(services, drive);
+    let relabel = relabel_offered(services, drive);
     if let Some(entry) = &top.name {
-        drive_name_box(entry, &shown_name, token.clone());
-        entry.set_editable(!beside_system);
+        if relabel {
+            drive_name_box(entry, &shown_name, token.clone());
+        } else {
+            // read-only: no caret, no letter taken off, nothing typed into it (`can_focus` covers the text inside)
+            entry.set_editable(false);
+            entry.set_can_focus(false);
+            entry.add_css_class(READ_ONLY_NAME);
+        }
     }
     top.row(strings::ITEM_TYPE, drive_type(drive));
     let root = drive.root.as_ref().map(|r| gio::File::for_uri(r));
@@ -663,7 +682,7 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
     let (original, device) = (drive.label.clone(), drive.device.clone());
     let save = move || {
         // SaveDrive: a new label without the letter, given through udisks2 (polkit asks)
-        let (Some(entry), Some(parent)) = (entry.as_ref(), parent_weak.upgrade()) else { return };
+        let (Some(entry), Some(parent), true) = (entry.as_ref(), parent_weak.upgrade(), relabel) else { return };
         let typed = entry.text().to_string();
         let typed = token.as_deref().map_or(typed.clone(), |token| without_token(&typed, token));
         let Some(label) = properties::new_name(&original, &typed).map(str::to_owned) else { return };
@@ -690,7 +709,31 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
 
 #[cfg(test)]
 mod tests {
-    use super::without_token;
+    use super::{cleanup_offered, without_token};
+    use neodesk_explorer_core::drives::{DriveInfo, DriveKind};
+    use std::path::PathBuf;
+
+    fn drive(kind: DriveKind, root: Option<&str>) -> DriveInfo {
+        DriveInfo {
+            id: None,
+            letter: Some('D'),
+            label: "Backup".to_owned(),
+            root: root.map(str::to_owned),
+            mount_point: root.map(|r| PathBuf::from(r.trim_start_matches("file://"))),
+            kind,
+            can_eject: false,
+            icon_names: Vec::new(),
+            device: Some(PathBuf::from("/dev/sdb1")),
+        }
+    }
+
+    #[test]
+    fn cleanup_is_offered_only_for_a_mounted_drive_that_is_not_a_share() {
+        assert!(cleanup_offered(&drive(DriveKind::Fixed, Some("file:///run/media/u/Backup"))));
+        assert!(cleanup_offered(&drive(DriveKind::Removable, Some("file:///run/media/u/Backup"))));
+        assert!(!cleanup_offered(&drive(DriveKind::Fixed, None)), "a volume not mounted has nothing to clean");
+        assert!(!cleanup_offered(&drive(DriveKind::Network, Some("smb://nas/share"))), "OpenStorageSenseAction");
+    }
 
     #[test]
     fn the_letter_comes_off_either_end_of_a_drives_name() {
