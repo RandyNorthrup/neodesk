@@ -289,7 +289,9 @@ pub struct Mica {
     until: Cell<Option<std::time::Instant>>,
     /// The monitor the wallpaper was loaded for (its connector), and the window.
     output: RefCell<Option<String>>,
-    window: RefCell<Option<glib::WeakRef<gtk::ApplicationWindow>>>,
+    window: RefCell<Option<glib::WeakRef<gtk::Window>>>,
+    /// A secondary window's (Properties'): `AppSystemBackdrop(isSecondaryWindow: true)` draws Mica Alt as Mica.
+    secondary: bool,
 }
 
 /// The wallpaper picture NeoDesk shows on the output `connector` (`[wallpaper]` mode "image": the output's own picture
@@ -337,8 +339,8 @@ fn ask_position(title: &str) -> Option<(f32, f32)> {
 }
 
 impl Mica {
-    /// The backdrop for a window of `services`' palette.
-    pub fn new(services: &Rc<Services>) -> Rc<Self> {
+    /// The backdrop for a window of `services`' palette; `secondary` for a window other than File Explorer's own.
+    pub fn new(services: &Rc<Services>, secondary: bool) -> Rc<Self> {
         let widget: MicaArea = glib::Object::new();
         widget.set_hexpand(true);
         widget.set_vexpand(true);
@@ -350,6 +352,7 @@ impl Mica {
             until: Cell::default(),
             output: RefCell::default(),
             window: RefCell::default(),
+            secondary,
         });
         mica.show_material(services.palette.get());
         mica.load_wallpaper();
@@ -358,7 +361,10 @@ impl Mica {
 
     /// The backdrop's material for `palette`, and the compositor's blur for Acrylic.
     fn show_material(&self, palette: Palette) {
-        let backdrop = Backdrop::named(&self.services.options().backdrop);
+        let backdrop = match Backdrop::named(&self.services.options().backdrop) {
+            Backdrop::MicaAlt if self.secondary => Backdrop::Mica,
+            backdrop => backdrop,
+        };
         let shown = material(backdrop, palette);
         if self.widget.imp().material.replace(Some(shown)) != Some(shown) {
             self.widget.queue_draw();
@@ -370,7 +376,7 @@ impl Mica {
         }
     }
 
-    fn palette_of(window: &gtk::ApplicationWindow) -> Palette {
+    fn palette_of(window: &gtk::Window) -> Palette {
         if window.has_css_class(Palette::Light.class()) { Palette::Light } else { Palette::Dark }
     }
 
@@ -412,7 +418,7 @@ impl Mica {
     }
 
     /// Follow `window`: its monitor, its palette, and its place while it may be moving.
-    pub fn follow(self: &Rc<Self>, window: &gtk::ApplicationWindow) {
+    pub fn follow(self: &Rc<Self>, window: &gtk::Window) {
         self.window.replace(Some(window.downgrade()));
         let weak = Rc::downgrade(self);
         window.connect_map(move |window| {
@@ -443,7 +449,7 @@ impl Mica {
         window.add_controller(press);
     }
 
-    fn monitor_of(&self, window: &gtk::ApplicationWindow) {
+    fn monitor_of(&self, window: &gtk::Window) {
         let Some(surface) = window.surface() else { return };
         let Some(monitor) = WidgetExt::display(window).monitor_at_surface(&surface) else { return };
         let geometry = monitor.geometry();
@@ -463,7 +469,7 @@ impl Mica {
     }
 
     /// Ask for the window's place every frame for a while (a drag), then stop.
-    fn poll_for(self: &Rc<Self>, window: &gtk::ApplicationWindow) {
+    fn poll_for(self: &Rc<Self>, window: &gtk::Window) {
         self.until.set(Some(std::time::Instant::now() + FOLLOW_FOR));
         if self.polling.borrow().is_some() || hyprland_socket().is_none() {
             return;

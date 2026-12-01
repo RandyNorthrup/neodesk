@@ -7,6 +7,7 @@ Each scenario runs in the headless test compositor with a private home (tests/ui
 test pointer and keyboard; where an item is on screen comes from the window's own widget boxes.
 """
 
+import os
 import shutil
 import time
 from functools import partial
@@ -293,7 +294,10 @@ def list_icon(explorer: Explorer, name: str) -> list[str]:
     screen = Screen(explorer)
     for cell in screen.many("explorer-name-cell"):
         if any(b.data["text"] == name for b in screen.below(cell)):
-            return list(screen.node(cell, "image").data["icon_names"] or [])
+            picture = screen.node(cell, "image").data
+            if picture.get("icon_file"):  # the theme's largest drawing of it (`icons::largest`): its name
+                return [Path(str(picture["icon_file"])).stem]
+            return list(picture["icon_names"] or [])
     return []
 
 
@@ -309,7 +313,7 @@ def test_the_users_own_folders_have_their_own_icons_in_the_list(tmp_path: Path) 
         )
         assert list_icon(explorer, "Documents")[:1] == ["folder-documents"], list_icon(explorer, "Documents")
         assert list_icon(explorer, "Projects")[:1] != ["folder-download"]
-        assert "folder" in list_icon(explorer, "Projects"), "an ordinary folder's is a folder's"
+        assert list_icon(explorer, "Projects")[:1] in (["folder"], ["inode-directory"]), "a plain folder's"
 
 
 def shown_in(explorer: Explorer, folder: Path, title: str) -> str:
@@ -375,3 +379,37 @@ def test_shortcuts_have_the_arrow(tmp_path: Path, layout: str, size: int) -> Non
         explorer.key(layout, "ctrl-shift")
         expected = [f"Editor.desktop {size}", f"notes link {size}"]
         assert explorer.wait(lambda: arrows(explorer) == expected), arrows(explorer)
+
+
+def switches(explorer: Explorer) -> dict[str, bool]:
+    """The showing switches, on or off."""
+    nodes = explorer.shell.tree()
+    return {
+        str(n["name"]): bool(n["checked"]) for n in nodes if n["showing"] and n["role"] in {"switch", "toggle button"}
+    }
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_the_layout_flyout_switches_file_extensions(tmp_path: Path, theme: str) -> None:
+    """TB-06 (`ToggleShowFileExtensionsAction` in `LayoutFlyout`): "File extensions" is the flyout's second switch.
+
+    It is Settings' "Show extensions for known file types"; dot files are Settings' only (the owner, 2026-11-29).
+    """
+    with running(tmp_path, prepare=config(f'[explorer]\ntheme = "{theme}"\n')) as explorer:
+        in_documents(explorer)
+        assert explorer.act("Layout")
+        assert explorer.wait(lambda: switches(explorer).get("File extensions") is True), switches(explorer)
+        if shots := os.environ.get("NEODESK_SHOTS"):
+            explorer.shell.save_screen(Path(shots) / f"layout-flyout-extensions-{theme}.png")
+        assert "Show dot files" not in switches(explorer)
+        assert "Hidden items" in switches(explorer)
+        assert explorer.act("File extensions", "switch") or explorer.act("File extensions", "toggle button")
+        assert explorer.wait(lambda: row(explorer, "report") is not None and row(explorer, "report.txt") is None)
+        config_file = explorer.home / ".config" / "neodesk" / "config.toml"
+        assert "show_file_extensions = false" in config_file.read_text(encoding="utf-8")
+        assert explorer.wait(lambda: switches(explorer).get("File extensions") is False), switches(explorer)
+        explorer.shell.configure(f'[explorer]\ntheme = "{theme}"\nshow_file_extensions = true\n')  # Settings saves it
+        assert explorer.wait(lambda: switches(explorer).get("File extensions") is True), (
+            "the switch follows the setting"
+        )
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)

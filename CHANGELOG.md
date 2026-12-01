@@ -118,6 +118,34 @@ All notable changes to NeoDesk are recorded here. The format follows
   Acrylic, Mica or Mica Alt; "Use system setting" follows the desktop's colour scheme; the accent follows NeoDesk's
   theme at once. A window opened with nothing given continues where the last one was left (or opens Home, or chosen
   pages); a folder opened from elsewhere becomes a tab of the open window.
+- File Explorer's Properties as Files has them: a window with its page list, Save and Cancel; the name changed by
+  Save; Read-only and Hidden shown indeterminate for a mixed selection and written only when changed; Hidden is the
+  real attribute on FAT, exFAT and NTFS drives (elsewhere the folder's `.hidden`). A drive's page has its ring of the
+  space used, its label (set through udisks2), "Cleanup your drive contents" (Windows' Disk Cleanup for that drive:
+  its Recycle Bin, thumbnails, week-old temporary files, the cache) and "Format drive" (Windows' Format dialog through
+  udisks2, asking first and never for the drive the system runs from). A drive on the system's own physical disk (a
+  Mac's macOS partition) is shown and never formatted nor relabelled.
+- File Explorer's Details columns as Files has them: the header's right-click menu shows or hides each column, "Size
+  all columns to fit" and "Set as default"; a divider is dragged within 50 to 800 px (Name to 1000, paths to 500) and a
+  double click on it fits the column by Files' rule; a header is dragged to another place; each folder keeps its own
+  columns (or every folder shares the defaults). New `[explorer]` keys keep the defaults (docs/config.md).
+- File Explorer's sidebar shows itself as Files does: Ctrl+B, or a double click on its divider, makes it compact (only
+  Home's and the sections' icons; a section's icon opens a flyout of its items) and expanded again, and so does its
+  divider dragged below or past 200 px; the choice is kept (`[explorer] sidebar_expanded`). In a window narrower than
+  641 px the toolbar's button slides it in over the content, 300 px wide, until the button or a press beside it
+  closes it (Ctrl+B and Escape no longer hide it).
+- File Explorer's Home cards have their widget's own menu, as Files has it: Copy and Properties as icons on top; a
+  Quick access card opens in a new tab or window, unpins and opens in Terminal; a drive also pins or unpins, ejects
+  when removable, and offers Cleanup and Format (never for the system drive or a drive on the system's disk); a
+  Favorite has the same icons over Open file location and Remove from Favorites. Copy puts the card's folder or file
+  on the clipboard to paste.
+- File Explorer's status center as Files has it: each card has its state icon (the operation's, a tick, a cross), a
+  header with its percent, a progress bar or (with the card's chevron) the speed graph with the speed and the item's
+  name, and "More options..." with Cancel ("Canceling - …"); a finished card has its own Clear, "Clear completed" is
+  enabled only with something listed, and an empty status center says "No ongoing file operations". The toolbar's
+  ring has its track and badge: a count while jobs run, a green tick once all succeeded, a red cross once one failed or
+  was cancelled, until the status center is opened. A failure is told in a dialog. New `[explorer]
+  status_center_visibility` (Appearance, "Show status center button": Always or During file operations).
 
 - The dock shows the open apps: pinned apps keep their tiles, every other app with a window gets one at the arc's
   ends while it is open, and every open app carries a running badge. A window a taskbar or an X11 app asks to have

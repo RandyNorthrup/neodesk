@@ -87,6 +87,12 @@ LOOK_PROPERTIES = frozenset(
         "Orientation",
         "TextWrapping",
         "TextTrimming",
+        # StatusCenterStyles.xaml's StatusCenterStateToBrushConverter: a status center card's state colours
+        *(
+            f"{state}{part}Brush"
+            for state in ("InProgress", "Successful", "Error", "Canceled")
+            for part in ("Background", "Foreground")
+        ),
     }
 )
 DEFINITION_PROPERTIES = ("Height", "MinHeight", "MaxHeight", "Width", "MinWidth", "MaxWidth")

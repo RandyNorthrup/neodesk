@@ -67,6 +67,10 @@ path = "src/Files.App.Controls/BreadcrumbBar/BreadcrumbBar.xaml"
 licence = "MPL-2.0"
 
 [[file]]
+path = "crates/neodesk-explorer/src/cleanup_dialog.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/clock.rs"
 licence = "MIT"
 
@@ -79,7 +83,49 @@ path = "crates/neodesk-explorer/src/display.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/dnd.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/fonts.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/format_dialog.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/general_page.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/GeneralPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/GeneralPage.xaml.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Properties/BasePropertiesPage.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Properties/Items/CombinedProperties.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Properties/Items/DriveProperties.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Models/SelectedItemsPropertiesViewModel.cs"
 licence = "MIT"
 
 [[file]]
@@ -92,6 +138,36 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/jobs.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/StatusCenter/StatusCenter.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/StatusCenter/StatusCenter.xaml.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/StatusCenter/StatusCenterItem.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/StatusCenter/StatusCenterHelper.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/StatusCenterViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
 licence = "MIT"
 
 [[file]]
@@ -125,9 +201,34 @@ licence = "MIT"
 [[file]]
 path = "crates/neodesk-explorer/src/properties.rs"
 licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/MainPropertiesPage.xaml.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Properties/MainPropertiesViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/Storage/Helpers/FilePropertiesHelpers.cs"
+licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/ring.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/NavigationToolbar.xaml"
 licence = "MIT"
 
 [[file]]
@@ -231,6 +332,15 @@ path = "crates/neodesk-explorer/src/sidebar.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/speed_graph.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/StatusCenter/SpeedGraph.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/strings.rs"
 licence = "MIT"
 [[file.source]]
@@ -252,11 +362,44 @@ path = "crates/neodesk-explorer/src/tab_width.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/udisks.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/usage_ring.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Properties/GeneralPage.xaml"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/views.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs"
 licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/window.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/Widgets/BaseWidgetViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/Widgets/QuickAccessWidgetViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/Widgets/DrivesWidgetViewModel.cs"
 licence = "MIT"
 
 [[file]]
@@ -280,7 +423,44 @@ path = "crates/neodesk-explorer-core/src/address.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/attributes.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/calendar.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/cleanup.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/columns.rs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Items/DetailsLayoutColumnDefinitions.cs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Items/DetailsLayoutColumnOrder.cs"
+licence = "MPL-2.0"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Items/DetailsLayoutColumnItem.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Data/Models/ColumnsViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs"
 licence = "MIT"
 
 [[file]]
@@ -337,7 +517,35 @@ path = "crates/neodesk-explorer-core/src/drives.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/drop.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Layouts/BaseLayoutPage.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/Layouts/BaseLayoutViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/SidebarViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/filesystems.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/format.rs"
 licence = "MIT"
 
 [[file]]
@@ -521,6 +729,30 @@ path = "src/Files.App/Utils/Storage/Search/FolderSearch.cs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/sidebar_mode.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App.Controls/Sidebar/SidebarDisplayMode.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App.Controls/Sidebar/SidebarView.xaml.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App.Controls/Sidebar/SidebarView.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Actions/Show/ToggleSidebarAction.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/size.rs"
 licence = "MIT"
 [[file.source]]
@@ -580,6 +812,18 @@ licence = "MIT"
 upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/thumbnailers.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/thumbnailing.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/thumbnails.rs"
 licence = "MIT"
 
 [[file]]

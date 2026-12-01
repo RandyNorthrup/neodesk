@@ -323,7 +323,7 @@ def test_properties_fit_whatever_they_say(tmp_path: Path) -> None:
         )  # fmt: skip
 
         def window() -> dict[str, Any] | None:
-            return next((c for c in clients(nest) if c["title"] == "new.txt Properties"), None)
+            return next((c for c in clients(nest) if c["title"] == "Properties"), None)
 
         assert wait_for(lambda: window() is not None), clients(nest)
         found = window()

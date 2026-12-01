@@ -42,6 +42,8 @@ pub enum Change {
     Options,
     /// NeoDesk's look that File Explorer takes: its theme's accent (Q3) and the wallpaper (Q4).
     Look,
+    /// The sidebar beside the content shows names or only icons (`sidebar_expanded`, SB-02).
+    Sidebar,
 }
 
 /// What `[explorer] theme` asks for (SET-APP-01, THEME-02, Q2).
@@ -298,6 +300,20 @@ impl Services {
         the_rest.0.quick_access_widget_expanded = now.quick_access_widget_expanded;
         the_rest.0.drives_widget_expanded = now.drives_widget_expanded;
         the_rest.0.favorites_widget_expanded = now.favorites_widget_expanded;
+        // nor do the default columns' widths and order: a folder takes them when it is gone to, as in Files
+        the_rest.0.name_column_width = now.name_column_width;
+        the_rest.0.date_modified_column_width = now.date_modified_column_width;
+        the_rest.0.type_column_width = now.type_column_width;
+        the_rest.0.size_column_width = now.size_column_width;
+        the_rest.0.date_deleted_column_width = now.date_deleted_column_width;
+        the_rest.0.original_path_column_width = now.original_path_column_width;
+        the_rest.0.path_column_width = now.path_column_width;
+        the_rest.0.column_order.clone_from(&now.column_order);
+        // nor does the sidebar made compact or expanded: only the sidebars change
+        the_rest.0.sidebar_expanded = now.sidebar_expanded;
+        if before.sidebar_expanded != now.sidebar_expanded {
+            self.notify(Change::Sidebar);
+        }
         if sized(before) != sized(now) {
             self.notify(Change::Size);
         }
@@ -320,18 +336,24 @@ impl Services {
 
     /// Change a setting at once, in every window, and keep it in the config for the next start.
     pub fn set_option(&self, key: &str, value: &config::Value) {
+        self.set_options(&[(key, value.clone())]);
+    }
+
+    /// Change settings together (each window follows once), and keep them in the config for the next start.
+    pub fn set_options(&self, settings: &[(&str, config::Value)]) {
         let before = self.options().clone();
-        let changed = self.config.borrow().with_value("explorer", key, value); // the borrow ends here
-        match changed {
-            Ok(changed) => {
-                self.config.replace(changed);
-            }
-            Err(err) => {
-                glib::g_warning!("neodesk-explorer", "[explorer] {key}: {err}");
-                return;
+        let mut checked = self.config.borrow().clone();
+        for (key, value) in settings {
+            match checked.with_value("explorer", key, value) {
+                Ok(next) => checked = next,
+                Err(err) => {
+                    glib::g_warning!("neodesk-explorer", "[explorer] {key}: {err}");
+                    return;
+                }
             }
         }
-        self.remember(key, value);
+        self.config.replace(checked);
+        self.remember(settings);
         let now = self.options().clone();
         if before != now {
             self.options_changed(&before, &now);
@@ -417,11 +439,6 @@ impl Services {
         self.set_option("show_hidden_items", &config::Value::Bool(shown));
     }
 
-    /// Show dot files or not, remembered for the next start.
-    pub fn set_show_dot_files(&self, shown: bool) {
-        self.set_option("show_dot_files", &config::Value::Bool(shown));
-    }
-
     /// The Details size (`DetailsViewSize`), an index of `views::DETAILS_SIZES`: every window's.
     #[must_use]
     pub fn details_size(&self) -> usize {
@@ -457,7 +474,7 @@ impl Services {
             sections.0.push(name);
         }
         drop(sections);
-        self.remember(key, &config::Value::Bool(!folded));
+        self.remember(&[(key, config::Value::Bool(!folded))]);
         self.notify(Change::Pins);
     }
 
@@ -465,24 +482,28 @@ impl Services {
     pub fn hide_section(&self, name: &'static str) {
         let Some((_, _, key)) = SECTIONS.iter().find(|(n, _, _)| *n == name) else { return };
         self.sections.borrow_mut().1.push(name);
-        self.remember(key, &config::Value::Bool(false));
+        self.remember(&[(key, config::Value::Bool(false))]);
         self.notify(Change::Pins);
     }
 
     /// Keep a choice in the config's `[explorer]` (as it is on disk now: Settings may have changed the rest). A config
     /// that cannot be read is left as it is.
-    fn remember(&self, key: &str, value: &config::Value) {
-        let changed = self.config.borrow().with_value("explorer", key, value);
-        if let Ok(changed) = changed {
-            self.config.replace(changed);
+    fn remember(&self, settings: &[(&str, config::Value)]) {
+        for (key, value) in settings {
+            let changed = self.config.borrow().with_value("explorer", key, value);
+            if let Ok(changed) = changed {
+                self.config.replace(changed);
+            }
         }
         let path = self.dirs.config_file();
-        let kept = config::load(&path)
-            .and_then(|cfg| cfg.with_value("explorer", key, value))
-            .map_err(|err| err.to_string())
-            .and_then(|cfg| config::write(&cfg, &path).map_err(|err| err.to_string()));
+        let kept = config::load(&path).map_err(|err| err.to_string()).and_then(|mut cfg| {
+            for (key, value) in settings {
+                cfg = cfg.with_value("explorer", key, value).map_err(|err| format!("{key}: {err}"))?;
+            }
+            config::write(&cfg, &path).map_err(|err| err.to_string())
+        });
         if let Err(err) = kept {
-            glib::g_warning!("neodesk-explorer", "[explorer] {key} is not remembered: {err}");
+            glib::g_warning!("neodesk-explorer", "[explorer] settings are not remembered: {err}");
         }
     }
 

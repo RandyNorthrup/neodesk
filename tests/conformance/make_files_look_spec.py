@@ -43,8 +43,15 @@ SURFACES = {
         "src/Files.App/UserControls/Widgets/DrivesWidget.xaml",
         "src/Files.App/UserControls/Widgets/QuickAccessWidget.xaml",
     ),
-    "StatusCenter": ("src/Files.App/UserControls/StatusCenter/StatusCenter.xaml",),
-    "Properties": ("src/Files.App/Views/Properties/GeneralPage.xaml", "src/Files.App/Styles/PropertiesStyles.xaml"),
+    "StatusCenter": (
+        "src/Files.App/UserControls/StatusCenter/StatusCenter.xaml",
+        "src/Files.App/Styles/StatusCenterStyles.xaml",
+    ),
+    "Properties": (
+        "src/Files.App/Views/Properties/MainPropertiesPage.xaml",
+        "src/Files.App/Views/Properties/GeneralPage.xaml",
+        "src/Files.App/Styles/PropertiesStyles.xaml",
+    ),
     "Dialogs": ("src/Files.App/Dialogs/FilesystemOperationDialog.xaml", "src/Files.App/Dialogs/DynamicDialog.xaml"),
 }
 MSBUILD = "{http://schemas.microsoft.com/developer/msbuild/2003}"

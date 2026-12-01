@@ -4,12 +4,16 @@
 //! Listing a folder: GIO's enumeration read in chunks, so the first screen shows before a large folder is complete
 //! (AC-FILES-1-2; reports/files-spike-columnview.md). It runs on whatever thread calls it (File Explorer calls it on
 //! a worker) and stops at the next chunk once cancelled.
+//!
+//! An item of a local folder is hidden by what [`HiddenItems`] reads at that moment (the folder's `.hidden` and, on
+//! Windows' filesystems, the real attribute: decision Q12); elsewhere by what GIO's back end says.
 
 use gio::prelude::*;
 
 use std::time::{Duration, Instant};
 
 use crate::item::{Item, LIST_ATTRIBUTES};
+use crate::properties::HiddenItems;
 use crate::trash;
 
 /// After the first chunk, what has been read is handed over this often: each chunk is sorted in with what is there and
@@ -49,6 +53,14 @@ impl std::fmt::Display for ListError {
 
 impl std::error::Error for ListError {}
 
+/// `item` with the Hidden attribute `hidden` reads (a local folder's), as the item list shows it.
+fn hidden_by(mut item: Item, hidden: Option<&HiddenItems>) -> Item {
+    if let (Some(hidden), Some(path)) = (hidden, item.path.as_deref()) {
+        item.is_hidden = !item.is_dot && hidden.hides(path);
+    }
+    item
+}
+
 fn list_error(folder: &gio::File, err: &glib::Error) -> ListError {
     let what = folder.parse_name().to_string();
     match err.kind::<gio::IOErrorEnum>() {
@@ -78,8 +90,9 @@ pub fn list(
     let first = first.max(1);
     let mut batch = Vec::with_capacity(first);
     let mut sent = Instant::now();
+    let hidden = folder.path().map(|path| HiddenItems::of(&path));
     while let Some(info) = enumerator.next_file(Some(cancellable)).map_err(|err| list_error(folder, &err))? {
-        batch.push(Item::from_info(&enumerator.child(&info), &info));
+        batch.push(hidden_by(Item::from_info(&enumerator.child(&info), &info), hidden.as_ref()));
         if if total == 0 { batch.len() == first } else { sent.elapsed() >= LATER } {
             total += batch.len();
             chunk(std::mem::take(&mut batch));
@@ -102,7 +115,8 @@ pub fn item_at(file: &gio::File) -> Result<Item, ListError> {
     let info = file
         .query_info(LIST_ATTRIBUTES, gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
         .map_err(|err| list_error(file, &err))?;
-    Ok(Item::from_info(file, &info))
+    let hidden = file.parent().and_then(|folder| folder.path()).map(|folder| HiddenItems::of(&folder));
+    Ok(hidden_by(Item::from_info(file, &info), hidden.as_ref()))
 }
 
 #[cfg(test)]
@@ -158,5 +172,23 @@ mod tests {
         std::fs::write(dir.path().join("new.txt"), b"abc").unwrap();
         let item = item_at(&gio::File::for_path(dir.path().join("new.txt"))).unwrap();
         assert_eq!((item.name.as_str(), item.size), ("new.txt", 3));
+    }
+
+    #[test]
+    fn a_name_listed_a_moment_ago_is_hidden_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, b"").unwrap();
+        std::fs::write(dir.path().join(".b"), b"").unwrap();
+        assert!(!item_at(&gio::File::for_path(&file)).unwrap().is_hidden);
+        crate::properties::set_hidden(&file, true).unwrap();
+        // GLib's own answer would still be "not hidden" for seconds; the list reads the folder's list itself
+        assert!(item_at(&gio::File::for_path(&file)).unwrap().is_hidden);
+        let mut listed = Vec::new();
+        list(&gio::File::for_path(dir.path()), &gio::Cancellable::new(), 1, |c| listed.extend(c)).unwrap();
+        let hidden: Vec<(&str, bool, bool)> =
+            listed.iter().map(|i| (i.name.as_str(), i.is_hidden, i.is_dot)).filter(|i| i.0 != ".hidden").collect();
+        assert!(hidden.contains(&("a.txt", true, false)), "{hidden:?}");
+        assert!(hidden.contains(&(".b", false, true)), "a dot file is a dot file, not hidden: {hidden:?}");
     }
 }

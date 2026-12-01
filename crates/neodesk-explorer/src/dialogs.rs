@@ -45,6 +45,21 @@ fn dialog(
     buttons: &[(&str, bool)],
     done: impl Fn(Option<usize>) + 'static,
 ) -> gtk::Window {
+    staying(parent, title, body, buttons, move |pressed| {
+        done(pressed);
+        true
+    })
+}
+
+/// A dialog as [`dialog`] makes it, which a button closes only when the callback says so (Windows' Format dialog
+/// stays while its Start is asked about).
+pub fn staying(
+    parent: &gtk::Window,
+    title: &str,
+    body: &gtk::Widget,
+    buttons: &[(&str, bool)],
+    done: impl Fn(Option<usize>) -> bool + 'static,
+) -> gtk::Window {
     let window = gtk::Window::builder().transient_for(parent).modal(true).title(title).build();
     for class in parent.css_classes() {
         if class.starts_with("fluent-") {
@@ -54,13 +69,13 @@ fn dialog(
     fill(window, title, body, buttons, done)
 }
 
-/// Make `window` a dialog (see [`dialog`]) and show it.
+/// Make `window` a dialog (see [`staying`]) and show it.
 fn fill(
     window: gtk::Window,
     title: &str,
     body: &gtk::Widget,
     buttons: &[(&str, bool)],
-    done: impl Fn(Option<usize>) + 'static,
+    done: impl Fn(Option<usize>) -> bool + 'static,
 ) -> gtk::Window {
     window.set_resizable(false); // its own size (a tiling compositor floats a window that has only one)
     window.add_css_class("explorer-dialog");
@@ -90,9 +105,10 @@ fn fill(
         }
         let (done, answered, closing) = (Rc::clone(&done), Rc::clone(&answered), window.downgrade());
         button.connect_clicked(move |_| {
-            answered.replace(true);
-            done(Some(index));
-            if let Some(window) = closing.upgrade() {
+            if done(Some(index))
+                && let Some(window) = closing.upgrade()
+            {
+                answered.replace(true);
                 window.close();
             }
         });
@@ -301,6 +317,17 @@ pub fn ask(parent: &gtk::Window, title: &str, question: &str, done: impl Fn(bool
     body.set_xalign(0.0);
     dialog(parent, title, body.upcast_ref(), &[(strings::NO, false), (strings::YES, true)], move |pressed| {
         done(pressed == Some(1));
+    });
+}
+
+/// A question with `ok` (the default) and Cancel, as a Windows message box asks it; the callback gets whether `ok`
+/// was pressed.
+pub fn confirm(parent: &gtk::Window, title: &str, question: &str, ok: &str, done: impl Fn(bool) + 'static) {
+    let body = gtk::Label::new(Some(question));
+    wraps(&body);
+    body.set_xalign(0.0);
+    dialog(parent, title, body.upcast_ref(), &[(ok, true), (strings::CANCEL, false)], move |pressed| {
+        done(pressed == Some(0));
     });
 }
 
@@ -525,7 +552,7 @@ pub fn tell_alone(app: &gtk::Application, palette: Palette, title: &str, message
     let window = gtk::Window::builder().application(app).title(title).build();
     window.add_css_class(palette.class());
     let body = message_body(message);
-    let window = fill(window, title, body.upcast_ref(), &[(strings::OK, true)], |_| {});
+    let window = fill(window, title, body.upcast_ref(), &[(strings::OK, true)], |_| true);
     Message { window: window.downgrade(), body: body.downgrade() }
 }
 

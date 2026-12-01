@@ -163,7 +163,7 @@ def test_every_control_is_named_and_nothing_says_files(tmp_path: Path) -> None:
         assert explorer.wait(lambda: any(t.endswith("Properties") for t in explorer.titles()))
         wrong += unnamed(explorer, "Properties")
         said = sorted({str(n["name"]) for n in explorer.shell.tree() if n["role"] == "label"})
-        assert explorer.wait(lambda: explorer.has("Type: Plain Text Document (.txt)")), f"a value's name: {said}"
+        assert explorer.wait(lambda: explorer.has("Type: Plain Text Document")), f"a value's name: {said}"
         explorer.key("Escape")
         assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
         # the clash dialog, and then its job in the status center
@@ -207,33 +207,44 @@ def test_every_control_is_named_and_nothing_says_files(tmp_path: Path) -> None:
 
 
 def test_the_palette_and_hidden_items_are_remembered(tmp_path: Path) -> None:
-    """Chosen once, they are there after a restart (Settings, later, sets the same ``[explorer]``)."""
+    """Chosen once, they are there after a restart (Settings, later, sets the same ``[explorer]``).
+
+    The Layout flyout's switches are Files' "Hidden items" and "File extensions" (TB-06, the owner's choice of
+    2026-11-29; "Show dot files" is in Settings only).
+    """
 
     def hidden(home: Path) -> None:
         (home / "Documents" / ".hidden").write_text("secret.txt\n", encoding="utf-8")
         (home / "Documents" / "secret.txt").write_text("x", encoding="utf-8")
-        (home / "Documents" / ".dotted").write_text("x", encoding="utf-8")
 
     def documents(explorer: Explorer) -> None:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
-        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        assert explorer.wait(lambda: row(explorer, "report") is not None)
+
+    def names(explorer: Explorer) -> list[str]:
+        return [
+            str(n["name"]).split(",")[0]
+            for n in explorer.shell.tree()
+            if n["showing"] and n["role"] in explorer_driver.ROW_ROLES
+        ]
 
     config = Path(".config") / "neodesk" / "config.toml"
     with running(tmp_path, prepare=hidden) as explorer:
         documents(explorer)
         assert row(explorer, "secret.txt") is None
-        assert row(explorer, ".dotted") is None
         explorer.key("h", "ctrl")
         assert explorer.wait(lambda: row(explorer, "secret.txt") is not None)
         explorer.key("t", "ctrl-alt")
         assert explorer.wait(lambda: shows(explorer, "fluent-light"))
         assert explorer.act("Layout")  # the Layout flyout's toggles (Toolbar.xaml's ToggleSwitches)
-        assert explorer.wait(lambda: explorer.has("Show dot files", "switch"))
-        assert explorer.act("Show dot files", "switch")
-        assert explorer.wait(lambda: row(explorer, ".dotted") is not None)
+        assert explorer.wait(lambda: explorer.has("File extensions", "switch"))
+        assert explorer.act("File extensions", "switch")
+        assert explorer.wait(lambda: "report" in names(explorer) and "report.txt" not in names(explorer)), names(
+            explorer
+        )
         kept = tomllib.loads((explorer.home / config).read_text(encoding="utf-8"))["explorer"]
-        chosen = {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
+        chosen = {"theme": "light", "show_hidden_items": True, "show_file_extensions": False}
         assert {key: kept[key] for key in chosen} == chosen
         home = explorer.home
     again = tmp_path / "again"
@@ -242,10 +253,10 @@ def test_the_palette_and_hidden_items_are_remembered(tmp_path: Path) -> None:
     with running(again, prepare=hidden) as explorer:
         assert explorer.wait(lambda: shows(explorer, "fluent-light"))
         documents(explorer)
-        assert row(explorer, "secret.txt") is not None
-        assert row(explorer, ".dotted") is not None
+        assert row(explorer, "secret") is not None
+        assert "report" in names(explorer), "extensions stay hidden"
         explorer.key("h", "ctrl")
-        assert explorer.wait(lambda: row(explorer, "secret.txt") is None), "the switch starts where it was left: on"
+        assert explorer.wait(lambda: row(explorer, "secret") is None), "the switch starts where it was left: on"
 
 
 @pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
@@ -331,7 +342,11 @@ def test_the_file_list_has_the_keyboard_after_going_somewhere(tmp_path: Path, wa
 
 
 def test_the_sidebar_opens_over_a_narrow_window(tmp_path: Path) -> None:
-    """Files' Minimal sidebar (below 641): a button shows it over the content, with the keyboard, until it is used."""
+    """Files' Minimal sidebar (below 641): a button shows it over the content, with the keyboard, until it is closed.
+
+    It stays open while it is used; only the button or a press beside it closes it (no Escape and no Ctrl+B, as in
+    Files' SidebarView and ToggleSidebarAction).
+    """
 
     def sidebar(explorer: Explorer) -> bool:
         return shows(explorer, "explorer-sidebar-floating")
@@ -340,56 +355,54 @@ def test_the_sidebar_opens_over_a_narrow_window(tmp_path: Path) -> None:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert not shows(explorer, "explorer-sidebar-pane")
+        explorer.key("b", "ctrl")
+        time.sleep(FOCUS_SETTLES_S)
+        assert not sidebar(explorer), "Ctrl+B is not offered while the sidebar is Minimal"
         assert explorer.act("Toggle the sidebar")
         assert explorer.wait(lambda: sidebar(explorer)), "the button opens it"
         assert explorer.wait(lambda: focused(explorer)[0] == "list item"), "with the keyboard"
-        for close in ("Escape", "the button", "Ctrl+B"):
-            if close == "Escape":
-                explorer.key("Escape")
-            elif close == "the button":
-                assert explorer.act("Toggle the sidebar")
-            else:
-                explorer.key("b", "ctrl")
-            assert explorer.wait(lambda: not sidebar(explorer)), f"{close} closes it"
-            explorer.key("b", "ctrl")
-            assert explorer.wait(lambda: sidebar(explorer)), "Ctrl+B opens it"
+        explorer.key("Escape")
+        time.sleep(FOCUS_SETTLES_S)
+        assert sidebar(explorer), "Escape does not close it"
+        assert explorer.act("Toggle the sidebar")
+        assert explorer.wait(lambda: not sidebar(explorer)), "the button closes it"
+        assert explorer.act("Toggle the sidebar")
+        assert explorer.wait(lambda: focused(explorer)[0] == "list item")
         for _ in range(MENU_ITEMS):
             if focused(explorer)[1] == "Music":
                 break
             explorer.key("Down")
         explorer.key("Return")
         wait_title(explorer, "Music")
-        assert explorer.wait(lambda: not sidebar(explorer)), "choosing closes it"
-        assert explorer.wait(lambda: row(explorer, "a.txt") is not None)
         time.sleep(FOCUS_SETTLES_S)
-        explorer.key("Down")
-        assert explorer.wait(lambda: any(r.startswith("a.txt") for r in explorer.selected_rows()))
+        assert sidebar(explorer), "choosing an item leaves it open"
         # a click beside it closes it, and does nothing else
-        explorer.key("b", "ctrl")
-        assert explorer.wait(lambda: sidebar(explorer))
         wide, high = shell_driver.SCREEN  # the test pointer's range, on this smaller screen
         explorer.shell.click(450 * wide / 500, 500 * high / 780)
         assert explorer.wait(lambda: not sidebar(explorer)), "a click beside it closes it"
+        assert window_titled(explorer, "Music")
 
 
-def test_a_sidebar_hidden_by_the_user_stays_hidden(tmp_path: Path) -> None:
-    """Ctrl+B hides it; a window made narrow and wide again has it as the user left it."""
+def test_a_sidebar_made_compact_by_the_user_stays_compact(tmp_path: Path) -> None:
+    """Ctrl+B makes it compact and expanded again; a window made narrow and wide again has it as the user left it."""
     with running(tmp_path) as explorer:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert shows(explorer, "explorer-sidebar-pane")
-        for shown in (False, True):
+        assert not shows(explorer, "explorer-sidebar-compact")
+        for compact in (True, False):
             explorer.key("b", "ctrl")
-            toggled = explorer.wait(lambda shown=shown: shows(explorer, "explorer-sidebar-pane") == shown)  # type: ignore[misc]
-            assert toggled, "Ctrl+B shows and hides it"
+            toggled = explorer.wait(lambda compact=compact: shows(explorer, "explorer-sidebar-compact") == compact)  # type: ignore[misc]
+            assert toggled, "Ctrl+B switches Expanded and Compact"
             explorer.shell.resize_screen(500, 800)
             assert explorer.wait(lambda: explorer.has("Toggle the sidebar"))
             assert explorer.wait(lambda: not shows(explorer, "explorer-sidebar-pane"))
             explorer.shell.resize_screen(1280, 800)
             assert explorer.wait(lambda: not explorer.has("Toggle the sidebar"))
+            assert explorer.wait(lambda: shows(explorer, "explorer-sidebar-pane"))
             time.sleep(FOCUS_SETTLES_S)
-            kept = shows(explorer, "explorer-sidebar-pane") == shown
-            assert kept, f"it was left {'shown' if shown else 'hidden'}, and is not any more"
+            kept = shows(explorer, "explorer-sidebar-compact") == compact
+            assert kept, f"it was left {'compact' if compact else 'expanded'}, and is not any more"
 
 
 def test_a_window_opened_on_home_has_the_keyboard(tmp_path: Path) -> None:
@@ -470,10 +483,10 @@ def test_dates_stay_true_while_they_are_shown(tmp_path: Path) -> None:
         assert kept, f"{time.time() - made:.1f} s old, the rows say {ages(explorer, window)}"
         select(explorer, "a.txt")
         explorer.key("Return", "alt")
-        assert explorer.wait(lambda: "a.txt Properties" in explorer.titles())
-        first = ages(explorer, "a.txt Properties")
+        assert explorer.wait(lambda: "Properties" in explorer.titles())  # Files' title (FilePropertiesHelpers)
+        first = ages(explorer, "Properties")
         time.sleep(WATCHED_S)
-        later = ages(explorer, "a.txt Properties")
+        later = ages(explorer, "Properties")
         older = [b - a for a, b in zip(first, later, strict=True)]
         assert older, "it says the dates"
         assert min(older) >= WATCHED_S - 1, f"Properties said {first}, and {WATCHED_S:g} s later {later}"
@@ -741,9 +754,9 @@ def test_sorting_and_the_window_from_the_keyboard(tmp_path: Path) -> None:
         select(explorer, "report")
         explorer.key("Left", "alt")
         wait_title(explorer, "Documents")
-        # Ctrl+B hides the sidebar, Ctrl+N opens a window, Ctrl+Z after Delete puts the file back (Core's own keys)
+        # Ctrl+B makes the sidebar compact, Ctrl+N opens a window, Ctrl+Z after Delete puts the file back (Core's keys)
         explorer.key("b", "ctrl")
-        assert explorer.wait(lambda: not shows(explorer, "explorer-sidebar"))
+        assert explorer.wait(lambda: shows(explorer, "explorer-sidebar-compact"))
         explorer.key("n", "ctrl")
         assert explorer.wait(lambda: len(explorer.titles()) == 2)
         button("Maximize")
@@ -804,7 +817,7 @@ def test_core_actions_work_from_the_keyboard(tmp_path: Path) -> None:
         # Alt+Enter: Properties
         select(explorer, "notes")
         explorer.key("Return", "alt")
-        assert explorer.wait(lambda: any(t == "notes.md Properties" for t in explorer.titles()))
+        assert explorer.wait(lambda: "Properties" in explorer.titles())
         explorer.key("Escape")
         assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
 

@@ -9,7 +9,10 @@
 //! `crates/neodesk-explorer/PROVENANCE.toml` lists them and `tests/explorer_provenance.py` checks them.
 
 pub mod address;
+pub mod attributes;
 pub mod calendar;
+pub mod cleanup;
+pub mod columns;
 pub mod copy;
 pub mod culture;
 pub mod dates;
@@ -17,7 +20,9 @@ pub mod dotnet_collation;
 pub mod dotnet_format;
 pub mod drive_letters;
 pub mod drives;
+pub mod drop;
 pub mod filesystems;
+pub mod format;
 pub mod grouping;
 pub mod history;
 pub mod item;
@@ -32,8 +37,12 @@ pub mod options;
 pub mod pins;
 pub mod properties;
 pub mod search;
+pub mod sidebar_mode;
 pub mod size;
 pub mod sorting;
 pub mod suggestions;
+pub mod thumbnailers;
+pub mod thumbnailing;
+pub mod thumbnails;
 pub mod trash;
 pub mod workers;

@@ -326,6 +326,7 @@ impl Omnibar {
         on_step: &StepClick,
         on_chevron: &ChevronClick,
         on_root: impl Fn(&gtk::Widget) + 'static,
+        each_step: &dyn Fn(usize, &gtk::Widget),
     ) {
         while let Some(child) = self.crumbs.first_child() {
             self.crumbs.remove(&child);
@@ -372,6 +373,7 @@ impl Omnibar {
             step.set_valign(gtk::Align::Center);
             let go = Rc::clone(on_step);
             step.connect_clicked(move |_| go(index));
+            each_step(index, step.upcast_ref());
             steps.borrow_mut().push(step.clone().upcast());
             self.crumbs.append(&step);
             let chevron = icon_button("glyph.chevron", name, None);
@@ -426,7 +428,10 @@ impl NavBar {
         let forward = icon_button("NavForward", strings::FORWARD, Some("win.forward"));
         let up = icon_button("NavUp", strings::UP, Some("win.up"));
         let refresh = icon_button("Refresh", strings::REFRESH, Some("win.refresh"));
-        let sidebar = gtk::ToggleButton::builder().icon_name(icons::name("PanelLeft")).visible(false).build();
+        // `SidebarPaneToggleButton`: the GlobalNavigationButton glyph, first in the bar, in a window narrower than 641
+        let sidebar =
+            gtk::ToggleButton::builder().icon_name(icons::name("glyph.globalnavigation")).visible(false).build();
+        sidebar.add_css_class("explorer-pane-toggle");
         sidebar.set_valign(gtk::Align::Center);
         sidebar.set_tooltip_text(Some(strings::TOGGLE_SIDEBAR));
         sidebar.update_property(&[gtk::accessible::Property::Label(strings::TOGGLE_SIDEBAR)]);

@@ -617,6 +617,11 @@
    "size": "16",
    "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
   },
+  "explorer-glyph-cancel-symbolic.svg": {
+   "role": "cancel",
+   "size": "16",
+   "source": "assets/Dismiss/SVG/ic_fluent_dismiss_16_regular.svg"
+  },
   "explorer-glyph-caretup-symbolic.svg": {
    "role": "caretup",
    "size": "12",
@@ -651,6 +656,11 @@
    "role": "folder",
    "size": "16",
    "source": "assets/Folder/SVG/ic_fluent_folder_16_regular.svg"
+  },
+  "explorer-glyph-globalnavigation-symbolic.svg": {
+   "role": "globalnavigation",
+   "size": "16",
+   "source": "assets/Line Horizontal 3/SVG/ic_fluent_line_horizontal_3_16_regular.svg"
   },
   "explorer-glyph-more-symbolic.svg": {
    "role": "more",
@@ -1990,6 +2000,36 @@
    "key": "App.ThemedIcons.PasteShortcut",
    "size": "16",
    "source": "src/Files.App.Controls/ThemedIcon/Styles/Icons.Common.xaml"
+  },
+  "explorer-pathicon-actioncopy-symbolic.svg": {
+   "key": "App.Theme.PathIcon.ActionCopy",
+   "size": "16",
+   "source": "src/Files.App/Styles/PathIcons.xaml"
+  },
+  "explorer-pathicon-actiondelete-symbolic.svg": {
+   "key": "App.Theme.PathIcon.ActionDelete",
+   "size": "16",
+   "source": "src/Files.App/Styles/PathIcons.xaml"
+  },
+  "explorer-pathicon-actioninfo-symbolic.svg": {
+   "key": "App.Theme.PathIcon.ActionInfo",
+   "size": "16",
+   "source": "src/Files.App/Styles/PathIcons.xaml"
+  },
+  "explorer-pathicon-actionmove-symbolic.svg": {
+   "key": "App.Theme.PathIcon.ActionMove",
+   "size": "16",
+   "source": "src/Files.App/Styles/PathIcons.xaml"
+  },
+  "explorer-pathicon-actionsuccess-symbolic.svg": {
+   "key": "App.Theme.PathIcon.ActionSuccess",
+   "size": "16",
+   "source": "src/Files.App/Styles/PathIcons.xaml"
+  },
+  "explorer-pathicon-webasset-symbolic.svg": {
+   "key": "App.Theme.PathIcon.WebAsset",
+   "size": "20",
+   "source": "src/Files.App/Styles/PathIcons.xaml"
   },
   "explorer-properties-certificates-filled-symbolic.svg": {
    "drawing": "FilledIconData",

@@ -51,6 +51,22 @@ def batch(home: Path) -> None:
     (home / "Documents" / "dest" / "file-001.txt").write_text("already here\n", encoding="utf-8")
 
 
+CANNOT_BE_DONE = "This action cannot be done"  # resw ErrorDialogThisActionCannotBeDone
+
+
+def failure_told(explorer: Explorer, words: str) -> bool:
+    """Whether the failure dialog is open saying ``words``."""
+    return CANNOT_BE_DONE in explorer.titles() and any(
+        words in str(n["name"]) and n["showing"] for n in explorer.shell.tree()
+    )
+
+
+def says_all(explorer: Explorer, words: tuple[str, ...]) -> bool:
+    """Whether every one of ``words`` is in a showing node, in one reading of the tree."""
+    names = [str(n["name"]) for n in explorer.shell.tree() if n["showing"]]
+    return all(any(w in name for name in names) for w in words)
+
+
 def status_center_says(explorer: Explorer, words: str) -> bool:
     if not explorer.has("Clear completed"):
         explorer.act("Status center")
@@ -172,7 +188,8 @@ def test_two_gigabytes_in_five_thousand_files_are_copied_whole(tmp_path: Path) -
         dest = documents / "dest"
         assert explorer.wait(lambda: len(list(dest.iterdir())) == LOAD_FILES, COPY_TIMEOUT_S)
         assert explorer.wait(lambda: status_center_says(explorer, f'Copied {LOAD_FILES:,} items to "dest"'))
-        assert status_center_says(explorer, "1.91 GiB of 1.91 GiB processed"), "all 2 GB (1.91 GiB) were processed"
+        # a finished card shows only its icon, header and Clear (StatusCenter.xaml: the progress panel is shown
+        # while the job runs), so the whole 2 GB is checked on disk
         assert all(p.stat().st_size == LOAD_FILE_BYTES for p in dest.iterdir())
 
 
@@ -195,9 +212,13 @@ def test_a_cancelled_copy_leaves_no_part_of_a_file(tmp_path: Path) -> None:
         explorer.key("v", "ctrl")
         try:
             assert explorer.wait(lambda: status_center_says(explorer, 'Copying 1 item to "dest"'), COPY_TIMEOUT_S)
-            assert explorer.wait(lambda: status_center_says(explorer, "processed")), "progress is shown"
-            assert explorer.wait(lambda: status_center_says(explorer, "Speed: ")), "the speed is shown"
-            assert explorer.act("Cancel")
+            # the card's chevron shows the speed graph (StatusCenter.xaml); /tmp's quota is reached within seconds
+            # of this copy, so the progress and the speed are read together and the copy is cancelled at once
+            assert explorer.act("Speed graph")
+            assert explorer.wait(lambda: says_all(explorer, ("processed", "Speed:"))), "progress and speed are shown"
+            assert explorer.act("More options...")  # its menu's Cancel (StatusCenter.xaml's MoreOptionsButton)
+            assert explorer.wait(lambda: explorer.has("Cancel", "menu item"))
+            assert explorer.act("Cancel", "menu item")
             canceled = 'Canceled copying 1 item to "dest"'
             assert explorer.wait(lambda: status_center_says(explorer, canceled), COPY_TIMEOUT_S)
             assert list((documents / "dest").iterdir()) == [], "neither the file nor its temporary part is left"
@@ -244,16 +265,17 @@ def test_gvfs_going_away_leaves_a_message_and_a_working_window(tmp_path: Path) -
         assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the window still works"
 
 
-def on_a_stick(stick: Path, pull: Path) -> list[str]:
+def on_a_stick(stick: Path, pull: Path, then: str = "") -> list[str]:
     """File Explorer in a mount namespace where ``stick`` is a slow USB stick, pulled out once ``pull`` is there.
 
     The stick is ``fuse_stick.py`` in the user's own namespace (no root). File Explorer runs as the user, on the
-    session's buses and display.
+    session's buses and display. ``then`` is shell run once the stick is there, before File Explorer (``$2``: the
+    stick): only that namespace may use the stick.
     """
     script = (
         '"$0" "$1" "$2" "$3" "$3.ready" & '
         'n=0; while [ ! -e "$3.ready" ]; do [ $n -lt 600 ] || exit 1; sleep 0.05; n=$((n + 1)); done; '
-        'exec "$4" --user --map-user=$5 --map-group=$6 "$7" --open'
+        f'{then}exec "$4" --user --map-user=$5 --map-group=$6 "$7" --open'
     )
     return [
         UNSHARE, "--user", "--map-root-user", "--mount", "sh", "-c", script,
@@ -372,10 +394,14 @@ def test_a_drive_pulled_during_a_copy_is_told(tmp_path: Path, payload: Callable[
         assert explorer.wait(lambda: status_center_says(explorer, 'Copying 1 item to "stick"'), COPY_TIMEOUT_S)
         assert explorer.wait(lambda: status_center_says(explorer, "processed"))
         pull.touch()
+        # the card has Files' failed header only; what went wrong is told in a dialog (jobs.rs: tell_failure)
         told = "stick is no longer available"
-        assert explorer.wait(lambda: status_center_says(explorer, told), DIALOG_TIMEOUT_S), "; ".join(
+        assert explorer.wait(lambda: failure_told(explorer, told), DIALOG_TIMEOUT_S), "; ".join(
             str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "label"
         )
+        explorer.key("Return")
+        assert explorer.wait(lambda: CANNOT_BE_DONE not in explorer.titles())
+        assert explorer.wait(lambda: status_center_says(explorer, 'Error copying 1 item to "stick"'))
         assert not status_center_says(explorer, 'Copying 1 item to "stick"'), "the job ended"
         assert explorer.request("ping") == {"ok": True}
         assert not stick.exists(), "nothing is written where the drive was"
@@ -418,7 +444,11 @@ def test_gvfs_killed_during_a_copy_leaves_the_copy_and_the_window_working(tmp_pa
         assert explorer.has(ring), "the button shows that something runs"
         assert explorer.request("ping") == {"ok": True}
         assert explorer.wait(lambda: status_center_says(explorer, copied), COPY_TIMEOUT_S), "the copy went on"
-        assert explorer.wait(lambda: not explorer.has(ring)), "the ring goes with the job"
+        explorer.key("Escape")
+        assert explorer.wait(lambda: not explorer.has("Clear completed"))
+        assert explorer.has(ring), "the ring stays until the status center is opened (ShowProgressRing)"
+        assert explorer.act("Status center")
+        assert explorer.wait(lambda: not explorer.has(ring)), "opened with nothing running or failed: the icon"
         explorer.key("Escape")
         explorer.go("Recycle Bin")
         told = "The Recycle Bin is not available"
@@ -468,8 +498,10 @@ def test_a_full_drive_stops_the_copy_with_windows_message(tmp_path: Path) -> Non
         explorer.go(stick)
         wait_title(explorer, "stick")
         explorer.key("v", "ctrl")
-        assert explorer.wait(lambda: status_center_says(explorer, "There is not enough space"), COPY_TIMEOUT_S)
+        told = "There is not enough space"
+        assert explorer.wait(lambda: failure_told(explorer, told), COPY_TIMEOUT_S)
         assert explorer.request("ping") == {"ok": True}
-        explorer.key("Escape")  # the status center closes
+        explorer.key("Return")  # the message's OK
+        assert explorer.wait(lambda: CANNOT_BE_DONE not in explorer.titles())
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")

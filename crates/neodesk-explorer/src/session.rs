@@ -146,6 +146,21 @@ pub fn startup(options: &ExplorerConfig, state_home: &Path) -> (Vec<Place>, usiz
     }
 }
 
+/// The last session's tabs to keep as closed tabs (Ctrl+Shift+T reopens them) when the window opened with nothing
+/// given does not show them (`MainPageViewModel.OnNavigatedToAsync`: `PushRecentTab(LastSessionTabList)` unless
+/// "Continue where you left off").
+#[must_use]
+pub fn reopenable(options: &ExplorerConfig, state_home: &Path) -> Vec<Place> {
+    if options.startup == "continue" {
+        return Vec::new();
+    }
+    std::fs::read_to_string(file(state_home))
+        .ok()
+        .and_then(|text| parse(&text))
+        .map(|(places, _)| places)
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +228,18 @@ mod tests {
         assert_eq!(startup(&options, state.path()), (vec![Place::Home, Place::path(Path::new("/srv"))], 0));
         options.startup_pages.clear();
         assert_eq!(startup(&options, state.path()), (vec![Place::Home], 0), "no page chosen: Home");
+    }
+
+    #[test]
+    fn the_last_session_is_reopenable_unless_it_is_continued() {
+        let state = tempfile::tempdir().unwrap();
+        let mut options = ExplorerConfig { startup: "new-tab".to_owned(), ..ExplorerConfig::default() };
+        assert_eq!(reopenable(&options, state.path()), [], "no session yet");
+        save(state.path(), &[Place::Settings, Place::Home], 1);
+        assert_eq!(reopenable(&options, state.path()), [Place::Settings, Place::Home], "every tab, in order");
+        options.startup = "pages".to_owned();
+        assert_eq!(reopenable(&options, state.path()), [Place::Settings, Place::Home]);
+        options.startup = "continue".to_owned();
+        assert_eq!(reopenable(&options, state.path()), [], "shown, not kept as closed");
     }
 }

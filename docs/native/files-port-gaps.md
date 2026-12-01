@@ -10,9 +10,10 @@ owner's screen. The switch-over (`neodesk migrate --explorer`) waits until none 
 - Operations: OPS-16 (no drag and drop), OPS-18 (programs do not run), OPS-01 (paste into the selected folder), OPS-04
   (confirmation policy), OPS-09/KEY-06, OPS-12 (Windows' name rules on every drive; only FAT, exFAT and NTFS should),
   OPS-14, OPS-22 (fixed to kitty, not the default terminal).
-- Views: VIEW-17 (selection, rubber band), VIEW-18 (no rename by click), VIEW-19, VIEW-12 (cached thumbnails only),
-  VIEW-02/05 (one size each), VIEW-08/KEY-25, VIEW-09 (layout per folder), VIEW-25 (no arrow drawn), COL-03, COL-04
-  (named "Original path"), SORT-05, STAT-01, STAT-04.
+- Views: VIEW-17 (selection, rubber band), VIEW-18 (no rename by click), VIEW-19, VIEW-12 (made in bubblewrap now;
+  videos wait for `ffmpegthumbnailer`, Q14; not yet seen on the owner's screen), VIEW-02/05 (one size each),
+  VIEW-08/KEY-25, VIEW-09 (layout per folder), VIEW-25 (no arrow drawn), COL-03, COL-04 (named "Original path"),
+  SORT-05, STAT-01, STAT-04.
 - Menus: CTX-02 lacks Paste and Open in Terminal; Cut, Copy, Rename, Delete and Properties are rows, where Files has
   its primary row of icons (`IsPrimary`); TB-01/KEY-10 (thin New menu), TB-04/06 (no check marks, no size slider).
 - Sidebar and Home: SB-02, SB-04 (no reordering), SB-05 (the Recycle Bin cannot be unpinned), SB-12, SB-13, HOME-01,
@@ -20,9 +21,8 @@ owner's screen. The switch-over (`neodesk migrate --explorer`) waits until none 
   stretch and go 12 in a row (Files: `ItemsStretch=Fill`, 6).
 - Navigation and windows: NAV-05 (no suggestions or history), WIN-08 (session restore), WIN-02/Q17 (dock and switcher
   cannot bring a minimised window back), WIN-03 (opens a window, not a tab), KEY-20.
-- Properties: PROP-01/02 (no pages, the name cannot be changed, OK instead of Save, OK on a mixed selection clears the
-  attributes), PROP-03/Q12 (no real Hidden attribute), PROP-04 (no Clean up or Format, a bar instead of a chart);
-  DRV-01 (Eject where it does nothing).
+- Properties: PROP-01/02, PROP-03/Q12, PROP-04 (built and tested in the test session on 2026-11-29, not yet seen on
+  the owner's screen: see below); DRV-01 (Eject where it does nothing).
 - Pictures Files shows and this does not: EmptySidebar, EmptyShelf, `error.png`, `ExtensionIcon`, `FolderIcon.png`.
 
 ## Round 5B: Settings and look
@@ -58,6 +58,155 @@ is struck):
   C++ (not in the fetched sources) and are not built. Mica on a second monitor is tested by its arithmetic only (no
   two-monitor nested Hyprland yet).
 
+Properties' work (2026-11-29, agent; tested in the test session, not yet seen on the owner's screen, so nothing above is
+struck):
+
+- Built and tested: PROP-01 (Files' window: the title row with Back, the page list, the page on its card, Save and
+  Cancel; Save applies the page and closes), PROP-02 (the name changed by Save through OPS-12's rules, Files' invalid
+  name message; "More details"; the count under the name), PROP-03/Q12 (tri-state Read-only and Hidden written only when
+  changed to a decided value; Hidden is FAT's and exFAT's attribute through the kernel's FAT ioctls and NTFS's through
+  `system.ntfs_attrib`, elsewhere the folder's `.hidden`, which the list now reads itself), PROP-04 (the drive's ring
+  and legend with Bytes flyouts, "Cleanup your drive contents", "Format drive"; the drive's label set by Save through
+  udisks2), OPS-38's dialog (refuses the system drive and any drive holding a system place, the home or swap; asks
+  naming the drive; udisks2 `Block.Format` with polkit) and OPS-39's Disk Cleanup for one drive (its Recycle Bin,
+  thumbnails, week-old temporary files, the cache; the user's own files only).
+- Not built: the pages other than General (Security PROP-11, Hashes PROP-14, Details PROP-10, Customization PROP-12,
+  Shortcut PROP-08, Library PROP-09: optional rows of later phases), so Back stays disabled; Compress contents
+  (PROP-06). OPS-39's old Downloads and package cache (the package cache needs `neodesk-helper`).
+- Not testable here: the real attribute on a FAT, exFAT or NTFS drive (mounting one needs root; the unit tests check
+  the ioctl numbers, the bit, and that a Linux filesystem says "no attribute" rather than failing); udisks2 itself
+  (the test session has no system bus: the `Block.Format` and `ResolveDevice` arguments are unit tests, and the dialog
+  is tested up to the call); whether exFAT's kernel driver answers the FAT ioctls (if not, `.hidden` is used there).
+- Needs packages for Format: `dosfstools` (FAT32) and `ntfs-3g` (NTFS) are not installed; exFAT and ext4 are.
+
+COL-03's work (2026-11-30, agent; tested in the test session, not yet seen on the owner's screen, so nothing above is
+struck):
+
+- Built and tested (`tests/ui/test_explorer_round6.py`, both palettes): every column the place has is made in the
+  folder's order and shown or hidden; the header's menu (`HeaderGridMenuFlyout`: "Size all columns to fit", a check
+  item per column but Name, "Set as default"); a divider dragged stops at Files' 50 and 800 (Name 1000, Path and
+  Original path 500); a double click on a divider fits the column by `ResizeColumnToFit`; a header dragged to another
+  place moves its column and does not sort; a click on a title sorts, the other way at a second click; each folder
+  keeps its columns' order, widths and hidden ones (or Settings' defaults, under "sync folder preferences");
+  "Set as default" writes the defaults, a hidden column's width left as it was (`LayoutSettingsService`).
+- A workaround, for a GTK 4.24 defect: GTK's column title claims every press (`click_pressed_cb` is one call to
+  `gtk_gesture_set_state (…, CLAIMED)`; read from the GTK 4.24.1 debug information), which denies the header's own
+  drag before it can move a column, so no column of any GTK 4.24 column view can be dragged elsewhere while its title
+  takes clicks. Seen in the test session: the header's drag began, the title claimed at the press, the drag was
+  denied before the first motion. `views.rs` turns the title's own click off and sorts at the release with a click
+  that claims nothing (`titles_sort_on_click`). To be dropped once GTK no longer claims at the press.
+- Different from Files: the Icon column is part of the Name cell here, so the icon moves with Name when Name is
+  dragged elsewhere; "More" (columns of other properties) is COL-07's, an optional row.
+
+SB-02's work (2026-12-01, agent; tested in the test session, not yet seen on the owner's screen, so nothing above is
+struck):
+
+- Built and tested (`tests/ui/test_explorer_round6.py`, both palettes; `neodesk-explorer-core`'s `sidebar_mode`):
+  Files' three display modes. From 641 px the sidebar is Expanded or Compact as the user chose (`[explorer]
+  sidebar_expanded`, Files' `IsSidebarOpen`); Ctrl+B and a double click on the divider switch them
+  (`ToggleSidebarAction`, `SidebarResizer_DoubleTapped`), the divider dragged below 200 makes it Compact and past 200
+  Expanded at that width, at most 480 (`UpdateDisplayModeForPaneWidth`). Compact is 60 wide (56 and the floating
+  pane's 4) with the floating pane's margin, border and corners; only Home and the sections' headers, each its icon
+  with its name as the tooltip; a header opens a flyout beside it (at least 200 wide, padding 0,4) with the
+  section's items at full size, closed once one of them is where the window is; a section's header is marked when
+  its item is the current place and not shown (compact, or the section folded: `ShouldShowSelectionIndicator`); no
+  empty-sidebar picture. Below 641 the sidebar is Minimal: the toolbar's toggle (36×32, the GlobalNavigationButton
+  glyph 14 wide, checked in the accent while the pane is open) opens the pane over the content, 300 wide
+  (`SidebarOpenPaneLength`), on Acrylic with the floating chrome and a shadow; it slides in and out over 0.35 s on
+  `KeySpline` 0.1,0.9 0.2,1.0, at once when animations are off; it stays open while it is used, and only the button
+  or a press beside it closes it (Escape, choosing an item and Ctrl+B no longer do: Files has none of them; Ctrl+B is
+  disabled while Minimal).
+- Kept different from Files: the opened pane takes the keyboard (Files leaves it on the button), so that it can be
+  used from the keyboard without tabbing through the page (AC-FILES-1-10).
+- Made here: the paned's drag claims each press on the divider, which ends a click gesture's count there, so the
+  second press of a double click is told by GTK's own double-click time and distance (`follow_sidebar_width`).
+- Not built: Files draws the pane as a card on `App.Theme.Sidebar.BackgroundBrush` in every mode, over
+  `LayerOnMicaBaseAltFillColorDefaultBrush` behind the pane and the content (`PaneChromeFloating`, `PaneBackground`);
+  the port's Expanded sidebar has had neither since SB-01, so Compact has the card's margin, border and corners
+  without its background, as Expanded has none; giving both the card is a look change of SB-01's. The content's
+  margins (2,0,8,0 beside the sidebar, 8,0,8,0 while Minimal) are not the port's either. The slides between the
+  docked modes and Minimal as the window crosses 641 (`Compact`/`Expanded` ↔ `MinimalCollapsed`); only the pane's own
+  opening and closing slide. The toggle's animation (`AnimatedGlobalNavigationButtonVisualSource`, a Lottie
+  animation in WinUI's C++ sources, not fetched): the glyph is still. The divider's keys (Space and Enter switch,
+  Left and Right resize, on the focused resizer): GTK's paned takes its handle's keys only after F8, and then its own
+  steps move it through the same 200 rule, without Space and Enter. Dragging items onto a flyout's items. The
+  Expanded width is not kept for the next start (`SidebarWidth`, SB-01's).
+
+HOME-07's work (2026-12-01, agent; tested in the test session, not yet seen on the owner's screen, so nothing above
+is struck):
+
+- Built and tested (`tests/ui/test_explorer_round6.py`, both palettes): a card's right click (or the menu key on a
+  card) opens its widget's own menu, as `BaseWidgetViewModel.BuildItemContextMenu` builds it, no longer the sidebar's.
+  `IsPrimary` Copy and Properties are the `FastContextFlyout` row of icons on top. Quick access
+  (`QuickAccessWidgetViewModel.GetItemMenuItems`): Open in new tab, Open in new window, Unpin from Sidebar, then Open
+  in Terminal (not for the Recycle Bin). Drives (`DrivesWidgetViewModel.GetItemMenuItems`): Open in new tab, Open in
+  new window, Pin to Sidebar or Unpin from Sidebar, Eject (no icon, as in Files) for a removable drive, then Open in
+  Terminal, "Cleanup" (not a network drive) and "Format" (`FormatDriveFromHomeAction`, with the owner's rule of
+  2026-11-30: not the system drive nor any drive on the system's disk), which open OPS-39's and OPS-38's dialogs. The
+  rules are Properties' own (`general_page::cleanup_offered`, `format_offered`). Copy puts the card's item on the
+  clipboard as a file to paste (`CopyItemFromHomeAction`), not for the Recycle Bin, Network or This PC. Favorites
+  (HOME-08, not in Files) have the same row over their own items (Open file location, Remove from Favorites). The
+  sidebar's menus are unchanged.
+- Not built: Open in new pane and Open in other pane (PANE-01…04 are optional Phase 2 rows, not built); Send to (the
+  port has no Send to); BitLocker and "Show more options" (Windows' own, no Linux meaning); Pin to Start, which is Pin
+  to dock here (the owner's decision), is in no Files widget menu at 802ee68 (only `ContentPageContextFlyoutFactory`)
+  and the dock takes apps only (`neodesk-shell` `dock/pins.rs`; folder pins are Q16's, Phase 5), so Home has none.
+  The widget menus of Recent files, File tags and Network locations wait for HOME-04/05/06.
+- Not testable here: Eject (the test session has no removable drive; the fuse stick is a fixed disk).
+- Seen, left as it was: the sidebar's own Eject carries Files' Eject icon, which `SidebarViewModel`'s menu item does
+  not have.
+
+STAT-04's work (2026-12-01, agent; tested in the test session, not yet seen on the owner's screen, so nothing above is
+struck):
+
+- Built and tested (`tests/ui/test_explorer_round6.py`, both palettes): the flyout is 400 wide whatever its headers
+  say (they wrap, at most 2 lines with an ellipsis and the header as tooltip), at most 500 high, "Clear completed"
+  enabled only with something listed (`HasAnyItem`), "No ongoing file operations" centred when empty. A card has its
+  32 px state circle with a 16 px glyph (Files' PathIcons: the operation's while running or cancelled, a tick on
+  success, the info mark on failure; accent, `SystemFillColorSuccess`/`Critical` on their backgrounds, secondary text
+  for a cancel; the circle at 0.1 opacity running or cancelled), "Discovered N items" and "Discovering items..." until
+  the plan is made, then "Processing items...", the header with " (NN%)", "{done} of {total} processed" (copy, move)
+  or "{done}/{total} items processed" (delete), the speed "{size}/s", "{n} items/s" or "N/A" sampled every 100 ms
+  without smoothing, as `StatusCenterItemProgressModel` does. The chevron (cards start collapsed) swaps the bar for
+  the speed graph (`SpeedGraph`: 88 high, the accent's area chart, the background and area cut at the progress, the
+  line at the latest speed, both moving over 72 ms, at once with animations off), the "Speed:" overlay and "Name:
+  {item}" over the message. "More options..." holds Cancel: "Canceling - {header}", an indeterminate bar, the card
+  collapsed, no chevron nor menu. A finished job's card replaces the running one at the top, with only its icon,
+  header and a Clear button; a clash dialog cancelled takes the card away (Files does both). The toolbar keeps the
+  ring after the jobs end until the status center is opened (`ShowProgressRing`): running, the attention-coloured arc
+  on a `SubtleFillColorSecondary` track and the count; all succeeded, a green track and tick badge; one failed or
+  cancelled, a red track and cross badge, kept on opening until it is cleared. `[explorer] status_center_visibility`
+  ("always", "during-operations": while anything is listed, finished cards included) is the Appearance page's "Show
+  status center button" under "Address bar".
+- Failures: Files' card shows only its "Error …" header (`HeaderTooltip` is the header too, `SubHeader` is never
+  shown), and Files tells a missing item and a name taken in its own dialogs (`FileNotFoundDialog…`,
+  `ItemAlreadyExistsDialog…`); the port does the same, and tells any other failure in "This action cannot be done"
+  with the message, which Files (with `FOF_NOERRORUI`) does not show anywhere, because AC-FILES-1-11 wants a full or
+  pulled drive told. The " — {error}" the port appended to the header is gone.
+- Different from Files: the header counts the items chosen, where Files counts the files its size calculator finds
+  (`TotalItemsCount`), and "Discovered N items" does not grow while the plan is made (the plan reports nothing until
+  it is done). The chevron is a glyph swapped, not WinUI's animated `AnimatedChevronUpDownSmall`, and is named "Speed
+  graph" for a screen reader (Files' has no name). The graph is one GTK drawing, not composition visuals; its fill's
+  gradient spans the graph's height. Cards do not slide when the list changes (`RepositionThemeTransition`).
+- Not built: the first-run teaching tip (STAT-05, an optional row of its own) and the button's access key (T): File
+  Explorer has no access keys yet. Files' "Preparing the operation..." card (a paste of more than 50 items while
+  Files prepares it): File Explorer has no such step, and the port's unused "Preparing…" header is removed. The
+  taskbar's progress is Windows' own.
+
+The owner's decision on PROP-04/OPS-38 (2026-11-30, from the review of 66a151c): this Mac's disk holds the macOS
+partition (APFS, listed as "35 GB Volume (D:)"), and on a T2 Mac macOS installs the firmware updates, so a drive on
+the running system's physical disk is shown and never formatted nor relabelled. Built and unit-tested (a fake block
+tree: the system disk's other partition, mounted or not, is refused; a USB stick is offered; checked read-only on
+this machine, where `/dev/nvme0n1p2` is found on the system's disk): `drives::on_system_disk` walks from the partition
+to its whole disk and compares it with the disks of the system's places, the home and swap; "Format drive" is not
+offered for such a drive and its name box does not take a new label; `Refusal::SystemDisk` and its message if Format
+is asked anyway; `udisks.rs` refuses `SetLabel` and `Format` for it, and for a path that cannot be read as a device,
+whatever the page did. Removable and other disks are unchanged.
+
+Open hardening item (not built): the thumbnailers' bubblewrap sandbox (VIEW-12, `thumbnailing.rs`) has no seccomp
+filter, which gnome-desktop's has (`gnome-desktop-thumbnail-script.c` refuses a list of system calls a thumbnailer
+never needs); here only the sandbox's own namespaces stand in for it.
+
 ## Found in the live check of 7ad5d56 (2026-11-27)
 
 - Fixed in the commit after it: the command toolbar showed on Home and Settings (Files: `ShowToolbar` hides it); the
@@ -86,8 +235,8 @@ Built and tested in the test session, not yet seen on the owner's screen:
   NAV-05; SORT-05 was already built.
 - Round 5B: as listed above.
 
-Left (round 5C, running): OPS-16, SB-04, SB-02, PROP-01/02/03/04, VIEW-12, COL-03, STAT-04, HOME-07, WIN-08's reopen
-stack. Waiting for the owner: WIN-02/Q17 (neither the dock nor the switcher brings back any app's minimised window;
+Round 5C (2026-11-30/12-01): OPS-16, SB-04, PROP-01/02/03/04, VIEW-12, WIN-08's reopen stack, COL-03, SB-02, HOME-07
+and STAT-04 are built and tested in the test session (above), none yet seen on the owner's screen. Waiting for the owner: WIN-02/Q17 (neither the dock nor the switcher brings back any app's minimised window;
 it is a change to the whole desktop), and whether the Layout flyout keeps "Show dot files" (Files has "File
 extensions" and "Adaptive" there). Not to build: EmptyShelf waits for the Shelf (SHELF-01, Phase 2); `error.png` and
 `FolderIcon.png` are not used by Files' code at 802ee68; `ExtensionIcon` waits for the archive rows.
@@ -95,5 +244,6 @@ extensions" and "Adaptive" there). Not to build: EmptyShelf waits for the Shelf 
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.
-- The contrast test of the file icons (`test_file_icons_can_be_seen_on_both_palettes`) is a strict expected failure:
-  yellow folders and white pages are below 3:1 on light in every Windows-like theme. The owner decides.
+- The file icons' contrast on light: decided by the owner (2026-11-29): Windows' own colours are accepted; the strict
+  expected failure is replaced by `test_file_icons_are_the_large_drawings_at_every_size` (the list draws the theme's
+  largest drawings at every size, as Windows does).

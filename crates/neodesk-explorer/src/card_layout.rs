@@ -10,12 +10,14 @@
 //! (`RightWrappedNoIcon`). The card is measured as narrow as its wrapped shape allows and takes its shape from the
 //! width it is given, as `WinUI`'s `ControlSizeTrigger` does, so a narrow window never has to fit the wide shape.
 //!
-//! The page itself ([`PageLayout`]) gives its sidebar 240 or 56 by its own width in the same way.
+//! The page itself ([`PageLayout`]) gives its sidebar 240 (Properties' window: 200) or 56 by its own width in the
+//! same way, and [`follow_compact`] tells the page when its sidebar is compact.
 //!
 //! Children are told apart by their style class: [`ICON`], [`TEXT`], [`CHEVRON`] (an expander header's); any other
 //! is the control.
 
 use gtk::prelude::*;
+use gtk::subclass::prelude::*;
 use gtk::{glib, graphene, gsk};
 
 /// `SettingsCardWrapThreshold`.
@@ -241,27 +243,53 @@ mod imp {
 
 /// `SettingsPage.xaml.cs`'s `UpdateSidebarVisualState`: the sidebar is expanded from this page width.
 pub const EXPANDED_FROM: i32 = 600;
-/// The sidebar's width expanded (`OpenPaneLength` 240) and compact (`SidebarCompactOpenPaneLength` 56).
+/// Settings' sidebar's width expanded (`OpenPaneLength` 240) and any sidebar's compact
+/// (`SidebarCompactOpenPaneLength` 56).
 const PANE_EXPANDED: i32 = 240;
 const PANE_COMPACT: i32 = 56;
 
-/// The sidebar's width on a page `width` wide (unknown: -1), never below what it needs: its names are hidden only
-/// once the page has seen its width (`SettingsPage::set_compact`), a moment after it narrows.
-fn pane_width(pane: Option<&gtk::Widget>, width: i32) -> i32 {
-    let wanted = if width >= EXPANDED_FROM { PANE_EXPANDED } else { PANE_COMPACT };
+/// The sidebar's width on a page `width` wide (unknown: -1) when it is `expanded` wide expanded, never below what it
+/// needs: its names are hidden only once the page has seen its width ([`follow_compact`]), a moment after it narrows.
+fn pane_width(pane: Option<&gtk::Widget>, width: i32, expanded: i32) -> i32 {
+    let wanted = if width >= EXPANDED_FROM { expanded } else { PANE_COMPACT };
     wanted.max(size(pane, gtk::Orientation::Horizontal, -1).0)
 }
 
+/// Tell `compact` whether the sidebar of the page in `overlay` is compact (the page narrower than [`EXPANDED_FROM`]:
+/// `UpdateSidebarVisualState`, Properties' `UpdatePageLayout`), each time the page's width changes.
+pub fn follow_compact(overlay: &gtk::Overlay, compact: impl Fn(bool) + 'static) {
+    let compact = std::rc::Rc::new(compact);
+    let sizer = gtk::DrawingArea::builder().can_target(false).accessible_role(gtk::AccessibleRole::None).build();
+    sizer.connect_resize(move |_, width, _| {
+        let compact = std::rc::Rc::clone(&compact);
+        // not while GTK allocates: hiding the names asks for a new layout
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            compact(width < EXPANDED_FROM);
+            glib::ControlFlow::Break
+        });
+    });
+    overlay.add_overlay(&sizer); // as wide as the page
+}
+
 mod page_imp {
+    use std::cell::Cell;
+
     use gtk::prelude::*;
     use gtk::subclass::prelude::*;
 
     use super::{PANE_COMPACT, PANE_EXPANDED, allocate_at, glib, pane_width, size};
 
-    /// The Settings page's layout: its sidebar (the first child) 240 wide on a page of 600 and more, else 56, and its
-    /// content (the second) the rest; measured as narrow as the compact sidebar allows.
-    #[derive(Default)]
-    pub struct PageLayout;
+    /// A page's layout with a `SidebarView`: its sidebar (the first child) `expanded` wide on a page of 600 and more,
+    /// else 56, and its content (the second) the rest; measured as narrow as the compact sidebar allows.
+    pub struct PageLayout {
+        pub(super) expanded: Cell<i32>,
+    }
+
+    impl Default for PageLayout {
+        fn default() -> Self {
+            Self { expanded: Cell::new(PANE_EXPANDED) }
+        }
+    }
 
     #[glib::object_subclass]
     impl ObjectSubclass for PageLayout {
@@ -283,9 +311,9 @@ mod page_imp {
             if orientation == gtk::Orientation::Horizontal {
                 let (min, nat) = size(content.as_ref(), orientation, -1);
                 let pane = size(pane.as_ref(), orientation, -1).0;
-                return (PANE_COMPACT.max(pane) + min, PANE_EXPANDED.max(pane) + nat, -1, -1);
+                return (PANE_COMPACT.max(pane) + min, self.expanded.get().max(pane) + nat, -1, -1);
             }
-            let pane_width = pane_width(pane.as_ref(), for_size);
+            let pane_width = pane_width(pane.as_ref(), for_size, self.expanded.get());
             let rest = if for_size < 0 { -1 } else { (for_size - pane_width).max(0) };
             let (pane_min, pane_nat) = size(pane.as_ref(), orientation, -1);
             let (min, nat) = size(content.as_ref(), orientation, rest);
@@ -294,7 +322,7 @@ mod page_imp {
 
         fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, _baseline: i32) {
             let pane = widget.first_child();
-            let pane_width = pane_width(pane.as_ref(), width);
+            let pane_width = pane_width(pane.as_ref(), width, self.expanded.get());
             if let Some(pane) = &pane {
                 allocate_at(pane, 0, 0, pane_width, height);
             }
@@ -306,15 +334,23 @@ mod page_imp {
 }
 
 glib::wrapper! {
-    /// The Settings page's layout: sidebar and content.
+    /// A page's layout with a `SidebarView`: sidebar and content.
     pub struct PageLayout(ObjectSubclass<page_imp::PageLayout>) @extends gtk::LayoutManager;
 }
 
 impl PageLayout {
-    /// A new page layout.
+    /// The Settings page's layout (its sidebar 240 wide expanded).
     #[must_use]
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    /// A page layout whose sidebar is `expanded` wide expanded (its `OpenPaneLength`).
+    #[must_use]
+    pub fn with_pane(expanded: i32) -> Self {
+        let layout = Self::new();
+        layout.imp().expanded.set(expanded);
+        layout
     }
 }
 

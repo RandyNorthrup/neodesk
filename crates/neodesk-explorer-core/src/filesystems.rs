@@ -18,6 +18,17 @@ pub const FAT_LARGEST: u64 = u32::MAX as u64;
 /// filesystem on a block device: on Linux that is ntfs-3g or exfat-fuse.
 const WINDOWS_TYPES: [&str; 6] = ["vfat", "msdos", "exfat", "ntfs", "ntfs3", "fuseblk"];
 const FAT_TYPES: [&str; 2] = ["vfat", "msdos"];
+/// The mount table's names of NTFS drivers: the kernel's (`ntfs3`, `ntfs`) and ntfs-3g's (`fuseblk`, `fuse.ntfs`).
+const NTFS_TYPES: [&str; 3] = ["ntfs", "ntfs3", "fuseblk"];
+
+/// Where a Windows filesystem keeps an item's attributes (Hidden: decision Q12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttributeStore {
+    /// In FAT's and exFAT's directory entry, through the kernel's `FAT_IOCTL_GET_ATTRIBUTES`.
+    Fat,
+    /// In NTFS's `$STANDARD_INFORMATION`, through the `system.ntfs_attrib` extended attribute (ntfs3, ntfs-3g).
+    Ntfs,
+}
 
 /// The filesystem of the folder at `path`: (statfs' type, the mount table's name when it is a FUSE one).
 fn kind_of(path: &Path) -> Option<(u64, Option<String>)> {
@@ -67,6 +78,17 @@ pub fn keeps_execute_bits(path: &Path) -> bool {
     !windows_names(path)
 }
 
+/// Where the filesystem holding `path` keeps Windows' attributes, when it is one of Windows' filesystems.
+#[must_use]
+pub fn attribute_store(path: &Path) -> Option<AttributeStore> {
+    match kind_of(path)? {
+        (MSDOS | EXFAT, _) => Some(AttributeStore::Fat),
+        (NTFS3 | NTFS, _) => Some(AttributeStore::Ntfs),
+        (_, Some(name)) if named(&name, &NTFS_TYPES) => Some(AttributeStore::Ntfs),
+        _ => None,
+    }
+}
+
 /// The largest file the folder at `path` holds, when its filesystem has a limit a file may reach (FAT's).
 #[must_use]
 pub fn largest_file(path: &Path) -> Option<u64> {
@@ -92,5 +114,13 @@ mod tests {
         let here = std::env::temp_dir();
         assert!(!super::windows_names(&here));
         assert_eq!(super::largest_file(&here), None);
+        assert_eq!(super::attribute_store(&here), None, "a Linux folder keeps no Windows attributes");
+    }
+
+    #[test]
+    fn ntfs_drivers_are_known_by_name_also_through_fuse() {
+        let ntfs = |name| super::named(name, &super::NTFS_TYPES);
+        assert!(ntfs("ntfs3") && ntfs("fuseblk") && ntfs("fuse.ntfs") && ntfs("ntfs"));
+        assert!(!ntfs("vfat") && !ntfs("fuse.exfat") && !ntfs("ext4"));
     }
 }

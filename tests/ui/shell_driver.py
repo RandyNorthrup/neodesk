@@ -205,6 +205,10 @@ class Shell:
         sock = next(self.session.runtime_dir.glob("sway-ipc.*.sock"))
         subprocess.run([SWAYMSG, "-s", str(sock), *command], env=self._plain(), check=True, capture_output=True)  # noqa: S603
 
+    def close_window(self) -> None:
+        """Close the focused window, as its close button or Alt+F4 asks the compositor to."""
+        self._sway("kill")
+
     def resize_screen(self, width: int, height: int) -> None:
         """Give the test compositor's screen another size (a tiled window follows it)."""
         self._sway("output", "HEADLESS-1", "resolution", f"{width}x{height}")
@@ -233,10 +237,19 @@ class Shell:
             self._input("press left")
             self._input("release left")
 
-    def drag(self, start: tuple[float, float], end: tuple[float, float], steps: int = 8, held: str = "") -> None:
+    def drag(
+        self,
+        start: tuple[float, float],
+        end: tuple[float, float],
+        steps: int = 8,
+        held: str = "",
+        *,
+        before_release: Callable[[], object] | None = None,
+    ) -> None:
         """Press the left button at ``start``, move to ``end`` in ``steps`` and let go.
 
-        ``held`` (ctrl, shift, alt…) is held all along.
+        ``held`` (ctrl, shift, alt…) is held all along; ``before_release`` runs at ``end``, the button still down
+        (to look at the screen, or to wait there).
         """
         self.pointer(*start)
         if held:
@@ -245,6 +258,8 @@ class Shell:
         for step in range(1, steps + 1):
             self.pointer(start[0] + (end[0] - start[0]) * step / steps, start[1] + (end[1] - start[1]) * step / steps)
             time.sleep(DRAG_STEP_S)
+        if before_release is not None:
+            before_release()
         self._input("release left")
         if held:
             self._input("hold none")
@@ -281,6 +296,11 @@ class Shell:
         argv = [GRIM, "-t", "ppm", *(["-o", output] if output else []), "-"]
         shot = subprocess.run(argv, env=self._plain(), check=True, capture_output=True)  # noqa: S603
         return decode_ppm(shot.stdout)
+
+    def save_screen(self, path: Path) -> None:
+        """Keep a screenshot as a PNG at ``path`` (to look at what a test saw)."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([GRIM, "-t", "png", str(path)], env=self._plain(), check=True, capture_output=True)  # noqa: S603
 
     def configure(self, text: str) -> None:
         """Replace the config file (the process follows it)."""

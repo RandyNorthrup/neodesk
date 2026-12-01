@@ -52,8 +52,10 @@ TAB_WIDTH, DRIVE_CARD = 240, (240, 72)
 APPBAR_LABEL = "New"
 ROOT_PICTURE, ROOT_PADDING = 16, (16, 8)
 CHOICE_WIDTH, GAP = 200, 12  # FilesystemOperationDialog.xaml's ComboBoxes and ColumnSpacing
+RING_STROKE = 4  # ProgressRing's ProgressRingStrokeThickness
 SEEN = 24  # a line's difference from what it is on (the three channels together) that an eye sees
 FILE_ICONS = "Win11"  # crates/neodesk-explorer/src/icons.rs
+DETAILS_STEPS, SMALLEST_DETAILS_ICON = 5, 16  # views.rs: DETAILS_SIZES
 FILE_ICON_THEMES = Path(os.environ.get("NEODESK_FILE_ICONS", "/usr/share/icons"))  # where the theme is
 KINDS = (
     *(
@@ -80,11 +82,6 @@ KINDS = (
     ),
     *("program.exe", "font.ttf", "disk.iso", "unknown.xyz"),
 )
-GRID_PAGES, GRID_NOTCHES = 4, 5
-ICON_CONTRAST = 3.0  # WCAG 1.4.11, for graphics
-ICON_SEEN = 60  # pixels (of 32 by 32) that have it: an outline or a fill
-ICON_OUTLINE = 0.5  # how much of the icon's width and height what is seen spans
-ICONS_LOOKED_AT = 50
 APPBAR_OPTIONS = 46  # Toolbar.xaml's MinWidth
 HEADER_END = 12  # DataGridHeader.xaml's Button: Padding 12,12,12,0, the sort caret in its last (Auto) column
 HEADER_BEFORE = 2  # a column's title is 8 in (12, and the header's margin of -4), its cells' text 10 in
@@ -186,7 +183,14 @@ class Box:
         return self.y + self.h
 
     def inside(self, other: Box) -> bool:
-        return other.x <= self.x and self.right <= other.right and other.y <= self.y and self.bottom <= other.bottom
+        """Whether this box lies within ``other``, in the same window (boxes are measured in their own window)."""
+        return (
+            self.data["window"] == other.data["window"]
+            and other.x <= self.x
+            and self.right <= other.right
+            and other.y <= self.y
+            and self.bottom <= other.bottom
+        )
 
 
 class Screen:
@@ -643,14 +647,15 @@ def status_center(c: Check) -> None:
     c.font("clear button", s.label(clear), "status-center-clear-size")
     c.size("clear button padding", s.label(clear).x - clear.x, c.spec.sides("status-center-clear-padding")[3])
     card, words = s.one("explorer-job"), s.one("explorer-job-header")
+    state = s.one("explorer-job-state")
     listed = c.spec.sides("status-center-list-padding")
     c.size("card margin", card.x - flyout.x, listed[3])
-    c.size("card padding", words.x - card.x, c.spec.sides("status-center-card-padding")[3])
-    c.size("card padding above", words.y - card.y, c.spec.sides("status-center-card-padding")[0])
+    c.size("card padding", state.x - card.x, c.spec.sides("status-center-card-padding")[3])
+    c.size("card padding above", state.y - card.y, c.spec.sides("status-center-card-padding")[0])
+    c.px("state icon", state.w, "status-center-state-size")
+    c.size("header beside the state icon", words.x - state.right, c.spec.sides("status-center-header-margin")[3])
     c.font("card header", words, "status-center-header-size")
-    detail = s.inside(card, lambda b: "explorer-card-detail" in b.data["classes"])
-    c.font("card detail", detail, "status-center-detail-size")
-    c.text("card detail", detail, "status-center-detail-foreground")
+    c.px("a finished card's Clear", s.one("explorer-job-action").w, "status-center-action-size")
     acrylic = "AcrylicBackgroundFillColorDefaultBrush-TintColor"
     c.fill("card", card, (-30, 4), acrylic, "status-center-card-background")
 
@@ -686,17 +691,20 @@ def delete_dialog(c: Check) -> None:
 
 def properties(c: Check) -> None:
     s = Screen(c.explorer)
-    window = "notes.md Properties"
-    page, cards = s.one("explorer-properties-page", window=window), s.many("explorer-properties-card", window)
+    window = "Properties"
+    page, card = s.one("explorer-properties-page", window=window), s.one("explorer-properties-card", window=window)
+    details = s.one("explorer-properties-expander", window=window)
     padding = c.spec.sides("properties-page-padding")
-    c.size("page padding", cards[0].x - page.x, padding[3])
-    c.size("cards' spacing", cards[1].y - cards[0].bottom, c.spec.px("properties-page-spacing"))
+    c.size("page padding", card.x - page.x, padding[3])
+    c.size("cards' spacing", details.y - card.bottom, c.spec.px("properties-page-spacing"))
     inside = c.spec.sides("properties-card-padding")
-    icon = s.node(cards[0], "image")
-    c.size("card padding", icon.x - cards[0].x, inside[3])
-    c.size("card padding above", icon.y - cards[0].y, inside[0])
-    c.px("icon", icon.w, "properties-icon-size")
-    c.size("head spacing", s.node(cards[0], "entry").x - icon.right, c.spec.px("properties-card-column-spacing"))
+    box = s.one("explorer-properties-icon-box", window=window)
+    c.size("card padding", box.x - card.x, inside[3])
+    c.px("icon box", box.w, "properties-icon-box-size")
+    c.px("icon", s.node(box, "image").w, "properties-icon-size")
+    # the name box is in the second column: the first is at least 100 wide (the icon's box is 56)
+    column = c.spec.px("properties-name-min-width") + c.spec.px("properties-card-column-spacing")
+    c.size("name column", s.node(card, "entry").x - box.x, column)
     names = s.many("explorer-property-name", window)
     c.font("name", names[0], "properties-name-size", "properties-name-weight")
     c.text("name", names[0], "properties-name-foreground")
@@ -704,8 +712,10 @@ def properties(c: Check) -> None:
     margin = c.spec.sides("properties-name-margin")
     gap = c.spec.px("properties-card-row-spacing") + margin[0] + margin[2]
     c.size("rows' spacing", below.y - above.bottom, gap, TEXT_TOLERANCE)
-    c.fill("page", page, (4, 4), "ContentDialogBackground")
-    c.fill("card", cards[0], (-8, 4), "ContentDialogBackground", "properties-card-background")
+    footer = s.one("explorer-properties-footer", window=window)
+    c.px("footer", footer.h, "properties-footer-height")
+    save = s.node(footer, "button")
+    c.px("Save", save.w, "properties-button-width")
 
 
 def address(c: Check) -> None:
@@ -838,7 +848,7 @@ def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: st
         wait_title(explorer, "Documents")
         select(explorer, "notes")
         explorer.key("Return", "alt")
-        assert explorer.wait(lambda: "notes.md Properties" in explorer.titles())
+        assert explorer.wait(lambda: "Properties" in explorer.titles())
         properties(c)
         explorer.key("Escape")
         assert explorer.wait(lambda: explorer.titles() == ["Documents - File Explorer"])
@@ -851,19 +861,6 @@ def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: st
 
 def _themed(explorer: Explorer, theme: str) -> bool:
     return any(f"fluent-{theme}" in b["classes"] for b in explorer.boxes())
-
-
-def luminance(colour: Rgb) -> float:
-    """WCAG's relative luminance."""
-    parts = [c / 255 for c in colour]
-    red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
-    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-
-def contrast(a: Rgb, b: Rgb) -> float:
-    """WCAG's contrast ratio."""
-    light, dark = sorted((luminance(a), luminance(b)), reverse=True)
-    return (light + 0.05) / (dark + 0.05)
 
 
 def with_icons(themes: Path, data: Path) -> None:
@@ -909,27 +906,6 @@ def windows_like(home: Path, *, named: bool = True) -> None:
     (folder / "folder").mkdir(exist_ok=True)
     for name in KINDS:
         (folder / name).write_bytes(b"x")
-
-
-def faint(explorer: Explorer, holders: list[tuple[str, Box]]) -> list[str]:
-    """The icons that cannot be told from what is behind them: too little of them is seen, or not their outline."""
-    screen, scale = explorer.shell.screen(), 2
-    wrong = []
-    for name, icon in holders:
-        left, top = origin(explorer, icon.data["window"])
-        size = icon.data["icon_px"] if icon.data["icon_px"] > 0 else icon.w  # in the middle of the widget
-        x, y = left + icon.x + (icon.w - size) / 2, top + icon.y + (icon.h - size) / 2
-        back = screen.at(round((x - 2) * scale), round((y + size / 2) * scale))
-        x0, y0 = round(x * scale), round(y * scale)
-        w = h = round(size * scale)
-        seen = [
-            (x, y) for x in range(w) for y in range(h) if contrast(screen.at(x0 + x, y0 + y), back) >= ICON_CONTRAST
-        ]
-        wide = max((x for x, _ in seen), default=0) - min((x for x, _ in seen), default=0)
-        high = max((y for _, y in seen), default=0) - min((y for _, y in seen), default=0)
-        if len(seen) < ICON_SEEN or wide < w * ICON_OUTLINE or high < h * ICON_OUTLINE:
-            wrong.append(f"{name}: {len(seen)} pixels seen, {wide} by {high} of {w} by {h}")
-    return wrong
 
 
 def plain_theme(data: Path, name: str, colours: dict[str, str]) -> None:
@@ -1058,83 +1034,54 @@ def test_a_home_that_never_named_its_folders_still_has_their_icons(tmp_path: Pat
 
 
 @pytest.mark.skipif(not (FILE_ICON_THEMES / FILE_ICONS).is_dir(), reason="the file icon theme is not installed")
-@pytest.mark.xfail(strict=True, reason="Windows' own colours: yellow folders and white pages; the owner decides")
 @pytest.mark.parametrize("theme", THEMES)
-def test_file_icons_can_be_seen_on_both_palettes(tmp_path: Path, theme: str) -> None:
-    """Every place icons are, in the Windows 11-style theme (Q6)."""
+def test_file_icons_are_the_large_drawings_at_every_size(tmp_path: Path, theme: str) -> None:
+    """Q6 (the owner, 2026-11-29): files and folders are drawn from the theme's largest drawings, at every size.
+
+    Windows scales its large icons down, at the smallest Details size too; the theme's simplified 16, 22 or 24 px
+    drawings are never used.
+
+    Windows' own colours (yellow folders, white pages) stay as they are on the light palette (the owner's choice).
+    """
 
     def chosen(home: Path) -> None:
         with_icons(FILE_ICON_THEMES, tmp_path / "data")
         windows_like(home)
-        (home / "Music" / "note.txt").write_text("there", encoding="utf-8")
 
-    config = "output HEADLESS-1 resolution 2560x1600 scale 2\n"
-    with running(tmp_path, prepare=chosen, sway_config=config) as explorer:
+    with running(tmp_path, prepare=chosen) as explorer:
         wait_title(explorer, "Home")
-        explorer.shell.pointer(1270, 790)
         if theme == "light":
             explorer.key("t", "ctrl-alt")
         assert explorer.wait(lambda: _themed(explorer, theme))
-        wrong: list[str] = []
-        looked = 0
-
-        def look(surface: str, *classes: str) -> None:
-            nonlocal looked
-            s = Screen(explorer)
-            found = []
-            for holder in (holder for cls in classes for holder in s.many(cls)):
-                picture = holder if holder.data["node"] == "image" else s.node(holder, "image")
-                said = next((b.data["text"] for b in s.below(holder) if b.data["text"]), "")
-                view = [
-                    b
-                    for b in s.many("explorer-layout")
-                    if holder.x >= b.x and "Properties" not in holder.data["window"]
-                ]
-                within = view[0] if view and holder.data["depth"] > view[0].data["depth"] else None
-                if within is None or (within.y <= picture.y and picture.bottom <= within.bottom):  # not scrolled out
-                    found.append((f"{surface}: {said or holder.data['classes']}", picture))
-            assert found, surface
-            looked += len(found)
-            wrong.extend(faint(explorer, found))
-
-        look("Home", "explorer-quick-card", "explorer-drive-card")
-        look("the sidebar", "explorer-sidebar-item", "explorer-sidebar-header")
-        look("the breadcrumbs", "explorer-crumb-root")
         explorer.go(explorer.home / "Documents" / "kinds")
         wait_title(explorer, "kinds")
-        assert explorer.wait(lambda: row(explorer, "note.txt") is not None)
         explorer.key("Escape")
-        look("Details", "explorer-name-cell", "explorer-tab-icon")
-        explorer.key("4", "ctrl-shift")
-        assert explorer.wait(lambda: any("explorer-grid-tile" in b["classes"] for b in explorer.boxes()))
-        for _ in range(GRID_PAGES):
-            visible = [b for b in explorer.boxes() if "explorer-grid-picture" in b["classes"]]
-            assert visible
-            look("Grid", "explorer-grid-tile")
-            explorer.shell.pointer(800, 500)
-            explorer.shell.scroll(GRID_NOTCHES)
-            explorer.shell.pointer(1270, 790)
-            time.sleep(SCROLL_ENDS_S)
-        explorer.key("1", "ctrl-shift")
-        assert explorer.wait(lambda: any("explorer-details" in b["classes"] for b in explorer.boxes()))
-        for name in ("note", "folder"):
-            explorer.key("Home")
-            select(explorer, name)
-            explorer.key("Return", "alt")
-            assert explorer.wait(lambda: any(t.endswith("Properties") for t in explorer.titles()))
-            look("Properties", "explorer-properties-head")
-            explorer.key("Escape")
-            assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
-        select(explorer, "note")
-        explorer.key("c", "ctrl")
-        explorer.go(explorer.home / "Music")
-        wait_title(explorer, "Music")
-        explorer.key("v", "ctrl")
-        assert explorer.wait(lambda: "Conflicting file name" in explorer.titles())
-        look("a clash", "explorer-conflict")
-        assert looked >= ICONS_LOOKED_AT
-        listed = "\n".join(wrong)
-        assert not wrong, f"{len(wrong)} of {looked} icons cannot be told from what is behind them:\n{listed}"
+        for size in ("1", "minus"):  # Files' default Details size, then its smallest
+            if size == "minus":
+                for _ in range(DETAILS_STEPS):
+                    explorer.key("-", "ctrl")
+            assert explorer.wait(lambda: len(drawings(explorer)) > len(KINDS) // 2), drawings(explorer)
+            shown = drawings(explorer)
+            theme_folder = FILE_ICONS if theme == "light" else f"{FILE_ICONS}-dark"
+            small = [f"{name}: {path}" for name, (path, _) in shown.items() if Path(path).parent.name != "scalable"]
+            assert not small, "simplified small drawings:\n" + "\n".join(small)
+            others = [f"{name}: {path}" for name, (path, _) in shown.items() if f"/{theme_folder}/" not in path]
+            assert not others, f"not {theme_folder}'s:\n" + "\n".join(others)
+            if shots := os.environ.get("NEODESK_SHOTS"):
+                explorer.shell.save_screen(Path(shots) / f"large-icons-{size}-{theme}.png")
+        assert {px for _, px in drawings(explorer).values()} == {SMALLEST_DETAILS_ICON}, "drawn at the row's size"
+
+
+def drawings(explorer: Explorer) -> dict[str, tuple[str, int]]:
+    """The list's items' drawings: each item's picture's file and the size it is drawn at."""
+    screen = Screen(explorer)
+    found = {}
+    for cell in screen.many("explorer-name-cell"):
+        name = next((b.data["text"] for b in screen.below(cell) if b.data["text"]), "")
+        picture = screen.node(cell, "image").data
+        if name and picture.get("icon_file"):
+            found[name] = (str(picture["icon_file"]), int(picture["icon_px"]))
+    return found
 
 
 @pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
@@ -1303,7 +1250,7 @@ def test_every_control_shows_fluents_focus_visual(tmp_path: Path, theme: str, ba
         explorer.key("Delete")
         dialog("Delete item", 3)
         explorer.key("Return", "alt")
-        dialog("report.txt Properties", 4)
+        dialog("Properties", 4)
         explorer.key("c", "ctrl")
         explorer.go(explorer.home / "Music")
         wait_title(explorer, "Music")
@@ -1375,8 +1322,12 @@ def test_homes_cards_are_as_high_as_files_are(tmp_path: Path, pins: int, size: t
         assert favorites[0] <= DRIVE_CARD[1], f"a Favorite {favorites[0]:g} high"
 
 
-def test_a_waiting_ring_draws_nothing_but_its_badge(tmp_path: Path) -> None:
-    """A copy waiting on its clash dialog is at 0 %: WinUI's ring shows no arc, where a dot was drawn at its top."""
+def test_a_waiting_ring_draws_nothing_but_its_track_and_badge(tmp_path: Path) -> None:
+    """A copy waiting on its clash dialog is at 0 %: WinUI's ring shows no arc, where a dot was drawn at its top.
+
+    While it runs the ring has its track (TasksOnging: SubtleFillColorSecondaryBrush): above the badge nothing differs
+    from the background more than the track does at the ring's bottom, which no arc reaches at 0 %.
+    """
 
     def clash(home: Path) -> None:
         (home / "Documents" / "dest").mkdir()
@@ -1399,10 +1350,16 @@ def test_a_waiting_ring_draws_nothing_but_its_badge(tmp_path: Path) -> None:
         left, top = origin(explorer, ring.data["window"])
         screen = explorer.shell.screen()
         back = screen.at(round(left + ring.x) - 1, round(top + ring.y) - 1)
+
+        def differs(x: int, y: int) -> int:
+            return sum(abs(a - b) for a, b in zip(screen.at(round(left) + x, round(top) + y), back, strict=True))
+
+        bottom = (round(ring.x + ring.w / 2), round(ring.bottom - RING_STROKE / 2))
+        tracked = max(differs(bottom[0], bottom[1] + dy) for dy in (-1, 0, 1))
         seen = [
             (x, y)
             for x in range(round(ring.x), round(ring.right))
             for y in range(round(ring.y), round(badge.y))
-            if sum(abs(a - b) for a, b in zip(screen.at(round(left) + x, round(top) + y), back, strict=True)) >= SEEN
+            if differs(x, y) >= tracked + SEEN
         ]
-        assert not seen, f"the ring at 0 % draws {len(seen)} pixels above its badge, from {seen[0]}"
+        assert not seen, f"the ring at 0 % draws {len(seen)} pixels above its badge past its track, from {seen[0]}"

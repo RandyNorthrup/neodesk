@@ -1438,6 +1438,26 @@
     "type": "SolidColorBrush"
    }
   },
+  "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundDisabled": {
+   "dark": {
+    "alias": "winui:themeresources/theme[Default]::SystemControlTransparentBrush",
+    "final_color": "#00FFFFFF"
+   },
+   "light": {
+    "alias": "winui:themeresources/theme[Light]::SystemControlTransparentBrush",
+    "final_color": "#00FFFFFF"
+   }
+  },
+  "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBorderBrushDisabled": {
+   "dark": {
+    "alias": "winui:themeresources/theme[Default]::SystemControlTransparentBrush",
+    "final_color": "#00FFFFFF"
+   },
+   "light": {
+    "alias": "winui:themeresources/theme[Light]::SystemControlTransparentBrush",
+    "final_color": "#00FFFFFF"
+   }
+  },
   "winui:framework/theme[Default]::AppBarExpandButtonCircleDiameter": {
    "dark": {
     "type": "x:Double",
@@ -4442,6 +4462,22 @@
     "type": "SolidColorBrush"
    }
   },
+  "winui:themeresources/theme[Default]::LayerFillColorDefault": {
+   "dark": {
+    "color": "#4C3A3A3A",
+    "final_color": "#4C3A3A3A"
+   }
+  },
+  "winui:themeresources/theme[Default]::LayerFillColorDefaultBrush": {
+   "dark": {
+    "Color": {
+     "id": "winui:themeresources/theme[Default]::LayerFillColorDefault",
+     "ref": "LayerFillColorDefault"
+    },
+    "final_color": "#4C3A3A3A",
+    "type": "SolidColorBrush"
+   }
+  },
   "winui:themeresources/theme[Default]::LayerOnMicaBaseAltFillColorDefault": {
    "dark": {
     "color": "#733A3A3A",
@@ -4706,6 +4742,35 @@
    "dark": {
     "type": "CornerRadius",
     "value": "8,8,8,8"
+   }
+  },
+  "winui:themeresources/theme[Default]::ProgressBarBackground": {
+   "dark": {
+    "alias": "winui:themeresources/theme[Default]::ControlStrongStrokeColorDefault",
+    "final_color": "#8BFFFFFF"
+   }
+  },
+  "winui:themeresources/theme[Default]::ProgressBarBorderBrush": {
+   "dark": {
+    "alias": "winui:themeresources/theme[Default]::ControlStrokeColorDefaultBrush",
+    "final_color": "#12FFFFFF"
+   }
+  },
+  "winui:themeresources/theme[Default]::ProgressBarBorderThemeThickness": {
+   "dark": {
+    "type": "Thickness",
+    "value": "0"
+   }
+  },
+  "winui:themeresources/theme[Default]::ProgressBarErrorForegroundColor": {
+   "dark": {
+    "alias": "winui:themeresources/theme[Default]::SystemFillColorCritical",
+    "final_color": "#FFFF99A4"
+   }
+  },
+  "winui:themeresources/theme[Default]::ProgressBarForeground": {
+   "dark": {
+    "alias": "winui:themeresources/theme[Default]::AccentFillColorDefaultBrush"
    }
   },
   "winui:themeresources/theme[Default]::ProgressRingBackgroundThemeBrush": {
@@ -5044,6 +5109,13 @@
     "Opacity": "0.36",
     "final_color": "#FF000000",
     "final_opacity": "0.36",
+    "type": "SolidColorBrush"
+   }
+  },
+  "winui:themeresources/theme[Default]::SystemControlTransparentBrush": {
+   "dark": {
+    "Color": "#00FFFFFF",
+    "final_color": "#00FFFFFF",
     "type": "SolidColorBrush"
    }
   },
@@ -8746,6 +8818,22 @@
     "type": "SolidColorBrush"
    }
   },
+  "winui:themeresources/theme[Light]::LayerFillColorDefault": {
+   "light": {
+    "color": "#80FFFFFF",
+    "final_color": "#80FFFFFF"
+   }
+  },
+  "winui:themeresources/theme[Light]::LayerFillColorDefaultBrush": {
+   "light": {
+    "Color": {
+     "id": "winui:themeresources/theme[Light]::LayerFillColorDefault",
+     "ref": "LayerFillColorDefault"
+    },
+    "final_color": "#80FFFFFF",
+    "type": "SolidColorBrush"
+   }
+  },
   "winui:themeresources/theme[Light]::LayerOnMicaBaseAltFillColorDefault": {
    "light": {
     "color": "#B3FFFFFF",
@@ -9010,6 +9098,35 @@
    "light": {
     "type": "CornerRadius",
     "value": "8,8,8,8"
+   }
+  },
+  "winui:themeresources/theme[Light]::ProgressBarBackground": {
+   "light": {
+    "alias": "winui:themeresources/theme[Light]::ControlStrongStrokeColorDefault",
+    "final_color": "#72000000"
+   }
+  },
+  "winui:themeresources/theme[Light]::ProgressBarBorderBrush": {
+   "light": {
+    "alias": "winui:themeresources/theme[Light]::ControlStrokeColorDefaultBrush",
+    "final_color": "#0F000000"
+   }
+  },
+  "winui:themeresources/theme[Light]::ProgressBarBorderThemeThickness": {
+   "light": {
+    "type": "Thickness",
+    "value": "0"
+   }
+  },
+  "winui:themeresources/theme[Light]::ProgressBarErrorForegroundColor": {
+   "light": {
+    "alias": "winui:themeresources/theme[Light]::SystemFillColorCritical",
+    "final_color": "#FFC42B1C"
+   }
+  },
+  "winui:themeresources/theme[Light]::ProgressBarForeground": {
+   "light": {
+    "alias": "winui:themeresources/theme[Light]::AccentFillColorDefaultBrush"
    }
   },
   "winui:themeresources/theme[Light]::ProgressRingBackgroundThemeBrush": {
@@ -9354,6 +9471,13 @@
     "Opacity": "0.14",
     "final_color": "#FF000000",
     "final_opacity": "0.14",
+    "type": "SolidColorBrush"
+   }
+  },
+  "winui:themeresources/theme[Light]::SystemControlTransparentBrush": {
+   "light": {
+    "Color": "#00FFFFFF",
+    "final_color": "#00FFFFFF",
     "type": "SolidColorBrush"
    }
   },
@@ -11367,6 +11491,26 @@
     "value": "-4,1,-4,1"
    }
   },
+  "winui:themeresources::ProgressBarCornerRadius": {
+   "dark": {
+    "type": "CornerRadius",
+    "value": "1.5"
+   },
+   "light": {
+    "type": "CornerRadius",
+    "value": "1.5"
+   }
+  },
+  "winui:themeresources::ProgressBarMinHeight": {
+   "dark": {
+    "type": "x:Double",
+    "value": "3"
+   },
+   "light": {
+    "type": "x:Double",
+    "value": "3"
+   }
+  },
   "winui:themeresources::ScrollViewerScrollBarMargin": {
    "dark": {
     "type": "Thickness",
@@ -12266,6 +12410,10 @@
     "src/Files.App/Views/Properties/GeneralPage.xaml": {
      "licence": "MIT",
      "sha256": "89b97c13aeeffd08cd2e5afe4f4847e1560d88b8150a3b149eb69f207fc6b36c"
+    },
+    "src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+     "licence": "MIT",
+     "sha256": "e5028966fd6f639365835f7a9ff2a56aca6c27649ab08b3cf64c1d6bc6cece25"
     }
    },
    "revision": "802ee6831f6882880c5d0613ddab67bd17d3965f"
@@ -22789,6 +22937,38 @@
    },
    "target_type": "TextBlock"
   },
+  "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BaseTextBlockStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "setters": {
+    "FontFamily": {
+     "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+     "ref": "ContentControlThemeFontFamily"
+    },
+    "FontSize": {
+     "dark": "winui:themeresources::BodyTextBlockFontSize",
+     "kind": "StaticResource",
+     "light": "winui:themeresources::BodyTextBlockFontSize",
+     "ref": "BodyTextBlockFontSize"
+    },
+    "FontWeight": {
+     "literal": "SemiBold"
+    },
+    "LineStackingStrategy": {
+     "literal": "MaxHeight"
+    },
+    "TextLineBounds": {
+     "literal": "Full"
+    },
+    "TextTrimming": {
+     "literal": "CharacterEllipsis"
+    },
+    "TextWrapping": {
+     "literal": "Wrap"
+    }
+   },
+   "target_type": "TextBlock"
+  },
   "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BodyStrongTextBlockStyle @ files:src/Files.App/UserControls/StatusCenter/StatusCenter.xaml": {
    "based_on": "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BaseTextBlockStyle @ files:src/Files.App/UserControls/StatusCenter/StatusCenter.xaml",
    "setters": {},
@@ -22897,6 +23077,21 @@
   },
   "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.CaptionTextBlockStyle @ files:src/Files.App/Views/MainPage.xaml": {
    "based_on": "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BaseTextBlockStyle @ files:src/Files.App/Views/MainPage.xaml",
+   "setters": {
+    "FontSize": {
+     "dark": "winui:themeresources::CaptionTextBlockFontSize",
+     "kind": "StaticResource",
+     "light": "winui:themeresources::CaptionTextBlockFontSize",
+     "ref": "CaptionTextBlockFontSize"
+    },
+    "FontWeight": {
+     "literal": "Normal"
+    }
+   },
+   "target_type": "TextBlock"
+  },
+  "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.CaptionTextBlockStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "based_on": "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.BaseTextBlockStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml",
    "setters": {
     "FontSize": {
      "dark": "winui:themeresources::CaptionTextBlockFontSize",
@@ -25800,6 +25995,53 @@
     }
    },
    "target_type": "ContentPresenter"
+  },
+  "winui:framework::type:Frame @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "setters": {
+    "HorizontalContentAlignment": {
+     "literal": "Stretch"
+    },
+    "IsTabStop": {
+     "literal": "False"
+    },
+    "VerticalContentAlignment": {
+     "literal": "Stretch"
+    }
+   },
+   "target_type": "Frame",
+   "template": {
+    "parts": [
+     {
+      "looks": {
+       "Background": {
+        "binding": "{TemplateBinding Background}"
+       },
+       "BorderBrush": {
+        "binding": "{TemplateBinding BorderBrush}"
+       },
+       "BorderThickness": {
+        "binding": "{TemplateBinding BorderThickness}"
+       },
+       "CornerRadius": {
+        "binding": "{TemplateBinding CornerRadius}"
+       },
+       "HorizontalContentAlignment": {
+        "binding": "{TemplateBinding HorizontalContentAlignment}"
+       },
+       "Padding": {
+        "binding": "{TemplateBinding Padding}"
+       },
+       "VerticalContentAlignment": {
+        "binding": "{TemplateBinding VerticalContentAlignment}"
+       }
+      },
+      "name": null,
+      "path": "ControlTemplate/ContentPresenter[1]",
+      "type": "ContentPresenter"
+     }
+    ],
+    "target_type": "Frame"
+   }
   },
   "winui:framework::type:GridView @ files:src/Files.App/Views/Layouts/GridLayoutPage.xaml": {
    "setters": {
@@ -36560,6 +36802,184 @@
     "target_type": "Button"
    }
   },
+  "winui:themeresources::AccentButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "setters": {
+    "Background": {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBackground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBackground",
+     "ref": "AccentButtonBackground"
+    },
+    "BackgroundSizing": {
+     "literal": "OuterBorderEdge"
+    },
+    "BorderBrush": {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrush",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrush",
+     "ref": "AccentButtonBorderBrush"
+    },
+    "CornerRadius": {
+     "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+     "ref": "ControlCornerRadius"
+    },
+    "Foreground": {
+     "dark": "winui:themeresources/theme[Default]::AccentButtonForeground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::AccentButtonForeground",
+     "ref": "AccentButtonForeground"
+    }
+   },
+   "target_type": "Button",
+   "template": {
+    "parts": [
+     {
+      "looks": {
+       "Background": {
+        "binding": "{TemplateBinding Background}"
+       },
+       "BorderBrush": {
+        "binding": "{TemplateBinding BorderBrush}"
+       },
+       "BorderThickness": {
+        "binding": "{TemplateBinding BorderThickness}"
+       },
+       "CornerRadius": {
+        "binding": "{TemplateBinding CornerRadius}"
+       },
+       "Foreground": {
+        "binding": "{TemplateBinding Foreground}"
+       },
+       "HorizontalContentAlignment": {
+        "binding": "{TemplateBinding HorizontalContentAlignment}"
+       },
+       "Padding": {
+        "binding": "{TemplateBinding Padding}"
+       },
+       "VerticalContentAlignment": {
+        "binding": "{TemplateBinding VerticalContentAlignment}"
+       }
+      },
+      "name": "ContentPresenter",
+      "path": "ControlTemplate/ContentPresenter[1]",
+      "type": "ContentPresenter"
+     }
+    ],
+    "states": {
+     "CommonStates": {
+      "Disabled": [
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBackgroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBackgroundDisabled",
+         "ref": "AccentButtonBackgroundDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrushDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrushDisabled",
+         "ref": "AccentButtonBorderBrushDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonForegroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonForegroundDisabled",
+         "ref": "AccentButtonForegroundDisabled"
+        }
+       }
+      ],
+      "Normal": [],
+      "PointerOver": [
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBackgroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBackgroundPointerOver",
+         "ref": "AccentButtonBackgroundPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrushPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrushPointerOver",
+         "ref": "AccentButtonBorderBrushPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonForegroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonForegroundPointerOver",
+         "ref": "AccentButtonForegroundPointerOver"
+        }
+       }
+      ],
+      "Pressed": [
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBackgroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBackgroundPressed",
+         "ref": "AccentButtonBackgroundPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrushPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrushPressed",
+         "ref": "AccentButtonBorderBrushPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::AccentButtonForegroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::AccentButtonForegroundPressed",
+         "ref": "AccentButtonForegroundPressed"
+        }
+       }
+      ]
+     }
+    },
+    "target_type": "Button"
+   }
+  },
   "winui:themeresources::BaseTextBlockStyle @ files:src/Files.App/Views/Layouts/DetailsLayoutPage.xaml": {
    "setters": {
     "FontFamily": {
@@ -42238,6 +42658,482 @@
          "dark": "files:src/Files.App/Views/Properties/GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundPointerOver",
          "kind": "ThemeResource",
          "light": "files:src/Files.App/Views/Properties/GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundPointerOver",
+         "ref": "ButtonBackgroundPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushPointerOver",
+         "ref": "ButtonBorderBrushPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundPointerOver",
+         "ref": "ButtonForegroundPointerOver"
+        }
+       }
+      ],
+      "Pressed": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "Pressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundPressed",
+         "ref": "ButtonBackgroundPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushPressed",
+         "ref": "ButtonBorderBrushPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundPressed",
+         "ref": "ButtonForegroundPressed"
+        }
+       }
+      ]
+     }
+    },
+    "target_type": "Button"
+   }
+  },
+  "winui:themeresources::DefaultButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "setters": {
+    "Background": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBackground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBackground",
+     "ref": "ButtonBackground"
+    },
+    "BackgroundSizing": {
+     "literal": "InnerBorderEdge"
+    },
+    "BorderBrush": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBorderBrush",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBorderBrush",
+     "ref": "ButtonBorderBrush"
+    },
+    "BorderThickness": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBorderThemeThickness",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBorderThemeThickness",
+     "ref": "ButtonBorderThemeThickness"
+    },
+    "CornerRadius": {
+     "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+     "ref": "ControlCornerRadius"
+    },
+    "FocusVisualMargin": {
+     "literal": "-3"
+    },
+    "FontFamily": {
+     "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+     "ref": "ContentControlThemeFontFamily"
+    },
+    "FontSize": {
+     "dark": "winui:framework/theme[Default]::ControlContentThemeFontSize",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ControlContentThemeFontSize",
+     "ref": "ControlContentThemeFontSize"
+    },
+    "FontWeight": {
+     "literal": "Normal"
+    },
+    "Foreground": {
+     "dark": "winui:themeresources/theme[Default]::ButtonForeground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonForeground",
+     "ref": "ButtonForeground"
+    },
+    "HorizontalAlignment": {
+     "literal": "Left"
+    },
+    "Padding": {
+     "dark": "winui:themeresources::ButtonPadding",
+     "kind": "StaticResource",
+     "light": "winui:themeresources::ButtonPadding",
+     "ref": "ButtonPadding"
+    },
+    "UseSystemFocusVisuals": {
+     "dark": "winui:themeresources/theme[Default]::UseSystemFocusVisuals",
+     "kind": "StaticResource",
+     "light": "winui:themeresources/theme[Light]::UseSystemFocusVisuals",
+     "ref": "UseSystemFocusVisuals"
+    },
+    "VerticalAlignment": {
+     "literal": "Center"
+    }
+   },
+   "target_type": "Button",
+   "template": {
+    "parts": [
+     {
+      "looks": {
+       "Background": {
+        "binding": "{TemplateBinding Background}"
+       },
+       "BorderBrush": {
+        "binding": "{TemplateBinding BorderBrush}"
+       },
+       "BorderThickness": {
+        "binding": "{TemplateBinding BorderThickness}"
+       },
+       "CornerRadius": {
+        "binding": "{TemplateBinding CornerRadius}"
+       },
+       "Foreground": {
+        "binding": "{TemplateBinding Foreground}"
+       },
+       "HorizontalContentAlignment": {
+        "binding": "{TemplateBinding HorizontalContentAlignment}"
+       },
+       "Padding": {
+        "binding": "{TemplateBinding Padding}"
+       },
+       "VerticalContentAlignment": {
+        "binding": "{TemplateBinding VerticalContentAlignment}"
+       }
+      },
+      "name": "ContentPresenter",
+      "path": "ControlTemplate/ContentPresenter[1]",
+      "type": "ContentPresenter"
+     }
+    ],
+    "states": {
+     "CommonStates": {
+      "Disabled": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "Normal"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundDisabled",
+         "ref": "ButtonBackgroundDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushDisabled",
+         "ref": "ButtonBorderBrushDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundDisabled",
+         "ref": "ButtonForegroundDisabled"
+        }
+       }
+      ],
+      "Normal": [],
+      "PointerOver": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "PointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundPointerOver",
+         "ref": "ButtonBackgroundPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushPointerOver",
+         "ref": "ButtonBorderBrushPointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundPointerOver",
+         "ref": "ButtonForegroundPointerOver"
+        }
+       }
+      ],
+      "Pressed": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "Pressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundPressed",
+         "ref": "ButtonBackgroundPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBorderBrushPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBorderBrushPressed",
+         "ref": "ButtonBorderBrushPressed"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundPressed",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundPressed",
+         "ref": "ButtonForegroundPressed"
+        }
+       }
+      ]
+     }
+    },
+    "target_type": "Button"
+   }
+  },
+  "winui:themeresources::DefaultButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]": {
+   "setters": {
+    "Background": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBackground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBackground",
+     "ref": "ButtonBackground"
+    },
+    "BackgroundSizing": {
+     "literal": "InnerBorderEdge"
+    },
+    "BorderBrush": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBorderBrush",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBorderBrush",
+     "ref": "ButtonBorderBrush"
+    },
+    "BorderThickness": {
+     "dark": "winui:themeresources/theme[Default]::ButtonBorderThemeThickness",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonBorderThemeThickness",
+     "ref": "ButtonBorderThemeThickness"
+    },
+    "CornerRadius": {
+     "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+     "ref": "ControlCornerRadius"
+    },
+    "FocusVisualMargin": {
+     "literal": "-3"
+    },
+    "FontFamily": {
+     "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+     "ref": "ContentControlThemeFontFamily"
+    },
+    "FontSize": {
+     "dark": "winui:framework/theme[Default]::ControlContentThemeFontSize",
+     "kind": "ThemeResource",
+     "light": "winui:framework/theme[Light]::ControlContentThemeFontSize",
+     "ref": "ControlContentThemeFontSize"
+    },
+    "FontWeight": {
+     "literal": "Normal"
+    },
+    "Foreground": {
+     "dark": "winui:themeresources/theme[Default]::ButtonForeground",
+     "kind": "ThemeResource",
+     "light": "winui:themeresources/theme[Light]::ButtonForeground",
+     "ref": "ButtonForeground"
+    },
+    "HorizontalAlignment": {
+     "literal": "Left"
+    },
+    "Padding": {
+     "dark": "winui:themeresources::ButtonPadding",
+     "kind": "StaticResource",
+     "light": "winui:themeresources::ButtonPadding",
+     "ref": "ButtonPadding"
+    },
+    "UseSystemFocusVisuals": {
+     "dark": "winui:themeresources/theme[Default]::UseSystemFocusVisuals",
+     "kind": "StaticResource",
+     "light": "winui:themeresources/theme[Light]::UseSystemFocusVisuals",
+     "ref": "UseSystemFocusVisuals"
+    },
+    "VerticalAlignment": {
+     "literal": "Center"
+    }
+   },
+   "target_type": "Button",
+   "template": {
+    "parts": [
+     {
+      "looks": {
+       "Background": {
+        "binding": "{TemplateBinding Background}"
+       },
+       "BorderBrush": {
+        "binding": "{TemplateBinding BorderBrush}"
+       },
+       "BorderThickness": {
+        "binding": "{TemplateBinding BorderThickness}"
+       },
+       "CornerRadius": {
+        "binding": "{TemplateBinding CornerRadius}"
+       },
+       "Foreground": {
+        "binding": "{TemplateBinding Foreground}"
+       },
+       "HorizontalContentAlignment": {
+        "binding": "{TemplateBinding HorizontalContentAlignment}"
+       },
+       "Padding": {
+        "binding": "{TemplateBinding Padding}"
+       },
+       "VerticalContentAlignment": {
+        "binding": "{TemplateBinding VerticalContentAlignment}"
+       }
+      },
+      "name": "ContentPresenter",
+      "path": "ControlTemplate/ContentPresenter[1]",
+      "type": "ContentPresenter"
+     }
+    ],
+    "states": {
+     "CommonStates": {
+      "Disabled": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "Normal"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundDisabled",
+         "kind": "ThemeResource",
+         "light": "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBackgroundDisabled",
+         "ref": "ButtonBackgroundDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.BorderBrush",
+        "value": {
+         "dark": "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBorderBrushDisabled",
+         "kind": "ThemeResource",
+         "light": "files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]::ButtonBorderBrushDisabled",
+         "ref": "ButtonBorderBrushDisabled"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Foreground",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonForegroundDisabled",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonForegroundDisabled",
+         "ref": "ButtonForegroundDisabled"
+        }
+       }
+      ],
+      "Normal": [],
+      "PointerOver": [
+       {
+        "target": "ContentPresenter.(controls:AnimatedIcon.State)",
+        "value": {
+         "literal": "PointerOver"
+        }
+       },
+       {
+        "animation": "ObjectAnimationUsingKeyFrames",
+        "key_time": "0",
+        "target": "ContentPresenter.Background",
+        "value": {
+         "dark": "winui:themeresources/theme[Default]::ButtonBackgroundPointerOver",
+         "kind": "ThemeResource",
+         "light": "winui:themeresources/theme[Light]::ButtonBackgroundPointerOver",
          "ref": "ButtonBackgroundPointerOver"
         }
        },
@@ -67238,6 +68134,16 @@
    "setters": {},
    "target_type": "Button"
   },
+  "winui:themeresources::type:Button @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml": {
+   "based_on": "winui:themeresources::DefaultButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml",
+   "setters": {},
+   "target_type": "Button"
+  },
+  "winui:themeresources::type:Button @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]": {
+   "based_on": "winui:themeresources::DefaultButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]",
+   "setters": {},
+   "target_type": "Button"
+  },
   "winui:themeresources::type:CheckBox @ files:src/Files.App/Dialogs/FilesystemOperationDialog.xaml": {
    "based_on": "winui:themeresources::DefaultCheckBoxStyle @ files:src/Files.App/Dialogs/FilesystemOperationDialog.xaml",
    "setters": {},
@@ -67530,15 +68436,15 @@
    "HomePage": 245,
    "MainPage": 125,
    "NavigationToolbar": 167,
-   "Properties": 198,
+   "Properties": 230,
    "Sidebar": 268,
    "StatusBar": 146,
-   "StatusCenter": 61,
+   "StatusCenter": 218,
    "TabBar": 38,
    "Toolbar": 717
   },
-  "resources_resolved": 1713,
-  "styles": 293,
+  "resources_resolved": 1733,
+  "styles": 301,
   "unresolved_keys": 10,
   "unresolved_references": 30
  },
@@ -88102,6 +89008,729 @@
   "Properties": {
    "elements": [
     {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]",
+     "looks": {
+      "Background": {
+       "from": "local",
+       "value": {
+        "dark": "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.BackgroundBrush",
+        "kind": "ThemeResource",
+        "light": "files:src/Files.App/App.xaml/merged[6]/theme[Light]::App.Theme.BackgroundBrush",
+        "ref": "App.Theme.BackgroundBrush"
+       }
+      }
+     },
+     "type": "Files.App.ViewModels.Properties.BasePropertiesPage"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/vm:BasePropertiesPage.Resources[1]/ResourceDictionary[1]",
+     "type": "ResourceDictionary"
+    },
+    {
+     "grid": {
+      "rows": [
+       {
+        "Height": {
+         "literal": "36"
+        }
+       },
+       {
+        "Height": {
+         "literal": "*"
+        }
+       }
+      ]
+     },
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]",
+     "name": "RootGrid",
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid.RowDefinitions[1]/RowDefinition[1]",
+     "looks": {
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "36"
+       }
+      }
+     },
+     "type": "RowDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid.RowDefinitions[1]/RowDefinition[2]",
+     "looks": {
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "*"
+       }
+      }
+     },
+     "type": "RowDefinition"
+    },
+    {
+     "grid": {
+      "columns": [
+       {
+        "Width": {
+         "literal": "Auto"
+        }
+       },
+       {
+        "Width": {
+         "literal": "*"
+        }
+       }
+      ]
+     },
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]",
+     "name": "TitlebarArea",
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Grid.ColumnDefinitions[1]/ColumnDefinition[1]",
+     "looks": {
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "Auto"
+       }
+      }
+     },
+     "type": "ColumnDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Grid.ColumnDefinitions[1]/ColumnDefinition[2]",
+     "looks": {
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "*"
+       }
+      }
+     },
+     "type": "ColumnDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]",
+     "looks": {
+      "Background": {
+       "from": "local",
+       "value": {
+        "literal": "Transparent"
+       }
+      },
+      "BorderBrush": {
+       "from": "local",
+       "value": {
+        "literal": "Transparent"
+       }
+      },
+      "BorderThickness": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonBorderThemeThickness",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonBorderThemeThickness",
+        "ref": "ButtonBorderThemeThickness"
+       }
+      },
+      "CornerRadius": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+        "ref": "ControlCornerRadius"
+       }
+      },
+      "FontFamily": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+        "ref": "ContentControlThemeFontFamily"
+       }
+      },
+      "FontSize": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ControlContentThemeFontSize",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ControlContentThemeFontSize",
+        "ref": "ControlContentThemeFontSize"
+       }
+      },
+      "FontWeight": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Normal"
+       }
+      },
+      "Foreground": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonForeground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonForeground",
+        "ref": "ButtonForeground"
+       }
+      },
+      "Grid.Column": {
+       "from": "local",
+       "value": {
+        "literal": "0"
+       }
+      },
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "32"
+       }
+      },
+      "HorizontalAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Left"
+       }
+      },
+      "Margin": {
+       "from": "local",
+       "value": {
+        "literal": "4,4,0,0"
+       }
+      },
+      "Padding": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources::ButtonPadding",
+        "kind": "StaticResource",
+        "light": "winui:themeresources::ButtonPadding",
+        "ref": "ButtonPadding"
+       }
+      },
+      "VerticalAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Center"
+       }
+      },
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "40"
+       }
+      }
+     },
+     "name": "BackwardNavigationButton",
+     "styles": {
+      "implicit": "winui:themeresources::type:Button @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]"
+     },
+     "type": "Button"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/Button.Resources[1]/ResourceDictionary[1]",
+     "type": "ResourceDictionary"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/Button.Resources[1]/ResourceDictionary[1]/StaticResource[1]",
+     "key": "ButtonBackgroundDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/Button.Resources[1]/ResourceDictionary[1]/StaticResource[2]",
+     "key": "ButtonBorderBrushDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/AnimatedIcon[1]",
+     "name": "BackAnimatedIcon",
+     "type": "AnimatedIcon"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/AnimatedIcon[1]/AnimatedIcon.Source[1]/animatedvisuals:AnimatedBackVisualSource[1]",
+     "type": "Microsoft.UI.Xaml.Controls.AnimatedVisuals.AnimatedBackVisualSource"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Button[1]/AnimatedIcon[1]/AnimatedIcon.FallbackIconSource[1]/SymbolIconSource[1]",
+     "type": "SymbolIconSource"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Border[1]",
+     "looks": {
+      "Grid.Column": {
+       "from": "local",
+       "value": {
+        "literal": "1"
+       }
+      },
+      "HorizontalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Stretch"
+       }
+      },
+      "VerticalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Stretch"
+       }
+      }
+     },
+     "name": "TitleDragArea",
+     "type": "Border"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Border[1]/TextBlock[1]",
+     "looks": {
+      "FontFamily": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+        "ref": "ContentControlThemeFontFamily"
+       }
+      },
+      "FontSize": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources::CaptionTextBlockFontSize",
+        "kind": "StaticResource",
+        "light": "winui:themeresources::CaptionTextBlockFontSize",
+        "ref": "CaptionTextBlockFontSize"
+       }
+      },
+      "FontWeight": {
+       "from": "style:explicit",
+       "value": {
+        "literal": "Normal"
+       }
+      },
+      "Margin": {
+       "from": "local",
+       "value": {
+        "literal": "4,4,48,0"
+       }
+      },
+      "TextTrimming": {
+       "from": "local",
+       "value": {
+        "literal": "CharacterEllipsis"
+       }
+      },
+      "TextWrapping": {
+       "from": "local",
+       "value": {
+        "literal": "NoWrap"
+       }
+      },
+      "VerticalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Center"
+       }
+      }
+     },
+     "name": "TitlebarFileNameTextBlock",
+     "styles": {
+      "explicit": "files:src/Files.App/Styles/TextBlockStyles.xaml::App.Theme.CaptionTextBlockStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+     },
+     "type": "TextBlock"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/Grid[1]/Border[1]/TextBlock[1]/Run[1]",
+     "type": "Run"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]",
+     "looks": {
+      "Grid.Row": {
+       "from": "local",
+       "value": {
+        "literal": "1"
+       }
+      },
+      "OpenPaneLength": {
+       "from": "local",
+       "value": {
+        "literal": "200"
+       }
+      }
+     },
+     "name": "PropertiesSidebar",
+     "type": "Files.App.Controls.SidebarView"
+    },
+    {
+     "grid": {
+      "rows": [
+       {
+        "Height": {
+         "literal": "*"
+        }
+       },
+       {
+        "Height": {
+         "literal": "52"
+        }
+       }
+      ]
+     },
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]",
+     "looks": {
+      "Background": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::LayerFillColorDefaultBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::LayerFillColorDefaultBrush",
+        "ref": "LayerFillColorDefaultBrush"
+       }
+      },
+      "BorderBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::CardStrokeColorDefaultBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::CardStrokeColorDefaultBrush",
+        "ref": "CardStrokeColorDefaultBrush"
+       }
+      },
+      "BorderThickness": {
+       "from": "local",
+       "value": {
+        "literal": "1,1,0,0"
+       }
+      },
+      "CornerRadius": {
+       "from": "local",
+       "value": {
+        "literal": "8,0,0,0"
+       }
+      },
+      "Margin": {
+       "from": "local",
+       "value": {
+        "literal": "0,0,-8,0"
+       }
+      }
+     },
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid.RowDefinitions[1]/RowDefinition[1]",
+     "looks": {
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "*"
+       }
+      }
+     },
+     "type": "RowDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid.RowDefinitions[1]/RowDefinition[2]",
+     "looks": {
+      "Height": {
+       "from": "local",
+       "value": {
+        "literal": "52"
+       }
+      }
+     },
+     "type": "RowDefinition"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Frame[1]",
+     "looks": {
+      "HorizontalContentAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Stretch"
+       }
+      },
+      "VerticalContentAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Stretch"
+       }
+      }
+     },
+     "name": "MainContentFrame",
+     "styles": {
+      "implicit": "winui:framework::type:Frame @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+     },
+     "type": "Frame"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid[1]",
+     "looks": {
+      "Background": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::CardBackgroundFillColorSecondaryBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::CardBackgroundFillColorSecondaryBrush",
+        "ref": "CardBackgroundFillColorSecondaryBrush"
+       }
+      },
+      "BorderBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::CardStrokeColorDefaultBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::CardStrokeColorDefaultBrush",
+        "ref": "CardStrokeColorDefaultBrush"
+       }
+      },
+      "BorderThickness": {
+       "from": "local",
+       "value": {
+        "literal": "0,1,0,0"
+       }
+      },
+      "Grid.Row": {
+       "from": "local",
+       "value": {
+        "literal": "1"
+       }
+      }
+     },
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid[1]/StackPanel[1]",
+     "looks": {
+      "HorizontalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Right"
+       }
+      },
+      "Margin": {
+       "from": "local",
+       "value": {
+        "literal": "12,0,12,0"
+       }
+      },
+      "Orientation": {
+       "from": "local",
+       "value": {
+        "literal": "Horizontal"
+       }
+      },
+      "Spacing": {
+       "from": "local",
+       "value": {
+        "literal": "12"
+       }
+      }
+     },
+     "type": "StackPanel"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid[1]/StackPanel[1]/Button[1]",
+     "looks": {
+      "Background": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::AccentButtonBackground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::AccentButtonBackground",
+        "ref": "AccentButtonBackground"
+       }
+      },
+      "BorderBrush": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::AccentButtonBorderBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::AccentButtonBorderBrush",
+        "ref": "AccentButtonBorderBrush"
+       }
+      },
+      "CornerRadius": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+        "ref": "ControlCornerRadius"
+       }
+      },
+      "Foreground": {
+       "from": "style:explicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::AccentButtonForeground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::AccentButtonForeground",
+        "ref": "AccentButtonForeground"
+       }
+      },
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "96"
+       }
+      }
+     },
+     "name": "SaveChangesButton",
+     "styles": {
+      "explicit": "winui:themeresources::AccentButtonStyle @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+     },
+     "type": "Button"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]/Grid[1]/StackPanel[1]/Button[2]",
+     "looks": {
+      "Background": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonBackground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonBackground",
+        "ref": "ButtonBackground"
+       }
+      },
+      "BorderBrush": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonBorderBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonBorderBrush",
+        "ref": "ButtonBorderBrush"
+       }
+      },
+      "BorderThickness": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonBorderThemeThickness",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonBorderThemeThickness",
+        "ref": "ButtonBorderThemeThickness"
+       }
+      },
+      "CornerRadius": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ControlCornerRadius",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ControlCornerRadius",
+        "ref": "ControlCornerRadius"
+       }
+      },
+      "FontFamily": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ContentControlThemeFontFamily",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ContentControlThemeFontFamily",
+        "ref": "ContentControlThemeFontFamily"
+       }
+      },
+      "FontSize": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:framework/theme[Default]::ControlContentThemeFontSize",
+        "kind": "ThemeResource",
+        "light": "winui:framework/theme[Light]::ControlContentThemeFontSize",
+        "ref": "ControlContentThemeFontSize"
+       }
+      },
+      "FontWeight": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Normal"
+       }
+      },
+      "Foreground": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::ButtonForeground",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::ButtonForeground",
+        "ref": "ButtonForeground"
+       }
+      },
+      "HorizontalAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Left"
+       }
+      },
+      "Padding": {
+       "from": "style:implicit",
+       "value": {
+        "dark": "winui:themeresources::ButtonPadding",
+        "kind": "StaticResource",
+        "light": "winui:themeresources::ButtonPadding",
+        "ref": "ButtonPadding"
+       }
+      },
+      "VerticalAlignment": {
+       "from": "style:implicit",
+       "value": {
+        "literal": "Center"
+       }
+      },
+      "Width": {
+       "from": "local",
+       "value": {
+        "literal": "96"
+       }
+      }
+     },
+     "name": "CancelChangesButton",
+     "styles": {
+      "implicit": "winui:themeresources::type:Button @ files:src/Files.App/Views/Properties/MainPropertiesPage.xaml"
+     },
+     "type": "Button"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]",
+     "name": "NavigationStates",
+     "type": "VisualStateGroup"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[1]",
+     "name": "Narrow",
+     "state": {
+      "x:Name": "Narrow"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[1]/VisualState.Setters[1]/Setter[1]",
+     "state": {
+      "target": "PropertiesSidebar.DisplayMode",
+      "value": {
+       "literal": "Compact"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[2]",
+     "name": "Wide",
+     "state": {
+      "x:Name": "Wide"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Views/Properties/MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[2]/VisualState.Setters[1]/Setter[1]",
+     "state": {
+      "target": "PropertiesSidebar.DisplayMode",
+      "value": {
+       "literal": "Expanded"
+      }
+     },
+     "type": "Setter"
+    },
+    {
      "id": "src/Files.App/Views/Properties/GeneralPage.xaml#/vm:BasePropertiesPage[1]",
      "type": "Files.App.ViewModels.Properties.BasePropertiesPage"
     },
@@ -93901,6 +95530,7 @@
     }
    ],
    "files": [
+    "src/Files.App/Views/Properties/MainPropertiesPage.xaml",
     "src/Files.App/Views/Properties/GeneralPage.xaml",
     "src/Files.App/Styles/PropertiesStyles.xaml"
    ]
@@ -102533,10 +104163,1059 @@
       "implicit": "files:src/Files.App/Styles/TextBlockStyles.xaml::type:TextBlock @ files:src/Files.App/UserControls/StatusCenter/StatusCenter.xaml"
      },
      "type": "TextBlock"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]",
+     "type": "ResourceDictionary"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]",
+     "key": "Light",
+     "type": "ResourceDictionary"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[1]",
+     "key": "ToggleButtonBackgroundChecked",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[2]",
+     "key": "ToggleButtonBackgroundCheckedPointerOver",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[3]",
+     "key": "ToggleButtonBackgroundCheckedPressed",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[4]",
+     "key": "ToggleButtonBackgroundCheckedDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[5]",
+     "key": "ToggleButtonForegroundChecked",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[6]",
+     "key": "ToggleButtonForegroundCheckedPointerOver",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[7]",
+     "key": "ToggleButtonForegroundCheckedPressed",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[8]",
+     "key": "ToggleButtonForegroundCheckedDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[9]",
+     "key": "ToggleButtonBorderBrushChecked",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[10]",
+     "key": "ToggleButtonBorderBrushCheckedPointerOver",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[11]",
+     "key": "ToggleButtonBorderBrushCheckedPressed",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[1]/StaticResource[12]",
+     "key": "ToggleButtonBorderBrushCheckedDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]",
+     "key": "Dark",
+     "type": "ResourceDictionary"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[1]",
+     "key": "ToggleButtonBackgroundChecked",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[2]",
+     "key": "ToggleButtonBackgroundCheckedPointerOver",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[3]",
+     "key": "ToggleButtonBackgroundCheckedPressed",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[4]",
+     "key": "ToggleButtonBackgroundCheckedDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[5]",
+     "key": "ToggleButtonForegroundChecked",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[6]",
+     "key": "ToggleButtonForegroundCheckedPointerOver",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[7]",
+     "key": "ToggleButtonForegroundCheckedPressed",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[8]",
+     "key": "ToggleButtonForegroundCheckedDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[9]",
+     "key": "ToggleButtonBorderBrushChecked",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[10]",
+     "key": "ToggleButtonBorderBrushCheckedPointerOver",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[11]",
+     "key": "ToggleButtonBorderBrushCheckedPressed",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[2]/StaticResource[12]",
+     "key": "ToggleButtonBorderBrushCheckedDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]",
+     "key": "HighContrast",
+     "type": "ResourceDictionary"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[1]",
+     "key": "ToggleButtonBackgroundChecked",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[2]",
+     "key": "ToggleButtonBackgroundCheckedPointerOver",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[3]",
+     "key": "ToggleButtonBackgroundCheckedPressed",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[4]",
+     "key": "ToggleButtonBackgroundCheckedDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[5]",
+     "key": "ToggleButtonForegroundChecked",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[6]",
+     "key": "ToggleButtonForegroundCheckedPointerOver",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[7]",
+     "key": "ToggleButtonForegroundCheckedPressed",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[8]",
+     "key": "ToggleButtonForegroundCheckedDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[9]",
+     "key": "ToggleButtonBorderBrushChecked",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[10]",
+     "key": "ToggleButtonBorderBrushCheckedPointerOver",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[11]",
+     "key": "ToggleButtonBorderBrushCheckedPressed",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/ResourceDictionary.ThemeDictionaries[1]/ResourceDictionary[3]/StaticResource[12]",
+     "key": "ToggleButtonBorderBrushCheckedDisabled",
+     "type": "StaticResource"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/converters:EnumToStringConverter[1]",
+     "key": "EnumToStringConverter",
+     "type": "Files.App.Converters.EnumToStringConverter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/converters:StatusCenterStateToStateIconConverter[1]",
+     "key": "StatusCenterStateToStateIconConverter",
+     "type": "Files.App.Converters.StatusCenterStateToStateIconConverter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/converters:StatusCenterStateToBrushConverter[1]",
+     "key": "StatusCenterStateToBrushConverter",
+     "looks": {
+      "CanceledBackgroundBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::TextFillColorSecondaryBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::TextFillColorSecondaryBrush",
+        "ref": "TextFillColorSecondaryBrush"
+       }
+      },
+      "CanceledForegroundBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::TextFillColorSecondaryBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::TextFillColorSecondaryBrush",
+        "ref": "TextFillColorSecondaryBrush"
+       }
+      },
+      "ErrorBackgroundBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::SystemFillColorCriticalBackgroundBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::SystemFillColorCriticalBackgroundBrush",
+        "ref": "SystemFillColorCriticalBackgroundBrush"
+       }
+      },
+      "ErrorForegroundBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::SystemFillColorCriticalBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::SystemFillColorCriticalBrush",
+        "ref": "SystemFillColorCriticalBrush"
+       }
+      },
+      "InProgressBackgroundBrush": {
+       "from": "local",
+       "value": {
+        "dark": "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.FillColorAttentionBrush",
+        "kind": "ThemeResource",
+        "light": "files:src/Files.App/App.xaml/merged[6]/theme[Light]::App.Theme.FillColorAttentionBrush",
+        "ref": "App.Theme.FillColorAttentionBrush"
+       }
+      },
+      "InProgressForegroundBrush": {
+       "from": "local",
+       "value": {
+        "dark": "files:src/Files.App/App.xaml/merged[6]/theme[Dark]::App.Theme.FillColorAttentionBrush",
+        "kind": "ThemeResource",
+        "light": "files:src/Files.App/App.xaml/merged[6]/theme[Light]::App.Theme.FillColorAttentionBrush",
+        "ref": "App.Theme.FillColorAttentionBrush"
+       }
+      },
+      "SuccessfulBackgroundBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::SystemFillColorSuccessBackgroundBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::SystemFillColorSuccessBackgroundBrush",
+        "ref": "SystemFillColorSuccessBackgroundBrush"
+       }
+      },
+      "SuccessfulForegroundBrush": {
+       "from": "local",
+       "value": {
+        "dark": "winui:themeresources/theme[Default]::SystemFillColorSuccessBrush",
+        "kind": "ThemeResource",
+        "light": "winui:themeresources/theme[Light]::SystemFillColorSuccessBrush",
+        "ref": "SystemFillColorSuccessBrush"
+       }
+      }
+     },
+     "type": "Files.App.Converters.StatusCenterStateToBrushConverter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/wctconverters:BoolNegationConverter[1]",
+     "key": "BoolNegationConverter",
+     "type": "CommunityToolkit.WinUI.Converters.BoolNegationConverter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/wctconverters:BoolToVisibilityConverter[1]",
+     "key": "BoolToVisibilityConverter",
+     "type": "CommunityToolkit.WinUI.Converters.BoolToVisibilityConverter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/wctconverters:BoolToObjectConverter[1]",
+     "key": "NegateBoolToVisibilityConverter",
+     "type": "CommunityToolkit.WinUI.Converters.BoolToObjectConverter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/wctconverters:EmptyStringToObjectConverter[1]",
+     "key": "EmptyStringToBoolConverter",
+     "type": "CommunityToolkit.WinUI.Converters.EmptyStringToObjectConverter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/wctconverters:EmptyCollectionToObjectConverter[1]",
+     "key": "EmptyCollectionToBoolConverter",
+     "type": "CommunityToolkit.WinUI.Converters.EmptyCollectionToObjectConverter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]",
+     "key": "CustomProgressBarStyle",
+     "type": "Style"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[1]",
+     "state": {
+      "target": "Foreground",
+      "value": {
+       "dark": "winui:themeresources/theme[Default]::ProgressBarForeground",
+       "kind": "ThemeResource",
+       "light": "winui:themeresources/theme[Light]::ProgressBarForeground",
+       "ref": "ProgressBarForeground"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[2]",
+     "state": {
+      "target": "Background",
+      "value": {
+       "dark": "winui:themeresources/theme[Default]::ProgressBarBackground",
+       "kind": "ThemeResource",
+       "light": "winui:themeresources/theme[Light]::ProgressBarBackground",
+       "ref": "ProgressBarBackground"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[3]",
+     "state": {
+      "target": "BorderThickness",
+      "value": {
+       "dark": "winui:themeresources/theme[Default]::ProgressBarBorderThemeThickness",
+       "kind": "ThemeResource",
+       "light": "winui:themeresources/theme[Light]::ProgressBarBorderThemeThickness",
+       "ref": "ProgressBarBorderThemeThickness"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[4]",
+     "state": {
+      "target": "BorderBrush",
+      "value": {
+       "dark": "winui:themeresources/theme[Default]::ProgressBarBorderBrush",
+       "kind": "ThemeResource",
+       "light": "winui:themeresources/theme[Light]::ProgressBarBorderBrush",
+       "ref": "ProgressBarBorderBrush"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[5]",
+     "state": {
+      "target": "MinHeight",
+      "value": {
+       "dark": "winui:themeresources::ProgressBarMinHeight",
+       "kind": "StaticResource",
+       "light": "winui:themeresources::ProgressBarMinHeight",
+       "ref": "ProgressBarMinHeight"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[6]",
+     "state": {
+      "target": "Maximum",
+      "value": {
+       "literal": "100"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[7]",
+     "state": {
+      "target": "IsTabStop",
+      "value": {
+       "literal": "False"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[8]",
+     "state": {
+      "target": "VerticalAlignment",
+      "value": {
+       "literal": "Center"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[9]",
+     "state": {
+      "target": "CornerRadius",
+      "value": {
+       "dark": "winui:themeresources::ProgressBarCornerRadius",
+       "kind": "StaticResource",
+       "light": "winui:themeresources::ProgressBarCornerRadius",
+       "ref": "ProgressBarCornerRadius"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]",
+     "state": {
+      "target": "Template",
+      "value": {
+       "object": {
+        "dark": {
+         "TargetType": "ProgressBar",
+         "type": "ControlTemplate"
+        },
+        "light": {
+         "TargetType": "ProgressBar",
+         "type": "ControlTemplate"
+        }
+       }
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]",
+     "type": "ControlTemplate"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]",
+     "name": "LayoutRoot",
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/Border[1]",
+     "looks": {
+      "BorderBrush": {
+       "from": "local",
+       "value": {
+        "binding": "{TemplateBinding BorderBrush}"
+       }
+      },
+      "BorderThickness": {
+       "from": "local",
+       "value": {
+        "binding": "{TemplateBinding BorderThickness}"
+       }
+      },
+      "CornerRadius": {
+       "from": "local",
+       "value": {
+        "binding": "{TemplateBinding CornerRadius}"
+       }
+      },
+      "Padding": {
+       "from": "local",
+       "value": {
+        "binding": "{TemplateBinding Padding}"
+       }
+      }
+     },
+     "name": "ProgressBarRoot",
+     "type": "Border"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/Border[1]/Border[1]",
+     "type": "Border"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/Border[1]/Border[1]/Grid[1]",
+     "looks": {
+      "Height": {
+       "from": "local",
+       "value": {
+        "binding": "{TemplateBinding MinHeight}"
+       }
+      }
+     },
+     "type": "Grid"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/Border[1]/Border[1]/Grid[1]/Rectangle[1]",
+     "looks": {
+      "Fill": {
+       "from": "local",
+       "value": {
+        "binding": "{TemplateBinding Foreground}"
+       }
+      },
+      "HorizontalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Left"
+       }
+      },
+      "Opacity": {
+       "from": "local",
+       "value": {
+        "literal": "0.2"
+       }
+      }
+     },
+     "name": "DeterminateProgressBarIndicator",
+     "type": "Rectangle"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/Border[1]/Border[1]/Grid[1]/Rectangle[2]",
+     "looks": {
+      "Fill": {
+       "from": "local",
+       "value": {
+        "binding": "{TemplateBinding Foreground}"
+       }
+      },
+      "HorizontalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Left"
+       }
+      },
+      "Opacity": {
+       "from": "local",
+       "value": {
+        "literal": "0"
+       }
+      }
+     },
+     "name": "IndeterminateProgressBarIndicator",
+     "type": "Rectangle"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/Border[1]/Border[1]/Grid[1]/Rectangle[2]/Rectangle.RenderTransform[1]/CompositeTransform[1]",
+     "type": "CompositeTransform"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/Border[1]/Border[1]/Grid[1]/Rectangle[3]",
+     "looks": {
+      "Fill": {
+       "from": "local",
+       "value": {
+        "binding": "{TemplateBinding Foreground}"
+       }
+      },
+      "HorizontalAlignment": {
+       "from": "local",
+       "value": {
+        "literal": "Left"
+       }
+      },
+      "Opacity": {
+       "from": "local",
+       "value": {
+        "literal": "0"
+       }
+      }
+     },
+     "name": "IndeterminateProgressBarIndicator2",
+     "type": "Rectangle"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/Border[1]/Border[1]/Grid[1]/Rectangle[3]/Rectangle.RenderTransform[1]/CompositeTransform[1]",
+     "type": "CompositeTransform"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]",
+     "name": "CommonStates",
+     "type": "VisualStateGroup"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[1]",
+     "type": "VisualTransition"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[1]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[1]/Storyboard[1]/RepositionThemeAnimation[1]",
+     "type": "RepositionThemeAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[2]",
+     "type": "VisualTransition"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[2]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[2]/Storyboard[1]/RepositionThemeAnimation[1]",
+     "type": "RepositionThemeAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[3]",
+     "type": "VisualTransition"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[3]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[3]/Storyboard[1]/ColorAnimation[1]",
+     "type": "ColorAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[4]",
+     "type": "VisualTransition"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[4]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[4]/Storyboard[1]/ColorAnimation[1]",
+     "type": "ColorAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[5]",
+     "type": "VisualTransition"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[5]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[5]/Storyboard[1]/FadeInThemeAnimation[1]",
+     "type": "FadeInThemeAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[5]/Storyboard[1]/FadeInThemeAnimation[2]",
+     "type": "FadeInThemeAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[5]/Storyboard[1]/FadeInThemeAnimation[3]",
+     "type": "FadeInThemeAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[6]",
+     "type": "VisualTransition"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[6]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[6]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[6]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/DiscreteDoubleKeyFrame[1]",
+     "type": "DiscreteDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[6]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[6]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[6]/Storyboard[1]/DoubleAnimationUsingKeyFrames[3]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[6]/Storyboard[1]/DoubleAnimationUsingKeyFrames[3]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[6]/Storyboard[1]/DoubleAnimationUsingKeyFrames[3]/SplineDoubleKeyFrame[2]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[7]",
+     "type": "VisualTransition"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[7]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/DiscreteDoubleKeyFrame[1]",
+     "type": "DiscreteDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[3]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[3]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualStateGroup.Transitions[1]/VisualTransition[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[3]/SplineDoubleKeyFrame[2]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[1]",
+     "name": "Normal",
+     "state": {
+      "x:Name": "Normal"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[2]",
+     "name": "Determinate",
+     "state": {
+      "x:Name": "Determinate"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[3]",
+     "name": "Updating",
+     "state": {
+      "x:Name": "Updating"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[4]",
+     "name": "UpdatingError",
+     "state": {
+      "x:Name": "UpdatingError"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[4]/VisualState.Setters[1]/Setter[1]",
+     "state": {
+      "target": "DeterminateProgressBarIndicator.(Shape.Fill).(SolidColorBrush.Color)",
+      "value": {
+       "dark": "winui:themeresources/theme[Default]::ProgressBarErrorForegroundColor",
+       "kind": "ThemeResource",
+       "light": "winui:themeresources/theme[Light]::ProgressBarErrorForegroundColor",
+       "ref": "ProgressBarErrorForegroundColor"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[5]",
+     "name": "Error",
+     "state": {
+      "x:Name": "Error"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[5]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[5]/Storyboard[1]/ColorAnimation[1]",
+     "type": "ColorAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[6]",
+     "name": "Paused",
+     "state": {
+      "x:Name": "Paused"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[6]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[6]/Storyboard[1]/ColorAnimation[1]",
+     "type": "ColorAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]",
+     "name": "Indeterminate",
+     "state": {
+      "x:Name": "Indeterminate"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/VisualState.Setters[1]/Setter[1]",
+     "state": {
+      "target": "IndeterminateProgressBarIndicator.Opacity",
+      "value": {
+       "literal": "1"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/VisualState.Setters[1]/Setter[2]",
+     "state": {
+      "target": "IndeterminateProgressBarIndicator2.Opacity",
+      "value": {
+       "literal": "1"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/VisualState.Setters[1]/Setter[3]",
+     "state": {
+      "target": "ProgressBarTrack.Opacity",
+      "value": {
+       "literal": "0"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/DiscreteDoubleKeyFrame[1]",
+     "type": "DiscreteDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/DiscreteDoubleKeyFrame[2]",
+     "type": "DiscreteDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]/DiscreteDoubleKeyFrame[1]",
+     "type": "DiscreteDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]/DiscreteDoubleKeyFrame[2]",
+     "type": "DiscreteDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[7]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]",
+     "name": "IndeterminateError",
+     "state": {
+      "x:Name": "IndeterminateError"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/VisualState.Setters[1]/Setter[1]",
+     "state": {
+      "target": "IndeterminateProgressBarIndicator.Opacity",
+      "value": {
+       "literal": "0"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/VisualState.Setters[1]/Setter[2]",
+     "state": {
+      "target": "DeterminateProgressBarIndicator.Opacity",
+      "value": {
+       "literal": "0"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/VisualState.Setters[1]/Setter[3]",
+     "state": {
+      "target": "IndeterminateProgressBarIndicator2.Opacity",
+      "value": {
+       "literal": "1"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/VisualState.Setters[1]/Setter[4]",
+     "state": {
+      "target": "ProgressBarTrack.Opacity",
+      "value": {
+       "literal": "0"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/SplineDoubleKeyFrame[2]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/SplineDoubleKeyFrame[3]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/Storyboard[1]/ColorAnimation[1]",
+     "type": "ColorAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[8]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]/SplineDoubleKeyFrame[2]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]",
+     "name": "IndeterminatePaused",
+     "state": {
+      "x:Name": "IndeterminatePaused"
+     },
+     "type": "VisualState"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/VisualState.Setters[1]/Setter[1]",
+     "state": {
+      "target": "IndeterminateProgressBarIndicator.Opacity",
+      "value": {
+       "literal": "0"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/VisualState.Setters[1]/Setter[2]",
+     "state": {
+      "target": "DeterminateProgressBarIndicator.Opacity",
+      "value": {
+       "literal": "0"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/VisualState.Setters[1]/Setter[3]",
+     "state": {
+      "target": "IndeterminateProgressBarIndicator2.Opacity",
+      "value": {
+       "literal": "1"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/VisualState.Setters[1]/Setter[4]",
+     "state": {
+      "target": "ProgressBarTrack.Opacity",
+      "value": {
+       "literal": "0"
+      }
+     },
+     "type": "Setter"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/Storyboard[1]",
+     "type": "Storyboard"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/SplineDoubleKeyFrame[2]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/Storyboard[1]/DoubleAnimationUsingKeyFrames[1]/SplineDoubleKeyFrame[3]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/Storyboard[1]/ColorAnimation[1]",
+     "type": "ColorAnimation"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]",
+     "type": "DoubleAnimationUsingKeyFrames"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]/SplineDoubleKeyFrame[1]",
+     "type": "SplineDoubleKeyFrame"
+    },
+    {
+     "id": "src/Files.App/Styles/StatusCenterStyles.xaml#/ResourceDictionary[1]/Style[1]/Setter[10]/Setter.Value[1]/ControlTemplate[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[9]/Storyboard[1]/DoubleAnimationUsingKeyFrames[2]/SplineDoubleKeyFrame[2]",
+     "type": "SplineDoubleKeyFrame"
     }
    ],
    "files": [
-    "src/Files.App/UserControls/StatusCenter/StatusCenter.xaml"
+    "src/Files.App/UserControls/StatusCenter/StatusCenter.xaml",
+    "src/Files.App/Styles/StatusCenterStyles.xaml"
    ]
   },
   "TabBar": {

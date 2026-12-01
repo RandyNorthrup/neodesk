@@ -22,9 +22,6 @@ standard::is-hidden,standard::is-symlink,standard::size,\
 standard::fast-content-type,standard::content-type,standard::icon,standard::target-uri,\
 time::modified,time::modified-usec,time::created,time::created-usec,time::access,time::access-usec,\
 trash::orig-path,trash::deletion-date";
-/// What says where an item's thumbnail is. Not listed: it is looked up in the thumbnail cache, which costs as much as
-/// half of the rest together, and only the Grid's drawn tiles show one.
-pub const THUMBNAIL_ATTRIBUTES: &str = "thumbnail::path,thumbnail::failed";
 
 /// Files' word for a folder in the Type column (`Strings.Folder`).
 pub const FOLDER_TYPE: &str = "Folder";
@@ -259,14 +256,6 @@ pub fn type_name(is_dir: bool, is_symlink: bool, content_type: &str, name: &str)
         })
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// The cached thumbnail [`THUMBNAIL_ATTRIBUTES`] found, if the shared cache has one.
-#[must_use]
-pub fn thumbnail_path(info: &gio::FileInfo) -> Option<PathBuf> {
-    info.attribute_byte_string("thumbnail::path")
-        .filter(|_| !info.boolean("thumbnail::failed"))
-        .map(|p| PathBuf::from(p.as_str()))
 }
 
 fn target_is_dir(info: &gio::FileInfo) -> bool {

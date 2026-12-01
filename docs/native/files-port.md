@@ -54,6 +54,11 @@ The plan is final. Every decision, one line each:
 - **Q5 Fonts and icons:** Selawik and Fluent UI System Icons by default; the font setting can use another font.
 - **Q6 File icons:** a Windows 11-style icon theme in File Explorer; the rest of the desktop unchanged unless the
   owner asks.
+- **Q6 addendum (owner, 2026-11-29):** "i want the file explorer ui to be like windows so take that as your guide":
+  the list's files and folders are drawn from the theme's largest drawings scaled to every size, as Windows scales its
+  large icons (never the theme's simplified 16/22/24 px ones); Windows' own colours (yellow folders, white pages) are
+  accepted on the light palette. The Layout flyout's switches are Files' "Hidden items" and "File extensions";
+  "Show dot files" is in Settings only.
 - **Q7 Name:** superseded by the branding rule: "File Explorer" everywhere, no attribution or links in the UI.
 - **Q8 Settings:** options in `config.toml` `[explorer]`; state in `$XDG_STATE_HOME/neodesk/explorer/`;
   export/import in Files' JSON format.
@@ -217,7 +222,7 @@ The plan is final. Every decision, one line each:
 | TB-03 | Buttons for the selection type: extract (archives), rotate and set as background (pictures), play all (media), install (fonts, certificates), run (scripts), empty/restore (Recycle Bin) | Optional | `ToolbarSections.cs` | Same contexts; "PowerShell files" become scripts (`.sh`, and `.ps1` if PowerShell is installed); "driver files" have no context (OPS-30) | Emulated |
 | TB-04 | Sort menu (by, direction, folders first / files first / mixed) | Core | `Toolbar.xaml`, `Actions/Display/Sort*.cs` | Same | Direct |
 | TB-05 | Group menu | Optional | `GroupAction.cs` | Same | Direct |
-| TB-06 | Layout menu with a size slider | Core | `LayoutAction.cs` | Same | Direct |
+| TB-06 | Layout menu with a size slider; its switches "Hidden items" and "File extensions" (Q6 addendum) | Core | `LayoutAction.cs`, `Toolbar.xaml` | Same | Direct |
 | TB-07 | Selection menu (select all, invert, clear) | Core | `Actions/Content/Selection/` | Same | Direct |
 | TB-08 | Filter button | Optional | `ToggleFilterHeaderAction.cs` | Same | Direct |
 | TB-09 | Details/preview pane button | Optional | `ToggleInfoPaneAction.cs` | Same | Direct |
@@ -229,7 +234,7 @@ The plan is final. Every decision, one line each:
 
 | ID | What it is | Tier | Files source | On Linux / in NeoDesk | Class |
 |---|---|---|---|---|---|
-| SB-01 | Sidebar with sections; resizable 180–500 px; Ctrl+B hides it | Core | `Controls/Sidebar/`, `App/ViewModels/UserControls/SidebarViewModel.cs` | Translated | Direct |
+| SB-01 | Sidebar with sections; resizable up to 480 px (dragged below 200 it is compact, SB-02); Ctrl+B switches it between expanded and compact (Files' `ToggleSidebarAction`: it never hides it) | Core | `Controls/Sidebar/`, `App/ViewModels/UserControls/SidebarViewModel.cs` | Translated | Direct |
 | SB-02 | Icons-only or pop-over sidebar when the window is narrow | Core | `Controls/Sidebar/SidebarDisplayMode.cs` | Same breakpoints | Direct |
 | SB-03 | "Home" at the top | Core | `SidebarViewModel.cs` | Same | Direct |
 | SB-04 | Pinned folders (Quick access): "Pin to Sidebar" / "Unpin", drag to reorder | Core | `App/Utils/Global/QuickAccessManager.cs`, `Actions/Sidebar/{Pin,Unpin}FolderToSidebarAction.cs`, `Server/Services/PinnedFoldersService.cs` | GTK bookmarks (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`), so other apps' dialogs show them too, as Quick access shows in Windows' dialogs (→ Q9) | Adapted |
@@ -257,7 +262,7 @@ The plan is final. Every decision, one line each:
 | HOME-04 | Network locations widget with "Map network drive" | Optional | `NetworkLocationsWidget.xaml` | See NET-02, NET-03 | Emulated |
 | HOME-05 | Tags widget | Optional | `FileTagsWidget.xaml` | See TAG | Adapted |
 | HOME-06 | Recent files widget (remove one, clear all) | Optional | `RecentFilesWidget.xaml` | GTK recent files (`recently-used.xbel`), shared with every GTK app, as Windows' Recent is shared | Adapted |
-| HOME-07 | Widget card menus (open in tab/window/pane, pin, pin to dock, properties, eject, open file location) | Core | `App/ViewModels/UserControls/Widgets/*.cs` | Same | Adapted |
+| HOME-07 | Widget card menus (open in tab/window, pane with PANE-01…04; Copy and Properties as icons; pin/unpin; eject; cleanup, format; a Favorite's open file location) | Core | `App/ViewModels/UserControls/Widgets/*.cs` | Same | Adapted |
 | HOME-08 | Favorites widget: pinned files (as Windows 11 Home shows them) | Core | not in Files | Same data as SB-17 | Emulated |
 
 ### 7. Layouts (VIEW)
@@ -275,7 +280,7 @@ The plan is final. Every decision, one line each:
 | VIEW-09 | Layout, sort and grouping per folder, or one for all (setting) | Core | `LayoutPreferencesManager.cs` | SQLite under `$XDG_STATE_HOME/neodesk/explorer/` | Adapted |
 | VIEW-10 | "Gallery" layout | — | not present | Files has no gallery at the pinned commit (Tiles became Cards); nothing to port | — |
 | VIEW-11 | Messages for an empty folder, no results, an unreachable location | Core | `FolderEmptyIndicator.xaml`, `LocationUnavailableIndicator.xaml` | Same | Direct |
-| VIEW-12 | Thumbnails for pictures, videos, documents (setting) | Core | `StorageCacheService.cs`, `IconCacheService.cs` | The shared freedesktop thumbnail cache (`~/.cache/thumbnails`) and thumbnailers (glycin, Papers; video needs `ffmpegthumbnailer`: → Q14) | Adapted |
+| VIEW-12 | Thumbnails for pictures, videos, documents (setting) | Core | `StorageCacheService.cs`, `IconCacheService.cs`, `ShellViewModel.LoadThumbnailAsync` (icons of 48 px and more: the Grid, not Details) | The shared freedesktop thumbnail cache (`~/.cache/thumbnails`, the bucket that fits the drawn size and scale) and its `*.thumbnailer` files (glycin, Papers; video needs `ffmpegthumbnailer`: → Q14), each run in bubblewrap as GNOME runs them (`/usr/bin/bwrap` missing: none made), two at a time | Adapted |
 | VIEW-13 | Tick boxes on items (setting) | Optional | `ShowCheckboxesWhenSelectingItems` | Same | Direct |
 | VIEW-14 | Hidden items drawn faded (40 %) | Core | `Constants.UI.DimItemOpacity` | Same | Direct |
 | VIEW-15 | Cloud sync status icons on items (synced, syncing, online only) | Optional | `App/Utils/Cloud/CloudDriveSyncStatus*.cs` | From sync apps that publish it: Nextcloud and ownCloud (their local socket, as their Dolphin/Nautilus plug-ins use) and Dropbox (its command socket); none for others (→ Q14) | Emulated |
@@ -355,7 +360,7 @@ The plan is final. Every decision, one line each:
 | STAT-01 | Item count (total or files/folders) and selection count and size | Core | `StatusBar.xaml` | Same | Direct |
 | STAT-02 | Zip name-encoding picker | Optional | `StatusBar.xaml` | Same (ARC) | Direct |
 | STAT-03 | Git branch, pull, push, sync | — | `StatusBar.xaml` | Dropped by the owner | Dropped (owner) |
-| STAT-04 | Status center: jobs with progress, speed graph, cancel, clear completed; badge; always or only while jobs run | Core | `StatusCenter.xaml`, `App/Utils/StatusCenter/` | Same, fed by the operations engine | Direct |
+| STAT-04 | Status center: jobs with progress, speed graph, cancel, clear completed; badge; always or only while jobs run | Core | `StatusCenter.xaml`, `App/Utils/StatusCenter/` | Same, fed by the operations engine; `[explorer] status_center_visibility` | Direct |
 | STAT-05 | First-time status-center tip | Optional | `ShowStatusCenterTeachingTip` | Same | Direct |
 
 ### 14. File operations (OPS)
@@ -399,7 +404,7 @@ The plan is final. Every decision, one line each:
 | OPS-35 | Send to: Compressed (zipped) folder, Desktop (create shortcut), Documents, Mail recipient, removable drives, plus your own entries | Optional | `ContentPageContextFlyoutFactory.cs` (`SendTo`) | The same default entries, and a Send To folder (`$XDG_DATA_HOME/neodesk/explorer/SendTo`) for your own, as Windows' `shell:sendto` | Emulated |
 | OPS-36 | Pin to Start / Unpin from Start (and Pin to taskbar) | Core | `Actions/Start/{PinToStart,UnpinFromStart}Action.cs` | "Pin to dock" / "Unpin from dock" for folders, files and apps, through the dock's pins (`dock/pins.py`, `crates/neodesk-shell/src/dock/pins.rs`), the same as Settings › Dock and All applications' Pin (→ Q16) | Emulated |
 | OPS-37 | Classic Properties (Alt+Shift+Enter): Windows' tabbed property sheet | Optional | `OpenClassicPropertiesAction.cs` | A classic tabbed Properties window (General, Security, Details, and Shortcut/Customize where they apply) drawn like Windows' property sheet, over the same data as PROP | Emulated |
-| OPS-38 | Format a drive | Optional | `FormatDrive*.cs` | Windows' Format dialog (capacity, file system: exFAT, FAT32, NTFS, ext4; allocation size, label, quick format) through udisks2 `Format` (polkit) | Emulated |
+| OPS-38 | Format a drive | Optional | `FormatDrive*.cs` | Windows' Format dialog (capacity, file system: exFAT, FAT32, NTFS, ext4; allocation size, label, quick format) through udisks2 `Format` (polkit); never a drive on the running system's physical disk (owner, 2026-11-30: the Mac's macOS partition, whose firmware updates macOS installs, is shown and never formatted) | Emulated |
 | OPS-39 | Storage Sense / Disk Cleanup | Optional | `OpenStorageSense*.cs`, drive "Clean up" | A Cleanup page: emptying the Recycle Bin, the thumbnail cache, temporary and cache files, old Downloads, the package cache (through `neodesk-helper`), each with its size | Emulated |
 | OPS-40 | Turn on / manage BitLocker | — | `ContentPageContextFlyoutFactory.cs` | Turning encryption on in place has no safe Linux equivalent (LUKS encrypts by reformatting or by a risky offline re-encryption); unlocking encrypted drives stays (DRV-03) | No meaning |
 | OPS-41 | Select all (Ctrl+A), invert, clear, toggle (Ctrl+Space) | Core | `Actions/Content/Selection/` | Same | Direct |
@@ -507,10 +512,10 @@ The plan is final. Every decision, one line each:
 
 | ID | What it is | Tier | Files source | On Linux / in NeoDesk | Class |
 |---|---|---|---|---|---|
-| PROP-01 | Properties window (Alt+Enter): page list, multiple items combined, Save/Cancel | Core | `App/Views/Properties/MainPropertiesPage.xaml` | Separate GTK window | Direct |
+| PROP-01 | Properties window (Alt+Enter): page list, multiple items combined, Save/Cancel | Core | `App/Views/Properties/MainPropertiesPage.xaml` | Separate GTK window ("Properties", 800 by 500, at least 460 by 550, Mica as Files' secondary window); the page list holds only the pages built (General); Save applies the page shown and closes; on a drive's root with nothing selected, the drive's page | Direct |
 | PROP-02 | General: name, type, location, size, size on disk, contents, created/modified/accessed | Core | `GeneralPage.xaml` | GIO file info | Direct |
-| PROP-03 | General: Read-only and Hidden attributes | Core | `GeneralPage.xaml` | Read-only = no write permission; Hidden = the folder's `.hidden` list (and the real attribute on NTFS/FAT drives) (→ Q12) | Emulated |
-| PROP-04 | General for drives: used/free chart, capacity, file system, Clean up, Format | Core | `GeneralPage.xaml`, `DriveProperties.cs` | GIO; buttons per OPS-38, OPS-39 | Adapted |
+| PROP-03 | General: Read-only and Hidden attributes | Core | `GeneralPage.xaml` | Read-only = no write permission; Hidden = the folder's `.hidden` list, and the real attribute where a FAT, exFAT or NTFS driver keeps one (FAT ioctls, `system.ntfs_attrib`); tri-state for several items, written only when changed to a decided value (→ Q12) | Emulated |
+| PROP-04 | General for drives: used/free chart, capacity, file system, Clean up, Format | Core | `GeneralPage.xaml`, `DriveProperties.cs` | GIO; the ring drawn with GTK; the label set through udisks2 `SetLabel` (polkit); buttons per OPS-38, OPS-39 (Format not offered for the system drive, nor for any drive on the system's physical disk, whose label is not changed either: owner, 2026-11-30) | Adapted |
 | PROP-05 | General: "Unblock" a downloaded file | — | `GeneralPage.xaml` | Linux does not block downloaded files; the origin address browsers record is shown in Details instead | No meaning |
 | PROP-06 | General: "Compress contents" | Optional | `GeneralPage.xaml` | Transparent compression where the filesystem has it (btrfs `chattr +c`, NTFS drives); hidden on ext4 (this machine's system drive) | Emulated |
 | PROP-07 | Change/remove album cover | Optional | `GeneralPage.xaml` | An audio-tag library writes it | Adapted |

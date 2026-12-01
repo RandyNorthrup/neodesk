@@ -471,9 +471,15 @@ section! {
 pub const ITEM_COUNT_FORMATS: &[&str] = &["total", "files_and_folders"];
 /// `[explorer] details_view_size`: Files' `DetailsViewSizeKind`, smallest first (`neodesk.config.EXPLORER_DETAILS_SIZES`).
 pub const EXPLORER_DETAILS_SIZES: &[&str] = &["compact", "small", "medium", "large", "extra-large"];
+/// `[explorer] status_center_visibility`: Files' `StatusCenterVisibility` (`neodesk.config.EXPLORER_STATUS_CENTER_VISIBILITIES`).
+pub const EXPLORER_STATUS_CENTER_VISIBILITIES: &[&str] = &["always", "during-operations"];
 /// `[explorer] grid_view_size`: Files' `GridViewSizeKind`, smallest first (`neodesk.config.EXPLORER_GRID_SIZES`).
 pub const EXPLORER_GRID_SIZES: &[&str] =
     &["small", "medium", "three", "four", "five", "six", "seven", "large", "nine", "ten", "eleven", "extra-large"];
+
+/// `[explorer] column_order`: Details' columns (`neodesk.config.EXPLORER_COLUMNS`), in Files' default order.
+pub const EXPLORER_COLUMNS: &[&str] =
+    &["name", "path", "original_path", "date_deleted", "date_modified", "type", "size"];
 
 section! {
     /// `[explorer]`: File Explorer (it remembers the choices made in it here).
@@ -502,6 +508,25 @@ section! {
         show_size_column: bool = true, Kind::Bool, "Show Details' Size column";
         show_type_column: bool = true, Kind::Bool, "Show Details' Type column";
         show_date_column: bool = true, Kind::Bool, "Show Details' Date modified column";
+        show_date_deleted_column: bool = true, Kind::Bool, "Show Details' Date deleted column (the Recycle Bin)";
+        show_original_path_column: bool = true, Kind::Bool, "Show Details' Original path column (the Recycle Bin)";
+        show_path_column: bool = true, Kind::Bool, "Show Details' Path column (search results)";
+        name_column_width: i64 = 240, Kind::Int(Some((Limit::Int(50), Limit::Int(1000)))),
+            "Width of Details' Name column";
+        date_modified_column_width: i64 = 200, Kind::Int(Some((Limit::Int(50), Limit::Int(800)))),
+            "Width of Details' Date modified column";
+        type_column_width: i64 = 140, Kind::Int(Some((Limit::Int(50), Limit::Int(800)))),
+            "Width of Details' Type column";
+        size_column_width: i64 = 100, Kind::Int(Some((Limit::Int(50), Limit::Int(800)))),
+            "Width of Details' Size column";
+        date_deleted_column_width: i64 = 200, Kind::Int(Some((Limit::Int(50), Limit::Int(800)))),
+            "Width of Details' Date deleted column";
+        original_path_column_width: i64 = 200, Kind::Int(Some((Limit::Int(50), Limit::Int(500)))),
+            "Width of Details' Original path column";
+        path_column_width: i64 = 200, Kind::Int(Some((Limit::Int(50), Limit::Int(500)))),
+            "Width of Details' Path column";
+        column_order: Vec<String> = Vec::new(), Kind::List(Some(EXPLORER_COLUMNS)),
+            "The order of Details' columns (empty: Files' order)";
         show_file_extensions: bool = true, Kind::Bool, "Show extensions for known file types";
         show_thumbnails: bool = true, Kind::Bool, "Show thumbnails in File Explorer";
         open_files_with_single_click: String = s("touch"), Kind::Str(Some(EXPLORER_SINGLE_CLICKS)),
@@ -518,8 +543,12 @@ section! {
         pinned_section_expanded: bool = true, Kind::Bool, "The Pinned section is open in File Explorer's sidebar";
         favorites_section_expanded: bool = true, Kind::Bool, "The Favorites section is open in File Explorer's sidebar";
         drives_section_expanded: bool = true, Kind::Bool, "The Drives section is open in File Explorer's sidebar";
+        sidebar_expanded: bool = true, Kind::Bool,
+            "File Explorer's sidebar shows names; false: only icons (Files' compact sidebar)";
         status_bar_item_count: String = s("total"), Kind::Str(Some(ITEM_COUNT_FORMATS)),
             "What File Explorer's status bar counts: all items, or files and folders";
+        status_center_visibility: String = s("always"), Kind::Str(Some(EXPLORER_STATUS_CENTER_VISIBILITIES)),
+            "When File Explorer shows its status center button: always, or while the status center lists operations";
         open_tab_in_existing_window: bool = true, Kind::Bool,
             "A folder opened from elsewhere is a new tab in File Explorer's window, not a new window";
         details_view_size: String = s("small"), Kind::Str(Some(EXPLORER_DETAILS_SIZES)),

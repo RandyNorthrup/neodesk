@@ -210,17 +210,11 @@ impl SettingsPage {
             glib::ControlFlow::Continue
         });
         let weak = self.me.borrow().clone();
-        let sizer = gtk::DrawingArea::builder().can_target(false).accessible_role(gtk::AccessibleRole::None).build();
-        sizer.connect_resize(move |_, width, _| {
-            let weak = weak.clone();
-            glib::idle_add_local_full(glib::Priority::HIGH, move || {
-                if let Some(page) = weak.upgrade() {
-                    page.set_compact(width < crate::card_layout::EXPANDED_FROM);
-                }
-                glib::ControlFlow::Break
-            });
+        crate::card_layout::follow_compact(&self.widget, move |compact| {
+            if let Some(page) = weak.upgrade() {
+                page.set_compact(compact);
+            }
         });
-        self.widget.add_overlay(&sizer); // as wide as the page
     }
 
     /// The sidebar's names and header shown (`ExpandedSidebarState`), or its icons alone (`CompactSidebarState`).

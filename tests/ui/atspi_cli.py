@@ -53,6 +53,7 @@ def node(accessible: Atspi.Accessible, depth: int) -> dict[str, object]:
         "sensitive": states.contains(Atspi.StateType.SENSITIVE),
         "checked": states.contains(Atspi.StateType.CHECKED) or states.contains(Atspi.StateType.PRESSED),
         "selected": states.contains(Atspi.StateType.SELECTED),
+        "indeterminate": states.contains(Atspi.StateType.INDETERMINATE),
     }
     if accessible.get_component_iface() is not None:
         box = Atspi.Component.get_extents(accessible, Atspi.CoordType.WINDOW)

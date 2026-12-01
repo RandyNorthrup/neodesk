@@ -208,6 +208,8 @@ EXPLORER_DELETE_CONFIRMATIONS = ("always", "permanent-only", "never")
 EXPLORER_SIZE_FORMATS = ("binary", "decimal")
 ITEM_COUNT_FORMATS = ("total", "files_and_folders")  # Files' StatusBarItemCountFormat
 EXPLORER_DETAILS_SIZES = ("compact", "small", "medium", "large", "extra-large")  # Files' DetailsViewSizeKind
+EXPLORER_STATUS_CENTER_VISIBILITIES = ("always", "during-operations")  # Files' StatusCenterVisibility
+EXPLORER_COLUMNS = ("name", "path", "original_path", "date_deleted", "date_modified", "type", "size")  # Details'
 EXPLORER_GRID_SIZES = (  # Files' GridViewSizeKind, smallest first
     "small",
     "medium",
@@ -253,6 +255,19 @@ class ExplorerConfig:
     show_size_column: bool = _setting(True, "Show Details' Size column")  # noqa: FBT003
     show_type_column: bool = _setting(True, "Show Details' Type column")  # noqa: FBT003
     show_date_column: bool = _setting(True, "Show Details' Date modified column")  # noqa: FBT003
+    show_date_deleted_column: bool = _setting(default=True, doc="Show Details' Date deleted column (the Recycle Bin)")
+    show_original_path_column: bool = _setting(default=True, doc="Show Details' Original path column (the Recycle Bin)")
+    show_path_column: bool = _setting(default=True, doc="Show Details' Path column (search results)")
+    name_column_width: int = _setting(240, "Width of Details' Name column", min=50, max=1000)
+    date_modified_column_width: int = _setting(200, "Width of Details' Date modified column", min=50, max=800)
+    type_column_width: int = _setting(140, "Width of Details' Type column", min=50, max=800)
+    size_column_width: int = _setting(100, "Width of Details' Size column", min=50, max=800)
+    date_deleted_column_width: int = _setting(200, "Width of Details' Date deleted column", min=50, max=800)
+    original_path_column_width: int = _setting(200, "Width of Details' Original path column", min=50, max=500)
+    path_column_width: int = _setting(200, "Width of Details' Path column", min=50, max=500)
+    column_order: tuple[str, ...] = _setting(
+        (), "The order of Details' columns (empty: Files' order)", choices=EXPLORER_COLUMNS
+    )
     show_file_extensions: bool = _setting(True, "Show extensions for known file types")  # noqa: FBT003
     show_thumbnails: bool = _setting(True, "Show thumbnails in File Explorer")  # noqa: FBT003
     open_files_with_single_click: str = _setting("touch", "When one click opens a file", choices=EXPLORER_SINGLE_CLICKS)
@@ -270,10 +285,18 @@ class ExplorerConfig:
         default=True, doc="The Favorites section is open in File Explorer's sidebar"
     )
     drives_section_expanded: bool = _setting(default=True, doc="The Drives section is open in File Explorer's sidebar")
+    sidebar_expanded: bool = _setting(
+        default=True, doc="File Explorer's sidebar shows names; false: only icons (Files' compact sidebar)"
+    )
     status_bar_item_count: str = _setting(
         "total",
         "What File Explorer's status bar counts: all items, or files and folders",
         choices=ITEM_COUNT_FORMATS,
+    )
+    status_center_visibility: str = _setting(
+        "always",
+        "When File Explorer shows its status center button: always, or while the status center lists operations",
+        choices=EXPLORER_STATUS_CENTER_VISIBILITIES,
     )
     open_tab_in_existing_window: bool = _setting(
         default=True, doc="A folder opened from elsewhere is a new tab in File Explorer's window, not a new window"

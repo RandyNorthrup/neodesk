@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
+// Copyright (c) Files Community
 // Copyright (c) 2026 Randy Northrup
+//
+// Translated from files-community/Files 802ee68: src/Files.App/ViewModels/UserControls/Widgets/BaseWidgetViewModel.cs (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/ViewModels/UserControls/Widgets/QuickAccessWidgetViewModel.cs (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/ViewModels/UserControls/Widgets/DrivesWidgetViewModel.cs (MIT)
 
 //! A File Explorer window (WIN-01, WIN-02, Files' `MainPage.xaml`): tabs in the title bar, the navigation toolbar,
 //! the sidebar beside the command toolbar and the tab's page, and the status bar. Everything the user can do is a
@@ -20,6 +25,7 @@ use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::new_items;
 use neodesk_explorer_core::operations::{self, Operation, Request};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
+use neodesk_explorer_core::sidebar_mode::{self, DisplayMode, Dragged};
 use neodesk_explorer_core::size;
 use neodesk_explorer_core::sorting::SortSettings;
 use neodesk_explorer_core::suggestions;
@@ -27,6 +33,7 @@ use neodesk_explorer_core::suggestions;
 use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
 use crate::dialogs;
 use crate::display;
+use crate::general_page;
 use crate::home::HomePage;
 use crate::icons;
 use crate::jobs::{self, Purpose, StatusCenter};
@@ -44,15 +51,11 @@ const CLIPBOARD_LIMIT: usize = 4 * 1024 * 1024;
 const TAB_KEYS: u32 = 9;
 const DEFAULT_WIDTH: i32 = 1100;
 const DEFAULT_HEIGHT: i32 = 700;
-/// Files' `Constants.UI` sidebar limits: 180 px to the XAML's 480 px (Phase 0 chose the XAML's maximum).
-const SIDEBAR_MIN: i32 = 180;
-const SIDEBAR_MAX: i32 = 480;
-const SIDEBAR_WIDTH: i32 = 240;
-/// Files' adaptive triggers: from this width the sidebar is beside the content (`MainPage.xaml`'s `SidebarStates`,
-/// `MinWindowWidth` 641; below it the sidebar is shown over the content, when asked for) …
-const SIDEBAR_FROM: i32 = 641;
-/// … and from this one the navigation buttons are all shown (`NavigationToolbar.xaml`'s `NavigationStates`, 540).
+/// Files' adaptive trigger from which the navigation buttons are all shown (`NavigationToolbar.xaml`'s
+/// `NavigationStates`, 540); the sidebar's (641) is `sidebar_mode::BESIDE_FROM`.
 const BUTTONS_FROM: i32 = 540;
+/// File Explorer's window has the floating pane's chrome (`MainPage.xaml`: `UseFloatingPaneStyle="True"`).
+const FLOATING_PANE: bool = true;
 
 /// One tab of the window and what draws it.
 struct Open {
@@ -81,14 +84,24 @@ pub struct Window {
     paned: gtk::Paned,
     over: gtk::Overlay,
     dismiss: gtk::Box,
+    /// The window is narrower than `sidebar_mode::BESIDE_FROM`: the sidebar is Minimal, over the content.
     minimal: Cell<bool>,
-    /// The sidebar is shown beside the content (Ctrl+B); a narrow window's shows it over the content instead.
-    sidebar_shown: Cell<bool>,
+    /// An Expanded sidebar's width (`OpenPaneLength`), kept while it is Compact.
+    open_length: Cell<i32>,
+    /// The sidebar's width is being set here, not dragged.
+    placing: Cell<bool>,
+    /// The Minimal pane is open (`IsPaneOpen`), and how far it is out of view (1: all of it) while it slides.
+    pane_open: Cell<bool>,
+    pane_away: Cell<f64>,
     center: Rc<StatusCenter>,
     pages: gtk::Stack,
     tabs: RefCell<Vec<Open>>,
     current: Cell<usize>,
-    closed: RefCell<Vec<Place>>,
+    /// The tabs closed, last on top (`BaseTabBar.RecentlyClosedTabs`): each entry is reopened at once, a closed tab
+    /// alone or the tabs of the last session.
+    closed: RefCell<Vec<Vec<Place>>>,
+    /// Dragged items held over a tab or a breadcrumb show it after a while (`HoverToOpenTimespan`).
+    drop_hover: crate::dnd::Hover,
     owner: Weak<dyn Owner>,
     actions: gio::SimpleActionGroup,
     steps: RefCell<Vec<Place>>,
@@ -104,6 +117,17 @@ pub struct Window {
     shown_suggestions: RefCell<Vec<suggestions::Suggestion>>,
     asking: RefCell<suggestions::Asking>,
     me: RefCell<Weak<Window>>,
+}
+
+/// What a drop of what `target` is offered does on the breadcrumb of the folder `uri` (`on_breadcrumb`).
+fn crumb_decision(target: &gtk::DropTarget, uri: &str) -> Option<neodesk_explorer_core::drop::Decision> {
+    use neodesk_explorer_core::drop;
+    let (dragged, _) = crate::dnd::offered(target)?;
+    let file = gio::File::for_uri(uri);
+    let name = file.basename().map_or_else(|| uri.to_owned(), |b| b.to_string_lossy().into_owned());
+    let kind = if Place::Folder(uri.to_owned()).is_trash() { drop::Kind::RecycleBin } else { drop::Kind::Folder };
+    let place = drop::Target { uri, name: &name, device: crate::dnd::device_of(&file), kind };
+    crate::dnd::allowed(target.current_drop().as_ref(), drop::on_breadcrumb(&dragged, &place))
 }
 
 impl Window {
@@ -140,7 +164,7 @@ impl Window {
         content.append(&status.widget);
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
         paned.set_end_child(Some(&content));
-        paned.set_position(SIDEBAR_WIDTH);
+        paned.set_position(sidebar_mode::OPEN_PANE_LENGTH);
         paned.set_shrink_start_child(false);
         paned.set_resize_start_child(false);
         let over = gtk::Overlay::builder().child(&paned).vexpand(true).build();
@@ -151,14 +175,14 @@ impl Window {
         root.append(&titlebar.widget);
         root.append(&nav.widget);
         root.append(&over);
-        let mica = Mica::new(services);
+        let mica = Mica::new(services, false);
         let overlay = gtk::Overlay::builder().child(&mica.widget).build();
         overlay.add_overlay(&root);
         overlay.set_measure_overlay(&root, true);
         let sizer = gtk::DrawingArea::builder().can_target(false).accessible_role(gtk::AccessibleRole::None).build();
         overlay.add_overlay(&sizer);
         window.set_child(Some(&overlay));
-        let center = StatusCenter::new(&nav.status, &nav.ring);
+        let center = StatusCenter::new(&nav.status, &nav.ring, services);
         let this = Rc::new(Self {
             window,
             services: Rc::clone(services),
@@ -171,12 +195,16 @@ impl Window {
             over,
             dismiss,
             minimal: Cell::new(false),
-            sidebar_shown: Cell::new(true),
+            open_length: Cell::new(sidebar_mode::OPEN_PANE_LENGTH),
+            placing: Cell::new(false),
+            pane_open: Cell::new(false),
+            pane_away: Cell::new(1.0),
             center,
             pages,
             tabs: RefCell::default(),
             current: Cell::new(0),
             closed: RefCell::default(),
+            drop_hover: crate::dnd::Hover::default(),
             owner,
             actions: gio::SimpleActionGroup::new(),
             steps: RefCell::default(),
@@ -191,14 +219,10 @@ impl Window {
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
-        this.mica.follow(&this.window);
+        this.mica.follow(this.window.upcast_ref());
         ring_for_keys_only(&this.window);
-        let sidebar = Sidebar::new(services, &this);
-        sidebar.widget.set_size_request(SIDEBAR_MIN, -1);
-        this.paned.set_start_child(Some(&sidebar.widget));
-        this.follow_sidebar_width();
+        this.install_sidebar(Sidebar::new(services, &this));
         this.history_menus();
-        this.sidebar.replace(Some(sidebar));
         this.follow_width(&sizer);
         this.install_actions();
         this.install_keys();
@@ -251,7 +275,7 @@ impl Window {
         self.me.borrow().upgrade()
     }
 
-    // ── Narrow windows ─────────────────────────────────────────────────────────────────────────────────────────
+    // ── Narrow windows and the sidebar's display modes (SB-02) ─────────────────────────────────────────────────
 
     /// Adapt to the width `sizer` (as wide as the window) is given, as Files' adaptive triggers do.
     fn follow_width(&self, sizer: &gtk::DrawingArea) {
@@ -262,13 +286,14 @@ impl Window {
             glib::idle_add_local_full(glib::Priority::HIGH, move || {
                 if let Some(window) = weak.upgrade() {
                     window.nav.set_narrow(width < BUTTONS_FROM);
-                    window.set_minimal(width < SIDEBAR_FROM);
+                    window.set_minimal(sidebar_mode::mode(width, true) == DisplayMode::Minimal);
                     window.window_height.set(height);
                     window.sidebar_room();
                 }
                 glib::ControlFlow::Break
             });
         });
+        // `PaneLightDismissLayer`: a press beside the open pane closes it, and does nothing else
         let click = gtk::GestureClick::new();
         let weak = self.me.borrow().clone();
         click.connect_pressed(move |gesture, _, _, _| {
@@ -278,37 +303,145 @@ impl Window {
             }
         });
         self.dismiss.add_controller(click);
-        let keys = gtk::EventControllerKey::new();
-        let weak = self.me.borrow().clone();
-        keys.connect_key_pressed(move |_, key, _, _| match weak.upgrade() {
-            Some(window) if key == gdk::Key::Escape && window.minimal.get() => {
-                window.show_sidebar(false);
-                glib::Propagation::Stop
-            }
-            _ => glib::Propagation::Proceed,
-        });
-        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
-            sidebar.widget.add_controller(keys);
-        }
         let weak = self.me.borrow().clone();
         self.nav.sidebar.connect_toggled(move |button| {
             if let Some(window) = weak.upgrade().filter(|w| w.minimal.get()) {
                 window.show_sidebar(button.is_active());
             }
         });
+        // the Minimal pane is `SidebarOpenPaneLength` wide (its column's CSS), as high as the content, and slid left
+        // by the part of its width that is out of view
+        let weak = self.me.borrow().clone();
+        self.over.connect_get_child_position(move |over, child| {
+            let window = weak.upgrade()?;
+            let column = window.sidebar.borrow().as_ref().map(|s| s.widget.clone())?;
+            if child != column.upcast_ref::<gtk::Widget>() {
+                return None;
+            }
+            let (_, width, _, _) = column.measure(gtk::Orientation::Horizontal, -1);
+            #[allow(clippy::cast_possible_truncation)] // a part of a widget's width
+            let away = (f64::from(width) * window.pane_away.get()).round() as i32;
+            Some(gdk::Rectangle::new(-away, 0, width, over.height()))
+        });
     }
 
-    /// The sidebar is 180 to 480 wide (SB-01), and is told its width.
+    /// Put `sidebar` beside the content as the user chose it, and follow its divider.
+    fn install_sidebar(&self, sidebar: Rc<Sidebar>) {
+        self.paned.set_start_child(Some(&sidebar.widget));
+        self.sidebar.replace(Some(sidebar));
+        self.place_docked_sidebar();
+        self.follow_sidebar_width();
+    }
+
+    /// The sidebar's divider: dragged below 200 it makes the sidebar Compact, past 200 Expanded at that width, never
+    /// wider than 480 (`UpdateDisplayModeForPaneWidth`); a double click switches Expanded and Compact
+    /// (`SidebarResizer_DoubleTapped`). The sidebar is told its width.
     fn follow_sidebar_width(&self) {
         let weak = self.me.borrow().clone();
         self.paned.connect_position_notify(move |paned| {
-            if paned.position() > SIDEBAR_MAX {
-                paned.set_position(SIDEBAR_MAX);
+            let Some(window) = weak.upgrade() else { return };
+            if !window.placing.get() && !window.minimal.get() {
+                window.sidebar_dragged(paned.position());
             }
-            if let Some(window) = weak.upgrade() {
-                window.sidebar_room();
+            window.sidebar_room();
+        });
+        // The paned's drag claims every press on the divider, which ends a click gesture's count there at each press,
+        // so the second press of a double click is told here by GTK's own double-click time and distance.
+        let press = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        let weak = self.me.borrow().clone();
+        let last: Cell<Option<(u32, f64, f64)>> = Cell::new(None);
+        press.connect_pressed(move |gesture, _, x, y| {
+            let Some(window) = weak.upgrade() else { return };
+            if window.minimal.get() || !window.on_divider(x, y) {
+                last.set(None);
+                return;
+            }
+            let time = gesture.current_event_time();
+            let settings = window.window.settings();
+            let limit = u32::try_from(settings.gtk_double_click_time()).unwrap_or(0);
+            let distance = f64::from(settings.gtk_double_click_distance());
+            let second = last.take().is_some_and(|(before, x0, y0)| {
+                time.wrapping_sub(before) <= limit && (x - x0).abs() <= distance && (y - y0).abs() <= distance
+            });
+            if second {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                window.toggle_sidebar();
+            } else {
+                last.set(Some((time, x, y)));
             }
         });
+        // on the paned's parent, so that it sees the presses before the paned's drag claims them
+        self.over.add_controller(press);
+    }
+
+    /// Whether (`x`, `y`) of the paned's parent is on the sidebar's divider (GTK's handle and the room around it that
+    /// drags it).
+    fn on_divider(&self, x: f64, y: f64) -> bool {
+        #[allow(clippy::cast_possible_truncation)] // a pointer's place in a widget: far inside f32
+        let point = gtk::graphene::Point::new(x as f32, y as f32);
+        let Some(at) = self.over.compute_point(&self.paned, &point) else {
+            return false;
+        };
+        let x = f64::from(at.x());
+        let handle = std::iter::successors(self.paned.first_child(), gtk::Widget::next_sibling)
+            .find(|child| child.css_name() == "separator")
+            .and_then(|handle| handle.compute_bounds(&self.paned));
+        handle.is_some_and(|b| {
+            let (left, right) = (f64::from(b.x()), f64::from(b.x() + b.width()));
+            x >= left - DIVIDER_GRIP && x <= right + DIVIDER_GRIP
+        })
+    }
+
+    /// The divider was dragged to `width`.
+    fn sidebar_dragged(&self, width: i32) {
+        let expanded = self.services.options().sidebar_expanded;
+        match sidebar_mode::dragged(width) {
+            Dragged::Compact if expanded => self.set_sidebar_expanded(false),
+            Dragged::Expanded(width) => {
+                self.open_length.set(width);
+                if expanded {
+                    self.place_docked_sidebar(); // within the most
+                } else {
+                    self.set_sidebar_expanded(true);
+                }
+            }
+            Dragged::Compact | Dragged::Unchanged => self.place_docked_sidebar(),
+        }
+    }
+
+    /// Ctrl+B and a double click on the divider (`ToggleSidebarAction`): Expanded and Compact switch, for every window
+    /// and the next start (`IsSidebarOpen`); nothing while Minimal.
+    fn toggle_sidebar(&self) {
+        let expanded = self.services.options().sidebar_expanded;
+        let shown = sidebar_mode::mode(sidebar_mode::BESIDE_FROM, expanded);
+        let shown = if self.minimal.get() { DisplayMode::Minimal } else { shown };
+        if let Some(next) = sidebar_mode::toggled(shown) {
+            self.set_sidebar_expanded(next == DisplayMode::Expanded);
+        }
+    }
+
+    fn set_sidebar_expanded(&self, expanded: bool) {
+        self.services.set_option("sidebar_expanded", &neodesk_core::config::Value::Bool(expanded));
+    }
+
+    /// The sidebar beside the content as the user chose it: Expanded at its width, or Compact.
+    fn place_docked_sidebar(&self) {
+        if self.minimal.get() {
+            return;
+        }
+        let expanded = self.services.options().sidebar_expanded;
+        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+            sidebar.set_compact(!expanded);
+        }
+        let width = if expanded { self.open_length.get() } else { sidebar_mode::compact_length(FLOATING_PANE) };
+        if self.paned.position() != width {
+            self.placing.set(true);
+            self.paned.set_position(width);
+            self.placing.set(false);
+        }
     }
 
     /// Tell the sidebar the room it has: its width (`SidebarWidth`) and the window's height.
@@ -318,27 +451,36 @@ impl Window {
         }
     }
 
-    /// Keep the sidebar beside the content, or over it and closed (Files' `SidebarDisplayMode.Minimal`).
+    /// Keep the sidebar beside the content, or over it and closed (Files' `SidebarDisplayMode.Minimal`: the pane is
+    /// always Expanded there, and Ctrl+B has nothing to do).
     fn set_minimal(&self, minimal: bool) {
         if self.minimal.replace(minimal) == minimal {
             return;
         }
-        let Some(sidebar) = self.sidebar.borrow().as_ref().map(|s| s.widget.clone()) else { return };
-        let had_keyboard = sidebar.focus_child().is_some();
+        self.enable("toggle-sidebar", !minimal);
+        let Some(sidebar) = self.sidebar.borrow().as_ref().map(Rc::clone) else { return };
+        let column = sidebar.widget.clone();
+        let had_keyboard = column.focus_child().is_some();
+        self.pane_open.set(false);
+        self.pane_away.set(1.0);
+        self.placing.set(true); // the paned's position moves with its child: not a drag
         if minimal {
             self.paned.set_start_child(gtk::Widget::NONE);
-            sidebar.set_halign(gtk::Align::Start);
-            sidebar.set_visible(false);
-            sidebar.add_css_class(FLOATING);
-            self.over.add_overlay(&sidebar);
+            sidebar.set_compact(false);
+            column.set_halign(gtk::Align::Start);
+            column.set_visible(false);
+            column.add_css_class(FLOATING);
+            self.over.add_overlay(&column);
         } else {
-            self.over.remove_overlay(&sidebar);
-            sidebar.remove_css_class(FLOATING);
-            sidebar.set_halign(gtk::Align::Fill);
-            sidebar.set_visible(self.sidebar_shown.get());
-            self.paned.set_start_child(Some(&sidebar));
+            self.over.remove_overlay(&column);
+            column.remove_css_class(FLOATING);
+            column.set_halign(gtk::Align::Fill);
+            column.set_visible(true);
+            self.paned.set_start_child(Some(&column));
             self.dismiss.set_visible(false);
         }
+        self.placing.set(false);
+        self.place_docked_sidebar();
         self.nav.sidebar.set_active(false);
         self.nav.sidebar.set_visible(minimal);
         if had_keyboard && let Some(tab) = self.tab() {
@@ -346,28 +488,55 @@ impl Window {
         }
     }
 
-    /// Show the sidebar over the content of a narrow window, with the keyboard, or close it.
+    /// Open the Minimal pane over the content, giving it the keyboard, or close it (`IsPaneOpen`): it slides in and
+    /// out as `MinimalCollapsed` ↔ `MinimalExpanded` do, at once when animations are off (THEME-08).
     fn show_sidebar(&self, shown: bool) {
-        let Some(sidebar) = self.sidebar.borrow().as_ref().map(Rc::clone) else { return };
-        if sidebar.widget.is_visible() == shown {
+        if !self.minimal.get() || self.pane_open.replace(shown) == shown {
             return;
         }
-        let had_keyboard = sidebar.widget.focus_child().is_some();
+        let Some(sidebar) = self.sidebar.borrow().as_ref().map(Rc::clone) else { return };
+        let column = sidebar.widget.clone();
+        let had_keyboard = column.focus_child().is_some();
         self.dismiss.set_visible(shown);
-        sidebar.widget.set_visible(shown);
         self.nav.sidebar.set_active(shown);
         if shown {
+            column.set_visible(true);
             sidebar.take_keyboard();
         } else if had_keyboard && let Some(tab) = self.tab() {
             tab.focus_view();
         }
+        self.slide(&column, shown);
     }
 
-    /// The sidebar's work is done: in a narrow window it closes.
-    fn sidebar_used(&self) {
-        if self.minimal.get() {
-            self.show_sidebar(false);
+    /// Slide the Minimal pane `column` in (`shown`) or out over `SLIDE_MS` on its `KeySpline`, from where it is.
+    fn slide(&self, column: &gtk::Box, shown: bool) {
+        let target = if shown { 0.0 } else { 1.0 };
+        if !self.window.settings().is_gtk_enable_animations() {
+            self.pane_away.set(target);
+            column.set_visible(shown);
+            self.over.queue_allocate();
+            return;
         }
+        let from = self.pane_away.get();
+        let started = column.frame_clock().map(|clock| clock.frame_time());
+        let weak = self.me.borrow().clone();
+        column.add_tick_callback(move |column, clock| {
+            let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if window.pane_open.get() != shown {
+                return glib::ControlFlow::Break; // turned back: the newer slide moves it
+            }
+            let elapsed = clock.frame_time() - started.unwrap_or_else(|| clock.frame_time());
+            #[allow(clippy::cast_precision_loss)] // microseconds of a slide
+            let time = elapsed as f64 / (sidebar_mode::SLIDE_MS * MICROSECONDS_PER_MS) as f64;
+            let gone = sidebar_mode::spline(sidebar_mode::SLIDE_SPLINE, time);
+            window.pane_away.set(from + (target - from) * gone);
+            window.over.queue_allocate();
+            if time < 1.0 {
+                return glib::ControlFlow::Continue;
+            }
+            column.set_visible(shown);
+            glib::ControlFlow::Break
+        });
     }
 
     // ── Tabs ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -402,6 +571,7 @@ impl Window {
             }
         });
         button.widget.add_controller(click);
+        self.tab_drops(button.widget.upcast_ref(), &tab);
         let keys = gtk::EventControllerKey::new();
         let (weak, key) = (Rc::downgrade(&me), Rc::downgrade(&tab));
         keys.connect_key_pressed(move |_, pressed, _, _| {
@@ -458,7 +628,7 @@ impl Window {
     fn close_tab_of(&self, tab: &Rc<Tab>) {
         let Some(index) = self.index_of(tab) else { return };
         let open = self.tabs.borrow_mut().remove(index);
-        self.closed.borrow_mut().push(open.tab.place());
+        self.closed.borrow_mut().push(vec![open.tab.place()]);
         self.titlebar.tabs.remove(&open.button.widget);
         self.pages.remove(&open.tab.page);
         let count = self.tabs.borrow().len();
@@ -500,6 +670,58 @@ impl Window {
             tab::Event::Menu(item, widget, x, y) => self.item_menu(item.as_deref(), &widget, x, y),
             tab::Event::Rename(item, name) => self.rename(&item, &name),
             tab::Event::Resize(larger) => self.resize_layout(larger),
+            tab::Event::Drop(dropped) => self.dropped(&dropped),
+        }
+    }
+
+    /// Carry out a drop (OPS-16, `FilesystemHelpers.PerformOperationTypeAsync`): into the Recycle Bin the items go to
+    /// the Recycle Bin; a move or copy is an operation like any other (its clashes asked about, undone by Ctrl+Z); a
+    /// link makes shortcuts; a program dropped on runs with the items.
+    pub fn dropped(&self, dropped: &tab::Dropped) {
+        use neodesk_explorer_core::drop::Effect;
+        if dropped.files.is_empty() {
+            return;
+        }
+        let sources: Vec<Location> = dropped.files.iter().map(|uri| Location::from_uri(uri)).collect();
+        let destination = Location::from_uri(&dropped.destination);
+        let into_bin = Place::Folder(dropped.destination.clone()).is_trash();
+        match dropped.effect {
+            Effect::Move | Effect::Copy if into_bin => {
+                self.run(Request::new(Operation::Trash, sources, None));
+            }
+            Effect::Move => self.run(Request::new(Operation::Move, sources, Some(destination))),
+            Effect::Copy => self.run(Request::new(Operation::Copy, sources, Some(destination))),
+            Effect::Link => {
+                if let Err(err) = operations::make_shortcuts(&sources, &destination) {
+                    dialogs::tell(self.window.upcast_ref(), strings::APP_NAME, &err.message);
+                }
+            }
+            Effect::OpenWith => self.open_program_with(&dropped.destination, &dropped.files),
+            Effect::Pin => {}
+        }
+    }
+
+    /// Run the program at `program` with `files` (`NavigationHelpers.OpenWithExecutable`), as a click runs it.
+    fn open_program_with(&self, program: &str, files: &[String]) {
+        let file = gio::File::for_uri(program);
+        let paths: Vec<String> = files
+            .iter()
+            .map(|uri| gio::File::for_uri(uri).path().map_or_else(|| uri.clone(), |p| p.to_string_lossy().into_owned()))
+            .collect();
+        let result = match (file.path(), program_kind(&file)) {
+            (Some(path), Some(Program::Launcher)) => {
+                launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &paths)
+            }
+            (Some(path), Some(Program::Runs)) => {
+                let folder = path.parent().map_or_else(|| std::path::PathBuf::from("/"), std::path::Path::to_owned);
+                let mut argv = vec![path.to_string_lossy().into_owned()];
+                argv.extend(paths);
+                launching::spawn_in(&argv, &folder)
+            }
+            _ => return, // no longer a program: nothing is run
+        };
+        if let Err(err) = result {
+            dialogs::tell(self.window.upcast_ref(), strings::OPEN, &err.to_string());
         }
     }
 
@@ -604,12 +826,105 @@ impl Window {
             }
         });
         let weak = self.me.borrow().clone();
-        self.nav.omnibar.show_steps(&names, &on_step, &on_chevron, move |widget| {
-            if let Some(window) = weak.upgrade() {
-                window.root_menu(widget);
+        let last = places.len().saturating_sub(1);
+        let each_step = |index: usize, step: &gtk::Widget| {
+            if let Some(place) = places.get(index) {
+                self.crumb_drops(step, place, index == last);
             }
-        });
+        };
+        self.nav.omnibar.show_steps(
+            &names,
+            &on_step,
+            &on_chevron,
+            move |widget| {
+                if let Some(window) = weak.upgrade() {
+                    window.root_menu(widget);
+                }
+            },
+            &each_step,
+        );
         self.steps.replace(places.to_vec());
+    }
+
+    /// A breadcrumb takes dropped items (`PathBoxItem_DragOver`, `PathBoxItem_Drop`): they move into its folder;
+    /// held over one that is not the last, it is gone to after a while.
+    fn crumb_drops(&self, step: &gtk::Widget, place: &Place, last: bool) {
+        let Place::Folder(uri) = place.clone() else { return };
+        let target = crate::dnd::file_target();
+        let (weak, at) = (self.me.borrow().clone(), uri.clone());
+        target.connect_motion(move |target, _, _| {
+            let Some(window) = weak.upgrade() else { return gdk::DragAction::empty() };
+            let decision = crumb_decision(target, &at);
+            let (going, to) = (window.me.borrow().clone(), at.clone());
+            let opens = decision.is_some() && !last;
+            window.drop_hover.over(opens.then(|| at.clone()), move || {
+                if let Some(tab) = going.upgrade().and_then(|w| w.tab()) {
+                    tab.navigate(Place::Folder(to));
+                }
+            });
+            crate::dnd::answer(target, decision.as_ref())
+        });
+        let weak = self.me.borrow().clone();
+        target.connect_leave(move |target| {
+            if let Some(window) = weak.upgrade() {
+                window.drop_hover.stop();
+            }
+            crate::dnd::left(target);
+        });
+        let (weak, at) = (self.me.borrow().clone(), uri);
+        target.connect_drop(move |target, value, _, _| {
+            let Some(window) = weak.upgrade() else { return false };
+            window.drop_hover.stop();
+            let Some(decision) = crumb_decision(target, &at) else { return false };
+            let files = crate::dnd::files_of(value);
+            window.dropped(&tab::Dropped { files, destination: at.clone(), effect: decision.effect });
+            true
+        });
+        step.add_controller(target);
+    }
+
+    /// A tab's button takes dropped items (`TabBar.TabViewItem_DragOver`): held over it, the tab is shown after a
+    /// while; let go there, they go into its folder.
+    fn tab_drops(&self, button: &gtk::Widget, tab: &Rc<Tab>) {
+        const DROP_INTO: &str = "explorer-drop-into";
+        let target = crate::dnd::file_target();
+        let (weak, key) = (self.me.borrow().clone(), Rc::downgrade(tab));
+        target.connect_motion(move |target, _, _| {
+            let (Some(window), Some(tab)) = (weak.upgrade(), key.upgrade()) else { return gdk::DragAction::empty() };
+            let decision = tab.folder_decision(target).map(|(_, d)| d);
+            if let Some(widget) = target.widget() {
+                if decision.is_some() { widget.add_css_class(DROP_INTO) } else { widget.remove_css_class(DROP_INTO) }
+            }
+            let (showing, shown) = (window.me.borrow().clone(), Rc::downgrade(&tab));
+            let id = format!("{:p}", Rc::as_ptr(&tab));
+            window.drop_hover.over(decision.is_some().then_some(id), move || {
+                if let (Some(window), Some(tab)) = (showing.upgrade(), shown.upgrade()) {
+                    window.select_tab_of(&tab);
+                }
+            });
+            crate::dnd::answer(target, decision.as_ref())
+        });
+        let weak = self.me.borrow().clone();
+        target.connect_leave(move |target| {
+            if let Some(widget) = target.widget() {
+                widget.remove_css_class(DROP_INTO);
+            }
+            if let Some(window) = weak.upgrade() {
+                window.drop_hover.stop();
+            }
+            crate::dnd::left(target);
+        });
+        let (weak, key) = (self.me.borrow().clone(), Rc::downgrade(tab));
+        target.connect_drop(move |target, value, _, _| {
+            if let Some(widget) = target.widget() {
+                widget.remove_css_class(DROP_INTO);
+            }
+            if let Some(window) = weak.upgrade() {
+                window.drop_hover.stop();
+            }
+            key.upgrade().is_some_and(|tab| tab.drop_into(target, value))
+        });
+        button.add_controller(target);
     }
 
     /// The breadcrumbs' first chevron: Quick access and the drives (`BreadcrumbBar_ItemDropDownFlyoutOpening`).
@@ -816,6 +1131,10 @@ impl Window {
                 if let Some(sidebar) = self.sidebar.borrow().as_ref() {
                     sidebar.show_empty_picture();
                 }
+                // the items' drawings are the other palette's theme's files (`icons::largest`): made again
+                for open in self.tabs.borrow().iter() {
+                    open.tab.resized();
+                }
             }
             Change::History => self.selection_changed(),
             Change::Size => {
@@ -826,6 +1145,7 @@ impl Window {
             }
             Change::Options => self.options_changed(),
             Change::Look => self.mica.look_changed(),
+            Change::Sidebar => self.place_docked_sidebar(),
         }
     }
 
@@ -1065,9 +1385,15 @@ impl Window {
             return;
         }
         let uris: Vec<String> = items.iter().map(|i| i.uri.clone()).collect();
+        let text = items.iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n");
+        self.files_to_clipboard(&uris, &text, cut);
+    }
+
+    /// Put the items at `uris` on the clipboard to be pasted (copied, or moved when `cut`), and `text` (their paths)
+    /// for apps that take only text.
+    fn files_to_clipboard(&self, uris: &[String], text: &str, cut: bool) {
         let copied = format!("{}\n{}", if cut { "cut" } else { "copy" }, uris.join("\n"));
         let list: String = uris.iter().flat_map(|u| [u.as_str(), "\r\n"]).collect();
-        let text = items.iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n");
         let provider = gdk::ContentProvider::new_union(&[
             gdk::ContentProvider::for_bytes(COPIED_FILES, &glib::Bytes::from_owned(copied.into_bytes())),
             gdk::ContentProvider::for_bytes(URI_LIST, &glib::Bytes::from_owned(list.into_bytes())),
@@ -1329,8 +1655,9 @@ impl Window {
             }
         });
         self.add_action("reopen-tab", |w| {
+            // ReopenClosedTabAsync: every tab of the entry, each a new tab
             let last = w.closed.borrow_mut().pop();
-            if let Some(place) = last {
+            for place in last.into_iter().flatten() {
                 w.add_tab(place, true);
             }
         });
@@ -1447,11 +1774,25 @@ impl Window {
             let mut items = tab.selected();
             if items.is_empty()
                 && let Place::Folder(uri) = tab.place()
-                && let Ok(item) = neodesk_explorer_core::listing::item_at(&gio::File::for_uri(&uri))
             {
-                items.push(Rc::new(item));
+                // FilePropertiesHelpers.OpenPropertiesWindow: the folder shown, or the drive when it is a drive's root
+                let folder = gio::File::for_uri(&uri);
+                let drive = w
+                    .services
+                    .drives
+                    .borrow()
+                    .iter()
+                    .find(|d| d.root.as_ref().is_some_and(|root| gio::File::for_uri(root).equal(&folder)))
+                    .cloned();
+                if let Some(drive) = drive {
+                    properties::show_drive(w.window.upcast_ref(), &w.services, &drive);
+                    return;
+                }
+                if let Ok(item) = neodesk_explorer_core::listing::item_at(&folder) {
+                    items.push(Rc::new(item));
+                }
             }
-            properties::show_items(w.window.upcast_ref(), &items);
+            properties::show_items(w.window.upcast_ref(), &w.services, &items);
         });
         self.add_action("open", |w| {
             if let Some(tab) = w.tab() {
@@ -1574,8 +1915,11 @@ impl Window {
         self.add_toggle("show-hidden", self.services.show_hidden.get(), |w, on| {
             w.services.set_show_hidden(on);
         });
-        self.add_toggle("show-dot-files", self.services.show_dot_files.get(), |w, on| {
-            w.services.set_show_dot_files(on);
+        // the Layout flyout's "File extensions" (`ToggleShowFileExtensionsAction`): Settings' "Show extensions for
+        // known file types"
+        let extensions = self.services.options().show_file_extensions;
+        self.add_toggle("show-file-extensions", extensions, |w, on| {
+            w.services.set_option("show_file_extensions", &neodesk_core::config::Value::Bool(on));
         });
         self.add_action("empty-bin", |w| {
             let weak = Rc::downgrade(w);
@@ -1608,28 +1952,20 @@ impl Window {
             }
         });
         self.add_action("toggle-theme", |w| w.services.toggle_palette());
-        self.add_action("toggle-sidebar", |w| {
-            if let Some(sidebar) = w.sidebar.borrow().as_ref() {
-                let shown = !sidebar.widget.is_visible();
-                if w.minimal.get() {
-                    w.show_sidebar(shown);
-                } else {
-                    w.sidebar_shown.set(shown);
-                    sidebar.widget.set_visible(shown);
-                }
-            }
-        });
+        self.add_action("toggle-sidebar", |w| w.toggle_sidebar());
         self.add_action("open-terminal", |w| w.open_terminal());
         self.add_action("context-menu", |w| {
             // a sidebar item or a card of Home with the keyboard has its own menu
             if let Some(focus) = GtkWindowExt::focus(&w.window) {
+                let below = f64::from(focus.height());
                 let sidebar = w.sidebar.borrow().as_ref().and_then(|s| s.entry_of(&focus));
-                let entry = sidebar.or_else(|| {
-                    let tabs = w.tabs.borrow();
-                    tabs.get(w.current.get()).and_then(|open| open.home.entry_of(&focus))
-                });
-                if let Some(entry) = entry {
-                    sidebar::Host::entry_menu(&**w, &entry, &focus, 0.0, f64::from(focus.height()));
+                if let Some(entry) = sidebar {
+                    sidebar::Host::entry_menu(&**w, &entry, &focus, 0.0, below);
+                    return;
+                }
+                let card = w.tabs.borrow().get(w.current.get()).and_then(|open| open.home.entry_of(&focus));
+                if let Some(entry) = card {
+                    sidebar::Host::card_menu(&**w, &entry, &focus, 0.0, below);
                     return;
                 }
             }
@@ -2030,15 +2366,21 @@ fn ring_for_keys_only(window: &gtk::ApplicationWindow) {
 
 /// The class of the sidebar shown over the content.
 const FLOATING: &str = "explorer-sidebar-floating";
+/// GTK's paned takes a drag of its handle this far beside it (`gtkpaned.c`'s `HANDLE_EXTRA_SIZE`): a double click
+/// there is on the divider too.
+const DIVIDER_GRIP: f64 = 6.0;
+const MICROSECONDS_PER_MS: i64 = 1000;
 
 impl sidebar::Host for Window {
+    fn dropped(&self, files: Vec<String>, destination: String, effect: neodesk_explorer_core::drop::Effect) {
+        Window::dropped(self, &tab::Dropped { files, destination, effect });
+    }
+
     fn open_settings(&self) {
-        self.sidebar_used();
         self.add_tab(Place::Settings, true);
     }
 
     fn open(&self, place: Place, new_tab: bool) {
-        self.sidebar_used();
         if new_tab {
             self.add_tab(place, false);
         } else if let Some(tab) = self.tab() {
@@ -2047,7 +2389,6 @@ impl sidebar::Host for Window {
     }
 
     fn open_file(&self, uri: &str) {
-        self.sidebar_used();
         Window::open_file(self, uri);
     }
 
@@ -2101,6 +2442,96 @@ impl sidebar::Host for Window {
         let shown = gio::Menu::new();
         shown.append_item(&submenu(strings::WIDGETS, &icons::layered("Settings.General.Widgets"), &widgets));
         popup(&shown, widget, Some((x, y)));
+    }
+
+    /// The menu of a card of Home (HOME-07): `QuickAccessWidgetViewModel` and `DrivesWidgetViewModel`'s
+    /// `GetItemMenuItems`, built by `BaseWidgetViewModel.BuildItemContextMenu` as a `FastContextFlyout` (its `IsPrimary`
+    /// Copy and Properties the row of icons on top), the commands acting on the card (`HomePageContext.RightClickedItem`).
+    /// Favorites (HOME-08, not in Files) keep their sidebar items under the same row. Not here: Open in new pane and
+    /// Open in other pane (PANE-01…04 not built), Send to (not in the port), `BitLocker` and Show more options (Windows'
+    /// own), Pin to Start / to the dock (the dock takes apps only; folder pins are Q16's).
+    fn card_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64) {
+        let menu = gio::Menu::new();
+        let target = |label: &str, action: &str, value: &str| {
+            let item = gio::MenuItem::new(Some(label), None);
+            item.set_action_and_target_value(Some(action), Some(&value.to_variant()));
+            item
+        };
+        let primary = |items: &[gio::MenuItem]| {
+            let part = gio::Menu::new();
+            for item in items {
+                part.append_item(item);
+            }
+            let row = gio::MenuItem::new_section(None, &part);
+            row.set_attribute_value("display-hint", Some(&menu::HORIZONTAL.to_variant()));
+            menu.append_item(&row);
+        };
+        let copy = |uri: &str| copyable(uri).then(|| target(strings::COPY, "win.entry-copy", uri));
+        match entry {
+            Entry::Pinned(uri) => {
+                let properties = target(strings::PROPERTIES, "win.entry-properties", uri);
+                primary(&copy(uri).into_iter().chain([properties]).collect::<Vec<_>>());
+                let open = gio::Menu::new();
+                open.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", uri));
+                open.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", uri));
+                // a Quick access card is a pinned folder: QuickAccessService.IsItemPinned
+                open.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", uri));
+                menu.append_section(None, &open);
+                // OpenTerminalFromHomeAction: not for the Recycle Bin
+                if uri != TRASH_URI {
+                    let terminal = gio::Menu::new();
+                    terminal.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", uri));
+                    menu.append_section(None, &terminal);
+                }
+            }
+            Entry::Drive(index) => {
+                let drive = self.services.drives.borrow().get(*index).cloned();
+                let Some(drive) = drive else { return };
+                let at = index.to_string();
+                let properties = target(strings::PROPERTIES, "win.entry-drive-properties", &at);
+                primary(&drive.root.as_deref().and_then(copy).into_iter().chain([properties]).collect::<Vec<_>>());
+                let open = gio::Menu::new();
+                if let Some(root) = &drive.root {
+                    open.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", root));
+                    open.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", root));
+                    if self.services.pins.is_pinned(root).unwrap_or(false) {
+                        open.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", root));
+                    } else {
+                        open.append_item(&target(strings::PIN_TO_SIDEBAR, "win.entry-pin", root));
+                    }
+                }
+                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01); the widget's Eject has no icon
+                if drive.kind == DriveKind::Removable && drive.can_eject {
+                    let eject = target(strings::EJECT, "win.entry-eject", &at);
+                    eject.set_attribute_value(menu::ICON, Some(&menu::NO_ICON.to_variant()));
+                    open.append_item(&eject);
+                }
+                menu.append_section(None, &open);
+                let tools = gio::Menu::new();
+                if let Some(root) = &drive.root {
+                    tools.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", root));
+                }
+                // OpenStorageSenseFromHomeAction and FormatDriveFromHomeAction, as Properties offers them
+                if general_page::cleanup_offered(&drive) {
+                    tools.append_item(&target(strings::CLEANUP, "win.entry-cleanup", &at));
+                }
+                if general_page::format_offered(&self.services, &drive) {
+                    tools.append_item(&target(strings::FORMAT, "win.entry-format", &at));
+                }
+                menu.append_section(None, &tools);
+            }
+            Entry::Favorite(uri) => {
+                let properties = target(strings::PROPERTIES, "win.entry-properties", uri);
+                primary(&copy(uri).into_iter().chain([properties]).collect::<Vec<_>>());
+                let rest = gio::Menu::new();
+                rest.append_item(&target(strings::OPEN_FILE_LOCATION, "win.entry-location", uri));
+                rest.append_item(&target(strings::REMOVE_FROM_FAVORITES, "win.entry-unfavorite", uri));
+                menu.append_section(None, &rest);
+            }
+            Entry::Home | Entry::RecycleBin | Entry::Section(_) => return,
+        }
+        self.ensure_entry_actions();
+        popup(&menu, widget, Some((x, y)));
     }
 
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64) {
@@ -2167,6 +2598,11 @@ impl sidebar::Host for Window {
 }
 
 impl Window {
+    /// The drive at `index` (a menu's target) in the drive list, if it is still there.
+    fn drive_at(&self, index: &str) -> Option<neodesk_explorer_core::drives::DriveInfo> {
+        index.parse::<usize>().ok().and_then(|i| self.services.drives.borrow().get(i).cloned())
+    }
+
     fn ensure_entry_actions(&self) {
         if self.actions.lookup_action("entry-new-tab").is_some() {
             return;
@@ -2218,18 +2654,31 @@ impl Window {
         });
         self.add_with_text("entry-properties", |w, uri| {
             if let Ok(item) = neodesk_explorer_core::listing::item_at(&gio::File::for_uri(&uri)) {
-                properties::show_items(w.window.upcast_ref(), &[Rc::new(item)]);
+                properties::show_items(w.window.upcast_ref(), &w.services, &[Rc::new(item)]);
+            }
+        });
+        // CopyItemFromHomeAction: the card's item, to be pasted
+        self.add_with_text("entry-copy", |w, uri| {
+            let text = gio::File::for_uri(&uri).parse_name().to_string();
+            w.files_to_clipboard(&[uri], &text, false);
+        });
+        self.add_with_text("entry-cleanup", |w, index| {
+            if let Some(drive) = w.drive_at(&index) {
+                crate::cleanup_dialog::show(w.window.upcast_ref(), &w.services, &drive);
+            }
+        });
+        self.add_with_text("entry-format", |w, index| {
+            if let Some(drive) = w.drive_at(&index) {
+                crate::format_dialog::show(w.window.upcast_ref(), &w.services, &drive);
             }
         });
         self.add_with_text("entry-drive-properties", |w, index| {
-            let drive = index.parse::<usize>().ok().and_then(|i| w.services.drives.borrow().get(i).cloned());
-            if let Some(drive) = drive {
-                properties::show_drive(w.window.upcast_ref(), &drive);
+            if let Some(drive) = w.drive_at(&index) {
+                properties::show_drive(w.window.upcast_ref(), &w.services, &drive);
             }
         });
         self.add_with_text("entry-eject", |w, index| {
-            let drive = index.parse::<usize>().ok().and_then(|i| w.services.drives.borrow().get(i).cloned());
-            let Some(root) = drive.as_ref().and_then(|d| d.root.clone()) else { return };
+            let Some(root) = w.drive_at(&index).and_then(|d| d.root) else { return };
             let Ok(mount) = gio::File::for_uri(&root).find_enclosing_mount(gio::Cancellable::NONE) else { return };
             let weak = Rc::downgrade(w);
             let finish = move |result: Result<(), glib::Error>| {
@@ -2254,6 +2703,16 @@ impl Window {
             }
         });
     }
+}
+
+/// GIO's places that are not files (`CopyItemFromHomeAction.IsNonCopyableLocation`: the Recycle Bin, Network and This
+/// PC): a card of one offers no Copy.
+const NOT_COPYABLE: [&str; 3] = [TRASH_URI, "network:///", "computer:///"];
+
+/// Whether the item at `uri` can be copied to the clipboard.
+fn copyable(uri: &str) -> bool {
+    let file = gio::File::for_uri(uri);
+    !NOT_COPYABLE.iter().any(|place| gio::File::for_uri(place).equal(&file))
 }
 
 /// A menu's item that opens `menu`, with the icon called `icon`.
@@ -2293,7 +2752,7 @@ fn open_section(item: &Item, place: &Place) -> gio::Menu {
 }
 
 /// How a file that is a program is opened.
-enum Program {
+pub(crate) enum Program {
     /// It runs: an executable (ELF, a script with its `#!`) that may be run.
     Runs,
     /// A launcher (`.desktop`): its app starts.
@@ -2305,7 +2764,7 @@ enum Program {
 /// Only a file someone made executable is one: its execute bit is set, on a filesystem that keeps the bit (on FAT,
 /// exFAT and NTFS every file has it). Plain text never runs (GIO counts every `text/*` as possibly a script), and a
 /// launcher without the bit opens as the text it is, as file managers do with a `.desktop` downloaded.
-fn program_kind(file: &gio::File) -> Option<Program> {
+pub(crate) fn program_kind(file: &gio::File) -> Option<Program> {
     let info = file
         .query_info("standard::content-type,access::can-execute,standard::type", NOFOLLOW_NONE, gio::Cancellable::NONE)
         .ok()?;
@@ -2496,10 +2955,17 @@ impl Window {
         let places: Vec<Place> = self.tabs.borrow().iter().map(|open| open.tab.place()).collect();
         if places.is_empty() {
             // the window closes as its last tab does: that tab is the session, as Files closes it with the window
-            let last = self.closed.borrow().last().cloned();
+            let last = self.closed.borrow().last().and_then(|entry| entry.last().cloned());
             return (last.into_iter().collect(), 0);
         }
         (places, self.current.get())
+    }
+
+    /// Keep the last session's tabs to reopen (Ctrl+Shift+T) as one entry (`BaseTabBar.PushRecentTab`).
+    pub fn keep_closed(&self, places: Vec<Place>) {
+        if !places.is_empty() {
+            self.closed.borrow_mut().push(places);
+        }
     }
 
     /// Show the tab at `index`, if there is one.
@@ -2524,11 +2990,13 @@ impl Window {
             }
         }
         self.mica.options_changed();
+        self.center.options_changed();
         let options = self.services.options().clone();
         for (name, shown) in [
             ("show-quick-access-widget", options.show_quick_access_widget),
             ("show-drives-widget", options.show_drives_widget),
             ("show-favorites-widget", options.show_favorites_widget),
+            ("show-file-extensions", options.show_file_extensions),
         ] {
             if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
                 action.set_state(&shown.to_variant());

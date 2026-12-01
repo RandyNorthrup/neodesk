@@ -25,8 +25,6 @@ pub struct Shown {
     pub extensions: bool,
     /// Thumbnails in place of icons.
     pub thumbnails: bool,
-    /// Details' Date modified, Type and Size columns shown (SET-LAY-05).
-    pub columns: (bool, bool, bool),
     /// Details' columns as wide as their content (`AutoSizeColumnsInDetailsLayout`).
     pub fit_columns: bool,
 }
@@ -44,7 +42,6 @@ impl Shown {
             sizes: if options.size_format == "decimal" { SizeUnit::Decimal } else { SizeUnit::Binary },
             extensions: options.show_file_extensions,
             thumbnails: options.show_thumbnails,
-            columns: (options.show_date_column, options.show_type_column, options.show_size_column),
             fit_columns: options.details_auto_size_columns,
         }
     }
@@ -144,7 +141,6 @@ mod tests {
         let shown = now();
         assert_eq!((shown.dates, shown.sizes), (DateFormat::Universal, SizeUnit::Decimal));
         assert!(!shown.extensions && !shown.thumbnails);
-        assert_eq!(shown.columns, (true, true, true), "Date, Type and Size are shown");
         set(&ExplorerConfig::default());
         assert_eq!(now(), defaults);
     }

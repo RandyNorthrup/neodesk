@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) Files Community. Licensed under the MIT License. -->
+<!-- Converted by tests/conformance/make_files_icons.py from files-community/Files 802ee68: src/Files.App/Styles/PathIcons.xaml, ActionSuccess -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="M7.02579 12.0266L13.7795 5.28064C14.0726 4.98791 14.0729 4.51304 13.7801 4.21998C13.4874 3.92691 13.0126 3.92664 12.7195 4.21936L6.49609 10.4356L4.28035 8.21968C3.98746 7.92678 3.51259 7.92677 3.21969 8.21965C2.92678 8.51253 2.92677 8.98741 3.21965 9.28031L5.96542 12.0262C6.25819 12.319 6.73284 12.3192 7.02579 12.0266Z" fill-rule="evenodd"/>
+</svg>

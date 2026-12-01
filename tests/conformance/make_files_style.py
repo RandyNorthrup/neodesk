@@ -406,6 +406,9 @@ TOOLBAR_BUTTON = "ToolbarButton.xaml::DefaultToolbarButtonStyle"
 OMNIBAR_MODE = "Omnibar.xaml::DefaultOmnibarModeStyle @"
 BREADCRUMB_ITEM = "BreadcrumbBar.xaml::DefaultBreadcrumbBarItemStyle @"
 NAV_BUTTON = "themeresources::DefaultButtonStyle @ files:src/Files.App/UserControls/NavigationToolbar.xaml"
+# SidebarView.xaml's visual state groups (DisplayModes, PaneChromeStates) and a state's setters
+SIDEBAR_MODES = "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup"
+SETTER = "VisualState.Setters[1]/Setter"
 NAV_GRID = "path:/UserControl[1]/Grid[1]"
 TOOLBAR_ROOT = "path:/UserControl[1]/Grid[1]"
 DETAILS_HEADER = "name:HeaderGrid"
@@ -428,7 +431,19 @@ GRID_ITEM = (
 CENTER = "path:StatusCenter.xaml#/UserControl[1]/Grid[1]"
 GENERAL = "path:GeneralPage.xaml#/vm:BasePropertiesPage[1]/ScrollViewer[1]/StackPanel[1]"
 PROPERTY_NAME = f"{GENERAL}/Expander[1]/Expander.Content[1]/Grid[1]/TextBlock[1]"
+MAIN_PROPERTIES = "path:MainPropertiesPage.xaml#/vm:BasePropertiesPage[1]/Grid[1]"
+PROPERTIES_CARD = f"{MAIN_PROPERTIES}/controls:SidebarView[1]/controls:SidebarView.InnerContent[1]/Grid[1]"
+DISK_DETAILS = f"{GENERAL}/Grid[2]"
+RING_TEXT = (
+    f"{DISK_DETAILS}/ProgressRing[1]/ProgressRing.Template[1]/ControlTemplate[1]/Grid[1]/StackPanel[1]/TextBlock[1]"
+)
+ATTRIBUTE_ROWS = f"{GENERAL}/Expander[3]/Expander.Content[1]/Grid[1]"
 PROCESSED = "name:StatusCenterItemProcessedBytesAndProgressTextBlock"
+CARD = f"{CENTER}/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]"
+RICH = f"{CARD}/Grid[2]"
+STATE_BRUSHES = "key:StatusCenterStateToBrushConverter"
+STATUS_STATES = f"{NAV_GRID}/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[3]"
+INFO_BADGES = "StatusCenterInfoBadgeStyles.xaml::"
 ELEMENTS: dict[str, Pick] = {
     # MainPage: the window
     "window-background": Pick("path:/Page[1]", "Background", "MainPage"),
@@ -497,6 +512,7 @@ ELEMENTS: dict[str, Pick] = {
     "nav-bar-padding": Pick(NAV_GRID, "Padding", "NavigationToolbar"),
     "nav-bar-spacing": Pick(NAV_GRID, "ColumnSpacing", "NavigationToolbar"),
     "nav-buttons-spacing": Pick("path:/UserControl[1]/Grid[1]/StackPanel[1]", "Spacing", "NavigationToolbar"),
+    "nav-pane-toggle-icon-size": Pick("path:/ToggleButton[1]/AnimatedIcon[1]", "Width", "NavigationToolbar"),
     "nav-button-width": Pick("name:Back", "Width", "NavigationToolbar"),
     "nav-button-height": Pick("name:Back", "Height", "NavigationToolbar"),
     "nav-button-radius": Pick("name:Back", "CornerRadius", "NavigationToolbar"),
@@ -630,6 +646,33 @@ ELEMENTS: dict[str, Pick] = {
     "sidebar-item-indicator-opacity-selected": Pick(
         f"state:{SIDEBAR_ITEM}|SelectionStates/Selected", "SelectionIndicator.Opacity"
     ),
+    # SidebarView's display modes (SB-02): a compact item, Minimal's pane over the content, the floating pane's chrome
+    "sidebar-item-compact-max-width": Pick(f"state:{SIDEBAR_ITEM}|DisplayModes/Compact", "RootPanel.MaxWidth"),
+    "sidebar-item-compact-icon-margin": Pick(f"state:{SIDEBAR_ITEM}|DisplayModes/Compact", "IconPresenter.Margin"),
+    "sidebar-minimal-width": Pick(
+        f"{SIDEBAR_MODES}[1]/VisualState[4]/{SETTER}[1]", "PaneColumnDefinition.Width", "Sidebar"
+    ),
+    "sidebar-minimal-background": Pick(
+        f"{SIDEBAR_MODES}[1]/VisualState[4]/{SETTER}[2]", "PaneColumnGrid.Background", "Sidebar"
+    ),
+    "sidebar-floating-margin": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[2]", "PaneColumnGrid.Margin", "Sidebar"
+    ),
+    "sidebar-floating-border-colour": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[3]", "PaneColumnGrid.BorderBrush", "Sidebar"
+    ),
+    "sidebar-floating-border-width": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[4]", "PaneColumnGrid.BorderThickness", "Sidebar"
+    ),
+    "sidebar-floating-radius": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[5]", "PaneColumnGrid.CornerRadius", "Sidebar"
+    ),
+    "sidebar-floating-scroller-padding": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[6]", "MenuItemHostScrollViewer.Padding", "Sidebar"
+    ),
+    "sidebar-floating-items-margin": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[7]", "MenuItemsHost.Margin", "Sidebar"
+    ),
     # DetailsLayoutPage
     "details-list-padding": Pick("name:FileList", "Padding", "DetailsLayoutPage"),
     "details-header-height": Pick(DETAILS_HEADER, "Height", "DetailsLayoutPage"),
@@ -723,6 +766,58 @@ ELEMENTS: dict[str, Pick] = {
     "status-center-detail-foreground": Pick(PROCESSED, "Foreground", "StatusCenter"),
     "status-center-speed-size": Pick("name:OperationSpeedPerSecTextBlock", "FontSize", "StatusCenter"),
     "status-center-header-size": Pick("name:StatusCenterItemHeaderTextBlock", "FontSize", "StatusCenter"),
+    # a card's state icon, actions, speed graph and footer (StatusCenter.xaml's item template)
+    "status-center-state-size": Pick("name:SeverityBackgroundBorder", "Width", "StatusCenter"),
+    "status-center-state-radius": Pick("name:SeverityBackgroundBorder", "CornerRadius", "StatusCenter"),
+    "status-center-state-glyph-size": Pick("name:SeverityForegroundPathIcon", "Width", "StatusCenter"),
+    "status-center-state-progress": Pick(STATE_BRUSHES, "InProgressForegroundBrush", "StatusCenter"),
+    "status-center-state-progress-background": Pick(STATE_BRUSHES, "InProgressBackgroundBrush", "StatusCenter"),
+    "status-center-state-success": Pick(STATE_BRUSHES, "SuccessfulForegroundBrush", "StatusCenter"),
+    "status-center-state-success-background": Pick(STATE_BRUSHES, "SuccessfulBackgroundBrush", "StatusCenter"),
+    "status-center-state-error": Pick(STATE_BRUSHES, "ErrorForegroundBrush", "StatusCenter"),
+    "status-center-state-error-background": Pick(STATE_BRUSHES, "ErrorBackgroundBrush", "StatusCenter"),
+    "status-center-state-canceled": Pick(STATE_BRUSHES, "CanceledForegroundBrush", "StatusCenter"),
+    "status-center-state-canceled-background": Pick(STATE_BRUSHES, "CanceledBackgroundBrush", "StatusCenter"),
+    "status-center-header-margin": Pick("name:StatusCenterItemHeadedrPanel", "Margin", "StatusCenter"),
+    "status-center-action-size": Pick("name:CloseItemButton", "Width", "StatusCenter"),
+    "status-center-action-glyph-size": Pick(
+        f"{CARD}/Grid[1]/StackPanel[2]/Button[1]/Button.Content[1]/FontIcon[1]", "FontSize", "StatusCenter"
+    ),
+    "status-center-chevron-size": Pick("name:ExpandCollapseChevron", "Width", "StatusCenter"),
+    "status-center-more-size": Pick("name:MoreOptionsButton", "Width", "StatusCenter"),
+    "status-center-progress-spacing": Pick(
+        "name:StatusCenterItemRichProgressDisplayPanel", "ColumnSpacing", "StatusCenter"
+    ),
+    "status-center-bar-colour": Pick("name:MainProgressBar", "Foreground", "StatusCenter"),
+    "status-center-graph-height": Pick("name:MainGraphCartesianChartClipGrid", "Height", "StatusCenter"),
+    "status-center-graph-margin": Pick("name:MainGraphCartesianChartClipGrid", "Margin", "StatusCenter"),
+    "status-center-graph-border-colour": Pick("name:MainGraphCartesianChartClipGrid", "BorderBrush", "StatusCenter"),
+    "status-center-graph-border-width": Pick("name:MainGraphCartesianChartClipGrid", "BorderThickness", "StatusCenter"),
+    "status-center-graph-radius": Pick("name:MainGraphCartesianChartClipGrid", "CornerRadius", "StatusCenter"),
+    "status-center-speed-margin": Pick(f"{RICH}/Grid[1]/StackPanel[1]", "Margin", "StatusCenter"),
+    "status-center-speed-title-size": Pick("name:OperationSpeedStringTextBlock", "FontSize", "StatusCenter"),
+    "status-center-speed-title-foreground": Pick("name:OperationSpeedStringTextBlock", "Foreground", "StatusCenter"),
+    "status-center-speed-weight": Pick("name:OperationSpeedPerSecTextBlock", "FontWeight", "StatusCenter"),
+    "status-center-footer-margin": Pick(f"{RICH}/Grid[2]", "Margin", "StatusCenter"),
+    "status-center-footer-spacing": Pick(f"{RICH}/Grid[2]/StackPanel[1]", "Spacing", "StatusCenter"),
+    "status-center-name-size": Pick(
+        "name:StatusCenterItemCurrentProcessingItemNameTextBlock", "FontSize", "StatusCenter"
+    ),
+    # the toolbar button's ring and badge in each of NavigationToolbar.xaml's StatusIconStates
+    "status-ring-running": Pick(
+        f"{STATUS_STATES}/VisualState[2]/{SETTER}[1]", "MedianOperationProgressRing.Foreground", "NavigationToolbar"
+    ),
+    "status-ring-track-running": Pick(
+        f"{STATUS_STATES}/VisualState[2]/{SETTER}[2]", "MedianOperationProgressRing.Background", "NavigationToolbar"
+    ),
+    "status-ring-track-success": Pick(
+        f"{STATUS_STATES}/VisualState[1]/{SETTER}[1]", "MedianOperationProgressRing.Background", "NavigationToolbar"
+    ),
+    "status-ring-track-failure": Pick(
+        f"{STATUS_STATES}/VisualState[4]/{SETTER}[1]", "MedianOperationProgressRing.Background", "NavigationToolbar"
+    ),
+    "status-badge-success": Pick(f"style:{INFO_BADGES}SuccessDotInfoBadgeStyle", "Background"),
+    "status-badge-failure": Pick(f"style:{INFO_BADGES}CriticalDotInfoBadgeStyle", "Background"),
     # The General page of Properties
     "properties-page-padding": Pick(GENERAL, "Padding", "Properties"),
     "properties-page-spacing": Pick(GENERAL, "Spacing", "Properties"),
@@ -737,6 +832,52 @@ ELEMENTS: dict[str, Pick] = {
     "properties-name-size": Pick(PROPERTY_NAME, "FontSize", "Properties"),
     "properties-name-weight": Pick(PROPERTY_NAME, "FontWeight", "Properties"),
     "properties-name-foreground": Pick(PROPERTY_NAME, "Foreground", "Properties"),
+    "properties-name-min-width": Pick(
+        f"{GENERAL}/Grid[1]/Grid.ColumnDefinitions[1]/ColumnDefinition[1]", "MinWidth", "Properties"
+    ),
+    "properties-icon-box-size": Pick(f"{GENERAL}/Grid[1]/Grid[1]", "Width", "Properties"),
+    "properties-icon-box-radius": Pick(f"{GENERAL}/Grid[1]/Grid[1]", "CornerRadius", "Properties"),
+    "properties-icon-box-border-colour": Pick(f"{GENERAL}/Grid[1]/Grid[1]", "BorderBrush", "Properties"),
+    "properties-ring-column": Pick(
+        f"{DISK_DETAILS}/Grid.ColumnDefinitions[1]/ColumnDefinition[1]", "Width", "Properties"
+    ),
+    "properties-ring-size": Pick("name:SpaceUserProgressRing", "Width", "Properties"),
+    "properties-ring-used": Pick("name:SpaceUserProgressRing", "Foreground", "Properties"),
+    "properties-ring-free": Pick("name:SpaceUserProgressRing", "Background", "Properties"),
+    "properties-ring-text-weight": Pick(RING_TEXT, "FontWeight", "Properties"),
+    "properties-swatch-size": Pick(f"{DISK_DETAILS}/StackPanel[1]/Rectangle[1]", "Width", "Properties"),
+    "properties-swatch-margin": Pick(f"{DISK_DETAILS}/StackPanel[1]/Rectangle[1]", "Margin", "Properties"),
+    "properties-swatch-stroke": Pick(f"{DISK_DETAILS}/StackPanel[1]/Rectangle[1]", "Stroke", "Properties"),
+    "properties-legend-weight": Pick(f"{DISK_DETAILS}/StackPanel[1]/TextBlock[1]", "FontWeight", "Properties"),
+    "properties-capacity-padding": Pick("name:PropertiesDriveCapacity", "Padding", "Properties"),
+    "properties-bytes-padding": Pick(f"{DISK_DETAILS}/Button[1]", "Padding", "Properties"),
+    "properties-bytes-icon-size": Pick(f"{DISK_DETAILS}/Button[1]/FontIcon[1]", "FontSize", "Properties"),
+    "properties-attribute-row-spacing": Pick(ATTRIBUTE_ROWS, "RowSpacing", "Properties"),
+    "properties-attribute-divider-colour": Pick(f"{ATTRIBUTE_ROWS}/Border[1]", "Background", "Properties"),
+    "properties-attribute-divider-margin": Pick(f"{ATTRIBUTE_ROWS}/Border[1]", "Margin", "Properties"),
+    # Properties' window (MainPropertiesPage.xaml)
+    "properties-title-height": Pick(
+        f"{MAIN_PROPERTIES}/Grid.RowDefinitions[1]/RowDefinition[1]", "Height", "Properties"
+    ),
+    "properties-back-width": Pick("name:BackwardNavigationButton", "Width", "Properties"),
+    "properties-back-height": Pick("name:BackwardNavigationButton", "Height", "Properties"),
+    "properties-back-margin": Pick("name:BackwardNavigationButton", "Margin", "Properties"),
+    "properties-caption-margin": Pick("name:TitlebarFileNameTextBlock", "Margin", "Properties"),
+    "properties-caption-size": Pick("name:TitlebarFileNameTextBlock", "FontSize", "Properties"),
+    "properties-pane-width": Pick("name:PropertiesSidebar", "OpenPaneLength", "Properties"),
+    "properties-content-background": Pick(PROPERTIES_CARD, "Background", "Properties"),
+    "properties-content-border-colour": Pick(PROPERTIES_CARD, "BorderBrush", "Properties"),
+    "properties-content-border-width": Pick(PROPERTIES_CARD, "BorderThickness", "Properties"),
+    "properties-content-radius": Pick(PROPERTIES_CARD, "CornerRadius", "Properties"),
+    "properties-footer-height": Pick(
+        f"{PROPERTIES_CARD}/Grid.RowDefinitions[1]/RowDefinition[2]", "Height", "Properties"
+    ),
+    "properties-footer-background": Pick(f"{PROPERTIES_CARD}/Grid[1]", "Background", "Properties"),
+    "properties-footer-border-colour": Pick(f"{PROPERTIES_CARD}/Grid[1]", "BorderBrush", "Properties"),
+    "properties-footer-border-width": Pick(f"{PROPERTIES_CARD}/Grid[1]", "BorderThickness", "Properties"),
+    "properties-footer-margin": Pick(f"{PROPERTIES_CARD}/Grid[1]/StackPanel[1]", "Margin", "Properties"),
+    "properties-footer-spacing": Pick(f"{PROPERTIES_CARD}/Grid[1]/StackPanel[1]", "Spacing", "Properties"),
+    "properties-button-width": Pick("name:SaveChangesButton", "Width", "Properties"),
 }
 
 

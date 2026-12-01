@@ -39,6 +39,8 @@ ALLOWED_PHRASES = (
     "Files & folders",  # Settings > Files & folders, the page's name in Files and in Explorer's Folder Options
     "Files and folders",  # the same page as Explorer's dialog words it
     "All Files",  # a file filter's name ("All Files (*.*)")
+    "Files to delete",  # Windows' Disk Cleanup's list heading (OPS-39)
+    "Delete Files",  # Windows' Disk Cleanup's confirming button (OPS-39)
 )
 SVG_TITLE = re.compile(r"<title>(.*?)</title>", re.DOTALL)
 CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
