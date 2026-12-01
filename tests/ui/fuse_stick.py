@@ -3,7 +3,8 @@
 ``python fuse_stick.py MOUNT_POINT PULL READY`` mounts itself on MOUNT_POINT (the caller is root in its own user
 namespace, so nothing of the machine is mounted), makes READY once it answers, and takes a moment over each write, as a
 stick does. When PULL is there it exits at once with requests still waiting: the kernel fails those, and every later
-one, with an input/output error, as it does for a drive that is gone. It then unmounts it, as udisks does.
+one, with an input/output error, as it does for a drive that is gone. It then unmounts it, as udisks does, and takes
+READY away.
 
 It keeps names and sizes only (what is written is not read back), and speaks the kernel's own protocol
 (``linux/fuse.h``, 7.31), so no FUSE library is needed.
@@ -215,6 +216,7 @@ def main() -> int:
     os.close(device)  # the connection goes with it: every request fails from here on
     libc.umount2(os.fsencode(point), MNT_DETACH)
     Path(point).rmdir()
+    Path(ready).unlink()  # the stick is gone
     return 0
 
 

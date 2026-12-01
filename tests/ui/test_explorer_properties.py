@@ -6,9 +6,10 @@ selection keeps its own), Hidden as the folder's `.hidden` (decision Q12); for a
 and "Cleanup your drive contents" and "Format drive". Format asks first, naming the drive, and Cancel does nothing.
 
 Each scenario runs in the headless test compositor with a private home (tests/ui/explorer_driver.py). A drive other
-than C: is a FUSE stick in File Explorer's own mount namespace, inside the home (tests/ui/fuse_stick.py), so GIO lists
-it as a drive. The sandbox has no system bus: nothing here reaches udisks2. With ``NEODESK_SHOTS`` set, the screens
-of each surface are kept there (``prop-*.png``).
+than C: is a FUSE stick in File Explorer's own mount namespace, where udisks2 mounts a user's stick
+(``/run/media/$USER``; tests/ui/fuse_stick.py), so GIO lists it as a drive whatever folder the test runs in. The
+sandbox has no system bus: nothing here reaches udisks2. With ``NEODESK_SHOTS`` set, the screens of each surface are
+kept there (``prop-*.png``).
 """
 
 import contextlib
@@ -26,7 +27,7 @@ from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.shell_driver import wait_for
 from tests.ui.test_explorer import row, select, wait_title
 from tests.ui.test_explorer_look import Box, Screen, origin
-from tests.ui.test_explorer_operations import on_a_stick
+from tests.ui.test_explorer_operations import MEDIA, on_a_stick, stick_gone
 from tests.ui.test_explorer_views import click, config
 
 if TYPE_CHECKING:
@@ -229,10 +230,8 @@ def stick_env() -> dict[str, str]:
 def with_stick(
     tmp_path: Path, theme: str = "dark", then: str = ""
 ) -> tuple[Path, Path, list[str], Callable[[Path], None]]:
-    """A stick mounted in File Explorer's namespace at ``home/stick`` (GIO lists mounts inside the home as drives)."""
-    home, pull = tmp_path / "home", tmp_path / "pull"
-    stick = home / "stick"
-    stick.mkdir(parents=True)
+    """A stick mounted in File Explorer's namespace at ``/run/media/$USER/stick``, as udisks2 mounts one."""
+    stick, pull = MEDIA / "stick", tmp_path / "pull"
     return stick, pull, on_a_stick(stick, pull, then), themed(theme)
 
 
@@ -254,7 +253,7 @@ def stick_running(
             yield explorer, stick
     finally:
         pull.touch()  # the stick's process ends
-        wait_for(lambda: not stick.exists())
+        wait_for(partial(stick_gone, pull))
 
 
 @pytest.mark.parametrize("theme", THEMES)
@@ -320,7 +319,7 @@ def test_disk_cleanup_lists_what_it_frees_and_deletes_only_what_is_ticked(tmp_pa
     The drive is the stick, holding File Explorer's cache folder (``XDG_CACHE_HOME``). Only File Explorer's namespace
     may use the stick, so what is on it is made there first, and what is left is seen in File Explorer's own list.
     """
-    cache = tmp_path / "home" / "stick" / "cache"
+    cache = MEDIA / "stick" / "cache"
     made = (
         'mkdir -p "$2/cache/thumbnails/normal" "$2/cache/app" '
         f'&& head -c {CACHED_BYTES} /dev/zero > "$2/cache/thumbnails/normal/a.png" '

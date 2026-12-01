@@ -8,6 +8,7 @@ chunk, a drive pulled mid-copy, ENOSPC) is proven on its own in tests/integratio
 
 import contextlib
 import os
+import pwd
 import shutil
 import sys
 from pathlib import Path
@@ -37,6 +38,12 @@ STICK_SECONDS = 240 * MIB  # some twenty seconds of it: a copy that is let go to
 STICK_FILES = 2000
 TEMPORARY_PREFIX = ".explorer-part-"  # copy.rs: a file being copied
 UNSHARE = shutil.which("unshare") or "/usr/bin/unshare"
+# Where udisks2 mounts a user's stick (/run/media/$USER/LABEL), and so where GIO shows a mount as a drive whatever
+# folder the test runs in: g_unix_mount_entry_guess_should_display (gio/gunixmounts.c) hides any mount with "/." in its
+# path (the test folder may be under ~/.cache) and otherwise shows only those in /media/, /run/media/$USER/ or the home.
+RUN = Path("/run")
+MEDIA = RUN / "media" / pwd.getpwuid(os.getuid()).pw_name
+READY = ".ready"  # beside what pulls the stick out: there while the stick is
 DIALOG_STOPS = 12  # more than a dialog has
 DIALOG_TIMEOUT_S = 30.0
 COPY_TIMEOUT_S = 120.0
@@ -270,11 +277,15 @@ def on_a_stick(stick: Path, pull: Path, then: str = "") -> list[str]:
 
     The stick is ``fuse_stick.py`` in the user's own namespace (no root). File Explorer runs as the user, on the
     session's buses and display. ``then`` is shell run once the stick is there, before File Explorer (``$2``: the
-    stick): only that namespace may use the stick.
+    stick): only that namespace may use the stick. A stick in :data:`MEDIA` has its folder made there, on the
+    namespace's own ``/run`` (only root may make one in the machine's; File Explorer's runtime folder is the
+    session's, not in ``/run``). :func:`stick_gone` tells when it has been pulled out and its process has ended.
     """
+    in_media = stick.is_relative_to(MEDIA)
+    media = f'mount -t tmpfs -o mode=0755 media {RUN} && mkdir -p "$2" || exit 1; ' if in_media else ""
     script = (
-        '"$0" "$1" "$2" "$3" "$3.ready" & '
-        'n=0; while [ ! -e "$3.ready" ]; do [ $n -lt 600 ] || exit 1; sleep 0.05; n=$((n + 1)); done; '
+        f'{media}"$0" "$1" "$2" "$3" "$3{READY}" & '
+        f'n=0; while [ ! -e "$3{READY}" ]; do [ $n -lt 600 ] || exit 1; sleep 0.05; n=$((n + 1)); done; '
         f'{then}exec "$4" --user --map-user=$5 --map-group=$6 "$7" --open'
     )
     return [
@@ -282,6 +293,11 @@ def on_a_stick(stick: Path, pull: Path, then: str = "") -> list[str]:
         sys.executable, str(Path(fuse_stick.__file__)), str(stick), str(pull),
         UNSHARE, str(os.getuid()), str(os.getgid()), str(explorer_driver.BINARY),
     ]  # fmt: skip
+
+
+def stick_gone(pull: Path) -> bool:
+    """The stick of :func:`on_a_stick` pulled out with ``pull`` is unmounted and its process is ending."""
+    return not pull.with_name(pull.name + READY).exists()
 
 
 @contextlib.contextmanager

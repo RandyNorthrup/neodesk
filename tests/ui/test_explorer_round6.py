@@ -14,6 +14,7 @@ import os
 import re
 import signal
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from tests.ui.explorer_driver import ROW_ROLES, Explorer, explorer_built, runnin
 from tests.ui.shell_driver import wait_for
 from tests.ui.test_explorer import focused, pinned, row, select, wait_title
 from tests.ui.test_explorer_look import Box, Screen, origin
+from tests.ui.test_explorer_operations import stick_gone
 from tests.ui.test_explorer_properties import stick_env, with_stick
 from tests.ui.test_explorer_settings import click_item, configure, go_page, open_settings
 from tests.ui.test_explorer_views import config
@@ -489,7 +491,7 @@ def test_homes_card_menus_are_the_widgets_menus_of_files(tmp_path: Path, theme: 
             assert explorer.wait(lambda: f"Format {STICK}" in explorer.titles()), explorer.titles()
     finally:
         pull.touch()  # the stick's process ends
-        wait_for(lambda: not stick.exists())
+        wait_for(partial(stick_gone, pull))
 
 
 # ── STAT-04: the status center ────────────────────────────────────────────────────────────────────────────────────
@@ -643,7 +645,7 @@ def test_the_status_center_runs_expands_and_cancels_a_job_as_files_does(tmp_path
             assert explorer.wait(lambda: not explorer.has(RING)), "opened with nothing failed: the icon"
     finally:
         pull.touch()  # the stick's process ends
-        wait_for(lambda: not stick.exists())
+        wait_for(partial(stick_gone, pull))
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
