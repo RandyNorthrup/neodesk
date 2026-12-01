@@ -188,7 +188,8 @@ def test_two_gigabytes_in_five_thousand_files_are_copied_whole(tmp_path: Path) -
         dest = documents / "dest"
         assert explorer.wait(lambda: len(list(dest.iterdir())) == LOAD_FILES, COPY_TIMEOUT_S)
         assert explorer.wait(lambda: status_center_says(explorer, f'Copied {LOAD_FILES:,} items to "dest"'))
-        assert status_center_says(explorer, "1.91 GiB of 1.91 GiB processed"), "all 2 GB (1.91 GiB) were processed"
+        # a finished card shows only its icon, header and Clear (StatusCenter.xaml: the progress panel is shown
+        # while the job runs), so the whole 2 GB is checked on disk
         assert all(p.stat().st_size == LOAD_FILE_BYTES for p in dest.iterdir())
 
 

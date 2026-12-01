@@ -207,33 +207,44 @@ def test_every_control_is_named_and_nothing_says_files(tmp_path: Path) -> None:
 
 
 def test_the_palette_and_hidden_items_are_remembered(tmp_path: Path) -> None:
-    """Chosen once, they are there after a restart (Settings, later, sets the same ``[explorer]``)."""
+    """Chosen once, they are there after a restart (Settings, later, sets the same ``[explorer]``).
+
+    The Layout flyout's switches are Files' "Hidden items" and "File extensions" (TB-06, the owner's choice of
+    2026-11-29; "Show dot files" is in Settings only).
+    """
 
     def hidden(home: Path) -> None:
         (home / "Documents" / ".hidden").write_text("secret.txt\n", encoding="utf-8")
         (home / "Documents" / "secret.txt").write_text("x", encoding="utf-8")
-        (home / "Documents" / ".dotted").write_text("x", encoding="utf-8")
 
     def documents(explorer: Explorer) -> None:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
-        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        assert explorer.wait(lambda: row(explorer, "report") is not None)
+
+    def names(explorer: Explorer) -> list[str]:
+        return [
+            str(n["name"]).split(",")[0]
+            for n in explorer.shell.tree()
+            if n["showing"] and n["role"] in explorer_driver.ROW_ROLES
+        ]
 
     config = Path(".config") / "neodesk" / "config.toml"
     with running(tmp_path, prepare=hidden) as explorer:
         documents(explorer)
         assert row(explorer, "secret.txt") is None
-        assert row(explorer, ".dotted") is None
         explorer.key("h", "ctrl")
         assert explorer.wait(lambda: row(explorer, "secret.txt") is not None)
         explorer.key("t", "ctrl-alt")
         assert explorer.wait(lambda: shows(explorer, "fluent-light"))
         assert explorer.act("Layout")  # the Layout flyout's toggles (Toolbar.xaml's ToggleSwitches)
-        assert explorer.wait(lambda: explorer.has("Show dot files", "switch"))
-        assert explorer.act("Show dot files", "switch")
-        assert explorer.wait(lambda: row(explorer, ".dotted") is not None)
+        assert explorer.wait(lambda: explorer.has("File extensions", "switch"))
+        assert explorer.act("File extensions", "switch")
+        assert explorer.wait(lambda: "report" in names(explorer) and "report.txt" not in names(explorer)), names(
+            explorer
+        )
         kept = tomllib.loads((explorer.home / config).read_text(encoding="utf-8"))["explorer"]
-        chosen = {"theme": "light", "show_hidden_items": True, "show_dot_files": True}
+        chosen = {"theme": "light", "show_hidden_items": True, "show_file_extensions": False}
         assert {key: kept[key] for key in chosen} == chosen
         home = explorer.home
     again = tmp_path / "again"
@@ -242,10 +253,10 @@ def test_the_palette_and_hidden_items_are_remembered(tmp_path: Path) -> None:
     with running(again, prepare=hidden) as explorer:
         assert explorer.wait(lambda: shows(explorer, "fluent-light"))
         documents(explorer)
-        assert row(explorer, "secret.txt") is not None
-        assert row(explorer, ".dotted") is not None
+        assert row(explorer, "secret") is not None
+        assert "report" in names(explorer), "extensions stay hidden"
         explorer.key("h", "ctrl")
-        assert explorer.wait(lambda: row(explorer, "secret.txt") is None), "the switch starts where it was left: on"
+        assert explorer.wait(lambda: row(explorer, "secret") is None), "the switch starts where it was left: on"
 
 
 @pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
