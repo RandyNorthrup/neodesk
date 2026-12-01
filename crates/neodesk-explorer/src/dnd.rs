@@ -58,8 +58,11 @@ pub fn whole_item(widget: &gtk::Widget) -> gtk::Widget {
     widget.clone()
 }
 
-/// A drag prepared: how many items, where the press was, and the widget whose picture follows the pointer.
-type Started = (usize, f64, f64, gtk::Widget);
+/// A drag prepared: how many items, where the press was, and the widget whose picture follows the pointer. The widget
+/// is held weakly, and only until the drag begins: a row of Details or a tile of Grid belongs to its list, and one kept
+/// alive after its item left the list (the item the drag moved away) made the list free through it when it was taken
+/// down (a crash when the folder's view was next replaced).
+type Started = (usize, f64, f64, glib::WeakRef<gtk::Widget>);
 
 /// Let `widget` be dragged: `files` gives the items at the moment the drag starts from a point of it, and the widget
 /// whose picture follows the pointer (none: no drag); `ended` is told when the drag ends.
@@ -75,12 +78,13 @@ pub fn drag_source(
     let started = std::rc::Rc::clone(&start);
     source.connect_prepare(move |_, x, y| {
         let (files, shown) = files(x, y).filter(|(files, _)| !files.is_empty())?;
-        started.replace(Some((files.len(), x, y, shown)));
+        started.replace(Some((files.len(), x, y, shown.downgrade())));
         Some(gdk::ContentProvider::for_value(&gdk::FileList::from_array(&files).to_value()))
     });
     source.connect_drag_begin(move |source, drag| {
         let Some(widget) = source.widget() else { return };
-        let Some((count, x, y, item)) = start.borrow().clone() else { return };
+        let Some((count, x, y, item)) = start.take() else { return };
+        let Some(item) = item.upgrade() else { return };
         #[allow(clippy::cast_possible_truncation)] // a point inside a row
         let point = gtk::graphene::Point::new(x as f32, y as f32);
         let point = widget.compute_point(&item, &point).unwrap_or(point);

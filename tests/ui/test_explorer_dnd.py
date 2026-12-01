@@ -121,6 +121,28 @@ def test_a_drop_on_a_folder_moves_copies_or_links_as_the_keys_say(tmp_path: Path
         assert link.resolve() == documents / "notes.md"
 
 
+@pytest.mark.parametrize(("first", "then"), [("1", "4"), ("4", "1")], ids=["Details", "Grid"])
+def test_the_view_is_replaced_safely_after_its_dragged_item_moved_away(tmp_path: Path, first: str, then: str) -> None:
+    """A row (or tile) dragged out of the folder is not kept once the drag has begun.
+
+    The drag source kept the dragged row: once the drop had moved its item out of the list, taking the list down (a
+    change of layout, or a folder with other columns) freed through that row, and File Explorer crashed (SIGSEGV in
+    gtk_scrolled_window_set_child, seen live on 2026-12-01).
+    """
+    shape = {"1": "explorer-details", "4": "explorer-grid-tile"}
+    with running(tmp_path) as explorer:
+        in_documents(explorer)
+        explorer.key(first, "ctrl-shift")
+        assert explorer.wait(lambda: any(shape[first] in b["classes"] for b in explorer.boxes()))
+        documents = explorer.home / "Documents"
+        drag_onto(explorer, "report.txt", "Projects", ("Move to Projects", f"dnd-replaced-{first}"))
+        assert explorer.wait((documents / "Projects" / "report.txt").exists), "moved into the folder"
+        assert explorer.wait(lambda: row(explorer, "report.txt") is None)
+        explorer.key(then, "ctrl-shift")  # the list the row was in is taken down
+        assert explorer.wait(lambda: any(shape[then] in b["classes"] for b in explorer.boxes())), "still running"
+        assert row(explorer, "notes.md") is not None
+
+
 def test_a_folder_is_no_place_for_itself_and_the_folder_shown_none_for_its_own(tmp_path: Path) -> None:
     """OPS-16: a folder dropped on itself, or items dropped where they are, stay where they are."""
     with running(tmp_path) as explorer:
