@@ -14,6 +14,7 @@ import pytest
 IDLE_LOAD = 1.5  # the 1-minute load average at most (the owner's machine: 2 cores, 4 threads)
 LOADAVG = Path("/proc/loadavg")
 POLL_S = 5.0
+SETTLE_WAIT_S = 180.0  # how long a timing waits for the load average to settle before it says "machine busy"
 
 
 def load() -> float:
@@ -27,10 +28,17 @@ def busy() -> str | None:
     return f"machine busy (load {current:.2f} > {IDLE_LOAD})" if current > IDLE_LOAD else None
 
 
-def require_idle(what: str) -> None:
-    """Fail with "machine busy" unless the machine is idle: ``what`` is a timing."""
-    if reason := busy():
-        pytest.fail(f"{reason}: {what} is judged only on an idle machine", pytrace=False)
+def require_idle(what: str, wait_s: float = SETTLE_WAIT_S) -> None:
+    """Fail with "machine busy" unless the machine is idle within ``wait_s``: ``what`` is a timing.
+
+    It waits first: the 1-minute average still carries the test run's own start (pytest, the test session's compositor
+    and processes) for a minute or two after the processor is free again, and a check made at once failed every time.
+    """
+    deadline = time.monotonic() + wait_s
+    while (reason := busy()) is not None:
+        if time.monotonic() > deadline:
+            pytest.fail(f"{reason}: {what} is judged only on an idle machine", pytrace=False)
+        time.sleep(POLL_S)
 
 
 def wait_idle(timeout_s: float = 900.0) -> float:
