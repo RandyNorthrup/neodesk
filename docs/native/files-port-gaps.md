@@ -282,6 +282,49 @@ letters) selected nothing, or left the keyboard on the items' scrolled area: GTK
 menu's parent just after `closed`, and it was given back from an idle callback. It now goes back in the same call.
 Seen working on the owner's screen; the macOS partition's Properties (name read-only, no Clean up) too.
 
+## Found in the live check of 97474f9 (2026-12-01)
+
+Fixed (agent; built and tested in the test session, not yet seen on the owner's screen): the Hidden attribute did not
+go with an item (PROP-03, Q12). In Properties, `readme.md` with Hidden ticked and renamed to `readme2.md` was renamed,
+but `.hidden` listed `readme.md`: Save writes Hidden first and then renames (Files' `SaveBaseAsync` order), and the
+rename took nothing with it, so the renamed file showed and the stale entry would hide any later `readme.md`. The
+same held for F2, cut and paste, drag and drop, copies, deletes and the Recycle Bin: on Windows Hidden is the file's
+own attribute, but here (on ext4 and every drive without one) it is the name in the folder's `.hidden`, which nothing
+carried. Now one place carries it (`crates/neodesk-explorer-core/src/hidden.rs`, called only by `operations.rs`:
+`rename` for F2, Properties and undo; `execute` for copy, move, drag and drop, delete, Recycle Bin, restore and their
+undo and redo):
+
+- A rename or move keeps it (`MoveFile` keeps a file's attributes): the name leaves the old folder's list and the item
+  is hidden where it went. A rename whose attribute cannot be written is put back under its old name.
+- A copy keeps it: `CopyFile` copies the attributes ("File attributes for the existing file are copied to the new
+  file"), Files copies a file with `CopyFileFromApp` and sets Hidden on a folder it copied item by item
+  (`FilesystemOperations.CopyAsync`/`MoveAsync`: "The source folder was hidden, apply hidden attribute to
+  destination"). A file that replaces another takes the source's attribute; a folder merged into one that was there
+  keeps that folder's own, unless the source is hidden (Files sets Hidden then, and never clears it): decided from
+  those two sources. A folder's contents carry theirs item by item: its `.hidden` is the store, never copied over the
+  destination's own, so a merge keeps what both folders hid.
+- A delete (permanent or to the Recycle Bin) takes the name out of the folder's list: no stale entry.
+- A restore brings it back hidden. Windows' Recycle Bin moves the file itself, attributes and all, into
+  `$Recycle.Bin` on its drive and back (its `$I` record holds only the path, size and date): decided from that, as
+  Windows' documentation says nothing of attributes there. The trash's `.trashinfo` carries it: the line
+  `X-NeoDesk-Hidden=true`, which the trash specification allows ("The implementation MUST ignore any other lines in
+  this file … This provides for future extension"); other programs ignore it and restore the item shown.
+- Where the destination drive keeps the real attribute (FAT and exFAT's ioctls, NTFS's `system.ntfs_attrib`) it is
+  set there and the name is not listed; elsewhere the name goes in that folder's `.hidden`. The real attribute paths
+  are built on `attributes.rs` but not tested on a real FAT or NTFS drive (the test session cannot mount one).
+- Not carried: to or from a location that is not a local folder (SFTP, SMB, MTP), which has no Hidden attribute here
+  (`.hidden` is honoured only for local folders, by GLib and by File Explorer); a `.hidden` there is copied as a file.
+
+For the record, Nautilus carries nothing: it reads `.hidden` only through GIO ("Rely on GIO to parse .hidden files",
+its NEWS) and its rename does not touch the list, so a renamed hidden file shows and the old entry stays.
+
+Tests (each red on 97474f9's code, green now): `hidden.rs`'s rules; `operations.rs`' move across drives;
+`tests/operations.rs` (rename and its undo, a rename put back, move and its undo, copy, a copy pasted in place,
+replace, merges of copies and moves, delete, a move to `/dev/shm`); Properties' Save
+(`properties.rs`; `test_save_with_hidden_ticked_and_a_new_name_hides_the_renamed_item`); F2, cut and paste, copy and
+paste, and a move to another drive in the UI (`test_explorer_operations.py`); the Recycle Bin and back through a
+private gvfsd (`tests/integration/test_explorer_operations.py`).
+
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.

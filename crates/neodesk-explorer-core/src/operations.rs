@@ -20,6 +20,10 @@
 //! within a chunk and never leaves half a file; moves on one filesystem are renames; everything that is not a local
 //! file (`GVfs`: SFTP, SMB, MTP, `admin://`, the trash) goes through GIO. A full disk, a read-only or vanished
 //! destination stop the job with a message; any other failure is recorded against its item and the job goes on.
+//!
+//! Every rename, move, copy, delete and restore carries the items' Hidden attribute here, as Windows keeps it with
+//! the file ([`crate::hidden`], decision Q12): [`execute`] reads each item's before it is touched and gives it to the
+//! item where it went (and each folder's contents theirs), and [`rename`] takes it to the new name.
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -34,6 +38,7 @@ use gio::prelude::*;
 use rustix::io::Errno;
 
 use crate::copy::{self, CopyError};
+use crate::hidden::{self, Carried, HiddenItems};
 use crate::history::Record;
 use crate::location::Location;
 use crate::names;
@@ -67,6 +72,8 @@ const GONE_DEVICE: [Errno; 9] = [
 const ATTRIBUTES: &str = "standard::type,standard::size,standard::display-name,standard::name,time::modified";
 const MODIFIED: &str = "time::modified";
 const NOFOLLOW: gio::FileQueryInfoFlags = gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS;
+/// How the URI of a local item starts (GIO writes every local path so).
+const LOCAL_URI: &str = "file:///";
 
 // Files' messages (Resources.resw), and Windows' where Files has none.
 const MSG_SUBFOLDER: &str = "The destination folder is a subfolder of the source folder";
@@ -87,6 +94,9 @@ const MSG_CREATE_DENIED: &str = "We weren't able to create this item";
 const MSG_DELETE_DENIED: &str = "We weren't able to delete this item";
 const MSG_PARTLY_MOVED: &str = "some of its items could not be copied, so it was copied and left where it was";
 const MSG_CANCELLED: &str = "The operation was cancelled";
+/// The emulated Hidden attribute (decision Q12) could not go with an item: Windows has no such message (its attribute
+/// cannot be parted from the file).
+const MSG_HIDDEN_NOT_KEPT: &str = "its Hidden attribute could not be kept";
 
 /// What kind of failure an [`OpError`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -716,9 +726,10 @@ struct Job<'a> {
     stopped: Option<OpError>,
     /// Entries a worker copied whole: which, and where each went.
     copied: Vec<(usize, Location, Location)>,
-    /// Folders whose contents are all handed over, in the order they end, and whether each was made by the copy: they
-    /// take their times and permissions once the contents are there.
-    folders: Vec<(PathBuf, PathBuf, bool)>,
+    /// Folders whose contents are all handed over, in the order they end, whether each was made by the copy, and the
+    /// items copied into it with their Hidden attribute: they take the attribute, and the folder its times and
+    /// permissions, once the contents are there.
+    folders: Vec<(PathBuf, PathBuf, bool, Vec<Carried>)>,
 }
 
 impl Job<'_> {
@@ -821,10 +832,25 @@ impl Job<'_> {
         let settled = self.settle();
         let folders = std::mem::take(&mut self.folders);
         copied.and(settled)?;
-        for (source, target, made) in folders {
+        for (source, target, made, carried) in folders {
+            // before the folder takes its times and permissions: its list may be written
+            self.carry_contents(&target, carried);
             copy::finish_folder(&source, &target, made).map_err(|e| self.fault_io(&e, &target))?;
         }
         Ok(())
+    }
+
+    /// Give the items copied or moved into `folder` the Hidden attribute they had (those that are there: an item that
+    /// failed is not); a failure is recorded against the folder.
+    fn carry_contents(&mut self, folder: &Path, carried: Vec<Carried>) {
+        if !carried.iter().any(|c| c.hidden) && fs::symlink_metadata(folder.join(hidden::HIDDEN_LIST)).is_err() {
+            return; // nothing to give, no list to correct
+        }
+        let arrived: Vec<Carried> =
+            carried.into_iter().filter(|c| fs::symlink_metadata(folder.join(&c.name)).is_ok()).collect();
+        if let Err(err) = hidden::carry_into(folder, &arrived, &[]) {
+            self.fail(Location::from_path(folder), hidden_not_kept(&name_of(folder), &err));
+        }
     }
 
     /// [`Self::copy_local`] of an item known to be a `kind`; into a folder just made ([`Depth::Fresh`]) nothing can be
@@ -854,17 +880,32 @@ impl Job<'_> {
             copy::copy_xattrs(source, target).map_err(|e| self.fault_io(&e, target))?;
             let children = fs::read_dir(source).map_err(|e| self.fault_io(&e, source))?;
             let inside = if existing.is_none() { Depth::Fresh } else { Depth::Inside };
+            let here = HiddenItems::of(source);
+            let mut carried = Vec::new();
             for child in children {
                 let child = child.map_err(|e| self.fault_io(&e, source))?;
                 let from = child.path();
+                let name = child.file_name();
+                if name == hidden::HIDDEN_LIST {
+                    // The list is the attribute's store, carried item by item (never copied over the destination's
+                    // own); counted as done, as it was counted in the plan.
+                    self.reporter.bytes(child.metadata().map_or(0, |m| m.len()));
+                    self.reporter.item();
+                    continue;
+                }
                 let child_kind = child.file_type().map_err(|e| self.fault_io(&e, &from))?;
-                match self.copy_kind(&from, &target.join(child.file_name()), child_kind, merge, inside) {
-                    Ok(()) => {}
+                let to = target.join(&name);
+                let keeps_own = child_kind.is_dir()
+                    && inside == Depth::Inside
+                    && fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir());
+                let hidden = !here.hides_nothing() && here.hides(&from);
+                match self.copy_kind(&from, &to, child_kind, merge, inside) {
+                    Ok(()) => carried.push(Carried { name: name.to_string_lossy().into_owned(), hidden, keeps_own }),
                     Err(Fault::Item(err)) => self.fail(Location::from_path(&from), err),
                     Err(stop) => return Err(stop),
                 }
             }
-            self.folders.push((source.to_owned(), target.to_owned(), existing.is_none()));
+            self.folders.push((source.to_owned(), target.to_owned(), existing.is_none(), carried));
         } else if kind.is_file() && self.pool.is_some() && depth != Depth::Top {
             return self.submit(Work {
                 source: source.to_owned(),
@@ -1098,6 +1139,10 @@ pub fn execute(
     let mut done: Vec<(usize, Location, Location)> = Vec::new();
     let mut not_trashable = Vec::new();
     let mut status = Status::Finished;
+    // Each item's Hidden attribute as it was before it was touched, and whether it is a folder merged into one that
+    // was there: it goes where the item goes (decision Q12, crate::hidden).
+    let mut carried = vec![(false, false); plan.entries.len()];
+    let mut lists = None;
     for (index, entry) in plan.entries.iter().enumerate() {
         let answer = resolution(entry);
         if answer == Some(Resolution::Skip) {
@@ -1107,6 +1152,8 @@ pub fn execute(
             status = Status::Cancelled;
             break;
         }
+        let keeps_own = entry.kind == Kind::Folder && answer == Some(Resolution::Replace);
+        carried[index] = (hidden_before(&mut job, plan.request.operation, entry, &mut lists), keeps_own);
         let result = match plan.request.operation {
             Operation::Copy if answer.is_none() && entry.kind == Kind::File && job.pool.is_some() => {
                 hand_over(&mut job, entry, index)
@@ -1135,9 +1182,126 @@ pub fn execute(
     job.reporter.last_word();
     done.append(&mut job.copied);
     done.sort_by_key(|(index, _, _)| *index); // as they were planned, whichever was copied first
+    let each: Vec<(&Location, &Location, bool, bool)> =
+        done.iter().map(|(index, source, target)| (source, target, carried[*index].0, carried[*index].1)).collect();
+    carry_hidden(&mut job, plan.request.operation, &each);
+    let was_hidden: Vec<bool> = done.iter().map(|(index, _, _)| carried[*index].0).collect();
     let mut done: Vec<(Location, Location)> = done.into_iter().map(|(_, source, target)| (source, target)).collect();
     let undo = record_of(plan.request.operation, &mut done, cancel);
+    if plan.request.operation == Operation::Trash {
+        // found in the bin only now: each hidden item's .trashinfo says so, for its restore
+        for ((_, place), _) in done.iter().zip(&was_hidden).filter(|(_, hidden)| **hidden) {
+            if place.scheme() == trash::SCHEME
+                && let Err(err) = trash::mark_hidden(place, cancel)
+            {
+                job.fail(place.clone(), hidden_not_kept(&place.name(), &err));
+            }
+        }
+    }
     Outcome { status, done, failures: job.failures, not_trashable, too_large: job.too_large, undo }
+}
+
+/// What a failure to carry the Hidden attribute of `name` says.
+fn hidden_not_kept(name: &str, err: &io::Error) -> OpError {
+    OpError { io: Some(err.kind()), ..OpError::new(ErrorKind::Other, format!("{name}: {MSG_HIDDEN_NOT_KEPT} ({err})")) }
+}
+
+/// The URI of the folder a local item is in (`file:///a/b` for `file:///a/b/c.txt`), taken from its own URI without
+/// decoding it: items are grouped by folder at the cost of a comparison of two strings each. None for an item that
+/// is not a local file (it has no Hidden attribute) or a root.
+fn folder_uri(location: &Location) -> Option<&str> {
+    let uri = location.uri();
+    let path = uri.strip_prefix(LOCAL_URI)?;
+    match path.rsplit_once('/') {
+        Some(_) => uri.rsplit_once('/').map(|(folder, _)| folder),
+        None if path.is_empty() => None, // the root
+        None => Some(LOCAL_URI),         // an item of the root
+    }
+}
+
+/// The folder an operation's items come from, read once while they share it: its URI, and what hides its items.
+type SourceFolder = Option<(String, Result<HiddenItems, String>)>;
+
+/// Whether the source of `entry` has the Hidden attribute, read before the operation touches it: a Recycle Bin item
+/// by its `.trashinfo`, a local item where its drive or its folder's list keeps it (each folder read once, kept in
+/// `folder` while the items share it); anything else has none. A list or a mark that cannot be read is recorded as a
+/// failure, and the item is handled as not hidden.
+fn hidden_before(job: &mut Job, operation: Operation, entry: &Planned, folder: &mut SourceFolder) -> bool {
+    let read = if operation == Operation::Restore {
+        trash::was_hidden(&entry.source, job.cancel).map_err(|err| err.to_string())
+    } else if let Some(parent) = folder_uri(&entry.source) {
+        if folder.as_ref().is_none_or(|(read, _)| read != parent) {
+            let items = match Location(parent.to_owned()).path() {
+                Some(path) => HiddenItems::read(&path).map_err(|err| err.to_string()),
+                None => Ok(HiddenItems::default()),
+            };
+            *folder = Some((parent.to_owned(), items));
+        }
+        match folder.as_ref().map(|(_, items)| items) {
+            Some(Ok(items)) if items.hides_nothing() => Ok(false), // nothing to ask of each item
+            Some(Ok(items)) => Ok(entry.source.path().is_some_and(|path| items.hides(&path))),
+            Some(Err(err)) => Err(err.clone()),
+            None => Ok(false),
+        }
+    } else {
+        Ok(false)
+    };
+    read.unwrap_or_else(|err| {
+        let message = format!("{}: {MSG_HIDDEN_NOT_KEPT} ({err})", entry.source.name());
+        job.fail(entry.source.clone(), OpError::new(ErrorKind::Other, message));
+        false
+    })
+}
+
+/// The items of one folder an operation touched: those that arrived in it (where, with their attribute and whether
+/// they keep their own), and those that left it.
+#[derive(Default)]
+struct FolderDone<'a> {
+    arrived: Vec<(&'a Location, bool, bool)>,
+    left: Vec<&'a Location>,
+}
+
+/// The items done in the folder at `uri` (a selection's items share their folders: the last one is looked at first).
+fn group<'a, 'b>(folders: &'b mut Vec<(&'a str, FolderDone<'a>)>, uri: &'a str) -> &'b mut FolderDone<'a> {
+    let index = folders.iter().rposition(|(known, _)| *known == uri).unwrap_or_else(|| {
+        folders.push((uri, FolderDone::default()));
+        folders.len() - 1
+    });
+    &mut folders[index].1
+}
+
+/// Carry the Hidden attribute of each item done, `(source, where it went, hidden, keeps_own)` (decision Q12; Windows
+/// keeps it with the file): a move takes it from the folder it left to where it went, a copy or a restore gives it to
+/// the new item, a delete leaves no entry behind. Only local items have the attribute. Each folder's list is read and
+/// written once, whatever the number of items; a folder with no list that receives nothing hidden is not touched.
+fn carry_hidden(job: &mut Job, operation: Operation, done: &[(&Location, &Location, bool, bool)]) {
+    let arrives = matches!(operation, Operation::Copy | Operation::Move | Operation::Restore);
+    let leaves = matches!(operation, Operation::Move | Operation::Trash | Operation::DeletePermanently);
+    let mut folders: Vec<(&str, FolderDone)> = Vec::new();
+    for &(source, target, hidden, keeps_own) in done {
+        if leaves && let Some(uri) = folder_uri(source) {
+            group(&mut folders, uri).left.push(source);
+        }
+        if arrives && let Some(uri) = folder_uri(target) {
+            group(&mut folders, uri).arrived.push((target, hidden, keeps_own));
+        }
+    }
+    for (uri, items) in folders {
+        let Some(folder) = Location(uri.to_owned()).path() else { continue };
+        let brings_hidden = items.arrived.iter().any(|(_, hidden, _)| *hidden);
+        if !brings_hidden && fs::symlink_metadata(folder.join(hidden::HIDDEN_LIST)).is_err() {
+            continue; // nothing to give, no list to correct
+        }
+        let carried: Vec<Carried> = items
+            .arrived
+            .iter()
+            .map(|(target, hidden, keeps_own)| Carried { name: target.name(), hidden: *hidden, keeps_own: *keeps_own })
+            .collect();
+        let gone: Vec<String> = items.left.iter().map(|source| source.name()).collect();
+        if let Err(err) = hidden::carry_into(&folder, &carried, &gone) {
+            job.fail(Location::from_path(&folder), hidden_not_kept(&name_of(&folder), &err));
+        }
+    }
 }
 
 /// Hand a file that nothing is in the way of to the workers (it is recorded once it is copied).
@@ -1209,13 +1373,32 @@ fn rename_into_place(job: &mut Job, source: &Location, target: &Location, merge:
                 job.reporter.item(); // the folder there was empty (a kept-both name)
                 return Ok(());
             }
+            let here = HiddenItems::of(&from);
+            let mut carried = Vec::new();
+            let failed_before = job.failures.len();
             for child in fs::read_dir(&from).map_err(|e| job.fault_io(&e, &from))? {
                 let child = child.map_err(|e| job.fault_io(&e, &from))?;
-                let (a, b) = (Location::from_path(&child.path()), Location::from_path(&to.join(child.file_name())));
+                let name = child.file_name();
+                if name == hidden::HIDDEN_LIST {
+                    continue; // the attribute's store: carried item by item, never moved over the destination's own
+                }
+                let into = to.join(&name);
+                let keeps_own = child.file_type().is_ok_and(|t| t.is_dir())
+                    && fs::symlink_metadata(&into).is_ok_and(|m| m.is_dir());
+                let hidden = !here.hides_nothing() && here.hides(&child.path());
+                let (a, b) = (Location::from_path(&child.path()), Location::from_path(&into));
                 match rename_into_place(job, &a, &b, true) {
-                    Ok(()) => {}
+                    Ok(()) => carried.push(Carried { name: name.to_string_lossy().into_owned(), hidden, keeps_own }),
                     Err(Fault::Item(err)) => job.fail(a, err),
                     Err(stop) => return Err(stop),
+                }
+            }
+            job.carry_contents(&to, carried);
+            if job.failures.len() == failed_before {
+                // every item is across, and its attribute with it: the emptied folder's list goes with the folder
+                match fs::remove_file(from.join(hidden::HIDDEN_LIST)) {
+                    Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(job.fault_io(&err, &from)),
+                    _ => {}
                 }
             }
             fs::remove_dir(&from).map_err(|e| job.fault_io(&e, &from))?;
@@ -1347,6 +1530,13 @@ pub fn check_name(name: &str, folder: Option<&Path>) -> Result<(), OpError> {
 pub fn rename(location: &Location, new_name: &str) -> Result<(Location, Record), OpError> {
     check_name(new_name, location.parent().and_then(|folder| folder.path()).as_deref())?;
     let what = location.name();
+    // The Hidden attribute goes with the name (decision Q12): read before, carried after.
+    let hidden = match location.path() {
+        Some(path) if fs::symlink_metadata(&path).is_ok() => {
+            Some(hidden::is_hidden(&path).map_err(|err| hidden_not_kept(&what, &err))?)
+        }
+        _ => None, // not local, or gone: the rename says so
+    };
     let renamed = location.file().set_display_name(new_name, gio::Cancellable::NONE).map_err(|err| {
         if err.matches(gio::IOErrorEnum::NotFound) {
             OpError { gio: Some(gio::IOErrorEnum::NotFound), ..OpError::new(ErrorKind::NotFound, MSG_RENAME_GONE) }
@@ -1355,6 +1545,17 @@ pub fn rename(location: &Location, new_name: &str) -> Result<(Location, Record),
         }
     })?;
     let to = Location(renamed.uri().to_string());
+    if let (Some(hidden), Some(from), Some(path)) = (hidden, location.path(), to.path())
+        && let Err(err) = hidden::moved(&from, &path, hidden, false)
+    {
+        // The name and its attribute stay together: the item takes its old name back.
+        let mut error = hidden_not_kept(&what, &err);
+        let old = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if let Err(back) = renamed.set_display_name(&old, gio::Cancellable::NONE) {
+            error.message = format!("{}; it keeps the name {new_name} ({back})", error.message);
+        }
+        return Err(error);
+    }
     Ok((to.clone(), Record::Rename { from: location.clone(), to }))
 }
 
@@ -1526,6 +1727,34 @@ mod tests {
         }
         let gone = OpError::from_io(&io::Error::from(io::ErrorKind::NotFound), "a", "d");
         assert!(!gone.is_fatal());
+    }
+
+    #[test]
+    fn a_move_copied_to_another_drive_takes_the_hidden_attribute_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        let docs = src.join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        fs::create_dir(&dst).unwrap();
+        fs::write(docs.join("a.txt"), b"a").unwrap();
+        fs::write(docs.join("secret.txt"), b"s").unwrap();
+        fs::write(docs.join(hidden::HIDDEN_LIST), "secret.txt\n").unwrap();
+        fs::write(src.join(hidden::HIDDEN_LIST), "docs\nother\n").unwrap();
+        let cancel = Cancel::new();
+        let request = Request::new(Operation::Move, vec![Location::from_path(&docs)], Some(Location::from_path(&dst)));
+        let mut plan = plan(request, &cancel).unwrap();
+        // as if `dst` were on another drive: the tree is copied, then the source deleted
+        let entry = &mut plan.entries[0];
+        entry.rename = false;
+        (entry.bytes, entry.items) = measure(&entry.source, &cancel).unwrap();
+        (plan.total_bytes, plan.total_items) = (entry.bytes, entry.items);
+        let outcome = execute(&plan, &[], &cancel, &|_| {});
+        assert_eq!(outcome.status, Status::Finished);
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        assert!(!docs.exists(), "copied, then deleted");
+        assert_eq!(fs::read_to_string(dst.join(hidden::HIDDEN_LIST)).unwrap(), "docs\n", "hidden where it went");
+        assert_eq!(fs::read_to_string(dst.join("docs").join(hidden::HIDDEN_LIST)).unwrap(), "secret.txt\n");
+        assert_eq!(fs::read_to_string(src.join(hidden::HIDDEN_LIST)).unwrap(), "other\n", "no stale entry");
     }
 
     #[test]

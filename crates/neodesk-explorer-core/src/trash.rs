@@ -5,9 +5,23 @@
 //! the desktop sees it (`gio trash --list`). Items keep their original place (`trash::orig-path`) and deletion time
 //! (`trash::deletion-date`); restoring one is a move back there ([`crate::operations::Operation::Restore`]),
 //! never File Explorer moving files out of `Trash/files` itself (reports/files-spike-trash-restore.md).
+//!
+//! An item with the Hidden attribute comes back hidden ([`mark_hidden`], [`was_hidden`]). Windows' Recycle Bin moves
+//! the file itself into `$Recycle.Bin` on its own drive, attributes and all, and puts it back the same way. Where the
+//! attribute is the real one (FAT, exFAT, NTFS) it stays on the file in that drive's `.Trash-UID` the same way; where
+//! it is the folder's `.hidden` list, the item's name leaves that list when it is deleted ([`crate::hidden::forget`])
+//! and its `.trashinfo` carries it instead, as [`HIDDEN_KEY`]. The trash specification allows that: "The
+//! implementation MUST ignore any other lines in this file, except the first line (must be [Trash Info]) and these
+//! two key/value pairs" (Path and `DeletionDate`; "This provides for future extension"), and an `X-` key is the
+//! Desktop Entry format's extension key. Other programs ignore it, and restore the item without it.
+
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use gio::prelude::*;
 
+use crate::copy;
 use crate::location::Location;
 use crate::operations::{Cancel, ErrorKind, OpError};
 
@@ -21,6 +35,16 @@ const ITEM_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::s
 const ITEM_COUNT: &str = "trash::item-count";
 const NOFOLLOW: gio::FileQueryInfoFlags = gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS;
 const BIN: &str = "Recycle Bin";
+/// The `.trashinfo` key of an item deleted with the Hidden attribute (decision Q12).
+pub const HIDDEN_KEY: &str = "X-NeoDesk-Hidden";
+/// Its value.
+const HIDDEN_VALUE: &str = "true";
+/// A `.trashinfo` file's first line.
+const INFO_HEADER: &str = "[Trash Info]";
+/// The folder of a trash directory that holds the `.trashinfo` files, beside `files`.
+const INFO_FOLDER: &str = "info";
+const INFO_SUFFIX: &str = ".trashinfo";
+const TARGET_URI: &str = "standard::target-uri";
 /// What is said when the Recycle Bin cannot be read.
 pub const MSG_UNAVAILABLE: &str = "The Recycle Bin is not available";
 
@@ -63,7 +87,7 @@ fn item_of(info: &gio::FileInfo) -> Option<TrashItem> {
     Some(TrashItem {
         location: Location(gio::File::for_uri(ROOT).child(info.name()).uri().to_string()),
         name: info.display_name().to_string(),
-        original: Location::from_path(std::path::Path::new(original.as_str())),
+        original: Location::from_path(Path::new(original.as_str())),
         deleted,
         deleted_unix,
         size: info.attribute_uint64("standard::size"),
@@ -123,12 +147,75 @@ pub fn original_location(location: &Location, cancel: &Cancel) -> Result<Locatio
         .file()
         .query_info("trash::orig-path", NOFOLLOW, Some(cancel.cancellable()))
         .map_err(|e| OpError::from_gio(&e, &location.name(), BIN))?;
-    info.attribute_byte_string("trash::orig-path")
-        .map(|path| Location::from_path(std::path::Path::new(path.as_str())))
-        .ok_or_else(|| {
+    info.attribute_byte_string("trash::orig-path").map(|path| Location::from_path(Path::new(path.as_str()))).ok_or_else(
+        || {
             let err = glib::Error::new(gio::IOErrorEnum::NotFound, "not a Recycle Bin item");
             OpError::from_gio(&err, &location.name(), BIN)
-        })
+        },
+    )
+}
+
+/// The `.trashinfo` file of the item held at `held` (a trash directory's `files/NAME`): `info/NAME.trashinfo`.
+fn info_path_of(held: &Path) -> Option<PathBuf> {
+    let (Some(files), Some(name)) = (held.parent(), held.file_name()) else { return None };
+    let mut info_name = OsString::from(name);
+    info_name.push(INFO_SUFFIX);
+    Some(files.parent()?.join(INFO_FOLDER).join(info_name))
+}
+
+/// The `.trashinfo` file of the Recycle Bin item at `item`, from where the bin says it holds the item.
+fn info_file(item: &Location, cancel: &Cancel) -> io::Result<PathBuf> {
+    let info = item.file().query_info(TARGET_URI, NOFOLLOW, Some(cancel.cancellable())).map_err(|e| copy::to_io(&e))?;
+    info.attribute_string(TARGET_URI)
+        .and_then(|uri| gio::File::for_uri(&uri).path())
+        .and_then(|held| info_path_of(&held))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the Recycle Bin does not say where it holds the item"))
+}
+
+/// Whether the text of a `.trashinfo` file says its item had the Hidden attribute.
+fn says_hidden(text: &str) -> bool {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .any(|(key, value)| key.trim() == HIDDEN_KEY && value.trim() == HIDDEN_VALUE)
+}
+
+/// What to add to the text of a `.trashinfo` file to say its item had the Hidden attribute; nothing when it says so.
+///
+/// # Errors
+/// It is not a `.trashinfo` file (its first line is not `[Trash Info]`).
+fn hidden_line(text: &str) -> io::Result<Option<String>> {
+    if text.lines().next().map(str::trim_end) != Some(INFO_HEADER) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "not a .trashinfo file"));
+    }
+    if says_hidden(text) {
+        return Ok(None);
+    }
+    let start = if text.ends_with('\n') { "" } else { "\n" };
+    Ok(Some(format!("{start}{HIDDEN_KEY}={HIDDEN_VALUE}\n")))
+}
+
+/// Add the mark to the `.trashinfo` file at `path` (appended: the bin's back end sees the file change in place, not
+/// go and come back).
+fn mark_info(path: &Path) -> io::Result<()> {
+    let Some(line) = hidden_line(&std::fs::read_to_string(path)?)? else { return Ok(()) };
+    std::fs::OpenOptions::new().append(true).open(path)?.write_all(line.as_bytes())
+}
+
+/// Say in the `.trashinfo` of the Recycle Bin item at `item` that it had the Hidden attribute, so a restore brings it
+/// back hidden.
+///
+/// # Errors
+/// The bin does not say where it holds the item, or its `.trashinfo` cannot be read or written.
+pub fn mark_hidden(item: &Location, cancel: &Cancel) -> io::Result<()> {
+    mark_info(&info_file(item, cancel)?)
+}
+
+/// Whether the Recycle Bin item at `item` had the Hidden attribute when it was deleted ([`mark_hidden`]).
+///
+/// # Errors
+/// The bin does not say where it holds the item, or its `.trashinfo` cannot be read.
+pub fn was_hidden(item: &Location, cancel: &Cancel) -> io::Result<bool> {
+    Ok(says_hidden(&std::fs::read_to_string(info_file(item, cancel)?)?))
 }
 
 /// The Recycle Bin item each of `originals` (just deleted) became: the most recently deleted item from that place
@@ -151,4 +238,45 @@ pub fn find_items(originals: &[Location], cancel: &Cancel) -> Result<Vec<(Locati
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_items_trashinfo_is_beside_its_files_folder() {
+        assert_eq!(
+            info_path_of(Path::new("/home/u/.local/share/Trash/files/notes.md")),
+            Some(PathBuf::from("/home/u/.local/share/Trash/info/notes.md.trashinfo"))
+        );
+        assert_eq!(
+            info_path_of(Path::new("/run/media/u/STICK/.Trash-1000/files/a.2")),
+            Some(PathBuf::from("/run/media/u/STICK/.Trash-1000/info/a.2.trashinfo"))
+        );
+        assert_eq!(info_path_of(Path::new("/")), None);
+    }
+
+    #[test]
+    fn the_hidden_mark_is_one_extension_line_added_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("readme.md.trashinfo");
+        let text = "[Trash Info]\nPath=/home/u/readme.md\nDeletionDate=2026-12-01T10:00:00\n";
+        std::fs::write(&path, text).unwrap();
+        assert!(!says_hidden(text));
+        mark_info(&path).unwrap();
+        mark_info(&path).unwrap();
+        let marked = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(marked, format!("{text}X-NeoDesk-Hidden=true\n"), "Path and DeletionDate as they were; once");
+        assert!(says_hidden(&marked));
+        // a file without its last newline gets one first
+        let short = "[Trash Info]\nPath=/a\nDeletionDate=2026-12-01T10:00:00";
+        assert_eq!(hidden_line(short).unwrap().as_deref(), Some("\nX-NeoDesk-Hidden=true\n"));
+        assert!(!says_hidden("[Trash Info]\nX-NeoDesk-Hidden=false\n"));
+        assert!(!says_hidden("[Trash Info]\nPath=/X-NeoDesk-Hidden=true\n"), "a key, not a path that says it");
+        std::fs::write(&path, "Path=/a\n").unwrap();
+        assert!(mark_info(&path).is_err(), "not a .trashinfo file: left alone");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Path=/a\n");
+        assert!(mark_info(&dir.path().join("gone.trashinfo")).is_err());
+    }
 }

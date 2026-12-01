@@ -191,6 +191,10 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- File Explorer: an item's Hidden attribute goes with it, as Windows keeps it with the file. A rename (F2 or
+  Properties, even with Hidden ticked in the same Save), a move, a copy and a restore from the Recycle Bin keep the
+  item hidden; a delete leaves no stale entry in the folder's `.hidden`. Where the destination drive keeps the real
+  attribute (FAT, exFAT, NTFS) it is set there.
 - File Explorer: Downloads, Pictures and the other folders of a home without `user-dirs.dirs` have their own icons;
   a column's sort caret is at its header's end; a status ring waiting at 0 % draws no dot; Mica on a second monitor
   shows that monitor's part of the wallpaper.

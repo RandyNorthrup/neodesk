@@ -582,6 +582,10 @@ path = "src/Files.App/Strings/en-US/Resources.resw"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer-core/src/hidden.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer-core/src/history.rs"
 licence = "MIT"
 [[file.source]]

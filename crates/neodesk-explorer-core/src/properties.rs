@@ -6,23 +6,19 @@
 //!
 //! Files counts a folder's contents on a worker and shows the figures as they grow; [`measure`] does the same and
 //! reports as it goes. The attributes (decision Q12): Read-only is the absence of write permission for the owner;
-//! Hidden is the real attribute on Windows' filesystems whose driver keeps one ([`crate::attributes`]), and elsewhere
-//! the item's name in its folder's `.hidden` list, which GTK file dialogs and GLib honour too.
+//! Hidden is the real attribute on Windows' filesystems whose driver keeps one, and elsewhere the item's name in its
+//! folder's `.hidden` list ([`crate::hidden`], which also carries it when an item is renamed, moved or copied).
 
-use std::collections::HashSet;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use gio::prelude::*;
 
-use crate::filesystems::{self, AttributeStore};
 use crate::history::Record;
 use crate::location::Location;
 use crate::operations::{self, OpError};
 
-/// A folder's list of its hidden items' names (GLib's, and the emulated Hidden attribute's).
-pub const HIDDEN_LIST: &str = ".hidden";
 const MEASURE_ATTRIBUTES: &str =
     "standard::name,standard::type,standard::size,standard::allocated-size,standard::is-symlink";
 const WRITE_BITS: u32 = 0o222;
@@ -111,104 +107,6 @@ pub fn set_read_only(path: &Path, read_only: bool) -> io::Result<()> {
     let mode = permissions.mode();
     permissions.set_mode(if read_only { mode & !WRITE_BITS } else { mode | OWNER_WRITE });
     std::fs::set_permissions(path, permissions)
-}
-
-fn hidden_names(folder: &Path) -> io::Result<Vec<String>> {
-    match std::fs::read_to_string(folder.join(HIDDEN_LIST)) {
-        Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(err) => Err(err),
-    }
-}
-
-/// What makes the items of one folder hidden, read once for a listing: the names in its `.hidden`, and where its
-/// drive keeps the real attribute. Read here, not taken from GIO's `standard::is-hidden`: GLib keeps a folder's
-/// `.hidden` for seconds after it changes, and knows nothing of FAT's and NTFS's attribute.
-#[derive(Debug, Default)]
-pub struct HiddenItems {
-    listed: HashSet<String>,
-    store: Option<AttributeStore>,
-}
-
-impl HiddenItems {
-    /// The folder at `folder`; a `.hidden` that cannot be read hides nothing (GLib's rule).
-    #[must_use]
-    pub fn of(folder: &Path) -> Self {
-        Self {
-            listed: hidden_names(folder).unwrap_or_default().into_iter().collect(),
-            store: filesystems::attribute_store(folder),
-        }
-    }
-
-    /// Whether the item at `path` in this folder is hidden: its name listed, or its real attribute set (an item
-    /// whose attribute cannot be read is not hidden by it).
-    #[must_use]
-    pub fn hides(&self, path: &Path) -> bool {
-        let listed = path.file_name().is_some_and(|name| self.listed.contains(name.to_string_lossy().as_ref()));
-        listed
-            || self.store.is_some_and(|store| crate::attributes::is_hidden(path, store).ok().flatten().unwrap_or(false))
-    }
-}
-
-/// Whether `path` has the Hidden attribute: the real one where its drive keeps it, or its name in its folder's
-/// `.hidden`.
-///
-/// # Errors
-/// The list or the attribute cannot be read.
-pub fn is_hidden(path: &Path) -> io::Result<bool> {
-    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return Ok(false) };
-    if let Some(store) = filesystems::attribute_store(folder)
-        && crate::attributes::is_hidden(path, store)? == Some(true)
-    {
-        return Ok(true);
-    }
-    Ok(hidden_names(folder)?.iter().any(|n| n.as_str() == name.to_string_lossy()))
-}
-
-/// Set or clear the Hidden attribute: the real one where the item's drive keeps it (clearing also takes the name
-/// out of the folder's `.hidden`, so nothing still hides it), else the name in the `.hidden` list, the rest of which
-/// stays as it was.
-///
-/// # Errors
-/// The attribute or the list cannot be read or written, or `path` has no folder.
-pub fn set_hidden(path: &Path, hidden: bool) -> io::Result<()> {
-    let Some(folder) = path.parent().filter(|_| path.file_name().is_some()) else {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the top folder has no Hidden attribute"));
-    };
-    let real = match filesystems::attribute_store(folder) {
-        Some(store) => crate::attributes::set_hidden(path, store, hidden)?,
-        None => false,
-    };
-    if real && hidden {
-        return Ok(());
-    }
-    set_listed(path, hidden)
-}
-
-/// List or unlist `path`'s name in its folder's `.hidden`.
-fn set_listed(path: &Path, hidden: bool) -> io::Result<()> {
-    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the top folder has no Hidden attribute"));
-    };
-    let name = name.to_string_lossy().into_owned();
-    let mut names = hidden_names(folder)?;
-    let had = names.contains(&name);
-    if had == hidden {
-        return Ok(());
-    }
-    if hidden {
-        names.push(name);
-    } else {
-        names.retain(|n| *n != name);
-    }
-    let list = folder.join(HIDDEN_LIST);
-    if names.iter().all(String::is_empty) {
-        return match std::fs::remove_file(&list) {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
-            _ => Ok(()),
-        };
-    }
-    neodesk_core::paths::write_atomic(&list, &(names.join("\n") + "\n"))
 }
 
 /// A check box of the General page as Files' `bool?`: ticked, clear, or indeterminate (`None`: some of the selected
@@ -308,42 +206,15 @@ mod tests {
     }
 
     #[test]
-    fn read_only_and_hidden_are_emulated() {
+    fn read_only_is_the_owners_write_permission() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("x.txt");
         std::fs::write(&file, b"").unwrap();
-        std::fs::write(dir.path().join(".hidden"), "keep\n").unwrap();
         assert!(!is_read_only(&file).unwrap());
         set_read_only(&file, true).unwrap();
         assert!(is_read_only(&file).unwrap());
         set_read_only(&file, false).unwrap();
         assert!(!is_read_only(&file).unwrap());
-        set_hidden(&file, true).unwrap();
-        assert!(is_hidden(&file).unwrap());
-        assert_eq!(std::fs::read_to_string(dir.path().join(".hidden")).unwrap(), "keep\nx.txt\n");
-        set_hidden(&file, false).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.path().join(".hidden")).unwrap(), "keep\n");
-        assert!(set_hidden(Path::new("/"), true).is_err());
-    }
-
-    #[test]
-    fn a_folder_hides_what_its_list_names_and_nothing_else() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(".hidden"), "secret.txt\nold\n").unwrap();
-        let hidden = HiddenItems::of(dir.path());
-        assert!(hidden.hides(&dir.path().join("secret.txt")));
-        assert!(hidden.hides(&dir.path().join("old")));
-        assert!(!hidden.hides(&dir.path().join("secret")), "a whole name, not a prefix");
-        assert!(!hidden.hides(&dir.path().join("public.txt")));
-        assert!(!HiddenItems::of(&dir.path().join("none")).hides(&dir.path().join("none/x")), "no list: none hidden");
-        // a change is seen at once (GLib keeps a folder's list for seconds)
-        let file = dir.path().join("public.txt");
-        std::fs::write(&file, b"").unwrap();
-        set_hidden(&file, true).unwrap();
-        assert!(HiddenItems::of(dir.path()).hides(&file));
-        set_hidden(&file, false).unwrap();
-        assert!(!HiddenItems::of(dir.path()).hides(&file));
-        assert!(HiddenItems::of(dir.path()).hides(&dir.path().join("secret.txt")), "the others stay listed");
     }
 
     #[test]
@@ -367,6 +238,21 @@ mod tests {
         assert_eq!(to_write(None, Some(false)), Some(false));
         assert_eq!(to_write(Some(false), Some(true)), Some(true));
         assert_eq!(to_write(Some(true), Some(false)), Some(false));
+    }
+
+    #[test]
+    fn save_with_hidden_ticked_and_a_new_name_hides_the_new_name() {
+        // Save writes Hidden, then renames (SaveBaseAsync's order): the rename takes the attribute with it
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("readme.md");
+        std::fs::write(&file, b"x").unwrap();
+        crate::hidden::set_hidden(&file, true).unwrap();
+        let (renamed, _) = rename(&Location::from_path(&file), "readme.md", "readme2.md").unwrap().unwrap();
+        let renamed = renamed.path().unwrap();
+        assert!(crate::hidden::is_hidden(&renamed).unwrap(), "the renamed item is hidden");
+        assert_eq!(std::fs::read_to_string(dir.path().join(".hidden")).unwrap(), "readme2.md\n", "not the old name");
+        std::fs::write(&file, b"later").unwrap();
+        assert!(!crate::hidden::is_hidden(&file).unwrap(), "a later readme.md is not hidden");
     }
 
     #[test]

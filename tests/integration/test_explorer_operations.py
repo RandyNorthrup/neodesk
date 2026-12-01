@@ -259,6 +259,35 @@ def test_undoing_a_delete_restores_and_emptying_clears_the_bin() -> None:
 
 
 @pytest.mark.skipif(not GVFSD.exists(), reason="GVfs is not installed")
+def test_a_hidden_item_comes_back_from_the_recycle_bin_hidden() -> None:
+    """Decision Q12: an item deleted with the Hidden attribute comes back from the Recycle Bin hidden.
+
+    Windows' Recycle Bin keeps the file's attribute and restores it; here the `.hidden` entry leaves the folder with
+    the item (no stale entry) and its `.trashinfo` carries it back.
+    """
+    with _gvfsd():
+        secret, shown = _home_files("secret.txt", "shown.txt")
+        folder = secret.parent
+        listed = folder / ".hidden"
+        listed.write_text("secret.txt\nkeep\n", encoding="utf-8")
+        code, found = run_ops("trash", str(secret), str(shown))
+        assert code == 0, found[-3:]
+        outcome = last(found, "outcome")
+        assert (outcome["status"], outcome["failures"]) == ("finished", []), outcome
+        assert listed.read_text(encoding="utf-8") == "keep\n", "no stale entry in the folder"
+        info = Path.home() / ".local" / "share" / "Trash" / "info"  # the sandbox leaves XDG_DATA_HOME to follow HOME
+        assert "X-NeoDesk-Hidden=true" in (info / "secret.txt.trashinfo").read_text(encoding="utf-8")
+        assert "X-NeoDesk-Hidden" not in (info / "shown.txt.trashinfo").read_text(encoding="utf-8")
+        _, items = run_ops("list-trash")
+        by_original = {_path(i["original"]): i for i in items if i["event"] == "item"}
+        for item in (secret, shown):
+            code, found = run_ops("restore", by_original[item]["location"])
+            assert last(found, "outcome")["status"] == "finished", found[-3:]
+            assert item.exists()
+        assert listed.read_text(encoding="utf-8") == "keep\nsecret.txt\n", "back, and hidden; the shown one is not"
+
+
+@pytest.mark.skipif(not GVFSD.exists(), reason="GVfs is not installed")
 def test_gvfsd_killed_is_a_message_not_a_hang() -> None:
     with _gvfsd() as daemon:
         many = _home_files(*(f"item-{i:03}.txt" for i in range(LISTING_ITEMS)))

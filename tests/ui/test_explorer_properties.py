@@ -245,6 +245,38 @@ def test_hidden_is_written_to_the_folders_list_and_the_item_goes(tmp_path: Path)
         assert row(explorer, "notes.md") is not None, "the others are"
 
 
+def test_save_with_hidden_ticked_and_a_new_name_hides_the_renamed_item(tmp_path: Path) -> None:
+    """PROP-02/03 (found in the live check of 97474f9): Hidden ticked and the name changed, then Save.
+
+    Save writes Hidden, then renames (`SaveBaseAsync`); on Windows the attribute is the file's and goes with the
+    rename, so the renamed item is hidden, and the old name hides nothing.
+    """
+    documents = tmp_path / "home" / "Documents"
+    with running(tmp_path) as explorer:
+        in_documents(explorer)
+        select(explorer, "report")
+        open_properties(explorer)
+        type_name(explorer, "summary.txt")
+        assert explorer.act("Attributes", "button")
+        assert explorer.wait(lambda: explorer.has("Hidden", "check box"))
+        to_the_end(explorer)
+        click(explorer, attribute_check(explorer, HIDDEN_ROW))
+        assert explorer.wait(lambda: node(explorer, "Hidden", "check box")["checked"])
+        shoot(explorer, "prop-hidden-rename-before")
+        assert explorer.act("Save", "button")
+        assert explorer.wait(lambda: properties_closed(explorer))
+        assert explorer.wait((documents / "summary.txt").exists), "renamed"
+        hidden_list = documents / ".hidden"
+        assert explorer.wait(
+            lambda: hidden_list.exists() and hidden_list.read_text(encoding="utf-8") == "summary.txt\n"
+        )
+        assert explorer.wait(lambda: row(explorer, "summary.txt") is None), "the renamed item is hidden"
+        assert row(explorer, "report.txt") is None, "and listed under no other name"
+        shoot(explorer, "prop-hidden-rename-after")
+        (documents / "report.txt").write_text("a new report\n", encoding="utf-8")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None), "the old name hides nothing"
+
+
 def stick_env() -> dict[str, str]:
     return {fuse_stick.FREE: str(STICK_FREE)}
 

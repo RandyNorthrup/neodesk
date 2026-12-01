@@ -12,8 +12,8 @@ use gio::prelude::*;
 
 use std::time::{Duration, Instant};
 
+use crate::hidden::HiddenItems;
 use crate::item::{Item, LIST_ATTRIBUTES};
-use crate::properties::HiddenItems;
 use crate::trash;
 
 /// After the first chunk, what has been read is handed over this often: each chunk is sorted in with what is there and
@@ -181,7 +181,7 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         std::fs::write(dir.path().join(".b"), b"").unwrap();
         assert!(!item_at(&gio::File::for_path(&file)).unwrap().is_hidden);
-        crate::properties::set_hidden(&file, true).unwrap();
+        crate::hidden::set_hidden(&file, true).unwrap();
         // GLib's own answer would still be "not hidden" for seconds; the list reads the folder's list itself
         assert!(item_at(&gio::File::for_path(&file)).unwrap().is_hidden);
         let mut listed = Vec::new();

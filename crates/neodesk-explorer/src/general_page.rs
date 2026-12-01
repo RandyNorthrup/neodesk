@@ -25,6 +25,7 @@ use gtk::prelude::*;
 use gtk::{gio, glib};
 use neodesk_explorer_core::dates::Moment;
 use neodesk_explorer_core::drives::{self, DriveInfo, DriveKind};
+use neodesk_explorer_core::hidden;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::properties::{self, RenameError, Totals, Tristate};
@@ -375,7 +376,7 @@ pub fn for_items(parent: &gtk::Window, services: &Rc<Services>, items: &[Rc<Item
     } else {
         None
     };
-    let hidden = properties::combined(paths.iter().map(|p| properties::is_hidden(p).unwrap_or(false)));
+    let hidden = properties::combined(paths.iter().map(|p| hidden::is_hidden(p).unwrap_or(false)));
     let [read_only_check, hidden_check] = attributes(&page, read_only, all_files, hidden);
     let selected_folders = if single { 0 } else { items.iter().filter(|i| i.is_dir).count() };
     let counts = !single || first.is_dir;
@@ -388,7 +389,7 @@ pub fn for_items(parent: &gtk::Window, services: &Rc<Services>, items: &[Rc<Item
         // SaveBaseAsync and SaveCombinedAsync: Hidden, then Read-only, each only when changed to a decided value
         if let Some(hidden) = properties::to_write(hidden, edited(&hidden_check)) {
             for path in &paths {
-                if let Err(err) = properties::set_hidden(path, hidden) {
+                if let Err(err) = hidden::set_hidden(path, hidden) {
                     failed.push(format!("{}: {err}", path.display()));
                 }
             }
