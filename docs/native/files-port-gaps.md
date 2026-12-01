@@ -303,8 +303,25 @@ Seen working on the owner's screen; the macOS partition's Properties (name read-
 - Fixed (93333e0): Unpin chosen from a right click's sidebar menu hung the window (the menu's popover hangs from the
   list, and emptying the list by its first child never ended; GTK's `remove_all` does the same). Rows are removed by
   index now. To be seen on the owner's screen.
-- Open, small (VIEW-17): the rubber band is GTK's own, which selects only when the button is let go; Files'
-  `RectangleSelection_ListViewBase.RectangleSelection_PointerMoved` selects while the pointer moves.
+- Fixed (VIEW-17; built and tested in the test session, not yet seen on the owner's screen): the rubber band was
+  GTK's own, which selects only when the button is let go; Files' `RectangleSelection_ListViewBase` selects while
+  the pointer moves. GTK's cannot be made to: while drawn it only marks the items it meets ACTIVE and selects them in
+  `gtk_list_base_drag_end` (`gtklistbase.c` 4.24.1, 1855-1885 and 1956-1979), with nothing public between. It is
+  off now, and Files' rectangle is ported for Details and Grid alike (`neodesk_explorer_core::rectangle`,
+  `selection_rectangle.rs`): a press on the list's empty space starts it (without a key it clears the selection,
+  `IgnorePreviousItemSelectionStrategy.HandleNoItemSelected`), it starts past 5 px (`MinSelectionDelta`), every move
+  redraws it (`DrawRectangle`; the accent at opacity .5 with a 1 px `SystemAccentColorLight1` stroke,
+  `DetailsLayoutPage.xaml` 854-865) and selects what it meets (`System.Drawing.Rectangle.IntersectsWith`), Ctrl
+  inverting and Shift extending the earlier selection (`InvertPrevious…`, `ExtendPrevious…`), a move within 20 px
+  of the top or bottom scrolls by up to 40 px, and the release gives the list the keyboard. A press on an item still
+  drags it. One difference of means, for the same result: Files takes the items it scrolls to a second after the
+  view changes, from a list keeping two views of items made on each side (`CacheLength` 4); GTK keeps few, so the
+  items made are taken after every frame while the rectangle is drawn, or items scrolled past would be missed. Tests:
+  `test_explorer_commands.py::test_a_rectangle_selects_while_it_is_drawn` (Details and Grid, no key, Ctrl, Shift;
+  red on 29ae239: "held down, ['Projects'] selected … selected only on the release"),
+  `test_a_rectangle_at_the_edge_scrolls_and_selects_what_scrolls_in` (red: nothing selected after scrolling),
+  `test_a_click_on_empty_space_clears_and_a_press_on_an_item_drags_it` (red: on 29ae239 a click on empty space did
+  not clear the selection in the test session), and the core's `rectangle` unit tests.
 - Fixed (TB-01; built and tested in the test session, not yet seen on the owner's screen): the New menu was centred
   under its button; Files places New's and Open with's menus `BottomEdgeAlignedLeft` (`Toolbar.xaml.cs` 233-235, the
   `NewItemCommandGroup or OpenWithCommandGroup` rule), the others `Bottom`. WinUI puts such a flyout's left edge on

@@ -36,6 +36,7 @@ pub mod operations;
 pub mod options;
 pub mod pins;
 pub mod properties;
+pub mod rectangle;
 pub mod search;
 pub mod seccomp;
 pub mod sidebar_mode;

@@ -171,6 +171,9 @@ pub trait RowHost: 'static {
     /// The second press of a double click on the row at `position` (`touch`: with a finger). True when the item was
     /// opened by the first click already (VIEW-19), so the double click must not open it again.
     fn row_double_pressed(&self, position: u32, touch: bool) -> bool;
+    /// A row's Name cell or a tile, `widget`, was made for `list_item` (the selection rectangle finds the items by
+    /// them, VIEW-17).
+    fn made(&self, widget: &gtk::Widget, list_item: &gtk::ListItem);
     /// The files a drag that starts on the row at `position` takes (OPS-16, `FileList_DragItemsStarting`).
     fn drag_files(&self, position: u32) -> Vec<gio::File>;
     /// Whether `item` takes items dropped on it (a folder, or a program for items dragged from File Explorer).
@@ -365,6 +368,9 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gt
         cell.append(&label);
         row_gestures(cell.upcast_ref(), list_item, &weak, Some(&label));
         item_dnd(cell.upcast_ref(), list_item, &weak);
+        if let Some(host) = weak.upgrade() {
+            host.made(cell.upcast_ref(), list_item);
+        }
         list_item.set_child(Some(&cell));
     });
     let weak = Rc::downgrade(host);
@@ -534,7 +540,6 @@ pub fn details<H: RowHost>(
     view.set_reorderable(true);
     view.set_show_column_separators(false);
     view.set_show_row_separators(false);
-    view.set_enable_rubberband(true); // RectangleSelection (VIEW-17)
     view.update_property(&[gtk::accessible::Property::Label(strings::DETAILS)]);
     let mut made = Vec::new();
     for id in layout.order().into_iter().filter(|id| columns::available(*id, location)) {
@@ -928,6 +933,9 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usi
         tile.append(&label);
         row_gestures(tile.upcast_ref(), list_item, &weak, Some(&label));
         item_dnd(tile.upcast_ref(), list_item, &weak);
+        if let Some(host) = weak.upgrade() {
+            host.made(tile.upcast_ref(), list_item);
+        }
         list_item.set_child(Some(&tile));
     });
     let weak = Rc::downgrade(host);
@@ -957,7 +965,6 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usi
     });
     let view = gtk::GridView::new(Some(selection.clone()), Some(factory));
     view.add_css_class("explorer-grid");
-    view.set_enable_rubberband(true); // RectangleSelection (VIEW-17)
     view.set_max_columns(columns_that_fit(GRID_WIDTH_UNSIZED, width)); // until it is sized (Tab::fit_columns)
     view.update_property(&[gtk::accessible::Property::Label(strings::GRID)]);
     view

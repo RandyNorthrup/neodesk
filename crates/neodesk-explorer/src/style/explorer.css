@@ -702,11 +702,12 @@ window.explorer popover.explorer-sidebar-flyout > contents {
   font-size: var(--details-name-font-size);
 }
 
-/* RectangleSelection's rectangle (DetailsLayoutPage.xaml's SelectionRectangle): the accent at half opacity, edged
-   with its first light shade. */
-window.explorer rubberband {
-  background: alpha(var(--details-rubber-band-fill), var(--details-rubber-band-opacity));
+/* RectangleSelection's rectangle (DetailsLayoutPage.xaml 854-865, GridLayoutPage.xaml 1171-1182: SelectionRectangle):
+   filled with the accent, stroked 1 px with its first light shade, the whole Rectangle at Opacity .5. */
+.explorer-selection-rectangle {
+  background: var(--details-rubber-band-fill);
   border: 1px solid var(--details-rubber-band-stroke);
+  opacity: var(--details-rubber-band-opacity);
 }
 
 /* The rename box: WinUI's TextBox with the keyboard, filled as Files fills it (no higher than its row in Details). */
