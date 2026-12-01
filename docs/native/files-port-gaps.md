@@ -248,10 +248,16 @@ Built and tested in the test session, not yet seen on the owner's screen:
 - Round 5B: as listed above.
 
 Round 5C (2026-11-30/12-01): OPS-16, SB-04, PROP-01/02/03/04, VIEW-12, WIN-08's reopen stack, COL-03, SB-02, HOME-07
-and STAT-04 are built and tested in the test session (above), none yet seen on the owner's screen. Waiting for the owner: WIN-02/Q17 (neither the dock nor the switcher brings back any app's minimised window;
-it is a change to the whole desktop), and whether the Layout flyout keeps "Show dot files" (Files has "File
-extensions" and "Adaptive" there). Not to build: EmptyShelf waits for the Shelf (SHELF-01, Phase 2); `error.png` and
+and STAT-04 are built and tested in the test session (above), none yet seen on the owner's screen. Decided by the owner (2026-11-29), no longer waiting: WIN-02/Q17 is the desktop's minimise into the dock (61fbfa9:
+a minimised window's dock tile brings it back onto the workspace shown; Alt+Tab leaves minimised windows out), checked
+live on the dock in 317dbe5, File Explorer's own Minimise button still to be seen there; the Layout flyout has Files'
+"File extensions" (round 5C), not "Show dot files". Not to build: EmptyShelf waits for the Shelf (SHELF-01, Phase 2); `error.png` and
 `FolderIcon.png` are not used by Files' code at 802ee68; `ExtensionIcon` waits for the archive rows.
+
+Fixed after the live check of bd744e5 (2026-12-01, 39bec4b): a name typed the moment a menu closed (Escape, then
+letters) selected nothing, or left the keyboard on the items' scrolled area: GTK's popdown gives the keyboard to the
+menu's parent just after `closed`, and it was given back from an idle callback. It now goes back in the same call.
+Seen working on the owner's screen; the macOS partition's Properties (name read-only, no Clean up) too.
 
 ## Phase 1's own checks still open
 
