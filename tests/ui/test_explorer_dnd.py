@@ -5,8 +5,10 @@ filesystem moves, another copies; Ctrl copies, Shift moves, Alt links; a folder 
 reordered by dropping on a pinned item's edge.
 
 Each scenario runs in the headless test compositor with a private home (tests/ui/explorer_driver.py), driven by the
-test pointer and keyboard; where an item is on screen comes from the window's own widget boxes. With
-``NEODESK_SHOTS`` set, the screens seen during the drags are kept there.
+test pointer and keyboard; where an item is on screen comes from the window's own widget boxes. A drag is let go
+only once the place under the pointer has taken it, as a person lets go once the picture says what a drop does: its
+caption ("Move to Projects") and the action the compositor told the source (File Explorer's socket ``drag``, or the
+other app's own report). With ``NEODESK_SHOTS`` set, the screens seen during the drags are kept there.
 """
 
 import os
@@ -32,11 +34,14 @@ __all__ = ["explorer_built"]
 SHOTS = os.environ.get("NEODESK_SHOTS", "")
 DRAG_SOURCE = Path(drag_source.__file__)
 HOLD_TO_OPEN_S = 2.0  # longer than Files' 1.3 s
+NO_ACTION = "none"  # the place under the pointer took no action
+REORDER = "Reorder sidebar items"  # drop.rs's captions (DragUIOverride.Caption in Files)
+PIN = "Pin to Sidebar"
 
 
 def shoot(explorer: Explorer, name: str) -> None:
     """Keep the screen as ``name`` when screens are kept."""
-    if SHOTS:
+    if SHOTS and name:
         explorer.shell.save_screen(Path(SHOTS) / f"{name}.png")
 
 
@@ -45,10 +50,51 @@ def centre(explorer: Explorer, box: Box) -> tuple[float, float]:
     return left + box.x + box.w * 0.3, top + box.y + box.h / 2
 
 
-def drag_onto(explorer: Explorer, what: str, onto: str, held: str = "", shot: str = "") -> None:
-    """Drag the item ``what`` onto the item ``onto`` of the list (``held``: keys held all along)."""
+def told(explorer: Explorer) -> str | None:
+    """The caption of File Explorer's drag under way once the place under the pointer has taken it (else None)."""
+    state = explorer.request("drag")
+    if isinstance(state, dict) and state.get("dragging") and state.get("action") != NO_ACTION:
+        caption = state.get("caption")
+        return caption if isinstance(caption, str) else None
+    return None
+
+
+def action(explorer: Explorer) -> str | None:
+    """The action the place under File Explorer's drag took ("none" for none), or None when nothing is dragged."""
+    state = explorer.request("drag")
+    if isinstance(state, dict) and state.get("dragging"):
+        taken = state.get("action")
+        return taken if isinstance(taken, str) else None
+    return None
+
+
+def dragging(explorer: Explorer) -> bool:
+    return action(explorer) is not None
+
+
+def taken(explorer: Explorer, caption: str, shot: str = "") -> None:
+    """Wait until the place under the pointer has taken the drag, its picture saying ``caption``; keep the screen."""
+    assert explorer.wait(lambda: told(explorer) == caption), explorer.request("drag")
+    shoot(explorer, shot)
+
+
+def opened_and_taken(explorer: Explorer, folder: str) -> None:
+    """Held over a place until ``folder`` is shown, a drop there taken.
+
+    Nothing moved since the folder opened, so no place has said anything since (GTK asks a target only at a motion):
+    the picture has no caption, and the action taken is the one taken before, which the drop now goes with.
+    """
+    wait_title(explorer, folder)
+    assert explorer.wait(lambda: action(explorer) not in {None, NO_ACTION}), explorer.request("drag")
+
+
+def drag_onto(explorer: Explorer, what: str, onto: str, says: tuple[str, str], held: str = "") -> None:
+    """Drag the item ``what`` onto the item ``onto`` of the list (``held``: keys held all along).
+
+    ``says``: the caption it is let go at, and the name its screen is kept as.
+    """
     start, end = centre(explorer, name_box(explorer, what)), centre(explorer, name_box(explorer, onto))
-    explorer.shell.drag(start, end, steps=12, held=held, before_release=lambda: shoot(explorer, shot) if shot else None)
+    explorer.shell.drag(start, end, steps=12, held=held, before_release=lambda: taken(explorer, *says))
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
@@ -61,14 +107,14 @@ def test_a_drop_on_a_folder_moves_copies_or_links_as_the_keys_say(tmp_path: Path
         in_documents(explorer)
         documents = explorer.home / "Documents"
         projects = documents / "Projects"
-        drag_onto(explorer, "report.txt", "Projects", shot=f"dnd-move-{theme}")
+        drag_onto(explorer, "report.txt", "Projects", ("Move to Projects", f"dnd-move-{theme}"))
         assert explorer.wait((projects / "report.txt").exists), "moved into the folder"
         assert explorer.wait(lambda: not (documents / "report.txt").exists()), "and not left behind"
         assert explorer.wait(lambda: row(explorer, "report.txt") is None)
-        drag_onto(explorer, "notes.md", "Projects", held="ctrl", shot=f"dnd-copy-{theme}")
+        drag_onto(explorer, "notes.md", "Projects", ("Copy to Projects", f"dnd-copy-{theme}"), held="ctrl")
         assert explorer.wait((projects / "notes.md").exists), "copied"
         assert (documents / "notes.md").exists(), "and kept"
-        drag_onto(explorer, "notes.md", "Projects", held="ctrl-shift", shot=f"dnd-link-{theme}")
+        drag_onto(explorer, "notes.md", "Projects", ("Create link in Projects", f"dnd-link-{theme}"), held="ctrl-shift")
         link = projects / "notes.md - shortcut"
         assert explorer.wait(link.is_symlink), sorted(p.name for p in projects.iterdir())
         assert link.resolve() == documents / "notes.md"
@@ -80,9 +126,13 @@ def test_a_folder_is_no_place_for_itself_and_the_folder_shown_none_for_its_own(t
         in_documents(explorer)
         documents = explorer.home / "Documents"
         before = sorted(p.name for p in documents.iterdir())
-        drag_onto(explorer, "Projects", "Projects")
+        folder = name_box(explorer, "Projects")
+        held = lambda: explorer.wait(lambda: dragging(explorer))  # noqa: E731 - under way, so nothing is a refusal
+        explorer.shell.drag(
+            centre(explorer, folder), point(explorer, folder, across=0.9), steps=12, before_release=held
+        )
         start = centre(explorer, name_box(explorer, "notes.md"))
-        explorer.shell.drag(start, (start[0], start[1] + 200), steps=12)  # onto the list's empty space below
+        explorer.shell.drag(start, (start[0], start[1] + 200), steps=12, before_release=held)  # onto the empty space
         explorer.key("Escape")
         assert not explorer.wait(lambda: sorted(p.name for p in documents.iterdir()) != before, timeout=2.0)
         assert sorted(p.name for p in (documents / "Projects").iterdir()) == ["plan.txt"]
@@ -96,7 +146,10 @@ def test_a_folder_held_over_opens(tmp_path: Path) -> None:
             centre(explorer, name_box(explorer, "report.txt")),
             centre(explorer, name_box(explorer, "Projects")),
         )
-        explorer.shell.drag(start, end, steps=12, before_release=lambda: wait_title(explorer, "Projects"))
+        explorer.shell.drag(
+            start, end, steps=12,
+            before_release=lambda: opened_and_taken(explorer, "Projects"),
+        )  # fmt: skip
         # let go over Projects' own list: the folder shown takes them
         assert explorer.wait((explorer.home / "Documents" / "Projects" / "report.txt").exists)
 
@@ -151,19 +204,22 @@ def test_pins_are_reordered_and_made_by_dragging(tmp_path: Path, theme: str) -> 
         assert explorer.wait(lambda: explorer.has("Pictures"))
         start = point(explorer, sidebar_item(explorer, "Pictures"))
         end = point(explorer, sidebar_item(explorer, "Documents"), down=0.1)
-        explorer.shell.drag(start, end, steps=12, before_release=lambda: shoot(explorer, f"sb-reorder-{theme}"))
+        reorder = lambda: taken(explorer, REORDER, f"sb-reorder-{theme}")  # noqa: E731 - one drag's wait
+        explorer.shell.drag(start, end, steps=12, before_release=reorder)
         assert explorer.wait(lambda: pinned(explorer.home) == ["Pictures", "Documents", "Music"]), pinned(explorer.home)
         in_documents(explorer)
         start = centre(explorer, name_box(explorer, "Projects"))
         end = point(explorer, sidebar_item(explorer, "Music"), down=0.9)  # below Music: last
-        explorer.shell.drag(start, end, steps=12, before_release=lambda: shoot(explorer, f"sb-pin-{theme}"))
+        explorer.shell.drag(start, end, steps=12, before_release=lambda: taken(explorer, PIN, f"sb-pin-{theme}"))
         assert explorer.wait(lambda: pinned(explorer.home) == ["Pictures", "Documents", "Music", "Projects"]), pinned(
             explorer.home
         )
         assert (explorer.home / "Documents" / "Projects").is_dir(), "pinned, not moved"
         start = centre(explorer, name_box(explorer, "report.txt"))
         end = point(explorer, sidebar_item(explorer, "Music"))
-        explorer.shell.drag(start, end, steps=12, before_release=lambda: shoot(explorer, f"sb-into-{theme}"))
+        explorer.shell.drag(
+            start, end, steps=12, before_release=lambda: taken(explorer, "Move to Music", f"sb-into-{theme}")
+        )
         assert explorer.wait((explorer.home / "Music" / "report.txt").exists), "moved into the pinned folder"
 
 
@@ -185,8 +241,9 @@ def test_items_go_into_a_tab_and_up_the_breadcrumbs(tmp_path: Path) -> None:
         )
         start = centre(explorer, name_box(explorer, "report.txt"))
         explorer.shell.drag(
-            start, point(explorer, music_tab), steps=12, before_release=lambda: wait_title(explorer, "Music")
-        )
+            start, point(explorer, music_tab), steps=12,
+            before_release=lambda: opened_and_taken(explorer, "Music"),
+        )  # fmt: skip
         assert explorer.wait((explorer.home / "Music" / "report.txt").exists), "into the tab's folder"
         explorer.go(explorer.home / "Documents" / "Projects")
         wait_title(explorer, "Projects")
@@ -195,13 +252,16 @@ def test_items_go_into_a_tab_and_up_the_breadcrumbs(tmp_path: Path) -> None:
         crumb = next(
             c for c in screen.many("explorer-crumb") if any(b.data["text"] == "Documents" for b in screen.below(c))
         )
-        explorer.shell.drag(centre(explorer, name_box(explorer, "plan.txt")), point(explorer, crumb), steps=12)
+        explorer.shell.drag(
+            centre(explorer, name_box(explorer, "plan.txt")), point(explorer, crumb), steps=12,
+            before_release=lambda: taken(explorer, "Move to Documents"),
+        )  # fmt: skip
         assert explorer.wait((explorer.home / "Documents" / "plan.txt").exists), "moved up into Documents"
 
 
-def from_another_app(explorer: Explorer, *paths: Path) -> subprocess.Popen[bytes]:
-    """Start the stand-in app dragging ``paths`` (sway tiles it beside File Explorer)."""
-    env = {k: v for k, v in explorer.shell.env.items() if k != "LD_PRELOAD"}
+def from_another_app(explorer: Explorer, actions: Path, *paths: Path) -> subprocess.Popen[bytes]:
+    """Start the stand-in app dragging ``paths`` (sway tiles it beside File Explorer), telling ``actions`` taken."""
+    env = {k: v for k, v in explorer.shell.env.items() if k != "LD_PRELOAD"} | {drag_source.ACTIONS: str(actions)}
     app = subprocess.Popen(  # noqa: S603 - our interpreter and the repository's own script
         [sys.executable, str(DRAG_SOURCE), *map(str, paths)],
         env=env,
@@ -213,6 +273,17 @@ def from_another_app(explorer: Explorer, *paths: Path) -> subprocess.Popen[bytes
         msg = "the other app showed no window" + (explorer.shell.session.runtime_dir / "app.err").read_text()
         raise AssertionError(msg)
     return app
+
+
+def other_app_told(explorer: Explorer, actions: Path, wanted: str, shot: str) -> None:
+    """Wait until the place under the pointer has taken the other app's drag with the action ``wanted``."""
+
+    def last() -> str:
+        told = actions.read_text(encoding="utf-8").split() if actions.exists() else []
+        return told[-1] if told else ""
+
+    assert explorer.wait(lambda: last() == wanted), last()
+    shoot(explorer, shot)
 
 
 def swayed(explorer: Explorer) -> bool:
@@ -238,14 +309,15 @@ def test_a_drop_from_another_app_runs_nothing_and_overwrites_nothing(tmp_path: P
 
     with running(tmp_path, prepare=program) as explorer:
         in_documents(explorer)
-        app = from_another_app(explorer, outside / "report.txt")
+        actions = explorer.shell.session.runtime_dir / "drag-actions"
+        app = from_another_app(explorer, actions, outside / "report.txt")
         try:
             assert explorer.wait(lambda: swayed(explorer))
             wait_title(explorer, "Documents")
             left, top = origin(explorer, drag_source.TITLE)
             explorer.shell.drag(
                 (left + 100, top + 100), centre(explorer, name_box(explorer, "tool.sh")), steps=16,
-                before_release=lambda: shoot(explorer, "dnd-outside"),
+                before_release=lambda: other_app_told(explorer, actions, "move", "dnd-outside"),  # the same disk
             )  # fmt: skip
             asked = explorer.wait(lambda: "Conflicting file name" in explorer.titles() or marker.exists())
             assert not marker.exists(), "the program did not run"

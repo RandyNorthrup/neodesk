@@ -136,6 +136,19 @@ fn begin(drag: &gdk::Drag, item: &gtk::Widget, count: usize, x: f64, y: f64) {
     SHOWN.with(|shown| shown.replace(Some(Shown { drag: drag.clone(), caption, glyph, text })));
 }
 
+/// The drag under way from this process, if any: the caption its picture shows (None while it shows none), and the
+/// action the place under the pointer took, as the compositor told the source (`selected-action`: it is known there,
+/// so a release now drops with it). What the test socket's `drag` request reports.
+#[must_use]
+pub fn under_way() -> Option<(Option<String>, gdk::DragAction)> {
+    SHOWN.with(|shown| {
+        shown.borrow().as_ref().map(|shown| {
+            let caption = (shown.caption.opacity() > 0.0).then(|| shown.text.text().to_string());
+            (caption, shown.drag.selected_action())
+        })
+    })
+}
+
 /// Show `decision`'s caption on the picture of `drop`'s drag, when the drag is this process's (another app draws its
 /// own picture).
 pub fn show_caption(drop: Option<&gdk::Drop>, decision: Option<&Decision>) {

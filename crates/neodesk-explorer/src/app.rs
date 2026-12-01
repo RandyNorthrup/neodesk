@@ -383,6 +383,15 @@ impl Explorer {
                 Ok(crate::boxes::page(skip))
             }),
         );
+        handlers.insert(
+            "drag".to_owned(),
+            Box::new(|_| {
+                Ok(crate::dnd::under_way().map_or_else(
+                    || json!({"dragging": false}),
+                    |(caption, action)| json!({"dragging": true, "caption": caption, "action": action_name(action)}),
+                ))
+            }),
+        );
         let weak = Rc::downgrade(self);
         handlers.insert(
             "stats".to_owned(),
@@ -436,6 +445,19 @@ impl Explorer {
         );
         drop(registered);
         Some(id)
+    }
+}
+
+/// A drag action's name for the socket ("none" when the place under the pointer took none).
+fn action_name(action: gtk::gdk::DragAction) -> &'static str {
+    if action.contains(gtk::gdk::DragAction::MOVE) {
+        "move"
+    } else if action.contains(gtk::gdk::DragAction::COPY) {
+        "copy"
+    } else if action.contains(gtk::gdk::DragAction::LINK) {
+        "link"
+    } else {
+        "none"
     }
 }
 
