@@ -428,7 +428,10 @@ impl NavBar {
         let forward = icon_button("NavForward", strings::FORWARD, Some("win.forward"));
         let up = icon_button("NavUp", strings::UP, Some("win.up"));
         let refresh = icon_button("Refresh", strings::REFRESH, Some("win.refresh"));
-        let sidebar = gtk::ToggleButton::builder().icon_name(icons::name("PanelLeft")).visible(false).build();
+        // `SidebarPaneToggleButton`: the GlobalNavigationButton glyph, first in the bar, in a window narrower than 641
+        let sidebar =
+            gtk::ToggleButton::builder().icon_name(icons::name("glyph.globalnavigation")).visible(false).build();
+        sidebar.add_css_class("explorer-pane-toggle");
         sidebar.set_valign(gtk::Align::Center);
         sidebar.set_tooltip_text(Some(strings::TOGGLE_SIDEBAR));
         sidebar.update_property(&[gtk::accessible::Property::Label(strings::TOGGLE_SIDEBAR)]);

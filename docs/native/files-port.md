@@ -234,7 +234,7 @@ The plan is final. Every decision, one line each:
 
 | ID | What it is | Tier | Files source | On Linux / in NeoDesk | Class |
 |---|---|---|---|---|---|
-| SB-01 | Sidebar with sections; resizable 180–500 px; Ctrl+B hides it | Core | `Controls/Sidebar/`, `App/ViewModels/UserControls/SidebarViewModel.cs` | Translated | Direct |
+| SB-01 | Sidebar with sections; resizable up to 480 px (dragged below 200 it is compact, SB-02); Ctrl+B switches it between expanded and compact (Files' `ToggleSidebarAction`: it never hides it) | Core | `Controls/Sidebar/`, `App/ViewModels/UserControls/SidebarViewModel.cs` | Translated | Direct |
 | SB-02 | Icons-only or pop-over sidebar when the window is narrow | Core | `Controls/Sidebar/SidebarDisplayMode.cs` | Same breakpoints | Direct |
 | SB-03 | "Home" at the top | Core | `SidebarViewModel.cs` | Same | Direct |
 | SB-04 | Pinned folders (Quick access): "Pin to Sidebar" / "Unpin", drag to reorder | Core | `App/Utils/Global/QuickAccessManager.cs`, `Actions/Sidebar/{Pin,Unpin}FolderToSidebarAction.cs`, `Server/Services/PinnedFoldersService.cs` | GTK bookmarks (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`), so other apps' dialogs show them too, as Quick access shows in Windows' dialogs (→ Q9) | Adapted |

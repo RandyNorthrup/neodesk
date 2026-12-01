@@ -88,7 +88,8 @@ CAPTIONS = {
 # chevrons of a section and a choice (E70D, E70E), a column's sort caret (DataGridHeader.xaml's EDDB, CaretUpSolid8,
 # turned half round when descending), and
 # the menu commands' that have no ThemedIcon: Refresh (E72C), Folder (E8B7), File (E7C3), Open file location (E8DA),
-# Open in Terminal (E756) and Layout (E8A9); a ToggleMenuFlyoutItem's check mark (E73E).
+# Open in Terminal (E756) and Layout (E8A9); a ToggleMenuFlyoutItem's check mark (E73E); the narrow window's sidebar
+# button's GlobalNavigationButton (E700, NavigationToolbar.xaml's SidebarPaneToggleButton).
 GLYPHS = {
     "chevron": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg",
     "chevrondown": "assets/Chevron Down/SVG/ic_fluent_chevron_down_12_regular.svg",
@@ -102,6 +103,7 @@ GLYPHS = {
     "terminal": "assets/Window Console/SVG/ic_fluent_window_console_20_regular.svg",
     "viewall": "assets/Grid/SVG/ic_fluent_grid_16_regular.svg",
     "checkmark": "assets/Checkmark/SVG/ic_fluent_checkmark_12_regular.svg",
+    "globalnavigation": "assets/Line Horizontal 3/SVG/ic_fluent_line_horizontal_3_16_regular.svg",
 }
 # The sidebar's sections: Files' pictures at each of its scales (percent: pixels of a 16 px one), and Fluent's star.
 PICTURES = "src/Files.App/Assets/FluentIcons/SidebarSections/{name}.scale-{scale}.png"

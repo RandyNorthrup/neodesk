@@ -279,6 +279,27 @@ window.explorer dropdown arrow {
   color: var(--nav-button-foreground-pressed);
 }
 
+/* SidebarPaneToggleButton: the glyph 14 wide (AnimatedIcon Width 14), and WinUI's ToggleButton checked while the
+   pane is open: ToggleButtonBackgroundChecked and its foreground are AccentFillColor* and TextOnAccentFillColor*,
+   the resources the AccentButton* tokens are (ToggleButton_themeresources.xaml, AccentButton_themeresources.xaml) */
+.explorer-pane-toggle > image {
+  -gtk-icon-size: var(--nav-pane-toggle-icon-size);
+}
+
+.explorer-nav-button.explorer-pane-toggle:checked {
+  background: var(--AccentButtonBackground);
+  color: var(--AccentButtonForeground);
+}
+
+.explorer-nav-button.explorer-pane-toggle:checked:hover {
+  background: var(--AccentButtonBackgroundPointerOver);
+}
+
+.explorer-nav-button.explorer-pane-toggle:checked:active {
+  background: var(--AccentButtonBackgroundPressed);
+  color: var(--AccentButtonForegroundPressed);
+}
+
 .explorer-nav-button:disabled {
   color: var(--nav-button-foreground-disabled);
 }
@@ -407,7 +428,6 @@ button.explorer-appbar-labelled:disabled {
 
 /* ── Sidebar (SidebarStyles.xaml) ──────────────────────────────────────────────────────────────────────────────── */
 .explorer-sidebar-pane {
-  min-width: var(--sidebar-width);
   padding: var(--sidebar-scroller-padding);
 }
 
@@ -454,13 +474,44 @@ button.explorer-appbar-labelled:disabled {
   background-color: var(--sidebar-item-background-selected-hover);
 }
 
-/* MinimalExpanded (SidebarView.xaml): the pane over the content of a narrow window, on Acrylic. */
+/* SB-02 (SidebarView.xaml). The column's width is the window's (the paned's position) beside the content, and Minimal's
+   SidebarOpenPaneLength over it; the pane in it has PaneChromeFloating (MainPage.xaml: UseFloatingPaneStyle) while
+   Compact and Minimal: a margin inside its column, a card's border and corners, its items without their margin. */
 .explorer-sidebar-floating {
-  background: var(--AcrylicBackgroundFillColorDefaultBrush-TintColor);
-  border-radius: var(--OverlayCornerRadius);
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
+  min-width: var(--sidebar-minimal-width);
+}
+
+.explorer-sidebar-compact > .explorer-sidebar-pane,
+.explorer-sidebar-floating > .explorer-sidebar-pane {
+  margin: var(--sidebar-floating-margin);
+  padding: var(--sidebar-floating-scroller-padding);
+  border-width: var(--sidebar-floating-border-width);
+  border-style: solid;
+  border-color: var(--sidebar-floating-border-colour);
+  border-radius: var(--sidebar-floating-radius);
+}
+
+.explorer-sidebar-compact .explorer-sidebar,
+.explorer-sidebar-floating .explorer-sidebar {
+  margin: var(--sidebar-floating-items-margin);
+}
+
+/* MinimalExpanded: on Acrylic, with ThemeShadow (Translation Z 32) */
+.explorer-sidebar-floating > .explorer-sidebar-pane {
+  background: var(--sidebar-minimal-background);
   box-shadow: 0 8px 16px alpha(black, 0.26);
+}
+
+/* SidebarStyles.xaml's Compact state: the icon alone, 8 from the item's start (no chevron's column, no name) */
+.explorer-sidebar-compact-item > image {
+  margin: var(--sidebar-item-compact-icon-margin);
+}
+
+/* SidebarItem's ChildrenFlyout: FlyoutPresenter Padding 0,4, MinWidth 200 (SidebarStyles.xaml; not in the look
+   spec, which has no flyout presenter style), the section's items at full size */
+window.explorer popover.explorer-sidebar-flyout > contents {
+  padding: 4px 0;
+  min-width: 200px;
 }
 
 .explorer-sidebar-item > image {

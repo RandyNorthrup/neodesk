@@ -171,6 +171,7 @@ the same; a change made here by hand takes effect in File Explorer at once. The 
 | `pinned_section_expanded` | `true` | `true`, `false` | The sidebar's Pinned section is open (a click on its header folds it) |
 | `favorites_section_expanded` | `true` | `true`, `false` | The sidebar's Favorites section is open |
 | `drives_section_expanded` | `true` | `true`, `false` | The sidebar's Drives section is open |
+| `sidebar_expanded` | `true` | `true`, `false` | The sidebar beside the content shows names, or only icons (`false`: Files' compact sidebar; Ctrl+B and the sidebar's divider switch it) |
 | `open_tab_in_existing_window` | `true` | `true`, `false` | A folder opened from elsewhere (a file manager request, `neodesk-explorer PATH`) is a new tab in the last window, not a window of its own |
 | `status_bar_item_count` | `"total"` | `total`, `files_and_folders` | The status bar's count: "5 items", or "3 files, 2 folders" |
 | `details_view_size` | `"small"` | `compact`, `small`, `medium`, `large`, `extra-large` | The Details layout's size (the Layout menu's slider, Ctrl+plus/minus) |

@@ -10939,6 +10939,15 @@
    "selector": "path:/UserControl[1]/Grid[1]/StackPanel[1]",
    "surface": "NavigationToolbar"
   },
+  "nav-pane-toggle-icon-size": {
+   "dark": "14px",
+   "kind": "element",
+   "light": "14px",
+   "literal": "14",
+   "property": "Width",
+   "selector": "path:/ToggleButton[1]/AnimatedIcon[1]",
+   "surface": "NavigationToolbar"
+  },
   "omnibar-background": {
    "dark": "var(--ControlFillColorDefaultBrush)",
    "kind": "element",
@@ -11529,6 +11538,60 @@
    "selector": "name:ContentPresenter",
    "surface": "Sidebar"
   },
+  "sidebar-floating-border-colour": {
+   "dark": "var(--CardStrokeColorDefaultBrush)",
+   "kind": "element",
+   "light": "var(--CardStrokeColorDefaultBrush)",
+   "property": "PaneColumnGrid.BorderBrush",
+   "resource": "CardStrokeColorDefaultBrush",
+   "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[2]/VisualState[3]/VisualState.Setters[1]/Setter[3]",
+   "surface": "Sidebar"
+  },
+  "sidebar-floating-border-width": {
+   "dark": "1px 1px 1px 1px",
+   "kind": "element",
+   "light": "1px 1px 1px 1px",
+   "literal": "1",
+   "property": "PaneColumnGrid.BorderThickness",
+   "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[2]/VisualState[3]/VisualState.Setters[1]/Setter[4]",
+   "surface": "Sidebar"
+  },
+  "sidebar-floating-items-margin": {
+   "dark": "0 0 0 0",
+   "kind": "element",
+   "light": "0 0 0 0",
+   "literal": "0",
+   "property": "MenuItemsHost.Margin",
+   "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[2]/VisualState[3]/VisualState.Setters[1]/Setter[7]",
+   "surface": "Sidebar"
+  },
+  "sidebar-floating-margin": {
+   "dark": "0 2px 8px 8px",
+   "kind": "element",
+   "light": "0 2px 8px 8px",
+   "literal": "8,0,2,8",
+   "property": "PaneColumnGrid.Margin",
+   "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[2]/VisualState[3]/VisualState.Setters[1]/Setter[2]",
+   "surface": "Sidebar"
+  },
+  "sidebar-floating-radius": {
+   "dark": "8px 8px 8px 8px",
+   "kind": "element",
+   "light": "8px 8px 8px 8px",
+   "literal": "8",
+   "property": "PaneColumnGrid.CornerRadius",
+   "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[2]/VisualState[3]/VisualState.Setters[1]/Setter[5]",
+   "surface": "Sidebar"
+  },
+  "sidebar-floating-scroller-padding": {
+   "dark": "2px 0 0 0",
+   "kind": "element",
+   "light": "2px 0 0 0",
+   "literal": "0,2,0,0",
+   "property": "MenuItemHostScrollViewer.Padding",
+   "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[2]/VisualState[3]/VisualState.Setters[1]/Setter[6]",
+   "surface": "Sidebar"
+  },
   "sidebar-footer-divider-colour": {
    "dark": "var(--ControlStrokeColorDefaultBrush)",
    "kind": "element",
@@ -11653,6 +11716,22 @@
    "property": "FontSize",
    "selector": "part:Sidebar/SidebarStyles.xaml::type:Files.App.Controls.SidebarItem @ files:src/Files.App.Controls/Sidebar/|ExpandCollapseChevron"
   },
+  "sidebar-item-compact-icon-margin": {
+   "dark": "0 0 0 8px",
+   "kind": "element",
+   "light": "0 0 0 8px",
+   "literal": "8,0,0,0",
+   "property": "IconPresenter.Margin",
+   "selector": "state:Sidebar/SidebarStyles.xaml::type:Files.App.Controls.SidebarItem @ files:src/Files.App.Controls/Sidebar/|DisplayModes/Compact"
+  },
+  "sidebar-item-compact-max-width": {
+   "dark": "48px",
+   "kind": "element",
+   "light": "48px",
+   "literal": "48",
+   "property": "RootPanel.MaxWidth",
+   "selector": "state:Sidebar/SidebarStyles.xaml::type:Files.App.Controls.SidebarItem @ files:src/Files.App.Controls/Sidebar/|DisplayModes/Compact"
+  },
   "sidebar-item-decorator-width": {
    "dark": "28px",
    "kind": "element",
@@ -11773,6 +11852,24 @@
    "literal": "480",
    "property": "MaxWidth",
    "selector": "name:PaneColumnDefinition",
+   "surface": "Sidebar"
+  },
+  "sidebar-minimal-background": {
+   "dark": "var(--AcrylicBackgroundFillColorDefaultBrush)",
+   "kind": "element",
+   "light": "var(--AcrylicBackgroundFillColorDefaultBrush)",
+   "property": "PaneColumnGrid.Background",
+   "resource": "AcrylicBackgroundFillColorDefaultBrush",
+   "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[4]/VisualState.Setters[1]/Setter[2]",
+   "surface": "Sidebar"
+  },
+  "sidebar-minimal-width": {
+   "dark": "var(--SidebarOpenPaneLength)",
+   "kind": "element",
+   "light": "var(--SidebarOpenPaneLength)",
+   "property": "PaneColumnDefinition.Width",
+   "resource": "SidebarOpenPaneLength",
+   "selector": "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[1]/VisualState[4]/VisualState.Setters[1]/Setter[1]",
    "surface": "Sidebar"
   },
   "sidebar-resizer-margin": {

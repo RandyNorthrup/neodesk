@@ -281,6 +281,9 @@ class ExplorerConfig:
         default=True, doc="The Favorites section is open in File Explorer's sidebar"
     )
     drives_section_expanded: bool = _setting(default=True, doc="The Drives section is open in File Explorer's sidebar")
+    sidebar_expanded: bool = _setting(
+        default=True, doc="File Explorer's sidebar shows names; false: only icons (Files' compact sidebar)"
+    )
     status_bar_item_count: str = _setting(
         "total",
         "What File Explorer's status bar counts: all items, or files and folders",

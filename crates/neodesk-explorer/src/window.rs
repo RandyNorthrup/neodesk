@@ -20,6 +20,7 @@ use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::new_items;
 use neodesk_explorer_core::operations::{self, Operation, Request};
 use neodesk_explorer_core::options::{SortDirection, SortOption};
+use neodesk_explorer_core::sidebar_mode::{self, DisplayMode, Dragged};
 use neodesk_explorer_core::size;
 use neodesk_explorer_core::sorting::SortSettings;
 use neodesk_explorer_core::suggestions;
@@ -44,15 +45,11 @@ const CLIPBOARD_LIMIT: usize = 4 * 1024 * 1024;
 const TAB_KEYS: u32 = 9;
 const DEFAULT_WIDTH: i32 = 1100;
 const DEFAULT_HEIGHT: i32 = 700;
-/// Files' `Constants.UI` sidebar limits: 180 px to the XAML's 480 px (Phase 0 chose the XAML's maximum).
-const SIDEBAR_MIN: i32 = 180;
-const SIDEBAR_MAX: i32 = 480;
-const SIDEBAR_WIDTH: i32 = 240;
-/// Files' adaptive triggers: from this width the sidebar is beside the content (`MainPage.xaml`'s `SidebarStates`,
-/// `MinWindowWidth` 641; below it the sidebar is shown over the content, when asked for) …
-const SIDEBAR_FROM: i32 = 641;
-/// … and from this one the navigation buttons are all shown (`NavigationToolbar.xaml`'s `NavigationStates`, 540).
+/// Files' adaptive trigger from which the navigation buttons are all shown (`NavigationToolbar.xaml`'s
+/// `NavigationStates`, 540); the sidebar's (641) is `sidebar_mode::BESIDE_FROM`.
 const BUTTONS_FROM: i32 = 540;
+/// File Explorer's window has the floating pane's chrome (`MainPage.xaml`: `UseFloatingPaneStyle="True"`).
+const FLOATING_PANE: bool = true;
 
 /// One tab of the window and what draws it.
 struct Open {
@@ -81,9 +78,15 @@ pub struct Window {
     paned: gtk::Paned,
     over: gtk::Overlay,
     dismiss: gtk::Box,
+    /// The window is narrower than `sidebar_mode::BESIDE_FROM`: the sidebar is Minimal, over the content.
     minimal: Cell<bool>,
-    /// The sidebar is shown beside the content (Ctrl+B); a narrow window's shows it over the content instead.
-    sidebar_shown: Cell<bool>,
+    /// An Expanded sidebar's width (`OpenPaneLength`), kept while it is Compact.
+    open_length: Cell<i32>,
+    /// The sidebar's width is being set here, not dragged.
+    placing: Cell<bool>,
+    /// The Minimal pane is open (`IsPaneOpen`), and how far it is out of view (1: all of it) while it slides.
+    pane_open: Cell<bool>,
+    pane_away: Cell<f64>,
     center: Rc<StatusCenter>,
     pages: gtk::Stack,
     tabs: RefCell<Vec<Open>>,
@@ -155,7 +158,7 @@ impl Window {
         content.append(&status.widget);
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
         paned.set_end_child(Some(&content));
-        paned.set_position(SIDEBAR_WIDTH);
+        paned.set_position(sidebar_mode::OPEN_PANE_LENGTH);
         paned.set_shrink_start_child(false);
         paned.set_resize_start_child(false);
         let over = gtk::Overlay::builder().child(&paned).vexpand(true).build();
@@ -186,7 +189,10 @@ impl Window {
             over,
             dismiss,
             minimal: Cell::new(false),
-            sidebar_shown: Cell::new(true),
+            open_length: Cell::new(sidebar_mode::OPEN_PANE_LENGTH),
+            placing: Cell::new(false),
+            pane_open: Cell::new(false),
+            pane_away: Cell::new(1.0),
             center,
             pages,
             tabs: RefCell::default(),
@@ -209,12 +215,8 @@ impl Window {
         this.me.replace(Rc::downgrade(&this));
         this.mica.follow(this.window.upcast_ref());
         ring_for_keys_only(&this.window);
-        let sidebar = Sidebar::new(services, &this);
-        sidebar.widget.set_size_request(SIDEBAR_MIN, -1);
-        this.paned.set_start_child(Some(&sidebar.widget));
-        this.follow_sidebar_width();
+        this.install_sidebar(Sidebar::new(services, &this));
         this.history_menus();
-        this.sidebar.replace(Some(sidebar));
         this.follow_width(&sizer);
         this.install_actions();
         this.install_keys();
@@ -267,7 +269,7 @@ impl Window {
         self.me.borrow().upgrade()
     }
 
-    // ── Narrow windows ─────────────────────────────────────────────────────────────────────────────────────────
+    // ── Narrow windows and the sidebar's display modes (SB-02) ─────────────────────────────────────────────────
 
     /// Adapt to the width `sizer` (as wide as the window) is given, as Files' adaptive triggers do.
     fn follow_width(&self, sizer: &gtk::DrawingArea) {
@@ -278,13 +280,14 @@ impl Window {
             glib::idle_add_local_full(glib::Priority::HIGH, move || {
                 if let Some(window) = weak.upgrade() {
                     window.nav.set_narrow(width < BUTTONS_FROM);
-                    window.set_minimal(width < SIDEBAR_FROM);
+                    window.set_minimal(sidebar_mode::mode(width, true) == DisplayMode::Minimal);
                     window.window_height.set(height);
                     window.sidebar_room();
                 }
                 glib::ControlFlow::Break
             });
         });
+        // `PaneLightDismissLayer`: a press beside the open pane closes it, and does nothing else
         let click = gtk::GestureClick::new();
         let weak = self.me.borrow().clone();
         click.connect_pressed(move |gesture, _, _, _| {
@@ -294,37 +297,145 @@ impl Window {
             }
         });
         self.dismiss.add_controller(click);
-        let keys = gtk::EventControllerKey::new();
-        let weak = self.me.borrow().clone();
-        keys.connect_key_pressed(move |_, key, _, _| match weak.upgrade() {
-            Some(window) if key == gdk::Key::Escape && window.minimal.get() => {
-                window.show_sidebar(false);
-                glib::Propagation::Stop
-            }
-            _ => glib::Propagation::Proceed,
-        });
-        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
-            sidebar.widget.add_controller(keys);
-        }
         let weak = self.me.borrow().clone();
         self.nav.sidebar.connect_toggled(move |button| {
             if let Some(window) = weak.upgrade().filter(|w| w.minimal.get()) {
                 window.show_sidebar(button.is_active());
             }
         });
+        // the Minimal pane is `SidebarOpenPaneLength` wide (its column's CSS), as high as the content, and slid left
+        // by the part of its width that is out of view
+        let weak = self.me.borrow().clone();
+        self.over.connect_get_child_position(move |over, child| {
+            let window = weak.upgrade()?;
+            let column = window.sidebar.borrow().as_ref().map(|s| s.widget.clone())?;
+            if child != column.upcast_ref::<gtk::Widget>() {
+                return None;
+            }
+            let (_, width, _, _) = column.measure(gtk::Orientation::Horizontal, -1);
+            #[allow(clippy::cast_possible_truncation)] // a part of a widget's width
+            let away = (f64::from(width) * window.pane_away.get()).round() as i32;
+            Some(gdk::Rectangle::new(-away, 0, width, over.height()))
+        });
     }
 
-    /// The sidebar is 180 to 480 wide (SB-01), and is told its width.
+    /// Put `sidebar` beside the content as the user chose it, and follow its divider.
+    fn install_sidebar(&self, sidebar: Rc<Sidebar>) {
+        self.paned.set_start_child(Some(&sidebar.widget));
+        self.sidebar.replace(Some(sidebar));
+        self.place_docked_sidebar();
+        self.follow_sidebar_width();
+    }
+
+    /// The sidebar's divider: dragged below 200 it makes the sidebar Compact, past 200 Expanded at that width, never
+    /// wider than 480 (`UpdateDisplayModeForPaneWidth`); a double click switches Expanded and Compact
+    /// (`SidebarResizer_DoubleTapped`). The sidebar is told its width.
     fn follow_sidebar_width(&self) {
         let weak = self.me.borrow().clone();
         self.paned.connect_position_notify(move |paned| {
-            if paned.position() > SIDEBAR_MAX {
-                paned.set_position(SIDEBAR_MAX);
+            let Some(window) = weak.upgrade() else { return };
+            if !window.placing.get() && !window.minimal.get() {
+                window.sidebar_dragged(paned.position());
             }
-            if let Some(window) = weak.upgrade() {
-                window.sidebar_room();
+            window.sidebar_room();
+        });
+        // The paned's drag claims every press on the divider, which ends a click gesture's count there at each press,
+        // so the second press of a double click is told here by GTK's own double-click time and distance.
+        let press = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        let weak = self.me.borrow().clone();
+        let last: Cell<Option<(u32, f64, f64)>> = Cell::new(None);
+        press.connect_pressed(move |gesture, _, x, y| {
+            let Some(window) = weak.upgrade() else { return };
+            if window.minimal.get() || !window.on_divider(x, y) {
+                last.set(None);
+                return;
+            }
+            let time = gesture.current_event_time();
+            let settings = window.window.settings();
+            let limit = u32::try_from(settings.gtk_double_click_time()).unwrap_or(0);
+            let distance = f64::from(settings.gtk_double_click_distance());
+            let second = last.take().is_some_and(|(before, x0, y0)| {
+                time.wrapping_sub(before) <= limit && (x - x0).abs() <= distance && (y - y0).abs() <= distance
+            });
+            if second {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                window.toggle_sidebar();
+            } else {
+                last.set(Some((time, x, y)));
             }
         });
+        // on the paned's parent, so that it sees the presses before the paned's drag claims them
+        self.over.add_controller(press);
+    }
+
+    /// Whether (`x`, `y`) of the paned's parent is on the sidebar's divider (GTK's handle and the room around it that
+    /// drags it).
+    fn on_divider(&self, x: f64, y: f64) -> bool {
+        #[allow(clippy::cast_possible_truncation)] // a pointer's place in a widget: far inside f32
+        let point = gtk::graphene::Point::new(x as f32, y as f32);
+        let Some(at) = self.over.compute_point(&self.paned, &point) else {
+            return false;
+        };
+        let x = f64::from(at.x());
+        let handle = std::iter::successors(self.paned.first_child(), gtk::Widget::next_sibling)
+            .find(|child| child.css_name() == "separator")
+            .and_then(|handle| handle.compute_bounds(&self.paned));
+        handle.is_some_and(|b| {
+            let (left, right) = (f64::from(b.x()), f64::from(b.x() + b.width()));
+            x >= left - DIVIDER_GRIP && x <= right + DIVIDER_GRIP
+        })
+    }
+
+    /// The divider was dragged to `width`.
+    fn sidebar_dragged(&self, width: i32) {
+        let expanded = self.services.options().sidebar_expanded;
+        match sidebar_mode::dragged(width) {
+            Dragged::Compact if expanded => self.set_sidebar_expanded(false),
+            Dragged::Expanded(width) => {
+                self.open_length.set(width);
+                if expanded {
+                    self.place_docked_sidebar(); // within the most
+                } else {
+                    self.set_sidebar_expanded(true);
+                }
+            }
+            Dragged::Compact | Dragged::Unchanged => self.place_docked_sidebar(),
+        }
+    }
+
+    /// Ctrl+B and a double click on the divider (`ToggleSidebarAction`): Expanded and Compact switch, for every window
+    /// and the next start (`IsSidebarOpen`); nothing while Minimal.
+    fn toggle_sidebar(&self) {
+        let expanded = self.services.options().sidebar_expanded;
+        let shown = sidebar_mode::mode(sidebar_mode::BESIDE_FROM, expanded);
+        let shown = if self.minimal.get() { DisplayMode::Minimal } else { shown };
+        if let Some(next) = sidebar_mode::toggled(shown) {
+            self.set_sidebar_expanded(next == DisplayMode::Expanded);
+        }
+    }
+
+    fn set_sidebar_expanded(&self, expanded: bool) {
+        self.services.set_option("sidebar_expanded", &neodesk_core::config::Value::Bool(expanded));
+    }
+
+    /// The sidebar beside the content as the user chose it: Expanded at its width, or Compact.
+    fn place_docked_sidebar(&self) {
+        if self.minimal.get() {
+            return;
+        }
+        let expanded = self.services.options().sidebar_expanded;
+        if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+            sidebar.set_compact(!expanded);
+        }
+        let width = if expanded { self.open_length.get() } else { sidebar_mode::compact_length(FLOATING_PANE) };
+        if self.paned.position() != width {
+            self.placing.set(true);
+            self.paned.set_position(width);
+            self.placing.set(false);
+        }
     }
 
     /// Tell the sidebar the room it has: its width (`SidebarWidth`) and the window's height.
@@ -334,27 +445,36 @@ impl Window {
         }
     }
 
-    /// Keep the sidebar beside the content, or over it and closed (Files' `SidebarDisplayMode.Minimal`).
+    /// Keep the sidebar beside the content, or over it and closed (Files' `SidebarDisplayMode.Minimal`: the pane is
+    /// always Expanded there, and Ctrl+B has nothing to do).
     fn set_minimal(&self, minimal: bool) {
         if self.minimal.replace(minimal) == minimal {
             return;
         }
-        let Some(sidebar) = self.sidebar.borrow().as_ref().map(|s| s.widget.clone()) else { return };
-        let had_keyboard = sidebar.focus_child().is_some();
+        self.enable("toggle-sidebar", !minimal);
+        let Some(sidebar) = self.sidebar.borrow().as_ref().map(Rc::clone) else { return };
+        let column = sidebar.widget.clone();
+        let had_keyboard = column.focus_child().is_some();
+        self.pane_open.set(false);
+        self.pane_away.set(1.0);
+        self.placing.set(true); // the paned's position moves with its child: not a drag
         if minimal {
             self.paned.set_start_child(gtk::Widget::NONE);
-            sidebar.set_halign(gtk::Align::Start);
-            sidebar.set_visible(false);
-            sidebar.add_css_class(FLOATING);
-            self.over.add_overlay(&sidebar);
+            sidebar.set_compact(false);
+            column.set_halign(gtk::Align::Start);
+            column.set_visible(false);
+            column.add_css_class(FLOATING);
+            self.over.add_overlay(&column);
         } else {
-            self.over.remove_overlay(&sidebar);
-            sidebar.remove_css_class(FLOATING);
-            sidebar.set_halign(gtk::Align::Fill);
-            sidebar.set_visible(self.sidebar_shown.get());
-            self.paned.set_start_child(Some(&sidebar));
+            self.over.remove_overlay(&column);
+            column.remove_css_class(FLOATING);
+            column.set_halign(gtk::Align::Fill);
+            column.set_visible(true);
+            self.paned.set_start_child(Some(&column));
             self.dismiss.set_visible(false);
         }
+        self.placing.set(false);
+        self.place_docked_sidebar();
         self.nav.sidebar.set_active(false);
         self.nav.sidebar.set_visible(minimal);
         if had_keyboard && let Some(tab) = self.tab() {
@@ -362,28 +482,55 @@ impl Window {
         }
     }
 
-    /// Show the sidebar over the content of a narrow window, with the keyboard, or close it.
+    /// Open the Minimal pane over the content, giving it the keyboard, or close it (`IsPaneOpen`): it slides in and
+    /// out as `MinimalCollapsed` ↔ `MinimalExpanded` do, at once when animations are off (THEME-08).
     fn show_sidebar(&self, shown: bool) {
-        let Some(sidebar) = self.sidebar.borrow().as_ref().map(Rc::clone) else { return };
-        if sidebar.widget.is_visible() == shown {
+        if !self.minimal.get() || self.pane_open.replace(shown) == shown {
             return;
         }
-        let had_keyboard = sidebar.widget.focus_child().is_some();
+        let Some(sidebar) = self.sidebar.borrow().as_ref().map(Rc::clone) else { return };
+        let column = sidebar.widget.clone();
+        let had_keyboard = column.focus_child().is_some();
         self.dismiss.set_visible(shown);
-        sidebar.widget.set_visible(shown);
         self.nav.sidebar.set_active(shown);
         if shown {
+            column.set_visible(true);
             sidebar.take_keyboard();
         } else if had_keyboard && let Some(tab) = self.tab() {
             tab.focus_view();
         }
+        self.slide(&column, shown);
     }
 
-    /// The sidebar's work is done: in a narrow window it closes.
-    fn sidebar_used(&self) {
-        if self.minimal.get() {
-            self.show_sidebar(false);
+    /// Slide the Minimal pane `column` in (`shown`) or out over `SLIDE_MS` on its `KeySpline`, from where it is.
+    fn slide(&self, column: &gtk::Box, shown: bool) {
+        let target = if shown { 0.0 } else { 1.0 };
+        if !self.window.settings().is_gtk_enable_animations() {
+            self.pane_away.set(target);
+            column.set_visible(shown);
+            self.over.queue_allocate();
+            return;
         }
+        let from = self.pane_away.get();
+        let started = column.frame_clock().map(|clock| clock.frame_time());
+        let weak = self.me.borrow().clone();
+        column.add_tick_callback(move |column, clock| {
+            let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if window.pane_open.get() != shown {
+                return glib::ControlFlow::Break; // turned back: the newer slide moves it
+            }
+            let elapsed = clock.frame_time() - started.unwrap_or_else(|| clock.frame_time());
+            #[allow(clippy::cast_precision_loss)] // microseconds of a slide
+            let time = elapsed as f64 / (sidebar_mode::SLIDE_MS * MICROSECONDS_PER_MS) as f64;
+            let gone = sidebar_mode::spline(sidebar_mode::SLIDE_SPLINE, time);
+            window.pane_away.set(from + (target - from) * gone);
+            window.over.queue_allocate();
+            if time < 1.0 {
+                return glib::ControlFlow::Continue;
+            }
+            column.set_visible(shown);
+            glib::ControlFlow::Break
+        });
     }
 
     // ── Tabs ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -992,6 +1139,7 @@ impl Window {
             }
             Change::Options => self.options_changed(),
             Change::Look => self.mica.look_changed(),
+            Change::Sidebar => self.place_docked_sidebar(),
         }
     }
 
@@ -1792,17 +1940,7 @@ impl Window {
             }
         });
         self.add_action("toggle-theme", |w| w.services.toggle_palette());
-        self.add_action("toggle-sidebar", |w| {
-            if let Some(sidebar) = w.sidebar.borrow().as_ref() {
-                let shown = !sidebar.widget.is_visible();
-                if w.minimal.get() {
-                    w.show_sidebar(shown);
-                } else {
-                    w.sidebar_shown.set(shown);
-                    sidebar.widget.set_visible(shown);
-                }
-            }
-        });
+        self.add_action("toggle-sidebar", |w| w.toggle_sidebar());
         self.add_action("open-terminal", |w| w.open_terminal());
         self.add_action("context-menu", |w| {
             // a sidebar item or a card of Home with the keyboard has its own menu
@@ -2214,6 +2352,10 @@ fn ring_for_keys_only(window: &gtk::ApplicationWindow) {
 
 /// The class of the sidebar shown over the content.
 const FLOATING: &str = "explorer-sidebar-floating";
+/// GTK's paned takes a drag of its handle this far beside it (`gtkpaned.c`'s `HANDLE_EXTRA_SIZE`): a double click
+/// there is on the divider too.
+const DIVIDER_GRIP: f64 = 6.0;
+const MICROSECONDS_PER_MS: i64 = 1000;
 
 impl sidebar::Host for Window {
     fn dropped(&self, files: Vec<String>, destination: String, effect: neodesk_explorer_core::drop::Effect) {
@@ -2221,12 +2363,10 @@ impl sidebar::Host for Window {
     }
 
     fn open_settings(&self) {
-        self.sidebar_used();
         self.add_tab(Place::Settings, true);
     }
 
     fn open(&self, place: Place, new_tab: bool) {
-        self.sidebar_used();
         if new_tab {
             self.add_tab(place, false);
         } else if let Some(tab) = self.tab() {
@@ -2235,7 +2375,6 @@ impl sidebar::Host for Window {
     }
 
     fn open_file(&self, uri: &str) {
-        self.sidebar_used();
         Window::open_file(self, uri);
     }
 

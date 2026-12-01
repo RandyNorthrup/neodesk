@@ -945,6 +945,7 @@
   --nav-button-radius: var(--ControlCornerRadius);
   --nav-button-width: 36px;
   --nav-buttons-spacing: 4px;
+  --nav-pane-toggle-icon-size: 14px;
   --omnibar-background: var(--ControlFillColorDefaultBrush);
   --omnibar-border-colour: var(--CircleElevationBorderBrush);
   --omnibar-border-width: var(--OmnibarBorderThicknessUnfocused);
@@ -1011,6 +1012,12 @@
   --properties-swatch-stroke: var(--TextControlElevationBorderBrush);
   --properties-title-height: 36px;
   --sidebar-content-margin: 0 8px 0 2px;
+  --sidebar-floating-border-colour: var(--CardStrokeColorDefaultBrush);
+  --sidebar-floating-border-width: 1px 1px 1px 1px;
+  --sidebar-floating-items-margin: 0 0 0 0;
+  --sidebar-floating-margin: 0 2px 8px 8px;
+  --sidebar-floating-radius: 8px 8px 8px 8px;
+  --sidebar-floating-scroller-padding: 2px 0 0 0;
   --sidebar-footer-divider-colour: var(--ControlStrokeColorDefaultBrush);
   --sidebar-footer-divider-margin: 0 4px 0 4px;
   --sidebar-footer-padding: 2px 0 2px 0;
@@ -1026,6 +1033,8 @@
   --sidebar-item-border-width: 1px 1px 1px 1px;
   --sidebar-item-chevron-foreground: var(--TextFillColorSecondaryBrush);
   --sidebar-item-chevron-size: 10px;
+  --sidebar-item-compact-icon-margin: 0 0 0 8px;
+  --sidebar-item-compact-max-width: 48px;
   --sidebar-item-decorator-width: 28px;
   --sidebar-item-height: 32px;
   --sidebar-item-icon-margin: 0 0 0 4px;
@@ -1041,6 +1050,8 @@
   --sidebar-item-radius: var(--ControlCornerRadius);
   --sidebar-items-margin: 0 4px 16px 4px;
   --sidebar-max-width: 480px;
+  --sidebar-minimal-background: var(--AcrylicBackgroundFillColorDefaultBrush);
+  --sidebar-minimal-width: var(--SidebarOpenPaneLength);
   --sidebar-resizer-margin: 60px 0 40px 0;
   --sidebar-resizer-min-width: 4px;
   --sidebar-resizer-radius: 2px 2px 2px 2px;
@@ -2086,6 +2097,7 @@
   --nav-button-radius: var(--ControlCornerRadius);
   --nav-button-width: 36px;
   --nav-buttons-spacing: 4px;
+  --nav-pane-toggle-icon-size: 14px;
   --omnibar-background: var(--ControlFillColorDefaultBrush);
   --omnibar-border-colour: var(--CircleElevationBorderBrush);
   --omnibar-border-width: var(--OmnibarBorderThicknessUnfocused);
@@ -2152,6 +2164,12 @@
   --properties-swatch-stroke: var(--TextControlElevationBorderBrush);
   --properties-title-height: 36px;
   --sidebar-content-margin: 0 8px 0 2px;
+  --sidebar-floating-border-colour: var(--CardStrokeColorDefaultBrush);
+  --sidebar-floating-border-width: 1px 1px 1px 1px;
+  --sidebar-floating-items-margin: 0 0 0 0;
+  --sidebar-floating-margin: 0 2px 8px 8px;
+  --sidebar-floating-radius: 8px 8px 8px 8px;
+  --sidebar-floating-scroller-padding: 2px 0 0 0;
   --sidebar-footer-divider-colour: var(--ControlStrokeColorDefaultBrush);
   --sidebar-footer-divider-margin: 0 4px 0 4px;
   --sidebar-footer-padding: 2px 0 2px 0;
@@ -2167,6 +2185,8 @@
   --sidebar-item-border-width: 1px 1px 1px 1px;
   --sidebar-item-chevron-foreground: var(--TextFillColorSecondaryBrush);
   --sidebar-item-chevron-size: 10px;
+  --sidebar-item-compact-icon-margin: 0 0 0 8px;
+  --sidebar-item-compact-max-width: 48px;
   --sidebar-item-decorator-width: 28px;
   --sidebar-item-height: 32px;
   --sidebar-item-icon-margin: 0 0 0 4px;
@@ -2182,6 +2202,8 @@
   --sidebar-item-radius: var(--ControlCornerRadius);
   --sidebar-items-margin: 0 4px 16px 4px;
   --sidebar-max-width: 480px;
+  --sidebar-minimal-background: var(--AcrylicBackgroundFillColorDefaultBrush);
+  --sidebar-minimal-width: var(--SidebarOpenPaneLength);
   --sidebar-resizer-margin: 60px 0 40px 0;
   --sidebar-resizer-min-width: 4px;
   --sidebar-resizer-radius: 2px 2px 2px 2px;

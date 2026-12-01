@@ -42,6 +42,8 @@ pub enum Change {
     Options,
     /// NeoDesk's look that File Explorer takes: its theme's accent (Q3) and the wallpaper (Q4).
     Look,
+    /// The sidebar beside the content shows names or only icons (`sidebar_expanded`, SB-02).
+    Sidebar,
 }
 
 /// What `[explorer] theme` asks for (SET-APP-01, THEME-02, Q2).
@@ -307,6 +309,11 @@ impl Services {
         the_rest.0.original_path_column_width = now.original_path_column_width;
         the_rest.0.path_column_width = now.path_column_width;
         the_rest.0.column_order.clone_from(&now.column_order);
+        // nor does the sidebar made compact or expanded: only the sidebars change
+        the_rest.0.sidebar_expanded = now.sidebar_expanded;
+        if before.sidebar_expanded != now.sidebar_expanded {
+            self.notify(Change::Sidebar);
+        }
         if sized(before) != sized(now) {
             self.notify(Change::Size);
         }

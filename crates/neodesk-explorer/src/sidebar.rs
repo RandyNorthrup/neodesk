@@ -5,15 +5,19 @@
 //! `SidebarViewModel`: Home, then the Pinned section (pinned folders, then the Recycle Bin, as Files pins it on
 //! first run), Favorites (pinned files), and Drives with their letters. Section headers fold their section.
 //!
+//! Compact (SB-02, `SidebarDisplayMode.Compact`): only the top items, Home and the sections' headers, each its icon
+//! alone with its name as its tooltip (`SidebarStyles.xaml`'s `Compact` state, `FlatTree.CollectVisibleSubtree`); a
+//! section does not fold then, and a click on its header opens a flyout beside it with the section's items at full
+//! size (`SidebarItem.Clicked`, `ChildrenFlyout`), which closes once one of them is where the window is.
+//!
 //! Files pins the Recycle Bin into Quick access on first run; here it is shown at the end of Pinned without being
 //! written into GTK's bookmarks, which other apps' dialogs share (a `trash:///` bookmark there would be a surprise).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
-use gtk::gio;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 use neodesk_explorer_core::address::{Place, TRASH_URI};
 use neodesk_explorer_core::drop::{self, Decision, Effect};
 
@@ -97,9 +101,26 @@ thread_local! {
     static MOVING_PIN: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// One item of a section (`Item.Children`): what it is and how it is shown.
+#[derive(Clone)]
+struct Child {
+    entry: Entry,
+    icon: gio::Icon,
+    name: String,
+    tooltip: Option<String>,
+}
+
+/// A section shown: its name, picture and items.
+struct Section {
+    name: &'static str,
+    icon: &'static str,
+    children: Vec<Child>,
+}
+
 /// The sidebar.
 pub struct Sidebar {
-    /// The scrolled list and the footer below it.
+    /// The sidebar's column (`PaneColumnDefinition`): what the window puts beside the content or over it, holding
+    /// the pane (`PaneColumnGrid`): the scrolled list and the footer below it.
     pub widget: gtk::Box,
     list: gtk::ListBox,
     entries: RefCell<Vec<Option<Entry>>>,
@@ -112,6 +133,15 @@ pub struct Sidebar {
     room: Cell<(i32, bool)>,
     /// Dragged items held over an item open it after a while (`HoverToOpenTimespan`).
     hover: crate::dnd::Hover,
+    /// Only the icons of the top items (`SidebarDisplayMode.Compact`).
+    compact: Cell<bool>,
+    /// The shown sections' items, for a compact header's flyout and for marking a header whose item is current.
+    sections: RefCell<Vec<(&'static str, Vec<Child>)>>,
+    /// The footer's Settings item's columns before the icon and its name: hidden while compact.
+    footer_parts: [gtk::Widget; 2],
+    /// A compact header's flyout while it is open, and the section it shows.
+    flyout: RefCell<Option<(gtk::Popover, &'static str)>>,
+    host: Weak<dyn Host>,
 }
 
 /// `MainPage.xaml.cs`' `SidebarWidthStates`: the empty sidebar's picture is 200 high above 360 wide, 100 above 280, else
@@ -129,6 +159,9 @@ const FAVORITES_ICON: &str = "explorer-section-favorites";
 
 /// The class of the item that is where the window is.
 const CURRENT: &str = "explorer-current";
+/// The column's class while compact, and a compact item's (`SidebarStyles.xaml`'s `Compact` state).
+const COMPACT: &str = "explorer-sidebar-compact";
+const COMPACT_ITEM: &str = "explorer-sidebar-compact-item";
 
 /// A pointer position as a widget coordinate.
 #[allow(clippy::cast_possible_truncation)] // widget coordinates are far inside i32
@@ -167,12 +200,48 @@ fn row(icon: &gio::Icon, name: &str, tooltip: Option<&str>, depth: i32) -> gtk::
     row
 }
 
+/// A compact item: its icon alone, its name the tooltip (`UpdateElementToolTip`: the name, when it is hidden).
+fn compact_row(icon: &gio::Icon, name: &str) -> gtk::ListBoxRow {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    content.add_css_class("explorer-sidebar-item");
+    content.add_css_class(COMPACT_ITEM);
+    let image = gtk::Image::from_gicon(icon);
+    image.set_pixel_size(ICON);
+    content.append(&image);
+    let row = gtk::ListBoxRow::builder().child(&content).build();
+    row.set_tooltip_text(Some(name));
+    row.update_property(&[gtk::accessible::Property::Label(name)]);
+    row
+}
+
+/// Open what `entry` is (in a new tab when asked).
+fn open_entry(entry: Entry, host: &dyn Host, new_tab: bool) {
+    match entry {
+        Entry::Home => host.open(Place::Home, new_tab),
+        Entry::Pinned(uri) => host.open(Place::Folder(uri), new_tab),
+        Entry::RecycleBin => host.open(Place::Folder(TRASH_URI.to_owned()), new_tab),
+        Entry::Favorite(uri) => host.open_file(&uri),
+        Entry::Drive(index) => host.mount_drive(index, new_tab),
+        Entry::Section(_) => {}
+    }
+}
+
+/// Ctrl is held (a click opens in a new tab).
+fn ctrl_held(widget: &gtk::Widget) -> bool {
+    widget
+        .display()
+        .default_seat()
+        .and_then(|seat| seat.keyboard())
+        .is_some_and(|keyboard| keyboard.modifier_state().contains(gtk::gdk::ModifierType::CONTROL_MASK))
+}
+
 fn themed(names: &[&str]) -> gio::Icon {
     gio::ThemedIcon::from_names(names).upcast()
 }
 
-/// The footer (`MainPage.xaml`'s `SidebarView.Footer`): a line, then Settings.
-fn footer<H: Host>(host: &Rc<H>) -> gtk::Box {
+/// The footer (`MainPage.xaml`'s `SidebarView.Footer`): a line, then Settings; and the Settings item's columns before
+/// its icon and its name, which a compact sidebar hides.
+fn footer<H: Host>(host: &Rc<H>) -> (gtk::Box, [gtk::Widget; 2]) {
     let footer = gtk::Box::new(gtk::Orientation::Vertical, 0);
     footer.add_css_class("explorer-sidebar-footer");
     let line = gtk::Separator::new(gtk::Orientation::Horizontal);
@@ -182,7 +251,11 @@ fn footer<H: Host>(host: &Rc<H>) -> gtk::Box {
     list.add_css_class("explorer-sidebar");
     list.set_selection_mode(gtk::SelectionMode::None);
     let icon = gio::ThemedIcon::new(&icons::name("Settings")).upcast();
-    list.append(&row(&icon, strings::SETTINGS, None, 0));
+    let settings = row(&icon, strings::SETTINGS, None, 0);
+    let content = settings.child();
+    let lead = content.as_ref().and_then(gtk::Widget::first_child);
+    let name = content.as_ref().and_then(gtk::Widget::last_child);
+    list.append(&settings);
     let weak = Rc::downgrade(host);
     list.connect_row_activated(move |_, _| {
         if let Some(host) = weak.upgrade() {
@@ -190,7 +263,9 @@ fn footer<H: Host>(host: &Rc<H>) -> gtk::Box {
         }
     });
     footer.append(&list);
-    footer
+    let parts =
+        [lead, name].map(|part| part.unwrap_or_else(|| gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast()));
+    (footer, parts)
 }
 
 /// A section's header: its chevron (right, down when open: `ExpandCollapseChevron`), picture (Files'
@@ -248,10 +323,16 @@ impl Sidebar {
             .vexpand(true)
             .child(&content)
             .build();
+        let pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pane.add_css_class("explorer-sidebar-pane");
+        pane.set_hexpand(true);
+        pane.append(&scroller);
+        let (footer, footer_parts) = footer(host);
+        pane.append(&footer);
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        widget.add_css_class("explorer-sidebar-pane");
-        widget.append(&scroller);
-        widget.append(&footer(host));
+        widget.add_css_class("explorer-sidebar-column");
+        widget.append(&pane);
+        let host_dyn: Rc<dyn Host> = Rc::clone(host) as Rc<dyn Host>;
         let sidebar = Rc::new(Self {
             widget,
             list,
@@ -262,6 +343,11 @@ impl Sidebar {
             empty_picture,
             room: Cell::new((0, true)),
             hover: crate::dnd::Hover::default(),
+            compact: Cell::new(false),
+            sections: RefCell::default(),
+            footer_parts,
+            flyout: RefCell::default(),
+            host: Rc::downgrade(&host_dyn),
         });
         let (weak, host_weak) = (Rc::downgrade(&sidebar), Rc::downgrade(host));
         sidebar.list.connect_row_activated(move |_, row| {
@@ -480,6 +566,12 @@ impl Sidebar {
     fn activated(&self, row: &gtk::ListBoxRow, host: &dyn Host, new_tab: bool) {
         let index = usize::try_from(row.index()).unwrap_or(usize::MAX);
         let Some(Some(entry)) = self.entries.borrow().get(index).cloned() else { return };
+        if let Entry::Section(name) = entry
+            && self.compact.get()
+        {
+            self.open_flyout(row, name); // `CollapseEnabled` is false: its items are shown beside it
+            return;
+        }
         if let Entry::Section(name) = entry {
             // fold or open it, in every window and for the next start (`Is*SectionExpanded`)
             let services = self.services.borrow().clone(); // not borrowed while every sidebar is made again
@@ -489,28 +581,76 @@ impl Sidebar {
             }
             return;
         }
-        let new_tab = new_tab || self.ctrl_held();
-        match entry {
-            Entry::Home => host.open(Place::Home, new_tab),
-            Entry::Pinned(uri) => host.open(Place::Folder(uri), new_tab),
-            Entry::RecycleBin => host.open(Place::Folder(TRASH_URI.to_owned()), new_tab),
-            Entry::Favorite(uri) => host.open_file(&uri),
-            Entry::Drive(index) => host.mount_drive(index, new_tab),
-            Entry::Section(_) => {}
-        }
+        open_entry(entry, host, new_tab || ctrl_held(self.list.upcast_ref()));
     }
 
-    fn ctrl_held(&self) -> bool {
-        self.list
-            .display()
-            .default_seat()
-            .and_then(|seat| seat.keyboard())
-            .is_some_and(|keyboard| keyboard.modifier_state().contains(gtk::gdk::ModifierType::CONTROL_MASK))
+    /// The sections shown (`Show*Section`), each with its items (whether it is folded or not).
+    fn shown_sections(services: &Services) -> Vec<Section> {
+        let hidden = services.sections.borrow().1.clone();
+        let shown = |name: &str| !hidden.contains(&name);
+        let mut sections = Vec::new();
+        if shown(strings::PINNED) {
+            let mut children = Vec::new();
+            for pin in services.pins.folders().unwrap_or_default() {
+                let file = gio::File::for_uri(&pin.uri);
+                let name = pin.label.clone().unwrap_or_else(|| {
+                    file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned())
+                });
+                let icon = icons::of_folder(&pin.uri);
+                let tooltip = Some(file.parse_name().to_string());
+                children.push(Child { entry: Entry::Pinned(pin.uri), icon, name, tooltip });
+            }
+            if services.pins.recycle_bin_pinned() {
+                let icon = themed(&["user-trash", "user-trash-full"]);
+                let name = strings::RECYCLE_BIN.to_owned();
+                children.push(Child { entry: Entry::RecycleBin, icon, name, tooltip: None });
+            }
+            sections.push(Section { name: strings::PINNED, icon: icons::PINNED, children });
+        }
+        let favorites = services.pins.favorites().unwrap_or_default();
+        if !favorites.is_empty() && shown(strings::FAVORITES) {
+            let children = favorites
+                .into_iter()
+                .map(|uri| {
+                    let file = gio::File::for_uri(&uri);
+                    let name = file.basename().map_or_else(|| uri.clone(), |b| b.to_string_lossy().into_owned());
+                    let icon = file
+                        .query_info("standard::icon", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
+                        .ok()
+                        .and_then(|i| i.icon())
+                        .unwrap_or_else(|| themed(&["text-x-generic"]));
+                    let tooltip = Some(file.parse_name().to_string());
+                    Child { entry: Entry::Favorite(uri), icon, name, tooltip }
+                })
+                .collect();
+            sections.push(Section { name: strings::FAVORITES, icon: FAVORITES_ICON, children });
+        }
+        if shown(strings::DRIVES) {
+            let children = services
+                .drives
+                .borrow()
+                .iter()
+                .enumerate()
+                .map(|(index, drive)| {
+                    let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
+                    names.push("drive-harddisk");
+                    Child {
+                        entry: Entry::Drive(index),
+                        icon: themed(&names),
+                        name: drive.display_name(),
+                        tooltip: None,
+                    }
+                })
+                .collect();
+            sections.push(Section { name: strings::DRIVES, icon: icons::DRIVES, children });
+        }
+        sections
     }
 
     /// Fill it again from the pins, Favorites and drives.
     pub fn rebuild(&self, services: &Rc<Services>) {
         self.services.replace(Some(Rc::clone(services)));
+        self.close_flyout(); // its header is made again
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
         }
@@ -519,71 +659,143 @@ impl Sidebar {
             self.list.append(&row);
             entries.push(entry);
         };
-        add(row(&themed(&[icons::HOME]), strings::HOME, None, 0), Some(Entry::Home));
-        let (folded, hidden) = services.sections.borrow().clone();
-        let folded: HashSet<&str> = folded.into_iter().chain(hidden.iter().copied()).collect();
-        let shown = |name: &str| !hidden.contains(&name);
-        // a section follows an open one when the section above it is shown and open
+        let compact = self.compact.get();
+        let home = themed(&[icons::HOME]);
+        if compact {
+            add(compact_row(&home, strings::HOME), Some(Entry::Home));
+        } else {
+            add(row(&home, strings::HOME, None, 0), Some(Entry::Home));
+        }
+        let sections = Self::shown_sections(services);
+        let folded = services.sections.borrow().0.clone();
+        // a section follows an open one when the section above it is shown and open (not while compact)
         let mut above_open = false;
-        if shown(strings::PINNED) {
-            add(
-                header(icons::PINNED, strings::PINNED, folded.contains(strings::PINNED), false),
-                Some(Entry::Section(strings::PINNED)),
-            );
-            above_open = !folded.contains(strings::PINNED);
-        }
-        if !folded.contains(strings::PINNED) {
-            for pin in services.pins.folders().unwrap_or_default() {
-                let file = gio::File::for_uri(&pin.uri);
-                let name = pin.label.clone().unwrap_or_else(|| {
-                    file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned())
-                });
-                let icon = icons::of_folder(&pin.uri);
-                add(row(&icon, &name, Some(&file.parse_name()), 1), Some(Entry::Pinned(pin.uri)));
+        for section in &sections {
+            let entry = Some(Entry::Section(section.name));
+            if compact {
+                let picture = gio::ThemedIcon::new(section.icon).upcast();
+                let header = compact_row(&picture, section.name);
+                header.update_property(&[gtk::accessible::Property::HasPopup(true)]);
+                add(header, entry);
+                continue;
             }
-            if services.pins.recycle_bin_pinned() {
-                let bin = row(&themed(&["user-trash", "user-trash-full"]), strings::RECYCLE_BIN, None, 1);
-                add(bin, Some(Entry::RecycleBin));
-            }
-        }
-        let favorites = services.pins.favorites().unwrap_or_default();
-        if !favorites.is_empty() && shown(strings::FAVORITES) {
-            add(
-                header(FAVORITES_ICON, strings::FAVORITES, folded.contains(strings::FAVORITES), above_open),
-                Some(Entry::Section(strings::FAVORITES)),
-            );
-            above_open = !folded.contains(strings::FAVORITES);
-            if !folded.contains(strings::FAVORITES) {
-                for uri in favorites.clone() {
-                    let file = gio::File::for_uri(&uri);
-                    let name = file.basename().map_or_else(|| uri.clone(), |b| b.to_string_lossy().into_owned());
-                    let icon = file
-                        .query_info("standard::icon", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
-                        .ok()
-                        .and_then(|i| i.icon())
-                        .unwrap_or_else(|| themed(&["text-x-generic"]));
-                    add(row(&icon, &name, Some(&file.parse_name()), 1), Some(Entry::Favorite(uri)));
+            let is_folded = folded.contains(&section.name);
+            add(header(section.icon, section.name, is_folded, above_open), entry);
+            above_open = !is_folded;
+            if !is_folded {
+                for child in &section.children {
+                    let item = row(&child.icon, &child.name, child.tooltip.as_deref(), 1);
+                    add(item, Some(child.entry.clone()));
                 }
             }
         }
-        if shown(strings::DRIVES) {
-            add(
-                header(icons::DRIVES, strings::DRIVES, folded.contains(strings::DRIVES), above_open),
-                Some(Entry::Section(strings::DRIVES)),
-            );
-        }
-        if !folded.contains(strings::DRIVES) {
-            for (index, drive) in services.drives.borrow().iter().enumerate() {
-                let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
-                names.push("drive-harddisk");
-                add(row(&themed(&names), &drive.display_name(), None, 1), Some(Entry::Drive(index)));
-            }
-        }
         self.entries.replace(entries);
+        self.sections.replace(sections.into_iter().map(|s| (s.name, s.children)).collect());
         self.mark();
-        // SidebarViewModel.AreSectionsHidden: every section hidden
-        self.empty.set_visible([strings::PINNED, strings::FAVORITES, strings::DRIVES].iter().all(|s| !shown(s)));
+        // SidebarViewModel.AreSectionsHidden: every section hidden, and not compact
+        let hidden = services.sections.borrow().1.clone();
+        let all_hidden = [strings::PINNED, strings::FAVORITES, strings::DRIVES].iter().all(|s| hidden.contains(s));
+        self.empty.set_visible(all_hidden && !compact);
         self.show_empty_picture();
+    }
+
+    /// Show only the top items' icons (`SidebarDisplayMode.Compact`), or everything.
+    pub fn set_compact(&self, compact: bool) {
+        if self.compact.replace(compact) == compact {
+            return;
+        }
+        if compact {
+            self.widget.add_css_class(COMPACT);
+        } else {
+            self.widget.remove_css_class(COMPACT);
+        }
+        for part in &self.footer_parts {
+            part.set_visible(!compact);
+        }
+        self.footer_parts[1].parent().and_then(|content| content.parent()).inspect(|settings| {
+            settings.set_tooltip_text(compact.then_some(strings::SETTINGS));
+        });
+        let services = self.services.borrow().clone();
+        if let Some(services) = services {
+            self.rebuild(&services);
+        }
+    }
+
+    /// The flyout of the compact section `name`, beside its header `row`: the section's items at full size.
+    fn open_flyout(&self, header: &gtk::ListBoxRow, name: &'static str) {
+        self.close_flyout();
+        let children: Vec<Child> =
+            self.sections.borrow().iter().find(|(n, _)| *n == name).map(|(_, c)| c.clone()).unwrap_or_default();
+        if children.is_empty() {
+            return; // `SetFlyoutOpen` needs children
+        }
+        let list = gtk::ListBox::new();
+        list.add_css_class("explorer-sidebar");
+        list.set_selection_mode(gtk::SelectionMode::None);
+        list.update_property(&[gtk::accessible::Property::Label(name)]);
+        let current = self.current_entry();
+        for child in &children {
+            let item = row(&child.icon, &child.name, child.tooltip.as_deref(), 0);
+            let is_current = current.as_ref() == Some(&child.entry);
+            if is_current {
+                item.add_css_class(CURRENT);
+            }
+            item.update_state(&[gtk::accessible::State::Selected(Some(is_current))]);
+            list.append(&item);
+        }
+        let entries = Rc::new(children.into_iter().map(|c| c.entry).collect::<Vec<_>>());
+        let entry_at = {
+            let entries = Rc::clone(&entries);
+            move |row: &gtk::ListBoxRow| usize::try_from(row.index()).ok().and_then(|i| entries.get(i).cloned())
+        };
+        let host = self.host.clone();
+        let open = {
+            let (host, entry_at) = (host.clone(), entry_at.clone());
+            let list_weak = list.downgrade();
+            move |row: &gtk::ListBoxRow, new_tab: bool| {
+                let (Some(host), Some(entry)) = (host.upgrade(), entry_at(row)) else { return };
+                let ctrl = list_weak.upgrade().is_some_and(|l| ctrl_held(l.upcast_ref()));
+                open_entry(entry, &*host, new_tab || ctrl);
+            }
+        };
+        let activate = open.clone();
+        list.connect_row_activated(move |_, row| activate(row, false));
+        let middle = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_MIDDLE).build();
+        let (in_new_tab, list_weak) = (open, list.downgrade());
+        middle.connect_pressed(move |gesture, _, _, y| {
+            if let Some(row) = list_weak.upgrade().and_then(|l| l.row_at_y(px(y))) {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                in_new_tab(&row, true);
+            }
+        });
+        list.add_controller(middle);
+        let secondary = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+        let list_weak = list.downgrade();
+        secondary.connect_pressed(move |gesture, _, x, y| {
+            let Some(list) = list_weak.upgrade() else { return };
+            let (Some(host), Some(row)) = (host.upgrade(), list.row_at_y(px(y))) else { return };
+            if let Some(entry) = entry_at(&row) {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                host.entry_menu(&entry, list.upcast_ref(), x, y);
+            }
+        });
+        list.add_controller(secondary);
+        let popover = gtk::Popover::builder().child(&list).has_arrow(false).position(gtk::PositionType::Right).build();
+        popover.add_css_class("explorer-sidebar-flyout");
+        popover.set_parent(header);
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent()); // after GTK is done closing it
+        });
+        popover.popup();
+        self.flyout.replace(Some((popover, name)));
+    }
+
+    /// Close the compact header's flyout, if one is open.
+    fn close_flyout(&self) {
+        if let Some((popover, _)) = self.flyout.take() {
+            popover.popdown();
+        }
     }
 
     /// The sidebar is `width` wide in a window `height` high: the empty sidebar's picture follows.
@@ -605,22 +817,43 @@ impl Sidebar {
         self.empty_picture.set_visible(tall);
     }
 
-    /// Show `place` as the current item.
+    /// Show `place` as the current item; a flyout showing it closes (`ReevaluateSelection`).
     pub fn select(&self, place: &Place) {
         self.place.replace(Some(place.clone()));
         self.mark();
+        let current = self.current_entry();
+        let shown_there = self.flyout.borrow().as_ref().is_some_and(|(_, name)| {
+            self.sections
+                .borrow()
+                .iter()
+                .any(|(n, children)| n == name && children.iter().any(|c| Some(&c.entry) == current.as_ref()))
+        });
+        if shown_there {
+            self.close_flyout();
+        }
     }
 
-    /// Mark the item that is the shown place, and only that.
-    fn mark(&self) {
-        let wanted = match self.place.borrow().as_ref() {
+    /// The item that is the shown place, if it has one.
+    fn current_entry(&self) -> Option<Entry> {
+        match self.place.borrow().as_ref() {
             Some(Place::Home) => Some(Entry::Home),
             Some(p) if p.is_trash() => Some(Entry::RecycleBin),
             Some(Place::Folder(uri)) => Some(Entry::Pinned(uri.clone())),
             Some(Place::Search { .. } | Place::Settings) | None => None,
-        };
+        }
+    }
+
+    /// Mark the item that is the shown place, and only that; when it is not shown (its section is folded, or the
+    /// sidebar is compact) its section's header is marked (`ShouldShowSelectionIndicator`: a child selected).
+    fn mark(&self) {
+        let wanted = self.current_entry();
         let entries = self.entries.borrow();
-        let current = wanted.and_then(|w| entries.iter().position(|e| e.as_ref() == Some(&w)));
+        let section = |w: &Entry| {
+            let sections = self.sections.borrow();
+            let name = sections.iter().find(|(_, children)| children.iter().any(|c| c.entry == *w)).map(|(n, _)| *n)?;
+            entries.iter().position(|e| *e == Some(Entry::Section(name)))
+        };
+        let current = wanted.and_then(|w| entries.iter().position(|e| e.as_ref() == Some(&w)).or_else(|| section(&w)));
         for index in 0..entries.len() {
             let Some(row) = i32::try_from(index).ok().and_then(|i| self.list.row_at_index(i)) else { continue };
             let is_current = current == Some(index);

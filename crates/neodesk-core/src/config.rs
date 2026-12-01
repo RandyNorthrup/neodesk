@@ -539,6 +539,8 @@ section! {
         pinned_section_expanded: bool = true, Kind::Bool, "The Pinned section is open in File Explorer's sidebar";
         favorites_section_expanded: bool = true, Kind::Bool, "The Favorites section is open in File Explorer's sidebar";
         drives_section_expanded: bool = true, Kind::Bool, "The Drives section is open in File Explorer's sidebar";
+        sidebar_expanded: bool = true, Kind::Bool,
+            "File Explorer's sidebar shows names; false: only icons (Files' compact sidebar)";
         status_bar_item_count: String = s("total"), Kind::Str(Some(ITEM_COUNT_FORMATS)),
             "What File Explorer's status bar counts: all items, or files and folders";
         open_tab_in_existing_window: bool = true, Kind::Bool,

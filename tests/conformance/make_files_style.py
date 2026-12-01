@@ -406,6 +406,9 @@ TOOLBAR_BUTTON = "ToolbarButton.xaml::DefaultToolbarButtonStyle"
 OMNIBAR_MODE = "Omnibar.xaml::DefaultOmnibarModeStyle @"
 BREADCRUMB_ITEM = "BreadcrumbBar.xaml::DefaultBreadcrumbBarItemStyle @"
 NAV_BUTTON = "themeresources::DefaultButtonStyle @ files:src/Files.App/UserControls/NavigationToolbar.xaml"
+# SidebarView.xaml's visual state groups (DisplayModes, PaneChromeStates) and a state's setters
+SIDEBAR_MODES = "path:SidebarView.xaml#/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup"
+SETTER = "VisualState.Setters[1]/Setter"
 NAV_GRID = "path:/UserControl[1]/Grid[1]"
 TOOLBAR_ROOT = "path:/UserControl[1]/Grid[1]"
 DETAILS_HEADER = "name:HeaderGrid"
@@ -504,6 +507,7 @@ ELEMENTS: dict[str, Pick] = {
     "nav-bar-padding": Pick(NAV_GRID, "Padding", "NavigationToolbar"),
     "nav-bar-spacing": Pick(NAV_GRID, "ColumnSpacing", "NavigationToolbar"),
     "nav-buttons-spacing": Pick("path:/UserControl[1]/Grid[1]/StackPanel[1]", "Spacing", "NavigationToolbar"),
+    "nav-pane-toggle-icon-size": Pick("path:/ToggleButton[1]/AnimatedIcon[1]", "Width", "NavigationToolbar"),
     "nav-button-width": Pick("name:Back", "Width", "NavigationToolbar"),
     "nav-button-height": Pick("name:Back", "Height", "NavigationToolbar"),
     "nav-button-radius": Pick("name:Back", "CornerRadius", "NavigationToolbar"),
@@ -636,6 +640,33 @@ ELEMENTS: dict[str, Pick] = {
     ),
     "sidebar-item-indicator-opacity-selected": Pick(
         f"state:{SIDEBAR_ITEM}|SelectionStates/Selected", "SelectionIndicator.Opacity"
+    ),
+    # SidebarView's display modes (SB-02): a compact item, Minimal's pane over the content, the floating pane's chrome
+    "sidebar-item-compact-max-width": Pick(f"state:{SIDEBAR_ITEM}|DisplayModes/Compact", "RootPanel.MaxWidth"),
+    "sidebar-item-compact-icon-margin": Pick(f"state:{SIDEBAR_ITEM}|DisplayModes/Compact", "IconPresenter.Margin"),
+    "sidebar-minimal-width": Pick(
+        f"{SIDEBAR_MODES}[1]/VisualState[4]/{SETTER}[1]", "PaneColumnDefinition.Width", "Sidebar"
+    ),
+    "sidebar-minimal-background": Pick(
+        f"{SIDEBAR_MODES}[1]/VisualState[4]/{SETTER}[2]", "PaneColumnGrid.Background", "Sidebar"
+    ),
+    "sidebar-floating-margin": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[2]", "PaneColumnGrid.Margin", "Sidebar"
+    ),
+    "sidebar-floating-border-colour": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[3]", "PaneColumnGrid.BorderBrush", "Sidebar"
+    ),
+    "sidebar-floating-border-width": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[4]", "PaneColumnGrid.BorderThickness", "Sidebar"
+    ),
+    "sidebar-floating-radius": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[5]", "PaneColumnGrid.CornerRadius", "Sidebar"
+    ),
+    "sidebar-floating-scroller-padding": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[6]", "MenuItemHostScrollViewer.Padding", "Sidebar"
+    ),
+    "sidebar-floating-items-margin": Pick(
+        f"{SIDEBAR_MODES}[2]/VisualState[3]/{SETTER}[7]", "MenuItemsHost.Margin", "Sidebar"
     ),
     # DetailsLayoutPage
     "details-list-padding": Pick("name:FileList", "Padding", "DetailsLayoutPage"),

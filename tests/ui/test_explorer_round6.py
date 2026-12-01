@@ -1,6 +1,7 @@
 """File Explorer's round 6: Details' columns, the status center, Home's card menus, the compact sidebar.
 
-COL-03 (DetailsLayoutPage.xaml's header menu, ResizeColumnToFit, LayoutPreferencesManager.SetDefaultLayoutPreferences).
+COL-03 (DetailsLayoutPage.xaml's header menu, ResizeColumnToFit, LayoutPreferencesManager.SetDefaultLayoutPreferences);
+SB-02 (SidebarView's display modes: SidebarView.xaml(.cs), ToggleSidebarAction, MainPage.xaml's adaptive trigger).
 
 Each scenario runs in the headless test compositor with a private home (tests/ui/explorer_driver.py), driven by the
 test pointer and keyboard; where a widget is on screen comes from the window's own widget boxes.
@@ -8,12 +9,13 @@ test pointer and keyboard; where a widget is on screen comes from the window's o
 
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
 
 from tests.ui.explorer_driver import ROW_ROLES, Explorer, explorer_built, running
-from tests.ui.test_explorer import row, wait_title
+from tests.ui.test_explorer import focused, pinned, row, wait_title
 from tests.ui.test_explorer_look import Box, Screen, origin
 from tests.ui.test_explorer_views import config
 
@@ -34,6 +36,22 @@ WIDTH_SLACK = 1.0
 DIVIDER_IN = 1  # a pointer this far inside a title's end is on its divider (GTK's grip is 4 each side)
 FIT_ALL = "Size all columns to fit"
 SET_DEFAULT = "Set as default"
+# SB-02: Files' sidebar widths. Expanded 240 (OpenPaneLength); Compact 56 + 4 for the floating chrome; the floating
+# pane's margin inside its column (PaneChromeFloating: 8,0,2,8); Minimal's pane 300 (SidebarOpenPaneLength); the
+# flyout of a compact section at least 200 (ChildrenFlyout's MinWidth); a compact item at most 48 (RootPanel.MaxWidth).
+EXPANDED = 240
+COMPACT_COLUMN = 60
+FLOATING_MARGIN = 8 + 2
+MINIMAL_COLUMN = 300
+FLYOUT_LEAST = 200
+COMPACT_ITEM_MOST = 48
+DRAGGED_WIDE = 320  # the divider dragged past 200: Expanded this wide
+DRAGGED_NARROW = 150  # … and below 200: Compact
+NARROW = (560, 700)  # below Files' 641
+WIDE = (1280, 800)
+TOGGLE = "Toggle the sidebar"
+TOGGLE_SIZE = (36.0, 32.0)  # SidebarPaneToggleButton: Width 36, Height 32
+SLIDE_S = 0.35  # the Minimal pane's slide (KeyTime 0:0:0.35)
 
 
 def shoot(explorer: Explorer, name: str) -> None:
@@ -198,3 +216,147 @@ def in_folder(explorer: Explorer, folder: str, item: str) -> None:
     explorer.go(explorer.home / folder)
     wait_title(explorer, folder)
     assert explorer.wait(lambda: row(explorer, item) is not None)
+
+
+def sidebar_boxes(explorer: Explorer) -> tuple[Box | None, Box | None]:
+    """The sidebar's column and its pane, as shown."""
+    screen = Screen(explorer)
+    column = next(iter(screen.many("explorer-sidebar-column")), None)
+    pane = next(iter(screen.many("explorer-sidebar-pane")), None)
+    return column, pane
+
+
+def column_is(explorer: Explorer, width: float) -> bool:
+    column, _ = sidebar_boxes(explorer)
+    return column is not None and abs(column.w - width) <= WIDTH_SLACK
+
+
+def column_at(explorer: Explorer, x: float) -> bool:
+    column, _ = sidebar_boxes(explorer)
+    return column is not None and column.x == x
+
+
+def showing_items(explorer: Explorer) -> set[str]:
+    return {str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "list item"}
+
+
+def expanded_setting(tmp_path: Path) -> str:
+    text = "".join(p.read_text(encoding="utf-8") for p in tmp_path.rglob("config.toml"))
+    found = re.search(r"^sidebar_expanded = (true|false)$", text, re.MULTILINE)
+    return found.group(1) if found else ""
+
+
+def click(explorer: Explorer, box: Box) -> None:
+    explorer.shell.click(*on_screen(explorer, box, box.x + box.w / 2))
+
+
+def label_in(explorer: Explorer, text: str, cls: str) -> Box:
+    """The shown label ``text`` inside the widget of the class ``cls``."""
+    screen = Screen(explorer)
+    outer = screen.one(cls)
+    found = [b for b in screen.below(outer) if b.data["node"] == "label" and b.data["text"] == text]
+    assert found, f"no {text!r} in {cls}"
+    return found[0]
+
+
+def divider(explorer: Explorer) -> tuple[float, float]:
+    """The sidebar's divider on the screen: the column's end, half way down it."""
+    column, _ = sidebar_boxes(explorer)
+    assert column is not None
+    return on_screen(explorer, column, column.right + 1)
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_the_sidebar_is_compact_or_over_a_narrow_window_as_files_shows_it(tmp_path: Path, theme: str) -> None:
+    """SB-02: the sidebar is Expanded, Compact or Files' Minimal pane, as Files shows it.
+
+    Ctrl+B and the divider switch Expanded and Compact (kept); a compact section opens a flyout of its items; below
+    641 the sidebar is the Minimal pane, opened by the toolbar's button over the content, 300 wide.
+    """
+
+    def prepare(home: Path) -> None:
+        pinned(home)
+        config(f'[explorer]\ntheme = "{theme}"\n')(home)
+
+    with running(tmp_path, prepare=prepare) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: column_is(explorer, EXPANDED)), sidebar_boxes(explorer)
+        assert "Music" in showing_items(explorer)
+        # Ctrl+B: Compact, only Home and the sections' headers, each its icon alone; kept for the next start
+        explorer.key("b", "ctrl")
+        assert explorer.wait(lambda: column_is(explorer, COMPACT_COLUMN)), sidebar_boxes(explorer)
+        assert explorer.wait(lambda: expanded_setting(tmp_path) == "false"), "IsSidebarOpen is kept"
+        assert explorer.wait(lambda: {"Home", "Pinned", "Drives"} <= showing_items(explorer))
+        assert "Music" not in showing_items(explorer), "a compact sidebar shows only the top items"
+        screen = Screen(explorer)
+        _, pane = sidebar_boxes(explorer)
+        assert pane is not None
+        assert abs(pane.w - (COMPACT_COLUMN - FLOATING_MARGIN)) <= WIDTH_SLACK, pane
+        items = screen.many("explorer-sidebar-compact-item")
+        assert len(items) >= len({"Home", "Pinned", "Drives"}), items
+        assert all(b.w <= COMPACT_ITEM_MOST for b in items), items
+        assert not [b for b in screen.boxes if b.data["node"] == "label" and b.inside(pane) and b.data["text"]], (
+            "no names in a compact sidebar"
+        )
+        shoot(explorer, f"sb-compact-{theme}")
+        # a section's header opens a flyout beside it with its items at full size; choosing one closes it
+        click(explorer, items[1])  # Home, Pinned, Drives
+        assert explorer.wait(lambda: "Music" in showing_items(explorer)), "the flyout shows the section's items"
+        shoot(explorer, f"sb-flyout-{theme}")
+        screen = Screen(explorer)
+        flyout = next(b for b in screen.below(screen.one("explorer-sidebar-flyout")) if b.data["node"] == "contents")
+        assert flyout.w >= FLYOUT_LEAST, flyout
+        assert flyout.x >= pane.right - WIDTH_SLACK, ("beside the sidebar", flyout, pane)
+        click(explorer, label_in(explorer, "Music", "explorer-sidebar-flyout"))
+        wait_title(explorer, "Music")
+        assert explorer.wait(lambda: "Music" not in showing_items(explorer)), "the flyout closes"
+        marked = [n["name"] for n in explorer.shell.tree() if n["role"] == "list item" and n.get("selected")]
+        assert marked == ["Pinned"], "the header of the current place's section is marked"
+        # a double click on the divider switches Expanded and Compact
+        explorer.shell.double_click(*divider(explorer))
+        assert explorer.wait(lambda: column_is(explorer, EXPANDED)), sidebar_boxes(explorer)
+        assert explorer.wait(lambda: expanded_setting(tmp_path) == "true")
+        explorer.shell.double_click(*divider(explorer))
+        assert explorer.wait(lambda: column_is(explorer, COMPACT_COLUMN)), sidebar_boxes(explorer)
+        # dragged past 200 it is Expanded that wide; below 200, Compact
+        start = divider(explorer)
+        explorer.shell.drag(start, (start[0] + DRAGGED_WIDE - COMPACT_COLUMN, start[1]))
+        assert explorer.wait(lambda: column_is(explorer, DRAGGED_WIDE)), sidebar_boxes(explorer)
+        assert explorer.wait(lambda: expanded_setting(tmp_path) == "true")
+        start = divider(explorer)
+        explorer.shell.drag(start, (start[0] - DRAGGED_WIDE + DRAGGED_NARROW, start[1]))
+        assert explorer.wait(lambda: column_is(explorer, COMPACT_COLUMN)), sidebar_boxes(explorer)
+        assert explorer.wait(lambda: expanded_setting(tmp_path) == "false")
+        # narrow: Minimal, whatever was chosen; Ctrl+B does nothing there, the toolbar's button opens the pane
+        explorer.shell.resize_screen(*NARROW)
+        assert explorer.wait(lambda: explorer.has(TOGGLE, "toggle button"))
+        assert explorer.wait(lambda: sidebar_boxes(explorer) == (None, None)), "the sidebar is closed"
+        explorer.key("b", "ctrl")
+        time.sleep(SLIDE_S)
+        assert sidebar_boxes(explorer) == (None, None), "Ctrl+B is not offered while Minimal"
+        assert expanded_setting(tmp_path) == "false", "nor changes the choice"
+        toggle = Screen(explorer).one("explorer-pane-toggle")
+        assert (toggle.w, toggle.h) == TOGGLE_SIZE, toggle
+        assert explorer.act(TOGGLE, "toggle button")
+        assert explorer.wait(lambda: column_is(explorer, MINIMAL_COLUMN)), sidebar_boxes(explorer)
+        assert explorer.wait(lambda: column_at(explorer, 0)), "slid in to the window's edge"
+        _, pane = sidebar_boxes(explorer)
+        assert pane is not None
+        assert abs(pane.w - (MINIMAL_COLUMN - FLOATING_MARGIN)) <= WIDTH_SLACK, pane
+        assert "Music" in showing_items(explorer), "the Minimal pane is expanded"
+        assert explorer.wait(lambda: focused(explorer)[0] == "list item"), "with the keyboard"
+        shoot(explorer, f"sb-minimal-{theme}")
+        # choosing an item goes there and leaves the pane open; Escape does not close it (only the button and a press
+        # beside it do)
+        click(explorer, label_in(explorer, "Home", "explorer-sidebar-pane"))
+        wait_title(explorer, "Home")
+        explorer.key("Escape")
+        time.sleep(SLIDE_S)
+        assert column_is(explorer, MINIMAL_COLUMN), "the pane is still open"
+        shoot(explorer, f"sb-minimal-after-{theme}")
+        assert explorer.act(TOGGLE, "toggle button")
+        assert explorer.wait(lambda: sidebar_boxes(explorer) == (None, None)), "the button closes it"
+        explorer.shell.resize_screen(*WIDE)
+        assert explorer.wait(lambda: not explorer.has(TOGGLE, "toggle button"))
+        assert explorer.wait(lambda: column_is(explorer, COMPACT_COLUMN)), "the choice is kept"

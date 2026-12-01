@@ -652,6 +652,11 @@
    "size": "16",
    "source": "assets/Folder/SVG/ic_fluent_folder_16_regular.svg"
   },
+  "explorer-glyph-globalnavigation-symbolic.svg": {
+   "role": "globalnavigation",
+   "size": "16",
+   "source": "assets/Line Horizontal 3/SVG/ic_fluent_line_horizontal_3_16_regular.svg"
+  },
   "explorer-glyph-more-symbolic.svg": {
    "role": "more",
    "size": "16",

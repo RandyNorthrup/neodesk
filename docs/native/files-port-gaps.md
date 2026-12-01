@@ -98,6 +98,40 @@ struck):
 - Different from Files: the Icon column is part of the Name cell here, so the icon moves with Name when Name is
   dragged elsewhere; "More" (columns of other properties) is COL-07's, an optional row.
 
+SB-02's work (2026-12-01, agent; tested in the test session, not yet seen on the owner's screen, so nothing above is
+struck):
+
+- Built and tested (`tests/ui/test_explorer_round6.py`, both palettes; `neodesk-explorer-core`'s `sidebar_mode`):
+  Files' three display modes. From 641 px the sidebar is Expanded or Compact as the user chose (`[explorer]
+  sidebar_expanded`, Files' `IsSidebarOpen`); Ctrl+B and a double click on the divider switch them
+  (`ToggleSidebarAction`, `SidebarResizer_DoubleTapped`), the divider dragged below 200 makes it Compact and past 200
+  Expanded at that width, at most 480 (`UpdateDisplayModeForPaneWidth`). Compact is 60 wide (56 and the floating
+  pane's 4) with the floating pane's margin, border and corners; only Home and the sections' headers, each its icon
+  with its name as the tooltip; a header opens a flyout beside it (at least 200 wide, padding 0,4) with the
+  section's items at full size, closed once one of them is where the window is; a section's header is marked when
+  its item is the current place and not shown (compact, or the section folded: `ShouldShowSelectionIndicator`); no
+  empty-sidebar picture. Below 641 the sidebar is Minimal: the toolbar's toggle (36×32, the GlobalNavigationButton
+  glyph 14 wide, checked in the accent while the pane is open) opens the pane over the content, 300 wide
+  (`SidebarOpenPaneLength`), on Acrylic with the floating chrome and a shadow; it slides in and out over 0.35 s on
+  `KeySpline` 0.1,0.9 0.2,1.0, at once when animations are off; it stays open while it is used, and only the button
+  or a press beside it closes it (Escape, choosing an item and Ctrl+B no longer do: Files has none of them; Ctrl+B is
+  disabled while Minimal).
+- Kept different from Files: the opened pane takes the keyboard (Files leaves it on the button), so that it can be
+  used from the keyboard without tabbing through the page (AC-FILES-1-10).
+- Made here: the paned's drag claims each press on the divider, which ends a click gesture's count there, so the
+  second press of a double click is told by GTK's own double-click time and distance (`follow_sidebar_width`).
+- Not built: Files draws the pane as a card on `App.Theme.Sidebar.BackgroundBrush` in every mode, over
+  `LayerOnMicaBaseAltFillColorDefaultBrush` behind the pane and the content (`PaneChromeFloating`, `PaneBackground`);
+  the port's Expanded sidebar has had neither since SB-01, so Compact has the card's margin, border and corners
+  without its background, as Expanded has none; giving both the card is a look change of SB-01's. The content's
+  margins (2,0,8,0 beside the sidebar, 8,0,8,0 while Minimal) are not the port's either. The slides between the
+  docked modes and Minimal as the window crosses 641 (`Compact`/`Expanded` ↔ `MinimalCollapsed`); only the pane's own
+  opening and closing slide. The toggle's animation (`AnimatedGlobalNavigationButtonVisualSource`, a Lottie
+  animation in WinUI's C++ sources, not fetched): the glyph is still. The divider's keys (Space and Enter switch,
+  Left and Right resize, on the focused resizer): GTK's paned takes its handle's keys only after F8, and then its own
+  steps move it through the same 200 rule, without Space and Enter. Dragging items onto a flyout's items. The
+  Expanded width is not kept for the next start (`SidebarWidth`, SB-01's).
+
 The owner's decision on PROP-04/OPS-38 (2026-11-30, from the review of 66a151c): this Mac's disk holds the macOS
 partition (APFS, listed as "35 GB Volume (D:)"), and on a T2 Mac macOS installs the firmware updates, so a drive on
 the running system's physical disk is shown and never formatted nor relabelled. Built and unit-tested (a fake block

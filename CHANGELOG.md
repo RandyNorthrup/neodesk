@@ -129,6 +129,11 @@ All notable changes to NeoDesk are recorded here. The format follows
   all columns to fit" and "Set as default"; a divider is dragged within 50 to 800 px (Name to 1000, paths to 500) and a
   double click on it fits the column by Files' rule; a header is dragged to another place; each folder keeps its own
   columns (or every folder shares the defaults). New `[explorer]` keys keep the defaults (docs/config.md).
+- File Explorer's sidebar shows itself as Files does: Ctrl+B, or a double click on its divider, makes it compact (only
+  Home's and the sections' icons; a section's icon opens a flyout of its items) and expanded again, and so does its
+  divider dragged below or past 200 px; the choice is kept (`[explorer] sidebar_expanded`). In a window narrower than
+  641 px the toolbar's button slides it in over the content, 300 px wide, until the button or a press beside it
+  closes it (Ctrl+B and Escape no longer hide it).
 
 - The dock shows the open apps: pinned apps keep their tiles, every other app with a window gets one at the arc's
   ends while it is open, and every open app carries a running badge. A window a taskbar or an X11 app asks to have

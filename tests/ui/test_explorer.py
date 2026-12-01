@@ -331,7 +331,11 @@ def test_the_file_list_has_the_keyboard_after_going_somewhere(tmp_path: Path, wa
 
 
 def test_the_sidebar_opens_over_a_narrow_window(tmp_path: Path) -> None:
-    """Files' Minimal sidebar (below 641): a button shows it over the content, with the keyboard, until it is used."""
+    """Files' Minimal sidebar (below 641): a button shows it over the content, with the keyboard, until it is closed.
+
+    It stays open while it is used; only the button or a press beside it closes it (no Escape and no Ctrl+B, as in
+    Files' SidebarView and ToggleSidebarAction).
+    """
 
     def sidebar(explorer: Explorer) -> bool:
         return shows(explorer, "explorer-sidebar-floating")
@@ -340,56 +344,54 @@ def test_the_sidebar_opens_over_a_narrow_window(tmp_path: Path) -> None:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert not shows(explorer, "explorer-sidebar-pane")
+        explorer.key("b", "ctrl")
+        time.sleep(FOCUS_SETTLES_S)
+        assert not sidebar(explorer), "Ctrl+B is not offered while the sidebar is Minimal"
         assert explorer.act("Toggle the sidebar")
         assert explorer.wait(lambda: sidebar(explorer)), "the button opens it"
         assert explorer.wait(lambda: focused(explorer)[0] == "list item"), "with the keyboard"
-        for close in ("Escape", "the button", "Ctrl+B"):
-            if close == "Escape":
-                explorer.key("Escape")
-            elif close == "the button":
-                assert explorer.act("Toggle the sidebar")
-            else:
-                explorer.key("b", "ctrl")
-            assert explorer.wait(lambda: not sidebar(explorer)), f"{close} closes it"
-            explorer.key("b", "ctrl")
-            assert explorer.wait(lambda: sidebar(explorer)), "Ctrl+B opens it"
+        explorer.key("Escape")
+        time.sleep(FOCUS_SETTLES_S)
+        assert sidebar(explorer), "Escape does not close it"
+        assert explorer.act("Toggle the sidebar")
+        assert explorer.wait(lambda: not sidebar(explorer)), "the button closes it"
+        assert explorer.act("Toggle the sidebar")
+        assert explorer.wait(lambda: focused(explorer)[0] == "list item")
         for _ in range(MENU_ITEMS):
             if focused(explorer)[1] == "Music":
                 break
             explorer.key("Down")
         explorer.key("Return")
         wait_title(explorer, "Music")
-        assert explorer.wait(lambda: not sidebar(explorer)), "choosing closes it"
-        assert explorer.wait(lambda: row(explorer, "a.txt") is not None)
         time.sleep(FOCUS_SETTLES_S)
-        explorer.key("Down")
-        assert explorer.wait(lambda: any(r.startswith("a.txt") for r in explorer.selected_rows()))
+        assert sidebar(explorer), "choosing an item leaves it open"
         # a click beside it closes it, and does nothing else
-        explorer.key("b", "ctrl")
-        assert explorer.wait(lambda: sidebar(explorer))
         wide, high = shell_driver.SCREEN  # the test pointer's range, on this smaller screen
         explorer.shell.click(450 * wide / 500, 500 * high / 780)
         assert explorer.wait(lambda: not sidebar(explorer)), "a click beside it closes it"
+        assert window_titled(explorer, "Music")
 
 
-def test_a_sidebar_hidden_by_the_user_stays_hidden(tmp_path: Path) -> None:
-    """Ctrl+B hides it; a window made narrow and wide again has it as the user left it."""
+def test_a_sidebar_made_compact_by_the_user_stays_compact(tmp_path: Path) -> None:
+    """Ctrl+B makes it compact and expanded again; a window made narrow and wide again has it as the user left it."""
     with running(tmp_path) as explorer:
         explorer.go(explorer.home / "Documents")
         wait_title(explorer, "Documents")
         assert shows(explorer, "explorer-sidebar-pane")
-        for shown in (False, True):
+        assert not shows(explorer, "explorer-sidebar-compact")
+        for compact in (True, False):
             explorer.key("b", "ctrl")
-            toggled = explorer.wait(lambda shown=shown: shows(explorer, "explorer-sidebar-pane") == shown)  # type: ignore[misc]
-            assert toggled, "Ctrl+B shows and hides it"
+            toggled = explorer.wait(lambda compact=compact: shows(explorer, "explorer-sidebar-compact") == compact)  # type: ignore[misc]
+            assert toggled, "Ctrl+B switches Expanded and Compact"
             explorer.shell.resize_screen(500, 800)
             assert explorer.wait(lambda: explorer.has("Toggle the sidebar"))
             assert explorer.wait(lambda: not shows(explorer, "explorer-sidebar-pane"))
             explorer.shell.resize_screen(1280, 800)
             assert explorer.wait(lambda: not explorer.has("Toggle the sidebar"))
+            assert explorer.wait(lambda: shows(explorer, "explorer-sidebar-pane"))
             time.sleep(FOCUS_SETTLES_S)
-            kept = shows(explorer, "explorer-sidebar-pane") == shown
-            assert kept, f"it was left {'shown' if shown else 'hidden'}, and is not any more"
+            kept = shows(explorer, "explorer-sidebar-compact") == compact
+            assert kept, f"it was left {'compact' if compact else 'expanded'}, and is not any more"
 
 
 def test_a_window_opened_on_home_has_the_keyboard(tmp_path: Path) -> None:
@@ -741,9 +743,9 @@ def test_sorting_and_the_window_from_the_keyboard(tmp_path: Path) -> None:
         select(explorer, "report")
         explorer.key("Left", "alt")
         wait_title(explorer, "Documents")
-        # Ctrl+B hides the sidebar, Ctrl+N opens a window, Ctrl+Z after Delete puts the file back (Core's own keys)
+        # Ctrl+B makes the sidebar compact, Ctrl+N opens a window, Ctrl+Z after Delete puts the file back (Core's keys)
         explorer.key("b", "ctrl")
-        assert explorer.wait(lambda: not shows(explorer, "explorer-sidebar"))
+        assert explorer.wait(lambda: shows(explorer, "explorer-sidebar-compact"))
         explorer.key("n", "ctrl")
         assert explorer.wait(lambda: len(explorer.titles()) == 2)
         button("Maximize")

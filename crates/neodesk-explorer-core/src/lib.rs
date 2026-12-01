@@ -37,6 +37,7 @@ pub mod options;
 pub mod pins;
 pub mod properties;
 pub mod search;
+pub mod sidebar_mode;
 pub mod size;
 pub mod sorting;
 pub mod suggestions;
