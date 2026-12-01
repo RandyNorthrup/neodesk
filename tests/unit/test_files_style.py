@@ -228,3 +228,52 @@ def test_a_selector_must_find_exactly_one_value() -> None:
         generator.element_token("x", style.Pick("name:TabBarAddNewTabButton", "Opacity", "TabBar"))
     with pytest.raises(style.StyleError, match="matches"):
         generator.element_token("x", style.Pick("style:DefaultButtonStyle", "Padding"))
+
+
+# A11Y-03: WinUI's TextFormatting::GetScaledFontSize, s + max(18 - e ln s, 0) (f - 1), worked out by hand for these
+# sizes (ln 14 = 2.639057, ln 12 = 2.484907, ln 28 = 3.332205, ln 20 = 2.995732).
+@pytest.mark.parametrize(
+    ("size", "factor", "scaled"),
+    [
+        (14, 1.0, 14.0),  # Windows' 100 %: unchanged
+        (14, 2.0, 24.8263),
+        (12, 1.5, 17.6227),
+        (28, 2.0, 36.9421),  # larger text grows less
+        (20, 1.5, 24.9284),
+        (0.5, 2.0, 19.0),  # taken as 1 (the formula runs to infinity near 0): 1 + 18
+        (800, 2.25, 800.0),  # from e^(18/e) = 751.3 on, text does not grow
+    ],
+)
+def test_text_grows_as_winuis_scaled_font_size(size: float, factor: float, scaled: float) -> None:
+    assert style.scaled_font_size(size, factor) == pytest.approx(scaled, abs=1e-4)
+
+
+def _calc_at(css: str, factor: float) -> float:
+    """A scaled size's ``calc(Apx + Bpx * var(--TextScaleFactor) - Bpx)`` (or plain ``Apx``) at ``factor``."""
+    if match := re.fullmatch(r"calc\(([\d.]+)px \+ ([\d.]+)px \* var\(--TextScaleFactor\) - \2px\)", css):
+        return float(match[1]) + float(match[2]) * factor - float(match[2])
+    assert css.endswith("px"), css
+    return float(css.removesuffix("px"))
+
+
+def test_every_font_size_has_its_scaled_companion() -> None:
+    declared = _declarations()["fluent-dark"]
+    index = json.loads(INDEX.read_text(encoding="utf-8"))["tokens"]
+    font_sizes = [
+        name
+        for name, about in index.items()
+        if about.get("property") == "FontSize" or str(about.get("key", "")).endswith("FontSize")
+    ]
+    assert {"BodyTextBlockFontSize", "CaptionTextBlockFontSize", "details-name-font-size"} <= set(font_sizes)
+    assert declared["TextScaleFactor"] == "1", "unscaled until File Explorer sets GTK's text scale"
+    for name in font_sizes:
+        companion = declared[f"{name}-scaled"]
+        sized = re.fullmatch(r"var\(--(font-size-[\d-]+-scaled)\)", companion)
+        assert sized, (name, companion)
+        written = float(_resolved(f"var(--{name})", declared).removesuffix("px"))
+        # at Windows' 200 %, the size GetScaledFontSize gives (checked by hand above)
+        assert _calc_at(declared[sized[1]], 2.0) == pytest.approx(style.scaled_font_size(written, 2.0), abs=1e-3)
+    body = declared[declared["BodyTextBlockFontSize-scaled"].removeprefix("var(--").removesuffix(")")]
+    assert _calc_at(body, 2.0) == pytest.approx(24.8263, abs=1e-4)
+    caption = declared[declared["CaptionTextBlockFontSize-scaled"].removeprefix("var(--").removesuffix(")")]
+    assert _calc_at(caption, 1.5) == pytest.approx(17.6227, abs=1e-4)

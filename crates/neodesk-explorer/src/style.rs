@@ -34,6 +34,40 @@ pub fn accent_css(accent: &str) -> String {
     format!(".fluent-dark, .fluent-light {{\n{}\n}}\n", lines.join("\n"))
 }
 
+/// GTK's text resolution at a text scale of 1, in its units (1/1024 of a dot per inch): GTK's Wayland back end makes
+/// `gtk-xft-dpi` 96 × 1024 × the desktop's `text-scaling-factor` (GTK 4.24.1, `gdk/wayland/gdksettings-wayland.c`
+/// lines 166-175).
+const UNSCALED_XFT_DPI: f64 = 96.0 * 1024.0;
+
+/// The text scale GTK has: `gtk-xft-dpi` over its unscaled value (1 when GTK has none, -1).
+#[must_use]
+pub fn text_scale(xft_dpi: i32) -> f64 {
+    if xft_dpi > 0 { f64::from(xft_dpi) / UNSCALED_XFT_DPI } else { 1.0 }
+}
+
+/// The text size (A11Y-03): `WinUI`'s font scale `--TextScaleFactor` (Windows' "Text size") as GTK's text scale, for
+/// both palettes. The generated sheet gives each font size `WinUI`'s scaled size at that factor (`GetScaledFontSize`,
+/// `make_files_style.py`); lengths keep their pixels, so what is sized to its text grows with it, as in `WinUI`.
+#[must_use]
+pub fn text_scale_css(factor: f64) -> String {
+    format!(".fluent-dark, .fluent-light {{\n  --TextScaleFactor: {factor:.4};\n}}\n")
+}
+
+/// The text scale's provider (above the generated sheet, whose `--TextScaleFactor` is 1), kept at GTK's text scale
+/// while File Explorer runs: a change of the desktop's text size reaches every window at once.
+pub fn follow_text_scale(display: &gdk::Display) {
+    let provider = gtk::CssProvider::new();
+    let settings = gtk::Settings::for_display(display);
+    provider.load_from_string(&text_scale_css(text_scale(settings.gtk_xft_dpi())));
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_USER + TEXT_SCALE);
+    settings.connect_gtk_xft_dpi_notify(move |settings| {
+        provider.load_from_string(&text_scale_css(text_scale(settings.gtk_xft_dpi())));
+    });
+}
+
+/// The text scale's priority over the user's own: above the generated sheet (1) and the structure (2).
+const TEXT_SCALE: u32 = 3;
+
 /// Install the stylesheets for `display` (once per process); returns the accent's provider to update it later.
 pub fn install(display: &gdk::Display, accent: &str) -> gtk::CssProvider {
     // Above the user's own gtk.css (NeoDesk's theme writes one): File Explorer looks like Files, whatever the theme.
@@ -45,6 +79,7 @@ pub fn install(display: &gdk::Display, accent: &str) -> gtk::CssProvider {
     let accent_provider = gtk::CssProvider::new();
     accent_provider.load_from_string(&accent_css(accent));
     gtk::style_context_add_provider_for_display(display, &accent_provider, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
+    follow_text_scale(display);
     accent_provider
 }
 
@@ -64,6 +99,42 @@ mod tests {
             accent_css("not a colour").contains("--SystemAccentColor: #0078d4;"),
             "a bad accent falls back to Windows' blue"
         );
+    }
+
+    #[test]
+    fn the_text_scale_is_gtk_s_resolution_over_its_unscaled_one() {
+        // gdksettings-wayland.c: gtk-xft-dpi = 96 × 1024 × text-scaling-factor
+        assert!((text_scale(98_304) - 1.0).abs() < f64::EPSILON);
+        assert!((text_scale(147_456) - 1.5).abs() < f64::EPSILON);
+        assert!((text_scale(196_608) - 2.0).abs() < f64::EPSILON);
+        assert!((text_scale(-1) - 1.0).abs() < f64::EPSILON, "GTK has no resolution: unscaled");
+        assert!((text_scale(0) - 1.0).abs() < f64::EPSILON);
+        assert_eq!(text_scale_css(1.5), ".fluent-dark, .fluent-light {\n  --TextScaleFactor: 1.5000;\n}\n");
+    }
+
+    /// The value of every `property:` declaration in `sheet`, comments left out.
+    fn values_of<'a>(sheet: &'a str, property: &str) -> Vec<&'a str> {
+        sheet
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix(property)?.strip_prefix(':'))
+            .map(|value| value.trim().trim_end_matches(';'))
+            .collect()
+    }
+
+    #[test]
+    fn text_follows_the_text_scale_and_icons_do_not() {
+        // A11Y-03: WinUI scales the font size of text (GetScaledFontSize), never a length or an icon's glyph
+        let sheets = [STRUCTURE, SETTINGS].concat();
+        let sizes = values_of(&sheets, "font-size");
+        assert!(sizes.len() > 30, "the structure sizes its text: {}", sizes.len());
+        for size in sizes {
+            let scaled = size.strip_prefix("var(--").and_then(|rest| rest.strip_suffix("-scaled)"));
+            assert!(scaled.is_some(), "font-size: {size} does not follow the text scale (a -scaled token)");
+        }
+        for size in values_of(&sheets, "-gtk-icon-size") {
+            assert!(!size.contains("-scaled"), "-gtk-icon-size: {size} grows with text, which icons never do");
+        }
+        assert!(FLUENT.contains("--TextScaleFactor: 1;"), "the generated sheet is unscaled until it is set");
     }
 
     #[test]

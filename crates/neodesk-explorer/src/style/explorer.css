@@ -8,7 +8,7 @@ window.explorer {
   background: transparent;
   color: var(--TextFillColorPrimaryBrush);
   font-family: var(--ContentControlThemeFontFamily);
-  font-size: var(--ControlContentThemeFontSize);
+  font-size: var(--ControlContentThemeFontSize-scaled);
   -gtk-icon-palette: success var(--ThemedIconAccentBrush), warning var(--ThemedIconAltBrush), error var(--ThemedIconAccentContrastBrush);
 }
 
@@ -35,7 +35,7 @@ window.explorer popover,
 window.explorer popover > contents {
   color: var(--TextFillColorPrimaryBrush);
   font-family: var(--ContentControlThemeFontFamily);
-  font-size: var(--ControlContentThemeFontSize);
+  font-size: var(--ControlContentThemeFontSize-scaled);
   padding: 0;
 }
 
@@ -186,7 +186,7 @@ window.explorer dropdown arrow {
 }
 
 .explorer-tab-content > label {
-  font-size: var(--TabViewItemHeaderFontSize);
+  font-size: var(--TabViewItemHeaderFontSize-scaled);
 }
 
 .explorer-tab.selected > .explorer-tab-content {
@@ -335,7 +335,7 @@ window.explorer dropdown arrow {
   border-radius: var(--breadcrumb-item-radius);
   background: var(--breadcrumb-item-background);
   color: var(--breadcrumb-item-foreground);
-  font-size: var(--breadcrumb-item-font-size);
+  font-size: var(--breadcrumb-item-font-size-scaled);
   font-weight: var(--breadcrumb-item-font-weight);
 }
 
@@ -414,7 +414,7 @@ button.explorer-appbar-labelled:disabled {
 }
 
 .explorer-appbar-content > label {
-  font-size: var(--appbar-button-label-size);
+  font-size: var(--appbar-button-label-size-scaled);
   margin: var(--appbar-button-label-right-margin);
   /* WinUI's 16 above and 10 below centre a 16 high line in its 48; here the line is centred by its box */
   margin-top: 0;
@@ -527,7 +527,7 @@ window.explorer popover.explorer-sidebar-flyout > contents {
 
 .explorer-sidebar-item > label {
   margin: var(--sidebar-item-label-margin);
-  font-size: var(--BodyTextBlockFontSize);
+  font-size: var(--BodyTextBlockFontSize-scaled);
 }
 
 .explorer-sidebar-header > .explorer-sidebar-section-icon {
@@ -570,7 +570,7 @@ window.explorer popover.explorer-sidebar-flyout > contents {
   background: transparent;
   border: none;
   box-shadow: inset 0 -1px var(--details-header-border-colour);
-  font-size: var(--details-column-font-size);
+  font-size: var(--details-column-font-size-scaled);
 }
 
 /* DataGridHeader.xaml: its title is 12 in and semi-bold in the tertiary text colour, and the header's margin is -4
@@ -623,7 +623,7 @@ window.explorer popover.explorer-sidebar-flyout > contents {
 .explorer-drag-badge {
   background: var(--InfoBadgeBackground);
   color: var(--InfoBadgeForeground);
-  font-size: var(--InfoBadgeValueFontSize);
+  font-size: var(--InfoBadgeValueFontSize-scaled);
   min-width: 16px;
   min-height: 16px;
   border-radius: 8px;
@@ -636,7 +636,7 @@ window.explorer popover.explorer-sidebar-flyout > contents {
   border: 1px solid var(--ControlStrokeColorDefaultBrush);
   border-radius: 4px;
   padding: 4px 8px;
-  font-size: var(--ControlContentThemeFontSize);
+  font-size: var(--ControlContentThemeFontSize-scaled);
 }
 
 .explorer-drag-glyph {
@@ -699,7 +699,7 @@ window.explorer popover.explorer-sidebar-flyout > contents {
 .explorer-name-cell > label,
 .explorer-name-cell > entry {
   margin: var(--details-name-padding);
-  font-size: var(--details-name-font-size);
+  font-size: var(--details-name-font-size-scaled);
 }
 
 /* RectangleSelection's rectangle (DetailsLayoutPage.xaml's SelectionRectangle): the accent at half opacity, edged
@@ -734,7 +734,7 @@ window.explorer rubberband {
 
 .explorer-detail-cell {
   margin: var(--details-size-padding);
-  font-size: var(--details-name-font-size);
+  font-size: var(--details-name-font-size-scaled);
   opacity: var(--details-column-opacity);
 }
 
@@ -745,7 +745,7 @@ window.explorer rubberband {
 .explorer-grid-name {
   margin: var(--grid-name-margin);
   min-height: var(--grid-name-height);
-  font-size: var(--grid-name-size);
+  font-size: var(--grid-name-size-scaled);
 }
 
 .explorer-message {
@@ -759,7 +759,7 @@ window.explorer rubberband {
   padding: var(--statusbar-padding);
   border-spacing: var(--statusbar-info-spacing);
   color: var(--statusbar-text-foreground);
-  font-size: var(--statusbar-text-size);
+  font-size: var(--statusbar-text-size-scaled);
 }
 
 /* ── Menus and flyouts (WinUI MenuFlyout over Acrylic) ─────────────────────────────────────────────────────────── */
@@ -864,7 +864,7 @@ window.explorer-dialog {
   border-radius: var(--OverlayCornerRadius);
   color: var(--ContentDialogForeground);
   font-family: var(--ContentControlThemeFontFamily);
-  font-size: var(--ControlContentThemeFontSize);
+  font-size: var(--ControlContentThemeFontSize-scaled);
 }
 
 .explorer-dialog-content {
@@ -879,7 +879,7 @@ window.explorer-dialog {
 
 .explorer-dialog-title {
   margin: var(--ContentDialogTitleMargin);
-  font-size: var(--SubtitleTextBlockFontSize);
+  font-size: var(--SubtitleTextBlockFontSize-scaled);
   font-weight: var(--sidebar-section-label-weight);
 }
 
@@ -1083,7 +1083,7 @@ window.explorer-dialog list > row {
 
 .explorer-conflict-way {
   color: var(--AccentFillColorDefaultBrush);
-  font-size: 13px;
+  font-size: var(--font-size-13-scaled);
 }
 
 .explorer-dialog-line {
@@ -1117,7 +1117,7 @@ window.explorer button.explorer-properties-back:disabled {
 
 .explorer-properties-caption {
   margin: var(--properties-caption-margin);
-  font-size: var(--properties-caption-size);
+  font-size: var(--properties-caption-size-scaled);
 }
 
 /* The page list: the SidebarView's pane (its width is the page layout's, card_layout.rs). */
@@ -1173,7 +1173,7 @@ window.explorer button.explorer-properties-back:disabled {
   min-width: var(--properties-name-min-width);
   margin: var(--properties-name-margin);
   color: var(--properties-name-foreground);
-  font-size: var(--properties-name-size);
+  font-size: var(--properties-name-size-scaled);
   font-weight: var(--properties-name-weight);
 }
 
@@ -1411,7 +1411,7 @@ window.explorer checkbutton > check:indeterminate:disabled {
 
 .explorer-status-title {
   margin: var(--status-center-title-margin);
-  font-size: var(--status-center-title-size);
+  font-size: var(--status-center-title-size-scaled);
   font-weight: var(--status-center-title-weight);
 }
 
@@ -1419,7 +1419,7 @@ window.explorer popover button.text-button.explorer-status-clear {
   min-height: var(--status-center-clear-height);
   padding: var(--status-center-clear-padding);
   border: none;
-  font-size: var(--status-center-clear-size);
+  font-size: var(--status-center-clear-size-scaled);
 }
 
 /* Clear completed with nothing listed (IsEnabled="{x:Bind ViewModel.HasAnyItem}"): WinUI's Disabled state (StatusCenter
@@ -1443,7 +1443,7 @@ window.explorer popover button.text-button.explorer-status-clear:disabled {
 
 .explorer-job-header {
   margin: var(--status-center-header-margin);
-  font-size: var(--status-center-header-size);
+  font-size: var(--status-center-header-size-scaled);
 }
 
 /* The state icon: a 32 px circle (its opacity set by the card) under a 16 px glyph, in the state's colours
@@ -1570,11 +1570,11 @@ window.explorer popover button.explorer-job-action:checked:active {
 
 .explorer-job-speed-title {
   color: var(--status-center-speed-title-foreground);
-  font-size: var(--status-center-speed-title-size);
+  font-size: var(--status-center-speed-title-size-scaled);
 }
 
 .explorer-job-speed {
-  font-size: var(--status-center-speed-size);
+  font-size: var(--status-center-speed-size-scaled);
   font-weight: var(--status-center-speed-weight);
 }
 
@@ -1587,11 +1587,11 @@ window.explorer popover button.explorer-job-action:checked:active {
 }
 
 .explorer-job-name {
-  font-size: var(--status-center-name-size);
+  font-size: var(--status-center-name-size-scaled);
 }
 
 .explorer-status-empty {
-  font-size: var(--BodyTextBlockFontSize);
+  font-size: var(--BodyTextBlockFontSize-scaled);
 }
 
 /* The toolbar's ring and badge in each of NavigationToolbar.xaml's StatusIconStates. */
@@ -1625,7 +1625,7 @@ window.explorer popover button.explorer-job-action:checked:active {
   border-radius: var(--InfoBadgeMaxHeight);
   background: var(--InfoBadgeBackground);
   color: var(--InfoBadgeForeground);
-  font-size: var(--InfoBadgeValueFontSize);
+  font-size: var(--InfoBadgeValueFontSize-scaled);
 }
 
 .explorer-status-badge > label {
@@ -1668,7 +1668,7 @@ window.explorer .explorer-status-badge > label:backdrop {
 
 .explorer-home-header {
   color: var(--home-header-foreground);
-  font-size: var(--home-header-size);
+  font-size: var(--home-header-size-scaled);
   font-weight: var(--home-header-weight);
 }
 
@@ -1704,7 +1704,7 @@ window.explorer .explorer-status-badge > label:backdrop {
 }
 
 .explorer-quick-name {
-  font-size: var(--home-quick-name-size);
+  font-size: var(--home-quick-name-size-scaled);
 }
 
 .explorer-drive-card,
@@ -1714,17 +1714,17 @@ window.explorer .explorer-status-badge > label:backdrop {
 }
 
 .explorer-drive-name {
-  font-size: var(--home-drive-name-size);
+  font-size: var(--home-drive-name-size-scaled);
   font-weight: var(--home-drive-name-weight);
 }
 
 .explorer-drive-space {
-  font-size: var(--home-drive-space-size);
+  font-size: var(--home-drive-space-size-scaled);
 }
 
 .explorer-card-detail {
   color: var(--status-center-detail-foreground);
-  font-size: var(--status-center-detail-size);
+  font-size: var(--status-center-detail-size-scaled);
 }
 
 .explorer-drive-bar > trough,
@@ -1838,7 +1838,7 @@ window.explorer button.explorer-layout-button:checked:hover {
 }
 
 .explorer-layout-name {
-  font-size: 12px;
+  font-size: var(--font-size-12-scaled);
 }
 
 /* WinUI's Slider: a 4 px track (SliderTrackFill), the value's part in the accent, a round thumb (SliderOuterThumb
@@ -1926,7 +1926,7 @@ window.explorer switch.explorer-layout-switch > image {
 }
 
 .explorer-sidebar-empty-message {
-  font-size: var(--CaptionTextBlockFontSize);
+  font-size: var(--CaptionTextBlockFontSize-scaled);
   color: var(--TextFillColorTertiaryBrush);
 }
 
