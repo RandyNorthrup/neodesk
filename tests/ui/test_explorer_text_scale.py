@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -121,6 +122,11 @@ def body_px(explorer: Explorer) -> float | None:
     return float(texts[0].data["font_px"]) if texts else None
 
 
+def body_is(explorer: Explorer, wanted: float) -> bool:
+    """Whether the status bar's text is ``wanted`` px."""
+    return abs((body_px(explorer) or 0) - wanted) < FONT_SLACK
+
+
 def clipped(screen: Screen) -> list[str]:
     """Every shown label whose content box is smaller than its text, laid out at that width (the text is cut)."""
     found = []
@@ -177,8 +183,7 @@ def test_text_takes_winuis_scaled_size_and_nothing_else_grows(tmp_path: Path, pa
         shoot(explorer, f"text-scale-100-details-{palette}")
         for factor in FACTORS:
             tell(portal, factor)
-            wanted = SCALED[BODY][factor]
-            assert explorer.wait(lambda w=wanted: abs((body_px(explorer) or 0) - w) < FONT_SLACK), body_px(explorer)
+            assert explorer.wait(partial(body_is, explorer, SCALED[BODY][factor])), body_px(explorer)
             time.sleep(SETTLE_S)
             screen = Screen(explorer)
             now = labels(screen, "Documents")

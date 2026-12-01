@@ -196,6 +196,55 @@ struck):
   Files prepares it): File Explorer has no such step, and the port's unused "Preparing…" header is removed. The
   taskbar's progress is Windows' own.
 
+A11Y-03's and THEME-08's work (2026-12-01, agent; tested in the test session, not yet seen on the owner's screen, so
+nothing above is struck). WinUI's C++ was read at the revision Files builds on (microsoft-ui-xaml 1b5b1a0,
+`winui3/release/2.7.0`), fetched file by file into `~/.cache/neodesk-tests/winui-cpp-src` (data only); GTK 4.24.1's
+sources into `~/.cache/neodesk-tests/gtk-src-4.24.1-css`.
+
+- A11Y-03, built and tested (`tests/ui/test_explorer_text_scale.py`, both palettes; `tests/unit/test_files_style.py`;
+  `style.rs`'s tests): WinUI grows only the font size of text, by `TextFormatting::GetScaledFontSize`
+  (`src/dxaml/xcp/core/text/common/TextFormatting.cpp` 181-203: s + max(18 - e ln s, 0) (f - 1), s at least 1); every
+  length keeps its value, and icons never grow (`FontIcon` and `SymbolIcon` draw their glyph with
+  `IsTextScaleFactorEnabled` off, `icon.cpp` 383-384 and 816-817; Files' own opt-outs are glyphs too). GTK 4.24 gives
+  Pango a `px` font size as an absolute size (`gtkcssstyle.c` 855), so text written in pixels did not grow at all.
+  Now `make_files_style.py` gives every font size token a `-scaled` companion, WinUI's scaled size as
+  `calc(s + g × var(--TextScaleFactor) - g)` (g, each size's growth, is a constant); `explorer.css` and `settings.css`
+  give `font-size` only those (a test fails on any other), never `-gtk-icon-size`; File Explorer sets
+  `--TextScaleFactor` from GTK's `gtk-xft-dpi` (96 × 1024 × the desktop's `text-scaling-factor`,
+  `gdksettings-wayland.c` 166-175) and follows it live. Rows, buttons and boxes sized to their text grow with it
+  because they were already minimums; no text is cut at 100, 150 or 200 % (Home, a folder, a menu, Settings).
+- GTK 4.24's Wayland back end takes the text scale from the settings portal only (`gdksettings-wayland.c` 440-540): on
+  a desktop whose portal has no Settings back end for `org.gnome.desktop.interface`, File Explorer stays at 100 %
+  whatever NeoDesk's Settings writes. Not checked on the owner's machine.
+- THEME-08's menus, built and tested (`tests/ui/test_explorer_motion.py`, both palettes;
+  `neodesk-explorer-core`'s `motion`): a `MenuFlyout` with `AreOpenCloseAnimationsEnabled` (WinUI's default) opens with
+  `MenuPopupThemeTransition`, `ClosedRatio` 0.5 (`MenuFlyout_Partial.cpp` 234-263): the presenter comes from half its
+  height above its place (below it when the menu opens upward: placement Top, `AnimationDirection_Bottom`) in 250 ms
+  on the cubic Bézier (0, 0, 0, 1) (`LayoutTransition_partial.cpp` 441-473; `MenuPopupThemeTransition_Partial.h`:
+  `s_OpenDuration` 250). A submenu always does so from 0.67 of its height (`MenuFlyoutSubItem_Partial.cpp` 726-751),
+  up when it does not fit below (`CascadingMenuHelper.cpp` 1142-1166). A menu's popup is always windowed
+  (`FlyoutBase_partial.cpp` 972): its window clips the presenter (the clip's animation is skipped, `Popup.cpp`
+  1797-1821) and the unload fade (83 ms, `s_OpacityChangeDuration`) is cancelled, so a menu closes at once (`Popup.cpp`
+  748-755). The border's ScaleY of the same transition targets `MenuFlyoutPresenterBorder`, which the port's menu has
+  no border to stand for (`explorer.css`: `border: none`). Here `menu_popover.rs` draws the popover's contents moved by
+  that offset inside its own surface. Files' `FastContextFlyout` (the menus of items, the folder, Home's cards, the
+  sidebar) and the Back and Forward history set `AreOpenCloseAnimationsEnabled` off: those open at once. With NeoDesk's
+  reduced motion nothing moves (`LayoutTransition.cpp` 228-235: no transition with the system's animations off).
+- THEME-08's pages: nothing to build. Files has no page or tab transition: WinUI's `Frame` style sets no
+  `ContentTransitions` (`generic.xaml`) and `Frame_Partial.cpp` adds none, every navigation of a tab's shell, Settings
+  and the tab's first page passes `SuppressNavigationTransitionInfo`, the tab's `ContentPresenter` (`MainPage.xaml`)
+  has none, and the layouts' lists set `ItemContainerTransitions` to none; the Properties window's
+  `EntranceNavigationTransitionInfo` has no `NavigationThemeTransition` to play it. Pages appear at once, as here.
+- Not built: the other flyouts' `PopupThemeTransition` (the Layout flyout, the status center, the compact sidebar's
+  flyouts): its timings are Windows' own (`ThemeGenerator::AddTimelinesForThemeAnimation` asks uxtheme's "Animations"
+  data, `OpenThemeData(NULL, L"Animations")`), not in WinUI's sources, so they open at once; the command bar's "See
+  more" (`CommandBarOverflowPresenter`, storyboards of its own in `CommandBar_themeresources.xaml` bound to template
+  settings), at once; the status center's `RepositionThemeTransition` (also uxtheme's).
+- Seen, not fixed (placement, older than this work): the command bar's menus are centred under their button, where
+  Files places New and Open with `BottomEdgeAlignedLeft` and the others `Bottom` (`Toolbar.xaml.cs` 231-236); a
+  submenu is centred on its item by GTK, where WinUI puts its top level with the item's
+  (`CascadingMenuHelper.cpp` 1142-1166). The opening's direction follows where each one actually is.
+
 The owner's decision on PROP-04/OPS-38 (2026-11-30, from the review of 66a151c): this Mac's disk holds the macOS
 partition (APFS, listed as "35 GB Volume (D:)"), and on a T2 Mac macOS installs the firmware updates, so a drive on
 the running system's physical disk is shown and never formatted nor relabelled. Built and unit-tested (a fake block
