@@ -16,6 +16,8 @@ use neodesk_explorer_core::address::Place;
 use neodesk_explorer_core::drop;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::listing::{self, ListError};
+use neodesk_explorer_core::location;
+use neodesk_explorer_core::operations::Touched;
 use neodesk_explorer_core::options::{SortDirection, SortOption};
 use neodesk_explorer_core::search::Search;
 use neodesk_explorer_core::sorting::SortSettings;
@@ -26,6 +28,7 @@ use neodesk_explorer_core::layouts::{Mode, Prefs};
 
 use crate::clock::Clock;
 use crate::model::ItemModel;
+use crate::selection_rectangle::Rectangles;
 use crate::services::{Services, on_change};
 use crate::strings;
 use crate::views::{self, RowHost, Tap};
@@ -116,6 +119,8 @@ pub struct Tab {
     /// The dates shown.
     clock: Rc<Clock>,
     scroller: gtk::ScrolledWindow,
+    /// The selection rectangle drawn over the items (VIEW-17).
+    rectangles: Rc<Rectangles>,
     details: RefCell<Option<Details>>,
     /// Details' columns (`ColumnsViewModel`, COL-03): the folder's own, or the defaults.
     columns: Cell<ColumnLayout>,
@@ -168,6 +173,10 @@ impl RowHost for Tab {
 
     fn renaming(&self) -> Option<String> {
         self.renaming.borrow().clone()
+    }
+
+    fn made(&self, widget: &gtk::Widget, list_item: &gtk::ListItem) {
+        self.rectangles.made(widget, list_item);
     }
 
     fn rename_done(&self, item: &Rc<Item>, name: Option<String>, by_key: bool) {
@@ -341,27 +350,15 @@ impl Tab {
         self.scroller.add_controller(target);
     }
 
-    /// A rectangle selects only when it starts in empty space (`RectangleSelection` on the list's background); a press
-    /// on an item and a move drags the item (OPS-16). GTK's lists start their rectangle anywhere, before the item's own
-    /// drag, so it is turned on or off at each press, before the list sees it.
-    fn rectangles_from_empty_space(&self) {
-        let press = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
-        press.set_propagation_phase(gtk::PropagationPhase::Capture);
+    /// The selection rectangle's release gives the list the keyboard (`SelectionRectangle_SelectionEnded`:
+    /// `ListViewBase.Focus`).
+    fn rectangles_end_on_the_list(&self) {
         let weak = self.me.borrow().clone();
-        press.connect_pressed(move |_, _, x, y| {
-            let Some(tab) = weak.upgrade() else { return };
-            let on_item = tab.scroller.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|picked| {
-                let whole = crate::dnd::whole_item(&picked);
-                whole.parent().is_some_and(|p| matches!(p.css_name().as_str(), "listview" | "gridview"))
-            });
-            if let Some((view, ..)) = tab.details.borrow().as_ref() {
-                view.set_enable_rubberband(!on_item);
-            }
-            if let Some(grid) = tab.grid.borrow().as_ref() {
-                grid.set_enable_rubberband(!on_item);
+        self.rectangles.on_ended(move || {
+            if let Some(view) = weak.upgrade().and_then(|tab| tab.view_widget()) {
+                view.grab_focus();
             }
         });
-        self.scroller.add_controller(press);
     }
 
     /// A new tab showing `home` for the Home page.
@@ -373,11 +370,12 @@ impl Tab {
         let message = gtk::Label::new(None);
         message.add_css_class("explorer-message");
         views::wraps(&message);
+        let (rectangles, folder) = Rectangles::new(&scroller, &selection, &model);
         let page = gtk::Stack::new();
         page.set_hexpand(true);
         page.set_vexpand(true);
         page.add_named(home, Some("home"));
-        page.add_named(&scroller, Some("folder"));
+        page.add_named(&folder, Some("folder"));
         page.add_named(&message, Some("message"));
         let tab = Rc::new(Self {
             page,
@@ -385,6 +383,7 @@ impl Tab {
             model,
             selection,
             scroller,
+            rectangles,
             details: RefCell::default(),
             grid: RefCell::default(),
             message,
@@ -420,7 +419,7 @@ impl Tab {
         });
         tab.me.replace(Rc::downgrade(&tab));
         tab.take_drops();
-        tab.rectangles_from_empty_space();
+        tab.rectangles_end_on_the_list();
         tab.take_defaults();
         let weak = Rc::downgrade(&tab);
         tab.selection.connect_selection_changed(move |_, _, _| {
@@ -1325,6 +1324,24 @@ impl Tab {
             self.show_message(strings::EMPTY_FOLDER);
         }
         self.emit(Event::Selection);
+    }
+
+    /// An operation of this program changed `touched`: each listed item it covers is read again, as a monitor's
+    /// change is (its Date modified, its size), keeping the selection. The folder's monitor is not told about a
+    /// subfolder written into (inotify reports to a folder only its own entries); Windows is, and Files shows it.
+    pub fn touched(&self, touched: &Touched) {
+        let covered: Vec<String> = self
+            .model
+            .all()
+            .iter()
+            .filter(|item| touched.covers(&location::Location::from_uri(&item.uri)))
+            .map(|item| item.uri.clone())
+            .collect();
+        if covered.is_empty() {
+            return;
+        }
+        self.changes.borrow_mut().extend(covered.into_iter().map(|uri| (uri, true)));
+        self.apply_changes();
     }
 
     fn upsert(&self, file: &gio::File) {

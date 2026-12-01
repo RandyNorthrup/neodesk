@@ -31,6 +31,7 @@ mod model;
 mod overflow;
 mod properties;
 mod ring;
+mod selection_rectangle;
 mod services;
 mod session;
 mod settings;

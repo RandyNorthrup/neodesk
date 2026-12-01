@@ -28,6 +28,7 @@ use neodesk_explorer_core::drives::{self, DriveInfo, DriveKind};
 use neodesk_explorer_core::hidden;
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::location::Location;
+use neodesk_explorer_core::operations::Touched;
 use neodesk_explorer_core::properties::{self, RenameError, Totals, Tristate};
 use neodesk_explorer_core::{format, size};
 
@@ -391,6 +392,10 @@ pub fn for_items(parent: &gtk::Window, services: &Rc<Services>, items: &[Rc<Item
             for path in &paths {
                 if let Err(err) = hidden::set_hidden(path, hidden) {
                     failed.push(format!("{}: {err}", path.display()));
+                }
+                // the item's folder keeps its hidden list (`.hidden`): written, its date changed
+                if let Some(folder) = Location::from_path(path).parent() {
+                    crate::jobs::touched(&services, &Touched::in_folder(&folder));
                 }
             }
         }

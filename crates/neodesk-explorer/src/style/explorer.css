@@ -18,9 +18,32 @@ window.explorer.csd {
 
 /* Reset: File Explorer is drawn from Files' values alone, never from the desktop's GTK theme (THEME-01: "not
    restyled as NeoDesk"), so the theme's frames, fills and backdrop dimming are taken off first. Every window of this
-   program is File Explorer's, so the resets name nodes alone and any class below says more. */
+   program is File Explorer's, so the resets name nodes alone and any class below says more. Each GTK widget a theme
+   draws in parts is reset with all its parts (TB-06: the Size slider showed GTK's own theme's trough and highlight
+   borders, `_common.scss` `%scale_trough` and `%scale_highlight`): a scale's trough, highlight, fill, thumb and marks,
+   a switch's thumb and on/off pictures, a check box's box, an entry's text, a spin button's, a progress bar's and a
+   level bar's parts, a scroll bar's trough and thumb, and a drop-down's button. The drop-down's own list is a menu of
+   its own (not reset here). */
 button,
-entry {
+entry,
+entry *,
+scale,
+scale *,
+switch,
+switch *,
+checkbutton,
+checkbutton *,
+spinbutton,
+spinbutton *,
+progressbar,
+progressbar *,
+levelbar,
+levelbar *,
+scrollbar,
+scrollbar *,
+dropdown,
+dropdown > button,
+dropdown > button * {
   background: none;
   border: none;
   box-shadow: none;
@@ -702,11 +725,12 @@ window.explorer popover.explorer-sidebar-flyout > contents {
   font-size: var(--details-name-font-size-scaled);
 }
 
-/* RectangleSelection's rectangle (DetailsLayoutPage.xaml's SelectionRectangle): the accent at half opacity, edged
-   with its first light shade. */
-window.explorer rubberband {
-  background: alpha(var(--details-rubber-band-fill), var(--details-rubber-band-opacity));
+/* RectangleSelection's rectangle (DetailsLayoutPage.xaml 854-865, GridLayoutPage.xaml 1171-1182: SelectionRectangle):
+   filled with the accent, stroked 1 px with its first light shade, the whole Rectangle at Opacity .5. */
+.explorer-selection-rectangle {
+  background: var(--details-rubber-band-fill);
   border: 1px solid var(--details-rubber-band-stroke);
+  opacity: var(--details-rubber-band-opacity);
 }
 
 /* The rename box: WinUI's TextBox with the keyboard, filled as Files fills it (no higher than its row in Details). */
@@ -1841,27 +1865,57 @@ window.explorer button.explorer-layout-button:checked:hover {
   font-size: var(--font-size-12-scaled);
 }
 
-/* WinUI's Slider: a 4 px track (SliderTrackFill), the value's part in the accent, a round thumb (SliderOuterThumb
-   with its inner accent thumb), ticks below (TickPlacement BottomRight, SliderTickBarFill). */
+/* WinUI's Slider (Slider_themeresources.xaml), every part given here so no GTK theme draws any of it (TB-06): the
+   control is SliderHorizontalHeight 32 high, the track in its middle row between SliderPreContentMargin 14 and
+   SliderPostContentMargin 14 (HorizontalTemplate); the track is a Rectangle SliderTrackThemeHeight 4 high, rounded
+   SliderTrackCornerRadius 2, filled SliderTrackFill with no border (SliderBorderThemeThickness 0), and the value's
+   part (HorizontalDecreaseRect) in SliderTrackValueFill; the ticks (TickPlacement BottomRight) are a TickBar
+   SliderOutsideTickBarThemeHeight 4 high, Margin 0,4,0,0, in SliderTickBarFill; the thumb is round (SliderOuterThumb
+   with its inner accent thumb). Files' Slider has Padding 4,0,4,0 (Toolbar.xaml 411); its focus visual is the system
+   one, FocusVisualMargin -7,0,-7,0: the scale's own box is 7 px wider each side than the track, its margin 7 px less
+   than Files' padding, so the ring drawn on that box is WinUI's. */
 .explorer-size-slider {
-  margin: 0 4px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0 calc(4px - 7px);
+  padding: var(--SliderPreContentMargin) 7px
+    calc(var(--SliderPostContentMargin) - 4px - var(--SliderOutsideTickBarThemeHeight));
+  border-radius: 0;
 }
 
-.explorer-size-slider trough {
-  min-height: 4px;
-  border-radius: 2px;
+.explorer-size-slider:focus:focus-visible {
+  outline: 2px solid var(--TextFillColorPrimaryBrush);
+  outline-offset: 0;
+  border-radius: var(--ControlCornerRadius);
+}
+
+.explorer-size-slider > trough {
+  min-width: 0;
+  min-height: var(--SliderTrackThemeHeight);
+  margin: 0;
+  padding: 0;
+  border-radius: var(--SliderTrackCornerRadius);
   background: var(--SliderTrackFill);
 }
 
-.explorer-size-slider highlight {
-  border-radius: 2px;
+.explorer-size-slider > trough > highlight,
+.explorer-size-slider > trough > fill {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--SliderTrackCornerRadius);
+}
+
+.explorer-size-slider > trough > highlight {
   background: var(--SliderTrackValueFill);
 }
 
-.explorer-size-slider slider {
+.explorer-size-slider > trough > slider {
   min-width: 18px;
   min-height: 18px;
   margin: -8px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: 10px;
   background-image: radial-gradient(circle at center, var(--SliderThumbBackground) 6px, transparent 6px),
@@ -1871,10 +1925,40 @@ window.explorer button.explorer-layout-button:checked:hover {
   background-origin: border-box;
 }
 
-.explorer-size-slider marks indicator {
-  min-height: 4px;
+.explorer-size-slider > marks,
+.explorer-size-slider > marks > mark {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+}
+
+.explorer-size-slider > marks.bottom {
+  margin-top: 4px;
+}
+
+.explorer-size-slider > marks > mark > indicator {
   min-width: 1px;
-  color: var(--SliderTickBarFill);
+  min-height: var(--SliderOutsideTickBarThemeHeight);
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: var(--SliderTickBarFill);
+}
+
+/* WinUI's ScrollBar (ScrollBar_themeresources.xaml): no border (ScrollBarTrackBorderThemeThickness 0), a transparent
+   bar (ScrollBarBackground: SubtleFillColorTransparentBrush) and a thumb filled ScrollBarThumbFill, which is
+   ControlStrongFillColorDefaultBrush, the brush SliderTrackFill also is (Slider_themeresources.xaml 20), rounded
+   ScrollBarCornerRadius 3. The bar's and thumb's sizes stay GTK's (its overlay indicator and the bar it grows into). */
+scrollbar,
+scrollbar > range > trough {
+  background: var(--SubtleFillColorTransparentBrush);
+}
+
+scrollbar slider {
+  border-radius: 3px;
+  background: var(--SliderTrackFill);
 }
 
 /* WinUI's ToggleSwitch: a 40 by 20 pill (stroked when off, the accent when on) and a 12 px knob, 4 from its end. */

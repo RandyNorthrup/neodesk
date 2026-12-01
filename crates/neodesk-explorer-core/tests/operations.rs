@@ -16,7 +16,7 @@ use neodesk_explorer_core::hidden;
 use neodesk_explorer_core::history::{self, History, Record, Step, StepResult};
 use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::operations::{
-    self, Cancel, ErrorKind, Operation, Outcome, Progress, Request, Resolution, Status,
+    self, Cancel, ErrorKind, Operation, Outcome, Progress, Request, Resolution, Status, Touched,
 };
 
 fn at(path: &Path) -> Location {
@@ -578,4 +578,49 @@ fn a_hidden_item_moved_to_another_filesystem_is_hidden_there() {
     assert_eq!(listed(other.path()).as_deref(), Some("docs\n"));
     assert_eq!(listed(&other.path().join("docs")).as_deref(), Some("secret.txt\n"));
     assert_eq!(listed(dir.path()), None, "no stale entry where it was");
+}
+
+/// Each folder whose entries a job changed, and each item it made, are what a listed item's date depends on.
+#[test]
+fn a_job_tells_which_folders_and_items_it_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (src, inbox, other) = (dir.path().join("src"), dir.path().join("Inbox"), dir.path().join("Other"));
+    tree(&src);
+    fs::create_dir(&inbox).unwrap();
+    fs::create_dir(&other).unwrap();
+    let job = |operation: Operation, sources: Vec<Location>, into: Option<&Path>| {
+        let plan = operations::plan(Request::new(operation, sources, into.map(at)), &Cancel::new()).unwrap();
+        let outcome = operations::execute(&plan, &[], &Cancel::new(), &quiet);
+        assert_eq!(outcome.status, Status::Finished);
+        Touched::of_job(&plan, &outcome)
+    };
+    // a paste into Inbox: Inbox's own date changed, and the copy of docs (and every folder in it) was written into
+    let pasted = job(Operation::Copy, vec![at(&src.join("docs")), at(&src.join("report.txt"))], Some(&inbox));
+    assert_eq!(pasted.folders, vec![at(&inbox)], "a copy leaves its sources' folder as it was");
+    assert!(pasted.covers(&at(&inbox)));
+    assert!(pasted.covers(&at(&inbox.join("docs"))) && pasted.covers(&at(&inbox.join("docs/deep"))));
+    assert!(!pasted.covers(&at(&src)) && !pasted.covers(&at(&other)) && !pasted.covers(&at(dir.path())));
+    // a move out of Inbox into Other: both folders changed
+    let moved = job(Operation::Move, vec![at(&inbox.join("report.txt"))], Some(&other));
+    assert!(moved.covers(&at(&inbox)) && moved.covers(&at(&other)), "{moved:?}");
+    assert!(!moved.covers(&at(&src)));
+    // a delete from inside Inbox: Inbox changed
+    let deleted = job(Operation::DeletePermanently, vec![at(&inbox.join("docs"))], None);
+    assert_eq!(deleted.folders, vec![at(&inbox)]);
+    assert!(deleted.made.is_empty(), "a delete makes nothing");
+}
+
+#[test]
+fn an_operation_done_at_once_tells_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("Inbox");
+    fs::create_dir(&inbox).unwrap();
+    let (made, record) = operations::new_folder(&at(&inbox)).unwrap();
+    let touched = Touched::of_record(&record);
+    assert!(touched.covers(&at(&inbox)), "a new folder in Inbox changes Inbox");
+    assert!(!touched.covers(&made) && !touched.covers(&at(dir.path())), "{touched:?}");
+    let (_, renamed) = operations::rename(&made, "Kept").unwrap();
+    assert_eq!(Touched::of_record(&renamed).folders, vec![at(&inbox)]);
+    assert!(Touched::in_folder(&at(&inbox)).covers(&at(&inbox)));
+    assert!(Touched::default().is_empty() && !touched.is_empty());
 }

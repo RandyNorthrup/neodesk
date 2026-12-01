@@ -195,6 +195,15 @@ All notable changes to NeoDesk are recorded here. The format follows
   Properties, even with Hidden ticked in the same Save), a move, a copy and a restore from the Recycle Bin keep the
   item hidden; a delete leaves no stale entry in the folder's `.hidden`. Where the destination drive keeps the real
   attribute (FAT, exFAT, NTFS) it is set there.
+- File Explorer: no part of the GTK theme shows on its sliders, switches, check boxes, entries, scroll bars, level
+  bars, progress bars and drop-downs (the Size slider had the theme's blue border around its filled track).
+- File Explorer: the selection rectangle selects while it is drawn, Ctrl turning the earlier selection over and
+  Shift adding to it, and scrolls the list at its top and bottom edges, as Files' does (it selected only when the
+  button was let go).
+- File Explorer: a folder in the list shows its new Date modified once File Explorer has pasted, dropped, moved,
+  deleted, renamed or made something inside it (it kept its old date).
+- File Explorer: the toolbar's New menu opens left-aligned under its button, as Files places it (it was
+  centred).
 - File Explorer: Downloads, Pictures and the other folders of a home without `user-dirs.dirs` have their own icons;
   a column's sort caret is at its header's end; a status ring waiting at 0 % draws no dot; Mica on a second monitor
   shows that monitor's part of the wallpaper.

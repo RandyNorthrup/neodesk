@@ -11,15 +11,18 @@ import os
 import pwd
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.ui import explorer_driver, fuse_stick
+from tests.ui import explorer_driver, fuse_stick, shell_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.shell_driver import wait_for
 from tests.ui.test_explorer import delete_box, focused, gio, row, select, wait_title
+from tests.ui.test_explorer_dnd import drag_onto
+from tests.ui.test_explorer_look import origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -631,3 +634,126 @@ def test_a_hidden_item_moved_to_another_drive_is_hidden_there(tmp_path: Path) ->
         explorer.key("h", "ctrl")
         # the stick is File Explorer's alone (its mount namespace): what it lists is what the stick's list hides
         assert explorer.wait(lambda: row(explorer, "notes.md") is None), "hidden on the stick"
+
+
+# ── A listed folder's own date after an operation inside it (VIEW-02, seen live 2026-12-01) ──────────────────────
+
+STALE_S = 3 * 3600 + 300  # "3 hours ago": Inbox's date before anything is done in it
+STALE = "3 hours ago"
+JUST_NOW = "Now"  # a date under a second old (dates.rs)
+OLD_S = 5 * 86400  # the other items' ("5 days ago" or a date): never mistaken for Inbox's
+LIVE_TITLE = "live - File Explorer"
+SHOTS = Path(os.environ["NEODESK_SHOTS"]) if os.environ.get("NEODESK_SHOTS") else None
+
+
+def a_live_folder(home: Path) -> None:
+    """`live` holds a file and the folder Inbox (with a file), Inbox last written three hours ago."""
+    live = home / "Documents" / "live"
+    inbox = live / "Inbox"
+    inbox.mkdir(parents=True)
+    (live / "memo.txt").write_text("memo\n", encoding="utf-8")
+    (inbox / "old.txt").write_text("old\n", encoding="utf-8")
+    now = time.time()
+    for path in (live / "memo.txt", inbox / "old.txt"):
+        os.utime(path, (now - OLD_S, now - OLD_S))
+    os.utime(inbox, (now - STALE_S, now - STALE_S))
+
+
+def is_date(text: str) -> bool:
+    """Whether ``text`` is one of Files' relative dates ("Now", "5 seconds ago", "3 hours ago"; `dates.rs`)."""
+    return text == JUST_NOW or text.endswith(" ago")
+
+
+def just_written(text: str) -> bool:
+    """Whether the relative date ``text`` is within the last minute."""
+    return text in {JUST_NOW, "1 second ago"} or text.endswith(" seconds ago")
+
+
+def dates_shown(explorer: Explorer) -> list[str]:
+    """The relative dates `live`'s list shows."""
+    return [
+        str(b["text"])
+        for b in explorer.boxes()
+        if b["window"] == LIVE_TITLE and b["node"] == "label" and is_date(str(b["text"] or ""))
+    ]
+
+
+def page_tabs(explorer: Explorer) -> list[str]:
+    """The window's tabs."""
+    return [str(n["name"]) for n in explorer.shell.tree() if n["role"] == "page tab"]
+
+
+def in_a_second_tab(explorer: Explorer, folder: Path, act: Callable[[], None]) -> None:
+    """Open `folder` in a new tab, do `act` there, and come back to the first tab."""
+    explorer.key("t", "ctrl")
+    assert explorer.wait(lambda: len(page_tabs(explorer)) == 2), page_tabs(explorer)
+    explorer.go(folder)
+    wait_title(explorer, folder.name)
+    assert explorer.wait(lambda: row(explorer, "old.txt") is not None or row(explorer, "memo.txt") is not None)
+    act()
+    first = next(n for n in explorer.shell.tree() if n["role"] == "page tab" and str(n["name"]).startswith("live"))
+    x, y, w, h = shell_driver.extents(first)
+    left, top = origin(explorer, f"{folder.name} - File Explorer")
+    explorer.shell.click(left + x + w / 3, top + y + h / 2)  # its tab, as a user goes back to it
+    if SHOTS:
+        explorer.shell.save_screen(SHOTS / "view02-back.png")
+    wait_title(explorer, "live")
+
+
+@pytest.mark.parametrize("operation", ["paste-into", "drop-onto", "cut-out", "new-folder-inside", "rename-inside"])
+def test_a_listed_folder_shows_its_new_date_after_an_operation_in_it(tmp_path: Path, operation: str) -> None:
+    """Inbox, listed in `live`, shows its new Date modified once File Explorer has changed what is in it.
+
+    Windows reports a subfolder's last write to the folder it is in (Files watches with `ReadDirectoryChangesW` and
+    `FILE_NOTIFY_CHANGE_LAST_WRITE`, `ShellViewModel.cs` 2948); inotify does not, so File Explorer tells its open
+    folders what each of its operations changed (`operations::Touched`): a job's destination and sources' folders, an
+    operation done at once's folder. Seen live (2026-12-01): after Ctrl+Shift+V into Inbox it still said "1 hour ago".
+    """
+    with running(tmp_path, prepare=a_live_folder) as explorer:
+        live = explorer.home / "Documents" / "live"
+        inbox = live / "Inbox"
+        explorer.go(live)
+        wait_title(explorer, "live")
+        assert explorer.wait(lambda: STALE in dates_shown(explorer)), dates_shown(explorer)
+        if operation == "paste-into":  # a job into the folder (PasteItemToSelectionAction)
+            select(explorer, "memo")
+            explorer.key("c", "ctrl")
+            select(explorer, "Inbox")
+            explorer.key("v", "ctrl-shift")
+            assert explorer.wait((inbox / "memo.txt").exists)
+        elif operation == "drop-onto":  # a drop on the folder's row moves into it (OPS-16)
+            drag_onto(explorer, "memo.txt", "Inbox", ("Move to Inbox", ""))
+            assert explorer.wait((inbox / "memo.txt").exists)
+        elif operation == "cut-out":  # a job out of it: cut inside it, pasted in `live`
+
+            def cut() -> None:
+                select(explorer, "old")
+                explorer.key("x", "ctrl")
+
+            in_a_second_tab(explorer, inbox, cut)
+            explorer.key("v", "ctrl")
+            assert explorer.wait((live / "old.txt").exists)
+        elif operation == "new-folder-inside":  # done at once, from inside it
+
+            def new_folder() -> None:
+                explorer.key("n", "ctrl-shift")
+                assert explorer.wait((inbox / "New folder").is_dir)
+                explorer.key("Escape")  # the new folder's name is not changed
+
+            in_a_second_tab(explorer, inbox, new_folder)
+        else:  # rename-inside: done at once, from inside it
+
+            def rename() -> None:
+                select(explorer, "old")
+                explorer.key("F2")
+                assert explorer.wait(lambda: explorer.editing("old.txt"))
+                explorer.type("renamed")
+                explorer.key("Return")
+                assert explorer.wait((inbox / "renamed.txt").exists)
+
+            in_a_second_tab(explorer, inbox, rename)
+        assert explorer.wait(lambda: STALE not in dates_shown(explorer)), f"Inbox still says {STALE!r}"
+        assert row(explorer, "Inbox") is not None, "Inbox is still listed"
+        assert any(just_written(text) for text in dates_shown(explorer)), dates_shown(explorer)
+        if SHOTS:
+            explorer.shell.save_screen(SHOTS / f"view02-{operation}.png")

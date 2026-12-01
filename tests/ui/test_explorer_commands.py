@@ -7,6 +7,8 @@ Each scenario runs in the headless test compositor with a private home (tests/ui
 read with ``wl-paste`` on the test session, and a started program is the test's own.
 """
 
+import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -16,6 +18,7 @@ import pytest
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import pinned, row, select, shows, tab_to, wait_title
 from tests.ui.test_explorer_dnd import point, sidebar_item
+from tests.ui.test_explorer_look import Screen, origin
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
@@ -202,6 +205,143 @@ def test_a_rectangle_and_ctrl_space_select(tmp_path: Path, layout: str) -> None:
         explorer.key("Right" if layout == "4" else "Down", "ctrl")  # the keyboard moves on, the selection stays
         explorer.key("space", "ctrl")
         assert explorer.wait(lambda: chosen(explorer) == ["notes.md", "report.txt"]), explorer.selected_rows()
+
+
+SELECTION_RECTANGLE = "explorer-selection-rectangle"
+SHOTS = Path(os.environ["NEODESK_SHOTS"]) if os.environ.get("NEODESK_SHOTS") else None
+# The keys held, the item selected before, the item the rectangle is drawn up to, and what it selects: none replaces
+# the selection (IgnorePreviousItemSelectionStrategy), Ctrl turns the earlier selection over (Invert…), Shift adds
+# to it (Extend…).
+RECTANGLES = {
+    "none": ("", "Projects", "notes.md", ["notes.md", "report.txt"]),
+    "ctrl": ("ctrl", "notes", "notes.md", ["report.txt"]),
+    "shift": ("shift", "Projects", "report.txt", ["Projects", "report.txt"]),
+}
+
+
+@pytest.mark.parametrize("keys", list(RECTANGLES))
+@pytest.mark.parametrize("layout", ["1", "4"], ids=["Details", "Grid"])
+def test_a_rectangle_selects_while_it_is_drawn(tmp_path: Path, layout: str, keys: str) -> None:
+    """VIEW-17: each move of the pointer selects what the rectangle meets, before the button is let go.
+
+    Files' `RectangleSelection_PointerMoved` changes the selection on every move, by the strategy the keys chose at the
+    press; GTK's own rubber band only selected on the release (seen live, 2026-12-01).
+    """
+    held, before, up_to, expected = RECTANGLES[keys]
+    with running(tmp_path) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        explorer.key(layout, "ctrl-shift")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        select(explorer, before)
+        s = Screen(explorer)
+        report = s.label(s.one("explorer-grid-tile" if layout == "4" else "explorer-name-cell", 2), "report.txt")
+        whole = next(b for b in s.boxes if b.data["node"] in {"row", "child"} and report.inside(b))
+        target = next(b for b in s.boxes if b.data["text"] == up_to and b.data["node"] == "label")
+        left, top = origin(explorer, report.data["window"])
+        # below the last item (and, in Grid, right of its tile): the list's empty space
+        start = (left + (whole.right + 20 if layout == "4" else report.right + 40), top + whole.bottom + 40)
+        end = (left + target.x + target.w / 2, top + target.y + target.h / 2)
+        seen: dict[str, object] = {}
+
+        def while_held() -> None:
+            seen["live"] = explorer.wait(lambda: chosen(explorer) == expected)
+            seen["chosen"] = chosen(explorer)
+            seen["drawn"] = shows(explorer, SELECTION_RECTANGLE)
+            if SHOTS:
+                explorer.shell.save_screen(SHOTS / f"view17-{'details' if layout == '1' else 'grid'}-{keys}.png")
+
+        explorer.shell.drag(start, end, steps=10, held=held, before_release=while_held)
+        assert seen["live"], f"held down, {seen['chosen']} selected, not {expected}: selected only on the release"
+        assert seen["drawn"], "the rectangle is drawn while the button is held"
+        assert explorer.wait(lambda: chosen(explorer) == expected), explorer.selected_rows()
+        assert explorer.wait(lambda: not shows(explorer, SELECTION_RECTANGLE)), "the release takes the rectangle away"
+
+
+def test_a_click_on_empty_space_clears_and_a_press_on_an_item_drags_it(tmp_path: Path) -> None:
+    """What worked before the rectangle was Files': a click on empty space clears, a press on an item drags it.
+
+    The click: IgnorePreviousItemSelectionStrategy.HandleNoItemSelected at the press. The drag: OPS-16, no rectangle.
+    """
+    with running(tmp_path) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        select(explorer, "notes")
+        explorer.shell.click(*FAR_CORNER)
+        assert explorer.wait(lambda: chosen(explorer) == []), explorer.selected_rows()
+        s = Screen(explorer)
+        report = next(b for b in s.boxes if b.data["text"] == "report.txt" and b.data["node"] == "label")
+        projects = next(b for b in s.boxes if b.data["text"] == "Projects" and b.data["node"] == "label")
+        left, top = origin(explorer, report.data["window"])
+        start = (left + report.x + report.w / 2, top + report.y + report.h / 2)
+        end = (left + projects.x + projects.w / 2, top + projects.y + projects.h / 2)
+        drawn: list[bool] = []
+        explorer.shell.drag(
+            start, end, steps=12, before_release=lambda: drawn.append(shows(explorer, SELECTION_RECTANGLE))
+        )
+        assert drawn == [False], "no rectangle from an item"
+        assert explorer.wait((explorer.home / "Documents" / "Projects" / "report.txt").exists), "the item was dragged"
+
+
+SELECTED_COUNT = re.compile(r"(\d+) items selected")  # the status bar
+TILES = 61  # Grid's four columns full but the last row: room right of the last tile
+EDGE_MOVES = 250  # moves above the list's top: 40 px of scrolling each (RectangleSelection_PointerMoved)
+EDGE_MOVE_S = 0.03
+
+
+def test_a_rectangle_at_the_edge_scrolls_and_selects_what_scrolls_in(tmp_path: Path) -> None:
+    """VIEW-17: a move near the list's top scrolls it, and what scrolls in is selected.
+
+    Within 20 px of the top (or past it) each move scrolls up by up to 40 px; the items the list makes as it scrolls
+    are taken (selection_rectangle.rs `follow_frames`) and the next move selects them. The press keeps its place in
+    the content: every item of the columns the rectangle spans, top to bottom, ends up selected, none scrolled past.
+    """
+
+    def many(home: Path) -> None:
+        folder = home / "Documents" / "many"
+        folder.mkdir(parents=True)
+        for i in range(TILES):
+            (folder / f"item-{i:02}.txt").write_text("x", encoding="utf-8")
+
+    def selected_names() -> set[str]:
+        return {r.split(" ")[0] for r in explorer.selected_rows()}
+
+    with running(tmp_path, prepare=many) as explorer:
+        explorer.go(explorer.home / "Documents" / "many")
+        wait_title(explorer, "many")
+        explorer.key("4", "ctrl-shift")
+        assert explorer.wait(lambda: row(explorer, "item-00.txt") is not None)
+        explorer.key("End")
+        last = f"item-{TILES - 1:02}.txt"
+        assert explorer.wait(lambda: row(explorer, last) is not None and row(explorer, "item-00.txt") is None)
+        time.sleep(1)  # the scrolling to the end has ended
+        s = Screen(explorer)
+        label = next(b for b in s.boxes if b.data["text"] == last and b.data["node"] == "label")
+        tile = next(b for b in s.boxes if b.data["node"] == "child" and label.inside(b))
+        grid = s.one("explorer-grid")
+        left, top = origin(explorer, label.data["window"])
+        start = (left + tile.right + 100, top + tile.y + tile.h / 2)
+        above = (left + tile.x + tile.w / 2, top + grid.y - 30)  # the first column, above the list
+        seen: dict[str, object] = {}
+
+        def at_the_edge() -> None:
+            for i in range(EDGE_MOVES):
+                explorer.shell.pointer(above[0] + i % 2, above[1])
+                time.sleep(EDGE_MOVE_S)
+            seen["selected"] = selected_names()
+
+        explorer.shell.drag(start, above, steps=10, before_release=at_the_edge)
+        selected = seen["selected"]
+        assert isinstance(selected, set)
+        assert "item-00.txt" in selected, f"scrolled to the top, the first item is selected: {sorted(selected)}"
+        assert row(explorer, "item-00.txt") is not None, "the list scrolled to its top"
+        # the columns the rectangle spans: from the first to the one it started in, every row of them
+        columns = sorted({round(b.x) for b in Screen(explorer).boxes if b.data["node"] == "child"})
+        spanned = sum(1 for x in columns if left + x <= start[0])
+        wanted = sum(1 for i in range(TILES) if i % len(columns) < spanned)
+        said = [m.group(1) for b in explorer.boxes() if (m := SELECTED_COUNT.match(str(b["text"] or "")))]
+        assert said == [str(wanted)], f"{said} selected, not {wanted}: not every item from the top to where it started"
 
 
 def sidebar_menu(explorer: Explorer, name: str) -> list[str]:

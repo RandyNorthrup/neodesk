@@ -236,6 +236,25 @@ path = "src/Files.App/UserControls/NavigationToolbar.xaml"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/selection_rectangle.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/Selection/RectangleSelection_ListViewBase.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Layouts/DetailsLayoutPage.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Views/Layouts/BaseGroupableLayoutPage.cs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/services.rs"
 licence = "MIT"
 
@@ -733,6 +752,40 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/src/properties.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer-core/src/rectangle.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/Selection/RectangleSelection.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/Selection/RectangleSelection_ListViewBase.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/Selection/ItemSelectionStrategy.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/Selection/IgnorePreviousItemSelectionStrategy.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/Selection/ExtendPreviousItemSelectionStrategy.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/Selection/InvertPreviousItemSelectionStrategy.cs"
 licence = "MIT"
 
 [[file]]

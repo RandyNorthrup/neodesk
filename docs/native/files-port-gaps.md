@@ -350,13 +350,50 @@ Seen working on the owner's screen; the macOS partition's Properties (name read-
 - Fixed (93333e0): Unpin chosen from a right click's sidebar menu hung the window (the menu's popover hangs from the
   list, and emptying the list by its first child never ended; GTK's `remove_all` does the same). Rows are removed by
   index now. To be seen on the owner's screen.
-- Open, small (VIEW-17): the rubber band is GTK's own, which selects only when the button is let go; Files'
-  `RectangleSelection_ListViewBase.RectangleSelection_PointerMoved` selects while the pointer moves.
-- Open, small (TB-01): the New menu is centred under its button; Files places New's and Open with's menus
-  `BottomEdgeAlignedLeft` (`Toolbar.xaml.cs`, the `NewItemCommandGroup or OpenWithCommandGroup` rule), the others
-  `Bottom`.
-- Open, small (VIEW-02): after a paste into a subfolder (Ctrl+Shift+V into Inbox) its Date modified stays as it was in
-  the list; the folder's change is not reported to its parent's monitor, but File Explorer made the change itself.
+- Fixed (VIEW-17; built and tested in the test session, not yet seen on the owner's screen): the rubber band was
+  GTK's own, which selects only when the button is let go; Files' `RectangleSelection_ListViewBase` selects while
+  the pointer moves. GTK's cannot be made to: while drawn it only marks the items it meets ACTIVE and selects them in
+  `gtk_list_base_drag_end` (`gtklistbase.c` 4.24.1, 1855-1885 and 1956-1979), with nothing public between. It is
+  off now, and Files' rectangle is ported for Details and Grid alike (`neodesk_explorer_core::rectangle`,
+  `selection_rectangle.rs`): a press on the list's empty space starts it (without a key it clears the selection,
+  `IgnorePreviousItemSelectionStrategy.HandleNoItemSelected`), it starts past 5 px (`MinSelectionDelta`), every move
+  redraws it (`DrawRectangle`; the accent at opacity .5 with a 1 px `SystemAccentColorLight1` stroke,
+  `DetailsLayoutPage.xaml` 854-865) and selects what it meets (`System.Drawing.Rectangle.IntersectsWith`), Ctrl
+  inverting and Shift extending the earlier selection (`InvertPrevious…`, `ExtendPrevious…`), a move within 20 px
+  of the top or bottom scrolls by up to 40 px, and the release gives the list the keyboard. A press on an item still
+  drags it. One difference of means, for the same result: Files takes the items it scrolls to a second after the
+  view changes, from a list keeping two views of items made on each side (`CacheLength` 4); GTK keeps few, so the
+  items made are taken after every frame while the rectangle is drawn, or items scrolled past would be missed. Tests:
+  `test_explorer_commands.py::test_a_rectangle_selects_while_it_is_drawn` (Details and Grid, no key, Ctrl, Shift;
+  red on 29ae239: "held down, ['Projects'] selected … selected only on the release"),
+  `test_a_rectangle_at_the_edge_scrolls_and_selects_what_scrolls_in` (red: nothing selected after scrolling),
+  `test_a_click_on_empty_space_clears_and_a_press_on_an_item_drags_it` (red: on 29ae239 a click on empty space did
+  not clear the selection in the test session), and the core's `rectangle` unit tests.
+- Fixed (TB-01; built and tested in the test session, not yet seen on the owner's screen): the New menu was centred
+  under its button; Files places New's and Open with's menus `BottomEdgeAlignedLeft` (`Toolbar.xaml.cs` 233-235, the
+  `NewItemCommandGroup or OpenWithCommandGroup` rule), the others `Bottom`. WinUI puts such a flyout's left edge on
+  its button's (`FlyoutBase_partial.cpp` 97-99, `TestAndCenterAlignWithinLimits` 337-340); New's popover now has
+  `halign` START, which GTK places the same way (`gtkpopover.c` `create_popup_layout`); Selection and Sort stay
+  centred (Sort's slides back from the screen's edge, as WinUI's does). The toolbar has no Open with group (Files
+  shows it among a selection's own commands, not built). Test:
+  `test_explorer_look.py::test_new_s_menu_is_edge_aligned_left_and_the_others_centred` (red on 29ae239: New's menu
+  at 164, its button at 246).
+- Fixed (VIEW-02; built and tested in the test session, not yet seen on the owner's screen): after a paste into a
+  subfolder (Ctrl+Shift+V into Inbox) its Date modified stayed as it was in the list. Cause: Windows reports a
+  subfolder's last write to the folder it is in (Files watches with `ReadDirectoryChangesW` and
+  `FILE_NOTIFY_CHANGE_LAST_WRITE`, `ShellViewModel.cs` 2948, 2967-2972); inotify, under GIO's directory monitor, tells
+  a folder only about its own entries, so nothing re-read Inbox. Fix at the source of every change File Explorer makes:
+  each operation says what it changed (`operations::Touched`: the folders an item went into or left, and the items it
+  made, with everything inside them), and every open folder of every window re-reads the listed items that covers
+  (`Tab::touched`, as a monitor's change is applied; the selection is kept). Covered: every job (copy, paste, paste
+  into the selected folder, cut and paste, a drop's move or copy, Recycle Bin, permanent delete, restore, and their
+  undo and redo), every operation done at once that is recorded (rename in place or by Properties, new folder, new
+  file, new item from a template), undoing a rename, shortcuts made by a drop, and Hidden ticked in Properties (the
+  folder's `.hidden` is written). Tests: `test_explorer_operations.py::test_a_listed_folder_shows_its_new_date_after_
+  an_operation_in_it` (paste into, drop onto, cut out, new folder inside, rename inside; red on 29ae239: "Inbox still
+  says '3 hours ago'" in all five), and the engine's `a_job_tells_which_folders_and_items_it_changed`,
+  `an_operation_done_at_once_tells_its_folder`. Still different from Windows: a change another program makes inside
+  a listed subfolder is not seen until the folder is listed again (it would take a watch on every listed subfolder).
 - Seen working on the owner's screen (5A part 1): OPS-01 (paste into the selected folder), OPS-09/KEY-06, OPS-12 (`a:b`
   on ext4), OPS-18 (a script runs only with its execute bit; without it, it opens in the editor), OPS-22, KEY-20,
   CTX-02, TB-01/KEY-10 (but for the menu's place, above), STAT-01, WIN-03, FIRST-01, SB-13 (the menus), the
@@ -371,8 +408,25 @@ Seen working on the owner's screen; the macOS partition's Properties (name read-
   them), SET-GEN/APP/LAY/FLD/ADV's rows, Q5 (Selawik), Q4/THEME-03 (Mica Alt), THEME-05, the special folders' icons,
   the sort caret. Not seen live yet: THEME-04 (the accent changed while open), THEME-02 (System default), KEY-34,
   WIN-08's logout, EmptySidebar, the waiting ring.
-- Open, small (TB-06): the Size slider's track has borders from the GTK theme: Adwaita's blue (`#3584e4`) around the
-  filled part and a light grey around the rest; WinUI's Slider draws its track without a border.
+- Fixed (TB-06; built and tested in the test session, not yet seen on the owner's screen): the Size slider's track
+  had borders from the GTK theme: Adwaita's blue (`#3584e4`) around the filled part and a light grey around the rest;
+  WinUI's Slider draws its track without a border. The owner's `gtk-theme` is RoseGold, which has no `gtk-4.0` part,
+  so GTK 4 draws its own Default theme there, as in the test session (no theme set): `_common.scss` `%scale_trough`
+  and `%scale_highlight` give the trough and highlight 1 px borders (and the highlight a -1 px margin). Cause, in
+  general: `explorer.css`'s reset named only buttons and entries, so any part of another GTK widget whose property
+  File Explorer did not set was the theme's. The reset now takes every border, fill, colour, shadow and outline off
+  each widget a theme draws in parts and off all its parts (scales, switches, check boxes, entries, spin buttons,
+  progress bars, level bars, scroll bars, drop-downs' buttons), and the slider is fully given from WinUI's
+  `Slider_themeresources.xaml` (32 high, the 4 px track between the 14 px margins, radius 2, no border, ticks 4 high
+  4 below, Files' padding 4 and the system focus visual's -7,0,-7,0); scroll bars get WinUI's transparent bar and
+  `ScrollBarThumbFill` thumb, rounded 3 (their sizes stay GTK's). Test:
+  `test_explorer_look.py::test_no_part_of_the_gtk_theme_shows` (both palettes): every such widget on Home, a long
+  folder, the Layout flyout, the address box, Properties, the delete prompt, "Create a new item" and each Settings
+  page is drawn the same under GTK's own theme and under one styling all their parts loudly, and the slider shows no
+  Adwaita blue (red on 29ae239: "the Size slider shows GTK's blue (156 pixels)"; and under the loud theme the
+  slider, switches, drop-downs, entries and scroll bars all changed). Not covered by that test: a running job's and
+  the format dialog's progress bars (reset with the rest, not drawn in it); the drop-down's open list (a menu of its
+  own, still the theme's row hover).
 - Test method, not File Explorer: a drag driven by `hyprctl` pointer warps starts only at the button's release on the
   owner's Hyprland, and then stays live until the next click; relative motion (`ydotool mousemove`), as a mouse moves,
   drags and drops normally. Live drags are driven that way.
