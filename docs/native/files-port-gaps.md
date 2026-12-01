@@ -300,6 +300,21 @@ Seen working on the owner's screen; the macOS partition's Properties (name read-
   `readme.md` to `readme2.md` and ticked Hidden wrote the old name into `.hidden`, so the renamed file shows and a
   later `readme.md` would be hidden. Renames, moves, copies, deletes and restores must carry it as Windows carries the
   attribute. Given to an agent.
+- Fixed (93333e0): Unpin chosen from a right click's sidebar menu hung the window (the menu's popover hangs from the
+  list, and emptying the list by its first child never ended; GTK's `remove_all` does the same). Rows are removed by
+  index now. To be seen on the owner's screen.
+- Open, small (VIEW-17): the rubber band is GTK's own, which selects only when the button is let go; Files'
+  `RectangleSelection_ListViewBase.RectangleSelection_PointerMoved` selects while the pointer moves.
+- Open, small (TB-01): the New menu is centred under its button; Files places New's and Open with's menus
+  `BottomEdgeAlignedLeft` (`Toolbar.xaml.cs`, the `NewItemCommandGroup or OpenWithCommandGroup` rule), the others
+  `Bottom`.
+- Open, small (VIEW-02): after a paste into a subfolder (Ctrl+Shift+V into Inbox) its Date modified stays as it was in
+  the list; the folder's change is not reported to its parent's monitor, but File Explorer made the change itself.
+- Seen working on the owner's screen (5A part 1): OPS-01 (paste into the selected folder), OPS-09/KEY-06, OPS-12 (`a:b`
+  on ext4), OPS-18 (a script runs only with its execute bit; without it, it opens in the editor), OPS-22, KEY-20,
+  CTX-02, TB-01/KEY-10 (but for the menu's place, above), STAT-01, WIN-03, FIRST-01, SB-13 (the menus), the
+  chevrons and gap, Home's cards. Not testable live: OPS-14 (no FAT drive but the EFI partition, which is not written
+  to), DRV-01 (no removable drive). SB-05 and SB-12 wait for 93333e0 on the owner's screen.
 - Test method, not File Explorer: a drag driven by `hyprctl` pointer warps starts only at the button's release on the
   owner's Hyprland, and then stays live until the next click; relative motion (`ydotool mousemove`), as a mouse moves,
   drags and drops normally. Live drags are driven that way.
