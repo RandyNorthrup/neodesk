@@ -1479,6 +1479,7 @@ def button_shown(explorer: Explorer, cls: str) -> bool:
     return any(b.w > 0 for b in Screen(explorer).many(cls))
 
 
+NAV_MENU_ITEMS = 3  # Forward, Up, Refresh
 SEE_MORE_SCREEN = (400, 800)  # a window too narrow for the command bar, the navigation buttons and the path
 
 
@@ -1525,6 +1526,12 @@ def test_each_see_more_opens_where_files_places_it(tmp_path: Path, theme: str) -
                 assert abs(menu.x - button.x) <= TEXT_TOLERANCE, (
                     f"the navigation buttons' menu starts at {menu.x:g}, its button at {button.x:g}"
                 )
+                # each item with its command's glyph (NavigationToolbar.xaml 159-172), the glyph of its button
+                items = [b for b in s.boxes if "explorer-menu-item" in b.data["classes"] and b.data["popup"]]
+                assert len(items) == NAV_MENU_ITEMS, items
+                for item in items:
+                    names = [i.data["icon_name"] or i.data["icon_names"] for i in s.below(item)]
+                    assert any(names), f"a navigation menu item without its icon: {item.data}"
             else:
                 # centred, unless that would go past the screen's edge: then slid back onto it, as WinUI and GTK do
                 centre = button.x + button.w / 2

@@ -607,6 +607,30 @@ each seen on its way, only toward its place, a flyout transparent at first and o
 new. `shell_driver.resize_screen` now gives the test pointer the screen's new size (`test_input`'s `extent`): a click
 after a resize landed at the old size's fraction (on New instead of "See more").
 
+## Live check of f520b27 (2026-12-01)
+
+Seen working on the owner's screen (Hyprland 0.57.1, the package of f520b27), so struck:
+- A submenu's place: Layout's beside its item, tops level; Sort by's flipped to the left by the screen's right edge,
+  overlapping its item; Sort by's with no room below, its bottom level with the item's, opening upward. (The agent had
+  seen these under sway only.)
+- The three "See more" menus at 400 wide: the command bar's comes out from under the bar (caught clipped part way) and
+  ends at its button's right edge; the navigation buttons' comes down, left-aligned under its button; the breadcrumbs'
+  comes down, centred on its button, text only as in Files (`BreadcrumbBarItem.cs` 94).
+- The Layout flyout (nothing drawn 70 ms in, then in place: the fade starts at 83 ms) and the status center (caught
+  partly transparent and about 5 pixels above its place, then in place), each centred or edge-aligned as Files places
+  it (Layout `Placement="Bottom"`; slid against the screen's edge when it does not fit, as in the test session).
+
+Found and fixed: the navigation buttons' "See more" showed Forward and Up without icons, where Files gives each item
+its command's glyph (`NavigationToolbar.xaml` 159-172, the buttons' own glyphs): `menu.rs` now gives `win.forward` and
+`win.up` the navigation buttons' icons. `test_each_see_more_opens_where_files_places_it` requires an icon on each of
+the menu's three items (red without the fix: "a navigation menu item without its icon"; green with it). Not yet seen
+live (the next package).
+
+For the owner (decisions, nothing more to build without them): THEME-08's windowed flyouts use WinJS's timings
+(Windows' own theme data cannot be read here); the command bar's "See more" closes at once (WinUI's 167 ms closing
+would need a labelled workaround against GTK's `hide`); the compact sidebar's and Properties' unwindowed flyouts open
+at once (their move outside their own surface cannot be drawn by a GTK popover).
+
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.

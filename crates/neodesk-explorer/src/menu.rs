@@ -62,6 +62,10 @@ fn icon_of(action: &str) -> Option<String> {
         "layout" => "IconLayout.Grid",
         // the commands whose icon in Files is a Segoe glyph
         "refresh" => return Some(icons::name("glyph.refresh")),
+        // the navigation buttons' "See more" (NavigationToolbar.xaml 159-172): each item has its command's BaseGlyph, the
+        // glyph of its button
+        "forward" => return Some(icons::name("NavForward")),
+        "up" => return Some(icons::name("NavUp")),
         "new-folder" => return Some(icons::name("glyph.folder")),
         "new-file" => return Some(icons::name("glyph.file")),
         "open-location" | "entry-location" => return Some(icons::name("glyph.openlocation")),

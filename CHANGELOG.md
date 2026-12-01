@@ -211,8 +211,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   item's, on the left when there is no room on the right, and with its bottom level with the item's (coming up) when
   there is no room below (GTK centred it on its item).
 - File Explorer: the breadcrumbs' "See more" and the navigation buttons' "See more" come down as menus, as Files'
-  MenuFlyouts do (they opened at once); the navigation buttons' opens left-aligned under its button, and the command
-  bar's "See more" ends at its button's right edge, as WinUI's CommandBar aligns its overflow (they were centred).
+  MenuFlyouts do (they opened at once); the navigation buttons' opens left-aligned under its button, Forward and Up
+  with their icons, and the command bar's "See more" ends at its button's right edge, as WinUI's CommandBar aligns its
+  overflow (they were centred).
 - File Explorer: Downloads, Pictures and the other folders of a home without `user-dirs.dirs` have their own icons;
   a column's sort caret is at its header's end; a status ring waiting at 0 % draws no dot; Mica on a second monitor
   shows that monitor's part of the wallpaper.
