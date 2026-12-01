@@ -235,8 +235,8 @@ Built and tested in the test session, not yet seen on the owner's screen:
   NAV-05; SORT-05 was already built.
 - Round 5B: as listed above.
 
-Left (round 5C, running): OPS-16, SB-04, SB-02, PROP-01/02/03/04, VIEW-12, COL-03 and STAT-04 (built, above), HOME-07, WIN-08's reopen
-stack. Waiting for the owner: WIN-02/Q17 (neither the dock nor the switcher brings back any app's minimised window;
+Round 5C (2026-11-30/12-01): OPS-16, SB-04, PROP-01/02/03/04, VIEW-12, WIN-08's reopen stack, COL-03, SB-02, HOME-07
+and STAT-04 are built and tested in the test session (above), none yet seen on the owner's screen. Waiting for the owner: WIN-02/Q17 (neither the dock nor the switcher brings back any app's minimised window;
 it is a change to the whole desktop), and whether the Layout flyout keeps "Show dot files" (Files has "File
 extensions" and "Adaptive" there). Not to build: EmptyShelf waits for the Shelf (SHELF-01, Phase 2); `error.png` and
 `FolderIcon.png` are not used by Files' code at 802ee68; `ExtensionIcon` waits for the archive rows.
