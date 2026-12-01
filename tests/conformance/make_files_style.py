@@ -439,6 +439,11 @@ RING_TEXT = (
 )
 ATTRIBUTE_ROWS = f"{GENERAL}/Expander[3]/Expander.Content[1]/Grid[1]"
 PROCESSED = "name:StatusCenterItemProcessedBytesAndProgressTextBlock"
+CARD = f"{CENTER}/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]"
+RICH = f"{CARD}/Grid[2]"
+STATE_BRUSHES = "key:StatusCenterStateToBrushConverter"
+STATUS_STATES = f"{NAV_GRID}/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[3]"
+INFO_BADGES = "StatusCenterInfoBadgeStyles.xaml::"
 ELEMENTS: dict[str, Pick] = {
     # MainPage: the window
     "window-background": Pick("path:/Page[1]", "Background", "MainPage"),
@@ -761,6 +766,58 @@ ELEMENTS: dict[str, Pick] = {
     "status-center-detail-foreground": Pick(PROCESSED, "Foreground", "StatusCenter"),
     "status-center-speed-size": Pick("name:OperationSpeedPerSecTextBlock", "FontSize", "StatusCenter"),
     "status-center-header-size": Pick("name:StatusCenterItemHeaderTextBlock", "FontSize", "StatusCenter"),
+    # a card's state icon, actions, speed graph and footer (StatusCenter.xaml's item template)
+    "status-center-state-size": Pick("name:SeverityBackgroundBorder", "Width", "StatusCenter"),
+    "status-center-state-radius": Pick("name:SeverityBackgroundBorder", "CornerRadius", "StatusCenter"),
+    "status-center-state-glyph-size": Pick("name:SeverityForegroundPathIcon", "Width", "StatusCenter"),
+    "status-center-state-progress": Pick(STATE_BRUSHES, "InProgressForegroundBrush", "StatusCenter"),
+    "status-center-state-progress-background": Pick(STATE_BRUSHES, "InProgressBackgroundBrush", "StatusCenter"),
+    "status-center-state-success": Pick(STATE_BRUSHES, "SuccessfulForegroundBrush", "StatusCenter"),
+    "status-center-state-success-background": Pick(STATE_BRUSHES, "SuccessfulBackgroundBrush", "StatusCenter"),
+    "status-center-state-error": Pick(STATE_BRUSHES, "ErrorForegroundBrush", "StatusCenter"),
+    "status-center-state-error-background": Pick(STATE_BRUSHES, "ErrorBackgroundBrush", "StatusCenter"),
+    "status-center-state-canceled": Pick(STATE_BRUSHES, "CanceledForegroundBrush", "StatusCenter"),
+    "status-center-state-canceled-background": Pick(STATE_BRUSHES, "CanceledBackgroundBrush", "StatusCenter"),
+    "status-center-header-margin": Pick("name:StatusCenterItemHeadedrPanel", "Margin", "StatusCenter"),
+    "status-center-action-size": Pick("name:CloseItemButton", "Width", "StatusCenter"),
+    "status-center-action-glyph-size": Pick(
+        f"{CARD}/Grid[1]/StackPanel[2]/Button[1]/Button.Content[1]/FontIcon[1]", "FontSize", "StatusCenter"
+    ),
+    "status-center-chevron-size": Pick("name:ExpandCollapseChevron", "Width", "StatusCenter"),
+    "status-center-more-size": Pick("name:MoreOptionsButton", "Width", "StatusCenter"),
+    "status-center-progress-spacing": Pick(
+        "name:StatusCenterItemRichProgressDisplayPanel", "ColumnSpacing", "StatusCenter"
+    ),
+    "status-center-bar-colour": Pick("name:MainProgressBar", "Foreground", "StatusCenter"),
+    "status-center-graph-height": Pick("name:MainGraphCartesianChartClipGrid", "Height", "StatusCenter"),
+    "status-center-graph-margin": Pick("name:MainGraphCartesianChartClipGrid", "Margin", "StatusCenter"),
+    "status-center-graph-border-colour": Pick("name:MainGraphCartesianChartClipGrid", "BorderBrush", "StatusCenter"),
+    "status-center-graph-border-width": Pick("name:MainGraphCartesianChartClipGrid", "BorderThickness", "StatusCenter"),
+    "status-center-graph-radius": Pick("name:MainGraphCartesianChartClipGrid", "CornerRadius", "StatusCenter"),
+    "status-center-speed-margin": Pick(f"{RICH}/Grid[1]/StackPanel[1]", "Margin", "StatusCenter"),
+    "status-center-speed-title-size": Pick("name:OperationSpeedStringTextBlock", "FontSize", "StatusCenter"),
+    "status-center-speed-title-foreground": Pick("name:OperationSpeedStringTextBlock", "Foreground", "StatusCenter"),
+    "status-center-speed-weight": Pick("name:OperationSpeedPerSecTextBlock", "FontWeight", "StatusCenter"),
+    "status-center-footer-margin": Pick(f"{RICH}/Grid[2]", "Margin", "StatusCenter"),
+    "status-center-footer-spacing": Pick(f"{RICH}/Grid[2]/StackPanel[1]", "Spacing", "StatusCenter"),
+    "status-center-name-size": Pick(
+        "name:StatusCenterItemCurrentProcessingItemNameTextBlock", "FontSize", "StatusCenter"
+    ),
+    # the toolbar button's ring and badge in each of NavigationToolbar.xaml's StatusIconStates
+    "status-ring-running": Pick(
+        f"{STATUS_STATES}/VisualState[2]/{SETTER}[1]", "MedianOperationProgressRing.Foreground", "NavigationToolbar"
+    ),
+    "status-ring-track-running": Pick(
+        f"{STATUS_STATES}/VisualState[2]/{SETTER}[2]", "MedianOperationProgressRing.Background", "NavigationToolbar"
+    ),
+    "status-ring-track-success": Pick(
+        f"{STATUS_STATES}/VisualState[1]/{SETTER}[1]", "MedianOperationProgressRing.Background", "NavigationToolbar"
+    ),
+    "status-ring-track-failure": Pick(
+        f"{STATUS_STATES}/VisualState[4]/{SETTER}[1]", "MedianOperationProgressRing.Background", "NavigationToolbar"
+    ),
+    "status-badge-success": Pick(f"style:{INFO_BADGES}SuccessDotInfoBadgeStyle", "Background"),
+    "status-badge-failure": Pick(f"style:{INFO_BADGES}CriticalDotInfoBadgeStyle", "Background"),
     # The General page of Properties
     "properties-page-padding": Pick(GENERAL, "Padding", "Properties"),
     "properties-page-spacing": Pick(GENERAL, "Spacing", "Properties"),

@@ -139,6 +139,36 @@ licence = "MIT"
 [[file]]
 path = "crates/neodesk-explorer/src/jobs.rs"
 licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/StatusCenter/StatusCenter.xaml"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/StatusCenter/StatusCenter.xaml.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/StatusCenter/StatusCenterItem.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/Utils/StatusCenter/StatusCenterHelper.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/StatusCenterViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/NavigationToolbarViewModel.cs"
+licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/layout_flyout.rs"
@@ -194,6 +224,11 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/ring.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/NavigationToolbar.xaml"
 licence = "MIT"
 
 [[file]]
@@ -294,6 +329,15 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/sidebar.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/speed_graph.rs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/UserControls/StatusCenter/SpeedGraph.cs"
 licence = "MIT"
 
 [[file]]

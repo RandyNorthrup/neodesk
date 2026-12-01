@@ -175,6 +175,7 @@ the same; a change made here by hand takes effect in File Explorer at once. The 
 | `sidebar_expanded` | `true` | `true`, `false` | The sidebar beside the content shows names, or only icons (`false`: Files' compact sidebar; Ctrl+B and the sidebar's divider switch it) |
 | `open_tab_in_existing_window` | `true` | `true`, `false` | A folder opened from elsewhere (a file manager request, `neodesk-explorer PATH`) is a new tab in the last window, not a window of its own |
 | `status_bar_item_count` | `"total"` | `total`, `files_and_folders` | The status bar's count: "5 items", or "3 files, 2 folders" |
+| `status_center_visibility` | `"always"` | `always`, `during-operations` | When the status center's button is in the toolbar: always, or only while the status center lists an operation, a finished one included (Files' "Show status center button") |
 | `details_view_size` | `"small"` | `compact`, `small`, `medium`, `large`, `extra-large` | The Details layout's size (the Layout menu's slider, Ctrl+plus/minus) |
 | `grid_view_size` | `"large"` | `small`, `medium`, `three` … `seven`, `large`, `nine` … `eleven`, `extra-large` | The Grid layout's size, one of twelve |
 | `sync_folder_preferences` | `false` | `true`, `false` | Every folder has the same layout and sort; otherwise each folder remembers its own |

@@ -14,7 +14,7 @@
    ],
    "why": "Windows sets the SystemAccentColor family; File Explorer defines it from NeoDesk's accent (Q3)"
   },
-  "spec_sha256": "a20246b6f4249c10f853b8333fab23482d4cd7cf8d2e608f469edb116b630809",
+  "spec_sha256": "aa71e1477f8abc9194f894527afd675fb1d1acd78a791f5a1181ea00af390817",
   "themes": {
    "dark": "fluent-dark",
    "light": "fluent-light"
@@ -6274,6 +6274,90 @@
     }
    ]
   },
+  "ProgressBarBackground": {
+   "dark": "rgba(255, 255, 255, 0.5451)",
+   "key": "ProgressBarBackground",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.4471)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ProgressBarBackground",
+     "light": "winui:themeresources/theme[Light]::ProgressBarBackground"
+    }
+   ]
+  },
+  "ProgressBarBorderBrush": {
+   "dark": "rgba(255, 255, 255, 0.0706)",
+   "key": "ProgressBarBorderBrush",
+   "kind": "resource",
+   "light": "rgba(0, 0, 0, 0.0588)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ProgressBarBorderBrush",
+     "light": "winui:themeresources/theme[Light]::ProgressBarBorderBrush"
+    }
+   ]
+  },
+  "ProgressBarBorderThemeThickness": {
+   "dark": "0 0 0 0",
+   "key": "ProgressBarBorderThemeThickness",
+   "kind": "resource",
+   "light": "0 0 0 0",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ProgressBarBorderThemeThickness",
+     "light": "winui:themeresources/theme[Light]::ProgressBarBorderThemeThickness"
+    }
+   ]
+  },
+  "ProgressBarCornerRadius": {
+   "dark": "1.5px 1.5px 1.5px 1.5px",
+   "key": "ProgressBarCornerRadius",
+   "kind": "resource",
+   "light": "1.5px 1.5px 1.5px 1.5px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ProgressBarCornerRadius",
+     "light": "winui:themeresources::ProgressBarCornerRadius"
+    }
+   ]
+  },
+  "ProgressBarErrorForegroundColor": {
+   "dark": "#FF99A4",
+   "key": "ProgressBarErrorForegroundColor",
+   "kind": "resource",
+   "light": "#C42B1C",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ProgressBarErrorForegroundColor",
+     "light": "winui:themeresources/theme[Light]::ProgressBarErrorForegroundColor"
+    }
+   ]
+  },
+  "ProgressBarForeground": {
+   "dark": "var(--SystemAccentColorLight2)",
+   "key": "ProgressBarForeground",
+   "kind": "resource",
+   "light": "var(--SystemAccentColorDark1)",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::ProgressBarForeground",
+     "light": "winui:themeresources/theme[Light]::ProgressBarForeground"
+    }
+   ]
+  },
+  "ProgressBarMinHeight": {
+   "dark": "3px",
+   "key": "ProgressBarMinHeight",
+   "kind": "resource",
+   "light": "3px",
+   "sources": [
+    {
+     "dark": "winui:themeresources::ProgressBarMinHeight",
+     "light": "winui:themeresources::ProgressBarMinHeight"
+    }
+   ]
+  },
   "ProgressRingBackgroundThemeBrush--files-GeneralPage": {
    "dark": "#191919",
    "key": "ProgressRingBackgroundThemeBrush",
@@ -7066,6 +7150,18 @@
     }
    ]
   },
+  "SystemFillColorCriticalBackgroundBrush": {
+   "dark": "#442726",
+   "key": "SystemFillColorCriticalBackgroundBrush",
+   "kind": "resource",
+   "light": "#FDE7E9",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::SystemFillColorCriticalBackgroundBrush",
+     "light": "winui:themeresources/theme[Light]::SystemFillColorCriticalBackgroundBrush"
+    }
+   ]
+  },
   "SystemFillColorCriticalBrush": {
    "dark": "#FF99A4",
    "key": "SystemFillColorCriticalBrush",
@@ -7087,6 +7183,18 @@
     {
      "dark": "winui:themeresources/theme[Default]::SystemFillColorNeutralBackgroundBrush",
      "light": "winui:themeresources/theme[Light]::SystemFillColorNeutralBackgroundBrush"
+    }
+   ]
+  },
+  "SystemFillColorSuccessBackgroundBrush": {
+   "dark": "#393D1B",
+   "key": "SystemFillColorSuccessBackgroundBrush",
+   "kind": "resource",
+   "light": "#DFF6DD",
+   "sources": [
+    {
+     "dark": "winui:themeresources/theme[Default]::SystemFillColorSuccessBackgroundBrush",
+     "light": "winui:themeresources/theme[Light]::SystemFillColorSuccessBackgroundBrush"
     }
    ]
   },
@@ -11933,6 +12041,49 @@
    "selector": "name:PaneColumnDefinition",
    "surface": "Sidebar"
   },
+  "status-badge-failure": {
+   "dark": "var(--SystemFillColorCriticalBrush)",
+   "kind": "element",
+   "light": "var(--SystemFillColorCriticalBrush)",
+   "property": "Background",
+   "resource": "SystemFillColorCriticalBrush",
+   "selector": "style:StatusCenterInfoBadgeStyles.xaml::CriticalDotInfoBadgeStyle"
+  },
+  "status-badge-success": {
+   "dark": "var(--SystemFillColorSuccessBrush)",
+   "kind": "element",
+   "light": "var(--SystemFillColorSuccessBrush)",
+   "property": "Background",
+   "resource": "SystemFillColorSuccessBrush",
+   "selector": "style:StatusCenterInfoBadgeStyles.xaml::SuccessDotInfoBadgeStyle"
+  },
+  "status-center-action-glyph-size": {
+   "dark": "16px",
+   "kind": "element",
+   "light": "16px",
+   "literal": "16",
+   "property": "FontSize",
+   "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Grid[1]/StackPanel[2]/Button[1]/Button.Content[1]/FontIcon[1]",
+   "surface": "StatusCenter"
+  },
+  "status-center-action-size": {
+   "dark": "32px",
+   "kind": "element",
+   "light": "32px",
+   "literal": "32",
+   "property": "Width",
+   "selector": "name:CloseItemButton",
+   "surface": "StatusCenter"
+  },
+  "status-center-bar-colour": {
+   "dark": "var(--App-Theme-FillColorAttentionBrush)",
+   "kind": "element",
+   "light": "var(--App-Theme-FillColorAttentionBrush)",
+   "property": "Foreground",
+   "resource": "App-Theme-FillColorAttentionBrush",
+   "selector": "name:MainProgressBar",
+   "surface": "StatusCenter"
+  },
   "status-center-bar-margin": {
    "dark": "4px 4px 4px 4px",
    "kind": "element",
@@ -11987,6 +12138,15 @@
    "selector": "name:ContentRoot",
    "surface": "StatusCenter"
   },
+  "status-center-chevron-size": {
+   "dark": "16px",
+   "kind": "element",
+   "light": "16px",
+   "literal": "16",
+   "property": "Width",
+   "selector": "name:ExpandCollapseChevron",
+   "surface": "StatusCenter"
+  },
   "status-center-clear-height": {
    "dark": "24px",
    "kind": "element",
@@ -12030,6 +12190,78 @@
    "property": "FontSize",
    "resource": "CaptionTextBlockFontSize",
    "selector": "name:StatusCenterItemProcessedBytesAndProgressTextBlock",
+   "surface": "StatusCenter"
+  },
+  "status-center-footer-margin": {
+   "dark": "0 4px 0 4px",
+   "kind": "element",
+   "light": "0 4px 0 4px",
+   "literal": "4,0",
+   "property": "Margin",
+   "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Grid[2]/Grid[2]",
+   "surface": "StatusCenter"
+  },
+  "status-center-footer-spacing": {
+   "dark": "2px",
+   "kind": "element",
+   "light": "2px",
+   "literal": "2",
+   "property": "Spacing",
+   "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Grid[2]/Grid[2]/StackPanel[1]",
+   "surface": "StatusCenter"
+  },
+  "status-center-graph-border-colour": {
+   "dark": "var(--ControlStrongStrokeColorDefaultBrush)",
+   "kind": "element",
+   "light": "var(--ControlStrongStrokeColorDefaultBrush)",
+   "property": "BorderBrush",
+   "resource": "ControlStrongStrokeColorDefaultBrush",
+   "selector": "name:MainGraphCartesianChartClipGrid",
+   "surface": "StatusCenter"
+  },
+  "status-center-graph-border-width": {
+   "dark": "1px 1px 1px 1px",
+   "kind": "element",
+   "light": "1px 1px 1px 1px",
+   "literal": "1",
+   "property": "BorderThickness",
+   "selector": "name:MainGraphCartesianChartClipGrid",
+   "surface": "StatusCenter"
+  },
+  "status-center-graph-height": {
+   "dark": "88px",
+   "kind": "element",
+   "light": "88px",
+   "literal": "88",
+   "property": "Height",
+   "selector": "name:MainGraphCartesianChartClipGrid",
+   "surface": "StatusCenter"
+  },
+  "status-center-graph-margin": {
+   "dark": "4px 4px 12px 4px",
+   "kind": "element",
+   "light": "4px 4px 12px 4px",
+   "literal": "4,4,4,12",
+   "property": "Margin",
+   "selector": "name:MainGraphCartesianChartClipGrid",
+   "surface": "StatusCenter"
+  },
+  "status-center-graph-radius": {
+   "dark": "4px 4px 4px 4px",
+   "kind": "element",
+   "light": "4px 4px 4px 4px",
+   "literal": "4",
+   "property": "CornerRadius",
+   "selector": "name:MainGraphCartesianChartClipGrid",
+   "surface": "StatusCenter"
+  },
+  "status-center-header-margin": {
+   "dark": "0 12px 0 12px",
+   "kind": "element",
+   "light": "0 12px 0 12px",
+   "literal": "12,0",
+   "property": "Margin",
+   "selector": "name:StatusCenterItemHeadedrPanel",
    "surface": "StatusCenter"
   },
   "status-center-header-padding": {
@@ -12086,6 +12318,24 @@
    "selector": "name:OngoingTasksControl",
    "surface": "NavigationToolbar"
   },
+  "status-center-more-size": {
+   "dark": "32px",
+   "kind": "element",
+   "light": "32px",
+   "literal": "32",
+   "property": "Width",
+   "selector": "name:MoreOptionsButton",
+   "surface": "StatusCenter"
+  },
+  "status-center-name-size": {
+   "dark": "var(--BodyTextBlockFontSize)",
+   "kind": "element",
+   "light": "var(--BodyTextBlockFontSize)",
+   "property": "FontSize",
+   "resource": "BodyTextBlockFontSize",
+   "selector": "name:StatusCenterItemCurrentProcessingItemNameTextBlock",
+   "surface": "StatusCenter"
+  },
   "status-center-progress-margin": {
    "dark": "8px 0 8px 0",
    "kind": "element",
@@ -12095,6 +12345,24 @@
    "selector": "name:StatusCenterItemRichProgressDisplayPanel",
    "surface": "StatusCenter"
   },
+  "status-center-progress-spacing": {
+   "dark": "4px",
+   "kind": "element",
+   "light": "4px",
+   "literal": "4",
+   "property": "ColumnSpacing",
+   "selector": "name:StatusCenterItemRichProgressDisplayPanel",
+   "surface": "StatusCenter"
+  },
+  "status-center-speed-margin": {
+   "dark": "4px 8px 4px 8px",
+   "kind": "element",
+   "light": "4px 8px 4px 8px",
+   "literal": "8,4",
+   "property": "Margin",
+   "selector": "path:StatusCenter.xaml#/UserControl[1]/Grid[1]/ListView[1]/ListView.ItemTemplate[1]/DataTemplate[1]/Grid[1]/Grid[2]/Grid[1]/StackPanel[1]",
+   "surface": "StatusCenter"
+  },
   "status-center-speed-size": {
    "dark": "13px",
    "kind": "element",
@@ -12102,6 +12370,132 @@
    "literal": "13",
    "property": "FontSize",
    "selector": "name:OperationSpeedPerSecTextBlock",
+   "surface": "StatusCenter"
+  },
+  "status-center-speed-title-foreground": {
+   "dark": "var(--TextFillColorSecondaryBrush)",
+   "kind": "element",
+   "light": "var(--TextFillColorSecondaryBrush)",
+   "property": "Foreground",
+   "resource": "TextFillColorSecondaryBrush",
+   "selector": "name:OperationSpeedStringTextBlock",
+   "surface": "StatusCenter"
+  },
+  "status-center-speed-title-size": {
+   "dark": "10px",
+   "kind": "element",
+   "light": "10px",
+   "literal": "10",
+   "property": "FontSize",
+   "selector": "name:OperationSpeedStringTextBlock",
+   "surface": "StatusCenter"
+  },
+  "status-center-speed-weight": {
+   "dark": "600",
+   "kind": "element",
+   "light": "600",
+   "literal": "SemiBold",
+   "property": "FontWeight",
+   "selector": "name:OperationSpeedPerSecTextBlock",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-canceled": {
+   "dark": "var(--TextFillColorSecondaryBrush)",
+   "kind": "element",
+   "light": "var(--TextFillColorSecondaryBrush)",
+   "property": "CanceledForegroundBrush",
+   "resource": "TextFillColorSecondaryBrush",
+   "selector": "key:StatusCenterStateToBrushConverter",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-canceled-background": {
+   "dark": "var(--TextFillColorSecondaryBrush)",
+   "kind": "element",
+   "light": "var(--TextFillColorSecondaryBrush)",
+   "property": "CanceledBackgroundBrush",
+   "resource": "TextFillColorSecondaryBrush",
+   "selector": "key:StatusCenterStateToBrushConverter",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-error": {
+   "dark": "var(--SystemFillColorCriticalBrush)",
+   "kind": "element",
+   "light": "var(--SystemFillColorCriticalBrush)",
+   "property": "ErrorForegroundBrush",
+   "resource": "SystemFillColorCriticalBrush",
+   "selector": "key:StatusCenterStateToBrushConverter",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-error-background": {
+   "dark": "var(--SystemFillColorCriticalBackgroundBrush)",
+   "kind": "element",
+   "light": "var(--SystemFillColorCriticalBackgroundBrush)",
+   "property": "ErrorBackgroundBrush",
+   "resource": "SystemFillColorCriticalBackgroundBrush",
+   "selector": "key:StatusCenterStateToBrushConverter",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-glyph-size": {
+   "dark": "16px",
+   "kind": "element",
+   "light": "16px",
+   "literal": "16",
+   "property": "Width",
+   "selector": "name:SeverityForegroundPathIcon",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-progress": {
+   "dark": "var(--App-Theme-FillColorAttentionBrush)",
+   "kind": "element",
+   "light": "var(--App-Theme-FillColorAttentionBrush)",
+   "property": "InProgressForegroundBrush",
+   "resource": "App-Theme-FillColorAttentionBrush",
+   "selector": "key:StatusCenterStateToBrushConverter",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-progress-background": {
+   "dark": "var(--App-Theme-FillColorAttentionBrush)",
+   "kind": "element",
+   "light": "var(--App-Theme-FillColorAttentionBrush)",
+   "property": "InProgressBackgroundBrush",
+   "resource": "App-Theme-FillColorAttentionBrush",
+   "selector": "key:StatusCenterStateToBrushConverter",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-radius": {
+   "dark": "16px 16px 16px 16px",
+   "kind": "element",
+   "light": "16px 16px 16px 16px",
+   "literal": "16",
+   "property": "CornerRadius",
+   "selector": "name:SeverityBackgroundBorder",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-size": {
+   "dark": "32px",
+   "kind": "element",
+   "light": "32px",
+   "literal": "32",
+   "property": "Width",
+   "selector": "name:SeverityBackgroundBorder",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-success": {
+   "dark": "var(--SystemFillColorSuccessBrush)",
+   "kind": "element",
+   "light": "var(--SystemFillColorSuccessBrush)",
+   "property": "SuccessfulForegroundBrush",
+   "resource": "SystemFillColorSuccessBrush",
+   "selector": "key:StatusCenterStateToBrushConverter",
+   "surface": "StatusCenter"
+  },
+  "status-center-state-success-background": {
+   "dark": "var(--SystemFillColorSuccessBackgroundBrush)",
+   "kind": "element",
+   "light": "var(--SystemFillColorSuccessBackgroundBrush)",
+   "property": "SuccessfulBackgroundBrush",
+   "resource": "SystemFillColorSuccessBackgroundBrush",
+   "selector": "key:StatusCenterStateToBrushConverter",
    "surface": "StatusCenter"
   },
   "status-center-title-margin": {
@@ -12138,6 +12532,42 @@
    "literal": "400",
    "property": "Width",
    "selector": "name:OngoingTasksControl",
+   "surface": "NavigationToolbar"
+  },
+  "status-ring-running": {
+   "dark": "var(--SystemFillColorAttentionBrush)",
+   "kind": "element",
+   "light": "var(--SystemFillColorAttentionBrush)",
+   "property": "MedianOperationProgressRing.Foreground",
+   "resource": "SystemFillColorAttentionBrush",
+   "selector": "path:/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[3]/VisualState[2]/VisualState.Setters[1]/Setter[1]",
+   "surface": "NavigationToolbar"
+  },
+  "status-ring-track-failure": {
+   "dark": "var(--SystemFillColorCriticalBrush)",
+   "kind": "element",
+   "light": "var(--SystemFillColorCriticalBrush)",
+   "property": "MedianOperationProgressRing.Background",
+   "resource": "SystemFillColorCriticalBrush",
+   "selector": "path:/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[3]/VisualState[4]/VisualState.Setters[1]/Setter[1]",
+   "surface": "NavigationToolbar"
+  },
+  "status-ring-track-running": {
+   "dark": "var(--SubtleFillColorSecondaryBrush)",
+   "kind": "element",
+   "light": "var(--SubtleFillColorSecondaryBrush)",
+   "property": "MedianOperationProgressRing.Background",
+   "resource": "SubtleFillColorSecondaryBrush",
+   "selector": "path:/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[3]/VisualState[2]/VisualState.Setters[1]/Setter[2]",
+   "surface": "NavigationToolbar"
+  },
+  "status-ring-track-success": {
+   "dark": "var(--SystemFillColorSuccessBrush)",
+   "kind": "element",
+   "light": "var(--SystemFillColorSuccessBrush)",
+   "property": "MedianOperationProgressRing.Background",
+   "resource": "SystemFillColorSuccessBrush",
+   "selector": "path:/UserControl[1]/Grid[1]/VisualStateManager.VisualStateGroups[1]/VisualStateGroup[3]/VisualState[1]/VisualState.Setters[1]/Setter[1]",
    "surface": "NavigationToolbar"
   },
   "statusbar-border-colour": {

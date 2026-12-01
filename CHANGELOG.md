@@ -139,6 +139,13 @@ All notable changes to NeoDesk are recorded here. The format follows
   when removable, and offers Cleanup and Format (never for the system drive or a drive on the system's disk); a
   Favorite has the same icons over Open file location and Remove from Favorites. Copy puts the card's folder or file
   on the clipboard to paste.
+- File Explorer's status center as Files has it: each card has its state icon (the operation's, a tick, a cross), a
+  header with its percent, a progress bar or (with the card's chevron) the speed graph with the speed and the item's
+  name, and "More options..." with Cancel ("Canceling - …"); a finished card has its own Clear, "Clear completed" is
+  enabled only with something listed, and an empty status center says "No ongoing file operations". The toolbar's
+  ring has its track and badge: a count while jobs run, a green tick once all succeeded, a red cross once one failed or
+  was cancelled, until the status center is opened. A failure is told in a dialog. New `[explorer]
+  status_center_visibility` (Appearance, "Show status center button": Always or During file operations).
 
 - The dock shows the open apps: pinned apps keep their tiles, every other app with a window gets one at the arc's
   ends while it is open, and every open app carries a running badge. A window a taskbar or an X11 app asks to have

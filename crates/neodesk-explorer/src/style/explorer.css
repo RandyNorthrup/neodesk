@@ -1416,6 +1416,13 @@ window.explorer popover button.text-button.explorer-status-clear {
   font-size: var(--status-center-clear-size);
 }
 
+/* Clear completed with nothing listed (IsEnabled="{x:Bind ViewModel.HasAnyItem}"): WinUI's Disabled state (StatusCenter
+   overrides none of the button's brushes: WinUI's own). */
+window.explorer popover button.text-button.explorer-status-clear:disabled {
+  background: var(--ButtonBackgroundDisabled--winui-themeresources);
+  color: var(--ButtonForegroundDisabled);
+}
+
 .explorer-status-center {
   padding: var(--status-center-list-padding);
 }
@@ -1429,20 +1436,95 @@ window.explorer popover button.text-button.explorer-status-clear {
 }
 
 .explorer-job-header {
+  margin: var(--status-center-header-margin);
   font-size: var(--status-center-header-size);
 }
 
-.explorer-job-speed {
-  font-size: var(--status-center-speed-size);
+/* The state icon: a 32 px circle (its opacity set by the card) under a 16 px glyph, in the state's colours
+   (StatusCenterStateToBrushConverter). */
+.explorer-job-state {
+  min-width: var(--status-center-state-size);
+  min-height: var(--status-center-state-size);
+  border-radius: var(--status-center-state-radius);
+}
+
+.explorer-job-state-glyph {
+  -gtk-icon-size: var(--status-center-state-glyph-size);
+}
+
+.explorer-job.running .explorer-job-state {
+  background: var(--status-center-state-progress-background);
+}
+
+.explorer-job.running .explorer-job-state-glyph {
+  color: var(--status-center-state-progress);
+}
+
+.explorer-job.succeeded .explorer-job-state {
+  background: var(--status-center-state-success-background);
+}
+
+.explorer-job.succeeded .explorer-job-state-glyph {
+  color: var(--status-center-state-success);
+}
+
+.explorer-job.failed .explorer-job-state {
+  background: var(--status-center-state-error-background);
+}
+
+.explorer-job.failed .explorer-job-state-glyph {
+  color: var(--status-center-state-error);
+}
+
+.explorer-job.canceled .explorer-job-state {
+  background: var(--status-center-state-canceled-background);
+}
+
+.explorer-job.canceled .explorer-job-state-glyph {
+  color: var(--status-center-state-canceled);
+}
+
+/* Clear, the chevron and More options: 32 by 32, transparent until pointed at (DefaultButtonStyle's states; a
+   checked chevron stays transparent: StatusCenterStyles.xaml's ToggleButtonBackgroundChecked). */
+window.explorer popover button.explorer-job-action {
+  min-width: var(--status-center-action-size);
+  min-height: var(--status-center-action-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--ControlCornerRadius);
+  background: transparent;
+  color: var(--ButtonForeground);
+  box-shadow: none;
+}
+
+window.explorer popover button.explorer-job-action:hover,
+window.explorer popover button.explorer-job-action:checked:hover {
+  background: var(--ButtonBackgroundPointerOver--winui-themeresources);
+  color: var(--ButtonForegroundPointerOver);
+}
+
+window.explorer popover button.explorer-job-action:active,
+window.explorer popover button.explorer-job-action:checked:active {
+  background: var(--ButtonBackgroundPressed);
+  color: var(--ButtonForegroundPressed);
+}
+
+.explorer-job-action image {
+  -gtk-icon-size: var(--status-center-action-glyph-size);
+}
+
+.explorer-job-progress {
+  margin: var(--status-center-progress-margin);
+  border-spacing: var(--status-center-progress-spacing);
 }
 
 /* WinUI's ProgressBar is 3 high (ProgressBarMinHeight), as the sidebar's indicator is wide. */
-.explorer-job > progressbar {
+.explorer-job-bar {
   margin: var(--status-center-bar-margin);
 }
 
-.explorer-job > progressbar > trough,
-.explorer-job > progressbar > trough > progress,
+.explorer-job-bar > trough,
+.explorer-job-bar > trough > progress,
 .explorer-format-progress > trough,
 .explorer-format-progress > trough > progress {
   min-height: var(--sidebar-item-indicator-width);
@@ -1450,27 +1532,113 @@ window.explorer popover button.text-button.explorer-status-clear {
   background: var(--ControlStrongStrokeColorDefaultBrush);
 }
 
-.explorer-job > progressbar > trough > progress,
+.explorer-job-bar > trough > progress,
 .explorer-format-progress > trough > progress {
   margin: 0; /* the desktop theme's is less than nothing */
+}
+
+.explorer-job-bar > trough > progress {
+  background: var(--status-center-bar-colour);
+}
+
+.explorer-format-progress > trough > progress {
   background: var(--AccentFillColorDefaultBrush);
 }
 
+/* MainGraphCartesianChartClipGrid: 88 high with its 1 px border; the graph in the system's accent (SpeedGraph's
+   DefaultAccentColor). */
+.explorer-job-graph {
+  min-height: calc(var(--status-center-graph-height) - 2px);
+  margin: var(--status-center-graph-margin);
+  border: 1px solid var(--status-center-graph-border-colour);
+  border-radius: var(--status-center-graph-radius);
+}
+
+.explorer-speed-graph {
+  color: var(--SystemAccentColor);
+}
+
+.explorer-job-speed-box {
+  margin: var(--status-center-speed-margin);
+}
+
+.explorer-job-speed-title {
+  color: var(--status-center-speed-title-foreground);
+  font-size: var(--status-center-speed-title-size);
+}
+
+.explorer-job-speed {
+  font-size: var(--status-center-speed-size);
+  font-weight: var(--status-center-speed-weight);
+}
+
+.explorer-job-footer {
+  margin: var(--status-center-footer-margin);
+}
+
+.explorer-job-details {
+  border-spacing: var(--status-center-footer-spacing);
+}
+
+.explorer-job-name {
+  font-size: var(--status-center-name-size);
+}
+
+.explorer-status-empty {
+  font-size: var(--BodyTextBlockFontSize);
+}
+
+/* The toolbar's ring and badge in each of NavigationToolbar.xaml's StatusIconStates. */
 .explorer-status-ring {
   color: var(--ProgressRingForegroundThemeBrush);
+}
+
+.explorer-status-ring.running {
+  color: var(--status-ring-running);
+}
+
+.explorer-status-ring-track {
+  color: transparent; /* ProgressRingBackgroundThemeBrush */
+}
+
+.explorer-status-ring-track.running {
+  color: var(--status-ring-track-running);
+}
+
+.explorer-status-ring-track.succeeded {
+  color: var(--status-ring-track-success);
+}
+
+.explorer-status-ring-track.failed {
+  color: var(--status-ring-track-failure);
 }
 
 .explorer-status-badge {
   min-width: var(--InfoBadgeMinWidth);
   min-height: var(--InfoBadgeMinHeight);
-  padding: var(--ValueInfoBadgeTextMargin);
   border-radius: var(--InfoBadgeMaxHeight);
   background: var(--InfoBadgeBackground);
   color: var(--InfoBadgeForeground);
   font-size: var(--InfoBadgeValueFontSize);
 }
 
-window.explorer label.explorer-status-badge:backdrop {
+.explorer-status-badge > label {
+  padding: var(--ValueInfoBadgeTextMargin);
+}
+
+.explorer-status-badge > image {
+  margin: var(--IconInfoBadgeIconMargin);
+}
+
+.explorer-status-badge.succeeded {
+  background: var(--status-badge-success);
+}
+
+.explorer-status-badge.failed {
+  background: var(--status-badge-failure);
+}
+
+window.explorer .explorer-status-badge > label:backdrop {
   color: var(--InfoBadgeForeground);
 }
 

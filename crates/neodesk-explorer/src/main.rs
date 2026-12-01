@@ -35,6 +35,7 @@ mod session;
 mod settings;
 mod settings_pages;
 mod sidebar;
+mod speed_graph;
 mod strings;
 mod style;
 mod tab;

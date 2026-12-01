@@ -43,7 +43,10 @@ SURFACES = {
         "src/Files.App/UserControls/Widgets/DrivesWidget.xaml",
         "src/Files.App/UserControls/Widgets/QuickAccessWidget.xaml",
     ),
-    "StatusCenter": ("src/Files.App/UserControls/StatusCenter/StatusCenter.xaml",),
+    "StatusCenter": (
+        "src/Files.App/UserControls/StatusCenter/StatusCenter.xaml",
+        "src/Files.App/Styles/StatusCenterStyles.xaml",
+    ),
     "Properties": (
         "src/Files.App/Views/Properties/MainPropertiesPage.xaml",
         "src/Files.App/Views/Properties/GeneralPage.xaml",

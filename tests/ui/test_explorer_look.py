@@ -52,6 +52,7 @@ TAB_WIDTH, DRIVE_CARD = 240, (240, 72)
 APPBAR_LABEL = "New"
 ROOT_PICTURE, ROOT_PADDING = 16, (16, 8)
 CHOICE_WIDTH, GAP = 200, 12  # FilesystemOperationDialog.xaml's ComboBoxes and ColumnSpacing
+RING_STROKE = 4  # ProgressRing's ProgressRingStrokeThickness
 SEEN = 24  # a line's difference from what it is on (the three channels together) that an eye sees
 FILE_ICONS = "Win11"  # crates/neodesk-explorer/src/icons.rs
 DETAILS_STEPS, SMALLEST_DETAILS_ICON = 5, 16  # views.rs: DETAILS_SIZES
@@ -639,14 +640,15 @@ def status_center(c: Check) -> None:
     c.font("clear button", s.label(clear), "status-center-clear-size")
     c.size("clear button padding", s.label(clear).x - clear.x, c.spec.sides("status-center-clear-padding")[3])
     card, words = s.one("explorer-job"), s.one("explorer-job-header")
+    state = s.one("explorer-job-state")
     listed = c.spec.sides("status-center-list-padding")
     c.size("card margin", card.x - flyout.x, listed[3])
-    c.size("card padding", words.x - card.x, c.spec.sides("status-center-card-padding")[3])
-    c.size("card padding above", words.y - card.y, c.spec.sides("status-center-card-padding")[0])
+    c.size("card padding", state.x - card.x, c.spec.sides("status-center-card-padding")[3])
+    c.size("card padding above", state.y - card.y, c.spec.sides("status-center-card-padding")[0])
+    c.px("state icon", state.w, "status-center-state-size")
+    c.size("header beside the state icon", words.x - state.right, c.spec.sides("status-center-header-margin")[3])
     c.font("card header", words, "status-center-header-size")
-    detail = s.inside(card, lambda b: "explorer-card-detail" in b.data["classes"])
-    c.font("card detail", detail, "status-center-detail-size")
-    c.text("card detail", detail, "status-center-detail-foreground")
+    c.px("a finished card's Clear", s.one("explorer-job-action").w, "status-center-action-size")
     acrylic = "AcrylicBackgroundFillColorDefaultBrush-TintColor"
     c.fill("card", card, (-30, 4), acrylic, "status-center-card-background")
 
@@ -1313,8 +1315,12 @@ def test_homes_cards_are_as_high_as_files_are(tmp_path: Path, pins: int, size: t
         assert favorites[0] <= DRIVE_CARD[1], f"a Favorite {favorites[0]:g} high"
 
 
-def test_a_waiting_ring_draws_nothing_but_its_badge(tmp_path: Path) -> None:
-    """A copy waiting on its clash dialog is at 0 %: WinUI's ring shows no arc, where a dot was drawn at its top."""
+def test_a_waiting_ring_draws_nothing_but_its_track_and_badge(tmp_path: Path) -> None:
+    """A copy waiting on its clash dialog is at 0 %: WinUI's ring shows no arc, where a dot was drawn at its top.
+
+    While it runs the ring has its track (TasksOnging: SubtleFillColorSecondaryBrush): above the badge nothing differs
+    from the background more than the track does at the ring's bottom, which no arc reaches at 0 %.
+    """
 
     def clash(home: Path) -> None:
         (home / "Documents" / "dest").mkdir()
@@ -1337,10 +1343,16 @@ def test_a_waiting_ring_draws_nothing_but_its_badge(tmp_path: Path) -> None:
         left, top = origin(explorer, ring.data["window"])
         screen = explorer.shell.screen()
         back = screen.at(round(left + ring.x) - 1, round(top + ring.y) - 1)
+
+        def differs(x: int, y: int) -> int:
+            return sum(abs(a - b) for a, b in zip(screen.at(round(left) + x, round(top) + y), back, strict=True))
+
+        bottom = (round(ring.x + ring.w / 2), round(ring.bottom - RING_STROKE / 2))
+        tracked = max(differs(bottom[0], bottom[1] + dy) for dy in (-1, 0, 1))
         seen = [
             (x, y)
             for x in range(round(ring.x), round(ring.right))
             for y in range(round(ring.y), round(badge.y))
-            if sum(abs(a - b) for a, b in zip(screen.at(round(left) + x, round(top) + y), back, strict=True)) >= SEEN
+            if differs(x, y) >= tracked + SEEN
         ]
-        assert not seen, f"the ring at 0 % draws {len(seen)} pixels above its badge, from {seen[0]}"
+        assert not seen, f"the ring at 0 % draws {len(seen)} pixels above its badge past its track, from {seen[0]}"

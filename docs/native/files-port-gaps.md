@@ -156,6 +156,43 @@ is struck):
 - Seen, left as it was: the sidebar's own Eject carries Files' Eject icon, which `SidebarViewModel`'s menu item does
   not have.
 
+STAT-04's work (2026-12-01, agent; tested in the test session, not yet seen on the owner's screen, so nothing above is
+struck):
+
+- Built and tested (`tests/ui/test_explorer_round6.py`, both palettes): the flyout is 400 wide whatever its headers
+  say (they wrap, at most 2 lines with an ellipsis and the header as tooltip), at most 500 high, "Clear completed"
+  enabled only with something listed (`HasAnyItem`), "No ongoing file operations" centred when empty. A card has its
+  32 px state circle with a 16 px glyph (Files' PathIcons: the operation's while running or cancelled, a tick on
+  success, the info mark on failure; accent, `SystemFillColorSuccess`/`Critical` on their backgrounds, secondary text
+  for a cancel; the circle at 0.1 opacity running or cancelled), "Discovered N items" and "Discovering items..." until
+  the plan is made, then "Processing items...", the header with " (NN%)", "{done} of {total} processed" (copy, move)
+  or "{done}/{total} items processed" (delete), the speed "{size}/s", "{n} items/s" or "N/A" sampled every 100 ms
+  without smoothing, as `StatusCenterItemProgressModel` does. The chevron (cards start collapsed) swaps the bar for
+  the speed graph (`SpeedGraph`: 88 high, the accent's area chart, the background and area cut at the progress, the
+  line at the latest speed, both moving over 72 ms, at once with animations off), the "Speed:" overlay and "Name:
+  {item}" over the message. "More options..." holds Cancel: "Canceling - {header}", an indeterminate bar, the card
+  collapsed, no chevron nor menu. A finished job's card replaces the running one at the top, with only its icon,
+  header and a Clear button; a clash dialog cancelled takes the card away (Files does both). The toolbar keeps the
+  ring after the jobs end until the status center is opened (`ShowProgressRing`): running, the attention-coloured arc
+  on a `SubtleFillColorSecondary` track and the count; all succeeded, a green track and tick badge; one failed or
+  cancelled, a red track and cross badge, kept on opening until it is cleared. `[explorer] status_center_visibility`
+  ("always", "during-operations": while anything is listed, finished cards included) is the Appearance page's "Show
+  status center button" under "Address bar".
+- Failures: Files' card shows only its "Error …" header (`HeaderTooltip` is the header too, `SubHeader` is never
+  shown), and Files tells a missing item and a name taken in its own dialogs (`FileNotFoundDialog…`,
+  `ItemAlreadyExistsDialog…`); the port does the same, and tells any other failure in "This action cannot be done"
+  with the message, which Files (with `FOF_NOERRORUI`) does not show anywhere, because AC-FILES-1-11 wants a full or
+  pulled drive told. The " — {error}" the port appended to the header is gone.
+- Different from Files: the header counts the items chosen, where Files counts the files its size calculator finds
+  (`TotalItemsCount`), and "Discovered N items" does not grow while the plan is made (the plan reports nothing until
+  it is done). The chevron is a glyph swapped, not WinUI's animated `AnimatedChevronUpDownSmall`, and is named "Speed
+  graph" for a screen reader (Files' has no name). The graph is one GTK drawing, not composition visuals; its fill's
+  gradient spans the graph's height. Cards do not slide when the list changes (`RepositionThemeTransition`).
+- Not built: the first-run teaching tip (STAT-05, an optional row of its own) and the button's access key (T): File
+  Explorer has no access keys yet. Files' "Preparing the operation..." card (a paste of more than 50 items while
+  Files prepares it): File Explorer has no such step, and the port's unused "Preparing…" header is removed. The
+  taskbar's progress is Windows' own.
+
 The owner's decision on PROP-04/OPS-38 (2026-11-30, from the review of 66a151c): this Mac's disk holds the macOS
 partition (APFS, listed as "35 GB Volume (D:)"), and on a T2 Mac macOS installs the firmware updates, so a drive on
 the running system's physical disk is shown and never formatted nor relabelled. Built and unit-tested (a fake block
@@ -198,7 +235,7 @@ Built and tested in the test session, not yet seen on the owner's screen:
   NAV-05; SORT-05 was already built.
 - Round 5B: as listed above.
 
-Left (round 5C, running): OPS-16, SB-04, SB-02, PROP-01/02/03/04, VIEW-12, COL-03 (built, above), STAT-04, HOME-07, WIN-08's reopen
+Left (round 5C, running): OPS-16, SB-04, SB-02, PROP-01/02/03/04, VIEW-12, COL-03 and STAT-04 (built, above), HOME-07, WIN-08's reopen
 stack. Waiting for the owner: WIN-02/Q17 (neither the dock nor the switcher brings back any app's minimised window;
 it is a change to the whole desktop), and whether the Layout flyout keeps "Show dot files" (Files has "File
 extensions" and "Adaptive" there). Not to build: EmptyShelf waits for the Shelf (SHELF-01, Phase 2); `error.png` and

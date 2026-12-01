@@ -182,7 +182,7 @@ impl Window {
         let sizer = gtk::DrawingArea::builder().can_target(false).accessible_role(gtk::AccessibleRole::None).build();
         overlay.add_overlay(&sizer);
         window.set_child(Some(&overlay));
-        let center = StatusCenter::new(&nav.status, &nav.ring);
+        let center = StatusCenter::new(&nav.status, &nav.ring, services);
         let this = Rc::new(Self {
             window,
             services: Rc::clone(services),
@@ -2990,6 +2990,7 @@ impl Window {
             }
         }
         self.mica.options_changed();
+        self.center.options_changed();
         let options = self.services.options().clone();
         for (name, shown) in [
             ("show-quick-access-widget", options.show_quick_access_widget),

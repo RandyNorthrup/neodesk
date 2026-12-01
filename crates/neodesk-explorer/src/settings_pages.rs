@@ -136,6 +136,9 @@ const BACKDROPS: &[(&str, &str)] = &[
     ("mica-alt", s::MICA_ALT),
 ];
 const ITEM_COUNTS: &[(&str, &str)] = &[("total", s::TOTAL_COUNT), ("files_and_folders", s::SEPARATE_COUNTS)];
+/// `AppearanceViewModel`'s `StatusCenterVisibilityOptions`.
+const STATUS_CENTER_VISIBILITIES: &[(&str, &str)] =
+    &[("always", s::ALWAYS), ("during-operations", s::DURING_FILE_OPERATIONS)];
 /// The layouts File Explorer has of Files' `FolderLayoutModes` (List, Cards, Columns and Adaptive are not built).
 const LAYOUTS: &[(&str, &str)] = &[("details", s::DETAILS), ("grid", s::GRID)];
 const SORTS: &[(&str, &str)] = &[
@@ -208,6 +211,15 @@ pub fn pages() -> Vec<Page> {
         parts: vec![
             Part::Card(card("Settings.General.Theme", s::THEME, Control::Choice("theme", THEMES))),
             Part::Card(card("Settings.General.BackdropMaterial", s::BACKDROP, Control::Choice("backdrop", BACKDROPS))),
+            // "Address bar" (its PathIcon WebAsset): the shelf pane's button is Files' development builds' only
+            Part::Expander(
+                card("PathIcon.WebAsset", s::ADDRESS_BAR, Control::Nothing),
+                None,
+                vec![item(
+                    s::SHOW_STATUS_CENTER_BUTTON,
+                    Control::Choice("status_center_visibility", STATUS_CENTER_VISIBILITIES),
+                )],
+            ),
             Part::Expander(
                 card("Settings.General.StatusBar", s::SHOW_STATUS_BAR, Control::Toggle("show_status_bar")),
                 None,

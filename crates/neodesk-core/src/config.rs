@@ -471,6 +471,8 @@ section! {
 pub const ITEM_COUNT_FORMATS: &[&str] = &["total", "files_and_folders"];
 /// `[explorer] details_view_size`: Files' `DetailsViewSizeKind`, smallest first (`neodesk.config.EXPLORER_DETAILS_SIZES`).
 pub const EXPLORER_DETAILS_SIZES: &[&str] = &["compact", "small", "medium", "large", "extra-large"];
+/// `[explorer] status_center_visibility`: Files' `StatusCenterVisibility` (`neodesk.config.EXPLORER_STATUS_CENTER_VISIBILITIES`).
+pub const EXPLORER_STATUS_CENTER_VISIBILITIES: &[&str] = &["always", "during-operations"];
 /// `[explorer] grid_view_size`: Files' `GridViewSizeKind`, smallest first (`neodesk.config.EXPLORER_GRID_SIZES`).
 pub const EXPLORER_GRID_SIZES: &[&str] =
     &["small", "medium", "three", "four", "five", "six", "seven", "large", "nine", "ten", "eleven", "extra-large"];
@@ -545,6 +547,8 @@ section! {
             "File Explorer's sidebar shows names; false: only icons (Files' compact sidebar)";
         status_bar_item_count: String = s("total"), Kind::Str(Some(ITEM_COUNT_FORMATS)),
             "What File Explorer's status bar counts: all items, or files and folders";
+        status_center_visibility: String = s("always"), Kind::Str(Some(EXPLORER_STATUS_CENTER_VISIBILITIES)),
+            "When File Explorer shows its status center button: always, or while the status center lists operations";
         open_tab_in_existing_window: bool = true, Kind::Bool,
             "A folder opened from elsewhere is a new tab in File Explorer's window, not a new window";
         details_view_size: String = s("small"), Kind::Str(Some(EXPLORER_DETAILS_SIZES)),

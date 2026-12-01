@@ -360,7 +360,7 @@ The plan is final. Every decision, one line each:
 | STAT-01 | Item count (total or files/folders) and selection count and size | Core | `StatusBar.xaml` | Same | Direct |
 | STAT-02 | Zip name-encoding picker | Optional | `StatusBar.xaml` | Same (ARC) | Direct |
 | STAT-03 | Git branch, pull, push, sync | — | `StatusBar.xaml` | Dropped by the owner | Dropped (owner) |
-| STAT-04 | Status center: jobs with progress, speed graph, cancel, clear completed; badge; always or only while jobs run | Core | `StatusCenter.xaml`, `App/Utils/StatusCenter/` | Same, fed by the operations engine | Direct |
+| STAT-04 | Status center: jobs with progress, speed graph, cancel, clear completed; badge; always or only while jobs run | Core | `StatusCenter.xaml`, `App/Utils/StatusCenter/` | Same, fed by the operations engine; `[explorer] status_center_visibility` | Direct |
 | STAT-05 | First-time status-center tip | Optional | `ShowStatusCenterTeachingTip` | Same | Direct |
 
 ### 14. File operations (OPS)

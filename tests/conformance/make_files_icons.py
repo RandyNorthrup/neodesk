@@ -89,7 +89,8 @@ CAPTIONS = {
 # turned half round when descending), and
 # the menu commands' that have no ThemedIcon: Refresh (E72C), Folder (E8B7), File (E7C3), Open file location (E8DA),
 # Open in Terminal (E756) and Layout (E8A9); a ToggleMenuFlyoutItem's check mark (E73E); the narrow window's sidebar
-# button's GlobalNavigationButton (E700, NavigationToolbar.xaml's SidebarPaneToggleButton).
+# button's GlobalNavigationButton (E700, NavigationToolbar.xaml's SidebarPaneToggleButton); the status center's Cancel
+# (E711: a card's Clear, its menu's Cancel, the failure badge's Cancel symbol).
 GLYPHS = {
     "chevron": "assets/Chevron Right/SVG/ic_fluent_chevron_right_12_regular.svg",
     "chevrondown": "assets/Chevron Down/SVG/ic_fluent_chevron_down_12_regular.svg",
@@ -104,6 +105,21 @@ GLYPHS = {
     "viewall": "assets/Grid/SVG/ic_fluent_grid_16_regular.svg",
     "checkmark": "assets/Checkmark/SVG/ic_fluent_checkmark_12_regular.svg",
     "globalnavigation": "assets/Line Horizontal 3/SVG/ic_fluent_line_horizontal_3_16_regular.svg",
+    "cancel": "assets/Dismiss/SVG/ic_fluent_dismiss_16_regular.svg",
+}
+# Files' PathIcons (Styles/PathIcons.xaml: path data as strings, drawn by a PathIcon at their own coordinates in the
+# foreground brush): the status center's state icons (StatusCenterStateToStateIconConverter: Copy, Move, Delete and
+# Recycle, success, error; Extract and Compress wait for the archive rows) at 16 px, and the Appearance page's
+# "Address bar" (WebAsset) at 20.
+PATH_ICONS_FILE = "src/Files.App/Styles/PathIcons.xaml"
+PATH_ICON_PREFIX = "App.Theme.PathIcon."
+PATH_ICONS = {
+    "ActionCopy": "16",
+    "ActionMove": "16",
+    "ActionDelete": "16",
+    "ActionSuccess": "16",
+    "ActionInfo": "16",
+    "WebAsset": "20",
 }
 # The sidebar's sections: Files' pictures at each of its scales (percent: pixels of a 16 px one), and Fluent's star.
 PICTURES = "src/Files.App/Assets/FluentIcons/SidebarSections/{name}.scale-{scale}.png"
@@ -378,6 +394,27 @@ def themed_icon_files(icon: ThemedIcon) -> dict[str, tuple[str, dict[str, str]]]
     return files
 
 
+def path_icon_files(files: Path) -> dict[str, tuple[str, dict[str, str]]]:
+    """Files' PathIcons of :data:`PATH_ICONS`, as symbolic SVGs: ``explorer-pathicon-<name>-symbolic.svg``."""
+    root = _parse((files / PATH_ICONS_FILE).read_bytes())
+    found = {
+        str(node.get(f"{XAML}Key"))[len(PATH_ICON_PREFIX) :]: (node.text or "").strip()
+        for node in root.iter(f"{XAML}String")
+        if str(node.get(f"{XAML}Key", "")).startswith(PATH_ICON_PREFIX)
+    }
+    made: dict[str, tuple[str, dict[str, str]]] = {}
+    for key, size in PATH_ICONS.items():
+        data = found.get(key)
+        if not data:
+            msg = f"{PATH_ICONS_FILE} has no {PATH_ICON_PREFIX}{key}"
+            raise IconError(msg)
+        origin = f"Converted by {MADE_BY} from files-community/Files {reference.FILES.short}: {PATH_ICONS_FILE}, {key}"
+        name = NAME.format(key=f"pathicon-{key.lower()}", variant="")
+        text = svg(size, FILES_NOTICE, origin, [path_element(data, None)])
+        made[name] = (text, {"key": PATH_ICON_PREFIX + key, "source": PATH_ICONS_FILE, "size": size})
+    return made
+
+
 def caption_files(fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
     """Windows 11's caption glyphs from Fluent UI System Icons, as symbolic SVGs."""
     files: dict[str, tuple[str, dict[str, str]]] = {}
@@ -436,7 +473,7 @@ def build(files: Path, fluent: Path) -> dict[str, tuple[str, dict[str, str]]]:
     """Every icon file: name → (SVG text, index entry); refuses two icons with one name."""
     made: dict[str, tuple[str, dict[str, str]]] = {}
     drawn = (themed_icon_files(icon) for icon in themed_icons(files))
-    for produced in (*drawn, caption_files(fluent), section_files(fluent)):
+    for produced in (*drawn, path_icon_files(files), caption_files(fluent), section_files(fluent)):
         for name, entry in produced.items():
             if name in made:
                 msg = f"two icons are named {name}"

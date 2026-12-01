@@ -208,6 +208,7 @@ EXPLORER_DELETE_CONFIRMATIONS = ("always", "permanent-only", "never")
 EXPLORER_SIZE_FORMATS = ("binary", "decimal")
 ITEM_COUNT_FORMATS = ("total", "files_and_folders")  # Files' StatusBarItemCountFormat
 EXPLORER_DETAILS_SIZES = ("compact", "small", "medium", "large", "extra-large")  # Files' DetailsViewSizeKind
+EXPLORER_STATUS_CENTER_VISIBILITIES = ("always", "during-operations")  # Files' StatusCenterVisibility
 EXPLORER_COLUMNS = ("name", "path", "original_path", "date_deleted", "date_modified", "type", "size")  # Details'
 EXPLORER_GRID_SIZES = (  # Files' GridViewSizeKind, smallest first
     "small",
@@ -291,6 +292,11 @@ class ExplorerConfig:
         "total",
         "What File Explorer's status bar counts: all items, or files and folders",
         choices=ITEM_COUNT_FORMATS,
+    )
+    status_center_visibility: str = _setting(
+        "always",
+        "When File Explorer shows its status center button: always, or while the status center lists operations",
+        choices=EXPLORER_STATUS_CENTER_VISIBILITIES,
     )
     open_tab_in_existing_window: bool = _setting(
         default=True, doc="A folder opened from elsewhere is a new tab in File Explorer's window, not a new window"

@@ -2,7 +2,9 @@
 
 COL-03 (DetailsLayoutPage.xaml's header menu, ResizeColumnToFit, LayoutPreferencesManager.SetDefaultLayoutPreferences);
 SB-02 (SidebarView's display modes: SidebarView.xaml(.cs), ToggleSidebarAction, MainPage.xaml's adaptive trigger);
-HOME-07 (the widgets' card menus: BaseWidgetViewModel, QuickAccessWidgetViewModel, DrivesWidgetViewModel).
+HOME-07 (the widgets' card menus: BaseWidgetViewModel, QuickAccessWidgetViewModel, DrivesWidgetViewModel);
+STAT-04 (the status center: StatusCenter.xaml, StatusCenterItem, StatusCenterViewModel, SpeedGraph, the toolbar's
+StatusIconStates, AppearancePage's "Show status center button").
 
 Each scenario runs in the headless test compositor with a private home (tests/ui/explorer_driver.py), driven by the
 test pointer and keyboard; where a widget is on screen comes from the window's own widget boxes.
@@ -10,6 +12,7 @@ test pointer and keyboard; where a widget is on screen comes from the window's o
 
 import os
 import re
+import signal
 import time
 from pathlib import Path
 
@@ -17,9 +20,10 @@ import pytest
 
 from tests.ui.explorer_driver import ROW_ROLES, Explorer, explorer_built, running
 from tests.ui.shell_driver import wait_for
-from tests.ui.test_explorer import focused, pinned, row, wait_title
+from tests.ui.test_explorer import focused, pinned, row, select, wait_title
 from tests.ui.test_explorer_look import Box, Screen, origin
 from tests.ui.test_explorer_properties import stick_env, with_stick
+from tests.ui.test_explorer_settings import click_item, configure, go_page, open_settings
 from tests.ui.test_explorer_views import config
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
@@ -486,3 +490,208 @@ def test_homes_card_menus_are_the_widgets_menus_of_files(tmp_path: Path, theme: 
     finally:
         pull.touch()  # the stick's process ends
         wait_for(lambda: not stick.exists())
+
+
+# ── STAT-04: the status center ────────────────────────────────────────────────────────────────────────────────────
+
+STATUS_CENTER = "Status center"
+CLEAR_COMPLETED = "Clear completed"
+NO_OPERATIONS = "No ongoing file operations"  # resw NoFileOperations
+RING = "Status center progress ring"
+MORE_OPTIONS = "More options..."
+SPEED_GRAPH = "Speed graph"  # the card's chevron (Files' has no name: File Explorer gives it one)
+SPEED_TITLE = "Speed:"
+CLEAR = "Clear"
+STICK_COPY = 900 * 1024 * 1024  # over a minute at the stick's speed (fuse_stick.WRITE_S)
+COPY_S = 120.0
+GRAPH_S = 2.0  # some points on the graph
+GRAPH_HEIGHT = 88  # MainGraphCartesianChartClipGrid: Height="88", its border included
+BADGE_STATES = {"running", "succeeded", "failed"}
+PROCESSED = re.compile(r".+ of .+ processed")  # StatusCenter_ProcessedSize_Header
+SPEED_TEXT = re.compile(r"[\d.,]+ (B|KiB|MiB|GiB)/s")  # StatusCenterItem.cs: $"{…ToSizeString()}/s"
+
+
+def open_center(explorer: Explorer) -> None:
+    if not explorer.has(CLEAR_COMPLETED):
+        assert explorer.act(STATUS_CENTER)
+    assert explorer.wait(lambda: explorer.has(CLEAR_COMPLETED)), "the status center opens"
+
+
+def node(explorer: Explorer, name: str) -> dict[str, object]:
+    return explorer.showing(name)[0]
+
+
+def badge(explorer: Explorer) -> tuple[set[str], str]:
+    """The toolbar badge's state (its classes among running, succeeded, failed) and the number it shows."""
+    screen = Screen(explorer)
+    found = screen.many("explorer-status-badge")
+    if not found:
+        return set(), ""
+    texts = [b.data["text"] for b in screen.below(found[0]) if b.data["text"]]
+    return set(found[0].data["classes"]) & BADGE_STATES, "".join(texts)
+
+
+def track(explorer: Explorer) -> set[str]:
+    """The ring's track's state (ProgressRing.Background in NavigationToolbar.xaml's StatusIconStates)."""
+    found = Screen(explorer).many("explorer-status-ring-track")
+    return set(found[0].data["classes"]) & BADGE_STATES if found else set()
+
+
+def labels(explorer: Explorer) -> list[str]:
+    return [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "label"]
+
+
+def stick_process(stick: Path) -> list[int]:
+    """The stick's own process (``fuse_stick.py`` for ``stick``), which this test started."""
+    found = []
+    for proc in Path("/proc").iterdir():
+        if proc.name.isdigit():
+            try:
+                argv = (proc / "cmdline").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if any(a.endswith(b"fuse_stick.py") for a in argv) and str(stick).encode() in argv:
+                found.append(int(proc.name))
+    return found
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_the_status_center_runs_expands_and_cancels_a_job_as_files_does(tmp_path: Path, theme: str) -> None:
+    """STAT-04: the empty status center, a running card, its speed graph, More options' Cancel, Clear.
+
+    Nothing listed: "No ongoing file operations", Clear completed disabled, the plain icon. A copy to a slow stick:
+    the ring with a badge counting 1, the card's header with its percent and what is processed; the chevron shows
+    the graph with the speed and the item's name. More options' Cancel (with the stick held still, so the copy cannot
+    end first) makes the header "Canceling - …" and takes the menu and chevron away; then the card is replaced by
+    "Canceled …", which counts as a failure: a red ring and cross (TasksCompletionWithFailure). Its Clear empties the
+    list; the ring stays until the status center is opened again.
+    """
+    stick, pull, command, look = with_stick(tmp_path, theme)
+
+    def prepare(home: Path) -> None:
+        look(home)
+        with (home / "Documents" / "payload.bin").open("wb") as out:
+            out.truncate(STICK_COPY)
+
+    try:
+        with running(tmp_path, prepare=prepare, command=command, extra_env=stick_env()) as explorer:
+            documents = explorer.home / "Documents"
+            assert not explorer.has(RING), "nothing listed: the icon"
+            open_center(explorer)
+            assert explorer.wait(lambda: explorer.has(NO_OPERATIONS)), "Files' empty text"
+            assert not node(explorer, CLEAR_COMPLETED)["sensitive"], "nothing to clear (HasAnyItem)"
+            shoot(explorer, f"stat04-empty-{theme}")
+            explorer.key("Escape")
+            assert explorer.wait(lambda: not explorer.has(CLEAR_COMPLETED))
+            explorer.go(documents)
+            wait_title(explorer, "Documents")
+            assert explorer.wait(lambda: row(explorer, "payload.bin") is not None)
+            select(explorer, "payload")
+            explorer.key("c", "ctrl")
+            explorer.go(stick)
+            wait_title(explorer, "stick")
+            explorer.key("v", "ctrl")
+            explorer.go(documents)  # off the stick, which is held still below
+            wait_title(explorer, "Documents")
+            assert explorer.wait(lambda: explorer.has(RING)), "the ring while the copy runs"
+            assert explorer.wait(lambda: badge(explorer) == ({"running"}, "1")), f"its badge: {badge(explorer)}"
+            assert track(explorer) == {"running"}
+            open_center(explorer)
+            copying = 'Copying 1 item to "stick" ('
+            assert explorer.wait(lambda: bool(explorer.starting(copying)), COPY_S), labels(explorer)
+            assert explorer.wait(lambda: any(PROCESSED.fullmatch(t) for t in labels(explorer))), labels(explorer)
+            assert node(explorer, CLEAR_COMPLETED)["sensitive"]
+            assert not explorer.has(SPEED_TITLE), "collapsed: the bar, not the graph"
+            shoot(explorer, f"stat04-running-{theme}")
+            assert explorer.act(SPEED_GRAPH)
+            assert explorer.wait(lambda: explorer.has(SPEED_TITLE)), "expanded: the speed graph"
+            assert explorer.wait(lambda: explorer.has("Name: payload.bin")), labels(explorer)
+            assert explorer.wait(lambda: any(SPEED_TEXT.fullmatch(t) for t in labels(explorer))), labels(explorer)
+            graph = Screen(explorer).one("explorer-job-graph")
+            assert abs(graph.h - GRAPH_HEIGHT) <= WIDTH_SLACK, f"the graph {graph.h} high"
+            time.sleep(GRAPH_S)
+            shoot(explorer, f"stat04-graph-{theme}")
+            held = stick_process(stick)
+            assert held, "the stick's process"
+            for pid in held:
+                os.kill(pid, signal.SIGSTOP)
+            try:
+                assert explorer.act(MORE_OPTIONS)
+                assert explorer.wait(lambda: explorer.has("Cancel", "menu item")), "More options' menu"
+                assert explorer.act("Cancel", "menu item")
+                canceling = 'Canceling - Copying 1 item to "stick" ('
+                assert explorer.wait(lambda: bool(explorer.starting(canceling))), labels(explorer)
+                assert not explorer.has(MORE_OPTIONS), "nothing more to cancel"
+                assert not explorer.has(SPEED_GRAPH), "no chevron once cancelled"
+                assert not explorer.has(SPEED_TITLE), "collapsed"
+                shoot(explorer, f"stat04-canceling-{theme}")
+            finally:
+                for pid in held:
+                    os.kill(pid, signal.SIGCONT)
+            canceled = 'Canceled copying 1 item to "stick"'
+            assert explorer.wait(lambda: explorer.has(canceled), COPY_S), labels(explorer)
+            assert explorer.wait(lambda: badge(explorer) == ({"failed"}, "")), f"a red cross: {badge(explorer)}"
+            assert track(explorer) == {"failed"}
+            shoot(explorer, f"stat04-canceled-{theme}")
+            assert explorer.act(CLEAR, "button")
+            assert explorer.wait(lambda: explorer.has(NO_OPERATIONS)), "its Clear takes the card away"
+            assert not node(explorer, CLEAR_COMPLETED)["sensitive"]
+            explorer.key("Escape")
+            assert explorer.wait(lambda: not explorer.has(CLEAR_COMPLETED))
+            assert explorer.has(RING), "the ring stays until the status center is opened"
+            open_center(explorer)
+            assert explorer.wait(lambda: not explorer.has(RING)), "opened with nothing failed: the icon"
+    finally:
+        pull.touch()  # the stick's process ends
+        wait_for(lambda: not stick.exists())
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_the_status_center_button_follows_files_setting_and_shows_success(tmp_path: Path, theme: str) -> None:
+    """STAT-04: "Show status center button": "During file operations" shows it only while a card is listed.
+
+    A finished copy leaves a green ring and tick (TasksSuccess) until the status center is opened; the card has
+    Files' finished header; Clear completed empties the list and the button goes. The Appearance page has the
+    setting, and "Always" brings the button back at once.
+    """
+    during = f'[explorer]\ntheme = "{theme}"\nstatus_center_visibility = "during-operations"\n'
+    with running(tmp_path, prepare=config(during)) as explorer:
+        documents = explorer.home / "Documents"
+        explorer.go(documents)
+        wait_title(explorer, "Documents")
+        assert explorer.wait(lambda: row(explorer, "report.txt") is not None)
+        assert not nav_status(explorer), "nothing listed: no button"
+        select(explorer, "report")
+        explorer.key("c", "ctrl")
+        explorer.go(explorer.home / "Music")
+        wait_title(explorer, "Music")
+        explorer.key("v", "ctrl")
+        assert explorer.wait((explorer.home / "Music" / "report.txt").exists)
+        assert explorer.wait(lambda: bool(nav_status(explorer))), "a card is listed: the button"
+        assert explorer.wait(lambda: badge(explorer) == ({"succeeded"}, "")), f"a green tick: {badge(explorer)}"
+        assert track(explorer) == {"succeeded"}
+        shoot(explorer, f"stat04-success-ring-{theme}")
+        open_center(explorer)
+        assert explorer.wait(lambda: explorer.has('Copied 1 item to "Music"')), labels(explorer)
+        assert explorer.wait(lambda: not explorer.has(RING)), "opened: the icon again"
+        card = Screen(explorer).one("explorer-job")
+        assert "succeeded" in card.data["classes"], card.data["classes"]
+        assert explorer.has(CLEAR, "button"), "a finished card's Clear"
+        assert not explorer.has(MORE_OPTIONS), "nothing to cancel"
+        shoot(explorer, f"stat04-success-card-{theme}")
+        assert explorer.act(CLEAR_COMPLETED)
+        assert explorer.wait(lambda: not nav_status(explorer)), "nothing listed: the button goes"
+        open_settings(explorer)
+        go_page(explorer, "Appearance")
+        assert explorer.wait(lambda: explorer.has("Address bar")), "Files' Address bar expander"
+        click_item(explorer, "explorer-settings-card", "Address bar")
+        assert explorer.wait(lambda: explorer.has("Show status center button")), "the setting's card in it"
+        assert explorer.has("During file operations"), "the value chosen"
+        shoot(explorer, f"stat04-setting-{theme}")
+        configure(explorer, f'[explorer]\ntheme = "{theme}"\nstatus_center_visibility = "always"\n')
+        assert explorer.wait(lambda: bool(nav_status(explorer))), "Always: the button is back"
+
+
+def nav_status(explorer: Explorer) -> list[dict[str, object]]:
+    """The toolbar's status center button, if it is showing."""
+    return [n for n in explorer.showing(STATUS_CENTER) if n["role"] != "label"]
