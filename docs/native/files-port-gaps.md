@@ -472,6 +472,22 @@ replace, merges of copies and moves, delete, a move to `/dev/shm`); Properties' 
 paste, and a move to another drive in the UI (`test_explorer_operations.py`); the Recycle Bin and back through a
 private gvfsd (`tests/integration/test_explorer_operations.py`).
 
+## Live check of a0cd844 (2026-12-01)
+
+Seen working on the owner's screen, so struck: PROP-03 (Hidden ticked and a new name in one Save: the item is
+`readme3.md`, `.hidden` lists `readme3.md`, the list hides it); VIEW-02's dates (a paste into Inbox: "2 seconds ago" at
+once); VIEW-17 (the rectangle selects while the button is held, the earlier selection cleared); TB-01's place (New's
+menu edge-aligned left under its button); TB-06 (the Size slider's track without borders, no Adwaita blue);
+KEY-20's Ctrl+Tab and Ctrl+Shift+Tab with the list holding the keyboard (a0cd844); A11Y-03 (at a text scale of 1.5,
+from the owner's settings portal, the text, rows and cards grow and a long sidebar name is trimmed with an ellipsis;
+the scale was put back to 1.0). THEME-08's menus are tested in the test session; the timing test waits for an idle
+machine (with the dock's three timing tests).
+
+Still open from this file: THEME-08's other flyouts (`PopupThemeTransition`, timings in uxtheme's data, not in
+WinUI's sources) and the command bar's "See more"; a submenu's place (GTK centres it on its item, WinUI puts its top
+level with the item's); not seen live: THEME-04 (accent changed while open), THEME-02 (System default), KEY-34,
+WIN-08 after a logout, EmptySidebar, the waiting ring; not testable on this machine without a stick: OPS-14, DRV-01.
+
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.
