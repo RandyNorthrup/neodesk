@@ -566,6 +566,30 @@ def reached_by_tab(explorer: Explorer, most: int = 60) -> set[str]:
     return names
 
 
+def test_ctrl_tab_goes_to_the_next_tab_while_the_list_has_the_keyboard(tmp_path: Path) -> None:
+    """KEY-20: Ctrl+Tab and Ctrl+Shift+Tab go from tab to tab wherever the keyboard is, the file list too.
+
+    GtkScrolledWindow binds both to moving the focus out of it, which took them from the window while the list had the
+    keyboard (found on 2026-12-01).
+    """
+    with running(tmp_path) as explorer:
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        explorer.key("t", "ctrl")
+        wait_title(explorer, "Home")
+        explorer.key("Tab", "ctrl")
+        wait_title(explorer, "Documents")
+        select(explorer, "report.txt")  # the list has the keyboard
+        assert focused(explorer)[1].startswith("report.txt"), focused(explorer)
+        explorer.key("Tab", "ctrl")
+        wait_title(explorer, "Home")
+        explorer.key("Tab", "ctrl")
+        wait_title(explorer, "Documents")
+        select(explorer, "report.txt")
+        explorer.key("Tab", "ctrl-shift")
+        wait_title(explorer, "Home")
+
+
 def test_tab_reaches_every_control_of_the_window(tmp_path: Path) -> None:
     with running(tmp_path, prepare=pinned) as explorer:
         for place, title in ((None, "Home"), (explorer.home / "Documents", "Documents")):

@@ -2020,7 +2020,9 @@ impl Window {
     fn install_keys(&self) {
         let controller = gtk::ShortcutController::new();
         controller.set_propagation_phase(gtk::PropagationPhase::Bubble);
-        let bind = |keys: &str, action: &str| {
+        let first = gtk::ShortcutController::new(); // before the focused widget (TAB_SWITCH_KEYS)
+        first.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let bind_to = |controller: &gtk::ShortcutController, keys: &str, action: &str| {
             if let (Some(trigger), Some(name)) = (gtk::ShortcutTrigger::parse_string(keys), Some(action)) {
                 let (name, target) = name.split_once("::").map_or((name, None), |(n, t)| (n, Some(t.to_owned())));
                 let shortcut = gtk::Shortcut::new(Some(trigger), Some(gtk::NamedAction::new(&format!("win.{name}"))));
@@ -2032,11 +2034,15 @@ impl Window {
             }
         };
         for (keys, action) in KEYS {
-            bind(keys, action);
+            bind_to(&controller, keys, action);
         }
         for n in 1..=TAB_KEYS {
-            bind(&format!("<Control>{n}"), &format!("go-tab::{n}"));
+            bind_to(&controller, &format!("<Control>{n}"), &format!("go-tab::{n}"));
         }
+        for (keys, action) in TAB_SWITCH_KEYS {
+            bind_to(&first, keys, action);
+        }
+        self.window.add_controller(first);
         self.window.add_controller(controller);
         // the mouse's back and forward buttons (NAV-03)
         let buttons = gtk::GestureClick::builder().button(0).build();
@@ -2302,6 +2308,15 @@ fn suggestions_popover() -> gtk::Popover {
 const MOUSE_BACK: u32 = 8;
 const MOUSE_FORWARD: u32 = 9;
 
+/// The keys that go from tab to tab wherever the keyboard is (Files' `NextTab`/`PreviousTab` hotkeys are the window's):
+/// they are taken before the focused widget hears them, as `GtkScrolledWindow` binds Ctrl+Tab and Ctrl+Shift+Tab to
+/// moving the focus out of it (`gtkscrolledwindow.c`, `move-focus-out`), so the file list kept them.
+const TAB_SWITCH_KEYS: &[(&str, &str)] = &[
+    ("<Control>Tab", "next-tab"),
+    ("<Control><Shift>Tab", "previous-tab"),
+    ("<Control><Shift>ISO_Left_Tab", "previous-tab"),
+];
+
 /// The Core keys (KEY-01…41) and their commands.
 const KEYS: &[(&str, &str)] = &[
     ("<Control><Alt>Return", "open-new-window"),
@@ -2335,9 +2350,6 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control>t", "new-tab"),
     ("<Control>w", "close-tab"),
     ("<Control>F4", "close-tab"),
-    ("<Control>Tab", "next-tab"),
-    ("<Control><Shift>Tab", "previous-tab"),
-    ("<Control><Shift>ISO_Left_Tab", "previous-tab"),
     ("<Control><Shift>t", "reopen-tab"),
     ("<Control>n", "new-window"),
     ("<Control><Shift>exclam", "layout::details"),
@@ -2885,7 +2897,7 @@ pub fn menu_keys(action: &str, target: Option<&glib::Variant>) -> Option<String>
         Some(value) => format!("{name}::{value}"),
         None => name.to_owned(),
     };
-    let (keys, _) = KEYS.iter().find(|(_, a)| *a == wanted)?;
+    let (keys, _) = KEYS.iter().chain(TAB_SWITCH_KEYS).find(|(_, a)| *a == wanted)?;
     let (key, modifiers) = gtk::accelerator_parse(*keys)?;
     Some(keys_label(key, modifiers))
 }
@@ -3051,7 +3063,7 @@ mod tests {
     #[test]
     fn no_key_is_bound_twice() {
         // the keys themselves are pressed in tests/ui/test_explorer.py (GTK cannot read a key without a display)
-        let mut keys: Vec<&str> = KEYS.iter().map(|(k, _)| *k).collect();
+        let mut keys: Vec<&str> = KEYS.iter().chain(TAB_SWITCH_KEYS).map(|(k, _)| *k).collect();
         keys.sort_unstable();
         let count = keys.len();
         keys.dedup();
