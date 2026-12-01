@@ -134,6 +134,11 @@ All notable changes to NeoDesk are recorded here. The format follows
   divider dragged below or past 200 px; the choice is kept (`[explorer] sidebar_expanded`). In a window narrower than
   641 px the toolbar's button slides it in over the content, 300 px wide, until the button or a press beside it
   closes it (Ctrl+B and Escape no longer hide it).
+- File Explorer's Home cards have their widget's own menu, as Files has it: Copy and Properties as icons on top; a
+  Quick access card opens in a new tab or window, unpins and opens in Terminal; a drive also pins or unpins, ejects
+  when removable, and offers Cleanup and Format (never for the system drive or a drive on the system's disk); a
+  Favorite has the same icons over Open file location and Remove from Favorites. Copy puts the card's folder or file
+  on the clipboard to paste.
 
 - The dock shows the open apps: pinned apps keep their tiles, every other app with a window gets one at the arc's
   ends while it is open, and every open app carries a running badge. A window a taskbar or an X11 app asks to have

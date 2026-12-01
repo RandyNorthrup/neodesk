@@ -21,7 +21,7 @@ pub type Keys = fn(&str, Option<&glib::Variant>) -> Option<String>;
 fn icon_of(action: &str) -> Option<String> {
     let key = match action.strip_prefix("win.")?.split("::").next()? {
         "cut" => "Cut",
-        "copy" => "Copy",
+        "copy" | "entry-copy" => "Copy",
         "paste" | "paste-to-selection" => "Paste",
         "copy-path" => "CopyAsPath",
         "rename" => "Rename",
@@ -55,6 +55,9 @@ fn icon_of(action: &str) -> Option<String> {
 
 /// The attribute of a submenu's item that names its icon.
 pub const ICON: &str = "neodesk-icon";
+/// An [`ICON`] that says the item has none, though its command has one elsewhere (Files gives the same command an icon
+/// in one menu and not in another: Home's Eject has none).
+pub const NO_ICON: &str = "";
 /// The attribute of an item that shows whether it is chosen: [`RADIO`] (`RadioMenuFlyoutItem`, a bullet) or [`TOGGLE`]
 /// (`ToggleMenuFlyoutItem`, a check mark). Its action's state says whether it is.
 pub const CHECK: &str = "neodesk-check";
@@ -69,11 +72,13 @@ fn icon_at(model: &gio::MenuModel, index: i32) -> Option<gio::Icon> {
         return Some(icon);
     }
     let text = |name: &str| attribute(model, index, name).and_then(|v| v.str().map(str::to_owned));
-    let name = text(ICON).or_else(|| {
-        let action = text("action")?;
-        let target = attribute(model, index, "target").and_then(|v| v.str().map(str::to_owned));
-        icon_of(&target.map_or_else(|| action.clone(), |target| format!("{action}::{target}")))
-    });
+    let name = match text(ICON) {
+        Some(name) => Some(name).filter(|name| name != NO_ICON),
+        None => text("action").and_then(|action| {
+            let target = attribute(model, index, "target").and_then(|v| v.str().map(str::to_owned));
+            icon_of(&target.map_or_else(|| action.clone(), |target| format!("{action}::{target}")))
+        }),
+    };
     name.map(|name| gio::ThemedIcon::new(&name).upcast())
 }
 

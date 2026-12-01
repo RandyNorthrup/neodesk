@@ -132,6 +132,30 @@ struck):
   steps move it through the same 200 rule, without Space and Enter. Dragging items onto a flyout's items. The
   Expanded width is not kept for the next start (`SidebarWidth`, SB-01's).
 
+HOME-07's work (2026-12-01, agent; tested in the test session, not yet seen on the owner's screen, so nothing above
+is struck):
+
+- Built and tested (`tests/ui/test_explorer_round6.py`, both palettes): a card's right click (or the menu key on a
+  card) opens its widget's own menu, as `BaseWidgetViewModel.BuildItemContextMenu` builds it, no longer the sidebar's.
+  `IsPrimary` Copy and Properties are the `FastContextFlyout` row of icons on top. Quick access
+  (`QuickAccessWidgetViewModel.GetItemMenuItems`): Open in new tab, Open in new window, Unpin from Sidebar, then Open
+  in Terminal (not for the Recycle Bin). Drives (`DrivesWidgetViewModel.GetItemMenuItems`): Open in new tab, Open in
+  new window, Pin to Sidebar or Unpin from Sidebar, Eject (no icon, as in Files) for a removable drive, then Open in
+  Terminal, "Cleanup" (not a network drive) and "Format" (`FormatDriveFromHomeAction`, with the owner's rule of
+  2026-11-30: not the system drive nor any drive on the system's disk), which open OPS-39's and OPS-38's dialogs. The
+  rules are Properties' own (`general_page::cleanup_offered`, `format_offered`). Copy puts the card's item on the
+  clipboard as a file to paste (`CopyItemFromHomeAction`), not for the Recycle Bin, Network or This PC. Favorites
+  (HOME-08, not in Files) have the same row over their own items (Open file location, Remove from Favorites). The
+  sidebar's menus are unchanged.
+- Not built: Open in new pane and Open in other pane (PANE-01…04 are optional Phase 2 rows, not built); Send to (the
+  port has no Send to); BitLocker and "Show more options" (Windows' own, no Linux meaning); Pin to Start, which is Pin
+  to dock here (the owner's decision), is in no Files widget menu at 802ee68 (only `ContentPageContextFlyoutFactory`)
+  and the dock takes apps only (`neodesk-shell` `dock/pins.rs`; folder pins are Q16's, Phase 5), so Home has none.
+  The widget menus of Recent files, File tags and Network locations wait for HOME-04/05/06.
+- Not testable here: Eject (the test session has no removable drive; the fuse stick is a fixed disk).
+- Seen, left as it was: the sidebar's own Eject carries Files' Eject icon, which `SidebarViewModel`'s menu item does
+  not have.
+
 The owner's decision on PROP-04/OPS-38 (2026-11-30, from the review of 66a151c): this Mac's disk holds the macOS
 partition (APFS, listed as "35 GB Volume (D:)"), and on a T2 Mac macOS installs the firmware updates, so a drive on
 the running system's physical disk is shown and never formatted nor relabelled. Built and unit-tested (a fake block

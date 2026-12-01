@@ -146,7 +146,7 @@ fn with_menu<H: Host>(cards: &Cards, button: &gtk::Button, entry: Entry, host: &
     secondary.connect_pressed(move |gesture, _, x, y| {
         if let (Some(host), Some(target)) = (weak.upgrade(), target.upgrade()) {
             gesture.set_state(gtk::EventSequenceState::Claimed);
-            host.entry_menu(&entry, target.upcast_ref(), x, y);
+            host.card_menu(&entry, target.upcast_ref(), x, y);
         }
     });
     button.add_controller(secondary);

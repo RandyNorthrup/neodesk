@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
+// Copyright (c) Files Community
 // Copyright (c) 2026 Randy Northrup
+//
+// Translated from files-community/Files 802ee68: src/Files.App/ViewModels/UserControls/Widgets/BaseWidgetViewModel.cs (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/ViewModels/UserControls/Widgets/QuickAccessWidgetViewModel.cs (MIT)
+// Translated from files-community/Files 802ee68: src/Files.App/ViewModels/UserControls/Widgets/DrivesWidgetViewModel.cs (MIT)
 
 //! A File Explorer window (WIN-01, WIN-02, Files' `MainPage.xaml`): tabs in the title bar, the navigation toolbar,
 //! the sidebar beside the command toolbar and the tab's page, and the status bar. Everything the user can do is a
@@ -28,6 +33,7 @@ use neodesk_explorer_core::suggestions;
 use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
 use crate::dialogs;
 use crate::display;
+use crate::general_page;
 use crate::home::HomePage;
 use crate::icons;
 use crate::jobs::{self, Purpose, StatusCenter};
@@ -1379,9 +1385,15 @@ impl Window {
             return;
         }
         let uris: Vec<String> = items.iter().map(|i| i.uri.clone()).collect();
+        let text = items.iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n");
+        self.files_to_clipboard(&uris, &text, cut);
+    }
+
+    /// Put the items at `uris` on the clipboard to be pasted (copied, or moved when `cut`), and `text` (their paths)
+    /// for apps that take only text.
+    fn files_to_clipboard(&self, uris: &[String], text: &str, cut: bool) {
         let copied = format!("{}\n{}", if cut { "cut" } else { "copy" }, uris.join("\n"));
         let list: String = uris.iter().flat_map(|u| [u.as_str(), "\r\n"]).collect();
-        let text = items.iter().map(|i| i.location.clone()).collect::<Vec<_>>().join("\n");
         let provider = gdk::ContentProvider::new_union(&[
             gdk::ContentProvider::for_bytes(COPIED_FILES, &glib::Bytes::from_owned(copied.into_bytes())),
             gdk::ContentProvider::for_bytes(URI_LIST, &glib::Bytes::from_owned(list.into_bytes())),
@@ -1945,13 +1957,15 @@ impl Window {
         self.add_action("context-menu", |w| {
             // a sidebar item or a card of Home with the keyboard has its own menu
             if let Some(focus) = GtkWindowExt::focus(&w.window) {
+                let below = f64::from(focus.height());
                 let sidebar = w.sidebar.borrow().as_ref().and_then(|s| s.entry_of(&focus));
-                let entry = sidebar.or_else(|| {
-                    let tabs = w.tabs.borrow();
-                    tabs.get(w.current.get()).and_then(|open| open.home.entry_of(&focus))
-                });
-                if let Some(entry) = entry {
-                    sidebar::Host::entry_menu(&**w, &entry, &focus, 0.0, f64::from(focus.height()));
+                if let Some(entry) = sidebar {
+                    sidebar::Host::entry_menu(&**w, &entry, &focus, 0.0, below);
+                    return;
+                }
+                let card = w.tabs.borrow().get(w.current.get()).and_then(|open| open.home.entry_of(&focus));
+                if let Some(entry) = card {
+                    sidebar::Host::card_menu(&**w, &entry, &focus, 0.0, below);
                     return;
                 }
             }
@@ -2430,6 +2444,96 @@ impl sidebar::Host for Window {
         popup(&shown, widget, Some((x, y)));
     }
 
+    /// The menu of a card of Home (HOME-07): `QuickAccessWidgetViewModel` and `DrivesWidgetViewModel`'s
+    /// `GetItemMenuItems`, built by `BaseWidgetViewModel.BuildItemContextMenu` as a `FastContextFlyout` (its `IsPrimary`
+    /// Copy and Properties the row of icons on top), the commands acting on the card (`HomePageContext.RightClickedItem`).
+    /// Favorites (HOME-08, not in Files) keep their sidebar items under the same row. Not here: Open in new pane and
+    /// Open in other pane (PANE-01…04 not built), Send to (not in the port), `BitLocker` and Show more options (Windows'
+    /// own), Pin to Start / to the dock (the dock takes apps only; folder pins are Q16's).
+    fn card_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64) {
+        let menu = gio::Menu::new();
+        let target = |label: &str, action: &str, value: &str| {
+            let item = gio::MenuItem::new(Some(label), None);
+            item.set_action_and_target_value(Some(action), Some(&value.to_variant()));
+            item
+        };
+        let primary = |items: &[gio::MenuItem]| {
+            let part = gio::Menu::new();
+            for item in items {
+                part.append_item(item);
+            }
+            let row = gio::MenuItem::new_section(None, &part);
+            row.set_attribute_value("display-hint", Some(&menu::HORIZONTAL.to_variant()));
+            menu.append_item(&row);
+        };
+        let copy = |uri: &str| copyable(uri).then(|| target(strings::COPY, "win.entry-copy", uri));
+        match entry {
+            Entry::Pinned(uri) => {
+                let properties = target(strings::PROPERTIES, "win.entry-properties", uri);
+                primary(&copy(uri).into_iter().chain([properties]).collect::<Vec<_>>());
+                let open = gio::Menu::new();
+                open.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", uri));
+                open.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", uri));
+                // a Quick access card is a pinned folder: QuickAccessService.IsItemPinned
+                open.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", uri));
+                menu.append_section(None, &open);
+                // OpenTerminalFromHomeAction: not for the Recycle Bin
+                if uri != TRASH_URI {
+                    let terminal = gio::Menu::new();
+                    terminal.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", uri));
+                    menu.append_section(None, &terminal);
+                }
+            }
+            Entry::Drive(index) => {
+                let drive = self.services.drives.borrow().get(*index).cloned();
+                let Some(drive) = drive else { return };
+                let at = index.to_string();
+                let properties = target(strings::PROPERTIES, "win.entry-drive-properties", &at);
+                primary(&drive.root.as_deref().and_then(copy).into_iter().chain([properties]).collect::<Vec<_>>());
+                let open = gio::Menu::new();
+                if let Some(root) = &drive.root {
+                    open.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", root));
+                    open.append_item(&target(strings::OPEN_IN_NEW_WINDOW, "win.entry-new-window", root));
+                    if self.services.pins.is_pinned(root).unwrap_or(false) {
+                        open.append_item(&target(strings::UNPIN_FROM_SIDEBAR, "win.entry-unpin", root));
+                    } else {
+                        open.append_item(&target(strings::PIN_TO_SIDEBAR, "win.entry-pin", root));
+                    }
+                }
+                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01); the widget's Eject has no icon
+                if drive.kind == DriveKind::Removable && drive.can_eject {
+                    let eject = target(strings::EJECT, "win.entry-eject", &at);
+                    eject.set_attribute_value(menu::ICON, Some(&menu::NO_ICON.to_variant()));
+                    open.append_item(&eject);
+                }
+                menu.append_section(None, &open);
+                let tools = gio::Menu::new();
+                if let Some(root) = &drive.root {
+                    tools.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", root));
+                }
+                // OpenStorageSenseFromHomeAction and FormatDriveFromHomeAction, as Properties offers them
+                if general_page::cleanup_offered(&drive) {
+                    tools.append_item(&target(strings::CLEANUP, "win.entry-cleanup", &at));
+                }
+                if general_page::format_offered(&self.services, &drive) {
+                    tools.append_item(&target(strings::FORMAT, "win.entry-format", &at));
+                }
+                menu.append_section(None, &tools);
+            }
+            Entry::Favorite(uri) => {
+                let properties = target(strings::PROPERTIES, "win.entry-properties", uri);
+                primary(&copy(uri).into_iter().chain([properties]).collect::<Vec<_>>());
+                let rest = gio::Menu::new();
+                rest.append_item(&target(strings::OPEN_FILE_LOCATION, "win.entry-location", uri));
+                rest.append_item(&target(strings::REMOVE_FROM_FAVORITES, "win.entry-unfavorite", uri));
+                menu.append_section(None, &rest);
+            }
+            Entry::Home | Entry::RecycleBin | Entry::Section(_) => return,
+        }
+        self.ensure_entry_actions();
+        popup(&menu, widget, Some((x, y)));
+    }
+
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64) {
         let menu = gio::Menu::new();
         let target = |label: &str, action: &str, value: &str| {
@@ -2494,6 +2598,11 @@ impl sidebar::Host for Window {
 }
 
 impl Window {
+    /// The drive at `index` (a menu's target) in the drive list, if it is still there.
+    fn drive_at(&self, index: &str) -> Option<neodesk_explorer_core::drives::DriveInfo> {
+        index.parse::<usize>().ok().and_then(|i| self.services.drives.borrow().get(i).cloned())
+    }
+
     fn ensure_entry_actions(&self) {
         if self.actions.lookup_action("entry-new-tab").is_some() {
             return;
@@ -2548,15 +2657,28 @@ impl Window {
                 properties::show_items(w.window.upcast_ref(), &w.services, &[Rc::new(item)]);
             }
         });
+        // CopyItemFromHomeAction: the card's item, to be pasted
+        self.add_with_text("entry-copy", |w, uri| {
+            let text = gio::File::for_uri(&uri).parse_name().to_string();
+            w.files_to_clipboard(&[uri], &text, false);
+        });
+        self.add_with_text("entry-cleanup", |w, index| {
+            if let Some(drive) = w.drive_at(&index) {
+                crate::cleanup_dialog::show(w.window.upcast_ref(), &w.services, &drive);
+            }
+        });
+        self.add_with_text("entry-format", |w, index| {
+            if let Some(drive) = w.drive_at(&index) {
+                crate::format_dialog::show(w.window.upcast_ref(), &w.services, &drive);
+            }
+        });
         self.add_with_text("entry-drive-properties", |w, index| {
-            let drive = index.parse::<usize>().ok().and_then(|i| w.services.drives.borrow().get(i).cloned());
-            if let Some(drive) = drive {
+            if let Some(drive) = w.drive_at(&index) {
                 properties::show_drive(w.window.upcast_ref(), &w.services, &drive);
             }
         });
         self.add_with_text("entry-eject", |w, index| {
-            let drive = index.parse::<usize>().ok().and_then(|i| w.services.drives.borrow().get(i).cloned());
-            let Some(root) = drive.as_ref().and_then(|d| d.root.clone()) else { return };
+            let Some(root) = w.drive_at(&index).and_then(|d| d.root) else { return };
             let Ok(mount) = gio::File::for_uri(&root).find_enclosing_mount(gio::Cancellable::NONE) else { return };
             let weak = Rc::downgrade(w);
             let finish = move |result: Result<(), glib::Error>| {
@@ -2581,6 +2703,16 @@ impl Window {
             }
         });
     }
+}
+
+/// GIO's places that are not files (`CopyItemFromHomeAction.IsNonCopyableLocation`: the Recycle Bin, Network and This
+/// PC): a card of one offers no Copy.
+const NOT_COPYABLE: [&str; 3] = [TRASH_URI, "network:///", "computer:///"];
+
+/// Whether the item at `uri` can be copied to the clipboard.
+fn copyable(uri: &str) -> bool {
+    let file = gio::File::for_uri(uri);
+    !NOT_COPYABLE.iter().any(|place| gio::File::for_uri(place).equal(&file))
 }
 
 /// A menu's item that opens `menu`, with the icon called `icon`.

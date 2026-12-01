@@ -1,7 +1,8 @@
 """File Explorer's round 6: Details' columns, the status center, Home's card menus, the compact sidebar.
 
 COL-03 (DetailsLayoutPage.xaml's header menu, ResizeColumnToFit, LayoutPreferencesManager.SetDefaultLayoutPreferences);
-SB-02 (SidebarView's display modes: SidebarView.xaml(.cs), ToggleSidebarAction, MainPage.xaml's adaptive trigger).
+SB-02 (SidebarView's display modes: SidebarView.xaml(.cs), ToggleSidebarAction, MainPage.xaml's adaptive trigger);
+HOME-07 (the widgets' card menus: BaseWidgetViewModel, QuickAccessWidgetViewModel, DrivesWidgetViewModel).
 
 Each scenario runs in the headless test compositor with a private home (tests/ui/explorer_driver.py), driven by the
 test pointer and keyboard; where a widget is on screen comes from the window's own widget boxes.
@@ -15,8 +16,10 @@ from pathlib import Path
 import pytest
 
 from tests.ui.explorer_driver import ROW_ROLES, Explorer, explorer_built, running
+from tests.ui.shell_driver import wait_for
 from tests.ui.test_explorer import focused, pinned, row, wait_title
 from tests.ui.test_explorer_look import Box, Screen, origin
+from tests.ui.test_explorer_properties import stick_env, with_stick
 from tests.ui.test_explorer_views import config
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
@@ -360,3 +363,126 @@ def test_the_sidebar_is_compact_or_over_a_narrow_window_as_files_shows_it(tmp_pa
         explorer.shell.resize_screen(*WIDE)
         assert explorer.wait(lambda: not explorer.has(TOGGLE, "toggle button"))
         assert explorer.wait(lambda: column_is(explorer, COMPACT_COLUMN)), "the choice is kept"
+
+
+# HOME-07: Files' widget menus (QuickAccessWidgetViewModel, DrivesWidgetViewModel .GetItemMenuItems), the IsPrimary
+# Copy and Properties as FastContextFlyout's row of icons on top, and the commands acting on the card.
+PRIMARY = ["Copy", "Properties"]
+QUICK_MENU = ["Open in new tab", "Open in new window", "Unpin from Sidebar", "Open in Terminal"]
+FAVORITE_MENU = ["Open file location", "Remove from Favorites"]
+SYSTEM_DRIVE = "Local Disk (C:)"
+STICK = "stick (D:)"
+# the system drive: Cleanup, never Format (FormatDriveFromHomeAction; the owner's rule of 2026-11-30)
+SYSTEM_MENU = ["Open in new tab", "Open in new window", "Pin to Sidebar", "Open in Terminal", "Cleanup"]
+STICK_MENU = [*SYSTEM_MENU, "Format"]
+HOME_MENU = "Widgets"  # HomePageContextMenu, on the page around the cards
+MENU_WAIT_S = 2.0  # a menu opens well within this
+
+
+def card(explorer: Explorer, name: str) -> Box | None:
+    """Home's card (or Favorite's line) showing ``name``, once laid out."""
+    screen = Screen(explorer)
+    outers = screen.many("explorer-card-button") + screen.many("explorer-favorite-button")
+    found = [b for b in outers if b.w > 0 and any(c.data["text"] == name for c in screen.below(b))]
+    return found[0] if found else None
+
+
+def menu_items(explorer: Explorer) -> list[str]:
+    return [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "menu item"]
+
+
+def primary_row(explorer: Explorer) -> list[str]:
+    """The menu's row of icons, left to right: each one's name (its tooltip and what a screen reader says)."""
+    nodes = [n for n in explorer.shell.tree() if n["showing"]]
+    first = next(i for i, n in enumerate(nodes) if n["role"] == "menu item")
+    menu = max(i for i, n in enumerate(nodes[:first]) if n["role"] == "menu")
+    return [str(n["name"]) for n in nodes[menu:first] if n["role"] == "button"]
+
+
+def card_menu(explorer: Explorer, name: str) -> list[str]:
+    """Right-click Home's card ``name``; its menu's items (below the row of icons).
+
+    A pin rebuilds Home more than once (the command, then the bookmarks' monitor): a click that lands while the cards
+    are being made again reaches the page, whose own menu ("Widgets") is closed and the card clicked again.
+    """
+
+    def opened() -> bool:
+        if menu_items(explorer) == [HOME_MENU]:
+            close_menu(explorer)
+        box = card(explorer, name)
+        if box is None:
+            return False
+        explorer.shell.click(*on_screen(explorer, box, box.x + box.w / 2), "right")
+        return explorer.wait(lambda: bool(menu_items(explorer)), MENU_WAIT_S) and menu_items(explorer) != [HOME_MENU]
+
+    assert explorer.wait(opened), f"{name}'s menu: {menu_items(explorer)}"
+    return menu_items(explorer)
+
+
+def close_menu(explorer: Explorer) -> None:
+    explorer.key("Escape")
+    assert explorer.wait(lambda: not menu_items(explorer)), "the menu closed"
+
+
+def at_home(explorer: Explorer) -> None:
+    explorer.go("Home")
+    wait_title(explorer, "Home")
+    assert explorer.wait(lambda: explorer.has(STICK)), "the stick on Home"
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_homes_card_menus_are_the_widgets_menus_of_files(tmp_path: Path, theme: str) -> None:
+    """HOME-07: a card's right click opens its widget's menu as Files builds it, not the sidebar's.
+
+    Copy and Properties are the row of icons on top; Quick access unpins; a drive pins or unpins, and has Cleanup and
+    Format (not for the system drive); a Favorite has the same row over its own items. Copy puts the card's folder on
+    the clipboard, and Ctrl+V pastes it.
+    """
+    stick, pull, command, look = with_stick(tmp_path, theme)
+
+    def prepare(home: Path) -> None:
+        look(home)
+        pinned(home)
+        for favorites in (home / ".local" / "share", tmp_path / "data"):
+            place = favorites / "neodesk" / "explorer" / "favorites"
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_text((home / "Documents" / "report.txt").as_uri() + "\n", encoding="utf-8")
+
+    bookmarks = tmp_path / "home" / ".config" / "gtk-3.0" / "bookmarks"
+    try:
+        with running(tmp_path, prepare=prepare, command=command, extra_env=stick_env()) as explorer:
+            at_home(explorer)
+            assert card_menu(explorer, "Music") == QUICK_MENU
+            assert primary_row(explorer) == PRIMARY, "Copy and Properties, as icons on top"
+            shoot(explorer, f"home07-quick-{theme}")
+            copy = Screen(explorer).one("explorer-menu-primary-button")
+            click(explorer, copy)
+            assert explorer.wait(lambda: not menu_items(explorer)), "a choice closes the menu"
+            explorer.go(explorer.home / "Documents")
+            wait_title(explorer, "Documents")
+            explorer.key("v", "ctrl")
+            assert explorer.wait((explorer.home / "Documents" / "Music" / "a.txt").exists), "the card's folder pasted"
+            at_home(explorer)
+            assert card_menu(explorer, "report.txt") == FAVORITE_MENU
+            assert primary_row(explorer) == PRIMARY
+            shoot(explorer, f"home07-favorite-{theme}")
+            close_menu(explorer)
+            assert card_menu(explorer, SYSTEM_DRIVE) == SYSTEM_MENU
+            close_menu(explorer)
+            assert card_menu(explorer, STICK) == STICK_MENU
+            assert primary_row(explorer) == PRIMARY
+            shoot(explorer, f"home07-drive-{theme}")
+            assert explorer.act("Pin to Sidebar", "menu item")
+            assert explorer.wait(lambda: stick.as_uri() in bookmarks.read_text(encoding="utf-8")), "pinned"
+            assert explorer.wait(lambda: explorer.has("stick", "button")), "and in Quick access"
+            pinned_menu = ["Open in new tab", "Open in new window", "Unpin from Sidebar", *STICK_MENU[3:]]
+            assert card_menu(explorer, STICK) == pinned_menu
+            assert explorer.act("Unpin from Sidebar", "menu item")
+            assert explorer.wait(lambda: stick.as_uri() not in bookmarks.read_text(encoding="utf-8")), "unpinned"
+            assert explorer.wait(lambda: not explorer.has("stick", "button")), "and gone from Quick access"
+            assert card_menu(explorer, STICK) == STICK_MENU
+            assert explorer.act("Format", "menu item")
+            assert explorer.wait(lambda: f"Format {STICK}" in explorer.titles()), explorer.titles()
+    finally:
+        pull.touch()  # the stick's process ends
+        wait_for(lambda: not stick.exists())

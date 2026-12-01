@@ -595,6 +595,30 @@ fn file_system(root: &gio::File) -> Option<String> {
         .filter(|kind| !kind.is_empty())
 }
 
+/// Whether `drive` is on the running system's physical disk, so shown but never formatted nor relabelled (the owner's
+/// rule, 2026-11-30); a disk that cannot be read counts as the system's.
+fn beside_system(services: &Services, drive: &DriveInfo) -> bool {
+    drive
+        .device
+        .as_deref()
+        .is_some_and(|device| !matches!(drives::on_system_disk(device, &services.dirs.home), Ok(false)))
+}
+
+/// Whether "Cleanup" is offered for `drive` (`OpenStorageSenseAction`: not for a network drive), here and in Home's
+/// drive menu (HOME-07).
+#[must_use]
+pub fn cleanup_offered(drive: &DriveInfo) -> bool {
+    drive.kind != DriveKind::Network
+}
+
+/// Whether "Format" is offered for `drive` (`FormatDriveAction`, [`format::offered_for`]: not the system drive, nor a
+/// network drive, nor one on the system's disk), here and in Home's drive menu (HOME-07).
+#[must_use]
+pub fn format_offered(services: &Services, drive: &DriveInfo) -> bool {
+    let system = drive.mount_point.as_deref() == Some(std::path::Path::new("/"));
+    format::offered_for(drive, system, beside_system(services, drive))
+}
+
 /// The General page of `drive` in `window`; Save tells what failed over `parent`.
 pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInfo, window: &gtk::Window) -> Page {
     let (scroller, page) = page_box();
@@ -603,11 +627,7 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
     let shown_name = drive.display_name();
     let mut top = overview(&icon, Some(&shown_name));
     let token = letter_token(drive);
-    // the owner's rule (2026-11-30): a drive on the running system's disk is shown, never formatted nor relabelled
-    let beside_system = drive
-        .device
-        .as_deref()
-        .is_some_and(|device| !matches!(drives::on_system_disk(device, &services.dirs.home), Ok(false)));
+    let beside_system = beside_system(services, drive);
     if let Some(entry) = &top.name {
         drive_name_box(entry, &shown_name, token.clone());
         entry.set_editable(!beside_system);
@@ -621,9 +641,8 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
     if let Some(usage) = root.as_ref().and_then(drives::usage) {
         drive_card(&page, usage);
     }
-    let system = drive.mount_point.as_deref() == Some(std::path::Path::new("/"));
     let window_weak = window.downgrade();
-    if drive.kind != DriveKind::Network {
+    if cleanup_offered(drive) {
         let (drive, shared, window_weak) = (drive.clone(), Rc::downgrade(services), window_weak.clone());
         action_card(&page, strings::CLEANUP_DRIVE, move || {
             if let (Some(window), Some(services)) = (window_weak.upgrade(), shared.upgrade()) {
@@ -631,7 +650,7 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
             }
         });
     }
-    if format::offered_for(drive, system, beside_system) {
+    if format_offered(services, drive) {
         let (drive, shared) = (drive.clone(), Rc::downgrade(services));
         action_card(&page, strings::FORMAT_DRIVE, move || {
             if let (Some(window), Some(services)) = (window_weak.upgrade(), shared.upgrade()) {

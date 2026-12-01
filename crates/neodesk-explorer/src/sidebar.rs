@@ -58,6 +58,9 @@ pub trait Host: 'static {
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64);
     /// Open Settings (SB-15: the sidebar's footer).
     fn open_settings(&self);
+    /// The menu of Home's card for `entry` at a point of `widget` (HOME-07: the widgets' `GetItemMenuItems`, not the
+    /// sidebar's).
+    fn card_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64);
     /// Home's own menu (`HomePageContextMenu`) at a point of `widget`.
     fn home_menu(&self, widget: &gtk::Widget, x: f64, y: f64);
     /// Items dropped on a folder, drive or the Recycle Bin of the sidebar (OPS-16).

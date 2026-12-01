@@ -342,6 +342,21 @@ licence = "MIT"
 [[file]]
 path = "crates/neodesk-explorer/src/window.rs"
 licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/Widgets/BaseWidgetViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/Widgets/QuickAccessWidgetViewModel.cs"
+licence = "MIT"
+[[file.source]]
+upstream = "files-community/Files"
+revision = "802ee68"
+path = "src/Files.App/ViewModels/UserControls/Widgets/DrivesWidgetViewModel.cs"
+licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer-core/examples/ops.rs"

@@ -176,6 +176,8 @@ pub const DRIVE_TYPE_NETWORK: &str = "Network Drive"; // resw: DriveTypeNetwork
 pub const DRIVE_TYPE_UNMOUNTED: &str = "Unmounted Drive"; // resw: DriveTypeNoRootDirectory
 pub const CLEANUP_DRIVE: &str = "Cleanup your drive contents"; // resw: CleanupDrive
 pub const FORMAT_DRIVE: &str = "Format drive"; // resw: FormatDrive
+pub const CLEANUP: &str = "Cleanup"; // resw: Cleanup
+pub const FORMAT: &str = "Format"; // resw: FormatDriveText
 pub const CANNOT_BE_DONE: &str = "This action cannot be done"; // resw: ErrorDialogThisActionCannotBeDone
 pub const NAME_NOT_ALLOWED: &str = "The specified item name is invalid"; // resw: ErrorDialogNameNotAllowed
 // Windows' Format dialog (OPS-38; shell32's, not Files'): its title, fields, warning and messages.

@@ -262,7 +262,7 @@ The plan is final. Every decision, one line each:
 | HOME-04 | Network locations widget with "Map network drive" | Optional | `NetworkLocationsWidget.xaml` | See NET-02, NET-03 | Emulated |
 | HOME-05 | Tags widget | Optional | `FileTagsWidget.xaml` | See TAG | Adapted |
 | HOME-06 | Recent files widget (remove one, clear all) | Optional | `RecentFilesWidget.xaml` | GTK recent files (`recently-used.xbel`), shared with every GTK app, as Windows' Recent is shared | Adapted |
-| HOME-07 | Widget card menus (open in tab/window/pane, pin, pin to dock, properties, eject, open file location) | Core | `App/ViewModels/UserControls/Widgets/*.cs` | Same | Adapted |
+| HOME-07 | Widget card menus (open in tab/window, pane with PANE-01…04; Copy and Properties as icons; pin/unpin; eject; cleanup, format; a Favorite's open file location) | Core | `App/ViewModels/UserControls/Widgets/*.cs` | Same | Adapted |
 | HOME-08 | Favorites widget: pinned files (as Windows 11 Home shows them) | Core | not in Files | Same data as SB-17 | Emulated |
 
 ### 7. Layouts (VIEW)
