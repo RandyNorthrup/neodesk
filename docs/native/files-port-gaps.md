@@ -485,8 +485,11 @@ machine (with the dock's three timing tests).
 
 Still open from this file: THEME-08's other flyouts (`PopupThemeTransition`, timings in uxtheme's data, not in
 WinUI's sources) and the command bar's "See more"; a submenu's place (GTK centres it on its item, WinUI puts its top
-level with the item's); not seen live: THEME-04 (accent changed while open), THEME-02 (System default), KEY-34,
-WIN-08 after a logout, EmptySidebar, the waiting ring; not testable on this machine without a stick: OPS-14, DRV-01.
+level with the item's); not seen live: THEME-04 (accent changed while open) and THEME-02 (System default), which mean
+changing the whole desktop's colour scheme or accent, left for when the owner is there; WIN-08 after a logout;
+EmptySidebar; the status center's waiting ring; not testable on this machine without a stick: OPS-14, DRV-01. KEY-34
+seen live (Ctrl+Shift+, opened `config.toml` in the default editor for TOML). The dock's three timing tests and
+THEME-08's menu timing passed on the idle machine (e6612e3: timings wait for the load average to settle).
 
 ## Phase 1's own checks still open
 
