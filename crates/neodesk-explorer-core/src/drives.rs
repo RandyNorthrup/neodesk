@@ -273,6 +273,27 @@ impl BlockTree {
         let Some(node) = self.node(device) else { return false };
         system.iter().any(|held| self.below(*held).contains(&node))
     }
+
+    /// The whole disks `device` is on: of the device and what it is made of, those that are neither a partition nor
+    /// made of other devices.
+    fn disks(&self, device: (u64, u64)) -> BTreeSet<PathBuf> {
+        self.below(device)
+            .into_iter()
+            .filter(|node| {
+                !node.join(PARTITION).is_file()
+                    && std::fs::read_dir(node.join(SLAVES)).map_or(true, |mut parts| parts.next().is_none())
+            })
+            .collect()
+    }
+
+    /// Whether `device` is on a physical disk that any of `system` is on (the owner's rule, 2026-11-30: a partition
+    /// beside the running system's, such as a Mac's macOS partition whose firmware updates macOS installs, is shown
+    /// but never formatted nor relabelled).
+    #[must_use]
+    pub fn shares_disk_with_any(&self, device: (u64, u64), system: &[(u64, u64)]) -> bool {
+        let disks = self.disks(device);
+        !disks.is_empty() && system.iter().any(|held| !self.disks(*held).is_disjoint(&disks))
+    }
 }
 
 /// The devices the running system is on: those of the system's places, of the mount holding `home`, and of swap.
@@ -307,6 +328,20 @@ pub fn holds_system(mount_point: &Path, home: &Path) -> bool {
     let table = mounted();
     let Some(device) = device_at(&table, mount_point) else { return false };
     BlockTree::system().holds_any(device, &system_devices(&table, home))
+}
+
+/// Whether the block device at `device` (`/dev/nvme0n1p2`) is on a physical disk the running system is on: one that
+/// holds one of the system's places, the user's `home` or swap. A partition there is shown and never formatted nor
+/// relabelled, whether it is mounted or not.
+///
+/// # Errors
+/// `device` cannot be read as a block device (then nothing is known of its disk, and the caller refuses).
+pub fn on_system_disk(device: &Path, home: &Path) -> io::Result<bool> {
+    let meta = std::fs::metadata(device)?;
+    if meta.rdev() == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a device", device.display())));
+    }
+    Ok(BlockTree::system().shares_disk_with_any(split(meta.rdev()), &system_devices(&mounted(), home)))
 }
 
 /// The letters' state file, read and kept.
@@ -571,6 +606,26 @@ mod tests {
         assert_eq!(tree.device_path((8, 17)), Some(PathBuf::from("/dev/sdb1")));
         assert_eq!(tree.device_path((254, 0)), Some(PathBuf::from("/dev/dm-0")));
         assert_eq!(tree.device_path((0, 42)), None);
+    }
+
+    #[test]
+    fn a_partition_on_the_system_disk_shares_it_and_a_stick_does_not() {
+        let (_dir, tree) = tree();
+        let system = [(254, 0)]; // the root filesystem on the LUKS device over sda2
+        assert!(tree.shares_disk_with_any((8, 1), &system), "the system disk's other partition (macOS's, unmounted)");
+        assert!(tree.shares_disk_with_any((8, 2), &system), "the partition under the system");
+        assert!(tree.shares_disk_with_any((8, 0), &system), "the system disk itself");
+        assert!(tree.shares_disk_with_any((254, 0), &system), "the system's own device");
+        assert!(!tree.shares_disk_with_any((8, 17), &system), "a USB stick is another disk");
+        assert!(!tree.shares_disk_with_any((8, 16), &system), "and so is the stick's whole disk");
+        assert!(!tree.shares_disk_with_any((0, 42), &system), "a FUSE filesystem is on no disk");
+        assert!(!tree.shares_disk_with_any((8, 1), &[]), "no system device known: no disk shared");
+    }
+
+    #[test]
+    fn a_path_that_is_no_device_is_not_known_to_be_off_the_system_disk() {
+        assert!(on_system_disk(Path::new("/nonexistent-device"), Path::new("/nowhere")).is_err());
+        assert!(on_system_disk(Path::new("/"), Path::new("/nowhere")).is_err(), "a folder is no device");
     }
 
     #[test]

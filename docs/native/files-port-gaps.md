@@ -98,6 +98,20 @@ struck):
 - Different from Files: the Icon column is part of the Name cell here, so the icon moves with Name when Name is
   dragged elsewhere; "More" (columns of other properties) is COL-07's, an optional row.
 
+The owner's decision on PROP-04/OPS-38 (2026-11-30, from the review of 66a151c): this Mac's disk holds the macOS
+partition (APFS, listed as "35 GB Volume (D:)"), and on a T2 Mac macOS installs the firmware updates, so a drive on
+the running system's physical disk is shown and never formatted nor relabelled. Built and unit-tested (a fake block
+tree: the system disk's other partition, mounted or not, is refused; a USB stick is offered; checked read-only on
+this machine, where `/dev/nvme0n1p2` is found on the system's disk): `drives::on_system_disk` walks from the partition
+to its whole disk and compares it with the disks of the system's places, the home and swap; "Format drive" is not
+offered for such a drive and its name box does not take a new label; `Refusal::SystemDisk` and its message if Format
+is asked anyway; `udisks.rs` refuses `SetLabel` and `Format` for it, and for a path that cannot be read as a device,
+whatever the page did. Removable and other disks are unchanged.
+
+Open hardening item (not built): the thumbnailers' bubblewrap sandbox (VIEW-12, `thumbnailing.rs`) has no seccomp
+filter, which gnome-desktop's has (`gnome-desktop-thumbnail-script.c` refuses a list of system calls a thumbnailer
+never needs); here only the sandbox's own namespaces stand in for it.
+
 ## Found in the live check of 7ad5d56 (2026-11-27)
 
 - Fixed in the commit after it: the command toolbar showed on Home and Settings (Files: `ShowToolbar` hides it); the

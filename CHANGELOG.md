@@ -123,7 +123,8 @@ All notable changes to NeoDesk are recorded here. The format follows
   real attribute on FAT, exFAT and NTFS drives (elsewhere the folder's `.hidden`). A drive's page has its ring of the
   space used, its label (set through udisks2), "Cleanup your drive contents" (Windows' Disk Cleanup for that drive:
   its Recycle Bin, thumbnails, week-old temporary files, the cache) and "Format drive" (Windows' Format dialog through
-  udisks2, asking first and never for the drive the system runs from).
+  udisks2, asking first and never for the drive the system runs from). A drive on the system's own physical disk (a
+  Mac's macOS partition) is shown and never formatted nor relabelled.
 - File Explorer's Details columns as Files has them: the header's right-click menu shows or hides each column, "Size
   all columns to fit" and "Set as default"; a divider is dragged within 50 to 800 px (Name to 1000, paths to 500) and a
   double click on it fits the column by Files' rule; a header is dragged to another place; each folder keeps its own

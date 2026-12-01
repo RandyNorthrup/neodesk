@@ -603,8 +603,14 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
     let shown_name = drive.display_name();
     let mut top = overview(&icon, Some(&shown_name));
     let token = letter_token(drive);
+    // the owner's rule (2026-11-30): a drive on the running system's disk is shown, never formatted nor relabelled
+    let beside_system = drive
+        .device
+        .as_deref()
+        .is_some_and(|device| !matches!(drives::on_system_disk(device, &services.dirs.home), Ok(false)));
     if let Some(entry) = &top.name {
         drive_name_box(entry, &shown_name, token.clone());
+        entry.set_editable(!beside_system);
     }
     top.row(strings::ITEM_TYPE, drive_type(drive));
     let root = drive.root.as_ref().map(|r| gio::File::for_uri(r));
@@ -625,7 +631,7 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
             }
         });
     }
-    if format::offered_for(drive, system) {
+    if format::offered_for(drive, system, beside_system) {
         let (drive, shared) = (drive.clone(), Rc::downgrade(services));
         action_card(&page, strings::FORMAT_DRIVE, move || {
             if let (Some(window), Some(services)) = (window_weak.upgrade(), shared.upgrade()) {
@@ -648,8 +654,9 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
             return;
         };
         let (parent_weak, shared) = (parent.downgrade(), shared.clone());
+        let home = shared.upgrade().map(|services| services.dirs.home.clone()).unwrap_or_default();
         glib::spawn_future_local(async move {
-            let result = crate::udisks::set_label(device, label).await;
+            let result = crate::udisks::set_label(device, label, home).await;
             if let Some(services) = shared.upgrade() {
                 services.refresh_drives(); // the system drive's label is read again (no volume monitor tells)
                 services.notify(Change::Drives);

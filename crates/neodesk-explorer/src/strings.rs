@@ -195,6 +195,9 @@ pub const FORMAT_WARNING: &str =
     "WARNING: Formatting will erase ALL data on this disk.\nTo format the disk, click OK. To quit, click CANCEL."; // explorer: OPS-38, Windows' confirmation
 pub const FORMAT_COMPLETE: &str = "Format Complete."; // explorer: OPS-38, Windows' message
 pub const FORMAT_SYSTEM: &str = "You can't format this volume. It contains the system that you are using. Formatting this volume could cause your computer to stop working."; // explorer: OPS-38, Windows' refusal, which names Windows (the branding rule)
+pub const FORMAT_SYSTEM_DISK: &str = "You can't format this volume. It is on the same disk as the system that you are using. Formatting this volume could cause your computer to stop working."; // explorer: OPS-38, the owner's rule (2026-11-30), in Windows' words for the system drive
+pub const LABEL_SYSTEM_DISK: &str =
+    "You can't change the label of this volume. It is on the same disk as the system that you are using."; // explorer: PROP-04, the owner's rule (2026-11-30), in the words of Windows' refusal to format
 pub const FORMAT_FAILED: &str = "File Explorer was unable to complete the format."; // explorer: OPS-38, Windows' "Windows was unable to complete the format." (the branding rule)
 pub const FORMAT_NEEDS: &str = "This file system needs {0}, which is not installed."; // explorer: OPS-38, udisks2 makes it with a program Windows does not need
 // Windows' Disk Cleanup (OPS-39; cleanmgr's, not Files'): what it lists and asks.

@@ -179,25 +179,30 @@ pub enum Refusal {
     SystemDrive,
     /// It holds the running system: one of the system's places, the user's home or swap is on it.
     HoldsSystem,
+    /// It is on the physical disk the running system is on (the owner's rule, 2026-11-30: a Mac's macOS partition,
+    /// whose firmware updates macOS installs, is shown and never formatted).
+    SystemDisk,
     /// It is not a block device (a share, a phone, a cloud folder): there is nothing to format.
     NotABlockDevice,
 }
 
 /// Whether "Format drive" is shown for `drive` (`BasePropertiesPage`'s `FormatVisibility`: not for a network or
-/// cloud drive, nor the system drive).
+/// cloud drive, nor the system drive), and not for a drive on the system's disk (`system_disk`, the owner's rule).
 #[must_use]
-pub fn offered_for(drive: &DriveInfo, system: bool) -> bool {
-    !system && drive.kind != DriveKind::Network
+pub fn offered_for(drive: &DriveInfo, system: bool, system_disk: bool) -> bool {
+    !system && !system_disk && drive.kind != DriveKind::Network
 }
 
 /// Why `drive` must not be formatted, if it must not: `system` says it is the system drive, `holds_system` that the
-/// running system is on it.
+/// running system is on it, `system_disk` that it is on the disk the running system is on.
 #[must_use]
-pub fn refusal(drive: &DriveInfo, system: bool, holds_system: bool) -> Option<Refusal> {
+pub fn refusal(drive: &DriveInfo, system: bool, holds_system: bool, system_disk: bool) -> Option<Refusal> {
     if system {
         Some(Refusal::SystemDrive)
     } else if holds_system {
         Some(Refusal::HoldsSystem)
+    } else if system_disk {
+        Some(Refusal::SystemDisk)
     } else if drive.device.is_none() || matches!(drive.kind, DriveKind::Network | DriveKind::Device) {
         Some(Refusal::NotABlockDevice)
     } else {
@@ -273,17 +278,30 @@ mod tests {
     #[test]
     fn the_system_and_what_holds_it_are_never_formatted() {
         let stick = drive(DriveKind::Removable, Some("/dev/sdb1"));
-        assert_eq!(refusal(&stick, false, false), None, "a stick is formatted");
-        assert_eq!(refusal(&stick, true, false), Some(Refusal::SystemDrive));
-        assert_eq!(refusal(&stick, false, true), Some(Refusal::HoldsSystem));
-        assert_eq!(refusal(&stick, true, true), Some(Refusal::SystemDrive));
-        assert_eq!(refusal(&drive(DriveKind::Removable, None), false, false), Some(Refusal::NotABlockDevice));
-        assert_eq!(refusal(&drive(DriveKind::Network, Some("/dev/x")), false, false), Some(Refusal::NotABlockDevice));
-        assert_eq!(refusal(&drive(DriveKind::Device, Some("/dev/x")), false, false), Some(Refusal::NotABlockDevice));
+        assert_eq!(refusal(&stick, false, false, false), None, "a stick is formatted");
+        assert_eq!(refusal(&stick, true, false, false), Some(Refusal::SystemDrive));
+        assert_eq!(refusal(&stick, false, true, false), Some(Refusal::HoldsSystem));
+        assert_eq!(refusal(&stick, true, true, true), Some(Refusal::SystemDrive));
+        assert_eq!(refusal(&stick, false, true, true), Some(Refusal::HoldsSystem));
+        let none = Some(Refusal::NotABlockDevice);
+        assert_eq!(refusal(&drive(DriveKind::Removable, None), false, false, false), none);
+        assert_eq!(refusal(&drive(DriveKind::Network, Some("/dev/x")), false, false, false), none);
+        assert_eq!(refusal(&drive(DriveKind::Device, Some("/dev/x")), false, false, false), none);
         // Files shows "Format drive" for every drive but a network one and the system drive
-        assert!(offered_for(&stick, false));
-        assert!(!offered_for(&stick, true));
-        assert!(!offered_for(&drive(DriveKind::Network, None), false));
+        assert!(offered_for(&stick, false, false));
+        assert!(!offered_for(&stick, true, false));
+        assert!(!offered_for(&drive(DriveKind::Network, None), false, false));
+    }
+
+    #[test]
+    fn a_partition_beside_the_system_is_shown_and_never_formatted() {
+        // the owner's rule: "35 GB Volume (D:)", macOS's partition on the Mac's own disk, not mounted
+        let macos = DriveInfo { mount_point: None, ..drive(DriveKind::Fixed, Some("/dev/nvme0n1p2")) };
+        assert!(!offered_for(&macos, false, true), "no Format drive card");
+        assert_eq!(refusal(&macos, false, false, true), Some(Refusal::SystemDisk), "refused if asked anyway");
+        let stick = drive(DriveKind::Removable, Some("/dev/sdb1"));
+        assert!(offered_for(&stick, false, false), "a stick is still offered");
+        assert_eq!(refusal(&stick, false, false, false), None);
     }
 
     #[test]

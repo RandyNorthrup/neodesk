@@ -148,7 +148,10 @@ pub fn show(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInfo) {
     ));
     let system = drive.mount_point.as_deref() == Some(std::path::Path::new("/"));
     let holds = drive.mount_point.as_deref().is_some_and(|point| drives::holds_system(point, &services.dirs.home));
-    let refusal = format::refusal(drive, system, holds);
+    let disk = drive.device.as_deref().map(|device| drives::on_system_disk(device, &services.dirs.home));
+    // a device that cannot be read is nothing to format
+    let refusal = format::refusal(drive, system, holds, matches!(disk, Some(Ok(true))))
+        .or_else(|| matches!(disk, Some(Err(_))).then_some(Refusal::NotABlockDevice));
     let (drive, shared, title_shown) = (drive.clone(), Rc::downgrade(services), title.clone());
     let dialog = Rc::new(std::cell::RefCell::new(None::<gtk::Window>));
     let asking = Rc::clone(&dialog);
@@ -180,6 +183,10 @@ fn start(
 ) {
     if matches!(refusal, Some(Refusal::SystemDrive | Refusal::HoldsSystem)) {
         crate::dialogs::tell(over, title, strings::FORMAT_SYSTEM);
+        return;
+    }
+    if refusal == Some(Refusal::SystemDisk) {
+        crate::dialogs::tell(over, title, strings::FORMAT_SYSTEM_DISK);
         return;
     }
     let (over_weak, form, device, title_shown) =
@@ -218,7 +225,8 @@ fn run(
     );
     let (over_weak, form, title, choices) = (over.downgrade(), Rc::clone(form), title.to_owned(), form.choices());
     glib::spawn_future_local(async move {
-        let outcome = udisks::format(device, choices).await;
+        let home = services.upgrade().map(|services| services.dirs.home.clone()).unwrap_or_default();
+        let outcome = udisks::format(device, choices, home).await;
         pulsing.remove();
         form.set_busy(false);
         form.progress.set_fraction(if outcome == Formatted::Done { 1.0 } else { 0.0 });

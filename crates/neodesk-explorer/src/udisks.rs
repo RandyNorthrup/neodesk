@@ -74,7 +74,8 @@ async fn system_bus() -> Result<gio::DBusConnection, String> {
 ///
 /// # Errors
 /// The system bus or udisks2 is not there, polkit refused, or the filesystem took no such label.
-pub async fn set_label(device: PathBuf, label: String) -> Result<(), String> {
+pub async fn set_label(device: PathBuf, label: String, home: PathBuf) -> Result<(), String> {
+    beside_the_system(&device, &home, crate::strings::LABEL_SYSTEM_DISK)?;
     let bus = system_bus().await?;
     let object = object_of(&bus, &device).await?;
     let no_options: std::collections::BTreeMap<String, glib::Variant> = std::collections::BTreeMap::new();
@@ -82,6 +83,17 @@ pub async fn set_label(device: PathBuf, label: String) -> Result<(), String> {
         .await
         .map(|_| ())
         .map_err(message)
+}
+
+/// Nothing is asked of udisks2 for a device on the disk the running system is on (`refused` says so), nor for one
+/// that cannot be read as a device (nothing is known of its disk): the owner's rule (2026-11-30), kept here, where
+/// every change to a drive goes, whatever the page did before.
+fn beside_the_system(device: &Path, home: &Path, refused: &str) -> Result<(), String> {
+    match neodesk_explorer_core::drives::on_system_disk(device, home) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(refused.to_owned()),
+        Err(why) => Err(format!("{}: {why}", device.display())),
+    }
 }
 
 /// What a format came to.
@@ -97,7 +109,10 @@ pub enum Formatted {
 
 /// Format `device` as `choices` say: the file system's program checked (`Manager.CanFormat`), the filesystem
 /// unmounted (`Filesystem.Unmount`; one that is not mounted is fine), then `Block.Format`.
-pub async fn format(device: PathBuf, choices: Choices) -> Formatted {
+pub async fn format(device: PathBuf, choices: Choices, home: PathBuf) -> Formatted {
+    if let Err(why) = beside_the_system(&device, &home, crate::strings::FORMAT_SYSTEM_DISK) {
+        return Formatted::Failed(why);
+    }
     match format_steps(&device, &choices).await {
         Ok(None) => Formatted::Done,
         Ok(Some(program)) => Formatted::Needs(program),
