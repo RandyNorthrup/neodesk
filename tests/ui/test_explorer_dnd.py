@@ -35,6 +35,7 @@ SHOTS = os.environ.get("NEODESK_SHOTS", "")
 DRAG_SOURCE = Path(drag_source.__file__)
 HOLD_TO_OPEN_S = 2.0  # longer than Files' 1.3 s
 NO_ACTION = "none"  # the place under the pointer took no action
+PIN_NAMES = {"Documents", "Music", "Pictures", "Projects"}  # the folders pinned here
 REORDER = "Reorder sidebar items"  # drop.rs's captions (DragUIOverride.Caption in Files)
 PIN = "Pin to Sidebar"
 
@@ -172,14 +173,36 @@ def pinned(home: Path) -> list[str]:
     return [Path(line.split()[0].removeprefix("file://")).name for line in (home / BOOKMARKS).read_text().splitlines()]
 
 
-def sidebar_item(explorer: Explorer, name: str) -> Box:
-    """The sidebar's item called ``name``."""
+def sidebar_names(explorer: Explorer) -> list[str]:
+    """The names of the sidebar's items as shown, top to bottom."""
     screen = Screen(explorer)
-    for item in screen.many("explorer-sidebar-item"):
-        if any(b.data["text"] == name for b in screen.below(item)):
-            return item
-    msg = f"no sidebar item {name}"
-    raise AssertionError(msg)
+    items = sorted(screen.many("explorer-sidebar-item"), key=lambda item: item.y)
+    return [next((b.data["text"] for b in screen.below(item) if b.data["text"]), "") for item in items]
+
+
+def pins_shown(explorer: Explorer, *names: str) -> None:
+    """Wait until the sidebar shows the pins ``names`` in that order.
+
+    The list is made again after a pin changes (by the drop, then by the bookmarks' monitor).
+    """
+    assert explorer.wait(lambda: [n for n in sidebar_names(explorer) if n in PIN_NAMES] == list(names)), sidebar_names(
+        explorer
+    )
+
+
+def sidebar_item(explorer: Explorer, name: str) -> Box:
+    """The sidebar's item called ``name``, once it is shown (not while the list is being made again)."""
+    found: list[Box] = []
+
+    def shown() -> bool:
+        screen = Screen(explorer)
+        found[:] = [
+            i for i in screen.many("explorer-sidebar-item") if any(b.data["text"] == name for b in screen.below(i))
+        ]
+        return bool(found)
+
+    assert explorer.wait(shown), f"no sidebar item {name}: {sidebar_names(explorer)}"
+    return found[0]
 
 
 def point(explorer: Explorer, box: Box, *, across: float = 0.5, down: float = 0.5) -> tuple[float, float]:
@@ -201,13 +224,14 @@ def test_pins_are_reordered_and_made_by_dragging(tmp_path: Path, theme: str) -> 
         look(home)
 
     with running(tmp_path, prepare=prepare) as explorer:
-        assert explorer.wait(lambda: explorer.has("Pictures"))
+        pins_shown(explorer, "Documents", "Music", "Pictures")
         start = point(explorer, sidebar_item(explorer, "Pictures"))
         end = point(explorer, sidebar_item(explorer, "Documents"), down=0.1)
         reorder = lambda: taken(explorer, REORDER, f"sb-reorder-{theme}")  # noqa: E731 - one drag's wait
         explorer.shell.drag(start, end, steps=12, before_release=reorder)
         assert explorer.wait(lambda: pinned(explorer.home) == ["Pictures", "Documents", "Music"]), pinned(explorer.home)
         in_documents(explorer)
+        pins_shown(explorer, "Pictures", "Documents", "Music")
         start = centre(explorer, name_box(explorer, "Projects"))
         end = point(explorer, sidebar_item(explorer, "Music"), down=0.9)  # below Music: last
         explorer.shell.drag(start, end, steps=12, before_release=lambda: taken(explorer, PIN, f"sb-pin-{theme}"))
@@ -215,6 +239,7 @@ def test_pins_are_reordered_and_made_by_dragging(tmp_path: Path, theme: str) -> 
             explorer.home
         )
         assert (explorer.home / "Documents" / "Projects").is_dir(), "pinned, not moved"
+        pins_shown(explorer, "Pictures", "Documents", "Music", "Projects")
         start = centre(explorer, name_box(explorer, "report.txt"))
         end = point(explorer, sidebar_item(explorer, "Music"))
         explorer.shell.drag(
