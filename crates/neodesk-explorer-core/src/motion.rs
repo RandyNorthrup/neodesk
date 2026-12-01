@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! `WinUI`'s motion as File Explorer plays it (THEME-08): a `KeySpline`'s easing, and how a `MenuFlyout` opens.
+//! `WinUI`'s motion as File Explorer plays it (THEME-08): a `KeySpline`'s easing, and how a `MenuFlyout`, the command
+//! bar's "See more" and a windowed `Flyout` open.
 //!
 //! The menu's numbers are `WinUI`'s own (microsoft-ui-xaml 1b5b1a0, the `winui3/release/2.7.0` Files 802ee68 builds
 //! on; read from its C++, not translated). A `MenuFlyout` with `AreOpenCloseAnimationsEnabled` (the default) is given
@@ -20,6 +21,21 @@
 //! `CascadingMenuHelper.h` line 121; lines 713-720 for the first place, 1091-1111 for the other side); when it does
 //! not fit below, its bottom level with the item's bottom, and when it fits neither way, its top at the top of the
 //! screen, both opening upward (lines 1138-1174).
+//!
+//! A `Flyout` (Files' Layout flyout and status center) opens with a `PopupThemeTransition` whose start is `WinUI`'s:
+//! 50 pixels from its place, on the side it opens from (`FlyoutBase::g_entranceThemeOffset`, `FlyoutBase_partial.cpp`
+//! line 74; `SetTransitionParameters`, lines 2032-2063). Its timings are not in `WinUI`'s sources: the transition asks
+//! Windows' theme data for its storyboard (`ThemeGenerator::AddTimelinesForThemeAnimation` with `TAS_SHOWPOPUP`,
+//! `LayoutTransition_partial.cpp` line 1067; `ThemeGenerator.cpp` lines 718-787: uxtheme's `OpenThemeData(NULL,
+//! L"Animations")`, and no values of its own when there is none, at 1b5b1a0 as on `main`). They are taken from the
+//! same animation in Microsoft's HTML implementation of the Windows animation library, `WinJS`'s `showPopup`
+//! (winjs/winjs b9e0b33, `src/js/WinJS/Animations.js` lines 1161-1181, MIT; Microsoft's documentation of it says the
+//! pop-up moves 50 pixels as it fades in, `hh465259`): the move in 367 ms on the cubic Bézier (0.1, 0.9, 0.2, 1), and
+//! a fade in from 83 ms to 166 ms. Whether Windows 11's theme data holds the same numbers cannot be read here (no
+//! Windows). Files opens both flyouts windowed (`ShouldConstrainToRootBounds="False"`, `Toolbar.xaml` line 258,
+//! `NavigationToolbar.xaml` line 493), so the transition moves the presenter's child inside the popup's own window
+//! (`FlyoutBase_partial.cpp` lines 1987-2010), which clips it, and the unload transition is cancelled: it closes at
+//! once (`Popup.cpp` lines 748-755).
 
 /// `MenuPopupThemeTransition::s_OpenDuration`: a menu's opening, in milliseconds.
 pub const MENU_OPEN_MS: f64 = 250.0;
@@ -29,6 +45,109 @@ pub const MENU_OPEN_SPLINE: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
 pub const MENU_CLOSED_RATIO: f64 = 0.5;
 /// `MenuFlyoutSubItem::OnPresenterSizeChanged`'s `closedRatioConstant`, for a submenu.
 pub const SUBMENU_CLOSED_RATIO: f64 = 0.67;
+/// How much of its height the command bar's "See more" (`CommandBarOverflowPresenter`) starts away: all of it.
+/// `CommandBar`'s visual transition from `CompactClosed` to `CompactOpenDown` (`CommandBar_themeresources.xaml`
+/// lines 196-228) moves the overflow popup's `OverflowContentTransform` from `NegativeOverflowContentHeight` to 0 in
+/// `ControlNormalAnimationDuration` (250 ms) on `ControlFastOutSlowInKeySpline` (0,0,0,1)
+/// (`Common_themeresources_any.xaml` lines 602-603: the menu's own duration and curve); to `CompactOpenUp`, from
+/// `OverflowContentHeight` (lines 124-162). `OverflowContentHeight` is the overflow's height less the bar's compact
+/// height (`CommandBar_Partial.cpp` lines 2277-2304), and the overflow is the presenter and a padding row as high as
+/// the bar (`WindowedPopupPadding`, line 883), whose height Files' bar of right-labelled buttons keeps as its compact
+/// height (`AppBar_Partial.cpp` lines 491-515): the presenter's own height. The transform is the popup's
+/// `TransitionTarget`, inside its window (`CommandBar_Partial.cpp` lines 1283-1330), so the window clips it: the
+/// overflow comes out from under the bar's edge.
+pub const OVERFLOW_CLOSED_RATIO: f64 = 1.0;
+
+/// `FlyoutBase::g_entranceThemeOffset` (`FlyoutBase_partial.cpp` line 74): how far a `Flyout` starts from its place.
+pub const POPUP_OFFSET: f64 = 50.0;
+/// `WinJS`'s `showPopup` move (`Animations.js` lines 1173-1181): its time, in milliseconds …
+pub const POPUP_OPEN_MS: f64 = 367.0;
+/// … and its curve, `cubic-bezier(0.1, 0.9, 0.2, 1)` (x1, y1, x2, y2).
+pub const POPUP_OPEN_SPLINE: [f64; 4] = [0.1, 0.9, 0.2, 1.0];
+/// `WinJS`'s `showPopup` fade in (`Animations.js` lines 1164-1172): from transparent to opaque, linearly, 83 ms long
+/// after 83 ms.
+pub const POPUP_FADE: Fade = Fade { delay_ms: 83.0, duration_ms: 83.0 };
+
+/// How far a popup starts from its place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Distance {
+    /// That much of its own height (a menu's `ClosedRatio`, the overflow's whole height).
+    OfHeight(f64),
+    /// That many pixels (a `Flyout`'s entrance offset).
+    Pixels(f64),
+}
+
+/// A fade in from transparent to opaque, linear.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fade {
+    /// When it begins, in milliseconds after the opening began.
+    pub delay_ms: f64,
+    /// How long it takes.
+    pub duration_ms: f64,
+}
+
+/// How a popup opens: it moves from `distance` away to its place in `duration_ms` on the `KeySpline` `spline`, and
+/// fades in if it has a `fade`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Opening {
+    /// How far it starts.
+    pub distance: Distance,
+    /// How long it moves, in milliseconds.
+    pub duration_ms: f64,
+    /// The move's curve.
+    pub spline: [f64; 4],
+    /// Its fade in, if any.
+    pub fade: Option<Fade>,
+}
+
+/// A `MenuFlyout`'s `MenuPopupThemeTransition`.
+pub const MENU: Opening = Opening {
+    distance: Distance::OfHeight(MENU_CLOSED_RATIO),
+    duration_ms: MENU_OPEN_MS,
+    spline: MENU_OPEN_SPLINE,
+    fade: None,
+};
+/// A submenu's.
+pub const SUBMENU: Opening = Opening { distance: Distance::OfHeight(SUBMENU_CLOSED_RATIO), ..MENU };
+/// The command bar's "See more" (`CommandBar`'s `CompactClosed` to `CompactOpenDown`): `ControlNormalAnimationDuration`
+/// and `ControlFastOutSlowInKeySpline`, the menu's own numbers.
+pub const OVERFLOW: Opening = Opening { distance: Distance::OfHeight(OVERFLOW_CLOSED_RATIO), ..MENU };
+/// A windowed `Flyout`'s `PopupThemeTransition` (see the module's notes for where its numbers are from).
+pub const POPUP: Opening = Opening {
+    distance: Distance::Pixels(POPUP_OFFSET),
+    duration_ms: POPUP_OPEN_MS,
+    spline: POPUP_OPEN_SPLINE,
+    fade: Some(POPUP_FADE),
+};
+
+impl Opening {
+    /// How far a popup `height` high is from its place `elapsed_ms` after it began to open from `direction`:
+    /// `initialTranslateY × (1 − eased)`, negative above its place.
+    #[must_use]
+    pub fn offset(&self, elapsed_ms: f64, height: f64, direction: Direction) -> f64 {
+        let sign = match direction {
+            Direction::FromTop => -1.0,
+            Direction::FromBottom => 1.0,
+        };
+        let distance = match self.distance {
+            Distance::OfHeight(ratio) => height * ratio,
+            Distance::Pixels(pixels) => pixels,
+        };
+        distance * sign * (1.0 - spline(self.spline, elapsed_ms / self.duration_ms))
+    }
+
+    /// How opaque it is `elapsed_ms` after it began to open (1 without a fade).
+    #[must_use]
+    pub fn opacity(&self, elapsed_ms: f64) -> f64 {
+        self.fade.map_or(1.0, |fade| ((elapsed_ms - fade.delay_ms) / fade.duration_ms).clamp(0.0, 1.0))
+    }
+
+    /// When it is done moving and fading, in milliseconds after it began.
+    #[must_use]
+    pub fn total_ms(&self) -> f64 {
+        self.fade.map_or(self.duration_ms, |fade| self.duration_ms.max(fade.delay_ms + fade.duration_ms))
+    }
+}
 
 /// Where a menu comes from (`WinUI`'s `AnimationDirection`): a menu below what it opens from (or a submenu level with
 /// its item) comes down from above its place (`Top`); one above it (`FlyoutBase::MajorPlacementMode::Top`), and a
@@ -76,18 +195,6 @@ pub const SUBMENU_OVERLAP: f64 = 4.0;
 pub fn submenu_anchor(left: f64, width: f64) -> (f64, f64) {
     let inner = (width - 2.0 * SUBMENU_OVERLAP).max(1.0);
     (left + (width - inner) / 2.0, inner)
-}
-
-/// How far a menu `height` high is from its place `elapsed_ms` after it began to open with `closed_ratio` from
-/// `direction`: `initialTranslateY × (1 − eased)`, negative above its place.
-#[must_use]
-pub fn menu_offset(elapsed_ms: f64, height: f64, closed_ratio: f64, direction: Direction) -> f64 {
-    let sign = match direction {
-        Direction::FromTop => -1.0,
-        Direction::FromBottom => 1.0,
-    };
-    let start = height * closed_ratio * sign;
-    start * (1.0 - spline(MENU_OPEN_SPLINE, elapsed_ms / MENU_OPEN_MS))
 }
 
 /// How far a `SplineDoubleKeyFrame` with the `KeySpline` `spline` has gone at the fraction `time` of its time: the y of
@@ -148,20 +255,50 @@ mod tests {
     #[test]
     fn a_menu_comes_down_half_its_height_in_a_quarter_second() {
         // a 200 high menu below its button starts 100 above its place and is there at 250 ms
-        assert!((menu_offset(0.0, 200.0, MENU_CLOSED_RATIO, Direction::FromTop) + 100.0).abs() < 1e-9);
-        assert!(menu_offset(250.0, 200.0, MENU_CLOSED_RATIO, Direction::FromTop).abs() < 1e-9);
-        assert!(menu_offset(400.0, 200.0, MENU_CLOSED_RATIO, Direction::FromTop).abs() < 1e-9, "and stays");
+        assert!((MENU.offset(0.0, 200.0, Direction::FromTop) + 100.0).abs() < 1e-9);
+        assert!(MENU.offset(250.0, 200.0, Direction::FromTop).abs() < 1e-9);
+        assert!(MENU.offset(400.0, 200.0, Direction::FromTop).abs() < 1e-9, "and stays");
         // (0, 0, 0, 1): x = s³ and y = 3s²(1 - s) + s³; at x = 1/2, s = 2^(-1/3) = 0.7937 and y = 0.88988: a fast
         // start, 89 % of the way at half the time, so 11.01 of the 100 are left
-        let half = menu_offset(125.0, 200.0, MENU_CLOSED_RATIO, Direction::FromTop);
+        let half = MENU.offset(125.0, 200.0, Direction::FromTop);
         assert!((half + 11.011_853).abs() < 1e-3, "{half}");
         // it moves only toward its place
         let mut last = -100.0;
         for ms in (0..=250).step_by(10) {
-            let now = menu_offset(f64::from(ms), 200.0, MENU_CLOSED_RATIO, Direction::FromTop);
+            let now = MENU.offset(f64::from(ms), 200.0, Direction::FromTop);
             assert!(now >= last && now <= 0.0, "at {ms} ms: {now} after {last}");
             last = now;
         }
+    }
+
+    #[test]
+    fn see_more_comes_out_its_whole_height_in_a_quarter_second() {
+        // a 160 high overflow below the bar starts all of it above its place, and is there at 250 ms, as a menu is
+        assert!((OVERFLOW.offset(0.0, 160.0, Direction::FromTop) + 160.0).abs() < 1e-9);
+        assert!((OVERFLOW.offset(0.0, 160.0, Direction::FromBottom) - 160.0).abs() < 1e-9, "opening up: from below");
+        assert!(OVERFLOW.offset(250.0, 160.0, Direction::FromTop).abs() < 1e-9);
+        // the same curve as a menu's: half way through, 11.01 % of the way is left
+        assert!((OVERFLOW.offset(125.0, 160.0, Direction::FromTop) + 160.0 * 0.110_118_5).abs() < 1e-3);
+        assert!((OVERFLOW.opacity(0.0) - 1.0).abs() < f64::EPSILON, "no fade");
+        assert!((OVERFLOW.total_ms() - 250.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_flyout_comes_fifty_pixels_and_fades_in_after_83_ms() {
+        // 50 pixels above, whatever its height, at the start; there at 367 ms
+        assert!((POPUP.offset(0.0, 400.0, Direction::FromTop) + 50.0).abs() < 1e-9);
+        assert!((POPUP.offset(0.0, 90.0, Direction::FromBottom) - 50.0).abs() < 1e-9);
+        assert!(POPUP.offset(367.0, 400.0, Direction::FromTop).abs() < 1e-9);
+        // (0.1, 0.9, 0.2, 1) is a fast start: at a quarter of the time (91.75 ms) 85 % of the way is gone
+        assert!((POPUP.offset(91.75, 400.0, Direction::FromTop) + 50.0 * (1.0 - 0.849_469_5)).abs() < 1e-4);
+        // transparent until 83 ms, half at 124.5, opaque from 166 on
+        assert!(POPUP.opacity(0.0).abs() < f64::EPSILON && POPUP.opacity(83.0).abs() < f64::EPSILON);
+        assert!((POPUP.opacity(124.5) - 0.5).abs() < 1e-9);
+        assert!((POPUP.opacity(166.0) - 1.0).abs() < f64::EPSILON);
+        assert!((POPUP.opacity(300.0) - 1.0).abs() < f64::EPSILON);
+        assert!((POPUP.total_ms() - 367.0).abs() < f64::EPSILON, "the move outlasts the fade");
+        let late = Opening { fade: Some(Fade { delay_ms: 300.0, duration_ms: 100.0 }), ..POPUP };
+        assert!((late.total_ms() - 400.0).abs() < f64::EPSILON, "a fade that outlasts the move");
     }
 
     #[test]
@@ -176,8 +313,8 @@ mod tests {
 
     #[test]
     fn a_menu_above_its_button_and_a_submenu_come_their_own_ways() {
-        assert!((menu_offset(0.0, 200.0, MENU_CLOSED_RATIO, Direction::FromBottom) - 100.0).abs() < 1e-9);
-        assert!((menu_offset(0.0, 300.0, SUBMENU_CLOSED_RATIO, Direction::FromTop) + 201.0).abs() < 1e-9);
+        assert!((MENU.offset(0.0, 200.0, Direction::FromBottom) - 100.0).abs() < 1e-9);
+        assert!((SUBMENU.offset(0.0, 300.0, Direction::FromTop) + 201.0).abs() < 1e-9);
         let button = Span { top: 8.0, height: 32.0 };
         let menu = |top: f64| Span { top, height: 120.0 };
         assert_eq!(Direction::placed(menu(40.0), button), Direction::FromTop, "below its button");

@@ -642,6 +642,13 @@ def disabled_box(c: Check) -> None:
     c.text("a disabled box's label", s.label(box), "CheckBoxForegroundCheckedDisabled")
 
 
+def popups_in_place(explorer: Explorer) -> bool:
+    """Whether every open menu and flyout is at its place, done moving and fading in (THEME-08)."""
+    answer = explorer.request("menus")
+    assert isinstance(answer, list)
+    return all(isinstance(m, dict) and not m["opening"] for m in answer)
+
+
 def status_center(c: Check) -> None:
     s = Screen(c.explorer)
     flyout, header = s.one("explorer-status-flyout"), s.one("explorer-status-header")
@@ -838,6 +845,7 @@ def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: st
         assert explorer.wait((explorer.home / "Music" / "notes.md").exists)
         press(explorer, next(b for b in Screen(explorer).many("explorer-nav-button") if b.data["node"] == "menubutton"))
         assert explorer.wait(lambda: any("finished" in b["classes"] for b in explorer.boxes()))
+        assert explorer.wait(lambda: popups_in_place(explorer)), "the status center's opening never ended"
         status_center(c)
         not_ringed(
             c,

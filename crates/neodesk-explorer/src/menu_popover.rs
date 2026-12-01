@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! A menu's popover that opens as `WinUI`'s `MenuFlyout` does (THEME-08; `neodesk_explorer_core::motion` has `WinUI`'s
-//! numbers and where they are): the menu, background and items together, comes from half its height away (a submenu
-//! from two thirds) to its place in 250 ms, inside its own surface, which shows only the part already in place, as a
-//! windowed popup's window does. It closes at once. A menu Files opens without its animation
-//! (`AreOpenCloseAnimationsEnabled="False"`), and every menu while animations are off (gtk-enable-animations,
-//! NeoDesk's reduced motion), opens at once.
+//! A menu's or flyout's popover that opens as `WinUI`'s windowed popups do (THEME-08; `neodesk_explorer_core::motion`
+//! has the numbers and where they are): a `MenuFlyout`, background and items together, comes from half its height
+//! away (a submenu from two thirds) to its place in 250 ms; the command bar's "See more" from its whole height, in the
+//! same time; a windowed `Flyout` (the Layout flyout, the status center) from 50 pixels, fading in. Each moves inside
+//! its own surface, which shows only the part already in place, as a windowed popup's window does, and closes at
+//! once. A menu Files opens without its animation (`AreOpenCloseAnimationsEnabled="False"`), and every popover while
+//! animations are off (gtk-enable-animations, NeoDesk's reduced motion), opens at once.
 //!
 //! A submenu opens where `WinUI`'s `CascadingMenuHelper` puts it (`motion` has the numbers and lines): beside its
 //! item, 4 pixels over it, its top level with the item's; on the left when it does not fit on the right; when it does
@@ -35,8 +36,8 @@ mod imp {
 
     #[derive(Default)]
     pub struct MenuPopover {
-        /// How much of its height the menu starts away (`ClosedRatio`), or None: it opens at once.
-        pub ratio: Cell<Option<f64>>,
+        /// How it opens, or None: at once.
+        pub motion: Cell<Option<motion::Opening>>,
         /// Whether it is opening now.
         pub opening: Cell<bool>,
         /// The frame its opening began at (the first drawn), in the frame clock's microseconds.
@@ -47,6 +48,8 @@ mod imp {
         pub from: Cell<Option<f64>>,
         /// … and how far it is now.
         pub now: Cell<f64>,
+        /// How opaque it is now (it fades in as it opens, if its opening says so).
+        pub fade: Cell<f64>,
         /// Whether it is a submenu, opening beside its item (`CascadingMenuHelper`).
         pub beside: Cell<bool>,
     }
@@ -81,7 +84,8 @@ mod imp {
             self.started.set(None);
             self.direction.set(None);
             self.now.set(0.0);
-            let moving = self.ratio.get().is_some() && menu.settings().is_gtk_enable_animations();
+            self.fade.set(1.0);
+            let moving = self.motion.get().is_some() && menu.settings().is_gtk_enable_animations();
             self.opening.set(moving);
             self.from.set(None);
             if moving {
@@ -98,15 +102,22 @@ mod imp {
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            let offset = self.offset();
-            if offset == 0.0 {
+            let (offset, opacity) = self.frame();
+            if offset == 0.0 && opacity >= 1.0 {
                 self.parent_snapshot(snapshot);
                 return;
             }
             snapshot.save();
             #[allow(clippy::cast_possible_truncation)] // pixels of a menu's height
             snapshot.translate(&gtk::graphene::Point::new(0.0, offset as f32));
+            let fading = opacity < 1.0;
+            if fading {
+                snapshot.push_opacity(opacity);
+            }
             self.parent_snapshot(snapshot);
+            if fading {
+                snapshot.pop();
+            }
             snapshot.restore();
         }
     }
@@ -114,11 +125,11 @@ mod imp {
     impl PopoverImpl for MenuPopover {}
 
     impl MenuPopover {
-        /// How far the menu is from its place in the frame being drawn (0 once it is there).
-        fn offset(&self) -> f64 {
-            let (Some(ratio), true) = (self.ratio.get(), self.opening.get()) else { return 0.0 };
+        /// How far the popover is from its place in the frame being drawn (0 once it is there), and how opaque it is.
+        fn frame(&self) -> (f64, f64) {
+            let (Some(opening), true) = (self.motion.get(), self.opening.get()) else { return (0.0, 1.0) };
             let menu = self.obj();
-            let Some(clock) = menu.frame_clock() else { return 0.0 };
+            let Some(clock) = menu.frame_clock() else { return (0.0, 1.0) };
             let started = self.started.get().unwrap_or_else(|| clock.frame_time());
             self.started.set(Some(started));
             let direction = self.direction.get().unwrap_or_else(|| self.placed());
@@ -127,17 +138,20 @@ mod imp {
             let height = menu.child().and_then(|child| child.parent()).map_or_else(|| menu.height(), |c| c.height());
             #[allow(clippy::cast_precision_loss)] // microseconds of a quarter second
             let elapsed = (clock.frame_time() - started) as f64 / MICROSECONDS_PER_MS;
-            let offset = motion::menu_offset(elapsed, f64::from(height), ratio, direction);
+            let offset = opening.offset(elapsed, f64::from(height), direction);
             if self.from.get().is_none() {
-                self.from.set(Some(motion::menu_offset(0.0, f64::from(height), ratio, direction)));
+                self.from.set(Some(opening.offset(0.0, f64::from(height), direction)));
             }
-            if elapsed >= motion::MENU_OPEN_MS {
+            if elapsed >= opening.total_ms() {
                 self.opening.set(false);
                 self.now.set(0.0);
-                return 0.0;
+                self.fade.set(1.0);
+                return (0.0, 1.0);
             }
+            let opacity = opening.opacity(elapsed);
             self.now.set(offset);
-            offset
+            self.fade.set(opacity);
+            (offset, opacity)
         }
 
         /// A submenu asked for level with its item's top that the compositor had to slide up, because it does not fit
@@ -192,11 +206,12 @@ glib::wrapper! {
 }
 
 impl MenuPopover {
-    /// A popover that opens from `closed_ratio` of its height away (`MenuPopupThemeTransition`), or at once (None).
+    /// A popover that opens as `opening` says (`motion::MENU`, `motion::POPUP` …), or at once (None).
     #[must_use]
-    pub fn new(closed_ratio: Option<f64>) -> Self {
+    pub fn new(opening: Option<motion::Opening>) -> Self {
         let menu: Self = glib::Object::new();
-        menu.imp().ratio.set(closed_ratio);
+        menu.imp().motion.set(opening);
+        menu.imp().fade.set(1.0);
         menu
     }
 
@@ -226,10 +241,16 @@ impl MenuPopover {
         self.popup();
     }
 
-    /// For the look checks: how far the menu was from its place when it began to open (None: it opens at once), how
+    /// For the look checks: how far the popover was from its place when it began to open (None: it opens at once), how
     /// far it is now, and whether it is still opening (from its showing to its last frame of motion).
     #[must_use]
     pub fn slide(&self) -> (Option<f64>, f64, bool) {
         (self.imp().from.get(), self.imp().now.get(), self.imp().opening.get())
+    }
+
+    /// For the look checks: how opaque it is now (1 unless it is fading in).
+    #[must_use]
+    pub fn fade(&self) -> f64 {
+        self.imp().fade.get()
     }
 }

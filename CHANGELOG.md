@@ -204,6 +204,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   deleted, renamed or made something inside it (it kept its old date).
 - File Explorer: the toolbar's New menu opens left-aligned under its button, as Files places it (it was
   centred).
+- File Explorer: the command bar's "See more" comes out from under the bar, its whole height in 250 ms, as WinUI's
+  CommandBar moves it; the Layout flyout and the status center come down 50 pixels as they fade in (the timings of
+  Windows' pop-up animation as WinJS has them: Windows' own theme data could not be read). They opened at once.
 - File Explorer: a submenu opens where WinUI puts it: beside its item and 4 pixels over it, its top level with the
   item's, on the left when there is no room on the right, and with its bottom level with the item's (coming up) when
   there is no room below (GTK centred it on its item).

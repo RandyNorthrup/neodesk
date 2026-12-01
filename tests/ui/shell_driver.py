@@ -210,8 +210,13 @@ class Shell:
         self._sway("kill")
 
     def resize_screen(self, width: int, height: int) -> None:
-        """Give the test compositor's screen another size (a tiled window follows it)."""
+        """Give the test compositor's screen another size (a tiled window follows it).
+
+        The test pointer's positions are fractions of its extent (``test_input``'s ``extent``): it is the screen's new
+        size too, or a click after the change lands where the old size's fraction is.
+        """
         self._sway("output", "HEADLESS-1", "resolution", f"{width}x{height}")
+        self._input(f"extent {width} {height}")
 
     def hyprctl(self, *words: str) -> str:
         """``hyprctl`` against the session's Hyprland (``running(hyprland=…)``): its answer."""

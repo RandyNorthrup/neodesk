@@ -32,12 +32,13 @@ use neodesk_explorer_core::location::Location;
 use neodesk_explorer_core::operations::{
     self, Cancel, ErrorKind, Operation, Outcome, Plan, Progress, Request, Resolution, Status, Touched,
 };
-use neodesk_explorer_core::size;
+use neodesk_explorer_core::{motion, size};
 
 use crate::dialogs;
 use crate::display;
 use crate::icons;
 use crate::menu;
+use crate::menu_popover::MenuPopover;
 use crate::ring::{Badge, Ring, View};
 use crate::services::{Change, Services};
 use crate::speed_graph::SpeedGraph;
@@ -130,7 +131,11 @@ impl StatusCenter {
         body.add_css_class("explorer-status-flyout");
         body.append(&header);
         body.append(&pages);
-        let popover = gtk::Popover::builder().child(&body).has_arrow(false).halign(gtk::Align::End).build();
+        // a windowed Flyout (`ShouldConstrainToRootBounds="False"`): its PopupThemeTransition (motion::POPUP)
+        let popover: gtk::Popover = MenuPopover::new(Some(motion::POPUP)).upcast();
+        popover.set_child(Some(&body));
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::End);
         button.set_popover(Some(&popover));
         let center = Rc::new(Self {
             list,

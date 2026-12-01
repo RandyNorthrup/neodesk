@@ -13,8 +13,10 @@ use gtk::glib;
 use gtk::prelude::*;
 
 use crate::icons;
+use crate::menu_popover::MenuPopover;
 use crate::strings;
 use crate::views::{DETAILS_SIZES, GRID_WIDTHS};
+use neodesk_explorer_core::motion;
 
 /// `Local.RadioToggleButtonStyle`: 76 by 72.
 const LAYOUT_BUTTON: (i32, i32) = (76, 72);
@@ -181,7 +183,10 @@ impl LayoutFlyout {
         content.append(&heading(strings::LAYOUT));
         let layouts = gtk::Box::new(gtk::Orientation::Horizontal, LAYOUTS_SPACING);
         layouts.set_size_request(FILES_LAYOUTS * LAYOUT_BUTTON.0 + (FILES_LAYOUTS - 1) * LAYOUTS_SPACING, -1);
-        let popover = gtk::Popover::builder().child(&content).has_arrow(false).build();
+        // a windowed Flyout (`ShouldConstrainToRootBounds="False"`): its PopupThemeTransition (motion::POPUP)
+        let popover: gtk::Popover = MenuPopover::new(Some(motion::POPUP)).upcast();
+        popover.set_child(Some(&content));
+        popover.set_has_arrow(false);
         for (key, label, target) in
             [("IconLayout.Details.28", strings::DETAILS, "details"), ("IconLayout.Grid.28", strings::GRID, "grid")]
         {

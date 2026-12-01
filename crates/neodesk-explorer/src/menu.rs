@@ -28,6 +28,8 @@ pub enum Opening {
     /// At once: `AreOpenCloseAnimationsEnabled="False"` (`FastContextFlyout`'s menus of items, cards and the sidebar;
     /// the Back and Forward history).
     AtOnce,
+    /// The command bar's "See more" (`CommandBarOverflowPresenter`): out of the bar's edge, its whole height.
+    Overflow,
 }
 
 /// The keys of a window action, for showing at a menu item's end ("Ctrl+C"), or None.
@@ -257,7 +259,7 @@ fn fill(
             }
             opener.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
             // a submenu always comes down from two thirds of its height (MenuFlyoutSubItem), whatever its menu does
-            let inner = built(&submenu, keys, Some(motion::SUBMENU_CLOSED_RATIO));
+            let inner = built(&submenu, keys, Some(motion::SUBMENU));
             inner.set_parent(&opener);
             let child = inner.downgrade();
             opener.connect_destroy(move |_| {
@@ -468,19 +470,20 @@ const SUBMENU: &str = "explorer-submenu";
 /// `model` as a popover of named items, opening as `opening` says.
 #[must_use]
 pub fn popover(model: &impl IsA<gio::MenuModel>, keys: Keys, opening: Opening) -> gtk::Popover {
-    let ratio = match opening {
-        Opening::Unrolled => Some(motion::MENU_CLOSED_RATIO),
+    let motion = match opening {
+        Opening::Unrolled => Some(motion::MENU),
         Opening::AtOnce => None,
+        Opening::Overflow => Some(motion::OVERFLOW),
     };
-    built(model, keys, ratio)
+    built(model, keys, motion)
 }
 
-/// `model` as a popover of named items, coming from `ratio` of its height away (None: at once).
-fn built(model: &impl IsA<gio::MenuModel>, keys: Keys, ratio: Option<f64>) -> gtk::Popover {
+/// `model` as a popover of named items, opening as `motion` says (None: at once).
+fn built(model: &impl IsA<gio::MenuModel>, keys: Keys, motion: Option<motion::Opening>) -> gtk::Popover {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
     list.add_css_class("explorer-menu");
     list.set_accessible_role(gtk::AccessibleRole::Menu);
-    let menu: gtk::Popover = MenuPopover::new(ratio).upcast();
+    let menu: gtk::Popover = MenuPopover::new(motion).upcast();
     menu.set_child(Some(&list));
     menu.set_has_arrow(false);
     menu.add_css_class("explorer-menu-popover");

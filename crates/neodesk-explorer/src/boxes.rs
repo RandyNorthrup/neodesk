@@ -39,7 +39,10 @@ pub fn menus() -> Value {
         if let Some(menu) = widget.downcast_ref::<crate::menu_popover::MenuPopover>() {
             let (from, now, opening) = menu.slide();
             let height = menu.child().and_then(|child| child.parent()).map_or_else(|| menu.height(), |c| c.height());
-            found.push(json!({ "from": from, "now": now, "opening": opening, "height": height }));
+            let classes: Vec<String> = menu.css_classes().iter().map(ToString::to_string).collect();
+            found.push(json!({
+                "from": from, "now": now, "opening": opening, "height": height, "fade": menu.fade(), "classes": classes,
+            }));
         }
         let mut child = widget.first_child();
         while let Some(next) = child {
