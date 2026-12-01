@@ -271,7 +271,14 @@ Built and tested in the test session, not yet seen on the owner's screen:
 - Round 5B: as listed above.
 
 Round 5C (2026-11-30/12-01): OPS-16, SB-04, PROP-01/02/03/04, VIEW-12, WIN-08's reopen stack, COL-03, SB-02, HOME-07
-and STAT-04 are built and tested in the test session (above), none yet seen on the owner's screen. Decided by the owner (2026-11-29), no longer waiting: WIN-02/Q17 is the desktop's minimise into the dock (61fbfa9:
+and STAT-04 are built and tested in the test session (above). Seen working on the owner's screen (live check of
+97474f9, 2026-12-01), so struck: OPS-16 (a drop on a folder moves, with Files' caption; a folder held over opens),
+SB-04 (pins reordered by dragging, the bookmarks file follows), PROP-01, PROP-02 (a rename by Save), PROP-04 (the
+drive's ring, Clean up, no Format on C:, the file system's own name), VIEW-12 (new pictures thumbnailed in the
+sandbox, with the seccomp filter), WIN-08 (Ctrl+Shift+T; after a crash both tabs came back), COL-03 (the header's
+menu; Type hidden in one folder only), SB-02 (Minimal below Files' width, Compact by Ctrl+B, the floating pane),
+HOME-07 (the cards' menus) and STAT-04 (a copy's and a move's cards, Clear completed). Not struck: PROP-03, see
+"Found in the live check of 97474f9". Decided by the owner (2026-11-29), no longer waiting: WIN-02/Q17 is the desktop's minimise into the dock (61fbfa9:
 a minimised window's dock tile brings it back onto the workspace shown; Alt+Tab leaves minimised windows out), checked
 live on the dock in 317dbe5, File Explorer's own Minimise button still to be seen there; the Layout flyout has Files'
 "File extensions" (round 5C), not "Show dot files". Not to build: EmptyShelf waits for the Shelf (SHELF-01, Phase 2); `error.png` and
@@ -281,6 +288,21 @@ Fixed after the live check of bd744e5 (2026-12-01, 39bec4b): a name typed the mo
 letters) selected nothing, or left the keyboard on the items' scrolled area: GTK's popdown gives the keyboard to the
 menu's parent just after `closed`, and it was given back from an idle callback. It now goes back in the same call.
 Seen working on the owner's screen; the macOS partition's Properties (name read-only, no Clean up) too.
+
+## Found in the live check of 97474f9 (2026-12-01)
+
+- Fixed (eadbde9), seen working on the owner's screen: File Explorer crashed (SIGSEGV) when a folder's view was
+  replaced after a drag had moved an item out of it (a layout change, or a folder with other columns): the drag source
+  kept the dragged row. It is held weakly now, and only until the drag begins.
+- Fixed (de43b4c), seen working on the owner's screen: Properties' "File system" said GIO's "ext3/ext4" for the
+  owner's ext4 C:; it now gives the exact name, as Windows does (ext4; FAT32 for the EFI partition).
+- Open (PROP-03): Hidden kept in a folder's `.hidden` list does not travel with its item. A Save that renamed
+  `readme.md` to `readme2.md` and ticked Hidden wrote the old name into `.hidden`, so the renamed file shows and a
+  later `readme.md` would be hidden. Renames, moves, copies, deletes and restores must carry it as Windows carries the
+  attribute. Given to an agent.
+- Test method, not File Explorer: a drag driven by `hyprctl` pointer warps starts only at the button's release on the
+  owner's Hyprland, and then stays live until the next click; relative motion (`ydotool mousemove`), as a mouse moves,
+  drags and drops normally. Live drags are driven that way.
 
 ## Phase 1's own checks still open
 
