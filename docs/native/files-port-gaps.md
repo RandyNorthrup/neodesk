@@ -485,13 +485,12 @@ from the owner's settings portal, the text, rows and cards grow and a long sideb
 the scale was put back to 1.0). THEME-08's menus are tested in the test session; the timing test waits for an idle
 machine (with the dock's three timing tests).
 
-Still open from this file: THEME-08's other flyouts and the command bar's "See more", and a submenu's place, built
-since (see the two sections below; not yet seen on the owner's screen); not seen live: THEME-04 (accent changed while
-open) and THEME-02 (System default), which mean changing the whole desktop's colour scheme or accent, left for when the
-owner is there; WIN-08 after a logout; EmptySidebar; the status center's waiting ring; not testable on this machine
-without a stick: OPS-14, DRV-01. KEY-34 seen live (Ctrl+Shift+, opened `config.toml` in the default editor for TOML).
-The dock's three timing tests and THEME-08's menu timing passed on the idle machine (e6612e3: timings wait for the
-load average to settle).
+Still open from this file: not seen live: THEME-04 (accent changed while open) and THEME-02 (System default), which
+mean changing the whole desktop's colour scheme or accent, left for when the owner is there; WIN-08 after a logout; not
+testable on this machine without a stick: OPS-14, DRV-01; the owner's decisions on THEME-08 (below). The submenu's
+place, the other flyouts and "See more", EmptySidebar and the waiting ring were seen live since (the sections below).
+KEY-34 seen live (Ctrl+Shift+, opened `config.toml` in the default editor for TOML). The dock's three timing tests and
+THEME-08's menu timing passed on the idle machine (e6612e3: timings wait for the load average to settle).
 
 ## A submenu's place (2026-12-01, agent; built and tested in the test session, not yet seen on the owner's screen)
 
@@ -634,6 +633,13 @@ sidebar from "Hide section", and the place the empty sidebar's message sends the
 Network, WSL and File tags are optional rows not built. Tested by
 `test_explorer_sidebar.py::test_the_sidebars_menu_shows_and_hides_its_sections` (red without the gesture: no menu;
 green with it).
+Seen on the owner's screen in 44d5f8f's package, so struck with EmptySidebar and the waiting ring: the menu opens where
+the sidebar is right-clicked, each section ticked or not; unticking Pinned, Drives and Favorites in turn hid each, and
+with all three off the sidebar showed Files' EmptySidebar picture and message (a ticked section without items, as
+Favorites here, shows nothing and leaves the picture off, as Files' `AreSectionsHidden` does); right-clicking the
+message's space and ticking the three brought them back. A copy waiting on the conflict dialog showed the status
+button's ring at 0 %: the track without a dot, the badge "1"; Cancel left the folder as it was. The config was put back
+byte for byte after.
 
 For the owner (decisions, nothing more to build without them): THEME-08's windowed flyouts use WinJS's timings
 (Windows' own theme data cannot be read here); the command bar's "See more" closes at once (WinUI's 167 ms closing
