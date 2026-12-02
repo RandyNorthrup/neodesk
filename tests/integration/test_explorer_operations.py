@@ -22,12 +22,10 @@ import pytest
 
 from tests import idle, sandbox
 from tests.integration import explorer_ops
-from tests.integration.explorer_ops import last, run_ops, temporaries
+from tests.integration.explorer_ops import last, ops_built, run_ops, temporaries
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(not explorer_ops.built(), reason="cargo build -p neodesk-explorer-core --examples"),
-]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("ops_built")]
+__all__ = ["ops_built"]
 
 TREE_FILES = 5000
 TREE_FOLDERS = 20
@@ -208,7 +206,6 @@ def _home_files(*names: str) -> list[Path]:
     return made
 
 
-@pytest.mark.skipif(not GVFSD.exists(), reason="GVfs is not installed")
 def test_deleted_items_are_in_the_shared_trash_and_come_back() -> None:
     with _gvfsd():
         report, notes = _home_files("report.txt", "notes.txt")
@@ -242,7 +239,6 @@ def test_deleted_items_are_in_the_shared_trash_and_come_back() -> None:
         assert last(found, "count")["count"] == 0
 
 
-@pytest.mark.skipif(not GVFSD.exists(), reason="GVfs is not installed")
 def test_undoing_a_delete_restores_and_emptying_clears_the_bin() -> None:
     with _gvfsd():
         (plan,) = _home_files("plan.txt")
@@ -258,7 +254,6 @@ def test_undoing_a_delete_restores_and_emptying_clears_the_bin() -> None:
         assert last(found, "count")["count"] == 0
 
 
-@pytest.mark.skipif(not GVFSD.exists(), reason="GVfs is not installed")
 def test_a_hidden_item_comes_back_from_the_recycle_bin_hidden() -> None:
     """Decision Q12: an item deleted with the Hidden attribute comes back from the Recycle Bin hidden.
 
@@ -287,7 +282,6 @@ def test_a_hidden_item_comes_back_from_the_recycle_bin_hidden() -> None:
         assert listed.read_text(encoding="utf-8") == "keep\nsecret.txt\n", "back, and hidden; the shown one is not"
 
 
-@pytest.mark.skipif(not GVFSD.exists(), reason="GVfs is not installed")
 def test_gvfsd_killed_is_a_message_not_a_hang() -> None:
     with _gvfsd() as daemon:
         many = _home_files(*(f"item-{i:03}.txt" for i in range(LISTING_ITEMS)))
