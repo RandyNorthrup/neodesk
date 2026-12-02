@@ -486,8 +486,9 @@ the scale was put back to 1.0). THEME-08's menus are tested in the test session;
 machine (with the dock's three timing tests).
 
 Still open from this file: not seen live: THEME-04 (accent changed while open) and THEME-02 (System default), which
-mean changing the whole desktop's colour scheme or accent, left for when the owner is there; WIN-08 after a logout; not
-testable on this machine without a stick: OPS-14, DRV-01; the owner's decisions on THEME-08 (below). The submenu's
+mean changing the whole desktop's colour scheme or accent, left for when the owner is there; WIN-08 after a logout;
+the owner's decisions on THEME-08 (below). OPS-14, DRV-01, PROP-04/OPS-38 and real NTFS/exFAT/FAT32 Hidden attributes
+were verified live on a disposable USB stick on 2026-12-02 (see below). The submenu's
 place, the other flyouts and "See more", EmptySidebar and the waiting ring were seen live since (the sections below).
 KEY-34 seen live (Ctrl+Shift+, opened `config.toml` in the default editor for TOML). The dock's three timing tests and
 THEME-08's menu timing passed on the idle machine (e6612e3: timings wait for the load average to settle).
@@ -723,3 +724,23 @@ at once (their move outside their own surface cannot be drawn by a GTK popover).
 - The file icons' contrast on light: decided by the owner (2026-11-29): Windows' own colours are accepted; the strict
   expected failure is replaced by `test_file_icons_are_the_large_drawings_at_every_size` (the list draws the theme's
   largest drawings at every size, as Windows does).
+
+## Live USB stick check (2026-12-02, d3c96e8, disposable 14.5 GB USB stick `/dev/sda1`)
+
+Seen working live on the owner's machine (with `dosfstools` installed for FAT32), so struck: OPS-14, DRV-01,
+PROP-04/OPS-38's real udisks2 format and relabel, and PROP-03/Q12's real NTFS, exFAT and FAT32 Hidden attributes.
+
+- **NTFS (`ntfs3`)**: mounted via udisks2; `GIO mount.can_eject()` is true; `system.ntfs_attrib` read/write sets and
+  clears the Hidden bit (`0x00000020` ↔ `0x00000022`).
+- **exFAT (`exfat`)**: `udisks2 Block.Format("exfat", label="NEODESK_EX")` and `Filesystem.SetLabel("NEODESK_EX2")`
+  succeeded; Linux's `exfat` kernel driver answers `FAT_IOCTL_GET_ATTRIBUTES` and `FAT_IOCTL_SET_ATTRIBUTES`
+  (`0x00000020` → `0x00000022`), settling the open question from PROP-03 above.
+- **FAT32 (`vfat`)**: `udisks2 Block.Format("vfat", label="NEODESK_FAT")` and `Filesystem.SetLabel("NEODESK_F2")`
+  succeeded; FAT ioctls set the Hidden bit (`0x00000020` → `0x00000022`).
+  - **OPS-14 (FAT 4 GB limit)**: copying a 4 GiB (`4,294,967,296` B) file onto FAT32 through `neodesk-explorer-core`'s
+    `ops` engine was refused before copying (`"four_gib.bin: The file is too large for the destination file system."`).
+  - **PROP-03/Q12 (Hidden carried onto FAT32)**: copying a `.hidden`-listed file from ext4 onto FAT32 set the real DOS
+    Hidden bit (`0x00000022`) and created no `.hidden` file on the stick.
+  - **OPS-12**: copying `a:b.txt` onto FAT32 failed cleanly (`Invalid argument`).
+- **DRV-01 (Eject)**: GIO `mount.eject_with_operation` (as `window.rs`'s `entry-eject` calls it) returned true and
+  unmounted/ejected `/dev/sda1` cleanly.
