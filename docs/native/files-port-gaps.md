@@ -649,7 +649,11 @@ at once (their move outside their own surface cannot be drawn by a GTK popover).
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side.
-- AC-FILES-1-1, 1-2, 1-5 (timings on an idle machine): within budget since the fixes below. Measured 2026-12-01 on the
+- AC-FILES-1-1, 1-2, 1-5 (timings on an idle machine): within budget since the fixes below. The installed package
+  of 0ba2e4a (its real icons; the tests' sandbox, not the desktop), 2026-12-01 23:34, load 1.40 to 1.59 just after the
+  package build: Super+E p95 36.2 ms, first screen 47.6 ms in Details and 40.2 ms in Grid (complete 0.49 s and 0.38 s),
+  search's first results 30.8 ms. Seen live the same night: Details' dimmed columns in the dark and the light palette
+  (File Explorer's own theme, set and put back) and the items' drawings sharp at scale 2. Measured 2026-12-01 on the
   installed release program (44d5f8f's package, load 1.15 to 1.57), all were over: Super+E to a drawn window p95
   104.8 ms over 50 presses (budget 50); 10 000 items' first screen 112.1 ms in Details and 119.7 ms in "Grid" (budget
   100); search's first results 59.6 ms (budget 50). Where the time went (release build of dba3e44 with marks along the
