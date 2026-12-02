@@ -69,7 +69,7 @@ impl Location {
     /// Its URI scheme ("file", "trash", "sftp" …).
     #[must_use]
     pub fn scheme(&self) -> String {
-        self.file().uri_scheme().map(|s| s.to_string()).unwrap_or_default()
+        self.file().uri_scheme().map_or_default(|s| s.to_string())
     }
 
     /// Its last part, as a name ("" for a root).
@@ -78,7 +78,7 @@ impl Location {
         if let Some(name) = self.plain().as_deref().and_then(Path::file_name) {
             return name.to_string_lossy().into_owned();
         }
-        self.file().basename().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default()
+        self.file().basename().map_or_default(|b| b.to_string_lossy().into_owned())
     }
 
     /// The folder it is in (None for a root).

@@ -240,12 +240,8 @@ impl PowerMenu {
         let display = WidgetExt::display(&self.inner.window);
         let font = render::font_size(&outputs(&display), scale);
         let theme = theming::current();
-        let key = (
-            scale.to_bits(),
-            font.0.to_bits(),
-            font.1.to_bits(),
-            theme.as_ref().map(|t| t.key.clone()).unwrap_or_default(),
-        );
+        let key =
+            (scale.to_bits(), font.0.to_bits(), font.1.to_bits(), theme.as_ref().map_or_default(|t| t.key.clone()));
         let existing = self.inner.renderers.borrow().get(&key).cloned();
         let renderer = match existing {
             Some(renderer) => renderer,
@@ -305,8 +301,8 @@ impl PowerMenu {
 
     /// A key press (keyval as GDK names it).
     pub fn press(&self, keyval: gtk::gdk::Key, state: gtk::gdk::ModifierType, consumed: gtk::gdk::ModifierType) {
-        let name = keyval.name().map(|n| n.to_string()).unwrap_or_default();
-        let text = keyval.to_unicode().filter(|c| *c != '\0').map(String::from).unwrap_or_default();
+        let name = keyval.name().map_or_default(|n| n.to_string());
+        let text = keyval.to_unicode().filter(|c| *c != '\0').map_or_default(String::from);
         let outcome = model::press(&mut self.inner.menu.borrow_mut(), &name, modifiers(state, consumed), &text);
         self.finish(outcome);
     }

@@ -99,7 +99,7 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let parent = path.parent().ok_or_else(|| io::Error::other("a capture's path has no folder"))?;
     std::fs::DirBuilder::new().recursive(true).mode(FOLDER_MODE).create(parent)?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
     let temporary = parent.join(format!(".{name}.part"));
     let written = (|| {
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(FILE_MODE).open(&temporary)?;

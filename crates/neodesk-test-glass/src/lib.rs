@@ -283,8 +283,7 @@ mod tests {
     fn measured(state: &[Shot; 3]) -> Vec<Block> {
         let rest = rest();
         measure(16, COVERED, [&rest[0], &rest[1], &rest[2]], [&state[0], &state[1], &state[2]])
-            .map(|(_, _, b)| b)
-            .unwrap_or_default()
+            .map_or_default(|(_, _, b)| b)
     }
 
     #[test]

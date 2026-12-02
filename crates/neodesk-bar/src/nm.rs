@@ -18,7 +18,7 @@ pub fn network_state(nm: &Nm) -> NetworkState {
     match device {
         Some(device) if device.device_type == DEVICE_TYPE_WIFI => {
             let point = device.active_access_point.and_then(|p| nm.access_point(&p));
-            let (essid, signal) = point.map(|p| (p.name(), p.strength)).unwrap_or_default();
+            let (essid, signal) = point.map_or_default(|p| (p.name(), p.strength));
             NetworkState { link: Link::Wifi, essid, signal, vpn }
         }
         Some(device) if device.device_type == DEVICE_TYPE_ETHERNET => {

@@ -94,7 +94,7 @@ fn wired_headers() -> Cells {
 }
 
 fn read(path: &Path) -> String {
-    std::fs::read_to_string(path).map(|t| t.trim().to_owned()).unwrap_or_default()
+    std::fs::read_to_string(path).map_or_default(|t| t.trim().to_owned())
 }
 
 /// Interface names and MAC addresses of links internal to the machine.
@@ -159,8 +159,7 @@ fn local_date(stamp: i64) -> String {
     glib::DateTime::from_unix_local(stamp)
         .ok()
         .and_then(|d| d.format("%Y-%m-%d").ok())
-        .map(|s| s.to_string())
-        .unwrap_or_default()
+        .map_or_default(|s| s.to_string())
 }
 
 /// A name per profile, unique in the list (duplicates say when they were last used, then their UUID start).
@@ -414,13 +413,10 @@ impl NetworkFlyout {
         for (kind, group) in [("VPN", &vpns), ("WireGuard", &wireguards)] {
             for (connection, name) in group.iter().zip(unique_names(group)) {
                 let on = active_uuids.contains(&connection.uuid());
-                let detail = connection
-                    .vpn_service()
-                    .map(|service| {
-                        let short = service.rsplit('.').next().unwrap_or("").to_owned();
-                        VPN_TYPES.iter().find(|(k, _)| *k == short).map_or(short, |(_, v)| (*v).to_owned())
-                    })
-                    .unwrap_or_default();
+                let detail = connection.vpn_service().map_or_default(|service| {
+                    let short = service.rsplit('.').next().unwrap_or("").to_owned();
+                    VPN_TYPES.iter().find(|(k, _)| *k == short).map_or(short, |(_, v)| (*v).to_owned())
+                });
                 let row = cells(&[
                     ("type", kind),
                     ("name", &name),
@@ -467,7 +463,7 @@ impl NetworkFlyout {
         let mut rows = Vec::new();
         if let Some(adapter) = client.wifi_adapter() {
             let found = access_points(client, &adapter, active, connections);
-            let bssid = found.active.as_ref().map(|p| p.bssid.clone()).unwrap_or_default();
+            let bssid = found.active.as_ref().map_or_default(|p| p.bssid.clone());
             for point in &found.points {
                 rows.push((point.bssid == bssid, point.clone()));
             }
@@ -583,7 +579,7 @@ impl NetworkFlyout {
         }
         let hotspots: Vec<Profile> = connections.iter().filter(|c| is_hotspot(c)).cloned().collect();
         for (connection, name) in hotspots.iter().zip(unique_names(&hotspots)) {
-            let ssid = connection.wireless_ssid().map(|s| nm::ssid_to_utf8(&s)).unwrap_or_default();
+            let ssid = connection.wireless_ssid().map_or_default(|s| nm::ssid_to_utf8(&s));
             rows.push((format!("{name} '{ssid}':Hotspot"), self.toggle_profile(connection, active)));
         }
         rows

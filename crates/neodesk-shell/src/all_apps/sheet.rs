@@ -609,7 +609,7 @@ impl AllApps {
     }
 
     fn menu_for(&self, index: usize, tile: &gtk::Button, app_id: &str) -> gtk::Popover {
-        let heading = self.app(app_id).map(|a| a.name).unwrap_or_default();
+        let heading = self.app(app_id).map_or_default(|a| a.name);
         glass::context_menu(tile, &heading, &self.menu_items(index, app_id))
     }
 

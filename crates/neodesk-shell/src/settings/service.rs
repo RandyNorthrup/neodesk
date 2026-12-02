@@ -374,9 +374,9 @@ impl Registry {
             };
             let same = built.groups.get(&id).is_some_and(|g| g.labels == labels);
             if same {
-                (None, built.groups.get(&id).map(|g| g.children.clone()).unwrap_or_default())
+                (None, built.groups.get(&id).map_or_default(|g| g.children.clone()))
             } else {
-                let old = built.groups.get(&id).map(|g| g.children.clone()).unwrap_or_default();
+                let old = built.groups.get(&id).map_or_default(|g| g.children.clone());
                 for child in old {
                     built.remove(child);
                 }

@@ -215,7 +215,7 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
         let (b, p, n) = (Rc::clone(bluez), device.path.clone(), device.name.clone());
         let action: Action =
             if device.connected { Rc::new(move || b.disconnect(&p, &n)) } else { Rc::new(move || b.connect(&p, &n)) };
-        let battery = device.battery.map(|b| format!("{b}%")).unwrap_or_default();
+        let battery = device.battery.map_or_default(|b| format!("{b}%"));
         let row = cells(&[
             ("type", kind(device)),
             ("name", &device.name),

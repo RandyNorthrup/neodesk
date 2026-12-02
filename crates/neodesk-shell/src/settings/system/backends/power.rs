@@ -262,7 +262,7 @@ impl PowerBackend for Power {
     }
 
     fn profile(&self) -> String {
-        self.get(PROFILES_BUS, PROFILES_PATH, PROFILES_BUS, "ActiveProfile").map(|v| shown(&v)).unwrap_or_default()
+        self.get(PROFILES_BUS, PROFILES_PATH, PROFILES_BUS, "ActiveProfile").map_or_default(|v| shown(&v))
     }
 
     fn set_profile(&self, name: &str) -> Res<()> {

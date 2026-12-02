@@ -509,8 +509,7 @@ impl Sidebar {
                     .child()
                     .and_then(|c| c.last_child())
                     .and_downcast::<gtk::Label>()
-                    .map(|l| l.text().to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|l| l.text().to_string());
                 let kind = if entry == Entry::RecycleBin { drop::Kind::RecycleBin } else { drop::Kind::Folder };
                 let place = drop::Target { uri: &destination, name: &name, device: crate::dnd::device_of(&file), kind };
                 let keys = crate::dnd::modifiers(&self.list);
@@ -740,7 +739,7 @@ impl Sidebar {
     fn open_flyout(&self, header: &gtk::ListBoxRow, name: &'static str) {
         self.close_flyout();
         let children: Vec<Child> =
-            self.sections.borrow().iter().find(|(n, _)| *n == name).map(|(_, c)| c.clone()).unwrap_or_default();
+            self.sections.borrow().iter().find(|(n, _)| *n == name).map_or_default(|(_, c)| c.clone());
         if children.is_empty() {
             return; // `SetFlyoutOpen` needs children
         }

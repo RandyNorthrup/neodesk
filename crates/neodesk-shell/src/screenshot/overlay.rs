@@ -386,7 +386,7 @@ impl Overlay {
 
     /// The surface of `monitor` (made the first time).
     fn surface_for(&self, monitor: &gdk::Monitor) -> Rc<Surface> {
-        let connector = monitor.connector().map(|c| c.to_string()).unwrap_or_default();
+        let connector = monitor.connector().map_or_default(|c| c.to_string());
         if let Some(surface) = self.0.surfaces.borrow().iter().find(|s| s.connector == connector) {
             layer::set_monitor(&surface.window, Some(monitor));
             return Rc::clone(surface);
@@ -645,7 +645,7 @@ impl Overlay {
         }
         let shown: Vec<gdk::Monitor> = monitors();
         for monitor in &shown {
-            let connector = monitor.connector().map(|c| c.to_string()).unwrap_or_default();
+            let connector = monitor.connector().map_or_default(|c| c.to_string());
             let Some((screen, texture)) = pictures.iter().find(|(s, _)| s.name == connector) else { continue };
             let surface = self.surface_for(monitor);
             let main = main_name.as_deref() == Some(connector.as_str());

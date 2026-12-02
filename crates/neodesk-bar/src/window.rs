@@ -409,7 +409,7 @@ impl Bar {
     /// Show `state`.
     pub fn update(&self, state: &State) {
         self.update_workspaces(&state.workspaces);
-        self.set("clock", &state.now.as_ref().map(text::clock).unwrap_or_default());
+        self.set("clock", &state.now.as_ref().map_or_default(text::clock));
         self.show_status("bluetooth", &icons::bluetooth(state.bluetooth.as_ref()));
         self.show_status("network", &icons::network(&state.network));
         self.show_status("volume", &icons::volume(state.volume.as_ref()));

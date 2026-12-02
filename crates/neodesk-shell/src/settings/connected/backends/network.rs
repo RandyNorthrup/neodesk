@@ -427,7 +427,7 @@ fn text_of(props: Option<&dbus::Props>, key: &str) -> Option<String> {
 /// The SSID a profile is for ("" without one).
 #[must_use]
 pub fn profile_ssid(profile: &nm::Profile) -> String {
-    profile.wireless_ssid().map(|s| nm::ssid_to_utf8(&s)).unwrap_or_default()
+    profile.wireless_ssid().map_or_default(|s| nm::ssid_to_utf8(&s))
 }
 
 fn ip_name(family: u8) -> &'static str {
@@ -495,8 +495,7 @@ fn gateway(props: &dbus::Props, family: u8) -> String {
     props
         .get("addresses")
         .and_then(|legacy| items(legacy).first().and_then(|first| legacy_address(first, family)))
-        .map(|(_, _, gateway)| gateway)
-        .unwrap_or_default()
+        .map_or_default(|(_, _, gateway)| gateway)
 }
 
 /// A profile's addressing for `family` (`_ip_config`).
@@ -621,7 +620,7 @@ pub fn apply_proxy(settings: &mut nm::Settings, url: &str) {
 }
 
 fn texts(props: &dbus::Props, key: &str) -> Vec<String> {
-    props.get(key).map(|v| items(v).iter().filter_map(value_text).collect()).unwrap_or_default()
+    props.get(key).map_or_default(|v| items(v).iter().filter_map(value_text).collect())
 }
 
 /// The checks libnm's `nm_connection_verify` makes that an edit Settings makes can fail, in libnm's order; the
@@ -988,7 +987,7 @@ pub fn import_vpn_with(path_text: &str, home: &Path, nmcli: &str, timeout: Durat
     let strip = neodesk_core::pyrepr::strip;
     let path =
         neodesk_core::config::expand_home(strip(path_text), home).map_err(|err| SettingError(err.to_string()))?;
-    let suffix = path.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
+    let suffix = path.extension().map_or_default(|e| format!(".{}", e.to_string_lossy().to_lowercase()));
     let kind = IMPORT_TYPES.iter().find(|(s, _)| *s == suffix).map(|(_, k)| *k);
     let Some(kind) = kind.filter(|_| path.is_file()) else {
         return Err(SettingError::new("choose an existing .ovpn (OpenVPN) or .conf (WireGuard) file"));
@@ -1001,9 +1000,7 @@ pub fn import_vpn_with(path_text: &str, home: &Path, nmcli: &str, timeout: Durat
         Err(err) => Err(failed(&err.to_string())),
         Ok(None) => Err(failed("nmcli did not answer")),
         Ok(Some((false, out, err))) => Err(failed(if strip(&err).is_empty() { strip(&out) } else { strip(&err) })),
-        Ok(Some((true, _, _))) => {
-            Ok(format!("Imported {}", path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default()))
-        }
+        Ok(Some((true, _, _))) => Ok(format!("Imported {}", path.file_stem().map_or_default(|s| s.to_string_lossy()))),
     }
 }
 

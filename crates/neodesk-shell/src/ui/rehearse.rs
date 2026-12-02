@@ -73,7 +73,7 @@ pub fn steps(
                     node.replace(made.clone());
                     super::warmup::name(format!("{what} drawn ahead: {clip:?} clip, made"));
                     let mut first: Vec<Step> = Vec::new();
-                    for (number, part) in made.as_ref().map(parts).unwrap_or_default().into_iter().enumerate() {
+                    for (number, part) in made.as_ref().map_or_default(parts).into_iter().enumerate() {
                         let (renderer, wanted) = (renderer.clone(), Rc::clone(&wanted));
                         first.push(super::warmup::named(
                             format!("{what} drawn ahead: {clip:?} clip, part {number}"),

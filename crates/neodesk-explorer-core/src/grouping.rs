@@ -101,7 +101,7 @@ pub fn size_key(size: i64) -> String {
 /// Plane (an emoji) that is half a character, which cannot be shown. File Explorer takes the whole character.
 #[must_use]
 pub fn name_key(name: &str) -> String {
-    name.chars().next().map(culture::to_upper_invariant).map(String::from).unwrap_or_default()
+    name.chars().next().map(culture::to_upper_invariant).map_or_default(String::from)
 }
 
 /// The key an item is grouped by when grouping by type: a folder's type name, otherwise the extension in small

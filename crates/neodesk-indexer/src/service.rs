@@ -379,7 +379,7 @@ impl Indexer {
             if !self.watches.await_root(root) {
                 return;
             }
-            let ancestor = self.watches.awaited.get(root).map(|(a, _)| a.clone()).unwrap_or_default();
+            let ancestor = self.watches.awaited.get(root).map_or_default(|(a, _)| a.clone());
             if !is_folder(&next_step(&ancestor, root)) {
                 return;
             }

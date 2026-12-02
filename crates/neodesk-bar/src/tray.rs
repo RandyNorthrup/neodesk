@@ -257,7 +257,7 @@ fn item_from(key: &str, bus_name: &str, path: &str, reply: &zbus::Message) -> Op
             .map(|(_, _, t, text)| [t, text].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n"))
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| title.clone());
-        let menu = typed.menu.map(|m| m.to_string()).unwrap_or_default();
+        let menu = typed.menu.map_or_default(|m| m.to_string());
         return Some(Item {
             key: key.to_owned(),
             bus_name: bus_name.to_owned(),
@@ -326,7 +326,7 @@ mod watcher_interface {
             #[zbus(header)] header: zbus::message::Header<'_>,
             #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
         ) {
-            let sender = header.sender().map(ToString::to_string).unwrap_or_default();
+            let sender = header.sender().map_or_default(ToString::to_string);
             let (name, path) = split_key(&service, &sender);
             let key = format!("{name}{path}");
             let owner = if name.is_empty() { sender } else { name };
@@ -348,7 +348,7 @@ mod watcher_interface {
 
         #[zbus(property)]
         fn registered_status_notifier_items(&self) -> Vec<String> {
-            self.items.lock().map(|items| items.keys().cloned().collect()).unwrap_or_default()
+            self.items.lock().map_or_default(|items| items.keys().cloned().collect())
         }
 
         #[zbus(property)]
@@ -417,17 +417,13 @@ impl Watcher {
                 if !new.is_empty() {
                     return; // a name was taken, not released
                 }
-                let gone: Vec<String> = held
-                    .lock()
-                    .map(|mut items| {
-                        let gone: Vec<String> =
-                            items.iter().filter(|(_, o)| **o == name).map(|(k, _)| k.clone()).collect();
-                        for key in &gone {
-                            items.shift_remove(key);
-                        }
-                        gone
-                    })
-                    .unwrap_or_default();
+                let gone: Vec<String> = held.lock().map_or_default(|mut items| {
+                    let gone: Vec<String> = items.iter().filter(|(_, o)| **o == name).map(|(k, _)| k.clone()).collect();
+                    for key in &gone {
+                        items.shift_remove(key);
+                    }
+                    gone
+                });
                 for key in &gone {
                     let (bus, key) = (bus_owner.clone(), key.clone());
                     dbus::spawn(async move {
@@ -446,7 +442,7 @@ impl Watcher {
     }
 
     fn keys(&self) -> Vec<String> {
-        self.items.lock().map(|items| items.keys().cloned().collect()).unwrap_or_default()
+        self.items.lock().map_or_default(|items| items.keys().cloned().collect())
     }
 }
 
@@ -1048,7 +1044,7 @@ pub fn entries(layout: &Value<'_>) -> Vec<Entry> {
         let Value::Structure(fields) = child else { continue };
         let fields = fields.fields();
         let Some(Value::I32(id)) = fields.first() else { continue };
-        let props = fields.get(1).map(props_of).unwrap_or_default();
+        let props = fields.get(1).map_or_default(props_of);
         if !bool_or(&props, "visible", true) {
             continue;
         }

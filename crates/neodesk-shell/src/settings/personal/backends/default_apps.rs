@@ -290,7 +290,7 @@ impl DefaultApps {
     /// The preferred terminal (the first entry of xdg-terminals.list), or "".
     #[must_use]
     pub fn terminal(&self) -> String {
-        self.terminals.parent().map(pins::preferred_terminal).unwrap_or_default()
+        self.terminals.parent().map_or_default(pins::preferred_terminal)
     }
 
     /// Prefer `app_id` as the terminal.
@@ -332,7 +332,7 @@ impl Defaults for DefaultApps {
             .filter(|info| {
                 info.categories().is_some_and(|c| c.split(';').any(|category| category == TERMINAL_CATEGORY))
             })
-            .map(|info| (info.id().map(|id| id.to_string()).unwrap_or_default(), info.display_name().to_string()))
+            .map(|info| (info.id().map_or_default(|id| id.to_string()), info.display_name().to_string()))
             .collect();
         sorted_by_name(apps)
     }
@@ -395,8 +395,7 @@ impl Defaults for DefaultApps {
     fn default(&self, content_type: &str) -> String {
         gio::AppInfo::default_for_type(content_type, false)
             .and_then(|info| info.id())
-            .map(|id| id.to_string())
-            .unwrap_or_default()
+            .map_or_default(|id| id.to_string())
     }
 
     fn set_default(&self, content_type: &str, app_id: &str) -> Res<()> {

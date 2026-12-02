@@ -21,7 +21,7 @@ const MINUTES_PER_HOUR: f64 = 60.0;
 /// as C's `strftime` writes it.
 #[must_use]
 pub fn clock(now: &glib::DateTime) -> String {
-    now.format(CLOCK_FORMAT).map(|text| text.to_string()).unwrap_or_default()
+    now.format(CLOCK_FORMAT).map_or_default(|text| text.to_string())
 }
 
 /// The adapter and the device Waybar would name (the first connected one).

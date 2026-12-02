@@ -117,7 +117,7 @@ pub fn arrange(
             None => open.push(DockApp { app, pinned: false, windows: vec![window.clone()] }),
         }
     }
-    let windows_of = |id: &str| open.iter().find(|o| o.app.id == id).map(|o| o.windows.clone()).unwrap_or_default();
+    let windows_of = |id: &str| open.iter().find(|o| o.app.id == id).map_or_default(|o| o.windows.clone());
     let mut pins: Vec<DockApp> = pinned
         .iter()
         .take(MAX_PINS)

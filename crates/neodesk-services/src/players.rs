@@ -286,14 +286,11 @@ impl Players<gio::DBusConnection> {
             move |signal| {
                 let params = signal.parameters;
                 let interface = params.try_child_value(0).and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
-                let props: Vec<String> = params
-                    .try_child_value(1)
-                    .map(|dict| {
-                        (0..dict.n_children())
-                            .filter_map(|i| dict.child_value(i).child_value(0).str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let props: Vec<String> = params.try_child_value(1).map_or_default(|dict| {
+                    (0..dict.n_children())
+                        .filter_map(|i| dict.child_value(i).child_value(0).str().map(str::to_owned))
+                        .collect()
+                });
                 if let Some(name) = watcher.note_change(Some(signal.sender_name), &interface, &props) {
                     on_change(&name);
                 }

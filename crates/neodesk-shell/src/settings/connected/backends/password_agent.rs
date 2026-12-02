@@ -161,8 +161,8 @@ impl Connection {
                     connection.uuid = text("uuid").unwrap_or_default();
                 }
                 VPN => {
-                    connection.vpn_data = Some(get("data").map(|d| strings(&d)).unwrap_or_default());
-                    connection.vpn_secrets = get("secrets").map(|s| strings(&s)).unwrap_or_default();
+                    connection.vpn_data = Some(get("data").map_or_default(|d| strings(&d)));
+                    connection.vpn_secrets = get("secrets").map_or_default(|s| strings(&s));
                 }
                 WIFI_SECURITY => connection.key_mgmt = Some(text("key-mgmt").unwrap_or_default()),
                 _ => {}
@@ -531,8 +531,7 @@ pub fn flagged(settings: &nm::Settings, setting_name: &str, keys: &[String], sav
         let mut data: Vec<(String, String)> = vpn
             .get("data")
             .and_then(|d| <HashMap<String, String>>::try_from(d.try_clone().ok()?).ok())
-            .map(|d| d.into_iter().collect())
-            .unwrap_or_default();
+            .map_or_default(|d| d.into_iter().collect());
         for key in keys {
             let name = format!("{key}-flags");
             data.retain(|(k, _)| *k != name);
@@ -698,7 +697,7 @@ fn dispatch(broker: &Rc<Broker>, method: &str, params: &glib::Variant, invocatio
     let text = |index: usize| child(index).and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
     match method {
         "GetSecrets" => {
-            let connection = child(0).map(|c| Connection::from_variant(&c)).unwrap_or_default();
+            let connection = child(0).map_or_default(|c| Connection::from_variant(&c));
             let hints = child(3).and_then(|h| h.get::<Vec<String>>()).unwrap_or_default();
             let flags = child(4).and_then(|f| f.get::<u32>()).unwrap_or(0);
             let reply: Reply = Box::new(move |answer| match answer {
@@ -712,11 +711,11 @@ fn dispatch(broker: &Rc<Broker>, method: &str, params: &glib::Variant, invocatio
             invocation.return_value(None);
         }
         "SaveSecrets" => {
-            broker.save_secrets(&child(0).map(|c| Connection::from_variant(&c)).unwrap_or_default());
+            broker.save_secrets(&child(0).map_or_default(|c| Connection::from_variant(&c)));
             invocation.return_value(None);
         }
         "DeleteSecrets" => {
-            broker.delete_secrets(&child(0).map(|c| Connection::from_variant(&c)).unwrap_or_default());
+            broker.delete_secrets(&child(0).map_or_default(|c| Connection::from_variant(&c)));
             invocation.return_value(None);
         }
         _ => invocation.return_value(None),

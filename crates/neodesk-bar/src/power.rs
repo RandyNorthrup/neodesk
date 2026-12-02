@@ -82,7 +82,7 @@ impl Power {
             let reply: Result<(Props,), _> =
                 dbus::call_for(&bus, (name, path, dbus::PROPERTIES, "GetAll"), &(interface,), CALL_TIMEOUT).await;
             let Some(power) = weak.upgrade() else { return };
-            let values = reply.map(|(values,)| values).unwrap_or_default();
+            let values = reply.map_or_default(|(values,)| values);
             if path == UPOWER_BATTERY {
                 power.battery.replace(values);
             } else if interface == UPOWER {

@@ -42,8 +42,7 @@ impl Bus for FakeBus {
         _reply: Option<&VariantTy>,
     ) -> Result<Variant, glib::Error> {
         let unpacked: Vec<String> = args
-            .map(|a| (0..a.n_children()).map(|i| a.child_value(i).str().unwrap_or("").to_owned()).collect())
-            .unwrap_or_default();
+            .map_or_default(|a| (0..a.n_children()).map(|i| a.child_value(i).str().unwrap_or("").to_owned()).collect());
         let mut call = vec![json!(name), json!(path), json!(interface), json!(method)];
         call.extend(unpacked.iter().map(|a| json!(a)));
         self.calls.borrow_mut().push(Value::Array(call));

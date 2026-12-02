@@ -48,7 +48,7 @@ const MINUTES_PER_HOUR: i64 = 60;
 const MICRO: f64 = 1e12;
 
 fn read(path: &Path) -> String {
-    fs::read_to_string(path).map(|t| t.trim().to_owned()).unwrap_or_default()
+    fs::read_to_string(path).map_or_default(|t| t.trim().to_owned())
 }
 
 fn int(path: &Path) -> Option<i64> {
@@ -163,7 +163,7 @@ pub fn battery_info(props: &Props) -> Vec<(String, String)> {
             Value::Bool(_) => None,
             other => dbus::value_integer(other),
         });
-        let cycles_text = cycles.filter(|c| *c >= 0).map(|c| format!(", {c} cycles")).unwrap_or_default();
+        let cycles_text = cycles.filter(|c| *c >= 0).map_or_default(|c| format!(", {c} cycles"));
         let shown = health.round_ties_even().min(FULL_PERCENT) as i64;
         rows.push(("Health".to_owned(), format!("{shown}% of original capacity{cycles_text}")));
     }

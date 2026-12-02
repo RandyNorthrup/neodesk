@@ -225,7 +225,7 @@ fn run(
     );
     let (over_weak, form, title, choices) = (over.downgrade(), Rc::clone(form), title.to_owned(), form.choices());
     glib::spawn_future_local(async move {
-        let home = services.upgrade().map(|services| services.dirs.home.clone()).unwrap_or_default();
+        let home = services.upgrade().map_or_default(|services| services.dirs.home.clone());
         let outcome = udisks::format(device, choices, home).await;
         pulsing.remove();
         form.set_busy(false);

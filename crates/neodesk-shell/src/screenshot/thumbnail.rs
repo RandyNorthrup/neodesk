@@ -203,7 +203,7 @@ impl Thumbnail {
         self.0.picture.set_paintable(texture.as_ref());
         self.0.picture.set_size(width, height);
         self.0.texture.replace(texture);
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         if let Some(frame) = self.0.window.child() {
             a11y::name(
                 &frame,

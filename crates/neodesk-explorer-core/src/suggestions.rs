@@ -57,16 +57,16 @@ pub fn suggest(typed: &str, typed_path: Option<&Path>, history: &[String]) -> Ve
     let (parent, prefix) = if ends_in_separator {
         (path.to_path_buf(), String::new())
     } else {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         (path.parent().map_or_else(|| path.to_path_buf(), Path::to_path_buf), name)
     };
     let current = folders(&parent, &prefix, MAX);
     let mut found: Vec<Suggestion> =
         current.iter().map(|p| Suggestion { path: p.clone(), shown: p.display().to_string() }).collect();
     if let Some(first) = current.first().filter(|_| current.len() < MAX) {
-        let first_name = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let first_name = first.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         for sub in folders(first, "", MAX - current.len()) {
-            let name = sub.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = sub.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
             found.push(Suggestion { path: sub, shown: format!("{first_name}/{name}") });
         }
     }
@@ -103,8 +103,7 @@ impl Asking {
 #[must_use]
 pub fn history(state_home: &Path) -> Vec<String> {
     std::fs::read_to_string(state_home.join(HISTORY))
-        .map(|text| text.lines().filter(|l| !l.is_empty()).take(MAX).map(str::to_owned).collect())
-        .unwrap_or_default()
+        .map_or_default(|text| text.lines().filter(|l| !l.is_empty()).take(MAX).map(str::to_owned).collect())
 }
 
 /// `SavePathToHistory`: `path` first in the history, once; ten kept. A path with a line break in its name is not

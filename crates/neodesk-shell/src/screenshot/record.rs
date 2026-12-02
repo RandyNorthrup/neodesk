@@ -181,9 +181,9 @@ impl Recording {
     /// # Errors
     /// A program could not be started.
     pub fn start(path: PathBuf, target: &Target, sound: Sound, state: Option<PathBuf>) -> Result<Self, String> {
-        let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let folder = path.parent().map_or_default(Path::to_path_buf);
         std::fs::create_dir_all(&folder).map_err(|err| format!("cannot make {}: {err}", folder.display()))?;
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         let both = sound == Sound::Both;
         // with both sounds, the recorder's file is a part made into the video when it stops
         let video = if both { folder.join(format!(".{name}.video.mp4")) } else { path.clone() };

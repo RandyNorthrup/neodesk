@@ -227,7 +227,7 @@ impl Notifications {
     /// Recent notifications, newest first.
     #[must_use]
     pub fn history(&self) -> Vec<Note> {
-        (self.run)(&["makoctl", "history", "-j"]).map(|output| notes_of(&output)).unwrap_or_default()
+        (self.run)(&["makoctl", "history", "-j"]).map_or_default(|output| notes_of(&output))
     }
 
     /// Show the most recent notification again.

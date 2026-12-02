@@ -300,7 +300,7 @@ impl Answer {
     /// The text of the field `key` ("" when there is none).
     #[must_use]
     pub fn value(&self, key: &str) -> String {
-        self.values.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+        self.values.iter().find(|(k, _)| k == key).map_or_default(|(_, v)| v.clone())
     }
 }
 

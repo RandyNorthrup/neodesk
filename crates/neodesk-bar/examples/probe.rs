@@ -148,7 +148,7 @@ fn run_bluez(main_loop: &glib::MainLoop) {
     dbus::spawn(async move {
         while let Some(words) = lines.next().await {
             let (path, name) =
-                (words.get(1).cloned().unwrap_or_default(), words.get(2..).map(|w| w.join(" ")).unwrap_or_default());
+                (words.get(1).cloned().unwrap_or_default(), words.get(2..).map_or_default(|w| w.join(" ")));
             match words.first().map(String::as_str) {
                 Some("connect") => cache.connect(&path, &name),
                 Some("disconnect") => cache.disconnect(&path, &name),
@@ -160,7 +160,7 @@ fn run_bluez(main_loop: &glib::MainLoop) {
                     // agent <path> <name> <answers>: the name is one word here
                     let name = words.get(2).cloned().unwrap_or_default();
                     let answers: VecDeque<bool> =
-                        words.get(3).map(|a| a.chars().map(|c| c == 'y').collect()).unwrap_or_default();
+                        words.get(3).map_or_default(|a| a.chars().map(|c| c == 'y').collect());
                     let answers = Rc::new(RefCell::new(answers));
                     let confirm: bluez::Confirm = Rc::new(move |title, question, answer| {
                         emit(&json!({"question": [title, question]}));

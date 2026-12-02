@@ -126,7 +126,7 @@ fn theme_dirs(home_data: &Path, home: &Path) -> Vec<PathBuf> {
         let mut entries: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
         entries.sort();
         for entry in entries {
-            let name = entry.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = entry.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
             if entry.is_dir() && !found.iter().any(|(n, _)| *n == name) {
                 found.push((name, entry));
             }

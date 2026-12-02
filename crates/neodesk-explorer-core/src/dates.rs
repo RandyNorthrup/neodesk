@@ -176,7 +176,7 @@ fn local(moment: Moment) -> Option<glib::DateTime> {
 }
 
 fn formatted(moment: Moment, format: &str) -> String {
-    local(moment).and_then(|time| time.format(format).ok()).map(|text| text.to_string()).unwrap_or_default()
+    local(moment).and_then(|time| time.format(format).ok()).map_or_default(|text| text.to_string())
 }
 
 fn in_range(moment: Moment) -> bool {

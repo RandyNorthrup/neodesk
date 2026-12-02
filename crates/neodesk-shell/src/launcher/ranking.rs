@@ -248,7 +248,7 @@ pub fn app_row(app: &App) -> Row {
 /// A WEBSITES row (its favicon is looked up when the row is drawn).
 #[must_use]
 pub fn site_row(site: &Site) -> Row {
-    let path = web::urlsplit(&site.url).map(|parts| parts.path).unwrap_or_default();
+    let path = web::urlsplit(&site.url).map_or_default(|parts| parts.path);
     let path = path.trim_end_matches('/');
     let path = if path.chars().count() <= SITE_PATH_CHARS {
         path.to_owned()

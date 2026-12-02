@@ -99,7 +99,7 @@ pub fn wraps(label: &gtk::Label) {
 }
 
 fn date(value: Option<i64>, now: Moment) -> String {
-    value.map(|v| crate::display::date(now, Moment::local(v))).unwrap_or_default()
+    value.map_or_default(|v| crate::display::date(now, Moment::local(v)))
 }
 
 /// Files' Size column: empty for folders.
@@ -120,7 +120,7 @@ pub fn column(id: ColumnId) -> Column {
         ColumnId::Path => Column { title: strings::PATH, text: |i, _| i.location.clone(), when: None },
         ColumnId::OriginalPath => Column {
             title: strings::ORIGINAL_PATH,
-            text: |i, _| i.trash.as_ref().map(|t| parent_of(&t.original_path)).unwrap_or_default(),
+            text: |i, _| i.trash.as_ref().map_or_default(|t| parent_of(&t.original_path)),
             when: None,
         },
         ColumnId::DateDeleted => Column {
@@ -137,7 +137,7 @@ pub fn column(id: ColumnId) -> Column {
 }
 
 fn parent_of(path: &str) -> String {
-    Path::new(path).parent().map(|p| p.display().to_string()).unwrap_or_default()
+    Path::new(path).parent().map_or_default(|p| p.display().to_string())
 }
 
 /// The theme icon of `item`: a user's own folder's (Documents, Downloads …) for one, as in Windows, else its type's;

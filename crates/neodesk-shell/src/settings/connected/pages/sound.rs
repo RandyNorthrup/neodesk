@@ -154,7 +154,7 @@ impl SoundPage {
                 get(move || {
                     Ok(listed.devices(kind)?.iter().map(|d| (d.id.to_string(), d.description.clone())).collect())
                 }),
-                get(move || Ok(current.devices(kind)?.first().map(|d| d.id.to_string()).unwrap_or_default())),
+                get(move || Ok(current.devices(kind)?.first().map_or_default(|d| d.id.to_string()))),
                 set(move |id: String| chooser.set_default(&id)),
                 "",
             ),

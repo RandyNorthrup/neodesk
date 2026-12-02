@@ -45,7 +45,7 @@ pub fn os_name(files: &[&Path]) -> String {
             return neodesk_core::pyrepr::strip(value).trim_matches('"').to_owned();
         }
     }
-    uname().map(|u| u.sysname().to_string_lossy().into_owned()).unwrap_or_default()
+    uname().map_or_default(|u| u.sysname().to_string_lossy().into_owned())
 }
 
 /// Processor model and logical core count.
@@ -107,7 +107,7 @@ pub fn storage(path: &Path) -> Res<String> {
 /// Kernel release.
 #[must_use]
 pub fn kernel() -> String {
-    uname().map(|u| u.release().to_string_lossy().into_owned()).unwrap_or_default()
+    uname().map_or_default(|u| u.release().to_string_lossy().into_owned())
 }
 
 /// NeoDesk's version.
@@ -117,7 +117,7 @@ pub fn version() -> String {
 }
 
 fn node() -> String {
-    uname().map(|u| u.nodename().to_string_lossy().into_owned()).unwrap_or_default()
+    uname().map_or_default(|u| u.nodename().to_string_lossy().into_owned())
 }
 
 /// The device name through systemd-hostnamed (changing it asks polkit).

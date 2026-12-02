@@ -85,7 +85,7 @@ pub fn now_epoch() -> f64 {
 pub fn clock_of(epoch: f64) -> String {
     #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
     let moment = glib::DateTime::from_unix_local(epoch.trunc() as i64);
-    moment.ok().and_then(|m| m.format("%-I:%M %p").ok()).map(|s| s.to_string()).unwrap_or_default()
+    moment.ok().and_then(|m| m.format("%-I:%M %p").ok()).map_or_default(|s| s.to_string())
 }
 
 /// The state file's contents as Python's `json.loads` read them.

@@ -322,7 +322,7 @@ impl Keyboard {
     }
 
     fn yours(&self) -> Vec<Shortcut> {
-        std::fs::read_to_string(&self.hyprland_lua).map(|text| user_shortcuts(&text)).unwrap_or_default()
+        std::fs::read_to_string(&self.hyprland_lua).map_or_default(|text| user_shortcuts(&text))
     }
 
     fn mine(&self) -> (Vec<Bind>, Vec<String>) {

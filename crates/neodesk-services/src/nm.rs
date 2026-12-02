@@ -282,7 +282,7 @@ impl Profile {
     /// vpn.service-type (None without a VPN setting).
     #[must_use]
     pub fn vpn_service(&self) -> Option<String> {
-        self.settings.get("vpn").map(|vpn| vpn.get("service-type").map(|v| dbus::value_string(v)).unwrap_or_default())
+        self.settings.get("vpn").map(|vpn| vpn.get("service-type").map_or_default(|v| dbus::value_string(v)))
     }
 
     /// Whether the profile has a VPN setting.
@@ -319,7 +319,7 @@ impl AccessPoint {
     /// The network's name as text ("" for a hidden one).
     #[must_use]
     pub fn name(&self) -> String {
-        self.ssid.as_deref().map(ssid_to_utf8).unwrap_or_default()
+        self.ssid.as_deref().map_or_default(ssid_to_utf8)
     }
 }
 

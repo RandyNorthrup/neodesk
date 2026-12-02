@@ -155,7 +155,7 @@ fn load(path: &Path) -> Result<KeyFile, OverrideError> {
 }
 
 fn get(keys: &KeyFile, key: &str) -> String {
-    keys.string(GROUP, key).map(|v| v.to_string()).unwrap_or_default()
+    keys.string(GROUP, key).map_or_default(|v| v.to_string())
 }
 
 fn get_bool(keys: &KeyFile, key: &str) -> bool {
@@ -164,13 +164,12 @@ fn get_bool(keys: &KeyFile, key: &str) -> bool {
 
 fn get_list(keys: &KeyFile, key: &str) -> Vec<String> {
     keys.string_list(GROUP, key)
-        .map(|items| items.iter().map(ToString::to_string).filter(|v| !v.is_empty()).collect())
-        .unwrap_or_default()
+        .map_or_default(|items| items.iter().map(ToString::to_string).filter(|v| !v.is_empty()).collect())
 }
 
 /// The keys of the entry's group (none without the group).
 fn keys_of(keys: &KeyFile) -> Vec<String> {
-    keys.keys(GROUP).map(|names| names.iter().map(ToString::to_string).collect()).unwrap_or_default()
+    keys.keys(GROUP).map_or_default(|names| names.iter().map(ToString::to_string).collect())
 }
 
 /// `value` as GLib writes one item of a string list (`g_key_file_parse_string_as_value` escaping the separator).

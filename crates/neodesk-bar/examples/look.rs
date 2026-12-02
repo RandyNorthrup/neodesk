@@ -73,7 +73,7 @@ fn show_bar(shot: PathBuf) -> u8 {
     let display = gdk::Display::default().unwrap_or_else(|| fail("no display"));
     window::install_css(&display);
     let monitor = first_monitor(&display);
-    let connector = monitor.connector().map(|c| c.to_string()).unwrap_or_default();
+    let connector = monitor.connector().map_or_default(|c| c.to_string());
     let wiring = Wiring {
         commands: Commands::default(),
         switch_to: Rc::new(|_| {}),
@@ -164,7 +164,7 @@ fn show_icons(folder: PathBuf) -> u8 {
     let display = gdk::Display::default().unwrap_or_else(|| fail("no display"));
     window::install_css(&display);
     let monitor = first_monitor(&display);
-    let connector = monitor.connector().map(|c| c.to_string()).unwrap_or_default();
+    let connector = monitor.connector().map_or_default(|c| c.to_string());
     let wiring = Wiring {
         commands: Commands::default(),
         switch_to: Rc::new(|_| {}),
@@ -271,8 +271,7 @@ fn menu_of(state: &Value, anchor: Anchor) -> (Menu, Option<usize>) {
     let sections = state
         .get("parts")
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+        .map_or_default(Vec::as_slice)
         .iter()
         .map(|part| Section {
             title: text(part, "title"),
@@ -280,16 +279,14 @@ fn menu_of(state: &Value, anchor: Anchor) -> (Menu, Option<usize>) {
             items: part
                 .get("rows")
                 .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or_default()
+                .map_or_default(Vec::as_slice)
                 .iter()
                 .map(|row| {
                     let chooses = row.get("chooses").and_then(Value::as_bool).unwrap_or(true);
                     let meters: Vec<(String, Option<i64>)> = row
                         .get("meters")
                         .and_then(Value::as_object)
-                        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_i64())).collect())
-                        .unwrap_or_default();
+                        .map_or_default(|m| m.iter().map(|(k, v)| (k.clone(), v.as_i64())).collect());
                     let mut item =
                         Item::new(cells_of(row.get("cells")).unwrap_or_default(), chooses.then(|| Rc::clone(&no_op)))
                             .active(row.get("active").and_then(Value::as_bool).unwrap_or(false));
@@ -303,8 +300,7 @@ fn menu_of(state: &Value, anchor: Anchor) -> (Menu, Option<usize>) {
     spec.controls = state
         .get("controls")
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+        .map_or_default(Vec::as_slice)
         .iter()
         .map(|c| {
             let label = c.get(0).and_then(Value::as_str).unwrap_or_default();
@@ -315,8 +311,7 @@ fn menu_of(state: &Value, anchor: Anchor) -> (Menu, Option<usize>) {
     spec.info = state
         .get("info")
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+        .map_or_default(Vec::as_slice)
         .iter()
         .map(|f| {
             (
@@ -374,8 +369,7 @@ fn open_clock(state: &Value, anchor: Anchor) -> Shown {
         zones: state
             .get("zones")
             .and_then(Value::as_array)
-            .map(|z| z.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-            .unwrap_or_default(),
+            .map_or_default(|z| z.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
         listeners: Listeners::default(),
     });
     let clock = ClockFlyout::new(source, Some(anchor), Rc::new(move || moment.clone()));

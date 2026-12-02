@@ -223,10 +223,7 @@ pub fn offered(target: &gtk::DropTarget) -> Option<(Vec<Dragged>, bool)> {
 /// The files of a drop's value.
 #[must_use]
 pub fn files_of(value: &glib::Value) -> Vec<String> {
-    value
-        .get::<gdk::FileList>()
-        .map(|list| list.files().iter().map(|f| f.uri().to_string()).collect())
-        .unwrap_or_default()
+    value.get::<gdk::FileList>().map_or_default(|list| list.files().iter().map(|f| f.uri().to_string()).collect())
 }
 
 /// The keys held now (`DragDropModifiers`), as this process's keyboard knows them.

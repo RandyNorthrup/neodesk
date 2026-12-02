@@ -53,7 +53,7 @@ impl BluetoothPage {
                     RowAction::new(label, move || run(service.as_ref(), &path))
                 };
                 let forget = || act("Forget", |s, p| s.forget(p)).destructive();
-                let battery = device.battery.map(|b| format!(" · battery {b}%")).unwrap_or_default();
+                let battery = device.battery.map_or_default(|b| format!(" · battery {b}%"));
                 let (detail, actions) = if device.connected {
                     (format!("Connected{battery}"), vec![act("Disconnect", |s, p| s.disconnect(p)), forget()])
                 } else if device.paired {

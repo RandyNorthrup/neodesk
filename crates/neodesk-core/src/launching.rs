@@ -110,8 +110,7 @@ pub fn preferred_terminal(config_home: &Path) -> String {
     crate::pyrepr::splitlines(&text)
         .into_iter()
         .find(|line| !crate::pyrepr::strip(line).is_empty() && !line.starts_with('#'))
-        .map(|line| crate::pyrepr::strip(line).to_owned())
-        .unwrap_or_default()
+        .map_or_default(|line| crate::pyrepr::strip(line).to_owned())
 }
 
 /// The desktop's terminal, as the dock's `@terminal` finds it: the preferred one if installed, else the first

@@ -323,7 +323,7 @@ impl Outputs {
                 }
             },
             Source::Sway(socket) => {
-                sway_request(socket, SWAY_GET_OUTPUTS, "").map(|t| parse_sway_outputs(&t)).unwrap_or_default()
+                sway_request(socket, SWAY_GET_OUTPUTS, "").map_or_default(|t| parse_sway_outputs(&t))
             }
         };
         self.0.reads.set(self.0.reads.get() + 1);

@@ -161,7 +161,7 @@ impl<B: Bus> Backlight<B> {
 }
 
 fn name(device: &Path) -> String {
-    device.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    device.file_name().map_or_default(|n| n.to_string_lossy().into_owned())
 }
 
 /// (`brightness`, `max_brightness`) of a device folder; an error when they cannot be read or there is no range.

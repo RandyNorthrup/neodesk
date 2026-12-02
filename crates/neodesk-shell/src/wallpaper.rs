@@ -276,7 +276,7 @@ impl Wallpaper {
                 }
                 Ok(Decoded::Texture(texture)) => picture.set_paintable(Some(&texture)),
                 Err(message) => {
-                    let shown = wanted.as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default();
+                    let shown = wanted.as_ref().map_or_default(|(p, _)| p.display().to_string());
                     glib::g_warning!("neodesk-shell", "the wallpaper {shown} could not be shown: {message}");
                     picture.set_paintable(None::<&gtk::gdk::Paintable>);
                 }

@@ -21,7 +21,7 @@ pub fn page(skip: usize) -> Value {
         if let Some(window) = window.downcast_ref::<gtk::Window>()
             && window.is_mapped()
         {
-            let title = window.title().map(|t| t.to_string()).unwrap_or_default();
+            let title = window.title().map_or_default(|t| t.to_string());
             walk(window.upcast_ref(), &title, 0, &mut found);
         }
     }

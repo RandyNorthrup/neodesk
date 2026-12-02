@@ -279,8 +279,7 @@ fn time(info: &gio::FileInfo, seconds: &str, micros: &str) -> Option<i64> {
 #[must_use]
 pub fn icon_names(icon: Option<&gio::Icon>) -> Vec<String> {
     icon.and_then(|i| i.downcast_ref::<gio::ThemedIcon>())
-        .map(|themed| themed.names().iter().map(ToString::to_string).collect())
-        .unwrap_or_default()
+        .map_or_default(|themed| themed.names().iter().map(ToString::to_string).collect())
 }
 
 #[cfg(test)]

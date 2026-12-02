@@ -237,7 +237,7 @@ pub fn reopenable(options: &ExplorerConfig, session: &Keeper) -> Vec<Place> {
     if options.startup == "continue" {
         return Vec::new();
     }
-    session.last().map(|(places, _)| places).unwrap_or_default()
+    session.last().map_or_default(|(places, _)| places)
 }
 
 #[cfg(test)]

@@ -145,7 +145,7 @@ pub fn current_user() -> String {
             return user.to_string_lossy().into_owned();
         }
     }
-    nix::unistd::User::from_uid(nix::unistd::getuid()).ok().flatten().map(|user| user.name).unwrap_or_default()
+    nix::unistd::User::from_uid(nix::unistd::getuid()).ok().flatten().map_or_default(|user| user.name)
 }
 
 impl Inner {

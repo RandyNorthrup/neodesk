@@ -79,8 +79,7 @@ pub fn parse(source: &Path, text: &str) -> Result<Thumbnailer, FileError> {
         .collect();
     let mime_types: Vec<String> = file
         .string_list(GROUP, MIME_TYPE)
-        .map(|types| types.iter().map(ToString::to_string).filter(|t| !t.is_empty()).collect())
-        .unwrap_or_default();
+        .map_or_default(|types| types.iter().map(ToString::to_string).filter(|t| !t.is_empty()).collect());
     if mime_types.is_empty() {
         return Err(FileError::NoMimeType);
     }

@@ -108,9 +108,9 @@ pub fn parse_workspaces(listed: &str, monitors: &str) -> Result<Workspaces, Hypr
     let monitors: Value = serde_json::from_str(monitors)?;
     let missing = |what: &str| HyprlandError { message: format!("Hyprland's answer has no {what}"), io: false };
     let mut all = Vec::new();
-    for workspace in listed.as_array().map(Vec::as_slice).unwrap_or_default() {
+    for workspace in listed.as_array().map_or_default(Vec::as_slice) {
         let Some(id) = workspace.get("id") else { continue };
-        let name = workspace.get("name").map(py_str).unwrap_or_default();
+        let name = workspace.get("name").map_or_default(py_str);
         if name.starts_with(SPECIAL_PREFIX) {
             continue;
         }
@@ -120,7 +120,7 @@ pub fn parse_workspaces(listed: &str, monitors: &str) -> Result<Workspaces, Hypr
         all.push(Workspace { id, name, monitor });
     }
     let mut active = HashMap::new();
-    for monitor in monitors.as_array().map(Vec::as_slice).unwrap_or_default() {
+    for monitor in monitors.as_array().map_or_default(Vec::as_slice) {
         let name = monitor.get("name").map(py_str).ok_or_else(|| missing("monitor name"))?;
         let id = monitor
             .get("activeWorkspace")

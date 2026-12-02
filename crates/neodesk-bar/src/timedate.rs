@@ -171,7 +171,7 @@ impl TimeSource for TimeDate {
         dbus::spawn(async move {
             let target = (TIMEDATE, TIMEDATE_PATH, TIMEDATE, "ListTimezones");
             let reply: Result<(Vec<String>,), _> = dbus::call_for(&bus, target, &(), READ_TIMEOUT).await;
-            then(reply.map(|(zones,)| zones).unwrap_or_default());
+            then(reply.map_or_default(|(zones,)| zones));
         });
     }
 

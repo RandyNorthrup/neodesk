@@ -176,8 +176,7 @@ fn params<'a>(obj: &'a serde_json::Map<String, Value>, name: &str) -> Vec<&'a se
     object(object(obj.get("info")).and_then(|i| i.get("params")))
         .and_then(|p| p.get(name))
         .and_then(Value::as_array)
-        .map(|found| found.iter().filter_map(Value::as_object).collect())
-        .unwrap_or_default()
+        .map_or_default(|found| found.iter().filter_map(Value::as_object).collect())
 }
 
 /// Python's `isinstance(value, int)` (a bool is one) as the integer.
@@ -191,7 +190,7 @@ fn py_int(value: Option<&Value>) -> Option<i64> {
 
 /// `str(d.get(key, ""))`.
 fn text(map: &serde_json::Map<String, Value>, key: &str) -> String {
-    map.get(key).map(pyvalue::to_str).unwrap_or_default()
+    map.get(key).map_or_default(pyvalue::to_str)
 }
 
 /// `str(d.get(key) or fallback)`.
@@ -235,7 +234,7 @@ fn defaults(objects: &[&serde_json::Map<String, Value>]) -> Res<Vec<(String, Str
             continue;
         }
         let mut found: Vec<(String, String)> = Vec::new();
-        for entry in obj.get("metadata").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
+        for entry in obj.get("metadata").and_then(Value::as_array).map_or_default(Vec::as_slice) {
             let value = object(Some(entry)).and_then(|e| object(e.get("value")));
             if let Some(name) = value.and_then(|v| v.get("name")).and_then(Value::as_str) {
                 let key = object(Some(entry)).and_then(|e| e.get("key")).ok_or_else(unreadable)?;
@@ -480,7 +479,7 @@ impl Sound {
     #[must_use]
     pub fn priority(&self) -> Vec<String> {
         let Ok(bytes) = std::fs::read(self.priority_path()) else { return Vec::new() };
-        String::from_utf8(bytes).map(|text| order_from(&text)).unwrap_or_default()
+        String::from_utf8(bytes).map_or_default(|text| order_from(&text))
     }
 
     /// Prefer devices in this order; WirePlumber is restarted so it applies now (sound blips once).

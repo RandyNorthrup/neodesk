@@ -327,7 +327,7 @@ impl Audio {
 
     /// Read the devices, their volumes and the defaults (cheap: WirePlumber already holds them).
     fn read(this: &Rc<Self>) {
-        let objects = this.nodes.borrow().as_ref().map(wp::ObjectManager::objects).unwrap_or_default();
+        let objects = this.nodes.borrow().as_ref().map_or_default(wp::ObjectManager::objects);
         let mut devices: Vec<Device> = Vec::new();
         for object in objects {
             let Ok(node) = object.downcast::<wp::Node>() else { continue };
@@ -358,7 +358,7 @@ impl Audio {
 
     fn read_device(&self, node: &wp::Node) -> Option<Device> {
         let props = node.properties()?;
-        let get = |key: &str| props.get(key).map(|v| v.to_string()).unwrap_or_default();
+        let get = |key: &str| props.get(key).map_or_default(|v| v.to_string());
         let media_class = get("media.class");
         if media_class != SINK && media_class != SOURCE {
             return None; // Audio/Sink/Internal and the like are not devices to choose

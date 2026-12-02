@@ -135,7 +135,7 @@ pub fn message(error: &glib::Error) -> String {
 /// The remote error's D-Bus name (`Gio.dbus_error_get_remote_error`), "" for a local failure.
 #[must_use]
 pub fn remote_name(error: &glib::Error) -> String {
-    gio::DBusError::remote_error(error).map(|n| n.to_string()).unwrap_or_default()
+    gio::DBusError::remote_error(error).map_or_default(|n| n.to_string())
 }
 
 /// Runs the polkit helper (`neodesk_core::helper::run_status`; tests pass a recorder).

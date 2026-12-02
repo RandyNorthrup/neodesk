@@ -182,7 +182,7 @@ impl Bars {
             store
         });
         let xdg = paths::resolve().ok();
-        let (awake_state, awake_lid) = xdg.as_ref().map(keep_awake::files).unwrap_or_default();
+        let (awake_state, awake_lid) = xdg.as_ref().map_or_default(keep_awake::files);
         // The recording state file lives in the runtime folder (beside the warm socket); without one, the state home.
         let runtime =
             xdg.as_ref().and_then(|x| x.runtime_dir.clone().or_else(|| Some(x.state_home.clone()))).unwrap_or_default();
@@ -471,7 +471,7 @@ impl Bars {
     }
 
     fn menus(&self) -> Vec<Closable> {
-        self.0.flyout.borrow().as_ref().map(Flyout::menus).unwrap_or_default()
+        self.0.flyout.borrow().as_ref().map_or_default(Flyout::menus)
     }
 
     /// The item whose flyout (or a follow-up of it) is on screen.
@@ -505,7 +505,7 @@ impl Bars {
         {
             let mut state = self.0.state.borrow_mut();
             state.volume = volume.state.get();
-            state.output = volume.default(audio::SINK).map(|d| d.description).unwrap_or_default();
+            state.output = volume.default(audio::SINK).map_or_default(|d| d.description);
         }
         self.refresh();
     }

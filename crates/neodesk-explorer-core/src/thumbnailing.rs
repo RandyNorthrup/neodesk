@@ -498,7 +498,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let folder = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
     std::fs::DirBuilder::new().recursive(true).mode(PRIVATE_FOLDER).create(folder)?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
     let temporary =
         folder.join(format!(".{name}.{}.{}", std::process::id(), TEMPORARY.fetch_add(1, Ordering::Relaxed)));
     let written = std::fs::OpenOptions::new()

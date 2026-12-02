@@ -496,7 +496,7 @@ impl BluetoothService for Bluetooth {
     }
 
     fn devices(&self) -> Vec<Device> {
-        self.objects().map(|objects| devices_from(&objects)).unwrap_or_default()
+        self.objects().map_or_default(|objects| devices_from(&objects))
     }
 
     fn pair(&self, path: &str) -> Res<String> {
@@ -539,7 +539,7 @@ pub struct Agent {
 /// One agent method's question: title, message, fields and how the answer becomes the reply.
 fn question(bluetooth: &Bluetooth, method: &str, params: &glib::Variant) -> Option<(QuestionView, Reply)> {
     let device = params.try_child_value(0).and_then(|p| p.str().map(str::to_owned));
-    let name = device.as_deref().map(|d| bluetooth.device_name(d)).unwrap_or_default();
+    let name = device.as_deref().map_or_default(|d| bluetooth.device_name(d));
     let ask = |title: String, message: String, fields: Vec<FieldView>, reply: Reply| {
         Some((QuestionView { title, message, fields, confirm_label: "Pair".to_owned(), remember_label: None }, reply))
     };

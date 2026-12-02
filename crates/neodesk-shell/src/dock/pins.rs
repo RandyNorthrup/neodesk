@@ -16,7 +16,7 @@ pub const ROLE_TOKENS: [&str; 4] = ["@file-manager", "@web-browser", "@terminal"
 
 /// The last part of a path as Python's `Path(text).name` gives it.
 fn file_name(text: &str) -> String {
-    Path::new(text).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    Path::new(text).file_name().map_or_default(|n| n.to_string_lossy().into_owned())
 }
 
 /// The app the menus show for `info`: itself, or the shown app running the same program when it is hidden.

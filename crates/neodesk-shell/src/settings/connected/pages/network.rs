@@ -56,8 +56,8 @@ pub fn parse_fixed(text: &str) -> ManualIp {
     let parts: Vec<&str> = text.split(',').map(neodesk_core::pyrepr::strip).collect();
     ManualIp {
         address: parts[0].to_owned(),
-        gateway: parts.get(1).map(|g| (*g).to_owned()).unwrap_or_default(),
-        dns: parts.get(2..).map(|rest| rest.join(" ")).unwrap_or_default(),
+        gateway: parts.get(1).map_or_default(|g| (*g).to_owned()),
+        dns: parts.get(2..).map_or_default(|rest| rest.join(" ")),
     }
 }
 

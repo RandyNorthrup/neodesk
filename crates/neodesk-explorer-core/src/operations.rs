@@ -624,7 +624,7 @@ fn measure_local(path: &Path, cancel: &Cancel) -> Result<(u64, u64), OpError> {
 }
 
 fn measure_gio(file: &gio::File, cancel: &Cancel) -> Result<(u64, u64), OpError> {
-    let what = file.basename().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default();
+    let what = file.basename().map_or_default(|b| b.to_string_lossy().into_owned());
     let info = info_of(file, cancel).map_err(|e| OpError::from_gio(&e, &what, &what))?;
     if info.file_type() != gio::FileType::Directory {
         return Ok((u64::try_from(info.size()).unwrap_or(0), 1));
@@ -855,7 +855,7 @@ impl Job<'_> {
     }
 
     fn fault_gio(&self, err: &glib::Error, file: &gio::File) -> Fault {
-        let what = file.basename().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default();
+        let what = file.basename().map_or_default(|b| b.to_string_lossy().into_owned());
         let error = OpError::from_gio(err, &what, &self.drive);
         if error.is_fatal() || self.destination_gone() { Fault::Stop(error) } else { Fault::Item(error) }
     }
@@ -874,14 +874,14 @@ impl Job<'_> {
 
     /// Hand a file to the workers.
     fn submit(&mut self, work: Work) -> Result<(), Fault> {
-        let said = self.pool.as_mut().map(|pool| pool.submit(work)).unwrap_or_default();
+        let said = self.pool.as_mut().map_or_default(|pool| pool.submit(work));
         self.hear(said);
         if self.stopped.is_some() { self.settle() } else { Ok(()) }
     }
 
     /// Wait for everything handed to the workers.
     fn settle(&mut self) -> Result<(), Fault> {
-        let said = self.pool.as_mut().map(Pool::flush).unwrap_or_default();
+        let said = self.pool.as_mut().map_or_default(Pool::flush);
         self.hear(said);
         while let Some(report) = self.pool.as_mut().and_then(Pool::wait) {
             self.hear(vec![report]);
@@ -1222,8 +1222,7 @@ pub fn execute(
         .as_ref()
         .or(plan.request.targets.first())
         .or(plan.request.sources.first())
-        .map(drive_name)
-        .unwrap_or_default();
+        .map_or_default(drive_name);
     let mut job = Job {
         cancel,
         reporter: Reporter {
@@ -1655,7 +1654,7 @@ pub fn rename(location: &Location, new_name: &str) -> Result<(Location, Record),
     {
         // The name and its attribute stay together: the item takes its old name back.
         let mut error = hidden_not_kept(&what, &err);
-        let old = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let old = from.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         if let Err(back) = renamed.set_display_name(&old, gio::Cancellable::NONE) {
             error.message = format!("{}; it keeps the name {new_name} ({back})", error.message);
         }

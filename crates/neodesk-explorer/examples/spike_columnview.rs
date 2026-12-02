@@ -211,8 +211,7 @@ fn column(title: &str, text: fn(&Entry) -> String, icon: bool) -> gtk::ColumnVie
 fn date(entry: &Entry) -> String {
     glib::DateTime::from_unix_local(entry.modified)
         .and_then(|time| time.format("%d/%m/%Y %H:%M"))
-        .map(String::from)
-        .unwrap_or_default()
+        .map_or_default(String::from)
 }
 
 fn size(entry: &Entry) -> String {

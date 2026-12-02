@@ -203,7 +203,7 @@ fn labels() -> BTreeMap<(u64, u64), String> {
 }
 
 fn mounted() -> Vec<Mounted> {
-    std::fs::read_to_string(MOUNTINFO).map(|t| mount_table(&t)).unwrap_or_default()
+    std::fs::read_to_string(MOUNTINFO).map_or_default(|t| mount_table(&t))
 }
 
 /// The device numbers of the filesystem mounted at `point`.
@@ -399,7 +399,7 @@ impl LetterBook {
 
 fn kind_of(drive: Option<&gio::Drive>, root: Option<&gio::File>) -> DriveKind {
     if let Some(root) = root {
-        let scheme = root.uri_scheme().map(|s| s.to_string()).unwrap_or_default();
+        let scheme = root.uri_scheme().map_or_default(|s| s.to_string());
         match scheme.as_str() {
             "smb" | "sftp" | "ftp" | "ftps" | "dav" | "davs" | "afp" | "nfs" | "network" => return DriveKind::Network,
             "mtp" | "gphoto2" | "afc" => return DriveKind::Device,

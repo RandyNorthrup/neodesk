@@ -217,7 +217,7 @@ pub fn workspace_layout(name: &str, listed: &Value, monitors: &Value, clients: &
             TILED
         };
         windows.push(Window {
-            stable_id: client.get("stableId").map(py_str).unwrap_or_default(),
+            stable_id: client.get("stableId").map_or_default(py_str),
             x: x - origin_x,
             y: y - origin_y,
             width: w,
@@ -365,7 +365,7 @@ fn worker(jobs: &mpsc::Receiver<Job>, options: &Arc<Mutex<Options>>, done: &asyn
         let shots: Vec<Option<Pixbuf>> =
             capture_windows(&layout.windows).into_iter().map(|shot| shot.and_then(|s| decode_ppm(&s))).collect();
         let size = thumbnail_size(layout.monitor, width_px);
-        let current = options.lock().map(|o| o.clone()).unwrap_or_default();
+        let current = options.lock().map_or_default(|o| o.clone());
         if let std::collections::hash_map::Entry::Vacant(slot) = backdrops.entry(size) {
             // The full-size wallpaper is read only to make a backdrop for a new size, then let go.
             let wallpaper = load_wallpaper(current.wallpaper.as_deref());
@@ -477,13 +477,12 @@ impl Store {
                     .map_err(|e| e.to_string())?;
             let names = listed
                 .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default()
+                .map_or_default(Vec::as_slice)
                 .iter()
                 .filter_map(|w| w.get("name").map(py_str))
                 .filter(|n| !n.starts_with(sources::SPECIAL_PREFIX))
                 .collect();
-            Ok((active.get("name").map(py_str).unwrap_or_default(), names))
+            Ok((active.get("name").map_or_default(py_str), names))
         })();
         let names = match names {
             Ok((active, names)) => {

@@ -702,7 +702,7 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
             return;
         };
         let (parent_weak, shared) = (parent.downgrade(), shared.clone());
-        let home = shared.upgrade().map(|services| services.dirs.home.clone()).unwrap_or_default();
+        let home = shared.upgrade().map_or_default(|services| services.dirs.home.clone());
         glib::spawn_future_local(async move {
             let result = crate::udisks::set_label(device, label, home).await;
             if let Some(services) = shared.upgrade() {

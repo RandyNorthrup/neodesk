@@ -70,10 +70,7 @@ impl DateTimePage {
     /// The current local time, as typed into the manual field.
     #[must_use]
     pub fn now_text() -> String {
-        glib::DateTime::now_local()
-            .and_then(|now| now.format("%Y-%m-%d %H:%M"))
-            .map(|text| text.to_string())
-            .unwrap_or_default()
+        glib::DateTime::now_local().and_then(|now| now.format("%Y-%m-%d %H:%M")).map_or_default(|text| text.to_string())
     }
 
     /// Set the clock from `YYYY-MM-DD HH:MM` (local time).

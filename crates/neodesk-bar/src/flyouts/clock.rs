@@ -119,7 +119,7 @@ impl Day {
     }
 
     fn format(self, pattern: &str) -> String {
-        self.at_noon().and_then(|d| d.format(pattern).ok()).map(|s| s.to_string()).unwrap_or_default()
+        self.at_noon().and_then(|d| d.format(pattern).ok()).map_or_default(|s| s.to_string())
     }
 }
 
@@ -210,7 +210,7 @@ fn strip_zero(text: &str) -> &str {
 /// Hour (no leading zero, right-aligned), minutes, seconds and AM/PM.
 #[must_use]
 pub fn clock_text(now: &glib::DateTime) -> (String, String, String, String) {
-    let format = |pattern: &str| now.format(pattern).map(|s| s.to_string()).unwrap_or_default();
+    let format = |pattern: &str| now.format(pattern).map_or_default(|s| s.to_string());
     let hour = format("%I");
     (format!("{:>2}", strip_zero(&hour)), format("%M"), format("%S"), format("%p"))
 }
@@ -496,7 +496,7 @@ impl ClockFlyout {
             today: Cell::new(today),
             updating: Cell::new(false),
             tick: RefCell::new(None),
-            shown: RefCell::new(moment.as_ref().map(clock_text).unwrap_or_default()),
+            shown: RefCell::new(moment.as_ref().map_or_default(clock_text)),
             days: RefCell::new(Vec::new()),
             zone_rows: RefCell::new(Vec::new()),
             listener: Cell::new(None),
@@ -854,7 +854,7 @@ impl ClockFlyout {
             row_box.append(&mark);
             let names = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).hexpand(true).build();
             names.append(&text_label(&zone_city(zone), &["setting-label"], 0.0));
-            let region = zone.rsplit_once('/').map(|(r, _)| r.replace('_', " ")).unwrap_or_default();
+            let region = zone.rsplit_once('/').map_or_default(|(r, _)| r.replace('_', " "));
             names.append(&text_label(&region, &["setting-detail"], 0.0));
             row_box.append(&names);
             row_box.append(&text_label(format!("{abbrev}  {offset}").trim(), &["setting-detail"], 1.0));
@@ -949,7 +949,7 @@ impl ClockFlyout {
     /// The stack's visible page ("main" or "zones").
     #[must_use]
     pub fn page(&self) -> String {
-        self.0.widgets.stack.visible_child_name().map(|s| s.to_string()).unwrap_or_default()
+        self.0.widgets.stack.visible_child_name().map_or_default(|s| s.to_string())
     }
 
     /// Click a button of the flyout by its label (for showing fixed states: "Today", "Change…", "›").

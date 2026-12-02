@@ -479,7 +479,7 @@ impl Mica {
             let (Some(mica), Some(window)) = (weak.upgrade(), target.upgrade()) else {
                 return glib::ControlFlow::Break;
             };
-            let title = window.title().map(|t| t.to_string()).unwrap_or_default();
+            let title = window.title().map_or_default(|t| t.to_string());
             if let Some(place) = ask_position(&title)
                 && mica.widget.imp().position.replace(place) != place
             {

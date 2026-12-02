@@ -1846,7 +1846,7 @@ impl Tab {
 
     /// "Size all columns to fit" (`AutoFitColumns`): every column shown, fitted, not kept as the folder's.
     pub fn fit_all_columns(&self) {
-        let shown = self.location().map(|location| self.columns.get().visible(location)).unwrap_or_default();
+        let shown = self.location().map_or_default(|location| self.columns.get().visible(location));
         for id in shown {
             self.fit_column(id);
         }

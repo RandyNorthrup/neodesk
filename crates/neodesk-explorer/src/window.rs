@@ -1016,8 +1016,7 @@ impl Window {
                 for (steps, place) in tab.history(back).into_iter().enumerate() {
                     let name = address::steps(&place, &window.services.drives.borrow())
                         .last()
-                        .map(|s| s.name.clone())
-                        .unwrap_or_default();
+                        .map_or_default(|s| s.name.clone());
                     let item = gio::MenuItem::new(Some(&name), None);
                     let action = if back { "win.back-steps" } else { "win.forward-steps" };
                     item.set_action_and_target_value(
@@ -1462,7 +1461,7 @@ impl Window {
         let Some(tab) = self.tab() else { return };
         let selected = tab.selected();
         let text = if selected.is_empty() {
-            tab.place().file().map(|f| f.parse_name().to_string()).unwrap_or_default()
+            tab.place().file().map_or_default(|f| f.parse_name().to_string())
         } else if quoted {
             selected.iter().map(|i| format!("\"{}\"", i.location)).collect::<Vec<_>>().join("\n")
         } else {
@@ -1494,7 +1493,7 @@ impl Window {
             dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, strings::NO_TERMINAL);
             return;
         };
-        let entry = terminal.filename().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let entry = terminal.filename().map_or_default(|f| f.to_string_lossy().into_owned());
         let argv = vec!["gio".to_owned(), "launch".to_owned(), entry];
         if let Err(err) = launching::spawn_in(&argv, folder) {
             dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_TERMINAL, &err.to_string());
@@ -1942,8 +1941,7 @@ impl Window {
                 let Some(window) = weak.upgrade() else { return };
                 if yes {
                     let items: Vec<Location> = neodesk_explorer_core::trash::list(&operations::Cancel::new())
-                        .map(|l| l.into_iter().map(|t| t.location).collect())
-                        .unwrap_or_default();
+                        .map_or_default(|l| l.into_iter().map(|t| t.location).collect());
                     if !items.is_empty() {
                         window.run(Request::new(Operation::DeletePermanently, items, None));
                     }
@@ -1960,8 +1958,7 @@ impl Window {
         });
         self.add_action("restore-all", |w| {
             let items: Vec<Location> = neodesk_explorer_core::trash::list(&operations::Cancel::new())
-                .map(|l| l.into_iter().map(|t| t.location).collect())
-                .unwrap_or_default();
+                .map_or_default(|l| l.into_iter().map(|t| t.location).collect());
             if !items.is_empty() {
                 w.run(Request::new(Operation::Restore, items, None));
             }
@@ -2252,7 +2249,7 @@ impl Window {
     /// Minimise (WIN-02, Q17): the window goes to the hidden special workspace through the shared helper.
     fn minimise(&self) {
         let hyprland = Hyprland::default();
-        let title = self.window.title().map(|t| t.to_string()).unwrap_or_default();
+        let title = self.window.title().map_or_default(|t| t.to_string());
         let Some(address) = own_address(&title) else {
             glib::g_warning!(
                 "neodesk-explorer",
@@ -2270,7 +2267,7 @@ impl Window {
     #[must_use]
     pub fn is_minimised(&self) -> bool {
         use neodesk_core::compositor::Backend as _;
-        let title = self.window.title().map(|t| t.to_string()).unwrap_or_default();
+        let title = self.window.title().map_or_default(|t| t.to_string());
         let Some(address) = own_address(&title) else { return false };
         Hyprland::default()
             .windows()
@@ -2279,7 +2276,7 @@ impl Window {
 
     /// Bring a minimised window back onto the workspace shown now, as the dock does (the taskbar button's click).
     pub fn restore(&self) {
-        let title = self.window.title().map(|t| t.to_string()).unwrap_or_default();
+        let title = self.window.title().map_or_default(|t| t.to_string());
         if let Some(address) = own_address(&title)
             && let Err(err) = Hyprland::default().restore(&address)
         {

@@ -301,7 +301,7 @@ pub fn signature(sections: &[Section]) -> Signature {
         .map(|section| {
             (
                 section.title.clone(),
-                section.headers.as_ref().map(sorted).unwrap_or_default(),
+                section.headers.as_ref().map_or_default(sorted),
                 section
                     .items
                     .iter()

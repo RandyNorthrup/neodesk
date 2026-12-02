@@ -169,12 +169,12 @@ fn conflict_line(conflict: &Conflict, choice: &gtk::DropDown) -> gtk::Box {
     names.add_css_class("explorer-conflict-names");
     names.set_hexpand(true);
     names.set_valign(gtk::Align::Center);
-    let folder = |of: &Location| of.parent().map(|p| p.name()).unwrap_or_default();
+    let folder = |of: &Location| of.parent().map_or_default(|p| p.name());
     let name = gtk::Label::new(Some(&conflict.source_info.name));
     let way = format!("{} → {}", folder(&conflict.source), folder(&conflict.target));
     let way = gtk::Label::new(Some(&way));
     way.add_css_class("explorer-conflict-way");
-    let full = |of: &Location| of.parent().map(|p| p.file().parse_name().to_string()).unwrap_or_default();
+    let full = |of: &Location| of.parent().map_or_default(|p| p.file().parse_name().to_string());
     way.set_tooltip_text(Some(&format!("{} → {}", full(&conflict.source), full(&conflict.target))));
     for label in [&name, &way] {
         label.set_xalign(0.0);

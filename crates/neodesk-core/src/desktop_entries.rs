@@ -84,7 +84,7 @@ fn python_name(text: &Path) -> String {
 }
 
 fn text(value: Option<glib::GString>) -> String {
-    value.map(|v| v.to_string()).unwrap_or_default()
+    value.map_or_default(|v| v.to_string())
 }
 
 /// An App for a desktop entry, or None for entries that are not shown in menus.
@@ -145,9 +145,9 @@ impl Entry {
         Some(Self {
             gio_id: text(info.id()),
             gio_name: info.name().to_string(),
-            filename: desktop.filename().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+            filename: desktop.filename().map_or_default(|f| f.to_string_lossy().into_owned()),
             shown: info.should_show(),
-            executable: info.executable().map(|e| python_name(&e)).unwrap_or_default(),
+            executable: info.executable().map_or_default(|e| python_name(&e)),
             generic: text(desktop.generic_name()),
             description: text(info.description()),
             keywords: desktop.keywords().iter().map(ToString::to_string).collect(),
