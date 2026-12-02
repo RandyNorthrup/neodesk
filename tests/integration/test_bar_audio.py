@@ -27,6 +27,7 @@ CONFIG = ROOT / "tests" / "fixtures" / "pipewire" / "null-sink.conf"
 SOCKET_ROOT = "/tmp"  # noqa: S108 - a private 0700 folder; socket paths must stay short
 START_S = 5.0
 RECONNECT_S = audio.RETRY_S + 3.0
+TRIES = 4  # tries at a missing PipeWire watched for what they leave behind
 PIPEWIRE = shutil.which("pipewire") or "/usr/bin/pipewire"
 PW_METADATA = shutil.which("pw-metadata") or "/usr/bin/pw-metadata"
 PW_CLI = shutil.which("pw-cli") or "/usr/bin/pw-cli"
@@ -258,6 +259,29 @@ def test_without_pipewire_nothing_fails(tmp_path: Path, monkeypatch: pytest.Monk
     output = make()
     spin(lambda: False, 0.3)
     assert output.state is None
+
+
+def _open_files(pid: int) -> int:
+    return sum(1 for _ in Path(f"/proc/{pid}/fd").iterdir())
+
+
+def test_trying_pipewire_again_and_again_holds_no_more_open_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make: Make
+) -> None:
+    """Defect fixed: each try at a missing PipeWire left its failed connection behind, open files and all.
+
+    Its plugins were asked to load before the connection, and their loading waits for one: the connection was never
+    freed. Five more open files every two seconds: the desktop process reached its limit of 1 024 within minutes in
+    CI's container and crashed inside libpipewire.
+    """
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("PIPEWIRE_RUNTIME_DIR", str(tmp_path))
+    output = make()
+    pid = output.probe.process.pid if isinstance(output, bar_native.NativeAudio) else os.getpid()
+    spin(lambda: False, audio.RETRY_S * 2 + 0.5)  # the first tries have been made
+    before = _open_files(pid)
+    spin(lambda: False, audio.RETRY_S * TRIES + 0.5)
+    assert _open_files(pid) <= before, f"{TRIES} more tries at PipeWire left open files behind"
 
 
 def test_a_bar_started_before_pipewire_is_not_called_back_while_it_starts(

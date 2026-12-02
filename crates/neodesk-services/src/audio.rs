@@ -213,23 +213,16 @@ impl Audio {
         this.core.replace(Some(core.clone()));
         this.plugin_defaults.replace(None);
         this.mixer.replace(None);
-        let loaded = Rc::new(Cell::new(0));
-        for name in MODULES {
-            let (weak, loaded, source) = (Rc::downgrade(this), Rc::clone(&loaded), core.clone());
-            core.load_component(name, "module", move |result| {
-                if let Err(err) = result {
-                    log::warn(&format!("audio: WirePlumber could not load {name}: {}", err.message()));
-                    return;
-                }
-                loaded.set(loaded.get() + 1);
-                if let Some(audio) = weak.upgrade()
-                    && loaded.get() == MODULES.len()
-                    && audio.core.borrow().as_ref() == Some(&source)
-                {
-                    Audio::ready(&audio, &source);
-                }
-            });
-        }
+        // The plugins once connected: loading one waits for a connection, and holds its core until it has one. Asked
+        // before a connection that never came, it kept every failed core (and its open files) of every retry.
+        let weak = Rc::downgrade(this);
+        core.connect_connected(move |core| {
+            if let Some(audio) = weak.upgrade()
+                && audio.core.borrow().as_ref() == Some(core)
+            {
+                Audio::load_plugins(&audio, core);
+            }
+        });
         let nodes = wp::ObjectManager::new();
         let interest = wp::ObjectInterest::new_type(wp::Node::static_type());
         interest.add_constraint(
@@ -259,6 +252,26 @@ impl Audio {
         });
         if !core.connect() {
             Audio::lost(this, &core);
+        }
+    }
+
+    fn load_plugins(this: &Rc<Self>, core: &wp::Core) {
+        let loaded = Rc::new(Cell::new(0));
+        for name in MODULES {
+            let (weak, loaded, source) = (Rc::downgrade(this), Rc::clone(&loaded), core.clone());
+            core.load_component(name, "module", move |result| {
+                if let Err(err) = result {
+                    log::warn(&format!("audio: WirePlumber could not load {name}: {}", err.message()));
+                    return;
+                }
+                loaded.set(loaded.get() + 1);
+                if let Some(audio) = weak.upgrade()
+                    && loaded.get() == MODULES.len()
+                    && audio.core.borrow().as_ref() == Some(&source)
+                {
+                    Audio::ready(&audio, &source);
+                }
+            });
         }
     }
 
