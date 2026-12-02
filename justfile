@@ -29,8 +29,8 @@ format-check:
 lint:
     {{venv}}/ruff check src tests benchmarks packaging vulture_allowlist.py
     shellcheck --shell=bash --exclude=SC2034,SC2154 packaging/arch/PKGBUILD
-    shellcheck packaging/*.sh packaging/arch/*.sh
-    shfmt --diff packaging/*.sh packaging/arch/*.sh
+    shellcheck packaging/*.sh packaging/arch/*.sh packaging/win11-icons/*.sh
+    shfmt --diff packaging/*.sh packaging/arch/*.sh packaging/win11-icons/*.sh
     actionlint
     zizmor --offline --min-severity=low .github/workflows
 
@@ -102,6 +102,10 @@ ci-local *args:
 # Red drills: every gate and the maintained behaviour drills must fail on an injected defect, then pass again.
 test-red: _tmpdir
     {{scope}} {{venv}}/python tests/red/drills.py
+
+# One of CI's parallel red-drill jobs, `just test-red-shard 3/24`: the drills balanced by their last recorded times.
+test-red-shard shard: _tmpdir
+    {{scope}} {{venv}}/python tests/red/drills.py --shard {{ quote(shard) }}
 
 # The native code: formatted, clippy (pedantic, warnings as errors) and its tests.
 rust: _tmpdir

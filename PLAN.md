@@ -134,7 +134,7 @@ Exposed as `just` recipes (justfile created in M0) with the conventional names: 
 `just quality` runs format, lint, types, tests with coverage, dead code, security and build; `just quality-ci` adds
 the red drills, mutation and the package check. CI (`.github/workflows/ci.yml`) runs the gates of `quality` and the
 red drills as parallel jobs (`just static`, `just rust`, `just test-shard K/N` for each shard, `just coverage-report`
-over the shards' coverage data, `just test-red`) and the package check; `just ci-local` runs its container jobs
+over the shards' coverage data, `just test-red-shard K/N` for each red shard) and the package check; `just ci-local` runs its container jobs
 locally.
 
 ## Suppressions
@@ -520,8 +520,9 @@ NeoDesk's commands, NeoDesk's viewer opens images, desktop-osd and desktop-menus
 prototype is left running (REQ-DESKTOP). The repository is on GitHub, public since 2026-12-02, so GitHub Actions runs
 CI. One job running every gate passed GitHub's 45-minute limit, so CI (2026-12-02) runs the static gates, the native
 code, the tests in six shards (whole files balanced by measured time, `tests/shards.py`), the coverage floor over all
-shards' data together, the red drills and the package check as jobs of their own; `just quality` still runs every
-gate in one command, and `just ci-local` runs CI's container jobs here, each in its pinned container by its own steps.
+shards' data together, the red drills (in 24 shards, by their recorded times) and the package check as jobs of their
+own; `just quality` still runs every gate in one command, and `just ci-local` runs CI's container jobs here, each in
+its pinned container by its own steps.
 Every test needs what CI installs (a skipped test fails the run, `--forbid-skips`), including gvfs, Hyprland and the
 Windows 11 icon theme built from `packaging/win11-icons`.
 Run locally: CI's quality job passes in

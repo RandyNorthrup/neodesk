@@ -106,13 +106,7 @@ jobs:
       - name: Prepare the container
         run: packaging/ci-prepare.sh
       - name: File Explorer's file icons
-        # The Windows 11 icon theme File Explorer draws files with (packaging/win11-icons, not in Arch's
-        # repositories), built and installed as the owner installs it. makepkg refuses to run as root.
-        run: |
-          useradd --create-home builder
-          install -o builder -m 644 packaging/win11-icons/PKGBUILD /home/builder/PKGBUILD
-          runuser -u builder -- bash -euo pipefail -c 'cd ~ && makepkg --noconfirm'
-          pacman -U --noconfirm /home/builder/win11-icon-theme-neodesk-*.pkg.tar.zst
+        run: packaging/win11-icons/install-in-ci.sh
       - name: Bubblewrap builds a sandbox here
         # glycin decodes every image in one, and File Explorer runs thumbnailers in one: if this container cannot
         # build it, say why here instead of in a dozen image and thumbnail tests.
@@ -165,10 +159,16 @@ jobs:
 
   red:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The longest drill alone (the Settings pictures, taken three times: baseline, defect, restored) takes about 40
+    # minutes on the owner's machine; a drill is never split.
+    timeout-minutes: 60
     container:
       image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
       options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     steps:
       - name: Install system dependencies
         run: |
@@ -180,9 +180,14 @@ jobs:
           fetch-depth: 0
       - name: Prepare the container
         run: packaging/ci-prepare.sh
-      - name: Red drills
+      - name: File Explorer's file icons
+        run: packaging/win11-icons/install-in-ci.sh
+      - name: Red drills (one shard)
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
-        run: just test-red
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: just test-red-shard "$SHARD/$SHARDS"
 
   package:
     runs-on: ubuntu-latest

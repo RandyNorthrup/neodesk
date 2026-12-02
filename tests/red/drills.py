@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -648,6 +649,8 @@ DRILLS = [
         _pytest("tests/unit/test_suppressions.py"),
         r"test_every_suppressed_rule_has_a_reason",
     ),
+    # The floor of pyproject.toml, as `just test` and `just coverage-report` apply it, over a module its tests cover
+    # in full: the whole suite three times over (baseline, defect, restored) took longer than any CI job may.
     Drill(
         "coverage-floor",
         "the coverage floor rejects untested code",
@@ -656,7 +659,7 @@ DRILLS = [
         'SOCKET_SUFFIX = ".sock"\n\n\ndef untested(n: int) -> int:\n'
         + "".join(f"    n += {i}\n" for i in range(60))
         + "    return n\n",
-        _just("test"),
+        _pytest("--cov=neodesk.paths", "tests/unit/test_paths.py"),
         r"FAIL Required test coverage of \d+(\.\d+)?% not reached",
     ),
     Drill(
@@ -4832,14 +4835,30 @@ def run_drill(drill: Drill, copy: Path) -> dict[str, object]:
     return record
 
 
+def in_shard(shard: str) -> set[str]:
+    """The drills of CI's red job ``K/N`` (tests/shards.py): balanced by the seconds each took in the last report."""
+    from tests import shards  # noqa: PLC0415 - importable once main() has put the repository on the path
+
+    index, count = shards.parse(shard)
+    recorded = json.loads(REPORT.read_text(encoding="utf-8"))["drills"] if REPORT.exists() else {}
+    seconds = {name: float(r["seconds"]) for name, r in recorded.items() if r.get("seconds") is not None}
+    unmeasured = statistics.median(seconds.values()) if seconds else None  # a new drill: a typical one
+    return shards.assign([d.name for d in DRILLS], count, seconds, unmeasured)[index - 1]
+
+
 def main() -> int:
     """Run the selected drills (default: all) and write the report."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("names", nargs="*", help="drills to run (default: all)")
+    parser.add_argument("--shard", metavar="K/N", help="only shard K of N of the drills (CI's parallel red jobs)")
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT))
     importlib.import_module("tests.sandbox").enter()  # every command below runs in the private test session
-    selected = [d for d in DRILLS if not args.names or d.name in args.names]
+    try:
+        wanted = set(args.names) | (in_shard(args.shard) if args.shard else set())
+    except ValueError as error:
+        parser.error(str(error))
+    selected = [d for d in DRILLS if not wanted or d.name in wanted]
     unknown = set(args.names) - {d.name for d in DRILLS}
     if unknown or not selected:
         print(f"unknown drills: {sorted(unknown)}" if unknown else "no drills selected", file=sys.stderr)
@@ -4858,7 +4877,7 @@ def main() -> int:
             status = "caught" if record["ok"] else "FAILED"
             print(f"{status:7} {drill.name:24} {record.get('observed') or record.get('error', '')}", flush=True)
     REPORT.parent.mkdir(exist_ok=True)
-    existing = json.loads(REPORT.read_text()) if REPORT.exists() and args.names else {"drills": {}}
+    existing = json.loads(REPORT.read_text()) if REPORT.exists() and wanted else {"drills": {}}
     existing.pop("source_revision", None)  # each result names the revision it ran against (partial runs mix them)
     known = {d.name for d in DRILLS}  # a drill that was removed takes its old result with it
     existing["drills"] = {name: r for name, r in existing["drills"].items() if name in known}

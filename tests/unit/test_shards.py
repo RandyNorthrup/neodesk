@@ -26,6 +26,12 @@ def test_a_file_not_measured_counts_as_the_longest() -> None:
     assert found == [{"a.py", "b.py", "e.py"}, {"new.py", "c.py", "d.py"}]
 
 
+def test_an_unmeasured_weight_can_be_given() -> None:
+    # new.py weighs 5, so it comes last: a 50 | b 40, c → 70 | d → 70 | e → 80 (a tie: the first) | new → 75
+    found = shards.assign([*SECONDS, "new.py"], 2, SECONDS, unmeasured=5.0)
+    assert found == [{"a.py", "d.py", "e.py"}, {"b.py", "c.py", "new.py"}]
+
+
 def test_more_shards_than_files_leaves_the_rest_empty() -> None:
     assert shards.assign(["a.py"], 3, SECONDS) == [{"a.py"}, set(), set()]
 

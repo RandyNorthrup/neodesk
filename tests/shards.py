@@ -35,9 +35,15 @@ def parse(text: str) -> tuple[int, int]:
     return int(match[1]), int(match[2])
 
 
-def assign(files: Iterable[str], count: int, seconds: Mapping[str, float]) -> list[set[str]]:
-    """The files of each of ``count`` shards: each file in exactly one, the shards' measured times balanced."""
-    unmeasured = max(seconds.values(), default=UNMEASURED_S)
+def assign(
+    files: Iterable[str], count: int, seconds: Mapping[str, float], unmeasured: float | None = None
+) -> list[set[str]]:
+    """The files (or other items) of each of ``count`` shards: each in exactly one, their measured times balanced.
+
+    An item not measured weighs ``unmeasured`` (by default as much as the longest measured one).
+    """
+    if unmeasured is None:
+        unmeasured = max(seconds.values(), default=UNMEASURED_S)
     shards: list[set[str]] = [set() for _ in range(count)]
     loads = [0.0] * count
     for name in sorted(set(files), key=lambda f: (-seconds.get(f, unmeasured), f)):

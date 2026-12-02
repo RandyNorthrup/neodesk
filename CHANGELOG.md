@@ -161,7 +161,7 @@ All notable changes to NeoDesk are recorded here. The format follows
 ### Changed
 - CI runs on GitHub as parallel jobs within its time limit: the static gates, the native code, the tests in six
   shards of whole files balanced by measured time (`just test-shard K/N`), the coverage floor over every shard's data
-  together (`just coverage-report`), the red drills and the package check. Its container now has everything the tests
+  together (`just coverage-report`), the red drills in 24 shards (`just test-red-shard K/N`) and the package check. Its container now has everything the tests
   use (gvfs, Hyprland, wl-clipboard, wf-recorder, ffmpeg, Papirus, FUSE, the Windows 11 icon theme built from
   `packaging/win11-icons`), a skipped test fails the test run (`--forbid-skips`), and `just ci-local` runs every
   container job, or one, locally.
