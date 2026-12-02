@@ -689,6 +689,33 @@ at once (their move outside their own surface cannot be drawn by a GTK popover).
   harness polls the accessibility tree (`wait_title`) while the folder opens, which takes some of the program's main
   loop and a core: waiting on `stats` first measured 63 to 64 ms in three of four runs (one 105 ms) against 71 to
   92 ms with the polling, so the figures above include that load.
+
+  Then (release build of e6d08fe, 2026-12-01 21:20 onwards, marks along the path, `perf` on a build with symbols,
+  `GSK_DEBUG=shaders`): five fresh runs gave 72.2 to 96.0 ms. Of a typical 82 ms first screen: 7.5 ms the window
+  following the move, 22 ms making the 19 rows (our setup 7 ms and binding 3.5 ms of it), 22 ms styling and layout,
+  30 ms drawing, of which 15 ms was Mesa making two GL programs (`gsk_gl_pipeline_load_program`). Fixed:
+  - Details' Date modified, Type and Size had Files' 0.6 opacity as a CSS opacity on labels that draw their text three
+    times (the text-bounds workaround's faint shadows), so each cell was drawn offscreen and blended back: 57
+    offscreen passes per frame and one of the two programs (convert). The 0.6 is now in the text's colour; screenshots
+    of Details (Compact and Small, scale 1 and 2) differ only at a few glyph-edge pixels.
+  - The other program was the border drawn under a rounded cut: the first row's (or tile's) keyboard focus ring.
+    `icons::draw_ahead` (the labelled workaround) draws that ring ahead too; no program is made in a folder's first
+    frame any more, in Details or Grid.
+  - The listing's worker read on (a core for some 250 ms) while the first rows were made and drawn, and on two cores
+    the first frame's layout took 22 to 24 ms instead of 12 to 13 whenever they shared one. It waits for the first
+    screen's frame now; the rest was merged in only after it anyway.
+  - The timing test asks for the accessibility tree only after the listing is measured (ten runs each on one build:
+    41.6 to 63.4 ms with the polling, 40.4 to 46.3 ms without; complete 0.59 to 0.65 s against 0.45 to 0.47 s), then
+    checks there that the folder's window and its first row are shown. `first_ms` is unchanged.
+
+  After (release build of 7d2f661, ten fresh runs each, load 1.04 to 1.54): first screen in Details 39.3 to 61.6 ms
+  (nine of ten 39 to 42 ms; complete 0.45 to 0.51 s), in Grid 33.1 to 47.5 ms (complete 0.31 to 0.33 s); Super+E p95
+  30.5, 34.3 and 42.9 ms (three runs of 50 presses); search's first results 27.1, 27.5 and 31.3 ms. What is left of a
+  Details first screen (about 40 ms): 7.5 ms of the window following the move (breadcrumbs made again, the tab's
+  tooltip), 10 to 11 ms making the rows, 12 to 13 ms styling and layout, 9 ms drawing. One caveat of every release
+  figure here: run from `target/release`, File Explorer finds its own icons only where the package installs them
+  (`icons::asset_folders`), so the toolbar, breadcrumbs and sidebar draw GTK's missing-image icon in those runs; the
+  installed program draws the real ones (not measured: the tests never run the installed program).
 - The file icons' contrast on light: decided by the owner (2026-11-29): Windows' own colours are accepted; the strict
   expected failure is replaced by `test_file_icons_are_the_large_drawings_at_every_size` (the list draws the theme's
   largest drawings at every size, as Windows does).

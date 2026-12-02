@@ -232,6 +232,12 @@ All notable changes to NeoDesk are recorded here. The format follows
   A window opened while the newest tabs are still on their way to the disk opens those, not the file's older ones.
 - File Explorer's Grid timing test opened its folder in Details (Ctrl+Shift+4 on Home changes no folder's layout);
   it opens it in Grid now and checks that it is shown in Grid.
+- File Explorer: a 10 000-item folder's first screen in Details is drawn in about 40 ms (39 to 62 ms over ten runs;
+  it was 72 to 96 ms, budget 100). Details' dimmed columns take their opacity in the text's colour, so GTK no longer
+  draws each of their cells offscreen; the items' focus ring is drawn ahead with the folder pictures, so a folder's
+  first frame makes no GL program; and the listing's worker waits for the first screen to be drawn before reading
+  the rest, instead of taking a core from it. The timing test asks for the accessibility tree only once the listing is
+  measured (it polled it inside the timed interval); the program's own figure and the budgets are unchanged.
 - The desktop no longer stops when a monitor changes as it starts.
 - Settings' idle timer turned a lit screen off on waking (Hyprland reads `dpms("on")` as a toggle).
 - A surface opened more than 15 s after the last no longer compiles GTK's programs in its first frame.
