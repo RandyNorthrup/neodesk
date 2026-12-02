@@ -665,16 +665,16 @@ mod tests {
     /// The probe thumbnailer (`examples/sandbox_probe.rs`), which `cargo test` builds with the tests, beside them.
     #[cfg(target_arch = "x86_64")]
     fn probe() -> PathBuf {
-        // target/<profile>/deps/<this test program> and target/<profile>/examples/sandbox_probe
+        // target/<profile>/examples/sandbox_probe, with this test program below target/<profile>: in deps/ (Cargo up
+        // to 1.99), or in build/<package>/<hash>/out/ (Cargo 1.100's build directory layout)
         let tests = std::env::current_exe().expect("the test program");
-        let profile = tests.parent().and_then(Path::parent).expect("the target's profile folder");
-        let probe = profile.join("examples").join("sandbox_probe");
-        assert!(
-            probe.is_file(),
-            "{} is not built (`cargo test` builds the examples; `--lib` does not)",
-            probe.display()
-        );
-        probe
+        let probe = tests.ancestors().map(|folder| folder.join("examples").join("sandbox_probe")).find(|p| p.is_file());
+        probe.unwrap_or_else(|| {
+            panic!(
+                "no examples/sandbox_probe above {} (`cargo test` builds the examples; `--lib` does not)",
+                tests.display()
+            )
+        })
     }
 
     /// A real run in bubblewrap of a thumbnailer that makes the calls gnome-desktop's filter refuses

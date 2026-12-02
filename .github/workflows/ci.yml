@@ -54,6 +54,15 @@ jobs:
         run: |
           uv venv --system-site-packages .venv
           uv sync --locked --no-install-package pygobject --no-install-package pycairo --no-install-package dbus-python
+      - name: Bubblewrap builds a sandbox here
+        # glycin decodes every image in one, and File Explorer runs thumbnailers in one: if this container cannot
+        # build it, say why here instead of in a dozen image and thumbnail tests.
+        shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
+        run: |
+          echo "kernel.apparmor_restrict_unprivileged_userns: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>&1)"
+          echo "user.max_user_namespaces: $(cat /proc/sys/user/max_user_namespaces 2>&1)"
+          bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --dev /dev --tmpfs /tmp \
+            --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin /usr/bin/true
       - name: Quality gates
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
         run: just quality
