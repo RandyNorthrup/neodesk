@@ -90,7 +90,7 @@ test-red: _tmpdir
     {{scope}} {{venv}}/python tests/red/drills.py
 
 # The native code: formatted, clippy (pedantic, warnings as errors) and its tests.
-rust:
+rust: _tmpdir
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     {{scope}} cargo test --workspace --locked

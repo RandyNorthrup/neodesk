@@ -3,7 +3,7 @@ pkgname=neodesk
 pkgver=0.1.0.dev0
 pkgrel=1
 pkgdesc="Glass desktop components for Hyprland: Arc Burst dock, launcher, file indexer and Settings"
-arch=('any')
+arch=('x86_64') # the native programs are built for the machine; the Python package alone would be 'any'
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
 # Typelibs and libraries NeoDesk loads itself: GTK's own (graphene, gdk-pixbuf2, pango) by GObject introspection,
