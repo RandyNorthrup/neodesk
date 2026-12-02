@@ -265,6 +265,34 @@ def bar_command(implementation: str) -> list[str]:
     return [sys.executable, "-m", "neodesk.cli", "bar"]
 
 
+UNSHARE = "/usr/bin/unshare"
+MS_BIND = 4096  # <sys/mount.h>
+PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL = 47, 4  # <linux/prctl.h>
+# Run in the bar's new namespaces: argv[1] bound over the kernel's power supplies, then the bar itself (exec: the same
+# process). The user keeps its own uid there (mapped to root, its D-Bus sign-in would not match its uid on the buses),
+# so it keeps the namespace's capabilities only through exec as ambient ones (unshare --keep-caps): enough for
+# mount(2), and dropped before the bar starts.
+BIND_POWER_SUPPLY = f"""
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.mount(sys.argv[1].encode(), b"/sys/class/power_supply", None, {MS_BIND}, None):
+    raise OSError(ctypes.get_errno(), "binding the power supplies")
+if libc.prctl({PR_CAP_AMBIENT}, {PR_CAP_AMBIENT_CLEAR_ALL}, 0, 0, 0):
+    raise OSError(ctypes.get_errno(), "dropping the capabilities")
+os.execv(sys.argv[2], sys.argv[2:])
+"""
+
+
+def seeing_power_supply(folder: Path, command: list[str]) -> list[str]:
+    """``command`` (absolute) run where the kernel's power supplies are ``folder``, in a mount namespace of its own.
+
+    The bar shows a battery only where ``/sys/class/power_supply`` lists one: a scenario with a battery brings its own,
+    rather than depending on the machine having one (a CI runner has none) or on the state of the one it has.
+    """
+    bind = [sys.executable, "-c", BIND_POWER_SUPPLY, str(folder)]
+    return [UNSHARE, "--user", "--map-current-user", "--keep-caps", "--mount", "--", *bind, *command]
+
+
 @contextlib.contextmanager
 def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the bar's
     implementation: str,
@@ -275,12 +303,14 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
     env: dict[str, str] | None = None,
     before: Callable[[Session], subprocess.Popen[bytes] | None] | None = None,
     fakes: tuple[str, ...] = (),
+    power_supply: Path | None = None,
 ) -> Iterator[Drive]:
     """The bar of ``implementation`` on a fresh headless Sway, with ``[bar]`` ``config`` and Hyprland's ``answers``.
 
     ``env`` gives the buses (system and session, from dbusmock); without them the services are missing. ``before``
     prepares the session before the bar starts (a private PipeWire in its runtime folder) and returns the process to end
     with it, if any. ``fakes`` are programs found on PATH that do nothing (what the bar starts is recorded either way).
+    ``power_supply`` is the folder the bar sees as the kernel's power supplies (``seeing_power_supply``).
     """
     home = tmp_path / "home"
     (home / ".config" / "neodesk").mkdir(parents=True)
@@ -332,7 +362,10 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
         # A keyboard for the whole session, as a person has one: each wtype adds and removes a virtual keyboard, and
         # without one left the seat would lose its keyboard, and the window its focus, after every key.
         helpers.append(subprocess.Popen([WTYPE, "-s", str(KEYBOARD_HOLD_MS)], env=full))  # noqa: S603
-        process = subprocess.Popen(bar_command(implementation), env=full, text=True)  # noqa: S603
+        command = bar_command(implementation)
+        if power_supply is not None:
+            command = seeing_power_supply(power_supply, command)
+        process = subprocess.Popen(command, env=full, text=True)  # noqa: S603
         drive = Drive(implementation, session, home, process, hyprland, full, mouse, helpers)
         try:
             assert wait(lambda: drive.shot().pixel(1, 1) == BAR_LEFT_EDGE, START_S), "the bar did not show"
