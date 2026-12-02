@@ -649,6 +649,10 @@ at once (their move outside their own surface cannot be drawn by a GTK popover).
 ## Phase 1's own checks still open
 
 - AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.
+  Measured 2026-12-01 on the installed release program (`NEODESK_EXPLORER=/usr/bin/neodesk-explorer`, 44d5f8f's
+  package, load 1.15 to 1.57), all over budget: Super+E to a drawn window p95 104.8 ms over 50 presses (budget 50);
+  10 000 items' first screen 112.1 ms in Details and 119.7 ms in Grid (budget 100; complete 577 and 608 ms, within 1 s);
+  search's first results 59.6 ms (budget 50). Being profiled for their causes.
 - The file icons' contrast on light: decided by the owner (2026-11-29): Windows' own colours are accepted; the strict
   expected failure is replaced by `test_file_icons_are_the_large_drawings_at_every_size` (the list draws the theme's
   largest drawings at every size, as Windows does).
