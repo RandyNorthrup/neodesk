@@ -408,7 +408,9 @@ def test_settings_fit_a_narrow_window(tmp_path: Path, page: str) -> None:
         open_settings(explorer)
         go_page(explorer, page)
         explorer.shell.resize_screen(*NARROW)  # narrowed while shown, as a window tiled beside another is
-        assert explorer.wait(lambda: Screen(explorer).one("explorer-settings").w <= NARROW[0])
+        assert explorer.wait(
+            lambda: bool(boxes := Screen(explorer).many("explorer-settings")) and boxes[0].w <= NARROW[0]
+        )
         time.sleep(SCROLL_ENDS_S)
         s = Screen(explorer)
         width = s.one("explorer-settings").w

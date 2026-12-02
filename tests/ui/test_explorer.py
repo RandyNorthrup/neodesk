@@ -851,8 +851,8 @@ def test_core_actions_work_from_the_keyboard(tmp_path: Path) -> None:
         assert explorer.wait(lambda: not any(t.endswith("Properties") for t in explorer.titles()))
 
 
-KEY_ROUNDS = 24
-KEY_STEP_S = 0.004  # the key lands across the removal of the focused row and the frame after it
+KEY_ROUNDS = 36
+KEY_STEP_S = 0.003  # the key lands across the removal of the focused row and the frame after it
 
 
 def victims(home: Path) -> None:
@@ -868,7 +868,7 @@ def test_a_key_right_after_the_focused_item_goes_is_not_lost(tmp_path: Path) -> 
         for i in range(KEY_ROUNDS):
             select(explorer, f"victim{i:02}")
             (explorer.home / "Documents" / f"victim{i:02}.txt").unlink()
-            time.sleep(0.04 + i * KEY_STEP_S)  # changes are applied 50 ms after the first: 40 to 132 ms are swept
+            time.sleep(0.02 + i * KEY_STEP_S)  # changes are applied 50 ms after the first: 20 to 125 ms are swept
             explorer.key("l", "ctrl")  # once
             if not explorer.wait(explorer.address_bar_has_keys, 3.0):
                 lost.append(i)

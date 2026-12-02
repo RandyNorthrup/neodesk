@@ -365,6 +365,7 @@ def test_a_secured_network_asks_for_its_password_in_place(implementation: str, t
         type_into(shell, "Password for Cafe Secure", "short")
         assert wait_for(lambda: node(shell, "a Wi-Fi password has 8 to 63 characters", ("label",)) is not None)
         assert shell.act_after("Cafe Secure", "Connect")
+        assert wait_for(lambda: node(shell, "Password for Cafe Secure") is not None), "Connect asks again"
         type_into(shell, "Password for Cafe Secure", "correct horse")
 
         def added() -> list[tuple[str, list[str]]]:

@@ -331,10 +331,11 @@ impl Settings {
     /// Whether Settings is open or opening, and on which page, counting a page asked for and still being read
     /// (requests in a row answer as the Python window's did, which showed each page before it answered).
     fn asked(&self) -> (bool, String) {
-        match self.inner.pending.borrow().as_ref() {
-            Some(pending) => (self.is_open() || pending.present, pending.page.clone()),
-            None => (self.is_open(), self.current()),
-        }
+        asked_state(
+            self.is_open(),
+            self.current(),
+            self.inner.pending.borrow().as_ref().map(|p| (p.present, p.page.as_str())),
+        )
     }
 
     /// Show `text` on the page on show (an operation that finished later).
@@ -455,5 +456,26 @@ impl Settings {
         });
         self.inner.questions.borrow_mut().insert(id, Rc::clone(&question));
         self.inner.prompt.ask(question);
+    }
+}
+
+/// Pure helper for [`Settings::asked`]: while a page is still reading to open Settings (`present == true`),
+/// a follow-up request sees Settings as open on that pending page.
+fn asked_state(is_open: bool, current: String, pending: Option<(bool, &str)>) -> (bool, String) {
+    match pending {
+        Some((present, page)) => (is_open || present, page.to_owned()),
+        None => (is_open, current),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asked_state;
+
+    #[test]
+    fn pending_open_counts_as_open_for_follow_up_requests() {
+        assert_eq!(asked_state(false, "appearance".to_owned(), Some((true, "dock"))), (true, "dock".to_owned()));
+        assert_eq!(asked_state(false, "appearance".to_owned(), Some((false, "dock"))), (false, "dock".to_owned()));
+        assert_eq!(asked_state(true, "appearance".to_owned(), None), (true, "appearance".to_owned()));
     }
 }

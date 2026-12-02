@@ -307,6 +307,7 @@ class Viewer:
         self.picture.zoom = None
         self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
         self.picture.queue_resize()
+        self.update_zoom_label()
 
     def set_zoom(self, wanted: float, anchor: tuple[float, float] | None = None) -> None:
         """Draw the picture at ``wanted`` (clamped), keeping the point at ``anchor`` (default: the centre) still."""

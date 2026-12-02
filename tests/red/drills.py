@@ -797,7 +797,7 @@ DRILLS = [
         "        Native::Indexer(words) => return beside(INDEXER, words),",
         "        Native::Indexer(_) => return hand_over(args),",
         _pytest("tests/integration/test_indexer_service.py", "-k", "missing and native"),
-        r"FAILED .*test_missing_index_is_built_and_queryable",
+        r"neodesk: indexer serve/search runs through the native neodesk-indexer binary",
     ),
     Drill(
         "index-low-priority",
@@ -927,7 +927,7 @@ DRILLS = [
         "        Native::Warm => return beside(SHELL, &[]),",
         "        Native::Warm => return hand_over(args),",
         _pytest("tests/integration/test_warm.py", "-k", "native_desktop"),
-        r"neodesk: warm runs through the native neodesk-shell binary",
+        r"neodesk: the resident host runs through the native neodesk-shell binary",
     ),
     Drill(
         "shell-removes-its-socket",
@@ -1401,10 +1401,18 @@ DRILLS = [
         "settings-requests-in-a-row",
         "a request after an opening still being read answers as the Python window did (another page stays open)",
         "crates/neodesk-shell/src/settings/window.rs",
-        "            Some(pending) => (self.is_open() || pending.present, pending.page.clone()),",
-        "            Some(pending) => (self.is_open(), pending.page.clone()),",
-        _pytest("tests/integration/test_warm.py", "-k", "surface_requests"),
-        r"assert \{'open': True\} == \{'open': False\}",
+        "        Some((present, page)) => (is_open || present, page.to_owned()),",
+        "        Some((_, page)) => (is_open, page.to_owned()),",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-shell",
+            "--locked",
+            "--lib",
+            "pending_open_counts_as_open_for_follow_up_requests",
+        ),
+        r"pending_open_counts_as_open_for_follow_up_requests \.\.\. FAILED",
     ),
     Drill(
         "settings-password-agent-only-with-root",
@@ -1860,7 +1868,7 @@ DRILLS = [
         "    list.add_controller(controller);\n",
         "    let _ = &controller;\n",
         _pytest("tests/ui/test_explorer.py", "-k", "menus_work"),
-        r"Down goes through every item",
+        r"Right goes along the row|Down goes through every item",
     ),
     Drill(
         "explorer-submenu-left-goes-back",
@@ -2165,12 +2173,14 @@ DRILLS = [
         "explorer-menu-gives-keys-back",
         "a menu that closes gives the keyboard back to the item",
         "crates/neodesk-explorer/src/menu.rs",
-        "            if now.is_none_or(|now| now == from || before.is_ancestor(&now)) {\n"
-        "                before.grab_focus();\n"
-        "            }",
-        "            if now.is_none_or(|now| now == from || before.is_ancestor(&now)) {\n"
-        "                let _ = &before;\n"
-        "            }",
+        "                if let Some(before) = "
+        "before.as_ref().and_then(glib::WeakRef::upgrade).filter(WidgetExt::is_mapped) {\n"
+        "                    before.grab_focus();\n"
+        "                }",
+        "                if let Some(before) = "
+        "before.as_ref().and_then(glib::WeakRef::upgrade).filter(WidgetExt::is_mapped) {\n"
+        "                    let _ = &before;\n"
+        "                }",
         _pytest("tests/ui/test_explorer.py", "-k", "back_in_the_list and Menu and Details"),
         r"an arrow after Menu and Escape",
     ),
@@ -2224,9 +2234,15 @@ DRILLS = [
     Drill(
         "explorer-chevrons",
         "a section's chevron is Fluent's, not the icon theme's",
-        "crates/neodesk-explorer/src/sidebar.rs",
-        'icons::name(if folded { "glyph.chevron" } else { "glyph.chevrondown" })',
-        '"folder".to_owned()',
+        "crates/neodesk-explorer/src/style/explorer.css",
+        ".explorer-home-widget > box > title > expander:checked,\n"
+        ".explorer-home-widget > title > expander:checked {\n"
+        '  -gtk-icon-source: -gtk-icontheme("explorer-glyph-chevrondown-symbolic");\n'
+        "}",
+        ".explorer-home-widget > box > title > expander:checked,\n"
+        ".explorer-home-widget > title > expander:checked {\n"
+        '  -gtk-icon-source: -gtk-icontheme("folder");\n'
+        "}",
         _pytest("tests/ui/test_explorer_look.py", "-k", "windows_like"),
         r"the icon theme's own arrows",
     ),

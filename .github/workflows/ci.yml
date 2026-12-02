@@ -14,6 +14,7 @@ concurrency:
 
 env:
   PYGOBJECT_STUB_CONFIG: Gtk4,Gdk4
+  CONTAINER_IMAGE: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
   # Everything the gates and the tests use, installed in every container job (one list: a test that needs a program
   # finds it whichever shard it lands in). Beyond the build and the gates' tools: Sway and grim (the headless test
   # compositor and its screenshots), wtype, D-Bus, gnome-keyring and libsecret (the password agent), PipeWire and
@@ -88,46 +89,56 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    container:
-      image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
-      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - name: Install system dependencies
-        run: |
-          # shellcheck disable=SC2086 # the list is words, one package each
-          pacman -Syu --noconfirm --needed $PACKAGES
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Prepare the container
-        run: packaging/ci-prepare.sh
-      - name: File Explorer's file icons
-        run: packaging/win11-icons/install-in-ci.sh
-      - name: Bubblewrap builds a sandbox here
-        # glycin decodes every image in one, and File Explorer runs thumbnailers in one: if this container cannot
-        # build it, say why here instead of in a dozen image and thumbnail tests.
-        shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
-        run: |
-          echo "kernel.apparmor_restrict_unprivileged_userns: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>&1)"
-          echo "user.max_user_namespaces: $(cat /proc/sys/user/max_user_namespaces 2>&1)"
-          bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --proc /proc --dev /dev --tmpfs /tmp \
-            --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin /usr/bin/true
+      - name: Allow unprivileged user-namespace mounts on Ubuntu runners
+        # Ubuntu 24.04 AppArmor blocks mount(2) inside unprivileged user namespaces even inside --security-opt
+        # apparmor=unconfined containers unless this host sysctl is relaxed; File Explorer's FUSE USB-stick and
+        # cross-drive tests mount private filesystems inside their own user namespaces.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Tests (one shard, non-GPU on GitHub-hosted runners)
-        shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: |
-          if [ ! -e /dev/dri/renderD128 ]; then
-            echo "Note: no /dev/dri/renderD128 on this runner — omitting @pytest.mark.gpu tests (run locally via just quality)."
-            just test-shard "$SHARD/$SHARDS" -m "not gpu"
-          else
-            just test-shard "$SHARD/$SHARDS"
-          fi
+          docker run --rm \
+            --security-opt seccomp=unconfined \
+            --security-opt apparmor=unconfined \
+            --security-opt systempaths=unconfined \
+            --device /dev/fuse \
+            -e HOST_IDS="$(id -u):$(id -g)" \
+            -e PACKAGES \
+            -e PYGOBJECT_STUB_CONFIG \
+            -e SHARD \
+            -e SHARDS \
+            -e GITHUB_WORKSPACE=/__w/neodesk/neodesk \
+            -v "$GITHUB_WORKSPACE:/__w/neodesk/neodesk" \
+            -w /__w/neodesk/neodesk \
+            "$CONTAINER_IMAGE" \
+            bash -euo pipefail -c '
+              trap "chown -R $HOST_IDS /__w/neodesk/neodesk" EXIT
+              # shellcheck disable=SC2086 # the list is words, one package each
+              pacman -Syu --noconfirm --needed $PACKAGES
+              packaging/ci-prepare.sh
+              packaging/win11-icons/install-in-ci.sh
+              runuser -u tester -- env HOME=/home/tester \
+                bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --proc /proc --dev /dev --tmpfs /tmp \
+                  --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin /usr/bin/true
+              if [ ! -e /dev/dri/renderD128 ]; then
+                echo "Note: no /dev/dri/renderD128 on this runner — omitting @pytest.mark.gpu tests (run locally via just quality)."
+                runuser -u tester -- env HOME=/home/tester PYGOBJECT_STUB_CONFIG="$PYGOBJECT_STUB_CONFIG" \
+                  just test-shard "$SHARD/$SHARDS" -m "not gpu"
+              else
+                runuser -u tester -- env HOME=/home/tester PYGOBJECT_STUB_CONFIG="$PYGOBJECT_STUB_CONFIG" \
+                  just test-shard "$SHARD/$SHARDS"
+              fi
+            '
       - name: Keep the shard's coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -168,38 +179,51 @@ jobs:
     # The longest drill alone (the Settings pictures, taken three times: baseline, defect, restored) takes about 40
     # minutes on the owner's machine; a drill is never split.
     timeout-minutes: 60
-    container:
-      image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
-      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     steps:
-      - name: Install system dependencies
-        run: |
-          # shellcheck disable=SC2086 # the list is words, one package each
-          pacman -Syu --noconfirm --needed $PACKAGES
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Prepare the container
-        run: packaging/ci-prepare.sh
-      - name: File Explorer's file icons
-        run: packaging/win11-icons/install-in-ci.sh
+      - name: Allow unprivileged user-namespace mounts on Ubuntu runners
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Red drills (one shard, non-GPU on GitHub-hosted runners)
-        shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: |
-          if [ ! -e /dev/dri/renderD128 ]; then
-            echo "Note: no /dev/dri/renderD128 on this runner — omitting GPU-only red drills (run locally via just test-red)."
-            just test-red-shard "$SHARD/$SHARDS" --no-gpu
-          else
-            just test-red-shard "$SHARD/$SHARDS"
-          fi
+          docker run --rm \
+            --security-opt seccomp=unconfined \
+            --security-opt apparmor=unconfined \
+            --security-opt systempaths=unconfined \
+            --device /dev/fuse \
+            -e HOST_IDS="$(id -u):$(id -g)" \
+            -e PACKAGES \
+            -e PYGOBJECT_STUB_CONFIG \
+            -e SHARD \
+            -e SHARDS \
+            -e GITHUB_WORKSPACE=/__w/neodesk/neodesk \
+            -v "$GITHUB_WORKSPACE:/__w/neodesk/neodesk" \
+            -w /__w/neodesk/neodesk \
+            "$CONTAINER_IMAGE" \
+            bash -euo pipefail -c '
+              trap "chown -R $HOST_IDS /__w/neodesk/neodesk" EXIT
+              # shellcheck disable=SC2086 # the list is words, one package each
+              pacman -Syu --noconfirm --needed $PACKAGES
+              packaging/ci-prepare.sh
+              packaging/win11-icons/install-in-ci.sh
+              if [ ! -e /dev/dri/renderD128 ]; then
+                echo "Note: no /dev/dri/renderD128 on this runner — omitting GPU-only red drills (run locally via just test-red)."
+                runuser -u tester -- env HOME=/home/tester PYGOBJECT_STUB_CONFIG="$PYGOBJECT_STUB_CONFIG" \
+                  just test-red-shard "$SHARD/$SHARDS" --no-gpu
+              else
+                runuser -u tester -- env HOME=/home/tester PYGOBJECT_STUB_CONFIG="$PYGOBJECT_STUB_CONFIG" \
+                  just test-red-shard "$SHARD/$SHARDS"
+              fi
+            '
 
   package:
     runs-on: ubuntu-latest
