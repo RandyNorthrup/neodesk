@@ -16,6 +16,7 @@ from tests import idle
 from tests.ui import explorer_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import wait_title
+from tests.ui.test_explorer_views import config
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
@@ -25,6 +26,9 @@ KEY_TO_WINDOW_MS = 50.0  # AC-FILES-1-1, p95
 FILES = 10_000
 FIRST_SCREEN_MS = 100.0  # AC-FILES-1-2
 COMPLETE_MS = 1000.0
+# Settings, Layout: folders open in Grid. Ctrl+Shift+4 pressed on Home changes no folder's layout (each folder keeps
+# its own, VIEW-09), so the Grid figure was once measured in Details.
+GRID_BY_DEFAULT = '[explorer]\ndefault_layout = "grid"\n'
 
 
 def figure(stats: dict[str, object], part: str, name: str) -> float:
@@ -86,13 +90,25 @@ def open_many(explorer: Explorer) -> tuple[float, float]:
     return figure(stats, "listing", "first_ms"), figure(stats, "listing", "complete_ms")
 
 
+def many_in(layout: str) -> Callable[[Path], None]:
+    """The 10 000-item folder, in a home whose folders open in ``layout``."""
+
+    def prepare(home: Path) -> None:
+        many(home)
+        if layout == "Grid":
+            config(GRID_BY_DEFAULT)(home)
+
+    return prepare
+
+
 @pytest.mark.parametrize("layout", ["Details", "Grid"])
 def test_ten_thousand_files_show_within_100_ms_and_complete_within_a_second(tmp_path: Path, layout: str) -> None:
-    with running(tmp_path, prepare=many, gpu=True) as explorer:
+    with running(tmp_path, prepare=many_in(layout), gpu=True) as explorer:
         idle.require_idle(f"a 10 000-item folder's first screen in {layout}")
-        if layout == "Grid":
-            explorer.key("4", "ctrl-shift")  # Files' Ctrl+Shift+4: Grid; the tab keeps it for the next folder
         first, complete = open_many(explorer)
+        tiles = explorer.stats()["grid_tiles"]
+        assert isinstance(tiles, int)
+        assert (tiles > 0) == (layout == "Grid"), f"{tiles} Grid tiles shown: the folder is not in {layout}"
         load = idle.load()
         print(f"{FILES} items in {layout}: first screen {first:.1f} ms, complete {complete:.1f} ms, load {load:.2f}")
         assert first <= FIRST_SCREEN_MS, f"first screen after {first:.1f} ms (load {load:.2f})"
