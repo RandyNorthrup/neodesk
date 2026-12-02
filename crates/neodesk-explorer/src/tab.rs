@@ -1194,11 +1194,19 @@ impl Tab {
         let worker_folder = folder.uri().to_string();
         let first = self.screenful();
         let worker_cancel = cancellable.clone();
+        // After the first screenful the worker waits until it is drawn (or the listing is dropped): reading on meanwhile
+        // took a core's share from the frame being made, on a machine of two cores (and the rest is merged in only
+        // after that frame anyway).
+        let (resume, first_drawn) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             let folder = gio::File::for_uri(&worker_folder);
             let chunks = sender.clone();
+            let mut waited = false;
             let result = listing::list(&folder, &worker_cancel, first, |chunk| {
                 let _ = chunks.unbounded_send(Ok(chunk)); // the tab moved on: nobody is listening
+                if !std::mem::replace(&mut waited, true) {
+                    let _ = first_drawn.recv(); // drawn, or the listing was dropped
+                }
             });
             if let Err(err) = result {
                 let _ = sender.unbounded_send(Err(err));
@@ -1227,6 +1235,7 @@ impl Tab {
                             let drawn = tab.next_frame();
                             drop(tab);
                             let _ = drawn.await; // a cancelled wait only means the tab went
+                            let _ = resume.send(()); // the worker may have finished already
                         }
                     }
                     Err(ListError::Cancelled) => return,
