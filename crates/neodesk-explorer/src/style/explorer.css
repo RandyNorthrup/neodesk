@@ -756,10 +756,15 @@ window.explorer popover.explorer-sidebar-flyout > contents {
   padding-right: 0;
 }
 
+/* Files' ItemSizeTextBlock Opacity, given to the text's colour: a label draws its text three times (the faint shadows
+   of the workaround above), and an opacity over those overlapping texts made GTK draw each cell offscreen and blend it
+   back (57 offscreen passes in a screenful of rows, and a GL program made for it in a folder's first frame). Over one
+   text an opacity and a colour that has it are the same drawing (screenshots differ only at a few glyph edges, by
+   the offscreen's own blending; the columns' mean brightness is unchanged). */
 .explorer-detail-cell {
   margin: var(--details-size-padding);
   font-size: var(--details-name-font-size-scaled);
-  opacity: var(--details-column-opacity);
+  color: alpha(currentColor, var(--details-column-opacity));
 }
 
 .explorer-grid-picture {
