@@ -56,6 +56,23 @@ def ops_built() -> None:
     )
 
 
+@pytest.fixture(scope="session")
+def release_ops_built() -> Path:
+    """``cargo build --release`` of the driver, for the timings: the engine as it ships (the package builds release).
+
+    The copy-speed check once timed the debug build, whose per-item location handling is many times slower than the
+    shipped engine's: a 5 000-file selection took 3 times ``cp -r`` there and 1.2 times in release.
+    """
+    subprocess.run(
+        ["cargo", "build", "--locked", "--release", "-p", "neodesk-explorer-core", "--example", "ops"],  # noqa: S607 - cargo, from PATH
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        timeout=BUILD_TIMEOUT_S,
+    )
+    return cargo_target.release() / "examples" / "ops"
+
+
 def events(text: str) -> list[Event]:
     """The driver's JSON lines."""
     return [json.loads(line) for line in text.splitlines() if line.startswith("{")]

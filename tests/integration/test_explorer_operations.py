@@ -22,10 +22,10 @@ import pytest
 
 from tests import idle, sandbox
 from tests.integration import explorer_ops
-from tests.integration.explorer_ops import last, ops_built, run_ops, temporaries
+from tests.integration.explorer_ops import last, ops_built, release_ops_built, run_ops, temporaries
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("ops_built")]
-__all__ = ["ops_built"]
+__all__ = ["ops_built", "release_ops_built"]
 
 TREE_FILES = 5000
 TREE_FOLDERS = 20
@@ -314,15 +314,15 @@ def _timed(argv: list[str]) -> float:
     return took
 
 
-def _against_cp(sources: list[Path], scratch: Path) -> tuple[float, float]:
-    """The engine's time and ``cp -r``'s for copying ``sources``: the best of three, taken in turn."""
+def _against_cp(engine: Path, sources: list[Path], scratch: Path) -> tuple[float, float]:
+    """The ``engine``'s time and ``cp -r``'s for copying ``sources``: the best of three, taken in turn."""
     ours: list[float] = []
     cps: list[float] = []
     paths = [str(p) for p in sources]
     for _ in range(3):
         for times, argv in (
             (cps, ["/usr/bin/cp", "-r", *paths, str(scratch)]),
-            (ours, [str(explorer_ops.OPS), "copy", *paths, "--to", str(scratch)]),
+            (ours, [str(engine), "copy", *paths, "--to", str(scratch)]),
         ):
             scratch.mkdir()
             times.append(_timed(argv))
@@ -331,7 +331,10 @@ def _against_cp(sources: list[Path], scratch: Path) -> tuple[float, float]:
 
 
 @pytest.mark.parametrize("shape", ["a folder", "a selection of files"])
-def test_copying_small_files_is_close_to_cp(tree: tuple[Path, int], tmp_path: Path, shape: str) -> None:
+def test_copying_small_files_is_close_to_cp(
+    tree: tuple[Path, int], tmp_path: Path, shape: str, release_ops_built: Path
+) -> None:
+    """The engine as it ships (release) against ``cp -r``."""
     idle.require_idle("the copy engine's speed")
     source, _ = tree
     sources = [source]
@@ -341,7 +344,7 @@ def test_copying_small_files_is_close_to_cp(tree: tuple[Path, int], tmp_path: Pa
         for i in range(TREE_FILES):
             (flat / f"file-{i:05}.txt").write_bytes(b"x" * SMALL_BYTES)
         sources = sorted(flat.iterdir())
-    ours_s, cp_s = _against_cp(sources, tmp_path / "out")
+    ours_s, cp_s = _against_cp(release_ops_built, sources, tmp_path / "out")
     sys.stdout.write(
         f"copying {shape}: {ours_s:.3f} s, cp -r {cp_s:.3f} s, {ours_s / cp_s:.2f}x, load {idle.load():.2f}\n"
     )
