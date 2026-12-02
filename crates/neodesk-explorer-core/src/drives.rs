@@ -413,6 +413,13 @@ fn kind_of(drive: Option<&gio::Drive>, root: Option<&gio::File>) -> DriveKind {
     }
 }
 
+/// The system drive's id: its filesystem's UUID or, for a root that has none (an overlay as in a container, NFS, ZFS,
+/// a live system), where it is mounted from, as for any other drive without one. Without an id it took no letter: it
+/// was "Local Disk", not "Local Disk (C:)", and `C:\` typed in the address bar led nowhere.
+fn system_id(uuid: Option<&str>, root_uri: &str) -> Option<DriveId> {
+    uuid.and_then(DriveId::filesystem).or_else(|| DriveId::location(root_uri))
+}
+
 /// Every drive present now, in Files' order (C: first, then by letter), each given its letter (the book is
 /// updated; save it after).
 #[must_use]
@@ -424,7 +431,7 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
     let root = gio::File::for_path("/");
     let root_device = device_at(&table, Path::new("/"));
     found.push(DriveInfo {
-        id: uuid_at.get(Path::new("/")).and_then(|u| DriveId::filesystem(u)),
+        id: system_id(uuid_at.get(Path::new("/")).map(String::as_str), &root.uri()),
         letter: None,
         // its filesystem's label, as Windows shows C:'s; "Local Disk" when it has none
         label: root_device.and_then(|d| labels().remove(&d)).unwrap_or_else(|| LOCAL_DISK.to_owned()),
@@ -533,14 +540,19 @@ mod tests {
         let drives = discover(&gio::VolumeMonitor::get(), &mut book);
         assert_eq!(drives[0].mount_point.as_deref(), Some(Path::new("/")));
         assert_eq!(drives[0].label, "Local Disk");
-        if drives[0].id.is_some() {
-            assert_eq!(drives[0].display_name(), "Local Disk (C:)");
-        }
+        assert_eq!(drives[0].display_name(), "Local Disk (C:)", "the system drive is C:, whatever its filesystem");
         book.save().unwrap();
         let again = LetterBook::at(dir.path().join("letters")).unwrap();
         assert_eq!(again.letters, book.letters, "letters survive the state file");
         assert!(usage(&gio::File::for_path("/")).is_some_and(|u| u.total > 0 && u.free <= u.total));
         assert_eq!(drive_of(&drives, Path::new("/etc/hosts")).map(|d| d.label.as_str()), Some("Local Disk"));
+    }
+
+    #[test]
+    fn a_root_without_a_filesystem_uuid_is_known_by_where_it_is_mounted_from() {
+        assert_eq!(system_id(Some("1234-ABCD"), "file:///"), DriveId::filesystem("1234-ABCD"));
+        assert_eq!(system_id(None, "file:///"), DriveId::location("file:///"), "an overlay root (a container)");
+        assert!(system_id(None, "file:///").is_some());
     }
 
     #[test]
