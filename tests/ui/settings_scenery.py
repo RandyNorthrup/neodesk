@@ -12,6 +12,8 @@ tools and the files.
   (``pw-dump`` answers from ``tests/fixtures/pipewire/dump.json``), mako's, ``systemctl``, ``pkill``, ``hyprctl``
   (Hyprland's answers from ``tests/fixtures/hyprland``) and ``nmcli``. Each records how it was called.
 * A stand-in Hyprland socket (``tests/ui/fake_hyprland.py``) for the desktop process's own compositor reading.
+* For the pictures (``tests/ui/settings_goldens.py``), its own copies of the machine's settings and lights that
+  Settings reads (``system_files``, bound over the machine's by ``tests/ui/private_system.py``), and its locale.
 * In the home: a ``hyprland.lua`` with a few bindings (NeoDesk writes its settings only beside an existing one) and
   mako's configuration.
 
@@ -133,6 +135,72 @@ def calls(tools: Path, name: str) -> list[list[str]]:
     return [line.split("\0")[:-1] for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+# The machine's own settings and lights Settings reads (tests/ui/private_system.py), as the owner's MacBook has them
+# (2026-12-02), where the goldens were taken: logind's power key and lid actions, UPower's critical action, the
+# wrong-password lockout, the time servers, one screen backlight and a keyboard backlight. CI's runners have other
+# settings and no lights.
+LOGIND = """[Login]
+HandleLidSwitch=suspend
+HandleLidSwitchExternalPower=suspend
+HandleLidSwitchDocked=ignore
+HandlePowerKey=ignore
+HandlePowerKeyLongPress=poweroff
+HoldoffTimeoutSec=0
+"""
+UPOWER_CONF = """[UPower]
+PercentageCritical=5.0
+TimeCritical=300
+AllowRiskyCriticalPowerAction=false
+CriticalPowerAction=Auto
+"""
+FAILLOCK = "deny = 10\n"
+TIMESYNCD = "[Time]\n"
+LIGHTS = {"backlight/acpi_video0": (60, 100), "leds/apple::kbd_backlight": (128, 255)}  # (brightness, maximum)
+# Drop-in folders: where the machine has one, an empty one is shown in its place.
+DROP_INS = ("/etc/systemd/logind.conf.d", "/etc/UPower/UPower.conf.d", "/etc/systemd/timesyncd.conf.d")
+LOCALE = "en_US.UTF-8"  # the owner's: a 12-hour clock
+# Settings lists the generated locales with `localectl list-locales`, which refuses to run where systemd is not process
+# 1 (a CI container): the scenery's own says the one locale generated, as the owner's machine has it.
+LOCALECTL = f"""#!/bin/sh
+[ "$1" = list-locales ] && echo {LOCALE} && exit 0
+echo "the test's localectl answers list-locales only" >&2
+exit 1
+"""
+
+
+def system_files(folder: Path) -> dict[str, Path]:
+    """The scenery's own copies of the machine's files Settings reads, made in ``folder``: machine path → copy."""
+    files = {
+        "/etc/systemd/logind.conf": LOGIND,
+        "/etc/UPower/UPower.conf": UPOWER_CONF,
+        "/etc/security/faillock.conf": FAILLOCK,
+        "/etc/systemd/timesyncd.conf": TIMESYNCD,
+        "/usr/bin/localectl": LOCALECTL,
+    }
+    binds: dict[str, Path] = {}
+    for target, text in files.items():
+        copy = folder / target.lstrip("/")
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(text, encoding="utf-8")
+        if text.startswith("#!"):
+            copy.chmod(0o755)
+        binds[target] = copy
+    for target in DROP_INS:
+        if Path(target).is_dir():
+            empty = folder / target.lstrip("/")
+            empty.mkdir(parents=True, exist_ok=True)
+            binds[target] = empty
+    for light, (level, top) in LIGHTS.items():
+        device = folder / "sys" / light
+        device.mkdir(parents=True)
+        (device / "brightness").write_text(f"{level}\n", encoding="utf-8")
+        (device / "actual_brightness").write_text(f"{level}\n", encoding="utf-8")
+        (device / "max_brightness").write_text(f"{top}\n", encoding="utf-8")
+    for kind in {light.split("/")[0] for light in LIGHTS}:
+        binds[f"/sys/class/{kind}"] = folder / "sys" / kind
+    return binds
+
+
 def prepare_home(home: Path) -> None:
     """The files Settings reads in the user's home."""
     (home / ".config" / "hypr").mkdir(parents=True, exist_ok=True)
@@ -238,6 +306,7 @@ class Scenery:
             "NEODESK_TEST_TOOLS": str(self.tools),
             "HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE,
             "GSETTINGS_BACKEND": "memory",
+            "LANG": LOCALE,  # not the machine's (a CI runner has none)
         }
 
     def mock(self, name: str, path: str) -> Any:  # noqa: ANN401 - dbus-python is untyped

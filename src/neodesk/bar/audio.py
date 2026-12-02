@@ -225,20 +225,9 @@ class Audio:
     def _connect(self) -> None:
         core: Core = _wp.Core.new(None, None, _client_properties())
         self._core, self._defaults, self._mixer = core, None, None
-        loaded: list[str] = []
-
-        def done(source: Core, result: object, name: str) -> None:
-            try:
-                source.load_component_finish(result)
-            except GLib.Error as error:
-                log.warning("audio: WirePlumber could not load %s: %s", name, error.message)
-                return
-            loaded.append(name)
-            if len(loaded) == len(MODULES) and source is self._core:
-                self._ready(source)
-
-        for name in MODULES:
-            core.load_component(name, "module", None, None, None, done, name)
+        # The plugins once connected: loading one waits for a connection, and holds its core until it has one. Asked
+        # before a connection that never came, it kept every failed core (and its open files) of every retry.
+        GObject.Object.connect(cast("GObject.Object", core), "connected", self._load_plugins)
         nodes = _wp.ObjectManager.new()
         interest = _wp.ObjectInterest.new_type(_wp.Node)
         interest.add_constraint(
@@ -257,6 +246,24 @@ class Audio:
         GObject.Object.connect(cast("GObject.Object", core), "disconnected", self._lost)  # a WpCore is a GObject
         if not core.connect():
             self._lost(core)
+
+    def _load_plugins(self, core: Core) -> None:
+        if core is not self._core:
+            return
+        loaded: list[str] = []
+
+        def done(source: Core, result: object, name: str) -> None:
+            try:
+                source.load_component_finish(result)
+            except GLib.Error as error:
+                log.warning("audio: WirePlumber could not load %s: %s", name, error.message)
+                return
+            loaded.append(name)
+            if len(loaded) == len(MODULES) and source is self._core:
+                self._ready(source)
+
+        for name in MODULES:
+            core.load_component(name, "module", None, None, None, done, name)
 
     def _ready(self, core: Core) -> None:
         defaults: Plugin | None = _wp.Plugin.find(core, DEFAULTS)

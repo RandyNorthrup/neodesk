@@ -34,6 +34,7 @@ from tests.ui.test_bar_outside_in import (
     open_item,
     rows,
 )
+from tests.unit.test_bar_sources import macbook
 
 pytestmark = pytest.mark.ui
 
@@ -259,12 +260,17 @@ def mocked_power(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, str]]:
 def test_the_open_power_flyout_follows_its_sources(
     implementation: str, tmp_path: Path, mocked_power: dict[str, str]
 ) -> None:
-    """battery_follow.py from outside: the open power flyout follows the battery, the power mode and keep awake."""
-    battery = text.battery(sources.battery())
-    if not battery:
-        pytest.skip("the battery item shows only on a machine with a battery, as Waybar's")
+    """battery_follow.py from outside: the open power flyout follows the battery, the power mode and keep awake.
+
+    The battery item shows only where the kernel lists a battery, as Waybar's: the bar is given one (the owner's
+    MacBook's, discharging), whatever the machine running the test has.
+    """
+    supply = tmp_path / "power_supply"
+    macbook(supply, "Discharging", 1_234_567)
+    battery = text.battery(sources.battery(supply))
+    assert battery == "On battery 68%"
     results: list[str] = []
-    with running_bar(implementation, tmp_path, env=mocked_power) as drive:
+    with running_bar(implementation, tmp_path, env=mocked_power, power_supply=supply) as drive:
         assert wait(lambda: drive.item(battery.split()[0]) is not None)
         reopen(drive, battery.split()[0])
         assert wait(lambda: marked(drive, "Balanced"))

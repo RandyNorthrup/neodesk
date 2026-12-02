@@ -41,7 +41,6 @@ BROWSE_S = 0.45  # browsing: the next tooltip shows after 60 ms, before the 500 
 QUIET_S = 0.8  # longer than browsing lasts after a tooltip hides
 BAR_HEIGHT = 30
 TOOLTIP_GAP = 4  # GTK 3's anchor padding: the tooltip hangs 4 px under the bar
-ITEM_PADDING = 10
 THUMBNAIL = (320, 200)
 TOOLTIP_FRAME = 11  # the glass's 9 px padding and 1 px border on each side, and the thumbnail's own 1 px border
 LONG_OUTPUT = (
@@ -179,12 +178,6 @@ def session_connection(drive: Drive) -> Gio.DBusConnection:
 
 def centre(node: dict[str, int]) -> tuple[float, float]:
     return node["x"] + node["width"] / 2, node["y"] + node["height"] / 2
-
-
-def bar_items(drive: Drive) -> dict[str, str]:
-    """What the bar's items say, left to right (the clock, then the right-hand items)."""
-    found = sorted((n for n in drive.find("button") if n["window"] == 0), key=lambda n: n["x"])
-    return {n["name"]: n["name"] for n in found}
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)

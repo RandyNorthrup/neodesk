@@ -25,7 +25,7 @@ import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GLib  # noqa: E402
 
-from tests.ui import native_bar  # noqa: E402
+from tests.ui import native_bar, private_system  # noqa: E402
 from tests.ui.harness import Session, headless_sway  # noqa: E402
 from tests.unit.test_bar_sources import FakeHyprland  # noqa: E402
 
@@ -265,6 +265,9 @@ def bar_command(implementation: str) -> list[str]:
     return [sys.executable, "-m", "neodesk.cli", "bar"]
 
 
+POWER_SUPPLY = "/sys/class/power_supply"  # the bar shows a battery only where the kernel lists one here
+
+
 @contextlib.contextmanager
 def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the bar's
     implementation: str,
@@ -275,12 +278,15 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
     env: dict[str, str] | None = None,
     before: Callable[[Session], subprocess.Popen[bytes] | None] | None = None,
     fakes: tuple[str, ...] = (),
+    power_supply: Path | None = None,
 ) -> Iterator[Drive]:
     """The bar of ``implementation`` on a fresh headless Sway, with ``[bar]`` ``config`` and Hyprland's ``answers``.
 
     ``env`` gives the buses (system and session, from dbusmock); without them the services are missing. ``before``
     prepares the session before the bar starts (a private PipeWire in its runtime folder) and returns the process to end
     with it, if any. ``fakes`` are programs found on PATH that do nothing (what the bar starts is recorded either way).
+    ``power_supply`` is the folder the bar sees as the kernel's power supplies (``private_system``): a scenario with
+    a battery brings its own, rather than depend on the machine having one (a CI runner has none) or on its state.
     """
     home = tmp_path / "home"
     (home / ".config" / "neodesk").mkdir(parents=True)
@@ -332,7 +338,10 @@ def running_bar(  # noqa: PLR0913 - the session's parts, each optional but the b
         # A keyboard for the whole session, as a person has one: each wtype adds and removes a virtual keyboard, and
         # without one left the seat would lose its keyboard, and the window its focus, after every key.
         helpers.append(subprocess.Popen([WTYPE, "-s", str(KEYBOARD_HOLD_MS)], env=full))  # noqa: S603
-        process = subprocess.Popen(bar_command(implementation), env=full, text=True)  # noqa: S603
+        command = bar_command(implementation)
+        if power_supply is not None:
+            command = private_system.seeing({POWER_SUPPLY: power_supply}, command)
+        process = subprocess.Popen(command, env=full, text=True)  # noqa: S603
         drive = Drive(implementation, session, home, process, hyprland, full, mouse, helpers)
         try:
             assert wait(lambda: drive.shot().pixel(1, 1) == BAR_LEFT_EDGE, START_S), "the bar did not show"

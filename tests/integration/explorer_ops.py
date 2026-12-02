@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests import cargo_target
 
 OPS_VARIABLE = "NEODESK_EXPLORER_OPS"  # set for the namespace child, which need not ask cargo again
@@ -32,13 +34,43 @@ STICK_FILES = 24
 STICK_FILE_MIB = 2
 TEMPORARY_PREFIX = ".explorer-part-"
 TAGS = "user.neodesk.tags"
+ROOT = Path(__file__).resolve().parents[2]
+BUILD_TIMEOUT_S = 1800
 
 type Event = dict[str, Any]
 
 
-def built() -> bool:
-    """Whether the driver is built (``cargo build -p neodesk-explorer-core --examples``)."""
-    return OPS.is_file()
+@pytest.fixture(scope="session")
+def ops_built() -> None:
+    """``cargo build`` of the driver (up to date: seconds).
+
+    The tests build what they run: they were once skipped wherever nothing else had built the examples first (CI's
+    test job, a fresh checkout), so they passed without running.
+    """
+    subprocess.run(
+        ["cargo", "build", "--locked", "-p", "neodesk-explorer-core", "--example", "ops"],  # noqa: S607 - cargo, from PATH
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        timeout=BUILD_TIMEOUT_S,
+    )
+
+
+@pytest.fixture(scope="session")
+def release_ops_built() -> Path:
+    """``cargo build --release`` of the driver, for the timings: the engine as it ships (the package builds release).
+
+    The copy-speed check once timed the debug build, whose per-item location handling is many times slower than the
+    shipped engine's: a 5 000-file selection took 3 times ``cp -r`` there and 1.2 times in release.
+    """
+    subprocess.run(
+        ["cargo", "build", "--locked", "--release", "-p", "neodesk-explorer-core", "--example", "ops"],  # noqa: S607 - cargo, from PATH
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        timeout=BUILD_TIMEOUT_S,
+    )
+    return cargo_target.release() / "examples" / "ops"
 
 
 def events(text: str) -> list[Event]:

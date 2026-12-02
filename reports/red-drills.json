@@ -207,19 +207,23 @@
       "claim": "the coverage floor rejects untested code",
       "path": "src/neodesk/paths.py",
       "command": [
-        "/usr/bin/just",
-        "test"
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "--cov=neodesk.paths",
+        "tests/unit/test_paths.py"
       ],
       "expected": "FAIL Required test coverage of \\d+(\\.\\d+)?% not reached",
       "baseline_exit": 0,
-      "mutated_sha256": "34c69460347036b529f0c3640c35db6631bb28a8a6ec55a310f2a8c71aef636d",
+      "mutated_sha256": "0694bde5905298dd5b1e963ce522668eda439b94ea1bec60ab9390bfd7c12d2e",
       "mutated_exit": 1,
-      "observed": "FAIL Required test coverage of 93% not reached",
+      "observed": "FAIL Required test coverage of 93.0% not reached",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 1439.0,
-      "source_revision": "7299cfa1f2bbf57a6769952f77423684114565d6+uncommitted"
+      "seconds": 2.8,
+      "source_revision": "6e6743651c7fd56ea94e2774ec0291657fe24160+uncommitted"
     },
     "vulture": {
       "name": "vulture",

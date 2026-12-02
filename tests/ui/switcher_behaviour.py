@@ -33,9 +33,13 @@ PREVIEW_S = 0.6
 WINDOWS = [  # most recently focused first
     Window("0x10", "id-browser", "test-browser", "test-browser", "Example page", "1"),
     Window("0x20", "id-calc", "", "test-calculator", "Calculator", "2"),
-    Window("0x30", "", "NotesApp", "NotesApp", "draft.txt", "special:scratch"),  # no id: it keeps its icon
+    Window("0x30", "", "NotesApp", "NotesApp", "draft.txt", "4"),  # no id: it keeps its icon
     Window("0x40", "id-other", "unknown-tool", "unknown-tool", "Tool", "3"),
+    Window("0x50", "id-hidden", "test-browser", "test-browser", "Hidden page", "special:minimized"),  # in the dock
+    Window("0x60", "id-gba", "io.mgba.mGBA", "io.mgba.mGBA", "Secret game", "special:gba"),  # the Super+G overlay
 ]
+# Owner, 2026-11-29: a window on a special workspace (minimised, or the owner's overlay) is shown as open nowhere.
+OPEN = WINDOWS[:4]
 
 
 def ppm(rgb: tuple[int, int, int], width: int = 64, height: int = 40) -> bytes:
@@ -108,16 +112,15 @@ class Scenario:
     def step_open(self) -> bool:
         self.say("opens", self.switcher.toggle())
         self.say(
-            "every window, most recent first", [e.title for e in self.switcher.entries] == [w.title for w in WINDOWS]
+            "every open window, most recent first",
+            [e.title for e in self.switcher.entries] == [w.title for w in OPEN],
         )
         names = [e.app_name for e in self.switcher.entries]
         self.say("named after their apps", names == ["Test Browser", "Calculator", "Notes", "unknown-tool"])
         self.say("the previous window starts selected", self.selected() == "Calculator")
-        self.say(
-            "grid the first time", self.switcher.view is model.View.GRID and len(self.switcher.items) == len(WINDOWS)
-        )
+        self.say("grid the first time", self.switcher.view is model.View.GRID and len(self.switcher.items) == len(OPEN))
         badges = [e.workspace for e in self.switcher.entries]
-        self.say("workspace badges", badges == ["1", "2", "scratch", "3"] and self.switcher.entries[2].special)
+        self.say("workspace badges", badges == ["1", "2", "4", "3"])
         when(self.switcher.window.is_active, self.step_caret)
         return False
 
@@ -207,7 +210,7 @@ class Scenario:
         self.say("opening again remembers the view", self.switcher.toggle() and self.switcher.view is model.View.GRID)
         self.say(
             "with the filter cleared",
-            self.switcher.search.get_text() == "" and len(self.switcher.shown) == len(WINDOWS),
+            self.switcher.search.get_text() == "" and len(self.switcher.shown) == len(OPEN),
         )
         self.press(Gdk.KEY_Escape)
         self.say("esc closes without switching", not self.switcher.is_open and self.compositor.focused == ["0x20"])

@@ -31,8 +31,14 @@ def satisfied(expression: str, allowed: set[str]) -> bool:
 
 
 def licences() -> dict[str, str]:
+    """Every package of the crate's graph, for every platform, as cargo-deny sees it: its licence.
+
+    Not ``--offline``: the graph holds packages of other platforms that no local build downloads (``bumpalo``, for
+    WebAssembly), so the check passed only where something else had fetched them (the owner's cache). Cargo fetches
+    what is missing, exactly as Cargo.lock pins it (``--locked``).
+    """
     proc = subprocess.run(  # noqa: S603 - cargo with fixed arguments
-        ["cargo", "metadata", "--format-version", "1", "--offline", "--manifest-path", str(DENY.parent / "Cargo.toml")],  # noqa: S607 - cargo from PATH, as the developer runs it
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--manifest-path", str(DENY.parent / "Cargo.toml")],  # noqa: S607 - cargo from PATH, as the developer runs it
         cwd=ROOT,
         capture_output=True,
         text=True,

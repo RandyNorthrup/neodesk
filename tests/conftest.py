@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from tests import sandbox
+from tests import sandbox, shards
 
 sandbox.enter()
 
@@ -123,7 +123,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
-    """Fail the run if anything it started is still running or the owner's session changed."""
+    """Fail the run if anything it started is still running, the owner's session changed or (asked) a test skipped."""
     if _SESSION_START not in session.stash:
         return
     running, state = session.stash[_SESSION_START]
@@ -133,8 +133,20 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         problems.append(f"processes outlived the test run (killed now):\n{sandbox.describe_leaks(leaked)}")
     if changes := sandbox.session_changes(state, sandbox.real_session_state()):
         problems.append("the owner's real session changed during the run:\n" + "\n".join(changes))
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if (
+        session.config.getoption("--forbid-skips")
+        and reporter is not None
+        and (skipped := reporter.stats.get("skipped"))
+    ):
+        problems.append(
+            "tests were skipped, and a skipped test is not a passing one (AGENTS.md): install what they need\n"
+            + "\n".join(
+                f"{report.nodeid}: {report.longrepr[-1] if isinstance(report.longrepr, tuple) else ''}"
+                for report in skipped
+            )
+        )
     if problems:
-        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
         if reporter is not None:
             reporter.write_sep("=", "test session guard", red=True)
             reporter.write_line("\n".join(problems))
@@ -155,3 +167,38 @@ def native_built() -> None:
         capture_output=True,
         timeout=BUILD_TIMEOUT_S,
     )
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """``--shard K/N``: one of CI's parallel test jobs (``tests/shards.py``); ``--forbid-skips``: a skip fails."""
+    parser.addoption(
+        "--shard",
+        default=None,
+        metavar="K/N",
+        help="run only shard K of N: whole test files, balanced by their measured time (tests/shards.py)",
+    )
+    parser.addoption(
+        "--forbid-skips",
+        action="store_true",
+        help="fail the run if any test was skipped (the gates: a test whose tool is missing has not passed)",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """With ``--shard K/N``, keep only the tests of the files in shard K (the others are deselected)."""
+    option = config.getoption("--shard")
+    if option is None:
+        return
+    try:
+        index, count = shards.parse(option)
+    except ValueError as error:
+        raise pytest.UsageError(str(error)) from error
+
+    def file(item: pytest.Item) -> str:
+        return item.path.relative_to(ROOT).as_posix()
+
+    mine = shards.assign({file(item) for item in items}, count, shards.measured())[index - 1]
+    kept = [item for item in items if file(item) in mine]
+    if dropped := [item for item in items if file(item) not in mine]:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = kept

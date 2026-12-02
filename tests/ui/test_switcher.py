@@ -49,7 +49,7 @@ def test_switcher_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr[-3000:]
     assert proc.stdout.splitlines() == [
         "opens: True",
-        "every window, most recent first: True",
+        "every open window, most recent first: True",
         "named after their apps: True",
         "the previous window starts selected: True",
         "grid the first time: True",

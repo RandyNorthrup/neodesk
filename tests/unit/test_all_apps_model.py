@@ -105,10 +105,15 @@ def test_pins_resolve_tokens_and_change() -> None:
     assert not pins.is_pinned(("@terminal",), "code.desktop", APPS)
 
 
-def _entry(name: str, program: str, *, hidden: bool) -> Gio.AppInfo:
-    text = (
-        f"[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/{program} %U\nNoDisplay={str(hidden).lower()}\n"
-    )
+def _entry(folder: Path, name: str, program: str, *, hidden: bool) -> Gio.AppInfo:
+    """A desktop entry running ``program``, which is made in ``folder``.
+
+    GIO refuses an entry whose program is not there: the test once relied on Chrome and VS Code being in /usr/bin.
+    """
+    executable = folder / program
+    executable.write_text("#!/bin/sh\n", encoding="utf-8")
+    executable.chmod(0o755)
+    text = f"[Desktop Entry]\nType=Application\nName={name}\nExec={executable} %U\nNoDisplay={str(hidden).lower()}\n"
     keys = GLib.KeyFile()
     keys.load_from_data(text, len(text.encode()), GLib.KeyFileFlags.NONE)
     info = GioUnix.DesktopAppInfo.new_from_keyfile(keys)
@@ -116,12 +121,12 @@ def _entry(name: str, program: str, *, hidden: bool) -> Gio.AppInfo:
     return info
 
 
-def test_a_hidden_default_pins_the_shown_app_running_the_same_program() -> None:
+def test_a_hidden_default_pins_the_shown_app_running_the_same_program(tmp_path: Path) -> None:
     """Chrome's default-browser entry (com.google.Chrome.desktop) is hidden; the dock pins google-chrome.desktop."""
     shown = App("google-chrome.desktop", "Google Chrome", "", "", (), "google-chrome-stable", ("Network",), "", None)
     others = [*APPS, shown]
-    assert pins.shown_id(_entry("Google Chrome", "google-chrome-stable", hidden=True), others) == shown.id
-    assert pins.shown_id(_entry("Google Chrome", "google-chrome-stable", hidden=True), APPS) is None
-    visible = _entry("Code", "code", hidden=False)
+    assert pins.shown_id(_entry(tmp_path, "Google Chrome", "google-chrome-stable", hidden=True), others) == shown.id
+    assert pins.shown_id(_entry(tmp_path, "Google Chrome", "google-chrome-stable", hidden=True), APPS) is None
+    visible = _entry(tmp_path, "Code", "code", hidden=False)
     assert pins.shown_id(visible, others) == visible.get_id(), "a shown default is pinned as it is"
     assert pins.shown_id(None, others) is None

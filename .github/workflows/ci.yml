@@ -12,50 +12,101 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYGOBJECT_STUB_CONFIG: Gtk4,Gdk4
+  # Everything the gates and the tests use, installed in every container job (one list: a test that needs a program
+  # finds it whichever shard it lands in). Beyond the build and the gates' tools: Sway and grim (the headless test
+  # compositor and its screenshots), wtype, D-Bus, gnome-keyring and libsecret (the password agent), PipeWire and
+  # WirePlumber (the volume), gvfs (File Explorer's Recycle Bin, through a private gvfsd), wl-clipboard (copying),
+  # wf-recorder and ffmpeg (screen recordings; ffprobe reads them back), desktop-file-utils (the desktop entries are
+  # validated), shared-mime-info (file types), bubblewrap (the image loaders' and thumbnailers' sandbox), Papirus (the
+  # theme's folder icons), Hyprland (File Explorer and the shell on the owner's compositor, nested in Sway), UPower
+  # (Settings' scenery puts its own UPower.conf over the machine's), DejaVu (the Python surfaces' text) and the .NET SDK
+  # (Files' own code, run as the reference of the conformance tests).
+  PACKAGES: >-
+    git python python-gobject gtk4 gtk4-layer-shell python-tomli-w python-cairo python-dbus sway grim wtype dbus uv
+    just shellcheck shfmt actionlint zizmor gitleaks osv-scanner libnm libsecret gnome-keyring util-linux pipewire
+    wireplumber libwireplumber ttf-dejavu rust dotnet-sdk gvfs wl-clipboard ffmpeg desktop-file-utils shared-mime-info
+    bubblewrap papirus-icon-theme hyprland wf-recorder upower
+
+# Every container job: the pinned image, the packages, the checkout, then packaging/ci-prepare.sh (an unprivileged
+# user, the environment from the lockfile). Docker's default seccomp profile refuses user namespaces, which the
+# password agent's test needs as an unprivileged user (libnm registers an agent only with a NetworkManager owned by
+# root; the mocks run as namespace root). Docker's default AppArmor profile (the runner is Ubuntu) refuses mount(2),
+# which bubblewrap needs to build the sandbox glycin decodes every image in (gdk-pixbuf and GTK load PNGs through it):
+# each load failed with "Loader process exited early". Docker also masks parts of /proc with mounts over them, so the
+# kernel refuses the new /proc that File Explorer's thumbnailer sandbox mounts (bwrap --proc) in a user namespace;
+# systempaths=unconfined leaves /proc unmasked. /dev/fuse is not in a container unless given: File Explorer's tests
+# mount a FUSE "USB stick" (tests/ui/fuse_stick.py) in a namespace of their own, to pull it out mid-copy. Each container
+# is disposable and runs only its job.
+#
+# One job running every gate took longer than GitHub allows a job (45 minutes): the static gates, the native code, the
+# tests (in shards, tests/shards.py), the coverage of all shards together and the red drills are jobs of their own.
+# `just quality` still runs them all, in one command, on a developer's machine.
 jobs:
-  quality:
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     container:
       image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
-      # Docker's default seccomp profile refuses user namespaces, which the password agent's test needs as an
-      # unprivileged user (libnm registers an agent only with a NetworkManager owned by root; the mocks run as
-      # namespace root). Docker's default AppArmor profile (the runner is Ubuntu) refuses mount(2), which bubblewrap
-      # needs to build the sandbox glycin decodes every image in (gdk-pixbuf and GTK load PNGs through it): each load
-      # failed with "Loader process exited early". Docker also masks parts of /proc with mounts over them, so the
-      # kernel refuses the new /proc that File Explorer's thumbnailer sandbox mounts (bwrap --proc) in a user
-      # namespace; systempaths=unconfined leaves /proc unmasked. The container is disposable and runs only this job.
-      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
-    env:
-      PYGOBJECT_STUB_CONFIG: Gtk4,Gdk4
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse
     steps:
       - name: Install system dependencies
-        run: >-
-          pacman -Syu --noconfirm --needed git python python-gobject gtk4 gtk4-layer-shell python-tomli-w
-          python-cairo python-dbus sway grim wtype dbus uv just shellcheck shfmt actionlint zizmor gitleaks osv-scanner
-          libnm libsecret gnome-keyring util-linux pipewire wireplumber libwireplumber ttf-dejavu rust
-          dotnet-sdk
-      - name: Let Sway start in the container
-        # Sway's binary asks for CAP_SYS_NICE, which Docker's default set lacks, so exec fails; nothing here needs
-        # realtime scheduling.
-        run: setcap -r /usr/bin/sway
+        run: |
+          # shellcheck disable=SC2086 # the list is words, one package each
+          pacman -Syu --noconfirm --needed $PACKAGES
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Create an unprivileged user for the gates
-        # As root, the tests of unreadable and unwritable files could not fail; the desktop never runs as root.
-        run: |
-          useradd --create-home tester
-          chown -R tester "$GITHUB_WORKSPACE"
-      - name: Mark the checkout safe for git
+      - name: Prepare the container
+        run: packaging/ci-prepare.sh
+      - name: Format, lint, types, dead code, security and the build
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Create the environment from the lockfile
-        shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
+        run: just static
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse
+    steps:
+      - name: Install system dependencies
         run: |
-          uv venv --system-site-packages .venv
-          uv sync --locked --no-install-package pygobject --no-install-package pycairo --no-install-package dbus-python
+          # shellcheck disable=SC2086 # the list is words, one package each
+          pacman -Syu --noconfirm --needed $PACKAGES
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the container
+        run: packaging/ci-prepare.sh
+      - name: The native code
+        shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
+        run: just rust
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Install system dependencies
+        run: |
+          # shellcheck disable=SC2086 # the list is words, one package each
+          pacman -Syu --noconfirm --needed $PACKAGES
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the container
+        run: packaging/ci-prepare.sh
+      - name: File Explorer's file icons
+        run: packaging/win11-icons/install-in-ci.sh
       - name: Bubblewrap builds a sandbox here
         # glycin decodes every image in one, and File Explorer runs thumbnailers in one: if this container cannot
         # build it, say why here instead of in a dozen image and thumbnail tests.
@@ -65,12 +116,78 @@ jobs:
           echo "user.max_user_namespaces: $(cat /proc/sys/user/max_user_namespaces 2>&1)"
           bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --proc /proc --dev /dev --tmpfs /tmp \
             --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin /usr/bin/true
-      - name: Quality gates
+      - name: Tests (one shard)
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
-        run: just quality
-      - name: Red drills
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: just test-shard "$SHARD/$SHARDS"
+      - name: Keep the shard's coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: coverage-data/
+          if-no-files-found: error
+          retention-days: 3
+
+  coverage:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse
+    steps:
+      - name: Install system dependencies
+        run: |
+          # shellcheck disable=SC2086 # the list is words, one package each
+          pacman -Syu --noconfirm --needed $PACKAGES
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the container
+        run: packaging/ci-prepare.sh
+      - name: Every shard's coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: coverage-data/
+          merge-multiple: true
+      - name: The coverage floor, over the whole suite
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
-        run: just test-red
+        run: just coverage-report
+
+  red:
+    runs-on: ubuntu-latest
+    # The longest drill alone (the Settings pictures, taken three times: baseline, defect, restored) takes about 40
+    # minutes on the owner's machine; a drill is never split.
+    timeout-minutes: 60
+    container:
+      image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    steps:
+      - name: Install system dependencies
+        run: |
+          # shellcheck disable=SC2086 # the list is words, one package each
+          pacman -Syu --noconfirm --needed $PACKAGES
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare the container
+        run: packaging/ci-prepare.sh
+      - name: File Explorer's file icons
+        run: packaging/win11-icons/install-in-ci.sh
+      - name: Red drills (one shard)
+        shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: just test-red-shard "$SHARD/$SHARDS"
 
   package:
     runs-on: ubuntu-latest

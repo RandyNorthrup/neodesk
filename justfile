@@ -29,8 +29,8 @@ format-check:
 lint:
     {{venv}}/ruff check src tests benchmarks packaging vulture_allowlist.py
     shellcheck --shell=bash --exclude=SC2034,SC2154 packaging/arch/PKGBUILD
-    shellcheck packaging/*.sh packaging/arch/*.sh
-    shfmt --diff packaging/*.sh packaging/arch/*.sh
+    shellcheck packaging/*.sh packaging/arch/*.sh packaging/win11-icons/*.sh
+    shfmt --diff packaging/*.sh packaging/arch/*.sh packaging/win11-icons/*.sh
     actionlint
     zizmor --offline --min-severity=low .github/workflows
 
@@ -49,9 +49,22 @@ test-integration: _tmpdir
 test-ui: _tmpdir
     {{scope}} {{venv}}/pytest tests/ui
 
-# All tests with branch coverage; fails below the floor in pyproject.toml.
+# All tests with branch coverage; fails below the floor in pyproject.toml, and on any skipped test.
 test: _tmpdir
-    {{scope}} {{venv}}/pytest --cov --cov-report=term-missing --cov-fail-under=$({{venv}}/python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['tool']['coverage']['report']['fail_under'])")
+    {{scope}} {{venv}}/pytest --forbid-skips --cov --cov-report=term-missing --cov-fail-under=$({{venv}}/python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['tool']['coverage']['report']['fail_under'])")
+
+# One of CI's parallel test jobs, `just test-shard 2/6` (tests/shards.py): `test` split by whole files. A shard's
+# coverage is only part of the suite's, so its floor is not judged here (0) but by `coverage-report` over every shard's
+# data, left in coverage-data/.
+test-shard shard: _tmpdir
+    {{scope}} {{venv}}/pytest --shard {{ quote(shard) }} --forbid-skips --cov --cov-report= --cov-fail-under=0
+    mkdir -p coverage-data
+    mv .coverage "coverage-data/shard-$(tr / - <<< {{ quote(shard) }})"
+
+# The coverage of every shard's data in coverage-data/ together; fails below the floor in pyproject.toml.
+coverage-report:
+    {{venv}}/coverage combine coverage-data/*
+    {{venv}}/coverage report
 
 # Mutation testing on the unit-tested modules; any surviving mutant fails.
 mutation: _tmpdir
@@ -80,14 +93,19 @@ build:
 package:
     packaging/arch/check-in-container.sh
 
-# CI's quality job on the current commit, run in CI's own container by its own steps (optionally stopping after the
-# step named, e.g. just ci-local "Quality gates").
-ci-local stop="":
-    packaging/ci-in-container.sh {{ quote(stop) }}
+# CI's container jobs on the current commit, each run in CI's own container by its own steps: all of them, or one
+# (`just ci-local tests shard=2`, optionally stopping after a step: `just ci-local rust -- "Prepare the container"`).
+[positional-arguments]
+ci-local *args:
+    packaging/ci-in-container.sh "$@"
 
 # Red drills: every gate and the maintained behaviour drills must fail on an injected defect, then pass again.
 test-red: _tmpdir
     {{scope}} {{venv}}/python tests/red/drills.py
+
+# One of CI's parallel red-drill jobs, `just test-red-shard 3/24`: the drills balanced by their last recorded times.
+test-red-shard shard: _tmpdir
+    {{scope}} {{venv}}/python tests/red/drills.py --shard {{ quote(shard) }}
 
 # The native code: formatted, clippy (pedantic, warnings as errors) and its tests.
 rust: _tmpdir
@@ -104,5 +122,8 @@ mutants-explorer:
     {{scope}} cargo mutants --jobs 1
 
 quality: format-check lint typecheck rust test deadcode security-audit build
+
+# The gates that run no test (CI's "checks" job; `quality` runs them too).
+static: format-check lint typecheck deadcode security-audit build
 
 quality-ci: quality test-red mutation package
