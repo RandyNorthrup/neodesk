@@ -22,8 +22,10 @@ jobs:
       # unprivileged user (libnm registers an agent only with a NetworkManager owned by root; the mocks run as
       # namespace root). Docker's default AppArmor profile (the runner is Ubuntu) refuses mount(2), which bubblewrap
       # needs to build the sandbox glycin decodes every image in (gdk-pixbuf and GTK load PNGs through it): each load
-      # failed with "Loader process exited early". The container is disposable and runs only this job.
-      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+      # failed with "Loader process exited early". Docker also masks parts of /proc with mounts over them, so the
+      # kernel refuses the new /proc that File Explorer's thumbnailer sandbox mounts (bwrap --proc) in a user
+      # namespace; systempaths=unconfined leaves /proc unmasked. The container is disposable and runs only this job.
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
     env:
       PYGOBJECT_STUB_CONFIG: Gtk4,Gdk4
     steps:
@@ -61,7 +63,7 @@ jobs:
         run: |
           echo "kernel.apparmor_restrict_unprivileged_userns: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>&1)"
           echo "user.max_user_namespaces: $(cat /proc/sys/user/max_user_namespaces 2>&1)"
-          bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --dev /dev --tmpfs /tmp \
+          bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --proc /proc --dev /dev --tmpfs /tmp \
             --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin /usr/bin/true
       - name: Quality gates
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
