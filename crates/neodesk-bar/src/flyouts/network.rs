@@ -326,6 +326,19 @@ struct Inner {
     follow_up: RefCell<Option<Menu>>,
     again: RefCell<Option<NetworkFlyout>>,
     listener: Cell<Option<u64>>,
+    rescan_timer: RefCell<Option<glib::SourceId>>,
+    rescan_cancelled: Cell<bool>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if let Some(source) = self.rescan_timer.borrow_mut().take() {
+            source.remove();
+        }
+        if let Some(key) = self.listener.take() {
+            self.client.unlisten(key);
+        }
+    }
 }
 
 /// The Wi-Fi and VPN flyout, following NetworkManager while it is open.
@@ -345,6 +358,8 @@ impl NetworkFlyout {
             follow_up: RefCell::new(None),
             again: RefCell::new(None),
             listener: Cell::new(None),
+            rescan_timer: RefCell::new(None),
+            rescan_cancelled: Cell::new(false),
         }));
         let menu = Menu::new(NAME, anchor, MenuSpec::new(TITLE, PLACEHOLDER, &COLUMNS, flyout.build()));
         let weak = Rc::downgrade(&flyout.0);
@@ -372,6 +387,35 @@ impl NetworkFlyout {
     #[must_use]
     pub fn follow_up(&self) -> Option<Menu> {
         self.0.follow_up.borrow().clone()
+    }
+
+    /// Every menu this flyout (and any reopened rescan chain) owns.
+    #[must_use]
+    pub fn menus(&self) -> Vec<Menu> {
+        let mut menus: Vec<Menu> = self.menu().into_iter().collect();
+        if let Some(again) = self.0.again.borrow().clone() {
+            menus.extend(again.menus());
+        } else if let Some(follow_up) = self.follow_up() {
+            menus.push(follow_up);
+        }
+        menus
+    }
+
+    /// Close this flyout, any follow-up or reopened rescan chain, and cancel any pending rescan reopen.
+    pub fn close(&self) {
+        self.0.rescan_cancelled.set(true);
+        if let Some(source) = self.0.rescan_timer.borrow_mut().take() {
+            source.remove();
+        }
+        if let Some(menu) = self.menu() {
+            menu.close();
+        }
+        if let Some(follow_up) = self.follow_up() {
+            follow_up.close();
+        }
+        if let Some(again) = self.0.again.borrow().clone() {
+            again.close();
+        }
     }
 
     fn weak(&self) -> Weak<Inner> {
@@ -799,14 +843,32 @@ impl NetworkFlyout {
 
     fn rescan(&self) {
         let Some(adapter) = self.0.client.wifi_adapter() else { return };
-        let flyout = self.clone();
+        let weak = self.weak();
+        let client = Rc::clone(&self.0.client);
+        let notify = self.0.notify.clone();
         dbus::spawn(async move {
-            match flyout.0.client.request_scan(&adapter.path).await {
-                Err(err) => flyout.say(&format!("WiFi scan failed: {}", err.message), "", true),
-                Ok(()) => flyout.say("WiFi scan running...", "", false),
+            match client.request_scan(&adapter.path).await {
+                Err(err) => notify.send(
+                    &format!("WiFi scan failed: {}", err.message),
+                    "",
+                    Some(Urgency::Critical),
+                    NOTIFY_TIMEOUT_MS,
+                ),
+                Ok(()) => notify.send("WiFi scan running...", "", Some(Urgency::Low), NOTIFY_TIMEOUT_MS),
+            }
+            let Some(inner) = weak.upgrade() else { return };
+            if inner.rescan_cancelled.get() {
+                return;
             }
             // networkmanager-dmenu showed the networks again after the delay whatever the answer
-            glib::timeout_add_local_once(RESCAN_DELAY, move || {
+            let timer_weak = Rc::downgrade(&inner);
+            let source = glib::timeout_add_local_once(RESCAN_DELAY, move || {
+                let Some(inner) = timer_weak.upgrade() else { return };
+                inner.rescan_timer.replace(None);
+                if inner.rescan_cancelled.get() {
+                    return;
+                }
+                let flyout = NetworkFlyout(inner);
                 flyout.say("WiFi scan complete", "", false);
                 let again = NetworkFlyout::new(
                     Rc::clone(&flyout.0.client),
@@ -815,9 +877,12 @@ impl NetworkFlyout {
                     Some(flyout.0.desktop.clone()),
                 );
                 flyout.0.follow_up.replace(again.menu());
+                flyout.0.again.replace(Some(again.clone()));
                 again.open();
-                flyout.0.again.replace(Some(again));
             });
+            if let Some(previous) = inner.rescan_timer.replace(Some(source)) {
+                previous.remove();
+            }
         });
     }
 

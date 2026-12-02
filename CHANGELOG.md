@@ -191,6 +191,9 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- Bar Wi-Fi flyout: rescanning networks no longer leaves a stuck, unresponsive menu on screen when another bar item is
+  opened during the 5-second scan or when a follow-up menu is opened after a rescan. Dropped flyouts now also destroy
+  any remaining popup and click-catcher windows, and superseded rescans cancel their pending reopen.
 - File Explorer: an item's Hidden attribute goes with it, as Windows keeps it with the file. A rename (F2 or
   Properties, even with Hidden ticked in the same Save), a move, a copy and a restore from the Recycle Bin keep the
   item hidden; a delete leaves no stale entry in the folder's `.hidden`. Where the destination drive keeps the real

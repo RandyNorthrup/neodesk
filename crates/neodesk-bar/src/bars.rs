@@ -80,11 +80,7 @@ impl Flyout {
                 menus.extend(bluetooth.follow_up.borrow().clone().map(Closable::Menu));
                 menus
             }
-            Flyout::Network(network) => {
-                let mut menus: Vec<Closable> = network.menu().into_iter().map(Closable::Menu).collect();
-                menus.extend(network.follow_up().map(Closable::Menu));
-                menus
-            }
+            Flyout::Network(network) => network.menus().into_iter().map(Closable::Menu).collect(),
         }
     }
 }
@@ -488,6 +484,10 @@ impl Bars {
 
     /// Close the open flyout and its follow-ups.
     pub fn close_flyout(&self) {
+        if let Some(Flyout::Network(network)) = self.0.flyout.borrow().clone() {
+            network.close();
+            return;
+        }
         for menu in self.menus() {
             menu.close();
         }

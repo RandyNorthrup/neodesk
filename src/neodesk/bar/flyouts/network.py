@@ -243,7 +243,31 @@ class NetworkFlyout:
         self.menu = Menu(NAME, anchor, MenuSpec(TITLE, PLACEHOLDER, COLUMNS, self.build()))
         self.menu.flyout.on_close = self._closed
         self.follow_up: Menu | None = None
+        self._again: NetworkFlyout | None = None
+        self._rescan_timer: int | None = None
+        self._rescan_cancelled = False
         self._handlers: list[tuple[NMClient | NMDevice, int]] = []
+
+    def menus(self) -> list[Menu]:
+        """Every menu this flyout (and any reopened rescan chain) owns."""
+        menus = [self.menu]
+        if self._again is not None:
+            menus.extend(self._again.menus())
+        elif self.follow_up is not None:
+            menus.append(self.follow_up)
+        return menus
+
+    def close(self) -> None:
+        """Close this flyout, any follow-up or reopened rescan chain, and cancel any pending rescan reopen."""
+        self._rescan_cancelled = True
+        if self._rescan_timer is not None:
+            GLib.source_remove(self._rescan_timer)
+            self._rescan_timer = None
+        self.menu.close()
+        if self.follow_up is not None:
+            self.follow_up.close()
+        if self._again is not None:
+            self._again.close()
 
     # What it shows ----------------------------------------------------------------------------------------------
 
@@ -586,12 +610,20 @@ class NetworkFlyout:
                 self._say(f"WiFi scan failed: {error.message}", critical=True)
             else:
                 self._say("WiFi scan running..." if ok else "WiFi scan failed", critical=not ok)
+            if self._rescan_cancelled:
+                return
             # networkmanager-dmenu showed the networks again after the delay whatever the answer
-            GLib.timeout_add_seconds(RESCAN_DELAY_S, finished)
+            if self._rescan_timer is not None:
+                GLib.source_remove(self._rescan_timer)
+            self._rescan_timer = GLib.timeout_add_seconds(RESCAN_DELAY_S, finished)
 
         def finished() -> bool:
+            self._rescan_timer = None
+            if self._rescan_cancelled:
+                return False
             self._say("WiFi scan complete")
             again = NetworkFlyout(self.client, self.anchor, self.notify, self.desktop)
+            self._again = again
             self.follow_up = again.menu
             again.open()
             return False

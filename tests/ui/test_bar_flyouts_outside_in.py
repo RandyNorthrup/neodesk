@@ -549,6 +549,45 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
     assert not failed, "; ".join(failed)
 
 
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_rescan_never_leaves_a_stuck_wifi_menu(implementation: str, tmp_path: Path, mocked_nm: dict[str, str]) -> None:  # noqa: F811 - mocked_nm fixture
+    """Opening another flyout during a Wi-Fi rescan cancels the stale reopen, and follow-ups after a rescan close."""
+    network_setup()
+    results: list[str] = []
+    with running_bar(implementation, tmp_path, env=mocked_nm) as drive:
+        assert wait(lambda: drive.item("BT ") is not None)
+        item = network_item(drive)
+        clock = [n for n in drive.find("button") if n["window"] == 0][2]  # after the two workspaces
+        # 1. Start a rescan, then open and close another flyout before the 5 s delay elapses.
+        reopen(drive, item)
+        choose(drive, "Rescan")
+        assert wait(lambda: "WiFi scan running..." in notifications())
+        assert wait(lambda: flyout_box(drive) is None)
+        drive.click(*centre(clock))
+        assert wait(lambda: showing(drive, "TIME & DATE"))
+        drive.keys("Escape")
+        assert wait(lambda: flyout_box(drive) is None)
+        pause(6.0)
+        say(results, "a superseded rescan does not pop a stale menu back up", flyout_box(drive) is None)
+        # 2. Let a rescan complete, open a follow-up from the reopened menu, then switch to another bar item.
+        reopen(drive, item)
+        choose(drive, "Rescan")
+        assert wait(lambda: named(drive, "HomeNet"), RESCAN_S)
+        choose(drive, "Saved connections")
+        assert wait(lambda: named(drive, "HomeNet") and not named(drive, "Home VPN"))
+        drive.click(*centre(clock))
+        if implementation == "native":
+            say(results, "another item swaps out a post-rescan follow-up", wait(lambda: showing(drive, "TIME & DATE")))
+            say(results, "leaving no Wi-Fi rows behind", not named(drive, "HomeNet"))
+            drive.keys("Escape")
+        else:
+            assert wait(lambda: flyout_box(drive) is None)
+        say(results, "closing leaves no stuck flyout on screen", wait(lambda: flyout_box(drive) is None))
+        assert drive.alive()
+    failed = [line for line in results if not line.endswith(": True")]
+    assert not failed, "; ".join(failed)
+
+
 # One flyout at a time ------------------------------------------------------------------------------------------------
 
 

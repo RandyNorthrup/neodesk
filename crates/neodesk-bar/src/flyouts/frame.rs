@@ -349,6 +349,20 @@ struct FlyoutInner {
     focus_check: RefCell<Option<glib::SourceId>>,
 }
 
+impl Drop for FlyoutInner {
+    fn drop(&mut self) {
+        for timer in self.timers.borrow_mut().drain(..) {
+            timer.remove();
+        }
+        if let Some(check) = self.focus_check.take() {
+            check.remove();
+        }
+        for window in self.windows.borrow_mut().drain(..) {
+            window.destroy();
+        }
+    }
+}
+
 /// The window side of a flyout: the popup under its item, the click-catcher, and closing.
 ///
 /// "Start" lines the panel's left edge up with the item's, "center" centres it under the item; either way it stays

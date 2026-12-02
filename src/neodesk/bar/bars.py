@@ -185,6 +185,8 @@ class Bars:
             return []
         if isinstance(self.flyout, clock.ClockFlyout):
             return [self.flyout]
+        if isinstance(self.flyout, network.NetworkFlyout):
+            return list(self.flyout.menus())
         follow_up = getattr(self.flyout, "follow_up", None)
         return [self.flyout.menu] + ([follow_up] if follow_up is not None else [])
 
@@ -194,6 +196,9 @@ class Bars:
 
     def close_flyout(self) -> None:
         """Close the open flyout and its follow-ups."""
+        if isinstance(self.flyout, network.NetworkFlyout):
+            self.flyout.close()
+            return
         for menu in self._menus():
             menu.close()
 
