@@ -7,7 +7,6 @@ Usage (inside the session's environment, with its accessibility bus running):
     atspi_cli.py PID act-after ANCHOR NAME    the same, for the first such node after the one called ANCHOR (a row's
                                         button after the row's title)
     atspi_cli.py PID focus NAME [ROLE]  give the showing node called NAME the keyboard focus
-    atspi_cli.py PID focus-after ANCHOR NAME    the same, for the first such node after the one called ANCHOR
 
 The behaviour scenarios of the native desktop process drive it through this, its requests and simulated input,
 and read the results here, on screen and in its files: nothing reaches into the process.
@@ -118,8 +117,8 @@ def main() -> int:
         return 0
     if command in {"act", "focus"}:
         return reach(nodes, command, words[0], words[1] if len(words) > 1 else None, None)
-    if command in {"act-after", "focus-after"}:
-        return reach(nodes, command.removesuffix("-after"), words[1], None, words[0])
+    if command == "act-after":
+        return reach(nodes, "act", words[1], None, words[0])
     msg = f"unknown command {command!r}"
     raise SystemExit(msg)
 

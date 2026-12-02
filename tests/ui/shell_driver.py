@@ -40,7 +40,6 @@ READY_TIMEOUT_S = 15.0
 REQUEST_TIMEOUT_S = 10.0
 POLL_S = 0.05
 WAIT_S = 30.0  # a ceiling against a hang, not a measurement: a busy machine may take this long for one step
-A11Y_START_S = 1.0
 SCREEN = (1280, 800)
 FAKE_SYSTEMD_RUN = '#!/bin/sh\nprintf "%s\\0" "$@" >> {record}\nprintf "\\n" >> {record}\n'
 FAKE_RUN_AND_EXEC = (
@@ -196,10 +195,6 @@ class Shell:
     def focus(self, name: str, role: str | None = None) -> bool:
         """Give the showing node called ``name`` (of ``role``) the keyboard focus."""
         return self._atspi("focus", name, *([role] if role else []))
-
-    def focus_after(self, anchor: str, name: str) -> bool:
-        """Give the first showing node called ``name`` after the one called ``anchor`` the keyboard focus."""
-        return self._atspi("focus-after", anchor, name)
 
     def _sway(self, *command: str) -> None:
         sock = next(self.session.runtime_dir.glob("sway-ipc.*.sock"))

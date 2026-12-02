@@ -35,7 +35,6 @@ browser_history = false
 [dock]
 pinned = ["test-browser.desktop", "test-calculator.desktop"]
 """
-STABLE_FRAMES = 2  # identical screenshots in a row: the scene has settled
 SETTLE_S = 0.3
 PARK = (1, 1)  # the pointer waits in a corner, hovering over nothing
 

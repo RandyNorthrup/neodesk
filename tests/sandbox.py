@@ -113,7 +113,7 @@ DIE_WITH_PARENT = (SETPRIV, "--pdeathsig", "KILL", "--")
 PR_SET_CHILD_SUBREAPER = 36
 LEAK_GRACE_S = 5.0  # what a stopped process may take to go (mocked services leave when their bus is stopped)
 POLL_S = 0.02
-STAT_STATE, STAT_PPID, STAT_START = 0, 1, 19  # fields after the command name in /proc/PID/stat
+STAT_STATE, STAT_START = 0, 19  # fields after the command name in /proc/PID/stat
 ZOMBIE = "Z"
 DAEMON_TIMEOUT_S = 10.0
 INTERRUPTED = 130
@@ -135,7 +135,6 @@ class Proc:
 
     pid: int
     start: int
-    ppid: int
     state: str
 
     @property
@@ -158,7 +157,7 @@ def _stat(pid: int) -> Proc | None:
     except OSError:
         return None
     fields = raw[raw.rindex(b")") + 2 :].split()
-    return Proc(pid, int(fields[STAT_START]), int(fields[STAT_PPID]), fields[STAT_STATE].decode())
+    return Proc(pid, int(fields[STAT_START]), fields[STAT_STATE].decode())
 
 
 def processes() -> dict[int, Proc]:

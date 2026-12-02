@@ -33,7 +33,6 @@ __all__ = ["explorer_built"]
 
 SHOTS = os.environ.get("NEODESK_SHOTS", "")
 DRAG_SOURCE = Path(drag_source.__file__)
-HOLD_TO_OPEN_S = 2.0  # longer than Files' 1.3 s
 NO_ACTION = "none"  # the place under the pointer took no action
 PIN_NAMES = {"Documents", "Music", "Pictures", "Projects"}  # the folders pinned here
 REORDER = "Reorder sidebar items"  # drop.rs's captions (DragUIOverride.Caption in Files)
