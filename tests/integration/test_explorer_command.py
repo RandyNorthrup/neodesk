@@ -121,6 +121,9 @@ def test_migrate_explorer_takes_over_and_rolls_back_byte_for_byte(
         | {
             "XDG_DATA_DIRS": str(xdg_env.data_home),
             "PYTHONPATH": str(ROOT / "src"),
+            # GIO takes a desktop entry as installed only when its Exec program is on PATH: this build's `neodesk`
+            # (else the test passed only where NeoDesk's package is installed)
+            "PATH": f"{native.parent}{os.pathsep}{os.environ['PATH']}",
             "NEODESK_TEST_SYSTEMCTL_RECORD": str(calls),
         }
     )

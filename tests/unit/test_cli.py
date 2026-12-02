@@ -296,3 +296,8 @@ def test_switcher_print_outside_hyprland_says_why(
     assert cli.main(["switcher", "--print"]) == cli.EXIT_FAILED
     out = capsys.readouterr()
     assert (out.out, "not running under Hyprland" in out.err) == ("", True)
+
+
+def test_a_desktop_entry_that_is_not_there_is_not_installed() -> None:
+    # PyGObject raises for a constructor that returns NULL (no such entry, or its program is not on PATH)
+    assert cli._installed("org.neodesk.NoSuchEntry.desktop") is False

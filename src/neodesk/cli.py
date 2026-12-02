@@ -142,7 +142,10 @@ def _stop_waybar() -> None:
 def _installed(app_id: str) -> bool:
     from gi.repository import Gio  # noqa: PLC0415 - only the desktop switch asks
 
-    return Gio.DesktopAppInfo.new(app_id) is not None
+    try:
+        return Gio.DesktopAppInfo.new(app_id) is not None
+    except TypeError:  # PyGObject raises for a constructor that returns NULL: no such entry, or its Exec not on PATH
+        return False
 
 
 def _migrate_command(dirs: paths.XdgDirs, *, rollback: bool, bar: bool, desktop: bool, explorer: bool) -> int:
