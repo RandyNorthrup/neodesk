@@ -95,21 +95,9 @@ def _theme_change(args: argparse.Namespace, dirs: paths.XdgDirs, cfg: config.Con
 
 
 def _indexer_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
-    from neodesk.indexer import store  # noqa: PLC0415 - only this command needs the index
-
-    if args.action == "serve":
-        from neodesk.indexer import service  # noqa: PLC0415 - imports GLib
-
-        return service.serve(dirs)
-    if args.action == "search":
-        try:
-            hits = store.search(dirs.cache_dir / store.DB_NAME, " ".join(args.words))
-        except store.IndexUnavailableError as err:
-            print(f"neodesk: {err}", file=sys.stderr)
-            return EXIT_NOT_RUNNING
-        for hit in hits:
-            print(f"{hit.score:6.1f}  {'dir ' if hit.is_dir else 'file'}  {hit.path}")
-        return EXIT_OK
+    if args.action in {"serve", "search"}:
+        print("neodesk: indexer serve/search runs through the native neodesk-indexer binary", file=sys.stderr)
+        return EXIT_FAILED
     try:
         result = ipc.call(dirs.socket("indexer"), ipc.Request(args.action))
     except OSError:
@@ -216,13 +204,9 @@ def _stats_command(dirs: paths.XdgDirs) -> int:
     return EXIT_OK
 
 
-def _warm_command(dirs: paths.XdgDirs) -> int:
-    from neodesk.ui import layer_shell  # noqa: PLC0415 - imports GTK; only this command needs it
-
-    layer_shell.ensure_preloaded()
-    from neodesk import warm  # noqa: PLC0415
-
-    return warm.serve(dirs)
+def _warm_command() -> int:
+    print("neodesk: the resident host runs through the native neodesk-shell binary", file=sys.stderr)
+    return EXIT_FAILED
 
 
 def _bar_command(dirs: paths.XdgDirs) -> int:
@@ -234,38 +218,13 @@ def _bar_command(dirs: paths.XdgDirs) -> int:
     if not settings.bar.enabled:  # Waybar is still the bar: never show a second one
         print("neodesk: the bar is off ([bar] enabled = false in the config)")
         return EXIT_OK
-    from neodesk.ui import layer_shell  # noqa: PLC0415 - imports GTK; only this command needs it
-
-    layer_shell.ensure_preloaded()
-    from neodesk.bar import main as bar_main  # noqa: PLC0415
-
-    return bar_main.serve(dirs, settings)
+    print("neodesk: the bar runs through the native neodesk-bar binary", file=sys.stderr)
+    return EXIT_FAILED
 
 
-def _print_results(query: str, dirs: paths.XdgDirs) -> int:
-    from neodesk import desktop_entries  # noqa: PLC0415 - Gio only, no display needed
-    from neodesk.indexer import store  # noqa: PLC0415
-    from neodesk.launcher import ranking, sources_web  # noqa: PLC0415
-
-    cfg = config.load(dirs.config_file)
-    websites = (
-        sources_web.Websites(sources_web.profiles(dirs.config_home, cfg.search.browsers))
-        if cfg.search.browser_history
-        else None
-    )
-    sources = ranking.Sources(
-        desktop_entries.installed(),
-        dirs.cache_dir / store.DB_NAME,
-        dirs.home,
-        websites,
-        ranking.Usage(dirs.state_dir / ranking.USAGE_FILE),
-    )
-    suggested = sources_web.suggestions(query, enabled=cfg.search.web_suggestions)
-    for title, items in ranking.results(query, sources, suggested):
-        print(title)
-        for row in items:
-            print(f"   {row.title:<40.40} {row.kind_label:<20.20} {row.detail}")
-    return EXIT_OK
+def _print_results() -> int:
+    print("neodesk: launcher runs through the native neodesk-shell binary", file=sys.stderr)
+    return EXIT_FAILED
 
 
 def _with_start(request: ipc.Request) -> ipc.Request:
@@ -318,7 +277,7 @@ def _osd_without_host(action: str) -> int:
 def _launcher_command(args: argparse.Namespace, dirs: paths.XdgDirs) -> int:
     query = " ".join(args.query)
     if args.print:
-        return _print_results(query, dirs)
+        return _print_results()
     return _warm_request(dirs, ipc.Request("launcher", {"query": query}))
 
 
@@ -441,7 +400,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "indexer": lambda: _indexer_command(args, dirs),
         "theme": lambda: _theme_command(args, dirs),
         "view": lambda: _view_command(args.files),
-        "warm": lambda: _warm_command(dirs),
+        "warm": _warm_command,
         "bar": lambda: _bar_command(dirs),
         "migrate": lambda: _migrate_command(
             dirs, rollback=args.rollback, bar=args.bar, desktop=args.desktop, explorer=args.explorer

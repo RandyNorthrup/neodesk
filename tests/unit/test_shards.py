@@ -67,11 +67,11 @@ def test_a_junit_report_gives_each_files_seconds(tmp_path: Path) -> None:
         '<testcase classname="tests.unit.test_shards" name="a" time="1.25"/>'
         '<testcase classname="tests.unit.test_shards" name="b" time="2.5"/>'
         '<testcase classname="tests.unit.test_shards.TestGrouped" name="c" time="0.25"/>'
-        '<testcase classname="tests.ui.test_dock" name="d" time="7"/>'
+        '<testcase classname="tests.ui.test_shell_dock" name="d" time="7"/>'
         "</testsuite></testsuites>",
         encoding="utf-8",
     )
-    assert shards.from_junit([report]) == {"tests/ui/test_dock.py": 7.0, "tests/unit/test_shards.py": 4.0}
+    assert shards.from_junit([report]) == {"tests/ui/test_shell_dock.py": 7.0, "tests/unit/test_shards.py": 4.0}
 
 
 def test_a_junit_name_with_no_file_is_refused() -> None:

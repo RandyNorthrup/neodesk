@@ -15,11 +15,10 @@ from dataclasses import dataclass
 
 from gi.repository import Gio, GLib
 
-from neodesk.bar import audio
+from neodesk.osd import audio
+from neodesk.osd.backlight import KEYBOARD_LIGHT, LEDS, SCREENS, Backlight, SettingError
 from neodesk.osd.keys import KEYBOARD_KEYS, LIGHT_KEYS, MEDIA_KEYS, SHOW, VOLUME_KEYS
 from neodesk.osd.players import PlayerError, Players
-from neodesk.settings.backends.backlight import KEYBOARD_LIGHT, LEDS, SCREENS, Backlight
-from neodesk.settings.controls import SettingError
 
 SCREEN_STEP_PERCENT, SCREEN_LOWEST = 5, 2  # the lowest raw level keeps the screen from going fully dark
 KEYBOARD_STEP_PERCENT, KEYBOARD_LOWEST = 10, 0

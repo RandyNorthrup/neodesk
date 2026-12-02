@@ -89,8 +89,12 @@ def release_build() -> Path:
 def main() -> int:
     span = float(sys.argv[1]) if len(sys.argv) > 1 else SPAN_S
     native = release_build()
-    python = bar_drive.bar_command("python")
-    bar_drive.bar_command = lambda implementation: [str(native)] if implementation == "native" else python
+
+    def command(implementation: str) -> list[str]:
+        assert implementation == "native"
+        return [str(native)]
+
+    bar_drive.bar_command = command
     for implementation in IMPLEMENTATIONS:
         print(json.dumps(measure(implementation, span)), flush=True)
     return 0

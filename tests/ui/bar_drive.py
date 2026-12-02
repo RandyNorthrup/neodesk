@@ -9,11 +9,14 @@ implementation's objects.
 """
 
 import contextlib
+import datetime as dt
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -27,11 +30,147 @@ from gi.repository import GLib  # noqa: E402
 
 from tests.ui import native_bar, private_system  # noqa: E402
 from tests.ui.harness import Session, headless_sway  # noqa: E402
-from tests.unit.test_bar_sources import FakeHyprland  # noqa: E402
 
 ROOT = Path(__file__).parents[2]
 HERE = Path(__file__).parent
-IMPLEMENTATIONS = ("python", "native")
+IMPLEMENTATIONS = ("native",)
+CLOCK_FORMAT = "%a %b %d  %I:%M %p"
+POWER_SUPPLY_PATH = Path("/sys/class/power_supply")
+TRAY_WATCHER = "org.kde.StatusNotifierWatcher"
+TRAY_WATCHER_PATH = "/StatusNotifierWatcher"
+TRAY_ITEM = "org.kde.StatusNotifierItem"
+TRAY_DEFAULT_ITEM_PATH = "/StatusNotifierItem"
+
+
+class FakeHyprland:
+    """Hyprland's two sockets in a temporary folder: requests answered from a table, events sent on demand."""
+
+    def __init__(self, folder: Path, answers: dict[str, str]) -> None:
+        self.folder, self.answers = folder, answers
+        self.requests: list[str] = []
+        self.requests_server = socket.socket(socket.AF_UNIX)
+        self.requests_server.bind(str(folder / ".socket.sock"))
+        self.requests_server.listen()
+        self.events_server = socket.socket(socket.AF_UNIX)
+        self.events_server.bind(str(folder / ".socket2.sock"))
+        self.events_server.listen()
+        self.listeners: list[socket.socket] = []
+        threading.Thread(target=self._serve_requests, daemon=True).start()
+        threading.Thread(target=self._accept_listeners, daemon=True).start()
+
+    def _serve_requests(self) -> None:
+        while True:
+            try:
+                conn, _ = self.requests_server.accept()
+            except OSError:
+                return
+            with conn:
+                request = conn.recv(4096).decode()
+                self.requests.append(request)
+                conn.sendall(self.answers.get(request, "ok").encode())
+
+    def _accept_listeners(self) -> None:
+        while True:
+            try:
+                conn, _ = self.events_server.accept()
+            except OSError:
+                return
+            self.listeners.append(conn)
+
+    def send(self, line: str) -> None:
+        for conn in self.listeners:
+            conn.sendall(f"{line}\n".encode())
+
+    def close(self) -> None:
+        for conn in self.listeners:
+            conn.close()
+        self.requests_server.close()
+        self.events_server.close()
+
+
+def clock_text(now: dt.datetime) -> str:
+    """The bar's clock text for ``now``."""
+    return now.strftime(CLOCK_FORMAT)
+
+
+def _sysfs_line(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _sysfs_int(path: Path) -> int | None:
+    raw = _sysfs_line(path)
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+def write_supply(supply: Path, name: str, values: dict[str, object]) -> None:
+    """Write a fake sysfs power_supply device folder."""
+    folder = supply / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for key, value in values.items():
+        (folder / key).write_text(f"{value}\n", encoding="utf-8")
+
+
+def macbook(supply: Path, status: str, current: int, online: int = 0, charge_now: int = 3_000_000) -> None:
+    """The owner's MacBook: BAT0 reports charge (µAh), voltage and current; ADP1 says whether it is online."""
+    write_supply(supply, "ADP1", {"type": "Mains", "online": online, "uevent": ""})
+    write_supply(
+        supply,
+        "BAT0",
+        {
+            "type": "Battery",
+            "status": status,
+            "capacity": 1,
+            "charge_now": charge_now,
+            "charge_full": 4_381_000,
+            "voltage_now": 12_000_000,
+            "current_now": current,
+            "uevent": "",
+        },
+    )
+
+
+def battery_text(supply: Path = POWER_SUPPLY_PATH) -> str:
+    """The bar's battery label for ``supply`` ("" when no battery exists)."""
+    try:
+        folders = sorted(supply.iterdir())
+    except OSError:
+        return ""
+    bats = [f for f in folders if _sysfs_line(f / "type") == "Battery"]
+    if not bats:
+        return ""
+    online = any(
+        _sysfs_int(f / "online") == 1
+        for f in folders
+        if (f / "online").exists() and _sysfs_line(f / "type") != "Battery"
+    )
+    now_total, full_total = 0, 0
+    for bat in bats:
+        now_v = _sysfs_int(bat / "charge_now") or _sysfs_int(bat / "energy_now")
+        full_v = _sysfs_int(bat / "charge_full") or _sysfs_int(bat / "energy_full")
+        if now_v is not None and full_v:
+            now_total += now_v
+            full_total += full_v
+    if full_total > 0:
+        capacity = round(100 * now_total / full_total)
+    else:
+        cap = _sysfs_int(bats[0] / "capacity")
+        if cap is None:
+            return ""
+        capacity = cap
+    status = _sysfs_line(bats[0] / "status")
+    if status == "Charging":
+        return f"Charging {capacity}%"
+    if status in {"Full", "Not charging"} or (online and status in {"Discharging", "Unknown", ""}):
+        return f"Plugged in {capacity}%"
+    return f"On battery {capacity}%"
+
+
 # The native bar draws Bluetooth, the network, the volume and the battery as icons (docs/native/bar-icons.md), each
 # item named for screen readers by its state in words: what the Python bar's (Waybar's) text says, as the native
 # bar's name begins. Anything else (the workspaces, the clock, Offline, Wi-Fi <name>) is named alike.

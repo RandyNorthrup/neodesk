@@ -7,22 +7,24 @@ window, which the compositor shows at the output's corner) and ``ready``, and st
 
 import sys
 
-from neodesk.ui import layer_shell
+from tests.ui import layer_shell
 
 layer_shell.ensure_preloaded()
 
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from neodesk.theme import model  # noqa: E402
-from neodesk.ui import style  # noqa: E402
+from neodesk.theme.render import neodesk_css  # noqa: E402
 
 SHOW_MS = 500
 
 
 def main() -> int:
     Gtk.init()
-    style.Stylesheet(model.builtin(sys.argv[1]))
+    provider = Gtk.CssProvider()
+    provider.load_from_string(neodesk_css.render(model.builtin(sys.argv[1])))
     window = Gtk.Window(title="checks")
+    Gtk.StyleContext.add_provider_for_display(window.get_display(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     box.add_css_class("neodesk-glass")
     check = Gtk.CheckButton(label="Check", active=True)

@@ -36,7 +36,7 @@ def make_tree(root: Path) -> None:
         folder = root / f"group{i // 100}" / f"folder{i}"
         folder.mkdir(parents=True)
         for j in range(FILES_PER_FOLDER):
-            os.close(os.open(folder / f"document-{j}.txt", os.O_CREAT | os.O_WRONLY, 0o644))
+            os.close(os.open(folder / f"document-{j}.txt", os.O_CREAT | os.O_WRONLY, 0o600))
 
 
 @pytest.fixture(scope="module")
@@ -47,10 +47,10 @@ def tree(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     shutil.rmtree(root)  # 200 000 files would otherwise linger in pytest's kept temporary folders
 
 
-@pytest.mark.parametrize("subject", ["python-in-process", "python", "native"])
+@pytest.mark.parametrize("subject", ["native"])
 def test_memory_and_idle_cpu_budget(subject: str, tree: Path, tmp_path: Path) -> None:
     require_idle("the indexer's idle CPU and update time")
-    command = [] if subject == "python-in-process" else ["--command", *serve_command(subject)]
+    command = ["--command", *serve_command(subject)]
     result = measure(tree, tmp_path, command)
     print(f"{subject}: {result}")  # noqa: T201 - the figures, for the record (pytest -s)
     assert result["entries"] >= ENTRIES * 0.99

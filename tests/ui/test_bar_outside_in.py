@@ -22,11 +22,102 @@ import pytest
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-from neodesk.bar import sources, text, tray  # noqa: E402
 from tests.idle import require_idle  # noqa: E402
-from tests.ui.bar_drive import IMPLEMENTATIONS, WIDTH, Drive, pause, running_bar, say, wait, workspaces_answers  # noqa: E402
+from tests.ui.bar_drive import (  # noqa: E402
+    IMPLEMENTATIONS,
+    TRAY_DEFAULT_ITEM_PATH,
+    TRAY_ITEM,
+    TRAY_WATCHER,
+    TRAY_WATCHER_PATH,
+    WIDTH,
+    Drive,
+    battery_text,
+    clock_text,
+    pause,
+    running_bar,
+    say,
+    wait,
+    workspaces_answers,
+)
 from tests.ui.harness import Session  # noqa: E402
-from tests.unit.test_bar_tray import ITEM_XML, LAYOUT  # noqa: E402
+
+ITEM_XML = """
+<node>
+  <interface name="org.kde.StatusNotifierItem">
+    <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+    <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+    <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+    <property name="Id" type="s" access="read"/>
+    <property name="Title" type="s" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <property name="IconName" type="s" access="read"/>
+    <property name="IconPixmap" type="a(iiay)" access="read"/>
+    <property name="Menu" type="o" access="read"/>
+    <property name="ItemIsMenu" type="b" access="read"/>
+    <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+    <signal name="NewTitle"/>
+  </interface>
+  <interface name="com.canonical.dbusmenu">
+    <method name="AboutToShow"><arg type="i" direction="in"/><arg type="b" direction="out"/></method>
+    <method name="GetLayout">
+      <arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="as" direction="in"/>
+      <arg type="u" direction="out"/><arg type="(ia{sv}av)" direction="out"/>
+    </method>
+    <method name="Event">
+      <arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/>
+      <arg type="u" direction="in"/>
+    </method>
+  </interface>
+</node>
+"""
+
+LAYOUT: tuple[int, dict[str, GLib.Variant], list[GLib.Variant]] = (
+    0,
+    {},
+    [
+        GLib.Variant("(ia{sv}av)", (1, {"label": GLib.Variant("s", "Open")}, [])),
+        GLib.Variant("(ia{sv}av)", (2, {"type": GLib.Variant("s", "separator")}, [])),
+        GLib.Variant(
+            "(ia{sv}av)", (3, {"label": GLib.Variant("s", "Quit"), "enabled": GLib.Variant("b", value=False)}, [])
+        ),
+        GLib.Variant(
+            "(ia{sv}av)", (4, {"label": GLib.Variant("s", "Hidden"), "visible": GLib.Variant("b", value=False)}, [])
+        ),
+        GLib.Variant(
+            "(ia{sv}av)",
+            (
+                5,
+                {"label": GLib.Variant("s", "More"), "children-display": GLib.Variant("s", "submenu")},
+                [GLib.Variant("(ia{sv}av)", (6, {"label": GLib.Variant("s", "Settings")}, []))],
+            ),
+        ),
+        GLib.Variant(
+            "(ia{sv}av)",
+            (
+                7,
+                {
+                    "label": GLib.Variant("s", "Mute"),
+                    "toggle-type": GLib.Variant("s", "checkmark"),
+                    "toggle-state": GLib.Variant("i", 1),
+                    "icon-name": GLib.Variant("s", "audio-volume-muted"),
+                },
+                [],
+            ),
+        ),
+        GLib.Variant(
+            "(ia{sv}av)",
+            (
+                8,
+                {
+                    "label": GLib.Variant("s", "Away"),
+                    "toggle-type": GLib.Variant("s", "radio"),
+                    "toggle-state": GLib.Variant("i", 0),
+                },
+                [],
+            ),
+        ),
+    ],
+)
 
 pytestmark = pytest.mark.ui
 
@@ -99,7 +190,7 @@ class TrayApp:
 
     def export(self) -> None:
         node = Gio.DBusNodeInfo.new_for_xml(ITEM_XML)
-        self.bus.register_object(tray.DEFAULT_ITEM_PATH, node.interfaces[0], self._call, self._property, None)
+        self.bus.register_object(TRAY_DEFAULT_ITEM_PATH, node.interfaces[0], self._call, self._property, None)
         self.bus.register_object("/MenuBar", node.interfaces[1], self._call, None, None)
 
     def _call(self, *args: object) -> None:
@@ -129,11 +220,11 @@ class TrayApp:
 
     def register(self) -> None:
         self.bus.call(
-            tray.WATCHER,
-            tray.WATCHER_PATH,
-            tray.WATCHER,
+            TRAY_WATCHER,
+            TRAY_WATCHER_PATH,
+            TRAY_WATCHER,
             "RegisterStatusNotifierItem",
-            GLib.Variant("(s)", (tray.DEFAULT_ITEM_PATH,)),
+            GLib.Variant("(s)", (TRAY_DEFAULT_ITEM_PATH,)),
             None,
             Gio.DBusCallFlags.NONE,
             2000,
@@ -143,7 +234,7 @@ class TrayApp:
 
     def set_status(self, status: str) -> None:
         self.status = status
-        self.bus.emit_signal(None, tray.DEFAULT_ITEM_PATH, tray.ITEM, "NewStatus", GLib.Variant("(s)", (status,)))
+        self.bus.emit_signal(None, TRAY_DEFAULT_ITEM_PATH, TRAY_ITEM, "NewStatus", GLib.Variant("(s)", (status,)))
 
 
 def tray_icons(drive: Drive) -> list[dict[str, object]]:
@@ -201,9 +292,9 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
         )
         say(results, "the bar reserves its height", (work["y"], work["height"]) == (BAR_HEIGHT, 800 - BAR_HEIGHT))
         now = dt.datetime.now().astimezone()
-        expected_battery = text.battery(sources.battery())
+        expected_battery = battery_text()
         shown = {n["name"] for n in drive.find("button") if n["window"] == 0}
-        clocks = {text.clock(now), text.clock(now - dt.timedelta(minutes=1))}
+        clocks = {clock_text(now), clock_text(now - dt.timedelta(minutes=1))}
         named = [drive.item(said) for said in ("BT Off", "Offline", "Vol 100%")]
         say(
             results,
@@ -221,7 +312,7 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
         clock = next(
             n
             for n in drive.find("button")
-            if n["window"] == 0 and n["name"] in clocks | {text.clock(dt.datetime.now().astimezone())}
+            if n["window"] == 0 and n["name"] in clocks | {clock_text(dt.datetime.now().astimezone())}
         )
         drive.click(*centre(clock))
         assert wait(anchor_file.exists)
@@ -339,8 +430,8 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
             if n["window"] == 0
             and n["name"]
             in {
-                text.clock(dt.datetime.now().astimezone()),
-                text.clock(dt.datetime.now().astimezone() - dt.timedelta(minutes=1)),
+                clock_text(dt.datetime.now().astimezone()),
+                clock_text(dt.datetime.now().astimezone() - dt.timedelta(minutes=1)),
             }
         )
         drive.pointer(clock["x"] + 5, 15)
@@ -519,7 +610,7 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
         drive.click(300, 500)
         say(results, "a click anywhere else closes it", wait(lambda: flyout_box(drive) is None))
         say(results, "the volume item opens the built-in flyout", not drive.started())
-        battery = text.battery(sources.battery())
+        battery = battery_text()
         if battery:  # the machine has a battery: its item shows
             open_item(drive, battery.split()[0])
             titled = lambda: "Power" in [n["name"] for n in flyout_nodes(drive, "label")]  # noqa: E731
@@ -744,8 +835,8 @@ def pictures(implementation: str, tmp_path: Path) -> dict[str, bytes]:
     return seen
 
 
-def test_the_menus_and_tooltips_look_the_same(tmp_path: Path) -> None:
-    """The native bar draws the tray menu, its submenu, a tooltip and a preview pixel for pixel as the Python bar."""
-    python = pictures("python", tmp_path / "python")
+def test_the_menus_and_tooltips_render(tmp_path: Path) -> None:
+    """The native bar draws the tray menu, its submenu, a tooltip and a workspace preview."""
     native = pictures("native", tmp_path / "native")
-    assert [name for name in python if python[name] != native[name]] == []
+    assert all(len(set(pixels)) > 1 for pixels in native.values()), "every popup drew onto the output"
+    assert native["menu"] != native["menu with its submenu, its item selected"], "the submenu changed what is drawn"

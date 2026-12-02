@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from neodesk.settings.backends import idle
 from tests.ui.hyprland_nest import HYPRCTL, Nest, nested_hyprland
 from tests.ui.shell_driver import wait_for
 
 pytestmark = pytest.mark.ui
+SYSTEM_CASES = Path(__file__).parents[1] / "conformance" / "settings_system_cases.json"
 
 
 def command(text: str, key: str) -> str:
@@ -38,7 +38,8 @@ def run(nest: Nest, shell_command: str) -> None:
 
 
 def test_the_screen_goes_off_and_on_and_stays_so_when_told_again(tmp_path: Path) -> None:
-    text = idle.render(idle.IdleSettings(lock_minutes=0, screen_off_minutes=1, sleep_minutes=0, lock_on_suspend=True))
+    cases = json.loads(SYSTEM_CASES.read_text(encoding="utf-8"))["idle"]["render"]
+    text = str(next(case["text"] for case in cases if case["settings"]["screen_off_minutes"] > 0))
     off, on = command(text, "on-timeout"), command(text, "on-resume")
     after_sleep = command(text, "after_sleep_cmd")
     with nested_hyprland(tmp_path) as nest:

@@ -6,8 +6,6 @@ the file manager; text can be copied.
 Every command is a fixed argument list; nothing typed by the user is ever passed to a shell.
 """
 
-import shutil
-import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -19,7 +17,6 @@ from gi.repository import Gio, GLib  # noqa: E402 - must follow gi.require_versi
 
 SYSTEMD_RUN = ("systemd-run", "--user", "--scope", "--slice=app.slice", "--collect", "--quiet", "--")
 DBUS_TIMEOUT_MS = 5000
-COPY_TIMEOUT_S = 3
 
 type Spawner = Callable[[Sequence[str]], None]
 
@@ -41,6 +38,14 @@ def spawn(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None:
     process.wait_async(None, None)  # holds the process until it ends; GIO reaps it then
 
 
+def desktop_info(app_id: str) -> Gio.DesktopAppInfo | None:
+    """The installed app with this id (None: not installed; PyGObject raises instead of returning NULL)."""
+    try:
+        return Gio.DesktopAppInfo.new(app_id)
+    except TypeError:
+        return None
+
+
 def launch_app(desktop_file: str, run: Spawner = spawn, *, files: Sequence[str] = ()) -> None:
     """Start the app described by ``desktop_file`` (on ``files``, if given)."""
     run(["gio", "launch", desktop_file, *files])
@@ -49,15 +54,6 @@ def launch_app(desktop_file: str, run: Spawner = spawn, *, files: Sequence[str] 
 def open_target(target: str, run: Spawner = spawn) -> None:
     """Open a path or URL with its default application."""
     run(["gio", "open", target])
-
-
-def copy_text(text: str) -> None:
-    """Put ``text`` on the clipboard (OSError when wl-clipboard is not installed)."""
-    wl_copy = shutil.which("wl-copy")
-    if wl_copy is None:
-        msg = "wl-copy is not installed (pacman -S wl-clipboard)"
-        raise FileNotFoundError(msg)
-    subprocess.run([wl_copy, "--", text], check=False, timeout=COPY_TIMEOUT_S)  # noqa: S603 - text is one argument
 
 
 def reveal(path: str, run: Spawner = spawn) -> None:

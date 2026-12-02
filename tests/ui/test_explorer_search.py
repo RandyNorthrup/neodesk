@@ -14,8 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from neodesk.indexer import store
-from tests import idle
+from tests import idle, index_seed
 from tests.integration.indexer_scenario import ready
 from tests.ui import explorer_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
@@ -46,7 +45,7 @@ def indexer(explorer: Explorer) -> Iterator[None]:
     A full scan, then following changes: the launcher's index.
     """
     binary = explorer_driver.BINARY.with_name("neodesk-indexer")
-    db = explorer.home / ".cache" / "neodesk" / store.DB_NAME
+    db = explorer.home / ".cache" / "neodesk" / index_seed.DB_NAME
     with subprocess.Popen(  # noqa: S603 - the repository's own binary, in the test session
         [str(binary), "serve"], env=explorer.shell.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     ) as service:

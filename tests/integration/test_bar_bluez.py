@@ -11,9 +11,8 @@ import pytest
 from dbusmock import DBusTestCase
 from gi.repository import Gio, GLib
 
-from neodesk.bar import bluez, text
 from tests.integration import bar_native
-from tests.unit.test_bar_sources import spin
+from tests.integration.bar_native import AGENT_PATH, BluetoothState, DeviceInfo, spin
 
 pytestmark = pytest.mark.integration
 
@@ -42,8 +41,8 @@ class Mocked:
         )
         return [(str(c[2][3]), str(c[2][4])) for c in daemon.GetCalls() if c[1] == "Notify"]
 
-    def device(self, name: str) -> bluez.DeviceInfo:
-        found: bluez.DeviceInfo = next(d for d in self.cache.devices() if d.name == name)
+    def device(self, name: str) -> DeviceInfo:
+        found: DeviceInfo = next(d for d in self.cache.devices() if d.name == name)
         return found
 
 
@@ -52,7 +51,7 @@ def connect(address: str) -> Gio.DBusConnection:
     return Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
 
 
-@pytest.fixture(params=["python", "native"])
+@pytest.fixture(params=["native"])
 def mocked(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[Mocked]:
     monkeypatch.delenv("DBUS_SYSTEM_BUS_ADDRESS", raising=False)
     monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
@@ -72,8 +71,8 @@ def mocked(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> I
     mock.PairDevice("hci0", HEADSET)
     mock.AddDevice("hci0", SPEAKER, "Speaker")
     buses = {"DBUS_SYSTEM_BUS_ADDRESS": system_address, "DBUS_SESSION_BUS_ADDRESS": session_address}
-    native = request.param == "native"
-    cache = bar_native.NativeBlueZ(buses) if native else bluez.BlueZ(connect(system_address), connect(session_address))
+    _ = request.param
+    cache = bar_native.NativeBlueZ(buses)
     held = Mocked(cache, system_address, session_address, server)
     assert spin(lambda: len(cache.devices()) == 2)
     try:
@@ -113,7 +112,7 @@ def test_power_and_scanning(mocked: Mocked) -> None:
     mocked.cache.power(on=False)
     assert spin(lambda: not mocked.cache.adapter()[1].get("Powered"))
     assert spin(lambda: ("Bluetooth off", "") in mocked.notifications())
-    assert mocked.cache.state() == text.BluetoothState(powered=False)
+    assert mocked.cache.state() == BluetoothState(powered=False)
     mocked.cache.connect(mocked.device("Headset").path, "Headset")  # switches Bluetooth on first (rfkill is a stub)
     assert spin(lambda: mocked.device("Headset").connected, 5.0)
     assert ("Bluetooth on", "") in mocked.notifications()
@@ -146,7 +145,7 @@ def ask(
     caller = connect(mocked.system_address)
     caller.call(
         agent,
-        bluez.AGENT_PATH,
+        AGENT_PATH,
         AGENT,
         method,
         params,
@@ -162,21 +161,8 @@ def ask(
 
 def test_the_pairing_agent_answers_as_bt_menu_did(mocked: Mocked) -> None:
     speaker = mocked.device("Speaker").path
-    questions: list[tuple[str, str]] = []
-    answers = iter([True, False, True])
-
-    def confirm(title: str, question: str, yes: bluez.Action, no: bluez.Action) -> None:
-        questions.append((title, question))
-        (yes if next(answers) else no)()
-
-    if isinstance(mocked.cache, bar_native.NativeBlueZ):
-        agent_bus = mocked.cache.serve_agent(speaker, "Speaker", [True, False, True])
-        asked = mocked.cache.questions
-    else:
-        bus = connect(mocked.system_address)
-        bluez.PairingAgent(mocked.cache, speaker, "Speaker", confirm).serve(bus)
-        agent_bus = bus.get_unique_name() or ""
-        asked = lambda: questions  # noqa: E731 - the Python agent's questions, as the native probe's
+    agent_bus = mocked.cache.serve_agent(speaker, "Speaker", [True, False, True])
+    asked = mocked.cache.questions
     reply, error = ask(mocked, agent_bus, "RequestConfirmation", GLib.Variant("(ou)", (speaker, 42)), None)
     assert error == ""
     assert asked()[-1] == ("Pair with Speaker", "Does Speaker show 000042?")

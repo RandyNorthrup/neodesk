@@ -28,7 +28,9 @@ from tests.ui import osd_look, osd_services  # noqa: E402
 from tests.ui.harness import SOCKET_ROOT  # noqa: E402
 from tests.ui.shell_driver import Screen, Shell, extents, running, wait_for  # noqa: E402
 from tests.ui.test_bar import _differing  # noqa: E402
-from tests.ui.test_osd import GOLDEN, UPDATE  # noqa: E402
+
+GOLDEN = Path(__file__).parents[1] / "golden" / "osd"
+UPDATE = os.environ.get("NEODESK_UPDATE_GOLDEN") == "1"
 from tests.ui.test_shell_dock import QUIET, config  # noqa: E402
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]

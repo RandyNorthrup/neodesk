@@ -93,7 +93,7 @@ min_confidence = 60
 # the PipeWire watcher and the config file monitor alive for the session. `_never_touch_the_real_desktop` and `_listed_by_name` are autouse pytest fixtures;
 # `gtk_cursor_blink` is a GTK settings property set in ui.style. `optionxform` is configparser's key-case hook and
 # `spawn_async` GLib's, replaced by a recorder in a test.
-ignore_names = ["pytestmark", "pytest_sessionstart", "pytest_sessionfinish", "pytest_addoption", "pytest_collection_modifyitems", "native_built", "exitstatus", "LAYERS", "KEYBOARD_MODES", "EDGES", "VFUNCS", "EXPLORER_SETTINGS", "SYSTEMD_TEMPLATE", "sound_watch", "config_follow", "_never_touch_the_real_desktop", "_listed_by_name", "gtk_cursor_blink", "optionxform", "spawn_async"]
+ignore_names = ["pytestmark", "pytest_sessionstart", "pytest_sessionfinish", "pytest_addoption", "pytest_collection_modifyitems", "native_built", "exitstatus", "LAYERS", "KEYBOARD_MODES", "EDGES", "VFUNCS", "EXPLORER_SETTINGS", "NATIVE_CONFIG_SETTINGS", "MODEL_FIELDS", "SYSTEMD_TEMPLATE", "sound_watch", "config_follow", "_never_touch_the_real_desktop", "_listed_by_name", "gtk_cursor_blink", "gtk_interface_color_scheme", "optionxform", "spawn_async"]
 
 [tool.deptry]
 known_first_party = ["neodesk"]

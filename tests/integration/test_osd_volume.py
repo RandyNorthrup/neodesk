@@ -9,10 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from neodesk.bar import audio, text
-from neodesk.osd import actions
+from neodesk.osd import actions, audio
+from tests.integration.bar_native import spin
 from tests.integration.test_bar_audio import START_S, pipewire  # noqa: F401 - the private PipeWire fixture
-from tests.unit.test_bar_sources import spin
 
 pytestmark = pytest.mark.integration
 
@@ -35,7 +34,7 @@ def at(output: audio.Audio, percent: int, *, muted: bool = False) -> None:
     sink = output.default(audio.SINK)
     assert sink is not None
     output.change(sink.id, volume=percent / 100, muted=muted)
-    assert spin(lambda: output.state == text.VolumeState(percent, muted=muted))
+    assert spin(lambda: output.state == audio.VolumeState(percent, muted=muted))
 
 
 @pytest.mark.usefixtures("pipewire")
@@ -44,7 +43,7 @@ def test_presses_faster_than_pipewire_reports_each_take_a_step(output: audio.Aud
     at(output, 40)
     asked = [actions.change_volume(output, "volume-up") for _ in range(3)]  # no main loop turn in between
     assert [round(step[1].volume, 2) if step is not None else None for step in asked] == [0.45, 0.5, 0.55]
-    assert spin(lambda: output.state == text.VolumeState(55, muted=False))
+    assert spin(lambda: output.state == audio.VolumeState(55, muted=False))
     sink = output.default(audio.SINK)
     assert sink is not None
     level = output.level(sink.id)
@@ -59,9 +58,9 @@ def test_mute_toggles_and_keeps_the_volume(output: audio.Audio) -> None:
     assert changed is not None
     assert changed[0].name == "test-sink"
     assert changed[1].muted
-    assert spin(lambda: output.state == text.VolumeState(30, muted=True))
+    assert spin(lambda: output.state == audio.VolumeState(30, muted=True))
     actions.change_volume(output, "mute")
-    assert spin(lambda: output.state == text.VolumeState(30, muted=False))
+    assert spin(lambda: output.state == audio.VolumeState(30, muted=False))
 
 
 @pytest.mark.usefixtures("pipewire")
@@ -90,7 +89,7 @@ def test_without_the_host_the_command_changes_the_volume_before_it_exits(output:
             check=False,
         )
         assert done.returncode == 0, done.stderr
-    assert spin(lambda: output.state == text.VolumeState(40, muted=False))
+    assert spin(lambda: output.state == audio.VolumeState(40, muted=False))
 
 
 def test_without_pipewire_the_volume_keys_say_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

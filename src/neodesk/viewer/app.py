@@ -15,8 +15,8 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, Gtk  # noqa: E402 - must follow gi.require_version
 
 from neodesk import config, paths  # noqa: E402
-from neodesk.bar import theming  # noqa: E402
 from neodesk.theme import model  # noqa: E402
+from neodesk.theme import recolour as theming  # noqa: E402
 from neodesk.viewer import window  # noqa: E402
 
 APP_ID = "org.neodesk.ImageViewer"

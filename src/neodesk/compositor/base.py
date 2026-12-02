@@ -61,10 +61,6 @@ class Backend(abc.ABC):
         """Every output, enabled or not."""
 
     @abc.abstractmethod
-    def exit_session(self) -> None:
-        """End the graphical session (the compositor quits); CompositorError when it refuses."""
-
-    @abc.abstractmethod
     def windows(self) -> list[Window]:
         """Every mapped window on a workspace, most recently focused first."""
 

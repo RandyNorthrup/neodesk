@@ -1,35 +1,22 @@
-"""The bar and its flyouts follow the theme: Rose Gold unchanged, other themes moved token by token."""
+"""Theme recolouring: Rose Gold unchanged, other themes moved token by token."""
 
+import gi
 import pytest
-from gi.repository import Gtk
 
-from neodesk.bar import theming, thumbnails, tooltip, traymenu, window
-from neodesk.bar.flyouts import clock, frame
-from neodesk.osd.card import window as osd_window
-from neodesk.power_menu import render as power_render
-from neodesk.power_menu import window as power_window
-from neodesk.switcher import window as switcher_window
-from neodesk.theme import model
-from neodesk.viewer import window as viewer_window
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk  # noqa: E402 - must follow gi.require_version
 
-BAR_CSS = {
-    "bar": window.CSS,
-    "flyouts": frame.CSS,
-    "clock": clock.CSS,
-    "tray menu": traymenu.CSS,
-    "thumbnails": thumbnails.CSS,
-    "tooltip": tooltip.CSS,
-    "key OSD": osd_window.CSS,
-    "switcher": frame.css_scoped(switcher_window.SCOPE) + switcher_window.CSS,
-    "power menu": power_window.CSS,
-    "viewer": viewer_window.CSS,
-}
+from neodesk.theme import model  # noqa: E402
+from neodesk.theme import recolour as theming  # noqa: E402
+from neodesk.viewer import window as viewer_window  # noqa: E402
+
+CSS_PARTS = {"viewer": viewer_window.CSS}
 SLATE = model.builtin("slate")
 
 
-@pytest.mark.parametrize("name", BAR_CSS)
+@pytest.mark.parametrize("name", CSS_PARTS)
 def test_rose_gold_is_left_exactly_as_it_was(name: str) -> None:
-    assert theming.recolour(BAR_CSS[name], model.builtin("rose-gold")) == BAR_CSS[name]
+    assert theming.recolour(CSS_PARTS[name], model.builtin("rose-gold")) == CSS_PARTS[name]
 
 
 def test_token_colours_become_the_themes_tokens() -> None:
@@ -56,19 +43,10 @@ def test_a_shade_keeps_its_offset_from_its_token() -> None:
 
 
 @pytest.mark.parametrize("theme", [t.key for t in model.all_builtin()])
-@pytest.mark.parametrize("name", BAR_CSS)
-def test_every_part_of_the_bar_parses_in_every_theme(theme: str, name: str) -> None:
+@pytest.mark.parametrize("name", CSS_PARTS)
+def test_every_part_parses_in_every_theme(theme: str, name: str) -> None:
     errors: list[str] = []
     provider = Gtk.CssProvider()
     provider.connect("parsing-error", lambda _p, _section, error: errors.append(error.message))
-    provider.load_from_string(theming.recolour(BAR_CSS[name], model.builtin(theme)))
+    provider.load_from_string(theming.recolour(CSS_PARTS[name], model.builtin(theme)))
     assert errors == []
-
-
-def test_the_power_menus_own_pixels_follow_the_theme() -> None:
-    assert power_render.themed(model.builtin("rose-gold")) == power_render.Colors(), "Rose Gold: the script's colours"
-    slate, rose = power_render.themed(SLATE), power_render.Colors()
-    accent = SLATE.tokens()["accent"].channels
-    assert slate.border.hex >> 8 == (accent[0] << 16) | (accent[1] << 8) | accent[2]
-    assert slate.background.hex & 0xFF == rose.background.hex & 0xFF, "the translucency is kept"
-    assert slate.selection_text == rose.selection_text, "white stays white"

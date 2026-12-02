@@ -146,37 +146,11 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `E402` | 176 | imports after gi.require_version(), which must run first | `all_apps/window.py`, `app_overrides.py`, `bar/audio.py`, `bar/bars.py` and 51 more |
-| `FBT001` | 24 | a boolean parameter that is an on/off value (a switch's state), not a mode flag | `app_overrides.py`, `dock/window.py`, `indexer/walker.py`, `launcher/window.py` and 14 more |
-| `FBT003` | 24 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `bar/thumbnails.py`, `config.py`, `settings/backends/bluetooth.py`, `settings/backends/default_apps.py` and 1 more |
-| `PLC0415` | 20 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py`, `warm.py` |
-| `S603` | 12 | subprocess with a fixed program and separate arguments, never a shell | `bar/thumbnails.py`, `cli.py`, `compositor/hyprland.py`, `helper/client.py` and 7 more |
-| `PLR2004` | 5 | a literal whose meaning is stated on the line (stereo = 2 channels, two letters to search) | `bar/tray.py`, `launcher/sources_web.py`, `settings/backends/sound.py`, `settings/pages/default_apps.py` |
-| `attr-defined` | 5 | an attribute PyGObject adds at run time | `dock/window.py`, `settings/backends/fingerprint.py`, `settings/backends/power.py`, `ui/flip.py` and 1 more |
-| `PLR0913` | 3 | a signature fixed by libnm or GIO | `bar/bluez.py`, `launcher/sources_web.py`, `settings/backends/password_agent.py` |
-| `RUF001` | 3 | a typographic character shown to people (a multiplication sign, a degree sign) | `all_apps/model.py`, `settings/backends/about.py` |
-| `arg-type` | 3 | mypy cannot see that a fake or a GI value has the needed type | `indexer/service.py`, `settings/backends/power.py`, `settings/pages/privacy.py` |
-| `B310` | 2 | bandit's twin of S310 | `launcher/sources_web.py` |
-| `PLR0917` | 2 | a signature fixed by libnm or GIO | `launcher/sources_web.py`, `settings/backends/password_agent.py` |
-| `S310` | 2 | urlopen of the single allowed suggestion endpoint, checked first | `launcher/sources_web.py` |
-| `B105` | 1 | an on-screen label containing the word 'password', not a secret | `settings/backends/password_agent.py` |
-| `B107` | 1 | an empty default meaning 'no password given' | `settings/backends/network.py` |
-| `B606` | 1 | bandit's twin of S606 | `ui/layer_shell.py` |
-| `B608` | 1 | bandit's twin of S608 | `indexer/store.py` |
-| `C901` | 1 | one branch per control kind | `settings/page.py` |
-| `DTZ001` | 1 | a fixed sample date that is only formatted | `settings/backends/datetime_backend.py` |
-| `EM102` | 1 | an error message built at the raise | `settings/backends/power.py` |
+| `FBT003` | 20 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `config.py` |
+| `E402` | 19 | imports after gi.require_version(), which must run first | `desktop_entries.py`, `launching.py`, `osd/audio.py`, `osd/backlight.py` and 5 more |
+| `PLC0415` | 10 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py` |
+| `S603` | 6 | subprocess with a fixed program and separate arguments, never a shell | `cli.py`, `compositor/hyprland.py`, `helper/client.py`, `helper/main.py` and 1 more |
 | `N818` | 1 | an exception named for its outcome (Refused) | `helper/main.py` |
-| `PLR0911` | 1 | one return per control kind or action | `settings/page.py` |
-| `S606` | 1 | os.execv of NeoDesk's own interpreter (no shell) | `ui/layer_shell.py` |
-| `S608` | 1 | SQL built from '?' placeholders only | `indexer/store.py` |
-| `T201` | 1 | a command-line program's output | `indexer/service.py` |
-| `TRY003` | 1 | an error message built at the raise | `settings/backends/power.py` |
-| `TRY004` | 1 | a ValueError for an out-of-range value, matching the module's other errors | `surfaces.py` |
-| `TRY301` | 1 | raising inside try to reuse the handler's cleanup | `indexer/store.py` |
-| `call-overload` | 1 | a GI value whose type stubs are too narrow | `settings/backends/power.py` |
-| `misc` | 1 | subclassing an untyped GI class | `settings/backends/password_agent.py` |
-| `no-any-unimported` | 1 | subclassing an untyped GI class | `settings/backends/password_agent.py` |
 <!-- suppressions:end -->
 
 ## Security gates

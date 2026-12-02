@@ -16,11 +16,9 @@ import pytest
 from gi.repository import GLib
 
 from neodesk import cli, ipc, paths
-from neodesk.bar import audio
-from neodesk.osd import actions, cards, keys
-from neodesk.osd.players import PlayerError, Players
-from neodesk.settings.backends.backlight import Backlight, stepped
-from neodesk.settings.controls import SettingError
+from neodesk.osd import actions, audio, keys
+from neodesk.osd.backlight import Backlight, SettingError, stepped
+from neodesk.osd.players import MediaState, PlayerError, Players
 
 # --- lights -------------------------------------------------------------------------------------------------------
 
@@ -154,77 +152,6 @@ def test_the_volume_is_shown_as_wpctl_prints_it(volume: float, percent: int) -> 
     assert audio.percent_of(volume) == percent
 
 
-# --- cards ----------------------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("percent", "muted", "icon"),
-    [
-        (0, False, "audio-volume-muted-symbolic"),
-        (1, False, "audio-volume-low-symbolic"),
-        (33, False, "audio-volume-low-symbolic"),
-        (34, False, "audio-volume-medium-symbolic"),
-        (66, False, "audio-volume-medium-symbolic"),
-        (67, False, "audio-volume-high-symbolic"),
-        (100, False, "audio-volume-high-symbolic"),
-        (80, True, "audio-volume-muted-symbolic"),
-    ],
-)
-def test_the_speaker_icon_follows_the_volume(percent: int, muted: bool, icon: str) -> None:  # noqa: FBT001
-    assert cards.volume_icon(percent, muted=muted) == icon
-
-
-def test_level_cards() -> None:
-    assert cards.brightness_card(55) == cards.Card(
-        "brightness", "display-brightness-symbolic", "Brightness", "55%", "", 0.55, dimmed=False
-    )
-    assert cards.keyboard_card(40) == cards.Card(
-        "kbd", "keyboard-brightness-symbolic", "Keyboard backlight", "40%", "", 0.4, dimmed=False
-    )
-    assert cards.keyboard_card(0) == cards.Card(
-        "kbd", "keyboard-brightness-symbolic", "Keyboard backlight", "Off", "", 0.0, dimmed=True
-    )
-    assert cards.volume_card(45, muted=False, device="MacBook speakers") == cards.Card(
-        "volume", "audio-volume-medium-symbolic", "Volume", "45%", "MacBook speakers", 0.45, dimmed=False
-    )
-    assert cards.volume_card(45, muted=True, device="Test sink") == cards.Card(
-        "volume", "audio-volume-muted-symbolic", "Volume", "Muted", "Test sink", 0.45, dimmed=True
-    )
-    assert cards.no_output_card() == cards.Card(
-        "volume", "audio-volume-muted-symbolic", "Volume", "0%", "No output", 0.0, dimmed=False
-    )
-
-
-SONG = cards.MediaState("Playing", "Song", "Artist A, Artist B", "Player")
-
-
-def test_media_cards() -> None:
-    assert cards.media_card(None) == cards.Card(
-        "media", "audio-x-generic-symbolic", "No media player", "", "Nothing to control", None, dimmed=True
-    )
-    assert cards.media_card(SONG) == cards.Card(
-        "media", "media-playback-start-symbolic", "Song", "Playing", "Artist A, Artist B · Player", None, dimmed=False
-    )
-    paused = cards.MediaState("Paused", "", "", "Player")
-    assert cards.media_card(paused) == cards.Card(
-        "media", "media-playback-pause-symbolic", "Player", "Paused", "Player", None, dimmed=True
-    )
-    assert cards.media_card(cards.MediaState("Stopped", "S", "", "P")).icon == "media-playback-stop-symbolic"
-    assert cards.media_card(cards.MediaState("Odd", "S", "", "P")).icon == "audio-x-generic-symbolic"
-    assert cards.media_card(SONG, "next").icon == "media-skip-forward-symbolic"
-    assert cards.media_card(SONG, "previous").icon == "media-skip-backward-symbolic"
-    assert cards.media_card(SONG, "play-pause").icon == "media-playback-start-symbolic"
-
-
-def test_a_player_that_has_not_reported_play_pause_is_shown_where_it_is_going() -> None:
-    assert cards.expected(SONG, "play-pause", "Playing").status == "Paused"
-    paused = cards.MediaState("Paused", "Song", "", "Player")
-    assert cards.expected(paused, "play-pause", "Paused").status == "Playing"
-    assert cards.expected(paused, "play-pause", "Playing") == paused  # it has reported: shown as it is
-    assert cards.expected(SONG, "next", "Playing") == SONG
-    assert cards.expected(SONG, "play-pause", None) == SONG
-
-
 # --- players --------------------------------------------------------------------------------------------------------
 
 
@@ -328,8 +255,8 @@ def test_a_players_state_and_its_fallbacks() -> None:
         }
     )
     players = Players(bus)  # type: ignore[arg-type]
-    assert players.state("org.mpris.MediaPlayer2.spotify") == cards.MediaState("Paused", "Song", "A, B", "S")
-    assert players.state("org.mpris.MediaPlayer2.firefox.instance_1") == cards.MediaState("Stopped", "", "", "firefox")
+    assert players.state("org.mpris.MediaPlayer2.spotify") == MediaState("Paused", "Song", "A, B", "S")
+    assert players.state("org.mpris.MediaPlayer2.firefox.instance_1") == MediaState("Stopped", "", "", "firefox")
 
 
 def test_no_player_a_refusing_player_and_a_broken_bus() -> None:

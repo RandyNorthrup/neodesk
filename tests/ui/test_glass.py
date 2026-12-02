@@ -31,7 +31,7 @@ from tests.ui.bar_drive import bar_command
 from tests.ui.glass_desk import Desk, Reopen
 from tests.ui.harness import Session
 from tests.ui.hyprland_nest import SCALE, Nest, nested_hyprland
-from tests.ui.shell_driver import PYTHON_HOST, decode_ppm, wait_for
+from tests.ui.shell_driver import decode_ppm, wait_for
 from tests.ui.shell_goldens import PROMPT_DEMO
 from tests.ui.test_bar_outside_in import TrayApp, start_pipewire
 
@@ -411,21 +411,10 @@ def test_glass_below_the_lowest_blur_is_read_as_it_and_frosts(tmp_path: Path, se
         assert warned in (tmp_path / log).read_text(encoding="utf-8"), f"{log} names the file, line and key"
 
 
-def test_the_reference_power_menu_is_frosted_too(tmp_path: Path, services: dict[str, str]) -> None:
-    """The Python reference's power menu has the same frost (it changed with the native one, the owner's decision)."""
-    native_bar.build()
-    with glass_desk.desk(tmp_path, services, pipewire, shell_command=PYTHON_HOST) as desk:
-        desk.neodesk("power-menu")
-        opened(desk, "neodesk-power-menu")
-        audit = desk.audit("power-menu")
-        assert audit.verdict.panels, "the menu is on screen"
-        assert audit.verdict.defects == [], f"screenshots in {tmp_path}"
+# No tooltip under a flyout -------------------------------------------------------------------------------------------
 
 
-# No tooltip under a flyout, on both bars -----------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("implementation", ["python", "native"])
+@pytest.mark.parametrize("implementation", ["native"])
 def test_no_tooltip_stays_under_an_open_flyout(implementation: str, tmp_path: Path, services: dict[str, str]) -> None:
     """Hovering items while a flyout is open, and a click that swaps flyouts, leave no tooltip under a flyout.
 

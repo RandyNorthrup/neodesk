@@ -21,8 +21,7 @@ import dbus
 import pytest
 from dbusmock import DBusTestCase
 
-from neodesk.bar import sources, text
-from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, pause, running_bar, say, spoken, wait
+from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, battery_text, macbook, pause, running_bar, say, spoken, wait
 from tests.ui.test_bar import mocked_bluez, mocked_nm, mocked_timedate  # noqa: F401 - the fixtures, shared
 from tests.ui.test_bar_outside_in import (
     blue_pixels,
@@ -34,7 +33,6 @@ from tests.ui.test_bar_outside_in import (
     open_item,
     rows,
 )
-from tests.unit.test_bar_sources import macbook
 
 pytestmark = pytest.mark.ui
 
@@ -267,7 +265,7 @@ def test_the_open_power_flyout_follows_its_sources(
     """
     supply = tmp_path / "power_supply"
     macbook(supply, "Discharging", 1_234_567)
-    battery = text.battery(sources.battery(supply))
+    battery = battery_text(supply)
     assert battery == "On battery 68%"
     results: list[str] = []
     with running_bar(implementation, tmp_path, env=mocked_power, power_supply=supply) as drive:

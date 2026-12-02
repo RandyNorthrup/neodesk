@@ -30,7 +30,7 @@ from tests import sandbox
 from tests.ui import shell_driver, volumes
 from tests.ui.settings_goldens import PAGES
 from tests.ui.settings_scenery import prepare_home, programs, scenery
-from tests.ui.shell_driver import PYTHON_HOST, ROOT, Shell, running, wait_for
+from tests.ui.shell_driver import ROOT, Shell, running, wait_for
 from tests.ui.shell_measure import CARGO, SETTLE_S, count, descendants, idle, memory_kib
 
 REPORT = ROOT / "reports" / "settings-measurements.json"
@@ -172,7 +172,6 @@ def main() -> int:
     }
     with tempfile.TemporaryDirectory(prefix="neodesk-measure-") as scratch:
         report["native"] = measure(Path(scratch) / "native", None, args.rounds)
-        report["python"] = measure(Path(scratch) / "python", PYTHON_HOST, args.rounds)
     REPORT.parent.mkdir(exist_ok=True)
     REPORT.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "method"}, indent=2))

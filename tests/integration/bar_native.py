@@ -10,16 +10,64 @@ import json
 import os
 import selectors
 import subprocess
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from neodesk import keep_awake
-from neodesk.bar import audio, bluez, text
+from gi.repository import GLib
+
+from neodesk.osd import audio
 from tests.ui import native_bar
 
 type Json = dict[str, Any]
 NO_NODE = audio.NO_NODE
+KEEP_AWAKE_UNIT = "keep-awake.service"
+AGENT_PATH = "/org/neodesk/bar/agent"
+
+
+@dataclass(frozen=True)
+class BluetoothState:
+    """The bar's Bluetooth item state."""
+
+    powered: bool
+    device: str = ""
+    battery: int | None = None
+
+
+@dataclass(frozen=True)
+class DeviceInfo:
+    """One BlueZ device."""
+
+    path: str
+    name: str
+    icon: str
+    paired: bool
+    connected: bool
+    rssi: int | None = None
+    battery: int | None = None
+
+
+@dataclass(frozen=True)
+class Awake:
+    """Keep-awake unit state."""
+
+    until: float | None
+    lid: bool
+    choice: int | None
+
+
+def spin(condition: Callable[[], object], timeout_s: float = 2.0) -> bool:
+    """Drive the GLib main loop until ``condition()`` is truthy or ``timeout_s`` elapses."""
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        if not context.iteration(False):
+            time.sleep(0.01)
+    return bool(condition())
 
 
 def probe_program() -> Path:
@@ -83,8 +131,8 @@ class Probe:
         self.process.wait(timeout=10)
 
 
-def _volume(value: Json | None) -> text.VolumeState | None:
-    return text.VolumeState(value["percent"], muted=value["muted"]) if value else None
+def _volume(value: Json | None) -> audio.VolumeState | None:
+    return audio.VolumeState(value["percent"], muted=value["muted"]) if value else None
 
 
 class NativeAudio:
@@ -98,7 +146,7 @@ class NativeAudio:
         return self.probe.latest
 
     @property
-    def state(self) -> text.VolumeState | None:
+    def state(self) -> audio.VolumeState | None:
         return _volume(self._state().get("state"))
 
     @property
@@ -147,9 +195,9 @@ class NativeBlueZ:
         self.probe.poll()
         return self.probe.latest
 
-    def devices(self) -> list[bluez.DeviceInfo]:
+    def devices(self) -> list[DeviceInfo]:
         return [
-            bluez.DeviceInfo(
+            DeviceInfo(
                 d["path"],
                 d["name"],
                 d["icon"],
@@ -165,11 +213,11 @@ class NativeBlueZ:
         state = self._state()
         return state.get("adapter"), state.get("adapter_props", {})
 
-    def state(self) -> text.BluetoothState | None:
+    def state(self) -> BluetoothState | None:
         value = self._state().get("state")
         if value is None:
             return None
-        return text.BluetoothState(powered=value["powered"], device=value["device"], battery=value["battery"])
+        return BluetoothState(powered=value["powered"], device=value["device"], battery=value["battery"])
 
     def connect(self, path: str, name: str) -> None:
         self.probe.send("connect", path, name)
@@ -236,9 +284,9 @@ class NativePower:
         self.probe.send("profile", profile)
 
     @property
-    def state(self) -> keep_awake.Awake | None:
+    def state(self) -> Awake | None:
         value = self._state().get("awake")
-        return keep_awake.Awake(value["until"], lid=value["lid"], choice=value["choice"]) if value else None
+        return Awake(value["until"], lid=value["lid"], choice=value["choice"]) if value else None
 
     @property
     def lid_preference(self) -> bool:

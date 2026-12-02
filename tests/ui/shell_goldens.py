@@ -18,12 +18,11 @@ import gi
 gi.require_version("GdkPixbuf", "2.0")
 
 from tests.images import load_png, save_png  # noqa: E402 - after gi.require_version, as the imports above
-from tests.ui.shell_driver import BINARY, PYTHON_HOST, SCREEN, Screen, Shell, extents, name_of, running, wait_for  # noqa: E402
+from tests.ui.shell_driver import BINARY, SCREEN, Screen, Shell, extents, name_of, running, wait_for  # noqa: E402
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "shell"
 PROMPT = GOLDEN / "prompt-vpn.png"
-PROMPT_DEMO = BINARY.parent / "examples" / "prompt_demo"  # the native prompt asked a question (prompt_show.py's)
-PYTHON_PROMPT = [sys.executable, str(Path(__file__).with_name("prompt_show.py"))]
+PROMPT_DEMO = BINARY.parent / "examples" / "prompt_demo"  # the native prompt asked a question
 CONFIG = """[appearance]
 animations = "off"
 themed_surfaces = []
@@ -229,13 +228,13 @@ def compare(
 
 
 def main() -> int:
-    """Write the goldens from the Python reference."""
+    """Write the goldens from the native desktop process."""
     with tempfile.TemporaryDirectory() as scratch:
-        for name, screen in capture(Path(scratch), PYTHON_HOST).items():
+        for name, screen in capture(Path(scratch), None).items():
             assert (screen.width, screen.height) == SCREEN
             save(screen, GOLDEN / f"{name}.png")
         (Path(scratch) / "prompt").mkdir()
-        save(capture_prompt(Path(scratch) / "prompt", PYTHON_PROMPT, "mapped"), PROMPT)
+        save(capture_prompt(Path(scratch) / "prompt", [str(PROMPT_DEMO)], "mapped"), PROMPT)
     return 0
 
 

@@ -24,17 +24,17 @@ import dbus
 import pytest
 from dbusmock import DBusTestCase
 
-from neodesk import ipc, keep_awake
-from neodesk.bar import sources, text
+from neodesk import ipc
 from tests import systemd_user_template
-from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, running_bar, wait
-from tests.ui.shell_driver import BINARY, PYTHON_HOST
+from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, battery_text, running_bar, wait
+from tests.ui.shell_driver import BINARY
 from tests.ui.test_bar_flyouts_outside_in import click_row, reopen
 from tests.ui.test_bar_outside_in import flyout_box, marked
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
 HERE = Path(__file__).parent
+KEEP_AWAKE_UNIT = "keep-awake.service"
 MOCK = "org.freedesktop.DBus.Mock"
 MANAGER = "org.freedesktop.systemd1.Manager"
 SETTINGS_WAIT_S = 30.0  # a ceiling against a hang: the desktop process starts and builds the page
@@ -70,7 +70,7 @@ def unit_runs(env: dict[str, str]) -> bool:
     """Whether keep-awake.service runs, as systemd says."""
     bus = dbus.bus.BusConnection(env["DBUS_SESSION_BUS_ADDRESS"])
     try:
-        path = dbus.Interface(manager(env), MANAGER).GetUnit(keep_awake.KEEP_AWAKE_UNIT)
+        path = dbus.Interface(manager(env), MANAGER).GetUnit(KEEP_AWAKE_UNIT)
         unit = dbus.Interface(bus.get_object(systemd_user_template.BUS_NAME, path), "org.freedesktop.DBus.Properties")
         state = unit.Get(systemd_user_template.UNIT_IFACE, "ActiveState")
     except dbus.exceptions.DBusException:
@@ -173,7 +173,7 @@ def another_program_starts_it(env: dict[str, str]) -> None:
         signature="(sv)",
     )
     aux = dbus.Array([], signature="(sa(sv))")
-    dbus.Interface(manager(env), MANAGER).StartTransientUnit(keep_awake.KEEP_AWAKE_UNIT, "replace", properties, aux)
+    dbus.Interface(manager(env), MANAGER).StartTransientUnit(KEEP_AWAKE_UNIT, "replace", properties, aux)
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
@@ -184,11 +184,11 @@ def test_the_bar_and_settings_show_and_change_one_keep_awake(
 
     Settings' overlay dims the whole output, the bar included, so the bar is driven while Settings is closed.
     """
-    battery = text.battery(sources.battery())
+    battery = battery_text()
     if not battery:
         pytest.skip("the power flyout opens from the battery item, which shows only on a machine with a battery")
     item = battery.split()[0]
-    command = [str(BINARY)] if implementation == "native" else PYTHON_HOST
+    command = [str(BINARY)]
     log = tmp_path / "desktop.log"
     with running_bar(implementation, tmp_path, config=BLACK_WALLPAPER, env=systemd) as drive:
         with desktop(drive, command, log) as first:
@@ -198,7 +198,7 @@ def test_the_bar_and_settings_show_and_change_one_keep_awake(
             # Started or stopped by another program while the page is open: the switch follows at once.
             another_program_starts_it(systemd)
             assert wait(lambda: first.keeping_awake() is True), "an open page follows the unit"
-            dbus.Interface(manager(systemd), MANAGER).StopUnit(keep_awake.KEEP_AWAKE_UNIT, "replace")
+            dbus.Interface(manager(systemd), MANAGER).StopUnit(KEEP_AWAKE_UNIT, "replace")
             assert wait(lambda: first.keeping_awake() is False), "and follows it going"
             first.close()
 

@@ -18,7 +18,7 @@ from tests import sandbox
 from tests.ui import shell_driver, volumes
 from tests.ui.settings_goldens import PAGES
 from tests.ui.settings_scenery import prepare_home, programs, scenery
-from tests.ui.shell_driver import PYTHON_HOST, ROOT, Shell, running, wait_for
+from tests.ui.shell_driver import ROOT, Shell, running, wait_for
 from tests.ui.shell_measure import SETTLE_S, descendants, memory_kib
 
 REPORT = ROOT / "reports" / "settings-memory.json"
@@ -84,7 +84,6 @@ def main() -> int:
     report: dict[str, object] = {"method": __doc__, "binary": str(args.binary), "measured": time.strftime("%F %H:%M")}
     with tempfile.TemporaryDirectory(prefix="neodesk-memory-") as scratch:
         report["native"] = measure(Path(scratch) / "native", None)
-        report["python"] = measure(Path(scratch) / "python", PYTHON_HOST)
     REPORT.parent.mkdir(exist_ok=True)
     REPORT.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "method"}, indent=2))

@@ -21,7 +21,7 @@ from pathlib import Path
 from tests import sandbox
 from tests.ui import private_system
 from tests.ui.settings_scenery import prepare_home, programs, scenery, system_files
-from tests.ui.shell_driver import BINARY, PYTHON_HOST, SCREEN, Screen, Shell, extents, running, wait_for
+from tests.ui.shell_driver import BINARY, SCREEN, Screen, Shell, extents, running, wait_for
 from tests.ui.shell_goldens import CONFIG, PARK, load, save
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "settings"
@@ -219,10 +219,10 @@ def golden(name: str) -> Screen:
 
 
 def main() -> int:
-    """Write the goldens from the Python reference."""
+    """Write the goldens from the native desktop process."""
     sandbox.enter()
     with tempfile.TemporaryDirectory() as scratch:
-        for name, screen in capture(Path(scratch), PYTHON_HOST).items():
+        for name, screen in capture(Path(scratch), None).items():
             assert (screen.width, screen.height) == SCREEN
             save(screen, GOLDEN / f"{name}.png")
     return 0

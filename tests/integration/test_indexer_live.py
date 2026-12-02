@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from neodesk import config, paths
-from neodesk.indexer import store
+from tests import index_seed
 from tests.idle import require_idle
 from tests.integration.indexer_scenario import IMPLEMENTATIONS, Service, names
 
@@ -49,9 +49,7 @@ def test_create_rename_move_delete(live: Service) -> None:
     live.wait_for(lambda: names(db, "forecast") == {"forecast.ods"} and names(db, "budget") == set(), UPDATE_BUDGET_S)
     (home / "archive").mkdir()
     (home / "docs").rename(home / "archive" / "docs")
-    live.wait_for(
-        lambda: {h.path for h in store.search(db, "plan")} == {str(home / "archive/docs/plan.txt")}, UPDATE_BUDGET_S
-    )
+    live.wait_for(lambda: index_seed.paths(db, "plan") == {str(home / "archive/docs/plan.txt")}, UPDATE_BUDGET_S)
     shutil.rmtree(home / "archive")
     live.wait_for(lambda: names(db, "plan") == set() and names(db, "archive") == set(), UPDATE_BUDGET_S)
 
@@ -95,7 +93,7 @@ def test_names_that_are_not_utf8_are_left_out_and_the_rest_still_lands(live: Ser
     """A name that is not UTF-8 cannot be stored as text; it used to make the reference drop the whole batch."""
     home, db = live.dirs.home, live.db
     bad = os.fsencode(home / "docs") + b"/bad-\xff-plan.txt"
-    os.close(os.open(bad, os.O_CREAT | os.O_WRONLY, 0o644))
+    os.close(os.open(bad, os.O_CREAT | os.O_WRONLY, 0o600))
     (home / "docs" / "good-plan.txt").write_text("x")
     Path(os.fsdecode(bad)).unlink()
     live.wait_for(lambda: names(db, "plan") == {"plan.txt", "good-plan.txt"}, UPDATE_BUDGET_S)

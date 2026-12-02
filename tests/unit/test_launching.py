@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from neodesk import launching
-from tests.unit.test_bar_sources import spin
+from tests.integration.bar_native import spin
 
 
 def zombies() -> list[str]:

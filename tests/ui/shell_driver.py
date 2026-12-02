@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 ROOT = Path(__file__).resolve().parents[2]
-PYTHON_HOST = [sys.executable, "-m", "neodesk", "warm"]  # the reference, for side-by-side comparisons
 HERE = Path(__file__).parent
 APPS = HERE.parent / "fixtures" / "applications"
 BINARY = Path(os.environ.get("NEODESK_SHELL", cargo_target.debug() / "neodesk-shell"))

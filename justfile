@@ -84,7 +84,7 @@ security-audit:
     # part of NeoDesk's lock (PLAN.md, Resolved technical decisions).
     uvx --from semgrep==1.185.0 semgrep scan --error --quiet --metrics=off --config semgrep/rules.yml src
     gitleaks git --redact --no-banner .
-    osv-scanner scan source --lockfile uv.lock
+    osv-scanner scan source --config osv-scanner.toml --lockfile uv.lock --lockfile Cargo.lock
 
 build:
     uv build --out-dir dist

@@ -16,8 +16,7 @@ from typing import IO, TYPE_CHECKING, Self
 import pytest
 
 from neodesk import ipc, paths
-from neodesk.indexer import store
-from tests import cargo_target
+from tests import cargo_target, index_seed
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,7 +24,7 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).parents[2]
 BUILD_ENV = dict(os.environ)  # read at import, before tests point HOME at a temporary folder (rustup reads it)
 CARGO = shutil.which("cargo")
-IMPLEMENTATIONS = ("python", "native")
+IMPLEMENTATIONS = ("native",)
 START_TIMEOUT_S = 10.0
 STOP_TIMEOUT_S = 10.0
 POLL_S = 0.01
@@ -82,17 +81,13 @@ def cli(implementation: str, *args: str, cache_home: Path | None = None) -> subp
 
 
 def names(db: Path, query: str) -> set[str]:
-    """The names a search finds, read by the Python launcher's own query."""
-    return {hit.name for hit in store.search(db, query)}
+    """The names a search finds in ``db``."""
+    return index_seed.names(db, query)
 
 
 def ready(db: Path) -> bool:
     """Whether the index answers searches (its first scan is done)."""
-    try:
-        store.search(db, "x")
-    except store.IndexUnavailableError:
-        return False
-    return True
+    return index_seed.ready(db)
 
 
 class Service:
@@ -136,7 +131,7 @@ class Service:
     @property
     def db(self) -> Path:
         """The index this service writes."""
-        return self.cache_home / paths.APP_NAME / store.DB_NAME
+        return self.cache_home / paths.APP_NAME / index_seed.DB_NAME
 
     @property
     def pid(self) -> int:

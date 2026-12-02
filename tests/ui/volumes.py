@@ -13,7 +13,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from neodesk.indexer import store, walker
+from tests import index_seed
 
 PROFILES = {"Default": 1_714, "Profile 1": 19_069}
 INDEX_FILES = 7_500
@@ -90,16 +90,13 @@ def _history(profile: Path, pages: int) -> None:
 
 
 def _index(home: Path) -> None:
-    db = store.Store(home / ".cache" / "neodesk" / store.DB_NAME)
     folders = [home / f"{WORDS[i % len(WORDS)]}-{i}" for i in range(INDEX_FOLDERS)]
-    entries = [walker.Entry(str(f), f.name, True, 0, 1) for f in folders]
+    entries = [index_seed.Entry(str(f), f.name, True, 0, 1) for f in folders]
     for i in range(INDEX_FILES):
         folder = folders[i % INDEX_FOLDERS]
         name = f"{WORDS[(i * 7) % len(WORDS)]}-notes-{i}.{('txt', 'pdf', 'png', 'md', 'rs')[i % 5]}"
-        entries.append(walker.Entry(str(folder / name), name, False, 0, 2))
-    db.replace_all(entries)
-    db.set_state(store.IndexState.READY)
-    db.close()
+        entries.append(index_seed.Entry(str(folder / name), name, False, 0, 2))
+    index_seed.seed(home / ".cache" / "neodesk" / index_seed.DB_NAME, entries)
 
 
 def populate(home: Path) -> None:

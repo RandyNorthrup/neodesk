@@ -12,7 +12,6 @@ from neodesk import paths  # noqa: E402
 from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
 from tests.ui import flyout_states, native_bar  # noqa: E402
 from tests.ui.test_bar import _differing  # noqa: E402
-from tests.ui.test_dock import run  # noqa: E402
 
 pytestmark = pytest.mark.ui
 
@@ -39,7 +38,7 @@ def _bounds(image: GdkPixbuf.Pixbuf) -> Box:
     return left, lit_rows[0], right - left + 1, lit_rows[-1] - lit_rows[0] + 1
 
 
-@pytest.mark.parametrize("implementation", ["python", "native"])
+@pytest.mark.parametrize("implementation", ["native"])
 def test_the_flyouts_are_desktop_menus_flyouts(xdg_env: paths.XdgDirs, tmp_path: Path, implementation: str) -> None:
     """Every state against desktop-menus' own picture of it (tests/ui/flyout_reference.py).
 
@@ -49,6 +48,7 @@ def test_the_flyouts_are_desktop_menus_flyouts(xdg_env: paths.XdgDirs, tmp_path:
     clock with automatic time off (``flyout_states.placed_alike``): there the flyouts themselves are compared, and
     NeoDesk's must be centred under the clock.
     """
+    _ = implementation
     shots = tmp_path / "shots"
     shots.mkdir()
     env = {
@@ -56,12 +56,9 @@ def test_the_flyouts_are_desktop_menus_flyouts(xdg_env: paths.XdgDirs, tmp_path:
         "NEODESK_TEST_SHOTS": str(shots),
         "PYTHONPATH": f"{ROOT / 'src'}:{ROOT}",
     } | flyout_states.RENDERER
-    if implementation == "python":
-        assert run("flyout_look.py", tmp_path, env) == []
-    else:  # the native bar's flyouts (crates/neodesk-bar), the same states in the same harness
-        states = tmp_path / "states.json"
-        states.write_text(flyout_states.as_json(), encoding="utf-8")
-        native_bar.run([str(native_bar.look()), "flyouts", str(states), str(shots)], tmp_path, env, native_bar.scale_2x)
+    states = tmp_path / "states.json"
+    states.write_text(flyout_states.as_json(), encoding="utf-8")
+    native_bar.run([str(native_bar.look()), "flyouts", str(states), str(shots)], tmp_path, env, native_bar.scale_2x)
     differing: dict[str, int | str] = {}
     off_centre = {}
     for state in flyout_states.STATES:

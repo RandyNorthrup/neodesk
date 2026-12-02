@@ -142,12 +142,11 @@ impl Pattern {
         let mut value: *const FcMatrix = ptr::null();
         // SAFETY: a live pattern, a key and an out pointer; the matrix belongs to the pattern.
         let found = unsafe { FcPatternGetMatrix(self.0, key(name).as_ptr(), 0, &raw mut value) };
-        if found != FC_RESULT_MATCH || value.is_null() {
+        if found != FC_RESULT_MATCH {
             return None;
         }
-        // SAFETY: fontconfig returned a matrix that lives as long as the pattern.
-        let m = unsafe { &*value };
-        Some((m.xx, m.xy, m.yx, m.yy))
+        // SAFETY: fontconfig returned a matrix that lives as long as the pattern (or null, handled by as_ref).
+        unsafe { value.as_ref() }.map(|m| (m.xx, m.xy, m.yx, m.yy))
     }
 
     /// Whether the charset property `name` holds `codepoint` (false when there is no charset).

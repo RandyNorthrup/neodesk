@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from neodesk.indexer import store, walker
+from tests import index_seed
 from tests.explorer_branding import branding_violations
 from tests.ui import explorer_driver, shell_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
@@ -941,10 +941,10 @@ def test_the_launchers_ctrl_enter_shows_the_item_in_file_explorer(tmp_path: Path
         photo = explorer.home / "Pictures" / "holiday.png"
         photo.touch()
         (explorer.home / ".cache" / "neodesk").mkdir(parents=True, exist_ok=True)
-        db = store.Store(explorer.home / ".cache" / "neodesk" / store.DB_NAME)
-        db.replace_all([walker.Entry(str(photo), photo.name, False, 0, 0)])
-        db.set_state(store.IndexState.READY)
-        db.close()
+        index_seed.seed(
+            explorer.home / ".cache" / "neodesk" / index_seed.DB_NAME,
+            [index_seed.Entry(str(photo), photo.name)],
+        )
         with beside(explorer, str(shell_driver.BINARY)) as shell:
             assert explorer.wait(shell.answers), "neodesk-shell runs beside File Explorer"
             shell.request("launcher", query="holiday")

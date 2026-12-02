@@ -196,6 +196,18 @@ All notable changes to NeoDesk are recorded here. The format follows
 - The orb is drawn on the GPU (adds the `libglvnd` dependency) and does not redraw while idle; the dock closes at
   once when All applications opens, and the card flip keeps the glass.
 
+### Changed
+- Retired the duplicate Python implementations of already-ported native Rust components (`bar`, `indexer`, `dock`,
+  `all_apps`, `launcher`, `power_menu`, `wallpaper`, `settings`, `warm`, `surfaces`, `osd` cards, `switcher` window,
+  and Python-only UI/compositor helpers), along with their Python-only tests, conformance generators, and red drills.
+  Python now retains only the components not yet ported (`viewer`, `helper`, `migrate`, `theme`, `cli`, and the
+  no-host `osd` fallback), with all bar/shell/indexer integration and UI suites running natively.
+- Added Cargo dependency scanning to `.github/dependabot.yml` and `just security-audit` (`osv-scanner` on both
+  `uv.lock` and `Cargo.lock` with documented `osv-scanner.toml` ignores for informational unmaintained `zbus` companion
+  notices).
+- Updated 15 drifted Rust/Explorer red drills in `tests/red/drills.py` to match the current module layout and Round 6
+  Files sidebar behaviour.
+
 ### Fixed
 - Bar Wi-Fi flyout: rescanning networks no longer leaves a stuck, unresponsive menu on screen when another bar item is
   opened during the 5-second scan or when a follow-up menu is opened after a rescan. Dropped flyouts now also destroy

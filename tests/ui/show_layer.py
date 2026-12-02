@@ -2,7 +2,7 @@
 
 import sys
 
-from neodesk.ui import layer_shell
+from tests.ui import layer_shell
 
 layer_shell.ensure_preloaded()
 

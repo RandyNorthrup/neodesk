@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from neodesk import ipc, paths
-from neodesk.osd.card import window as osd_window
 from tests import cargo_target
 from tests.ui.harness import Session, headless_sway
 
@@ -157,23 +156,6 @@ def test_launcher_without_host_reports_not_running(tmp_path: Path) -> None:
     assert "not running" in proc.stderr
 
 
-def test_launcher_print_lists_sections(tmp_path: Path) -> None:
-    runtime = tmp_path / "r"
-    runtime.mkdir()
-    env = dict(os.environ) | {"HOME": str(tmp_path / "home"), "XDG_RUNTIME_DIR": str(runtime)}
-    (tmp_path / "home").mkdir()
-    proc = subprocess.run(
-        [sys.executable, "-m", "neodesk", "launcher", "--print", "2*21"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.splitlines()[:2] == ["CALCULATOR", "   " + f"{'42':<40} {'Calculator':<20} 2*21 ="]
-
-
 def test_surface_requests(warm_host: tuple[Session, Path]) -> None:
     _session, sock = warm_host
     assert timed(sock, ipc.Request("dock", {"action": "wake"})) == {"open": False}
@@ -216,7 +198,9 @@ def test_switcher_requests_toggle_and_reject_bad_arguments(warm_host: tuple[Sess
             timed(sock, ipc.Request("switcher", {"preview": preview}))
 
 
-CARD = f"{1280 - osd_window.MARGIN - osd_window.WIDTH // 2},{osd_window.MARGIN + 6} 1x1"  # the OSD card's glass
+OSD_CARD_MARGIN = 28
+OSD_CARD_WIDTH = 220
+CARD = f"{1280 - OSD_CARD_MARGIN - OSD_CARD_WIDTH // 2},{OSD_CARD_MARGIN + 6} 1x1"  # the OSD card's glass
 
 
 def card_glass(session: Session, sock: Path) -> bytes:

@@ -8,13 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from neodesk.osd.card import window as card
 from tests.ui.shell_driver import Screen, Shell, running, wait_for
 from tests.ui.test_shell_dock import PINS, QUIET, REDUCED, config, on_screen
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
-OSD_GLASS = (1280 - card.MARGIN - card.WIDTH // 2, card.MARGIN + 6)  # a pixel of the volume card's glass
+OSD_CARD_MARGIN = 28
+OSD_CARD_WIDTH = 220
+OSD_GLASS = (1280 - OSD_CARD_MARGIN - OSD_CARD_WIDTH // 2, OSD_CARD_MARGIN + 6)  # a pixel of the volume card's glass
 
 
 def colours(shell: Shell) -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]:

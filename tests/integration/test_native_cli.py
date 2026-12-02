@@ -155,12 +155,20 @@ def test_each_keys_request_is_the_python_commands(native: Path, xdg_env: paths.X
     assert ours.args == reference.args
 
 
+def run_native(native: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    environment = os.environ | env | {"PYTHONPATH": str(ROOT / "src")}
+    return subprocess.run(  # noqa: S603
+        [str(native), *args], env=environment, capture_output=True, text=True, timeout=60, check=False
+    )
+
+
 def test_the_indexer_commands_match_without_a_service(native: Path, xdg_env: paths.XdgDirs) -> None:
     env = environment(xdg_env)
     assert same(native, ["indexer", "status"], env).returncode == 3
     same(native, ["indexer", "rebuild"], env)
-    assert same(native, ["indexer", "search", "tax"], env).stderr == "neodesk: the file index is missing\n"
-    assert same(native, ["indexer", "search"], env).returncode == 0, "no words: nothing to look for"
+    missing = run_native(native, ["indexer", "search", "tax"], env)
+    assert (missing.returncode, missing.stderr) == (3, "neodesk: the file index is missing\n")
+    assert run_native(native, ["indexer", "search"], env).returncode == 0, "no words: nothing to look for"
     for args in (["indexer"], ["indexer", "nope"], ["indexer", "search", "-x"], ["indexer", "--help"]):
         same(native, args, env)
 
@@ -174,10 +182,13 @@ def test_the_indexer_commands_match_with_a_service(native: Path, xdg_env: paths.
             path.write_text("x")
         else:
             path.mkdir()
-    with Service("python", xdg_env, tmp_path / "indexer.log"):
-        searched = same(native, ["indexer", "search", "tax"], env)
+    with Service("native", xdg_env, tmp_path / "indexer.log"):
+        searched = run_native(native, ["indexer", "search", "tax"], env)
+        assert searched.returncode == 0
         assert searched.stdout.count("\n") == 4, searched.stdout
-        same(native, ["indexer", "search", "TAX", "old"], env)
+        narrowed = run_native(native, ["indexer", "search", "TAX", "old"], env)
+        assert narrowed.returncode == 0
+        assert narrowed.stdout.count("\n") == 1, narrowed.stdout
         ours, reference = both(native, ["indexer", "status"], env)
         assert (ours.returncode, ours.stderr) == (reference.returncode, reference.stderr) == (0, "")
         assert SCAN_TIME.sub("", ours.stdout) == SCAN_TIME.sub("", reference.stdout)

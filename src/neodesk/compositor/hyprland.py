@@ -8,12 +8,12 @@ from collections.abc import Callable, Sequence
 from typing import override
 
 from neodesk.compositor.base import Backend, CompositorError, Mode, Monitor, Window
-from neodesk.compositor.hyprland_settings import LuaValue
+
+type LuaValue = bool | int | float | str
 
 HYPRCTL = "hyprctl"
 INSTANCE_VARIABLE = "HYPRLAND_INSTANCE_SIGNATURE"
 TIMEOUT_S = 3
-EXIT_DISPATCHER = "hl.dsp.exit()"  # Hyprland's Lua dispatcher for quitting (what ~/.local/bin/power-menu ran)
 UNMANAGED_WORKSPACE = -1  # a window Hyprland has not put on a workspace (yet)
 UNKNOWN_FOCUS_HISTORY = 99  # a window without focusHistoryID goes after every focused one
 _ADDRESS = re.compile(r"0x[0-9a-fA-F]+")  # Hyprland's window handles; anything else never reaches hyprctl
@@ -116,13 +116,6 @@ class Hyprland(Backend):
     @override
     def monitors(self) -> list[Monitor]:
         return parse_monitors(self.hyprctl(["-j", "monitors", "all"]))
-
-    @override
-    def exit_session(self) -> None:
-        out = self.hyprctl(["dispatch", EXIT_DISPATCHER]).strip()
-        if out and out.lower() != "ok":
-            msg = f"Hyprland did not exit: {out}"
-            raise CompositorError(msg)
 
     @override
     def windows(self) -> list[Window]:

@@ -1,9 +1,4 @@
-"""The native file index is the Python reference's, file and protocol alike.
-
-The Python launcher reads the index until it is native too, so the native indexer must write the same database:
-built from the same tree, the two files are identical byte for byte, and each implementation reads the other's.
-The socket answers every request (and every malformed one) exactly as the reference does.
-"""
+"""The native file index: schema, Unicode search, clean WAL checkpoint, and framed socket protocol."""
 
 import functools
 import os
@@ -15,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from neodesk import config, ipc, paths
-from neodesk.indexer import store
+from tests import index_seed
 from tests.integration.indexer_scenario import START_TIMEOUT_S, Service, cli, ready
 
 pytestmark = pytest.mark.integration
@@ -45,62 +40,45 @@ def tree(xdg_env: paths.XdgDirs) -> paths.XdgDirs:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(rel)
     (xdg_env.home / "Documents" / "link-to-code").symlink_to(xdg_env.home / "code")
-    os.close(os.open(os.fsencode(xdg_env.home / "Documents") + b"/not-\xff-utf8", os.O_CREAT | os.O_WRONLY, 0o644))
+    os.close(os.open(os.fsencode(xdg_env.home / "Documents") + b"/not-\xff-utf8", os.O_CREAT | os.O_WRONLY, 0o600))
     cfg = config.with_value(config.DEFAULT, "search", "excluded_folders", ("~/Private",))
     config.write(cfg, xdg_env.config_file)
     return xdg_env
 
 
-def build(implementation: str, dirs: paths.XdgDirs, log: Path) -> Path:
-    """Index the home folder once with ``implementation`` and stop; the index's folder (hidden, so not indexed)."""
-    cache_home = dirs.home / f".cache-{implementation}"
-    with Service(implementation, dirs, log, cache_home) as service:
+def build(dirs: paths.XdgDirs, log: Path) -> Path:
+    """Index the home folder once with the native indexer and stop cleanly."""
+    cache_home = dirs.home / ".cache-native"
+    with Service("native", dirs, log, cache_home) as service:
         pass
     assert service.returncode == 0, service.text()
     assert not service.db.with_name(service.db.name + "-wal").exists(), "closed cleanly: the log was checkpointed"
     return cache_home
 
 
-def test_both_build_the_same_file_byte_for_byte(tree: paths.XdgDirs, tmp_path: Path) -> None:
-    python = build("python", tree, tmp_path / "python.log") / paths.APP_NAME / store.DB_NAME
-    native = build("native", tree, tmp_path / "native.log") / paths.APP_NAME / store.DB_NAME
-    with sqlite3.connect(python) as conn:
-        rows = conn.execute("SELECT * FROM entries ORDER BY rowid").fetchall()
-        assert len(rows) > len(TREE) // 2, "the tree was indexed"
-    assert native.read_bytes() == python.read_bytes()
-
-
-def facts(db: Path) -> dict[str, object]:
-    """Everything the launcher depends on, read through Python's sqlite3."""
+def test_native_indexer_builds_clean_schema_and_answers_unicode_queries(tree: paths.XdgDirs, tmp_path: Path) -> None:
+    cache = build(tree, tmp_path / "native.log")
+    db = cache / paths.APP_NAME / index_seed.DB_NAME
     with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
-        return {
-            "schema": conn.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall(),
-            "user_version": conn.execute("PRAGMA user_version").fetchone(),
-            "application_id": conn.execute("PRAGMA application_id").fetchone(),
-            "journal_mode": conn.execute("PRAGMA journal_mode").fetchone(),
-            "entries": conn.execute("SELECT * FROM entries ORDER BY path").fetchall(),
-            "meta": conn.execute("SELECT * FROM meta").fetchall(),
-        }
-
-
-def test_each_reads_the_index_the_other_built(tree: paths.XdgDirs, tmp_path: Path) -> None:
-    python_cache = build("python", tree, tmp_path / "python.log")
-    native_cache = build("native", tree, tmp_path / "native.log")
-    python_db = python_cache / paths.APP_NAME / store.DB_NAME
-    native_db = native_cache / paths.APP_NAME / store.DB_NAME
-    assert facts(native_db) == facts(python_db)
-    assert facts(native_db)["user_version"] == (0,)
-    for query in ("tax", "résumé", "σίσυφος", "plan", "100%", "holiday 1", "main", "nothing-like-this"):
-        assert store.search(native_db, query) == store.search(python_db, query), "the Python launcher's query"
-        ours = cli("native", "indexer", "search", query, cache_home=python_cache)
-        reference = cli("python", "indexer", "search", query, cache_home=native_cache)
-        assert (ours.returncode, ours.stdout, ours.stderr) == (reference.returncode, reference.stdout, reference.stderr)
-    with Service("native", tree, tmp_path / "native-on-python.log", python_cache) as service:
+        assert conn.execute("PRAGMA user_version").fetchone() == (0,)
+        rows = conn.execute("SELECT name FROM entries ORDER BY path").fetchall()
+    assert len(rows) > len(TREE) // 2
+    for query, expect_hit in (
+        ("tax", True),
+        ("résumé", True),
+        ("σίσυφο", True),
+        ("plan", True),
+        ("100%", True),
+        ("holiday 1", True),
+        ("main", True),
+        ("nothing-like-this", False),
+    ):
+        res = cli("native", "indexer", "search", query, cache_home=cache)
+        assert res.returncode == 0, res.stderr
+        assert bool(res.stdout.strip()) is expect_hit, (query, res.stdout)
+    with Service("native", tree, tmp_path / "native-restart.log", cache) as service:
         assert "corrupt" not in service.text()
-    with Service("python", tree, tmp_path / "python-on-native.log", native_cache) as service:
-        assert "corrupt" not in service.text()
-    assert not list(python_cache.rglob("*.corrupt")), "neither moved the other's index aside"
-    assert not list(native_cache.rglob("*.corrupt"))
+    assert not list(cache.rglob("*.corrupt"))
 
 
 def exchange(path: Path, frame: bytes) -> bytes:
@@ -120,43 +98,7 @@ def framed(body: bytes) -> bytes:
     return struct.pack(">I", len(body)) + body
 
 
-# The JSON decoder's own wording after "message is not UTF-8 JSON: " is serde_json's in the native core, Python's
-# json module's in the reference (a known difference of neodesk-core's protocol layer): only the prefix is compared.
-NOT_JSON = framed(b"not json")
-REQUESTS = [
-    framed(b'{"v":1,"cmd":"status","args":{}}'),
-    framed(b'{"v":1,"cmd":"status"}'),
-    framed(b'{"v":1,"cmd":"rebuild","args":{"ignored":true}}'),
-    framed(b'{"v":1,"cmd":"search","args":{"q":"tax"}}'),
-    framed(b'{"v":2,"cmd":"status"}'),
-    framed(b'{"v":1,"cmd":""}'),
-    framed(b'{"v":1,"cmd":"status","args":[]}'),
-    framed(b"[1, 2]"),
-    NOT_JSON,
-    framed(b'{"v":1,"cmd":"caf\\u00e9"}'),
-    struct.pack(">I", ipc.MAX_MESSAGE + 1),
-    b"\x00\x00",
-]
-
-
-@pytest.fixture
-def replies(tree: paths.XdgDirs, tmp_path: Path) -> dict[str, list[bytes]]:
-    """Each implementation's raw answers to REQUESTS, timings set aside."""
-    answers: dict[str, list[bytes]] = {}
-    for implementation in ("python", "native"):
-        cache_home = tree.home / f".cache-{implementation}"  # each starts from no index
-        with Service(implementation, tree, tmp_path / f"{implementation}.log", cache_home) as service:
-            answers[implementation] = []
-            for frame in REQUESTS:
-                raw = exchange(tree.socket("indexer"), frame)
-                answers[implementation].append(raw)
-                if frame == REQUESTS[2]:  # the rebuild: wait for it, so the next status counts the same
-                    service.wait_for(functools.partial(ready, service.db), START_TIMEOUT_S)
-        assert service.returncode == 0, service.text()
-    return answers
-
-
-def without_timing(raw: bytes) -> object:
+def decode(raw: bytes) -> object:
     if len(raw) < ipc.HEADER.size:
         return raw
     reply = ipc.decode_body(raw[ipc.HEADER.size :])
@@ -167,15 +109,33 @@ def without_timing(raw: bytes) -> object:
     return reply
 
 
-def test_the_socket_answers_as_the_reference_does(replies: dict[str, list[bytes]]) -> None:
-    for frame, ours, reference in zip(REQUESTS, replies["native"], replies["python"], strict=True):
-        if frame == NOT_JSON:
-            prefix = b"message is not UTF-8 JSON: "
-            assert prefix in ours, ours
-            assert prefix in reference, reference
-            continue
-        assert without_timing(ours) == without_timing(reference), frame
-        if b"status" not in frame:
-            assert ours == reference, f"byte for byte: {frame!r}"
-    status = without_timing(replies["native"][0])
-    assert status == {"ok": True, "result": {"files": 9, "folders": 10, "watched": 9, TIMING: "<seconds>"}}
+def test_the_socket_handles_valid_and_malformed_requests(tree: paths.XdgDirs, tmp_path: Path) -> None:
+    cache_home = tree.home / ".cache-native"
+    with Service("native", tree, tmp_path / "native.log", cache_home) as service:
+        sock = tree.socket("indexer")
+        assert decode(exchange(sock, framed(b'{"v":1,"cmd":"status","args":{}}'))) == {
+            "ok": True,
+            "result": {"files": 9, "folders": 10, "watched": 9, TIMING: "<seconds>"},
+        }
+        assert decode(exchange(sock, framed(b'{"v":1,"cmd":"rebuild","args":{"ignored":true}}'))) == {
+            "ok": True,
+            "result": "rebuilding",
+        }
+        service.wait_for(functools.partial(ready, service.db), START_TIMEOUT_S)
+        for bad in (
+            framed(b'{"v":1,"cmd":"search","args":{"q":"tax"}}'),
+            framed(b'{"v":2,"cmd":"status"}'),
+            framed(b'{"v":1,"cmd":""}'),
+            framed(b'{"v":1,"cmd":"status","args":[]}'),
+            framed(b"[1, 2]"),
+            framed(b"not json"),
+            framed(b'{"v":1,"cmd":"caf\\u00e9"}'),
+            struct.pack(">I", ipc.MAX_MESSAGE + 1),
+            b"\x00\x00",
+        ):
+            raw = exchange(sock, bad)
+            if raw:
+                reply = decode(raw)
+                assert isinstance(reply, dict), (bad, reply)
+                assert reply.get("ok") is False, (bad, reply)
+    assert service.returncode == 0, service.text()

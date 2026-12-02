@@ -16,9 +16,9 @@ import pytest
 from dbusmock import MOCK_IFACE as MOCK_INTERFACE
 from dbusmock import DBusTestCase
 
-from neodesk.bar import audio, text
+from neodesk.osd import audio
 from tests.integration import bar_native
-from tests.unit.test_bar_sources import spin
+from tests.integration.bar_native import spin
 
 pytestmark = pytest.mark.integration
 
@@ -40,7 +40,7 @@ STEREO = (
 RTTIME_PROBE = """
 import resource, time
 from gi.repository import GLib
-from neodesk.bar import audio
+from neodesk.osd import audio
 before = resource.getrlimit(resource.RLIMIT_RTTIME)
 output = audio.Audio(lambda: None)
 context, deadline = GLib.MainContext.default(), time.monotonic() + 5
@@ -174,11 +174,11 @@ def test_the_realtime_limit_children_inherit_is_left_alone(realtime_kit: str) ->
 def test_volume_is_read_set_and_followed(pipewire: PipeWire, make: Make) -> None:
     output = make()
     assert spin(lambda: output.state is not None, START_S)
-    assert output.state == text.VolumeState(100, muted=False)
+    assert output.state == audio.VolumeState(100, muted=False)
     output.set_volume(output.sink, 40)
-    assert spin(lambda: output.state == text.VolumeState(40, muted=False))
+    assert spin(lambda: output.state == audio.VolumeState(40, muted=False))
     output.set_muted(output.sink, muted=True)
-    assert spin(lambda: output.state == text.VolumeState(40, muted=True))
+    assert spin(lambda: output.state == audio.VolumeState(40, muted=True))
     assert pipewire.process is not None
 
 
@@ -190,7 +190,7 @@ def test_devices_and_defaults_are_listed_and_chosen(make: Make) -> None:
     by_name = {device.name: device for device in output.devices.values()}
     assert by_name["test-mic"].media_class == audio.SOURCE
     assert by_name["test-sink-2"].description == "Second test sink"
-    assert by_name["test-sink-2"].volume == text.VolumeState(100, muted=False)
+    assert by_name["test-sink-2"].volume == audio.VolumeState(100, muted=False)
     first = output.default(audio.SINK)
     microphone = output.default(audio.SOURCE)
     assert first is not None
@@ -200,10 +200,10 @@ def test_devices_and_defaults_are_listed_and_chosen(make: Make) -> None:
     assert spin(
         lambda: (
             by_name["test-sink-2"].id in output.devices
-            and output.devices[by_name["test-sink-2"].id].volume == text.VolumeState(25, muted=False)
+            and output.devices[by_name["test-sink-2"].id].volume == audio.VolumeState(25, muted=False)
         )
     )
-    assert output.state == text.VolumeState(100, muted=False)  # the bar still shows the default
+    assert output.state == audio.VolumeState(100, muted=False)  # the bar still shows the default
     output.set_default(by_name["test-sink-2"].id)  # recorded as the configured default, as wpctl set-default does
     assert spin(lambda: '"name": "test-sink-2"' in metadata("default.configured.audio.sink"))
     # The session manager (WirePlumber's daemon) then makes it the default; the test has none, so it does that here.
@@ -213,7 +213,7 @@ def test_devices_and_defaults_are_listed_and_chosen(make: Make) -> None:
         capture_output=True,
         timeout=5,
     )
-    assert spin(lambda: output.state == text.VolumeState(25, muted=False))  # the bar follows the new default
+    assert spin(lambda: output.state == audio.VolumeState(25, muted=False))  # the bar follows the new default
 
 
 def _tool(*args: str) -> str:
@@ -250,7 +250,7 @@ def test_pipewire_restarting_is_followed(pipewire: PipeWire, make: Make) -> None
     pipewire.stop()
     assert spin(lambda: output.state is None)  # the bar says so instead of a stale volume
     pipewire.start()
-    assert spin(lambda: output.state == text.VolumeState(100, muted=False), RECONNECT_S)
+    assert spin(lambda: output.state == audio.VolumeState(100, muted=False), RECONNECT_S)
 
 
 def test_without_pipewire_nothing_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make: Make) -> None:
@@ -293,7 +293,7 @@ def test_a_bar_started_before_pipewire_is_not_called_back_while_it_starts(
 
     class Owner:
         def __init__(self) -> None:
-            self.heard: list[text.VolumeState | None] = []
+            self.heard: list[audio.VolumeState | None] = []
             self.output = audio.Audio(self.changed)
 
         def changed(self) -> None:
@@ -337,12 +337,12 @@ def test_the_native_bar_started_before_pipewire_is_told_it_is_missing(
 @pytest.mark.parametrize(
     ("reply", "state"),
     [
-        ({"volume": 0.3999633864824963, "mute": False}, text.VolumeState(40, muted=False)),
-        ({"volume": 1.0, "mute": True}, text.VolumeState(100, muted=True)),
+        ({"volume": 0.3999633864824963, "mute": False}, audio.VolumeState(40, muted=False)),
+        ({"volume": 1.0, "mute": True}, audio.VolumeState(100, muted=True)),
         ({"mute": False}, None),
     ],
 )
-def test_state_of(reply: dict[str, object], state: text.VolumeState | None) -> None:
+def test_state_of(reply: dict[str, object], state: audio.VolumeState | None) -> None:
     from gi.repository import GLib  # noqa: PLC0415
 
     values = {key: GLib.Variant("d" if isinstance(value, float) else "b", value) for key, value in reply.items()}
@@ -358,6 +358,6 @@ def test_the_bar_shows_the_output_that_plays_as_waybar_did(make: Make) -> None:
     assert output.sink == by_name["test-sink"]  # nothing plays: the default
     output.set_volume(by_name["test-sink-2"], 30)
     play_into("test-sink-2")  # the default is quiet, the other output plays: that one is shown
-    assert spin(lambda: output.sink == by_name["test-sink-2"] and output.state == text.VolumeState(30, muted=False))
+    assert spin(lambda: output.sink == by_name["test-sink-2"] and output.state == audio.VolumeState(30, muted=False))
     play_into("test-sink")  # the default plays too: back to it
-    assert spin(lambda: output.sink == by_name["test-sink"] and output.state == text.VolumeState(100, muted=False))
+    assert spin(lambda: output.sink == by_name["test-sink"] and output.state == audio.VolumeState(100, muted=False))

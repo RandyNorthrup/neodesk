@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from neodesk.indexer import store, walker
-from tests.ui.shell_driver import PYTHON_HOST, Screen, Shell, name_of, running, wait_for
+from tests import index_seed
+from tests.ui.shell_driver import Screen, Shell, name_of, running, wait_for
 from tests.ui.shell_goldens import settled
 from tests.ui.test_shell_dock import QUIET, config
 
@@ -40,10 +40,10 @@ def rows(shell: Shell) -> list[str]:
 
 def index(shell: Shell, names: list[str]) -> None:
     """A ready file index holding these files in the home folder (as the indexer writes it)."""
-    db = store.Store(shell.home / ".cache" / "neodesk" / store.DB_NAME)
-    db.replace_all([walker.Entry(str(shell.home / n), n, False, 0, 0) for n in names])
-    db.set_state(store.IndexState.READY)
-    db.close()
+    index_seed.seed(
+        shell.home / ".cache" / "neodesk" / index_seed.DB_NAME,
+        [index_seed.Entry(str(shell.home / n), n) for n in names],
+    )
 
 
 def usage(shell: Shell) -> dict[str, int]:
@@ -190,7 +190,7 @@ def separator(shot: Screen, bottom: int) -> int | None:
     return None
 
 
-@pytest.mark.parametrize("implementation", ["native", "python"])
+@pytest.mark.parametrize("implementation", ["native"])
 def test_with_many_results_the_launcher_keeps_clear_of_the_dock_and_its_hint_apart(
     implementation: str, tmp_path: Path
 ) -> None:
@@ -200,9 +200,9 @@ def test_with_many_results_the_launcher_keeps_clear_of_the_dock_and_its_hint_apa
     were capped, as if they were all of it) and the hint line sat against the last row. Read from the screen alone
     (the reference's rows are not in its accessibility tree).
     """
+    _ = implementation
     apps = {f"many-{n:02d}.desktop": MANY_APP.format(number=n) for n in range(MANY_APPS)}
-    command = [*PYTHON_HOST] if implementation == "python" else None
-    with running(tmp_path, config(QUIET), apps=apps, command=command) as shell:
+    with running(tmp_path, config(QUIET), apps=apps) as shell:
         assert shell.request("launcher", query="many") == {"open": True}
         assert wait_for(lambda: pill_bottom(shell.screen()) > EXPANDED), "the results show"
         shot = settled(shell)

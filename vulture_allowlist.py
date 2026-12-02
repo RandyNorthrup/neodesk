@@ -3,27 +3,82 @@
 Run by vulture only (listed in [tool.vulture] paths); never imported at runtime.
 """
 
-from neodesk.bar.thumbnails import Thumbnail
-from neodesk.bar.traymenu import Menu, MenuItem
-from neodesk.config import ExplorerConfig
-from neodesk.ui import layer_shell
+from neodesk.config import (
+    AppearanceConfig,
+    BarConfig,
+    DockConfig,
+    ExplorerConfig,
+    NetworkConfig,
+    NotificationsConfig,
+    SearchConfig,
+    WallpaperConfig,
+)
+from neodesk.desktop_entries import App
+from neodesk.osd.audio import Device
+from neodesk.switcher import model as switcher_model
 from neodesk.viewer.app import ViewerApp
-from neodesk.warm import WarmHost
+from neodesk.viewer.window import ZoomPicture
 from tests import systemd_user_template
+from tests.integration.bar_native import DeviceInfo
+from tests.ui import layer_shell
 
 # Members mirror gtk4-layer-shell's enums one-to-one; callers pick them and init()/anchor() map them by value.
 LAYERS = (layer_shell.Layer.BACKGROUND, layer_shell.Layer.BOTTOM, layer_shell.Layer.TOP)
 KEYBOARD_MODES = (layer_shell.Keyboard.EXCLUSIVE, layer_shell.Keyboard.ON_DEMAND)
 EDGES = (layer_shell.Edge.LEFT, layer_shell.Edge.RIGHT, layer_shell.Edge.TOP, layer_shell.Edge.BOTTOM)
 
-# GObject virtual functions, called by GTK: when the application activates or is given files, and to size and lay
-# out a widget.
-VFUNCS = (
-    WarmHost.do_activate,
-    ViewerApp.do_open,
-    Thumbnail.do_measure,
-    Menu.do_size_allocate,
-    MenuItem.do_size_allocate,
+# GObject virtual functions and GTK settings properties, called/read by GTK at runtime.
+VFUNCS = (ViewerApp.do_activate, ViewerApp.do_open, ZoomPicture.do_measure)
+
+# Config schema fields validated/documented by Python `neodesk config check|show` and read by the native Rust binaries.
+NATIVE_CONFIG_SETTINGS = (
+    AppearanceConfig.glass_opacity,
+    AppearanceConfig.glass_blur,
+    SearchConfig.indexed_folders,
+    SearchConfig.excluded_folders,
+    SearchConfig.web_suggestions,
+    SearchConfig.browser_history,
+    SearchConfig.browsers,
+    DockConfig.wake_key,
+    DockConfig.wake_on_approach,
+    DockConfig.wake_distance,
+    DockConfig.arc_spacing,
+    DockConfig.magnify,
+    DockConfig.magnification,
+    DockConfig.animation_speed,
+    WallpaperConfig.per_monitor,
+    WallpaperConfig.slideshow_folder,
+    WallpaperConfig.slideshow_minutes,
+    NotificationsConfig.position,
+    NotificationsConfig.timeout_seconds,
+    NotificationsConfig.history,
+    NetworkConfig.open_login_pages,
+    BarConfig.clock_click,
+    BarConfig.bluetooth_click,
+    BarConfig.bluetooth_right_click,
+    BarConfig.network_click,
+    BarConfig.volume_click,
+    BarConfig.battery_click,
+    BarConfig.preview_width,
+    BarConfig.preview_wallpaper,
+    BarConfig.preview_wallpaper_fit,
+    BarConfig.preview_background,
+)
+
+
+# Fields kept on shared models for conformance tests or WirePlumber/BlueZ probes.
+def _model_fields(app: App, device: Device, info: DeviceInfo) -> object:
+    return (app.filename, app.match_fields, device.codec, info.rssi)
+
+
+MODEL_FIELDS = (
+    _model_fields,
+    switcher_model.SIDE_MARGIN,
+    switcher_model.TOP_MARGIN,
+    switcher_model.HEADER_GAP,
+    switcher_model.LIST_WIDTH,
+    switcher_model.GALLERY_MAX_FRACTION,
+    switcher_model.View.LIST,
 )
 
 # [explorer]'s settings are read by File Explorer itself (Rust, crates/neodesk-explorer); the Python schema validates

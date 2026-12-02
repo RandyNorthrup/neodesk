@@ -45,7 +45,7 @@ from tests import idle as machine
 from tests.images import save_png
 from tests.ui import osd_look, shell_driver, volumes
 from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland
-from tests.ui.shell_driver import PYTHON_HOST, ROOT, Shell, running, wait_for
+from tests.ui.shell_driver import ROOT, Shell, running, wait_for
 
 REPORT = ROOT / "reports" / "shell-measurements.json"
 OWNER_REPORT = ROOT / "reports" / "shell-measurements-owner-volumes.json"
@@ -389,7 +389,6 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--build", choices=["debug", "release"], default="release")
     parser.add_argument("--volumes", choices=["fixtures", "owner"], default="fixtures")
-    parser.add_argument("--hosts", choices=["both", "native", "python"], default="both", help="the other is kept")
     args = parser.parse_args()
     if args.build == "release":
         subprocess.run(  # noqa: S603 - builds the repository's own binaries
@@ -423,13 +422,8 @@ def main() -> int:
         report["volumes"] = args.volumes
         written = OWNER_REPORT if args.volumes == "owner" else REPORT
         written.parent.mkdir(exist_ok=True)
-        if args.hosts != "both":  # the other host's figures, as last measured
-            earlier = json.loads(written.read_text(encoding="utf-8"))
-            report |= {host: earlier[host] for host in ("native", "python") if host != args.hosts and host in earlier}
-        for host, command in (("native", None), ("python", PYTHON_HOST)):
-            if args.hosts in {"both", host}:
-                report[host] = measure(Path(scratch) / host, command, args.rounds, owner=owner)
-                written.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")  # kept if the next fails
+        report["native"] = measure(Path(scratch) / "native", None, args.rounds, owner=owner)
+        written.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "method"}, indent=2))
     native = report["native"]
     assert isinstance(native, dict)

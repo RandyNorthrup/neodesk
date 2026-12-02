@@ -6,16 +6,22 @@ User themes inherit from these, so a name missing here shows as a broken image f
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).parents[2] / "src" / "neodesk"
+ROOTS = (
+    Path(__file__).parents[2] / "src" / "neodesk",
+    Path(__file__).parents[2] / "crates" / "neodesk-shell" / "src",
+    Path(__file__).parents[2] / "crates" / "neodesk-bar" / "src",
+)
 ICON_ROOTS = (Path("/usr/share/icons/Adwaita"), Path("/usr/share/icons/hicolor"))
 NAME = re.compile(r'"([a-z][a-z0-9-]*-symbolic)"|ThemedIcon\.new\("([a-z][a-z0-9-]*)"\)|icon_name="([a-z][a-z0-9-]*)"')
 
 
 def used_names() -> set[str]:
     found = set()
-    for path in ROOT.rglob("*.py"):
-        for match in NAME.finditer(path.read_text(encoding="utf-8")):
-            found.add(next(g for g in match.groups() if g))
+    for root in ROOTS:
+        for path in root.rglob("*"):
+            if path.suffix in {".py", ".rs"}:
+                for match in NAME.finditer(path.read_text(encoding="utf-8")):
+                    found.add(next(g for g in match.groups() if g))
     return found
 
 

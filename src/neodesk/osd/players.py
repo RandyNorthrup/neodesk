@@ -7,10 +7,23 @@ registered as a player. playerctld is a proxy for the other players, not a playe
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from gi.repository import Gio, GLib
 
-from neodesk.osd.cards import PLAYING, STOPPED, MediaState
+PLAYING = "Playing"
+STOPPED = "Stopped"
+
+
+@dataclass(frozen=True)
+class MediaState:
+    """What the media player is playing."""
+
+    status: str
+    title: str
+    artist: str
+    player: str
+
 
 log = logging.getLogger(__name__)
 

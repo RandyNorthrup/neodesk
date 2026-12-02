@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.images import save_png
-from tests.ui.shell_driver import PYTHON_HOST, SCREEN, Screen, Shell, extents, name_of, running, wait_for
+from tests.ui.shell_driver import SCREEN, Screen, Shell, extents, name_of, running, wait_for
 from tests.ui.test_shell_dock import ORB, PINS, QUIET, REDUCED, config, on_screen, shown_tiles
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
@@ -294,15 +294,15 @@ MANY_APP = "[Desktop Entry]\nType=Application\nName=Many App {number:02d}\nExec=
 GRID_ROWS = 4
 
 
-@pytest.mark.parametrize("implementation", ["native", "python"])
+@pytest.mark.parametrize("implementation", ["native"])
 def test_every_tile_in_view_shows_its_whole_name(implementation: str, tmp_path: Path) -> None:
     """The grid shows whole rows: no tile in view is cut off, its name included (the owner's report of 2026-11-23).
 
     The card was 620 px tall with the grid taking what was left: 3.7 rows, the fourth row's names under the footer.
     """
+    _ = implementation
     apps = {f"many-{n:02d}.desktop": MANY_APP.format(number=n) for n in range(MANY_APPS)}
-    command = PYTHON_HOST if implementation == "python" else None
-    with running(tmp_path, config(QUIET, REDUCED), apps=apps, command=command) as shell:
+    with running(tmp_path, config(QUIET, REDUCED), apps=apps) as shell:
         assert shell.request("all-apps") == {"open": True}
         assert wait_for(lambda: sheet_open(shell)), "All applications opens"
         assert wait_for(lambda: len(grid(shell)) == MANY_APPS + len(APPS)), "every app is in the grid"

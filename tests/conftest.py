@@ -41,14 +41,6 @@ def xdg_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[paths.X
     shutil.rmtree(runtime, ignore_errors=True)
 
 
-@pytest.fixture
-def socket_dir() -> Iterator[Path]:
-    """A private folder with a short path, for programs that put sockets in TMPDIR or XDG_RUNTIME_DIR."""
-    folder = Path(tempfile.mkdtemp(prefix="nd-run-", dir=SOCKET_ROOT))
-    yield folder
-    shutil.rmtree(folder, ignore_errors=True)
-
-
 # Tools that change the running desktop. Tests use fakes for them; a test that reaches the real one would change
 # the developer's own session (it happened: the icon and GTK themes were switched by a test whose fake runner
 # was never used). Each is shadowed by a stub that fails loudly instead.

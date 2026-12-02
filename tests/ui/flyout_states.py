@@ -10,30 +10,13 @@ done on its widgets, and the whole output is grabbed once two pictures in a row 
 
 import datetime as dt
 import json
-import os
-import subprocess
-import sys
-import traceback
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from gi.repository import Gtk
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "flyouts"
-SWAYMSG = "/usr/bin/swaymsg"  # by full path: the tests shadow the user's tools, and this is the test's own Sway
-GRIM = "/usr/bin/grim"
-SCALE_2X = "output * scale 2 resolution 2560x1600"
-BAR_WIDTH = 1280  # the bar spans the output (logical pixels)
 # GTK's cairo renderer, as the OSD's look test uses: with the test's software GL every new kind of drawing first
 # compiles shaders, for seconds on a loaded machine. Both sides are drawn by the same renderer.
 RENDERER = {"GSK_RENDERER": "cairo"}
-OPEN_SETTLE_MS = 1200  # after opening, before the step (the clock asks timedatectl in the background)
-STEP_SETTLE_MS = 600  # after the step (the zone page slides in for 160 ms)
-FRAME_MS = 250  # between pictures while waiting for two in a row to be the same
-SHOTS_MAX = 40
 
 
 @dataclass(frozen=True)
@@ -438,12 +421,6 @@ def placed_alike(state: State) -> bool:
     return not (isinstance(state, ClockState) and not state.ntp)
 
 
-def anchor_env(state: State) -> str:
-    """desktop-menus' DROPDOWN_ANCHOR for the state's item: "x,width,bar_width", as NeoDesk's bar set it."""
-    x, width = state.item
-    return f"{x},{width},{BAR_WIDTH}"
-
-
 def as_json(states: tuple[State, ...] = STATES) -> str:
     """The states as the native bar's look fixture reads them (crates/neodesk-bar/examples/look.rs)."""
 
@@ -489,114 +466,3 @@ def as_json(states: tuple[State, ...] = STATES) -> str:
         }
 
     return json.dumps([menu(s) if isinstance(s, MenuState) else clock(s) for s in states])
-
-
-def timedatectl_show(state: ClockState) -> str:
-    """What ``timedatectl show`` prints for the state."""
-    yes = {True: "yes", False: "no"}
-    return (
-        f"Timezone={state.zone}\nNTP={yes[state.ntp]}\n"
-        f"NTPSynchronized={yes[state.synced]}\nCanNTP={yes[state.can_ntp]}\n"
-    )
-
-
-# In the session ------------------------------------------------------------------------------------------------
-
-
-def scale_2x() -> None:
-    """The test's Sway at 2x (the owner's scale)."""
-    socket = next(Path(os.environ["XDG_RUNTIME_DIR"]).glob("sway-ipc.*.sock"))
-    subprocess.run([SWAYMSG, "-s", str(socket), SCALE_2X], check=True, capture_output=True)  # noqa: S603
-
-
-def steady_caret() -> None:
-    """No blinking text cursor: a picture would otherwise catch it on or off."""
-    from gi.repository import Gtk  # noqa: PLC0415 - GTK is loaded by the caller, after its layer-shell preload
-
-    settings = Gtk.Settings.get_default()
-    assert settings is not None
-    settings.set_property("gtk-cursor-blink", False)
-
-
-def _popup() -> Gtk.Window:
-    from gi.repository import Gtk  # noqa: PLC0415
-
-    found = [
-        w
-        for w in Gtk.Window.list_toplevels()
-        if isinstance(w, Gtk.Window) and w.has_css_class("dropdown") and w.get_visible()
-    ]
-    assert len(found) == 1, f"one flyout expected on screen, found {len(found)}"
-    return found[0]
-
-
-def _widgets(root: Gtk.Widget) -> list[Gtk.Widget]:
-    out, child = [root], root.get_first_child()
-    while child is not None:
-        out += _widgets(child)
-        child = child.get_next_sibling()
-    return out
-
-
-def do_step(state: State) -> None:
-    """The state's step, on the flyout's own widgets (the same calls on either side)."""
-    from gi.repository import Gtk  # noqa: PLC0415
-
-    widgets = [w for w in _widgets(_popup()) if w.get_mapped()]
-    if isinstance(state, MenuState) and state.focus_row is not None:
-        listbox = next(w for w in widgets if isinstance(w, Gtk.ListBox))
-        row = listbox.get_row_at_index(state.focus_row)
-        assert row is not None
-        listbox.select_row(row)
-        row.grab_focus()
-    elif isinstance(state, ClockState) and state.click is not None:
-        button = next(w for w in widgets if isinstance(w, Gtk.Button) and w.get_label() == state.click)
-        button.emit("clicked")
-
-
-def _grab() -> bytes:
-    return subprocess.run([GRIM, "-"], capture_output=True, check=True).stdout  # noqa: S603 - the test's own Sway
-
-
-def photograph(state: State, out: Path, done: Callable[[], None]) -> None:
-    """Once the flyout is up: do the step, wait for the picture to settle, save it as ``out``/<name>.png, ``done``."""
-    from gi.repository import GLib  # noqa: PLC0415
-
-    shots: list[bytes] = []
-
-    def shoot() -> bool:
-        shots.append(_grab())
-        if len(shots) > 1 and shots[-1] == shots[-2]:
-            (out / f"{state.name}.png").write_bytes(shots[-1])
-            done()
-            return False
-        if len(shots) > SHOTS_MAX:
-            _fail(f"{state.name} never settled")
-        return True
-
-    def watch() -> bool:
-        GLib.timeout_add(FRAME_MS, _guarded(shoot))
-        return False
-
-    def stepped() -> bool:
-        do_step(state)
-        GLib.timeout_add(STEP_SETTLE_MS, watch)
-        return False
-
-    GLib.timeout_add(OPEN_SETTLE_MS, _guarded(stepped))
-
-
-def _fail(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)
-    os._exit(1)  # a GLib callback's exception would only be printed, and the flyout would wait for ever
-
-
-def _guarded(step: Callable[[], bool]) -> Callable[[], bool]:
-    def run() -> bool:
-        try:
-            return step()
-        except Exception:  # noqa: BLE001 - reported, and the process ends with a failure
-            _fail(traceback.format_exc())
-            return False
-
-    return run

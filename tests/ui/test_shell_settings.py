@@ -8,6 +8,7 @@ files for what reached the system. The same actions must leave byte-identical fi
 
 import contextlib
 import datetime as dt
+import json
 import re
 import time
 from collections.abc import Callable, Iterator
@@ -36,12 +37,12 @@ from tests.ui.settings_scenery import (
     programs,
     scenery,
 )
-from tests.ui.shell_driver import PYTHON_HOST, Shell, running, wait_for
+from tests.ui.shell_driver import Shell, running, wait_for
 from tests.ui.shell_goldens import CONFIG, PARK
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
-IMPLEMENTATIONS = {"native": None, "python": PYTHON_HOST}
+IMPLEMENTATIONS = {"native": None}
 TEXT_ROLES = ("text", "entry", "password text")
 WRITTEN = (  # the files Settings writes, under the home
     ".config/neodesk/config.toml",
@@ -229,8 +230,11 @@ def outcome(tmp_path: Path, command: list[str] | None, act: Callable[[Session], 
         return {"files": written(run.home), "tools": tool_calls(run.world), "services": mock_calls(run.world)}
 
 
+CHANGES_GOLDEN = Path(__file__).parents[1] / "golden" / "settings_changes.json"
+
+
 def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None:
-    reference = outcome(tmp_path / "python", PYTHON_HOST, changes)
+    reference = json.loads(CHANGES_GOLDEN.read_text(encoding="utf-8"))
     native = outcome(tmp_path / "native", None, changes)
     assert reference["files"] != dict.fromkeys(WRITTEN, ""), "the reference changed files"
     files = dict(native["files"])  # type: ignore[call-overload]
@@ -242,7 +246,8 @@ def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None
     assert tools["hyprctl"][:3] == [["reload"]] * 3, "at start: the dock's key, the screenshot keys, then Super+M"
     tools["hyprctl"] = tools["hyprctl"][2:]
     assert tools == reference["tools"], "the same tools, with the same arguments, in the same order"
-    assert native["services"] == reference["services"], "the same calls reached the services"
+    services = {path: [[method, args] for method, args in calls] for path, calls in native["services"].items()}  # type: ignore[attr-defined]
+    assert services == reference["services"], "the same calls reached the services"
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)

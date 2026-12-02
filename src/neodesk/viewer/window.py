@@ -33,8 +33,8 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402 - must follow gi.require_version
 
 from neodesk import launching  # noqa: E402
-from neodesk.bar import theming  # noqa: E402
-from neodesk.settings.backends.default_apps import desktop_info  # noqa: E402
+from neodesk.launching import desktop_info  # noqa: E402
+from neodesk.theme import recolour as theming  # noqa: E402
 from neodesk.ui import a11y  # noqa: E402
 from neodesk.viewer import folder, zoom  # noqa: E402
 

@@ -1,5 +1,7 @@
 """The image viewer: opens a picture, steps through its folder, zooms and fits, turns, closes (in a real compositor)."""
 
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -8,15 +10,59 @@ import pytest
 
 from neodesk import paths
 from neodesk.viewer import app
+from tests import sandbox
 from tests.ui.harness import headless_sway
-from tests.ui.test_dock import run
-from tests.ui.test_uikit import accessible_tree
 
 pytestmark = pytest.mark.ui
 
+HERE = Path(__file__).parent
 ROOT = Path(__file__).parents[2]
+SCENARIO_TIMEOUT_S = 120
+PROBE_TIMEOUT_S = 60
 # The scenario starts `python -m neodesk view`: the package must come from this checkout's src.
 PYTHONPATH = f"{ROOT / 'src'}:{ROOT}"
+
+
+def run(script: str, tmp_path: Path, extra: dict[str, str]) -> list[str]:
+    with headless_sway(tmp_path) as session:
+        proc = subprocess.run(  # noqa: S603 - our interpreter and our own script
+            [sys.executable, str(HERE / script)],
+            env=session.env | extra,
+            capture_output=True,
+            text=True,
+            timeout=SCENARIO_TIMEOUT_S,
+            check=False,
+        )
+    assert proc.returncode == 0, proc.stderr[-3000:]
+    return proc.stdout.splitlines()
+
+
+def accessible_tree(
+    script: Path, tmp_path: Path, args: list[str] | None = None, extra: dict[str, str] | None = None
+) -> list[dict[str, object]]:
+    dbus = shutil.which("dbus-run-session")
+    assert dbus, "dbus-run-session (dbus) is needed for the accessibility bus"
+    with headless_sway(tmp_path) as session:
+        proc = subprocess.run(  # noqa: S603 - our interpreter and our own probe script
+            [
+                dbus,
+                f"--config-file={sandbox.bus_config()}",
+                "--",
+                sys.executable,
+                str(HERE / "atspi_probe.py"),
+                str(script),
+                *(args or []),
+            ],
+            env=session.env | (extra or {}),
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_S,
+            check=False,
+        )
+    nodes = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
+    assert nodes, f"no accessibility tree: {proc.stderr[-2000:]}"
+    assert "error" not in nodes[0], nodes[0]
+    return nodes
 
 
 def test_viewer_behaviour(xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
