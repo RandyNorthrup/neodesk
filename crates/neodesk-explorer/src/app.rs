@@ -221,11 +221,10 @@ impl Explorer {
                 return Ok(());
             }
             // Settings › General › Startup settings (SET-GEN-03)
-            let state_home = &self.services.dirs.state_home;
-            let (places, shown) = crate::session::startup(&self.services.options(), state_home);
+            let (places, shown) = crate::session::startup(&self.services.options(), &self.services.session);
             // the last session's tabs, when this window does not show them, are its closed tabs
             let reopenable = if self.first_window.get() {
-                crate::session::reopenable(&self.services.options(), state_home)
+                crate::session::reopenable(&self.services.options(), &self.services.session)
             } else {
                 Vec::new()
             };

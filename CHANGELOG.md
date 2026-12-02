@@ -229,6 +229,7 @@ All notable changes to NeoDesk are recorded here. The format follows
   shadow blurs off screen in every frame (about 10 ms of each frame); a folder's and a file's are drawn ahead once a
   window is up (a labelled workaround: GTK makes the programs for the blurs only when it first draws one), and GTK keeps
   its GL programs for an hour (it dropped them after 15 s, so a window or folder opened later made them again).
+  A window opened while the newest tabs are still on their way to the disk opens those, not the file's older ones.
 - File Explorer's Grid timing test opened its folder in Details (Ctrl+Shift+4 on Home changes no folder's layout);
   it opens it in Grid now and checks that it is shown in Grid.
 - The desktop no longer stops when a monitor changes as it starts.

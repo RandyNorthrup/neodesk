@@ -139,6 +139,18 @@ impl Keeper {
         }
     }
 
+    /// The tabs kept last: those kept in this run, whether on disk yet or still on their way, else the session
+    /// file's (a window opened meanwhile shows the newest, not the file one write behind).
+    #[must_use]
+    pub fn last(&self) -> Option<(Vec<Place>, usize)> {
+        let kept = self.kept.borrow();
+        if kept.is_empty() {
+            std::fs::read_to_string(&self.path).ok().and_then(|text| parse(&text))
+        } else {
+            parse(&kept)
+        }
+    }
+
     /// Wait until what was kept is on disk (the process is ending); anything kept after is written at once.
     pub fn finish(&self) {
         drop(self.queue.take());
@@ -205,14 +217,14 @@ pub fn end(state_home: &Path) {
 
 /// What a window opened with nothing given shows: its tabs and the one shown (`MainPageViewModel.OnNavigatedToAsync`).
 #[must_use]
-pub fn startup(options: &ExplorerConfig, state_home: &Path) -> (Vec<Place>, usize) {
+pub fn startup(options: &ExplorerConfig, session: &Keeper) -> (Vec<Place>, usize) {
     let home = || (vec![Place::Home], 0);
     match options.startup.as_str() {
         "pages" => {
             let pages: Vec<Place> = options.startup_pages.iter().filter_map(|page| place_of(page)).collect();
             if pages.is_empty() { home() } else { (pages, 0) }
         }
-        "continue" => std::fs::read_to_string(file(state_home)).ok().and_then(|text| parse(&text)).unwrap_or_else(home),
+        "continue" => session.last().unwrap_or_else(home),
         _ => home(),
     }
 }
@@ -221,15 +233,11 @@ pub fn startup(options: &ExplorerConfig, state_home: &Path) -> (Vec<Place>, usiz
 /// given does not show them (`MainPageViewModel.OnNavigatedToAsync`: `PushRecentTab(LastSessionTabList)` unless
 /// "Continue where you left off").
 #[must_use]
-pub fn reopenable(options: &ExplorerConfig, state_home: &Path) -> Vec<Place> {
+pub fn reopenable(options: &ExplorerConfig, session: &Keeper) -> Vec<Place> {
     if options.startup == "continue" {
         return Vec::new();
     }
-    std::fs::read_to_string(file(state_home))
-        .ok()
-        .and_then(|text| parse(&text))
-        .map(|(places, _)| places)
-        .unwrap_or_default()
+    session.last().map(|(places, _)| places).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -318,30 +326,47 @@ mod tests {
     #[test]
     fn startup_follows_the_setting() {
         let state = tempfile::tempdir().unwrap();
+        let session = Keeper::new(state.path());
         let mut options = ExplorerConfig::default();
         assert_eq!(options.startup, "continue", "the default");
-        assert_eq!(startup(&options, state.path()), (vec![Place::Home], 0), "no session yet: Home");
-        save(state.path(), &[Place::Settings, Place::Home], 1);
-        assert_eq!(startup(&options, state.path()), (vec![Place::Settings, Place::Home], 1));
+        assert_eq!(startup(&options, &session), (vec![Place::Home], 0), "no session yet: Home");
+        session.keep(&[Place::Settings, Place::Home], 1);
+        assert_eq!(startup(&options, &session), (vec![Place::Settings, Place::Home], 1));
         options.startup = "new-tab".to_owned();
-        assert_eq!(startup(&options, state.path()), (vec![Place::Home], 0));
+        assert_eq!(startup(&options, &session), (vec![Place::Home], 0));
         options.startup = "pages".to_owned();
         options.startup_pages = vec!["Home".to_owned(), "/srv".to_owned()];
-        assert_eq!(startup(&options, state.path()), (vec![Place::Home, Place::path(Path::new("/srv"))], 0));
+        assert_eq!(startup(&options, &session), (vec![Place::Home, Place::path(Path::new("/srv"))], 0));
         options.startup_pages.clear();
-        assert_eq!(startup(&options, state.path()), (vec![Place::Home], 0), "no page chosen: Home");
+        assert_eq!(startup(&options, &session), (vec![Place::Home], 0), "no page chosen: Home");
     }
 
     #[test]
     fn the_last_session_is_reopenable_unless_it_is_continued() {
         let state = tempfile::tempdir().unwrap();
+        let session = Keeper::new(state.path());
         let mut options = ExplorerConfig { startup: "new-tab".to_owned(), ..ExplorerConfig::default() };
-        assert_eq!(reopenable(&options, state.path()), [], "no session yet");
-        save(state.path(), &[Place::Settings, Place::Home], 1);
-        assert_eq!(reopenable(&options, state.path()), [Place::Settings, Place::Home], "every tab, in order");
+        assert_eq!(reopenable(&options, &session), [], "no session yet");
+        session.keep(&[Place::Settings, Place::Home], 1);
+        assert_eq!(reopenable(&options, &session), [Place::Settings, Place::Home], "every tab, in order");
         options.startup = "pages".to_owned();
-        assert_eq!(reopenable(&options, state.path()), [Place::Settings, Place::Home]);
+        assert_eq!(reopenable(&options, &session), [Place::Settings, Place::Home]);
         options.startup = "continue".to_owned();
-        assert_eq!(reopenable(&options, state.path()), [], "shown, not kept as closed");
+        assert_eq!(reopenable(&options, &session), [], "shown, not kept as closed");
+    }
+
+    #[test]
+    fn a_window_opens_the_tabs_kept_last_on_disk_or_not() {
+        let state = tempfile::tempdir().unwrap();
+        let options = ExplorerConfig::default();
+        save(state.path(), &[Place::Settings], 0);
+        // a state folder that cannot be written: what is kept now never reaches the disk
+        let unwritable = state.path().join("not-a-folder");
+        std::fs::write(&unwritable, "").unwrap();
+        let session = Keeper::new(&unwritable);
+        session.keep(&[Place::Home, Place::Settings], 1);
+        assert_eq!(startup(&options, &session), (vec![Place::Home, Place::Settings], 1), "the newest, not the file's");
+        let fresh = Keeper::new(state.path());
+        assert_eq!(startup(&options, &fresh), (vec![Place::Settings], 0), "nothing kept yet in this run: the file's");
     }
 }
