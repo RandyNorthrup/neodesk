@@ -79,6 +79,107 @@ thread_local! {
     static DESKTOP: RefCell<Option<gtk::IconTheme>> = const { RefCell::new(None) };
     /// The largest drawing found for each icon (by its names), in the file icon theme shown.
     static LARGEST: RefCell<std::collections::HashMap<String, gio::Icon>> = RefCell::default();
+    /// Each largest drawing's pixels, by its file, the size it is shown at and the screen's scale, while an image shows
+    /// them (`drawn`).
+    static DRAWN: RefCell<std::collections::HashMap<(PathBuf, i32, i32), glib::WeakRef<gtk::gdk::Texture>>> =
+        RefCell::default();
+    /// What draws them: a renderer of the display's own, made at the first drawing (a window's renderer goes with its
+    /// window, and the pixels are shown in every window).
+    static PAINTER: RefCell<Option<gtk::gsk::Renderer>> = const { RefCell::new(None) };
+    /// The drawings drawn ahead ([`draw_ahead`]), kept, by their size and scale.
+    static DRAWN_AHEAD: RefCell<std::collections::HashMap<(i32, i32), Vec<gtk::gdk::Texture>>> = RefCell::default();
+}
+
+/// The renderer drawings are drawn with: GTK's GPU renderer, as windows draw with, else its software one.
+fn painter(display: &gtk::gdk::Display) -> Option<gtk::gsk::Renderer> {
+    PAINTER.with_borrow_mut(|painter| {
+        if painter.is_none() {
+            let gpu: gtk::gsk::Renderer = gtk::gsk::GLRenderer::new().upcast();
+            *painter = if gpu.realize_for_display(display).is_ok() {
+                Some(gpu)
+            } else {
+                let software: gtk::gsk::Renderer = gtk::gsk::CairoRenderer::new().upcast();
+                software.realize_for_display(display).is_ok().then_some(software)
+            };
+        }
+        painter.clone()
+    })
+}
+
+/// The pixels of a file or folder drawing (`icon`, from [`largest`]) at `size` logical pixels on a screen of `scale`,
+/// drawn once and shared by every image showing it at that size; None when `icon` is no drawing's file or it cannot be
+/// drawn here (the image then shows the icon itself).
+///
+/// GTK 4.24 draws an SVG icon as shapes in every frame, its filters too: each of the theme's large drawings has two
+/// drop shadows, each a blur that GTK renders off screen, so a screenful of rows drew some 30 blurs per frame (about
+/// 10 ms of each frame on the reference machine, and a large folder's first screen past its 100 ms). Windows draws its
+/// large icons scaled down from pixels; so does this, drawn by GTK's own renderer from the same shapes.
+#[must_use]
+pub fn drawn(icon: &gio::Icon, size: i32, scale: i32) -> Option<gtk::gdk::Texture> {
+    let path = icon.downcast_ref::<gio::FileIcon>()?.file().path()?;
+    let key = (path, size, scale);
+    if let Some(pixels) = DRAWN.with_borrow(|drawn| drawn.get(&key).and_then(glib::WeakRef::upgrade)) {
+        return Some(pixels);
+    }
+    let pixels = size.checked_mul(scale).filter(|pixels| *pixels > 0)?;
+    let display = gtk::gdk::Display::default()?;
+    let painter = painter(&display).filter(gtk::gsk::Renderer::is_realized)?;
+    let theme = gtk::IconTheme::for_display(&display);
+    let drawing = theme.lookup_by_gicon(icon, size, scale, gtk::TextDirection::None, gtk::IconLookupFlags::empty());
+    let snapshot = gtk::Snapshot::new();
+    drawing.snapshot(&snapshot, f64::from(pixels), f64::from(pixels));
+    let node = snapshot.to_node()?;
+    #[allow(clippy::cast_precision_loss)] // an icon's pixels, far below 2^24
+    let bounds = gtk::graphene::Rect::new(0.0, 0.0, pixels as f32, pixels as f32);
+    let texture = painter.render_texture(&node, Some(&bounds));
+    DRAWN.with_borrow_mut(|drawn| {
+        drawn.retain(|_, shown| shown.upgrade().is_some()); // pixels no image shows any more are gone
+        drawn.insert(key, texture.downgrade());
+    });
+    Some(texture)
+}
+
+/// The drawings drawn ahead ([`draw_ahead`]): a folder's and a file's.
+const AHEAD: [&str; 2] = ["folder", "text-x-generic"];
+
+/// WORKAROUND for GTK making a GL program the first time it draws each kind of node (3 to 25 ms each on Mesa;
+/// `neodesk-shell` draws its surfaces ahead for the same reason, `ui/rehearse.rs`): draw a folder's and a file's
+/// drawings ahead, at each of `sizes` (the Details and Grid icon sizes) on a screen of `scale`, while nothing waits. Their shadows' blurs, and the pixels drawn as an item shows them, then cost the
+/// first folder shown nothing (it made them in its first screen: about 10 ms of a 10 000-item folder's 100 ms); the
+/// pixels are kept (a few hundred kB at most). Each size and scale is drawn ahead once; the programs stay
+/// (`neodesk_core::memory::keep_gpu_caches`).
+pub fn draw_ahead(sizes: &[i32], scale: i32) {
+    let Some(painter) = gtk::gdk::Display::default().and_then(|display| painter(&display)) else { return };
+    for size in sizes {
+        if DRAWN_AHEAD.with_borrow(|ahead| ahead.contains_key(&(*size, scale))) {
+            continue;
+        }
+        let mut kept = Vec::new();
+        for name in AHEAD {
+            let icon = largest(&gio::ThemedIcon::new(name).upcast());
+            let Some(pixels) = drawn(&icon, *size, scale) else { continue };
+            #[allow(clippy::cast_precision_loss)] // an icon's pixels, far below 2^24
+            let bounds = gtk::graphene::Rect::new(0.0, 0.0, pixels.width() as f32, pixels.height() as f32);
+            if painter.is_realized() {
+                let _ = painter.render_texture(gtk::gsk::TextureNode::new(&pixels, &bounds), Some(&bounds));
+            }
+            kept.push(pixels);
+        }
+        DRAWN_AHEAD.with_borrow_mut(|ahead| ahead.insert((*size, scale), kept));
+    }
+}
+
+/// The drawing's file `pixels` (from [`drawn`]) were drawn from.
+#[must_use]
+pub fn drawing_of(pixels: &gtk::gdk::Paintable) -> Option<PathBuf> {
+    DRAWN.with_borrow(|drawn| {
+        drawn
+            .iter()
+            .find(|(_, shown)| {
+                shown.upgrade().is_some_and(|texture| texture.upcast_ref::<gtk::gdk::Paintable>() == pixels)
+            })
+            .map(|((path, _, _), _)| path.clone())
+    })
 }
 
 /// The size the largest drawing of a file or folder icon is looked up at: Windows' largest shell icon (`SHIL_JUMBO`).
@@ -109,6 +210,8 @@ pub fn largest(icon: &gio::Icon) -> gio::Icon {
 pub fn follow_palette(display: &gtk::gdk::Display, light: bool) {
     let settings = gtk::Settings::for_display(display);
     LARGEST.with_borrow_mut(std::collections::HashMap::clear); // the other palette's theme draws them
+    DRAWN.with_borrow_mut(std::collections::HashMap::clear);
+    DRAWN_AHEAD.with_borrow_mut(std::collections::HashMap::clear);
     settings.reset_property("gtk-icon-theme-name"); // the desktop's own choice
     let shown = gtk::IconTheme::for_display(display);
     let folders = shown.search_path();

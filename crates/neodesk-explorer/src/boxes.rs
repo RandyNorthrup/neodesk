@@ -118,12 +118,13 @@ fn walk(widget: &gtk::Widget, window: &str, depth: usize, found: &mut Vec<Value>
                 .and_then(gtk::Image::gicon)
                 .and_downcast::<gio::ThemedIcon>()
                 .map(|icon| icon.names().iter().map(ToString::to_string).collect::<Vec<_>>()),
-            // an image of a file (a theme's largest drawing, `icons::largest`): its path
+            // an image of a file (a theme's largest drawing, `icons::largest`), or of its pixels (`icons::drawn`): its path
             "icon_file": widget
                 .downcast_ref::<gtk::Image>()
-                .and_then(gtk::Image::gicon)
-                .and_downcast::<gio::FileIcon>()
-                .and_then(|icon| icon.file().path())
+                .and_then(|image| {
+                    let file = image.gicon().and_downcast::<gio::FileIcon>().and_then(|icon| icon.file().path());
+                    file.or_else(|| image.paintable().and_then(|pixels| crate::icons::drawing_of(&pixels)))
+                })
                 .map(|path| path.display().to_string()),
             // an image of a picture file (a thumbnail): its path
             "image_file": widget.downcast_ref::<gtk::Image>().and_then(gtk::Image::file).map(|f| f.to_string()),

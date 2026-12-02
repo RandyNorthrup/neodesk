@@ -149,6 +149,7 @@ impl Explorer {
         });
         self.windows.borrow_mut().push(Rc::clone(&window));
         self.time_first_frame(&window.window, started);
+        self.draw_ahead_after_first_frame(&window.window);
         window.window.present();
         // a problem met while starting (a garbled state file) is told once, never fatal (AC-FILES-1-11)
         let problems: Vec<String> = self.services.problems.borrow_mut().drain(..).collect();
@@ -156,6 +157,32 @@ impl Explorer {
             crate::dialogs::tell(window.window.upcast_ref(), crate::strings::APP_NAME, &problems.join("\n"));
         }
         window
+    }
+
+    /// Once `window` has drawn its first frame, and nothing else waits: draw the items' pictures ahead at the sizes
+    /// shown (`icons::draw_ahead`).
+    fn draw_ahead_after_first_frame(&self, window: &gtk::ApplicationWindow) {
+        let services = Rc::clone(&self.services);
+        window.connect_realize(move |window| {
+            let Some(clock) = window.frame_clock() else { return };
+            let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+            let (once, services, shown) = (Rc::clone(&handler), Rc::clone(&services), window.downgrade());
+            let id = clock.connect_after_paint(move |clock| {
+                if let Some(id) = once.borrow_mut().take() {
+                    clock.disconnect(id);
+                }
+                let (services, shown) = (Rc::clone(&services), shown.clone());
+                glib::idle_add_local_full(glib::Priority::LOW, move || {
+                    if let Some(window) = shown.upgrade() {
+                        let details = crate::views::details_icon(services.details_size());
+                        let sizes = [details, crate::views::grid_icon(services.grid_size())];
+                        crate::icons::draw_ahead(&sizes, window.scale_factor());
+                    }
+                    glib::ControlFlow::Break
+                });
+            });
+            handler.replace(Some(id));
+        });
     }
 
     fn time_first_frame(&self, window: &gtk::ApplicationWindow, started: Option<f64>) {

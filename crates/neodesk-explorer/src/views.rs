@@ -152,6 +152,31 @@ pub fn icon_for(item: &Item) -> gio::Icon {
     crate::icons::largest(&gio::ThemedIcon::from_names(&names).upcast())
 }
 
+/// Show `icon` in an item's `image`: a file or folder drawing as its pixels at the image's size and scale, drawn once
+/// ([`crate::icons::drawn`]); anything else as the icon itself. An image not on screen yet takes the first monitor's
+/// scale; it is drawn again if its window's is another ([`follow_scale`]).
+fn show_icon(image: &gtk::Image, icon: &gio::Icon) {
+    let pixels = crate::icons::drawn(icon, image.pixel_size(), image.scale_factor());
+    match pixels {
+        Some(pixels) => image.set_paintable(Some(&pixels)),
+        None => image.set_from_gicon(icon),
+    }
+}
+
+/// Draw an item's `image` again when its scale changes (it came into a window on a monitor of another scale, or its
+/// window moved to one).
+fn follow_scale(image: &gtk::Image) {
+    let again = |image: &gtk::Image| {
+        let drawing = image.paintable().and_then(|pixels| crate::icons::drawing_of(&pixels));
+        let icon =
+            drawing.map(|path| gio::FileIcon::new(&gio::File::for_path(path)).upcast()).or_else(|| image.gicon());
+        if let Some(icon) = icon {
+            show_icon(image, &icon);
+        }
+    };
+    image.connect_scale_factor_notify(again);
+}
+
 /// A primary click on a row or tile, let go (Files' `FileList_ItemTapped`).
 #[derive(Debug, Clone, Copy)]
 pub struct Tap {
@@ -369,6 +394,7 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gt
         cell.set_size_request(-1, row_height);
         let image = gtk::Image::new();
         image.set_pixel_size(icon_size);
+        follow_scale(&image);
         image.add_css_class("explorer-item-icon");
         let label = gtk::Label::new(None);
         label.set_hexpand(true);
@@ -392,7 +418,7 @@ fn name_factory<H: RowHost>(host: &Rc<H>, icon_size: i32, row_height: i32) -> gt
         let Some(overlay) = cell.first_child().and_downcast::<gtk::Overlay>() else { return };
         let Some(image) = picture_of(&overlay, &item) else { return };
         let Some(label) = overlay.next_sibling().and_downcast::<gtk::Label>() else { return };
-        image.set_from_gicon(&icon_for(&item));
+        show_icon(&image, &icon_for(&item));
         label.set_text(&crate::display::name(&item));
         cell.set_opacity(if item.is_hidden || item.is_dot { DIM_OPACITY } else { 1.0 });
         list_item.set_accessible_label(&crate::display::name(&item));
@@ -930,6 +956,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usi
         tile.set_halign(gtk::Align::Center);
         let image = gtk::Image::new();
         image.set_pixel_size(icon);
+        follow_scale(&image);
         image.add_css_class("explorer-grid-picture");
         image.set_size_request(width, width); // with its margin (`explorer.css`)
         let label = gtk::Label::new(None);
@@ -959,7 +986,7 @@ pub fn grid<H: RowHost>(host: &Rc<H>, selection: &gtk::MultiSelection, size: usi
         let Some(overlay) = tile.first_child().and_downcast::<gtk::Overlay>() else { return };
         let Some(image) = picture_of(&overlay, &item) else { return };
         let Some(label) = overlay.next_sibling().and_downcast::<gtk::Label>() else { return };
-        image.set_from_gicon(&icon_for(&item));
+        show_icon(&image, &icon_for(&item));
         if !item.is_dir && crate::display::thumbnails() {
             show_thumbnail(&image, list_item, &item, icon, &showing);
         }

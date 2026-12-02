@@ -24,13 +24,11 @@
 //! them before the next frame once a megapixel of them is dead, whatever the timeout), so a frozen screen's or a
 //! window picture's GPU copy does not outlive it.
 
-#![allow(unsafe_code)] // one environment variable set; see the comment there
-
 use std::cell::RefCell;
 
 use gtk::prelude::*;
 
-pub use neodesk_core::memory::{LARGE, SETTLE, return_freed, settling};
+pub use neodesk_core::memory::{LARGE, SETTLE, keep_gpu_caches, return_freed, settling};
 
 thread_local! {
     /// The windows whose hiding is watched (each once).
@@ -44,24 +42,6 @@ pub fn return_large_buffers() {
     if !neodesk_core::memory::return_large_buffers() {
         glib::g_warning!("neodesk-shell", "the allocator keeps its own mmap threshold: freed pictures stay in memory");
     }
-}
-
-/// How long GTK's GPU renderer keeps what it made and has not used since (its default is 15 s).
-pub const GPU_CACHE_S: &str = "3600";
-/// The environment variable GTK reads it from, as its renderer starts.
-const GPU_CACHE_VARIABLE: &str = "GSK_CACHE_TIMEOUT";
-
-/// Make GTK's GPU renderer keep its programs, glyphs and uploads for [`GPU_CACHE_S`] of not being used, unless the
-/// environment already says how long.
-///
-/// Call it first in `main`, before any other thread exists.
-pub fn keep_gpu_caches() {
-    if std::env::var_os(GPU_CACHE_VARIABLE).is_some() {
-        return;
-    }
-    // SAFETY: the process has one thread (no other can read or write the environment meanwhile), and GTK reads the
-    // variable later, when its renderer starts.
-    unsafe { std::env::set_var(GPU_CACHE_VARIABLE, GPU_CACHE_S) };
 }
 
 /// A burst of work is over: hand freed memory back [`SETTLE`] from now, unless another burst ends first.

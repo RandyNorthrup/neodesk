@@ -140,6 +140,7 @@ fn main() -> ExitCode {
     let started = ipc::boot_clock_now();
     // first, while this is the only thread; a system whose allocator does not take it only keeps more memory
     let _ = neodesk_core::memory::return_large_buffers();
+    neodesk_core::memory::keep_gpu_caches(); // a window or folder opened long after the last keeps GTK's GL programs
     let args: Vec<String> = std::env::args().skip(1).collect();
     let open: Option<Vec<String>> = match args.split_first() {
         Some((first, rest)) if first == OPEN => Some(rest.to_vec()),
