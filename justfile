@@ -56,10 +56,11 @@ test: _tmpdir
 # One of CI's parallel test jobs, `just test-shard 2/6` (tests/shards.py): `test` split by whole files. A shard's
 # coverage is only part of the suite's, so its floor is not judged here (0) but by `coverage-report` over every shard's
 # data, left in coverage-data/. Extra pytest args (e.g. `-m "not gpu"` on GPU-less CI runners) can follow the shard.
+[positional-arguments]
 test-shard shard *extra: _tmpdir
-    {{scope}} {{venv}}/pytest --shard {{ quote(shard) }} --forbid-skips --cov --cov-report= --cov-fail-under=0 {{extra}}
+    {{scope}} {{venv}}/pytest --shard "$1" --forbid-skips --cov --cov-report= --cov-fail-under=0 "${@:2}"
     mkdir -p coverage-data
-    mv .coverage "coverage-data/shard-$(tr / - <<< {{ quote(shard) }})"
+    mv .coverage "coverage-data/shard-$(tr / - <<< "$1")"
 
 # The coverage of every shard's data in coverage-data/ together; fails below the floor in pyproject.toml.
 coverage-report:
@@ -104,8 +105,9 @@ test-red: _tmpdir
     {{scope}} {{venv}}/python tests/red/drills.py
 
 # One of CI's parallel red-drill jobs, `just test-red-shard 3/24`: the drills balanced by their last recorded times.
+[positional-arguments]
 test-red-shard shard *extra: _tmpdir
-    {{scope}} {{venv}}/python tests/red/drills.py --shard {{ quote(shard) }} {{extra}}
+    {{scope}} {{venv}}/python tests/red/drills.py --shard "$1" "${@:2}"
 
 # The native code: formatted, clippy (pedantic, warnings as errors) and its tests.
 rust: _tmpdir

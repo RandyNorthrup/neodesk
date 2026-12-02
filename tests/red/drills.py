@@ -3239,6 +3239,8 @@ def main() -> int:
             results.append(record)
             status = "caught" if record["ok"] else "FAILED"
             print(f"{status:7} {drill.name:24} {record.get('observed') or record.get('error', '')}", flush=True)
+            if not record["ok"] and (tail := str(record.get("output") or "").strip()):
+                print(f"--- {drill.name} output ---\n{tail[-1500:]}\n--- end {drill.name} ---", flush=True)
     REPORT.parent.mkdir(exist_ok=True)
     existing = json.loads(REPORT.read_text()) if REPORT.exists() and wanted else {"drills": {}}
     existing.pop("source_revision", None)  # each result names the revision it ran against (partial runs mix them)

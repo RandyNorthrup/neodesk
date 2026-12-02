@@ -104,8 +104,12 @@ fn capture_with(grim: &str, stable_id: &str) -> Option<glib::Bytes> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
 
     use super::{capture_with, decode_ppm};
+
+    /// Serializes tests that write and immediately execute a temp shell script (avoids Linux ETXTBSY across threads).
+    static SCRIPT_LOCK: Mutex<()> = Mutex::new(());
 
     /// A grim that runs `body` (sh), in a scratch folder.
     fn grim(body: &str) -> (tempfile::TempDir, String) {
@@ -120,6 +124,7 @@ mod tests {
 
     #[test]
     fn a_capture_is_what_grim_wrote_for_the_window_it_was_asked_for() {
+        let _guard = SCRIPT_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // larger than a pipe's buffer, and written while nothing reads it
         let (_folder, program) =
             grim("[ \"$2\" = id-1 ] || exit 3\nprintf 'P6\\n600 400\\n255\\n'; head -c 720000 /dev/zero | tr '\\0' A");
@@ -134,6 +139,7 @@ mod tests {
 
     #[test]
     fn no_capture_when_grim_fails_writes_nothing_or_there_is_no_id() {
+        let _guard = SCRIPT_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (_failing, failing) = grim("printf 'P6\\n1 1\\n255\\nabc'; exit 1");
         assert_eq!(capture_with(&failing, "id-1"), None, "grim failed");
         let (_silent, silent) = grim("exit 0");
