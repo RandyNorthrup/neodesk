@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -19,10 +20,15 @@ ROOT = Path(__file__).parents[2]
 COMMAND_TIMEOUT_S = 30
 
 
-def connected() -> audio.Audio:
+@pytest.fixture
+def output(pipewire: object) -> Iterator[audio.Audio]:  # noqa: ARG001, F811 - connected only once PipeWire is up
+    """The volume keys' sound source, connected to the private PipeWire; closed after the test."""
     output = audio.Audio(lambda: None)
-    assert spin(lambda: output.state is not None, START_S)
-    return output
+    try:
+        assert spin(lambda: output.state is not None, START_S)
+        yield output
+    finally:
+        output.close()  # left open it reconnects every RETRY_S in the tests after it
 
 
 def at(output: audio.Audio, percent: int, *, muted: bool = False) -> None:
@@ -33,9 +39,8 @@ def at(output: audio.Audio, percent: int, *, muted: bool = False) -> None:
 
 
 @pytest.mark.usefixtures("pipewire")
-def test_presses_faster_than_pipewire_reports_each_take_a_step() -> None:
+def test_presses_faster_than_pipewire_reports_each_take_a_step(output: audio.Audio) -> None:
     """A held key asks again before PipeWire has reported the last step: each step starts where the last one ends."""
-    output = connected()
     at(output, 40)
     asked = [actions.change_volume(output, "volume-up") for _ in range(3)]  # no main loop turn in between
     assert [round(step[1].volume, 2) if step is not None else None for step in asked] == [0.45, 0.5, 0.55]
@@ -48,8 +53,7 @@ def test_presses_faster_than_pipewire_reports_each_take_a_step() -> None:
 
 
 @pytest.mark.usefixtures("pipewire")
-def test_mute_toggles_and_keeps_the_volume() -> None:
-    output = connected()
+def test_mute_toggles_and_keeps_the_volume(output: audio.Audio) -> None:
     at(output, 30)
     changed = actions.change_volume(output, "mute")
     assert changed is not None
@@ -61,9 +65,8 @@ def test_mute_toggles_and_keeps_the_volume() -> None:
 
 
 @pytest.mark.usefixtures("pipewire")
-def test_an_unchanged_level_is_not_sent() -> None:
+def test_an_unchanged_level_is_not_sent(output: audio.Audio) -> None:
     """At 100 %, volume up asks for nothing (a sent volume would also flatten a balance)."""
-    output = connected()
     at(output, 100)
     sink = output.default(audio.SINK)
     assert sink is not None
@@ -74,8 +77,7 @@ def test_an_unchanged_level_is_not_sent() -> None:
 
 
 @pytest.mark.usefixtures("pipewire")
-def test_without_the_host_the_command_changes_the_volume_before_it_exits(tmp_path: Path) -> None:
-    output = connected()
+def test_without_the_host_the_command_changes_the_volume_before_it_exits(output: audio.Audio, tmp_path: Path) -> None:
     at(output, 50)
     env = os.environ | {"HOME": str(tmp_path), "PYTHONPATH": f"{ROOT / 'src'}:{ROOT}"}  # no warm host socket here
     for action in ("volume-down", "volume-down"):

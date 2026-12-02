@@ -130,18 +130,16 @@ type Make = Callable[[], Any]  # a sound source of the implementation under test
 @pytest.fixture(params=["python", "native"])
 def make(request: pytest.FixtureRequest) -> Iterator[Make]:
     """Makes the sound source of one implementation: the Python bar's or the native bar's (through its probe)."""
-    made: list[bar_native.NativeAudio] = []
+    made: list[audio.Audio | bar_native.NativeAudio] = []
 
     def source() -> Any:  # noqa: ANN401 - either implementation, the same attributes
-        if request.param == "python":
-            return audio.Audio(lambda: None)
-        native = bar_native.NativeAudio()
-        made.append(native)
-        return native
+        output = audio.Audio(lambda: None) if request.param == "python" else bar_native.NativeAudio()
+        made.append(output)
+        return output
 
     yield source
-    for native in made:
-        native.close()
+    for output in made:
+        output.close()  # a Python one left open reconnects every RETRY_S in the tests after it
 
 
 @pytest.mark.usefixtures("pipewire")
@@ -278,8 +276,24 @@ def test_a_bar_started_before_pipewire_is_not_called_back_while_it_starts(
             self.heard.append(self.output.state)  # uses self.output: fails if called during construction
 
     owner = Owner()
-    assert spin(lambda: owner.heard)  # told once PipeWire is found missing, from the main loop
-    assert owner.heard[0] is None
+    try:
+        assert spin(lambda: owner.heard)  # told once PipeWire is found missing, from the main loop
+        assert owner.heard[0] is None
+    finally:
+        owner.output.close()
+
+
+def test_a_closed_source_never_connects_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Closed while it waits to try PipeWire again: no connection is made after, and no listener is told."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("PIPEWIRE_RUNTIME_DIR", str(tmp_path))
+    told: list[None] = []
+    output = audio.Audio(lambda: told.append(None))
+    assert spin(lambda: told)  # PipeWire found missing: a retry is waiting
+    output.close()
+    told.clear()
+    spin(lambda: False, audio.RETRY_S + 1.0)
+    assert (told, output._core) == ([], None)
 
 
 def test_the_native_bar_started_before_pipewire_is_told_it_is_missing(

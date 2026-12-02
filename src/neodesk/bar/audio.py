@@ -68,6 +68,9 @@ class Core(Protocol):
     def connect(self) -> bool:
         """Connect to PipeWire (this hides GObject's ``connect``: signals go through ``GObject.Object.connect``)."""
 
+    def disconnect(self) -> None:
+        """Disconnect from PipeWire (this hides GObject's ``disconnect`` of a signal handler)."""
+
     def sync(self, _cancellable: object, _callback: Callable[..., None], _data: object, /) -> None:
         """A round trip: the callback runs once PipeWire has handled everything sent before it."""
 
@@ -196,11 +199,28 @@ class Audio:
         self._asked: dict[int, Level] = {}  # changes made here that PipeWire has not reported yet, by device
         # From the main loop, not here: listeners must never be called while their owner is still being built
         # (a bar started before PipeWire was told "no PipeWire" before it even had its Audio).
-        GLib.idle_add(self._first_connect)
+        self._first = GLib.idle_add(self._first_connect)
 
     def _first_connect(self) -> bool:
+        self._first = 0
         self._connect()
         return False
+
+    def close(self) -> None:
+        """Stop following PipeWire: no connection, no reconnecting, no listener told anything more.
+
+        The bar and the OSD keep theirs for their process's life; whatever ends one sooner must close it, or its
+        retry keeps making connections every ``RETRY_S`` in whatever environment the process has by then.
+        """
+        for source in (self._first, self._retry):
+            if source:
+                GLib.source_remove(source)
+        self._first = self._retry = 0
+        self.listeners.clear()
+        core, self._core = self._core, None  # its "disconnected" is then not ours (`_lost`): no retry
+        self._defaults = self._mixer = self._nodes = None
+        if core is not None:
+            core.disconnect()
 
     def _connect(self) -> None:
         core: Core = _wp.Core.new(None, None, _client_properties())
