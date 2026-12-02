@@ -648,11 +648,47 @@ at once (their move outside their own surface cannot be drawn by a GTK popover).
 
 ## Phase 1's own checks still open
 
-- AC-FILES-1-6: the owner's acceptance side by side. AC-FILES-1-1, 1-2, 1-5: timings on an idle machine.
-  Measured 2026-12-01 on the installed release program (`NEODESK_EXPLORER=/usr/bin/neodesk-explorer`, 44d5f8f's
-  package, load 1.15 to 1.57), all over budget: Super+E to a drawn window p95 104.8 ms over 50 presses (budget 50);
-  10 000 items' first screen 112.1 ms in Details and 119.7 ms in Grid (budget 100; complete 577 and 608 ms, within 1 s);
-  search's first results 59.6 ms (budget 50). Being profiled for their causes.
+- AC-FILES-1-6: the owner's acceptance side by side.
+- AC-FILES-1-1, 1-2, 1-5 (timings on an idle machine): within budget since the fixes below. Measured 2026-12-01 on the
+  installed release program (44d5f8f's package, load 1.15 to 1.57), all were over: Super+E to a drawn window p95
+  104.8 ms over 50 presses (budget 50); 10 000 items' first screen 112.1 ms in Details and 119.7 ms in "Grid" (budget
+  100); search's first results 59.6 ms (budget 50). Where the time went (release build of dba3e44 with marks along the
+  path, `perf` on a build with symbols, `GSK_DEBUG=shaders`; same harness, load 1.1 to 1.5):
+  - The session file (WIN-08) was written with `write_atomic`, which syncs it to the disk, on the GTK thread at every
+    move of the shown tab: about 19 ms each time. Super+E paid it three times before its window's first frame (the new
+    tab's move to Home, its selection, the window's `select`): 58 of the 94 ms median. A folder paid it once before its
+    listing even began, a search twice before its first results (17 + 18 of 61 ms). Fixed: `session::Keeper` writes on
+    a thread of its own (newest tabs only, the same tabs not again, everything on disk before a clean exit).
+  - A listing's worker started only after the window had followed the move, so the first items missed the frame
+    drawing the folder page and came a frame later (two frames of 31 to 36 ms each). Fixed: the worker starts first.
+  - Details counted its first screenful at Compact's 28 px rows: 25 rows made where the default size's 36 px rows fit
+    19 (each about 1 ms of making, styling and laying out before the first frame). Fixed: the shown size's row.
+  - Each file icon is the theme's largest SVG drawing; GTK 4.24 draws SVG icons as shapes every frame, the drawing's two
+    drop shadows as off-screen blurs: about 30 blurs per screenful, 7 to 10 ms of every frame (warm frames 11 to 16 ms
+    against 4 to 6 without them). Fixed: `icons::drawn` draws each drawing once into pixels per size and scale, through
+    GTK's own renderer, as Windows draws its large icons from pixels.
+  - GTK made its GL programs on first use (3 to 25 ms each on Mesa) and dropped them after 15 s unused, so a window or
+    folder opened after a pause made them again (the timing tests wait for an idle machine, sometimes longer than
+    15 s). Fixed: `memory::keep_gpu_caches` (moved from `neodesk-shell` to `neodesk-core`) keeps them an hour, and
+    `icons::draw_ahead` draws a folder's and a file's drawing ahead once a window is up: a labelled workaround, as
+    `neodesk-shell`'s rehearsals are, for the blur programs a first folder made in its first screen.
+  - The "Grid" figure was Details: the test pressed Ctrl+Shift+4 on Home, which changes no folder's layout (VIEW-09),
+    and the folder opened in Details (0 Grid tiles). The test now opens it with `default_layout = "grid"` and checks
+    that Grid tiles are shown.
+
+  After (release build of 913d25d, each run a fresh process, 2026-12-01 19:20 to 19:45, load 1.27 to 1.50 while other
+  sessions worked): Super+E p95 31.4 ms over 50 presses (an earlier build of the same fixes: 34.3, 36.1); 10 000
+  items' first screen in Details 76.8, 82.9, 88.4, 98.3 and 100.5 ms (the last at load 1.50, the idle limit, just after
+  a load of 5), in Grid 61.1 to 87.6 ms over 5 runs (complete 0.40 to 0.59 s); search's first results 27.1 and 38.3 ms;
+  a file created meanwhile appeared after 0.52 and 0.57 s. Details is within its budget but with little room on this
+  machine. What is left of its first screen (marked runs, median): about 8 ms of the window following the move
+  (breadcrumbs made again, the tab's tooltip, which makes GTK pick the widget under the pointer), 22 ms of GTK making
+  19 rows (our factories about 9 of it: five controllers in each of a row's four cells; GTK's rows and their
+  accessibility the rest), 13 to 20 ms of styling and layout, and 22 to 25 ms of drawing, of which some 15 ms is first
+  use in the process (GL programs, glyphs, the toolbar's icons; a later folder draws in 4 to 6 ms). Not changed: the
+  harness polls the accessibility tree (`wait_title`) while the folder opens, which takes some of the program's main
+  loop and a core: waiting on `stats` first measured 63 to 64 ms in three of four runs (one 105 ms) against 71 to
+  92 ms with the polling, so the figures above include that load.
 - The file icons' contrast on light: decided by the owner (2026-11-29): Windows' own colours are accepted; the strict
   expected failure is replaced by `test_file_icons_are_the_large_drawings_at_every_size` (the list draws the theme's
   largest drawings at every size, as Windows does).

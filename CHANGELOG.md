@@ -220,6 +220,17 @@ All notable changes to NeoDesk are recorded here. The format follows
 - File Explorer: Downloads, Pictures and the other folders of a home without `user-dirs.dirs` have their own icons;
   a column's sort caret is at its header's end; a status ring waiting at 0 % draws no dot; Mica on a second monitor
   shows that monitor's part of the wallpaper.
+- File Explorer's timings are within their budgets again (AC-FILES-1-1, 1-2, 1-5). The open tabs are kept for a
+  crash and the next start on a thread of their own: each keep synced the session file to the disk on the window's
+  thread (about 20 ms), three times before Super+E's window was drawn and once before a folder's or a search's first
+  items were. A folder's first items are read while the window follows the move, so they are in its first frame; only
+  the rows that fit are made for it (Details counted them at the smallest row's height). Files' and folders' large
+  drawings are drawn once into pixels at each size shown, as Windows draws its large icons: GTK drew each icon's two
+  shadow blurs off screen in every frame (about 10 ms of each frame); a folder's and a file's are drawn ahead once a
+  window is up (a labelled workaround: GTK makes the programs for the blurs only when it first draws one), and GTK keeps
+  its GL programs for an hour (it dropped them after 15 s, so a window or folder opened later made them again).
+- File Explorer's Grid timing test opened its folder in Details (Ctrl+Shift+4 on Home changes no folder's layout);
+  it opens it in Grid now and checks that it is shown in Grid.
 - The desktop no longer stops when a monitor changes as it starts.
 - Settings' idle timer turned a lit screen off on waking (Hyprland reads `dpms("on")` as a toggle).
 - A surface opened more than 15 s after the last no longer compiles GTK's programs in its first frame.
