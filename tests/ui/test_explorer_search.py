@@ -100,6 +100,7 @@ def test_indexed_folders_answer_from_the_index_and_others_by_walking(tmp_path: P
     assert search_times["first_ms"] is not None, "the search's first results were timed"
 
 
+@pytest.mark.gpu
 def test_indexed_search_first_results_within_50_ms(tmp_path: Path) -> None:
     with running(tmp_path, prepare=files, gpu=True) as explorer, indexer(explorer):  # drawn as on the reference machine
         explorer.go(explorer.home)

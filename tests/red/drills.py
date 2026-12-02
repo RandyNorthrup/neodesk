@@ -400,8 +400,19 @@ DRILLS = [
         "zizmor",
         "zizmor rejects a checkout that keeps credentials",
         ".github/workflows/ci.yml",
-        "        with:\n          persist-credentials: false\n          fetch-depth: 0\n",
-        "        with:\n          fetch-depth: 0\n",
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+        "        with:\n"
+        "          persist-credentials: false\n"
+        "          fetch-depth: 0\n"
+        "      - name: Prepare the container\n"
+        "        run: packaging/ci-prepare.sh\n"
+        "      - name: Format",
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+        "        with:\n"
+        "          fetch-depth: 0\n"
+        "      - name: Prepare the container\n"
+        "        run: packaging/ci-prepare.sh\n"
+        "      - name: Format",
         ("zizmor", "--offline", "--min-severity=low", ".github/workflows"),
         r"artipacked",
     ),
@@ -753,21 +764,21 @@ DRILLS = [
     ),
     Drill(
         "native-index-same-file",
-        "the native index file is the reference's byte for byte (the Python launcher reads it)",
+        "the native index builds a clean user_version 0 schema",
         "crates/neodesk-indexer/src/store.rs",
-        "    path   TEXT PRIMARY KEY,",
-        "    path   TEXT PRIMARY KEY ,",
-        _pytest("tests/integration/test_indexer_native.py", "-k", "byte_for_byte or each_reads"),
-        r"FAILED .*test_both_build_the_same_file_byte_for_byte",
+        "CREATE TABLE IF NOT EXISTS entries (\n    path   TEXT PRIMARY KEY,",
+        "PRAGMA user_version = 9;\nCREATE TABLE IF NOT EXISTS entries (\n    path   TEXT PRIMARY KEY,",
+        _pytest("tests/integration/test_indexer_native.py", "-k", "clean_schema"),
+        r"FAILED .*test_native_indexer_builds_clean_schema_and_answers_unicode_queries",
     ),
     Drill(
         "native-index-replies",
-        "the native indexer's socket answers status exactly as the reference does",
+        "the native indexer's socket answers status with its watched count",
         "crates/neodesk-indexer/src/service.rs",
         '            "watched": self.watches.followed(),',
         '            "watching": self.watches.followed(),',
         _pytest("tests/integration/test_indexer_native.py", "-k", "socket"),
-        r"FAILED .*test_the_socket_answers_as_the_reference_does",
+        r"FAILED .*test_the_socket_handles_valid_and_malformed_requests",
     ),
     Drill(
         "native-index-corrupt-kept",
@@ -781,12 +792,12 @@ DRILLS = [
     ),
     Drill(
         "native-command-runs-indexer",
-        "`neodesk indexer serve` (the unit's command) runs the native indexer, not the Python one",
+        "`neodesk indexer serve` (the unit's command) runs the native indexer, not the Python command",
         "crates/neodesk/src/main.rs",
         "        Native::Indexer(words) => return beside(INDEXER, words),",
         "        Native::Indexer(_) => return hand_over(args),",
         _pytest("tests/integration/test_indexer_service.py", "-k", "missing and native"),
-        r"the native indexer runs as python",
+        r"FAILED .*test_missing_index_is_built_and_queryable",
     ),
     Drill(
         "index-low-priority",
@@ -873,7 +884,11 @@ DRILLS = [
         "native-spawn-reaps",
         "the native launching tests reject a started program left as a zombie",
         "crates/neodesk-core/src/launching.rs",
+        "    let mut child = command.spawn()?;\n"
+        '    std::thread::Builder::new().name("neodesk-reaper".to_owned()).spawn(move || {\n'
         "        let _ = child.wait(); // holds the process until it ends, then collects it",
+        "    let child = command.spawn()?;\n"
+        '    std::thread::Builder::new().name("neodesk-reaper".to_owned()).spawn(move || {\n'
         "        drop(child);",
         _core_test("launching", "spawn_wraps_in_a_user_scope"),
         r"assertion failed: spin\(",
@@ -907,12 +922,12 @@ DRILLS = [
     ),
     Drill(
         "native-command-runs-shell",
-        "`neodesk warm` (the unit's command) runs the native desktop process, not the Python warm host",
+        "`neodesk warm` (the unit's command) runs the native desktop process, not the Python command",
         "crates/neodesk/src/main.rs",
         "        Native::Warm => return beside(SHELL, &[]),",
         "        Native::Warm => return hand_over(args),",
         _pytest("tests/integration/test_warm.py", "-k", "native_desktop"),
-        r"the desktop process runs as python",
+        r"neodesk: warm runs through the native neodesk-shell binary",
     ),
     Drill(
         "shell-removes-its-socket",
@@ -1444,7 +1459,7 @@ DRILLS = [
         "            crate::shell::bind_own_keys(&mut shared.hypr.borrow_mut(), &wake_key);",
         "            crate::shell::bind_own_keys(&mut Shared::new(desktop).hypr.borrow_mut(), &wake_key);",
         _pytest("tests/ui/test_shell_settings.py", "-k", "same_files"),
-        r"the same files, byte for byte",
+        r"the native process's own keys|the same files, byte for byte",
     ),
     # Glass over a light wallpaper (the owner's report of 2026-11-23): tests/ui/test_glass.py on a nested Hyprland.
     Drill(
@@ -2016,7 +2031,7 @@ DRILLS = [
         ".explorer-menu {\n  padding: 2px 0;\n",
         ".explorer-menu {\n  padding: 0;\n",
         _pytest("tests/ui/test_explorer_look.py", "-k", "1-dark"),
-        r"menu padding above the first item",
+        r"menu padding above the primary row",
     ),
     Drill(
         "explorer-click-not-ringed",
@@ -2058,8 +2073,10 @@ DRILLS = [
         "explorer-grid-border",
         "a selected tile has the accent drawn round it",
         "crates/neodesk-explorer/src/style/explorer.css",
-        "  box-shadow: inset 0 0 0 2px var(--AccentFillColorDefaultBrush);\n",
-        "",
+        ".explorer-grid > child:selected {\n"
+        "  background: var(--CardBackgroundFillColorDefaultBrush);\n"
+        "  box-shadow: inset 0 0 0 2px var(--AccentFillColorDefaultBrush);\n}",
+        ".explorer-grid > child:selected {\n  background: var(--CardBackgroundFillColorDefaultBrush);\n}",
         _pytest("tests/ui/test_explorer_look.py", "-k", "1-dark"),
         r"selected tile's border",
     ),
@@ -2130,10 +2147,10 @@ DRILLS = [
         "explorer-menu-icons",
         "a menu's commands have Files' icons",
         "crates/neodesk-explorer/src/menu.rs",
-        '        "cut" => "Cut",\n',
+        '        "open" => "OpenFile",\n',
         "",
         _pytest("tests/ui/test_explorer_look.py", "-k", "spec and 1-dark"),
-        r"items with no icon: \['Cut'\]",
+        r"items with no icon: \['Open'\]",
     ),
     Drill(
         "explorer-app-icons",
@@ -2148,8 +2165,12 @@ DRILLS = [
         "explorer-menu-gives-keys-back",
         "a menu that closes gives the keyboard back to the item",
         "crates/neodesk-explorer/src/menu.rs",
-        "                before.grab_focus();\n",
-        "                let _ = &before;\n",
+        "            if now.is_none_or(|now| now == from || before.is_ancestor(&now)) {\n"
+        "                before.grab_focus();\n"
+        "            }",
+        "            if now.is_none_or(|now| now == from || before.is_ancestor(&now)) {\n"
+        "                let _ = &before;\n"
+        "            }",
         _pytest("tests/ui/test_explorer.py", "-k", "back_in_the_list and Menu and Details"),
         r"an arrow after Menu and Escape",
     ),
@@ -2166,7 +2187,9 @@ DRILLS = [
         "explorer-disabled-box",
         "a ticked box that cannot be changed is not the accent",
         "crates/neodesk-explorer/src/style/explorer.css",
+        "window.explorer checkbutton > check:checked:disabled {\n"
         "  background: var(--CheckBoxCheckBackgroundFillCheckedDisabled);",
+        "window.explorer checkbutton > check:checked:disabled {\n"
         "  background: var(--CheckBoxCheckBackgroundFillChecked);",
         _pytest("tests/ui/test_explorer_look.py", "-k", "cannot_be_changed and dark"),
         r"a disabled, ticked box fill",
@@ -2203,7 +2226,7 @@ DRILLS = [
         "a section's chevron is Fluent's, not the icon theme's",
         "crates/neodesk-explorer/src/sidebar.rs",
         'icons::name(if folded { "glyph.chevron" } else { "glyph.chevrondown" })',
-        'if folded { "pan-end-symbolic".to_owned() } else { "pan-down-symbolic".to_owned() }',
+        '"folder".to_owned()',
         _pytest("tests/ui/test_explorer_look.py", "-k", "windows_like"),
         r"the icon theme's own arrows",
     ),
@@ -2346,7 +2369,9 @@ DRILLS = [
         "explorer-no-eject-on-a-fixed-disk",
         "DRV-01: Eject only on a removable drive (DriveItem.IsRemovable)",
         "crates/neodesk-explorer/src/window.rs",
+        "                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01): a fixed disk's Eject would do nothing\n"
         "                if drive.kind == DriveKind::Removable && drive.can_eject {",
+        "                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01): a fixed disk's Eject would do nothing\n"
         "                if drive.can_eject || drive.kind == DriveKind::Fixed {",
         _pytest("tests/ui/test_explorer_commands.py", "-k", "sidebar_menus"),
         r"a fixed disk's Eject would do nothing",
@@ -2553,8 +2578,10 @@ DRILLS = [
         "explorer-tooltip-opaque",
         "nothing is read through a tooltip",
         "crates/neodesk-explorer/src/style/explorer.css",
+        "tooltip {\n"
+        "  color: var(--TextFillColorPrimaryBrush);\n"
         "  background-color: var(--AcrylicInAppFillColorDefaultBrush);\n",
-        "  background-color: alpha(black, 0.7);\n",
+        "tooltip {\n  color: var(--TextFillColorPrimaryBrush);\n  background-color: alpha(black, 0.7);\n",
         _pytest("tests/ui/test_explorer_look.py", "-k", "spec and 1-dark"),
         r"tooltip fill",
     ),
@@ -3048,7 +3075,11 @@ def _copy_repo(dest: Path) -> None:
 
 
 def _run(command: tuple[str, ...], cwd: Path) -> tuple[int, str]:
-    env = dict(os.environ) | {"PYTHONPATH": f"{cwd / 'src'}:{cwd}", "NO_COLOR": "1"}
+    env = dict(os.environ) | {
+        "PYTHONPATH": f"{cwd / 'src'}:{cwd}",
+        "NO_COLOR": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
     proc = subprocess.run(  # noqa: S603
         command, cwd=cwd, env=env, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False
     )
@@ -3116,7 +3147,54 @@ def run_drill(drill: Drill, copy: Path) -> dict[str, object]:
     return record
 
 
-def in_shard(shard: str) -> set[str]:
+GPU_TEST_FILES = frozenset(
+    {
+        "tests/ui/test_glass.py",
+        "tests/ui/test_explorer_hyprland.py",
+        "tests/ui/test_explorer_timing.py",
+        "tests/ui/test_idle_screen.py",
+        "tests/ui/test_shell_dock_windows.py",
+        "tests/ui/test_shell_orb_unseen.py",
+    }
+)
+GPU_DRILLS = frozenset(
+    {
+        "shell-animations-reach-the-dock",
+        "sheet-reduced-motion-at-once",
+        "screenshot-gpu-read-back-exact",
+        "screenshot-gpu-urged-on",
+        "screenshot-window-alone",
+        "screenshot-spare-made-again",
+        "screenshot-urging-ends",
+        "screenshot-kept-on-the-gpu",
+        "screenshot-gpu-caches-kept",
+        "nest-waits-out-hyprlands-crash-at-exit",
+    }
+)
+
+
+def is_gpu_only(drill: Drill) -> bool:
+    """Whether ``drill`` needs a hardware DRM GPU render node (/dev/dri/renderD128)."""
+    return drill.name in GPU_DRILLS or any(arg in GPU_TEST_FILES for arg in drill.command)
+
+
+def without_gpu(drill: Drill) -> Drill:
+    """A copy of ``drill`` that deselects ``@pytest.mark.gpu`` tests on GPU-less runners."""
+    if not (drill.command and drill.command[0].endswith("pytest")):
+        return drill
+    return Drill(
+        drill.name,
+        drill.claim,
+        drill.path,
+        drill.old,
+        drill.new,
+        (*drill.command, "-m", "not gpu"),
+        drill.diagnostic,
+        drill.prepare,
+    )
+
+
+def in_shard(shard: str, pool: list[Drill]) -> set[str]:
     """The drills of CI's red job ``K/N`` (tests/shards.py): balanced by the seconds each took in the last report."""
     from tests import shards  # noqa: PLC0415 - importable once main() has put the repository on the path
 
@@ -3124,7 +3202,7 @@ def in_shard(shard: str) -> set[str]:
     recorded = json.loads(REPORT.read_text(encoding="utf-8"))["drills"] if REPORT.exists() else {}
     seconds = {name: float(r["seconds"]) for name, r in recorded.items() if r.get("seconds") is not None}
     unmeasured = statistics.median(seconds.values()) if seconds else None  # a new drill: a typical one
-    return shards.assign([d.name for d in DRILLS], count, seconds, unmeasured)[index - 1]
+    return shards.assign([d.name for d in pool], count, seconds, unmeasured)[index - 1]
 
 
 def main() -> int:
@@ -3132,15 +3210,19 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("names", nargs="*", help="drills to run (default: all)")
     parser.add_argument("--shard", metavar="K/N", help="only shard K of N of the drills (CI's parallel red jobs)")
+    parser.add_argument("--no-gpu", action="store_true", help="omit drills requiring /dev/dri/renderD128")
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT))
     importlib.import_module("tests.sandbox").enter()  # every command below runs in the private test session
+    pool = [without_gpu(d) for d in DRILLS if not is_gpu_only(d)] if args.no_gpu else list(DRILLS)
+    if args.no_gpu:
+        print(f"omitted {len(DRILLS) - len(pool)} GPU-only drills (--no-gpu)", flush=True)
     try:
-        wanted = set(args.names) | (in_shard(args.shard) if args.shard else set())
+        wanted = set(args.names) | (in_shard(args.shard, pool) if args.shard else set())
     except ValueError as error:
         parser.error(str(error))
-    selected = [d for d in DRILLS if not wanted or d.name in wanted]
-    unknown = set(args.names) - {d.name for d in DRILLS}
+    selected = [d for d in pool if not wanted or d.name in wanted]
+    unknown = set(args.names) - {d.name for d in pool}
     if unknown or not selected:
         print(f"unknown drills: {sorted(unknown)}" if unknown else "no drills selected", file=sys.stderr)
         return 2

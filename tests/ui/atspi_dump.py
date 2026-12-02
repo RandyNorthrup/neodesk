@@ -9,6 +9,7 @@ Each line is one node: its role, name, depth, states, and its place in its windo
 import json
 import sys
 import time
+from pathlib import Path
 
 import gi
 
@@ -55,6 +56,20 @@ def walk(node: Atspi.Accessible, depth: int, window: int) -> list[dict[str, obje
     return found
 
 
+def belongs_to(candidate: int, root: int) -> bool:
+    """Whether ``candidate`` is ``root`` or one of its descendants (e.g. a program wrapped by ``bwrap``)."""
+    current = candidate
+    while current > 1:
+        if current == root:
+            return True
+        try:
+            stat = Path(f"/proc/{current}/stat").read_text(encoding="utf-8")
+        except OSError:
+            return False
+        current = int(stat.rsplit(")", 1)[1].split()[1])
+    return False
+
+
 def main() -> int:
     pid = int(sys.argv[1])
     Atspi.init()
@@ -63,7 +78,7 @@ def main() -> int:
     while time.monotonic() < deadline:
         for i in range(desktop.get_child_count()):
             application = desktop.get_child_at_index(i)
-            if application.get_process_id() == pid:
+            if belongs_to(application.get_process_id(), pid):
                 for index in range(application.get_child_count()):
                     window = application.get_child_at_index(index)
                     if window is not None:

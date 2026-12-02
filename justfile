@@ -55,9 +55,9 @@ test: _tmpdir
 
 # One of CI's parallel test jobs, `just test-shard 2/6` (tests/shards.py): `test` split by whole files. A shard's
 # coverage is only part of the suite's, so its floor is not judged here (0) but by `coverage-report` over every shard's
-# data, left in coverage-data/.
-test-shard shard: _tmpdir
-    {{scope}} {{venv}}/pytest --shard {{ quote(shard) }} --forbid-skips --cov --cov-report= --cov-fail-under=0
+# data, left in coverage-data/. Extra pytest args (e.g. `-m "not gpu"` on GPU-less CI runners) can follow the shard.
+test-shard shard *extra: _tmpdir
+    {{scope}} {{venv}}/pytest --shard {{ quote(shard) }} --forbid-skips --cov --cov-report= --cov-fail-under=0 {{extra}}
     mkdir -p coverage-data
     mv .coverage "coverage-data/shard-$(tr / - <<< {{ quote(shard) }})"
 
@@ -76,7 +76,7 @@ deadcode:
     {{venv}}/vulture
     {{venv}}/deptry src
 
-security-audit:
+security-audit: _tmpdir
     {{venv}}/bandit -q -c pyproject.toml -r src
     uv export --locked --format requirements-txt --no-emit-project -q -o .audit-requirements.txt
     {{venv}}/pip-audit -r .audit-requirements.txt --require-hashes --disable-pip --progress-spinner off; status=$?; rm -f .audit-requirements.txt; exit $status
@@ -104,8 +104,8 @@ test-red: _tmpdir
     {{scope}} {{venv}}/python tests/red/drills.py
 
 # One of CI's parallel red-drill jobs, `just test-red-shard 3/24`: the drills balanced by their last recorded times.
-test-red-shard shard: _tmpdir
-    {{scope}} {{venv}}/python tests/red/drills.py --shard {{ quote(shard) }}
+test-red-shard shard *extra: _tmpdir
+    {{scope}} {{venv}}/python tests/red/drills.py --shard {{ quote(shard) }} {{extra}}
 
 # The native code: formatted, clippy (pedantic, warnings as errors) and its tests.
 rust: _tmpdir

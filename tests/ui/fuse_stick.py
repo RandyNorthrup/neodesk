@@ -196,7 +196,7 @@ def main() -> int:
     point, pull, ready = sys.argv[1:4]
     device = os.open("/dev/fuse", os.O_RDWR | os.O_CLOEXEC)
     libc = ctypes.CDLL(None, use_errno=True)
-    options = f"fd={device},rootmode=40000,user_id=0,group_id=0,allow_other".encode()
+    options = f"fd={device},rootmode=40000,user_id={os.getuid()},group_id={os.getgid()},allow_other".encode()
     kind = os.environ.get(KIND, "fuse").encode()  # "fuse.vfat": a stick the mount table says is FAT
     if libc.mount(b"stick", os.fsencode(point), kind, MS_NOSUID_NODEV, options) != 0:
         sys.stderr.write(f"mount: {os.strerror(ctypes.get_errno())}\n")

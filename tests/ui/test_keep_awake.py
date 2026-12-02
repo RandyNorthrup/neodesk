@@ -26,7 +26,7 @@ from dbusmock import DBusTestCase
 
 from neodesk import ipc
 from tests import systemd_user_template
-from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, battery_text, running_bar, wait
+from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, battery_text, macbook, running_bar, wait
 from tests.ui.shell_driver import BINARY
 from tests.ui.test_bar_flyouts_outside_in import click_row, reopen
 from tests.ui.test_bar_outside_in import flyout_box, marked
@@ -184,13 +184,14 @@ def test_the_bar_and_settings_show_and_change_one_keep_awake(
 
     Settings' overlay dims the whole output, the bar included, so the bar is driven while Settings is closed.
     """
-    battery = battery_text()
-    if not battery:
-        pytest.skip("the power flyout opens from the battery item, which shows only on a machine with a battery")
+    supply = tmp_path / "power_supply"
+    macbook(supply, "Discharging", 1_234_567)
+    battery = battery_text(supply)
+    assert battery == "On battery 68%"
     item = battery.split()[0]
     command = [str(BINARY)]
     log = tmp_path / "desktop.log"
-    with running_bar(implementation, tmp_path, config=BLACK_WALLPAPER, env=systemd) as drive:
+    with running_bar(implementation, tmp_path, config=BLACK_WALLPAPER, env=systemd, power_supply=supply) as drive:
         with desktop(drive, command, log) as first:
             first.open_power()
             assert first.keeping_awake() is False, "off: no unit runs"

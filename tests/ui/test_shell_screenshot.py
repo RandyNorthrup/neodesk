@@ -159,7 +159,7 @@ def wallpaper(tmp_path: Path) -> Path:
     return path
 
 
-ON = ["memory", "gpu"]  # where the screen is copied to
+ON = ["memory", pytest.param("gpu", marks=pytest.mark.gpu)]  # where the screen is copied to
 
 
 @pytest.mark.parametrize("copied_to", ON)
@@ -245,6 +245,7 @@ def spares(shell: Shell) -> object:
     return status(shell)["spares"]
 
 
+@pytest.mark.gpu
 def test_each_output_keeps_a_spare_gpu_buffer_and_drops_it_with_the_output(tmp_path: Path) -> None:
     """On Hyprland (nested): one a connected output, used by a copy and then made again, right after a mode change.
 
@@ -297,6 +298,7 @@ def hyprland_pid() -> int:
     return pid
 
 
+@pytest.mark.gpu
 def test_the_gpu_is_urged_on_for_each_copy_and_for_nothing_else(tmp_path: Path) -> None:
     """On i915 every copy is urged on while the compositor is at it; on any other driver none is, and nothing is said.
 
@@ -509,6 +511,7 @@ def device_box(at: tuple[int, int], size: tuple[int, int]) -> tuple[int, int, in
     return at[0] * NEST_SCALE, at[1] * NEST_SCALE, size[0] * NEST_SCALE, size[1] * NEST_SCALE
 
 
+@pytest.mark.gpu
 def test_a_window_is_captured_alone_where_another_window_or_a_panel_covers_it(tmp_path: Path) -> None:
     """On Hyprland a window's picture is that window's own contents (toplevel export), as on macOS.
 
@@ -935,6 +938,7 @@ COPIED = re.compile(r"copied by the compositor after ([\d.]+) ms")
 PAUSE_S = 35.0  # GTK collects what it has not used for 15 s at a check every 15 s: gone after 30 s at most
 
 
+@pytest.mark.gpu
 def test_a_key_long_after_start_makes_no_gl_program_in_its_first_frame(tmp_path: Path, wallpaper: Path) -> None:
     """A key long after the start-up work compiles no GL program in its first frame.
 
@@ -959,6 +963,7 @@ def test_a_key_long_after_start_makes_no_gl_program_in_its_first_frame(tmp_path:
         assert compiled == [], f"the first frames after a pause compiled {sorted({name for _, name in compiled})}"
 
 
+@pytest.mark.gpu
 def test_the_trace_splits_a_copy_where_hyprland_began_it(tmp_path: Path) -> None:
     """Hyprland's ``ready`` carries when it began the copy (its redraw and commit done): the trace says so.
 
@@ -980,6 +985,7 @@ def test_the_trace_splits_a_copy_where_hyprland_began_it(tmp_path: Path) -> None
         assert "on another clock" not in shell.output()
 
 
+@pytest.mark.gpu
 def test_a_nest_stopped_right_after_a_copy_does_not_crash(tmp_path: Path) -> None:
     """Hyprland 0.57.1 crashes as it exits within 500 ms of a copy: the nest waits that out, and says it if not.
 
@@ -993,6 +999,7 @@ def test_a_nest_stopped_right_after_a_copy_does_not_crash(tmp_path: Path) -> Non
         shell.process.kill()
 
 
+@pytest.mark.gpu
 def test_the_key_reaches_the_overlay_within_50_ms_every_time(tmp_path: Path, wallpaper: Path) -> None:
     require_idle("the key-to-overlay time")
     with running(tmp_path, config(wallpaper), gpu=True) as shell:

@@ -184,6 +184,7 @@ def test_a_tile_starts_its_app_and_the_dock_folds(tmp_path: Path) -> None:
         assert wait_for(lambda: any("test-calculator.desktop" in a[-1] for a in shell.launches()))
 
 
+@pytest.mark.gpu
 def test_the_resting_orb_draws_at_its_low_rate_awake_at_the_displays_and_not_at_all_when_still(
     tmp_path: Path,
 ) -> None:
@@ -334,6 +335,7 @@ def test_wake_on_approach_and_the_wake_distance_are_followed(tmp_path: Path) -> 
         assert wakes_at(150), "a longer one wakes it from farther"
 
 
+@pytest.mark.gpu
 def test_the_animation_speed_sets_how_long_the_burst_takes(tmp_path: Path) -> None:
     def opened_after(shell: Shell, seconds: float) -> bool:
         shell.request("dock", action="toggle")
@@ -359,6 +361,7 @@ def test_reduced_motion_opens_at_once(tmp_path: Path) -> None:
         assert all(abs(w - 56) < 1 for _x, _y, w in sizes.values()), "at their full size"
 
 
+@pytest.mark.gpu
 def test_the_animations_setting_reaches_the_running_dock(tmp_path: Path) -> None:
     with running(tmp_path, config(PINS, QUIET, SLOW), gpu=True) as shell:
 

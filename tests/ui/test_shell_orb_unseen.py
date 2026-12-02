@@ -18,7 +18,7 @@ from tests.ui.hyprland_nest import SCALE
 from tests.ui.orb_states import DOCK, SOLID, docked_on, dpms, frames, fullscreen, layers, locked, orb, powered
 from tests.ui.shell_driver import Shell, running, wait_for
 
-pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
+pytestmark = [pytest.mark.ui, pytest.mark.gpu, pytest.mark.usefixtures("native_built")]
 
 CONFIG = (
     '[search]\nweb_suggestions = false\nbrowser_history = false\n[wallpaper]\nmode = "colour"\ncolour = "#808080"\n'

@@ -15,7 +15,7 @@ import pytest
 from tests.ui.hyprland_nest import HYPRCTL, Nest, nested_hyprland
 from tests.ui.shell_driver import wait_for
 
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.gpu]
 SYSTEM_CASES = Path(__file__).parents[1] / "conformance" / "settings_system_cases.json"
 
 

@@ -169,6 +169,7 @@ def glass_area(shot: Screen) -> int:
     )
 
 
+@pytest.mark.gpu
 def test_the_sheet_grows_out_of_the_apps_tile_and_the_tiles_glide_into_the_grid(tmp_path: Path) -> None:
     with running(tmp_path, config(PINS, QUIET, SLOW), gpu=True) as shell:
         shell.request("dock", action="toggle")
@@ -208,6 +209,7 @@ def test_the_sheet_grows_out_of_the_apps_tile_and_the_tiles_glide_into_the_grid(
             assert near < span + 120, "a pinned tile's icon glides between its place on the arc and in the grid"
 
 
+@pytest.mark.gpu
 def test_the_transition_turns_round_and_gathers_back_into_the_orb(tmp_path: Path) -> None:
     with running(tmp_path, config(PINS, QUIET, SLOW), gpu=True) as shell:
         shell.request("dock", action="toggle")
@@ -231,6 +233,7 @@ def test_the_transition_turns_round_and_gathers_back_into_the_orb(tmp_path: Path
         assert orb is not None
 
 
+@pytest.mark.gpu
 def test_with_reduced_motion_the_sheet_appears_and_goes_at_once(tmp_path: Path) -> None:
     # slow animations: were the transition to run, its first frames would be far from the sheet
     with running(tmp_path, config(PINS, QUIET, REDUCED, SLOW), gpu=True) as shell:

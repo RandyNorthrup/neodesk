@@ -34,7 +34,7 @@ from tests.ui.test_shell_dock import QUIET, config, frame
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built", "explorer_built")]
+pytestmark = [pytest.mark.ui, pytest.mark.gpu, pytest.mark.usefixtures("native_built", "explorer_built")]
 __all__ = ["explorer_built"]
 
 ROOT = Path(__file__).resolve().parents[2]

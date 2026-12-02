@@ -40,7 +40,8 @@ STICK_LOAD = 900 * MIB  # over a minute at the stick's speed
 STICK_SECONDS = 240 * MIB  # some twenty seconds of it: a copy that is let go to its end
 STICK_FILES = 2000
 TEMPORARY_PREFIX = ".explorer-part-"  # copy.rs: a file being copied
-UNSHARE = shutil.which("unshare") or "/usr/bin/unshare"
+BWRAP = shutil.which("bwrap") or "/usr/bin/bwrap"
+SETPRIV = shutil.which("setpriv") or "/usr/bin/setpriv"
 # Where udisks2 mounts a user's stick (/run/media/$USER/LABEL), and so where GIO shows a mount as a drive whatever
 # folder the test runs in: g_unix_mount_entry_guess_should_display (gio/gunixmounts.c) hides any mount with "/." in its
 # path (the test folder may be under ~/.cache) and otherwise shows only those in /media/, /run/media/$USER/ or the home.
@@ -285,16 +286,18 @@ def on_a_stick(stick: Path, pull: Path, then: str = "") -> list[str]:
     session's, not in ``/run``). :func:`stick_gone` tells when it has been pulled out and its process has ended.
     """
     in_media = stick.is_relative_to(MEDIA)
-    media = f'mount -t tmpfs -o mode=0755 media {RUN} && mkdir -p "$2" || exit 1; ' if in_media else ""
+    mkdir = 'mkdir -p "$2" || exit 1; ' if in_media else ""
     script = (
-        f'{media}"$0" "$1" "$2" "$3" "$3{READY}" & '
+        f'{mkdir}"$0" "$1" "$2" "$3" "$3{READY}" & '
         f'n=0; while [ ! -e "$3{READY}" ]; do [ $n -lt 600 ] || exit 1; sleep 0.05; n=$((n + 1)); done; '
-        f'{then}exec "$4" --user --map-user=$5 --map-group=$6 "$7" --open'
+        f'{then}exec "$4" --inh-caps -all --ambient-caps -all -- "$5" --open'
     )
+    run_tmpfs = ["--tmpfs", str(RUN)] if in_media else []
     return [
-        UNSHARE, "--user", "--map-root-user", "--mount", "sh", "-c", script,
+        BWRAP, "--dev-bind", "/", "/", *run_tmpfs, "--unshare-user", "--cap-add", "CAP_SYS_ADMIN",
+        "--", "sh", "-c", script,
         sys.executable, str(Path(fuse_stick.__file__)), str(stick), str(pull),
-        UNSHARE, str(os.getuid()), str(os.getgid()), str(explorer_driver.BINARY),
+        SETPRIV, str(explorer_driver.BINARY),
     ]  # fmt: skip
 
 
@@ -505,9 +508,8 @@ def test_a_full_drive_stops_the_copy_with_windows_message(tmp_path: Path) -> Non
     # the stick: a small tmpfs in a private mount namespace (the user's own namespace, no root); File Explorer runs
     # in it as the same user, so its buses and display are the session's
     command = [
-        UNSHARE, "--user", "--map-root-user", "--mount", "sh", "-c",
-        f'mount -t tmpfs -o size={STICK_MIB}m stick "$0" && exec "$1" --user --map-user=$2 --map-group=$3 "$4" --open',
-        str(stick), UNSHARE, str(os.getuid()), str(os.getgid()), str(explorer_driver.BINARY),
+        BWRAP, "--dev-bind", "/", "/", "--size", str(STICK_MIB * MIB), "--tmpfs", str(stick),
+        "--", str(explorer_driver.BINARY), "--open",
     ]  # fmt: skip
     with running(tmp_path, prepare=payload, command=command) as explorer:
         explorer.go(explorer.home / "Documents")
@@ -617,9 +619,8 @@ def test_a_hidden_item_moved_to_another_drive_is_hidden_there(tmp_path: Path) ->
     stick.mkdir()
     # a second filesystem: a tmpfs in a private mount namespace (the user's own, no root), as in the full-drive test
     command = [
-        UNSHARE, "--user", "--map-root-user", "--mount", "sh", "-c",
-        f'mount -t tmpfs -o size={STICK_MIB}m stick "$0" && exec "$1" --user --map-user=$2 --map-group=$3 "$4" --open',
-        str(stick), UNSHARE, str(os.getuid()), str(os.getgid()), str(explorer_driver.BINARY),
+        BWRAP, "--dev-bind", "/", "/", "--size", str(STICK_MIB * MIB), "--tmpfs", str(stick),
+        "--", str(explorer_driver.BINARY), "--open",
     ]  # fmt: skip
     with running(tmp_path, prepare=hidden_notes, command=command) as explorer:
         documents = to_documents(explorer)

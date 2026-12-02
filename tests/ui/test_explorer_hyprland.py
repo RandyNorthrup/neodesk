@@ -30,7 +30,7 @@ from tests.ui.shell_driver import decode_ppm, wait_for
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
+pytestmark = [pytest.mark.ui, pytest.mark.gpu, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
 
 APP_ID = "org.neodesk.FileExplorer"

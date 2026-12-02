@@ -65,6 +65,7 @@ filterwarnings = ["ignore:.*get_event_loop_policy.*:DeprecationWarning:gi.events
 markers = [
     "ui: needs a headless Wayland compositor (tests/ui)",
     "integration: talks to real or mocked system services",
+    "gpu: needs a hardware DRM GPU render node at /dev/dri/renderD128",
 ]
 
 [tool.coverage.run]

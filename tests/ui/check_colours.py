@@ -6,8 +6,13 @@ window, which the compositor shows at the output's corner) and ``ready``, and st
 """
 
 import sys
+from pathlib import Path
 
-from tests.ui import layer_shell
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tests.ui import layer_shell  # noqa: E402
 
 layer_shell.ensure_preloaded()
 

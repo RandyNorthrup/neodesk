@@ -116,12 +116,18 @@ jobs:
           echo "user.max_user_namespaces: $(cat /proc/sys/user/max_user_namespaces 2>&1)"
           bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --proc /proc --dev /dev --tmpfs /tmp \
             --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin /usr/bin/true
-      - name: Tests (one shard)
+      - name: Tests (one shard, non-GPU on GitHub-hosted runners)
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
-        run: just test-shard "$SHARD/$SHARDS"
+        run: |
+          if [ ! -e /dev/dri/renderD128 ]; then
+            echo "Note: no /dev/dri/renderD128 on this runner — omitting @pytest.mark.gpu tests (run locally via just quality)."
+            just test-shard "$SHARD/$SHARDS" -m "not gpu"
+          else
+            just test-shard "$SHARD/$SHARDS"
+          fi
       - name: Keep the shard's coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -182,12 +188,18 @@ jobs:
         run: packaging/ci-prepare.sh
       - name: File Explorer's file icons
         run: packaging/win11-icons/install-in-ci.sh
-      - name: Red drills (one shard)
+      - name: Red drills (one shard, non-GPU on GitHub-hosted runners)
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
-        run: just test-red-shard "$SHARD/$SHARDS"
+        run: |
+          if [ ! -e /dev/dri/renderD128 ]; then
+            echo "Note: no /dev/dri/renderD128 on this runner — omitting GPU-only red drills (run locally via just test-red)."
+            just test-red-shard "$SHARD/$SHARDS" --no-gpu
+          else
+            just test-red-shard "$SHARD/$SHARDS"
+          fi
 
   package:
     runs-on: ubuntu-latest

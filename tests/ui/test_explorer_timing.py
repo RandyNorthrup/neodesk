@@ -18,7 +18,7 @@ from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import row, wait_title
 from tests.ui.test_explorer_views import config
 
-pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
+pytestmark = [pytest.mark.ui, pytest.mark.gpu, pytest.mark.usefixtures("explorer_built")]
 __all__ = ["explorer_built"]
 
 PRESSES = 50

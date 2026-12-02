@@ -15,6 +15,7 @@ and read the results here, on screen and in its files: nothing reaches into the 
 import json
 import sys
 import time
+from pathlib import Path
 
 import gi
 
@@ -25,13 +26,27 @@ FIND_TIMEOUT_S = 10.0
 POLL_S = 0.1
 
 
+def belongs_to(candidate: int, root: int) -> bool:
+    """Whether ``candidate`` is ``root`` or one of its descendants (e.g. a program wrapped by ``bwrap``)."""
+    current = candidate
+    while current > 1:
+        if current == root:
+            return True
+        try:
+            stat = Path(f"/proc/{current}/stat").read_text(encoding="utf-8")
+        except OSError:
+            return False
+        current = int(stat.rsplit(")", 1)[1].split()[1])
+    return False
+
+
 def application(pid: int) -> Atspi.Accessible:
     desktop = Atspi.get_desktop(0)
     deadline = time.monotonic() + FIND_TIMEOUT_S
     while time.monotonic() < deadline:
         for i in range(desktop.get_child_count()):
             app = desktop.get_child_at_index(i)
-            if app.get_process_id() == pid:
+            if belongs_to(app.get_process_id(), pid):
                 return app
         time.sleep(POLL_S)
     msg = f"process {pid} is not on the accessibility bus"

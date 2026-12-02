@@ -22,7 +22,7 @@ from tests import cargo_target
 
 OPS_VARIABLE = "NEODESK_EXPLORER_OPS"  # set for the namespace child, which need not ask cargo again
 OPS = Path(os.environ.get(OPS_VARIABLE) or cargo_target.debug() / "examples" / "ops")
-UNSHARE = shutil.which("unshare") or "/usr/bin/unshare"
+BWRAP = shutil.which("bwrap") or "/usr/bin/bwrap"
 MOUNT = shutil.which("mount") or "/usr/bin/mount"
 UMOUNT = shutil.which("umount") or "/usr/bin/umount"
 RUN_TIMEOUT_S = 120  # a ceiling against a hang, not a measurement
@@ -219,9 +219,9 @@ def in_namespace(scenario: str, work: Path) -> Event:
     """Run ``scenario`` in a private user and mount namespace (as its root); what it found."""
     out = work.with_suffix(".json")
     work.mkdir(parents=True)
-    subprocess.run(  # noqa: S603 - fixed programs: unshare and this module
-        [UNSHARE, "--user", "--map-root-user", "--mount", sys.executable, "-m", "tests.integration.explorer_ops",
-         "ns", scenario, str(work), str(out)],
+    subprocess.run(  # noqa: S603 - fixed programs: bwrap and this module
+        [BWRAP, "--dev-bind", "/", "/", "--unshare-user", "--uid", "0", "--gid", "0", "--cap-add", "CAP_SYS_ADMIN",
+         "--", sys.executable, "-m", "tests.integration.explorer_ops", "ns", scenario, str(work), str(out)],
         check=True,
         timeout=RUN_TIMEOUT_S * 2,
         env=os.environ | {OPS_VARIABLE: str(OPS)},

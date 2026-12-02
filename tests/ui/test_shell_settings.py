@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from neodesk import ipc
+from tests.ui import private_system
 from tests.ui.settings_scenery import (
     AGENT_MANAGER_PATH,
     BLUEZ,
@@ -37,7 +38,7 @@ from tests.ui.settings_scenery import (
     programs,
     scenery,
 )
-from tests.ui.shell_driver import Shell, running, wait_for
+from tests.ui.shell_driver import BINARY, Shell, running, wait_for
 from tests.ui.shell_goldens import CONFIG, PARK
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
@@ -434,21 +435,7 @@ def test_the_keyboard_follows_to_the_page_shown(implementation: str, tmp_path: P
         assert wait_for(lambda: focused() == [("list item", "About")]), focused()
 
 
-SYSFS_BACKLIGHTS = Path("/sys/class/backlight")  # read only: which screen this computer's backlight lights
-DRM_CONNECTOR = re.compile(r"card\d+-(.+)")  # a connector's sysfs folder; a raw backlight sits inside it
-
-
-def lit_by_this_computer() -> str | None:
-    """The connector this computer's screen backlight lights, by the kernel's layout (None: it has none).
-
-    A raw backlight is inside its connector's folder; an ACPI, firmware or platform one lights the built-in screen,
-    which in the scenery is eDP-1.
-    """
-    lights = sorted(path.parent for path in SYSFS_BACKLIGHTS.glob("*/max_brightness"))
-    if not lights:
-        return None
-    owner = DRM_CONNECTOR.fullmatch(lights[0].resolve().parent.name)
-    return owner[1] if owner is not None else "eDP-1"
+SYSFS_BACKLIGHTS = Path("/sys/class/backlight")  # bound over in the brightness test so runners without a panel run it
 
 
 MENU = ("combo box", "toggle button")
@@ -467,23 +454,27 @@ def test_brightness_shows_only_for_the_screen_it_lights(tmp_path: Path) -> None:
     """The Screen section changes the screen chosen in it; Brightness is the backlight's (the owner's Acer has none).
 
     With the Acer V226HQL on DP-1 chosen, a Brightness row read as the Acer's brightness and changed the laptop's.
-    The native process only: once a menu of the Python reference's has been used from the keyboard, its accessibility
-    tree no longer answers and the host stops serving requests (the cause was not found: an open question);
-    the reference's row is proven in-process (settings_behaviour.py, "a row shown only for some screens").
+    A fake ``/sys/class/backlight`` is bound over the machine's so the test exercises the built-in panel's backlight
+    on runners without a laptop screen too.
     """
-    lit = lit_by_this_computer()
-    with session(tmp_path, None, LAPTOP_AND_ACER) as run:
+    lights = tmp_path / "backlight"
+    panel = lights / "intel_backlight"
+    panel.mkdir(parents=True)
+    (panel / "brightness").write_text("50\n", encoding="utf-8")
+    (panel / "max_brightness").write_text("100\n", encoding="utf-8")
+    command = private_system.seeing({str(SYSFS_BACKLIGHTS): lights}, [str(BINARY)])
+    with session(tmp_path, command, LAPTOP_AND_ACER) as run:
         shell = run.shell
         open_page(shell, "display", "Resolution")
 
         def brightness() -> bool:
             return node(shell, "Brightness", ("slider",)) is not None
 
-        assert wait_for(lambda: brightness() == (lit == "eDP-1")), "the built-in screen is chosen first"
+        assert wait_for(brightness), "the built-in screen is chosen first"
         choose(shell, BUILT_IN, "Down")  # a menu names itself after its choice
         assert wait_for(lambda: node(shell, "1920 x 1080", MENU) is not None), "the Acer is chosen"
         time.sleep(SETTLE_S)
         assert not brightness(), "no Brightness row for the Acer"
         choose(shell, ACER, "Up")
         assert wait_for(lambda: node(shell, "2560 x 1600", MENU) is not None), "the built-in screen again"
-        assert wait_for(lambda: brightness() == (lit == "eDP-1")), "its Brightness row is back"
+        assert wait_for(brightness), "its Brightness row is back"

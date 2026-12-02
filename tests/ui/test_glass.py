@@ -35,7 +35,7 @@ from tests.ui.shell_driver import decode_ppm, wait_for
 from tests.ui.shell_goldens import PROMPT_DEMO
 from tests.ui.test_bar_outside_in import TrayApp, start_pipewire
 
-pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
+pytestmark = [pytest.mark.ui, pytest.mark.gpu, pytest.mark.usefixtures("native_built")]
 
 MOCK = "org.freedesktop.DBus.Mock"
 PSK = 0x100  # NM_802_11_AP_SEC_KEY_MGMT_PSK

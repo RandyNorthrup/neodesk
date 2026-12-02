@@ -14,8 +14,12 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from neodesk import config, ipc, paths
-from tests import index_seed
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from neodesk import config, ipc, paths  # noqa: E402
+from tests import index_seed  # noqa: E402
 
 IDLE_SECONDS = 3.0
 KIB_PER_MIB = 1024

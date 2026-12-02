@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(CARGO is None, reason="the Rust toolchain builds
 EXPLORER_SOCKET = "explorer"  # neodesk_core::ipc::EXPLORER_SOCKET
 COMMAND_TIMEOUT_S = 60
 SERVER_TIMEOUT_S = 5
-UNSHARE = shutil.which("unshare") or "/usr/bin/unshare"
+BWRAP = shutil.which("bwrap") or "/usr/bin/bwrap"
 SYSTEMCTL = "/usr/bin/systemctl"
 ENTRY = ROOT / "data" / "applications" / "org.neodesk.FileExplorer.desktop"
 # Answers as a user manager with File Explorer's unit installed but neither enabled nor running; records each call.
@@ -129,8 +129,7 @@ def test_migrate_explorer_takes_over_and_rolls_back_byte_for_byte(
     )
 
     def migrate(*words: str) -> subprocess.CompletedProcess[str]:
-        inside = f'mount --bind "$1" {SYSTEMCTL} && shift && exec "$@"'
-        command = [UNSHARE, "--user", "--map-root-user", "--mount", "sh", "-c", inside, "sh", str(fake), str(native)]
+        command = [BWRAP, "--dev-bind", "/", "/", "--bind", str(fake), SYSTEMCTL, "--", str(native)]
         return run([*command, "migrate", "--explorer", *words], env)
 
     done = migrate()
