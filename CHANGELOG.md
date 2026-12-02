@@ -210,6 +210,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 - File Explorer: a submenu opens where WinUI puts it: beside its item and 4 pixels over it, its top level with the
   item's, on the left when there is no room on the right, and with its bottom level with the item's (coming up) when
   there is no room below (GTK centred it on its item).
+- File Explorer: a right-click on the sidebar's space opens its menu, a toggle for each section (Pinned, Favorites,
+  Drives), as Files' SidebarContextMenu does: the way back from "Hide section" and from an empty sidebar, whose
+  message points there (it opened nothing).
 - File Explorer: the breadcrumbs' "See more" and the navigation buttons' "See more" come down as menus, as Files'
   MenuFlyouts do (they opened at once); the navigation buttons' opens left-aligned under its button, Forward and Up
   with their icons, and the command bar's "See more" ends at its button's right edge, as WinUI's CommandBar aligns its

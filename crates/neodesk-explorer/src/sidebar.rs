@@ -57,6 +57,8 @@ pub trait Host: 'static {
     fn mount_drive(&self, index: usize, new_tab: bool);
     /// The menu of `entry` at a point of `widget`.
     fn entry_menu(&self, entry: &Entry, widget: &gtk::Widget, x: f64, y: f64);
+    /// The sidebar's own menu (its sections shown or not) at a point of `widget`.
+    fn sidebar_menu(&self, widget: &gtk::Widget, x: f64, y: f64);
     /// Open Settings (SB-15: the sidebar's footer).
     fn open_settings(&self);
     /// The menu of Home's card for `entry` at a point of `widget` (HOME-07: the widgets' `GetItemMenuItems`, not the
@@ -382,6 +384,17 @@ impl Sidebar {
             }
         });
         sidebar.list.add_controller(secondary);
+        // the rest of the sidebar's space (Files' MenuItemHostScrollViewer: an item's own menu is handled first) opens
+        // the sidebar's menu
+        let space = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+        let host_weak = Rc::downgrade(host);
+        space.connect_pressed(move |gesture, _, x, y| {
+            let Some(host) = host_weak.upgrade() else { return };
+            let Some(widget) = gesture.widget() else { return };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            host.sidebar_menu(&widget, x, y);
+        });
+        scroller.add_controller(space);
         sidebar.drags(host);
         sidebar.rebuild(services);
         sidebar

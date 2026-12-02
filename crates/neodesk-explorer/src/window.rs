@@ -1902,7 +1902,13 @@ impl Window {
             ("show-drives-widget", "show_drives_widget", |o| o.show_drives_widget),
             ("show-favorites-widget", "show_favorites_widget", |o| o.show_favorites_widget),
         ];
-        for (name, key, shown) in widgets {
+        // the sidebar's menu (MainPage.xaml's SidebarContextMenu): each section shown or not (Show*Section)
+        let sections: [WidgetSwitch; 3] = [
+            ("show-pinned-section", "show_pinned_section", |o| o.show_pinned_section),
+            ("show-favorites-section", "show_favorites_section", |o| o.show_favorites_section),
+            ("show-drives-section", "show_drives_section", |o| o.show_drives_section),
+        ];
+        for (name, key, shown) in widgets.into_iter().chain(sections) {
             self.add_toggle(name, shown(&self.services.options()), move |w, on| {
                 w.services.set_option(key, &neodesk_core::config::Value::Bool(on));
             });
@@ -2447,6 +2453,24 @@ impl sidebar::Host for Window {
 
     /// `HomePageContextMenu`: Widgets, the widgets File Explorer has, each shown or not (`Show*Widget`); Network
     /// locations, File tags and Recent files are optional rows not built, and Split pane is PANE's.
+    /// The sidebar's own menu (`MainPage.xaml`'s `SidebarContextMenu`, the `PaneFlyout` a right-click on the sidebar's
+    /// space opens, `SidebarViewModel.HandleItemContextInvokedAsync`): each section shown or not, the way back from
+    /// "Hide section" and from an empty sidebar. Files' Libraries, Cloud drives, Network, WSL and File tags sections are
+    /// optional rows not built; Favorites (SB-17) is NeoDesk's own section, in its place in the sidebar.
+    fn sidebar_menu(&self, widget: &gtk::Widget, x: f64, y: f64) {
+        let sections = gio::Menu::new();
+        for (label, action) in [
+            (strings::PINNED, "win.show-pinned-section"),
+            (strings::FAVORITES, "win.show-favorites-section"),
+            (strings::DRIVES, "win.show-drives-section"),
+        ] {
+            let item = gio::MenuItem::new(Some(label), Some(action));
+            item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
+            sections.append_item(&item);
+        }
+        popup(&sections, widget, Some((x, y)), Opening::Unrolled); // a MenuFlyout
+    }
+
     fn home_menu(&self, widget: &gtk::Widget, x: f64, y: f64) {
         let widgets = gio::Menu::new();
         for (label, action) in [
@@ -3016,6 +3040,9 @@ impl Window {
             ("show-drives-widget", options.show_drives_widget),
             ("show-favorites-widget", options.show_favorites_widget),
             ("show-file-extensions", options.show_file_extensions),
+            ("show-pinned-section", options.show_pinned_section),
+            ("show-favorites-section", options.show_favorites_section),
+            ("show-drives-section", options.show_drives_section),
         ] {
             if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
                 action.set_state(&shown.to_variant());

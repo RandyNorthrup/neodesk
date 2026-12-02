@@ -626,6 +626,15 @@ its command's glyph (`NavigationToolbar.xaml` 159-172, the buttons' own glyphs):
 the menu's three items (red without the fix: "a navigation menu item without its icon"; green with it). Seen on
 the owner's screen in b60bc14's package: Forward (greyed, nowhere to go), Up and Refresh, each with its icon.
 
+Found and fixed in the same check (SB-12): a right-click on the sidebar's space opened nothing, where Files opens
+`SidebarContextMenu` (`MainPage.xaml` 58-69; `SidebarView.xaml.cs` 303-307 raises it from the items' scroll viewer,
+`SidebarViewModel.HandleItemContextInvokedAsync` 815-820 shows it): a toggle per section, the only way back in the
+sidebar from "Hide section", and the place the empty sidebar's message sends the user. Built (`sidebar.rs`,
+`window.rs` `sidebar_menu`): Pinned, Favorites (NeoDesk's own section) and Drives; Files' Libraries, Cloud drives,
+Network, WSL and File tags are optional rows not built. Tested by
+`test_explorer_sidebar.py::test_the_sidebars_menu_shows_and_hides_its_sections` (red without the gesture: no menu;
+green with it).
+
 For the owner (decisions, nothing more to build without them): THEME-08's windowed flyouts use WinJS's timings
 (Windows' own theme data cannot be read here); the command bar's "See more" closes at once (WinUI's 167 ms closing
 would need a labelled workaround against GTK's `hide`); the compact sidebar's and Properties' unwindowed flyouts open
