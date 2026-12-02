@@ -1163,8 +1163,10 @@ impl Tab {
     }
 
     /// How many items fill the items' area as it is now: a listing's first chunk, so its first screen is drawn
-    /// without making the rows it does not show yet (GTK styles every row it makes before drawing; with a
-    /// 2 000-item first chunk it made 200 rows, and a large folder's first screen took 0.4 s).
+    /// without making the rows it does not show yet (GTK makes, styles and lays out a row for every item of the first
+    /// chunk before drawing: with a 2 000-item first chunk it made 200 rows, and a large folder's first screen took
+    /// 0.4 s). Rows of the Details size shown, as tall as they are: counted at Compact's 28 px, the default size's
+    /// 36 px rows were 25 where 19 fit, and each made about a millisecond before the first screen.
     fn screenful(&self) -> usize {
         // the page the items are shown on: allocated even while Home or a message is showing in it
         let (width, height) = (self.page.width(), self.page.height());
@@ -1173,7 +1175,7 @@ impl Tab {
         }
         let fit = |length: i32, step: i32| usize::try_from(length / step + 1).unwrap_or(1);
         match self.layout.get() {
-            Layout::Details => fit(height, views::SMALLEST_ROW),
+            Layout::Details => fit(height, views::details_row(self.services.details_size())),
             Layout::Grid => {
                 let tile = views::grid_width(self.services.grid_size());
                 fit(width, tile) * fit(height, tile)
@@ -1186,7 +1188,8 @@ impl Tab {
         let cancellable = gio::Cancellable::new();
         self.loading.replace(Some(cancellable.clone()));
         self.complete.set(false);
-        self.emit(Event::Moved);
+        // The worker starts reading first, while the window follows the move (its title, breadcrumbs, toolbar and
+        // sidebar): a first screenful read meanwhile is in the first frame drawn, not one frame later.
         let (sender, mut receiver) = futures_channel::mpsc::unbounded::<Result<Vec<Item>, ListError>>();
         let worker_folder = folder.uri().to_string();
         let first = self.screenful();
@@ -1201,6 +1204,7 @@ impl Tab {
                 let _ = sender.unbounded_send(Err(err));
             }
         });
+        self.emit(Event::Moved);
         let weak = self.me.borrow().clone();
         glib::spawn_future_local(async move {
             while let Some(message) = receiver.next().await {
@@ -1782,7 +1786,7 @@ impl Tab {
 
     /// The Details size's icon (what the Name column draws besides Files' width of it).
     fn details_icon(&self) -> i32 {
-        views::DETAILS_SIZES[self.services.details_size().min(views::DETAILS_SIZES.len() - 1)].0
+        views::details_icon(self.services.details_size())
     }
 
     /// Details shows `columns` now (a change made in it, or to be made to it): kept as the tab's, and as what the view

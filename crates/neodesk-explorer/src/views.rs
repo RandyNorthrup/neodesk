@@ -47,8 +47,6 @@ const GRID_ICON_LARGEST: i32 = 256;
 /// The picture's margin in a tile (`GridLayoutPage.xaml`'s `PictureBorder` Margin 12, at each side).
 const GRID_PICTURE_MARGINS: i32 = 24;
 const GRID_LABEL_LINES: i32 = 2;
-/// The least height a Details row has (Compact's).
-pub const SMALLEST_ROW: i32 = DETAILS_SIZES[0].1;
 
 /// The Grid's tile width at size `size` (an index of [`GRID_WIDTHS`]).
 #[must_use]
@@ -62,6 +60,18 @@ pub fn grid_width(size: usize) -> i32 {
 pub fn grid_icon(size: usize) -> i32 {
     let wanted = GRID_ICONS.iter().find(|(upto, _)| size <= *upto).map_or(GRID_ICON_LARGEST, |(_, icon)| *icon);
     wanted.min(grid_width(size) - GRID_PICTURE_MARGINS)
+}
+
+/// The icon a Details row of size `size` (an index of [`DETAILS_SIZES`]) shows.
+#[must_use]
+pub fn details_icon(size: usize) -> i32 {
+    DETAILS_SIZES[size.min(DETAILS_SIZES.len() - 1)].0
+}
+
+/// The least height a Details row of size `size` has (its cells' height; the row's style may add to it).
+#[must_use]
+pub fn details_row(size: usize) -> i32 {
+    DETAILS_SIZES[size.min(DETAILS_SIZES.len() - 1)].1
 }
 
 /// The width the Grid is taken to have before it is sized.
