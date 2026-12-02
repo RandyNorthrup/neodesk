@@ -10,7 +10,10 @@
 //! with the one that was shown, in `$XDG_STATE_HOME/neodesk/explorer/session`, Q8), or the pages chosen ("Open a
 //! specific page or pages"). Search results are kept as the folder searched, as Files keeps a tab's folder.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
 
 use neodesk_core::config::ExplorerConfig;
 use neodesk_explorer_core::address::{HOME_NAME, Place, SETTINGS_NAME};
@@ -73,15 +76,83 @@ pub fn parse(text: &str) -> Option<(Vec<Place>, usize)> {
     Some((places, shown))
 }
 
-/// Keep a closing window's tabs for the next start; a file that cannot be written is told in the log.
-pub fn save(state_home: &Path, places: &[Place], shown: usize) {
-    let path = file(state_home);
+/// Write `text` as the session file at `path`; a file that cannot be written is told in the log.
+fn write(path: &Path, text: &str) {
     let written = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| neodesk_core::paths::write_atomic(&path, &render(places, shown)));
+        .and_then(|()| neodesk_core::paths::write_atomic(path, text));
     if let Err(err) = written {
         gtk::glib::g_warning!("neodesk-explorer", "{}: the session is not kept: {err}", path.display());
+    }
+}
+
+/// Keeps the tabs in the session file as they change (`SaveSessionTabs`), on a thread of its own: the file is written
+/// durably (`write_atomic` syncs it to the disk), and a window never waits for that. On the GTK thread each sync took
+/// about 20 ms on the reference machine, three times before Super+E's window was drawn and once more before a
+/// folder's or a search's first items were (AC-FILES-1-1, 1-2, 1-5). Tabs kept while the thread is still writing are
+/// coalesced: only the newest is written next. The same tabs again are not written again.
+pub struct Keeper {
+    path: PathBuf,
+    queue: RefCell<Option<mpsc::Sender<String>>>,
+    worker: RefCell<Option<JoinHandle<()>>>,
+    kept: RefCell<String>,
+}
+
+impl Keeper {
+    /// The keeper of `state_home`'s session file.
+    #[must_use]
+    pub fn new(state_home: &Path) -> Self {
+        let path = file(state_home);
+        let (queue, asked) = mpsc::channel::<String>();
+        let target = path.clone();
+        let worker = std::thread::Builder::new()
+            .name("session".to_owned())
+            .spawn(move || {
+                while let Ok(mut text) = asked.recv() {
+                    // only the newest of what was asked meanwhile is worth writing
+                    while let Ok(newer) = asked.try_recv() {
+                        text = newer;
+                    }
+                    write(&target, &text);
+                }
+            })
+            .map_err(|err| gtk::glib::g_warning!("neodesk-explorer", "the session is kept on the GTK thread: {err}"))
+            .ok();
+        let queue = worker.is_some().then_some(queue);
+        Self { path, queue: RefCell::new(queue), worker: RefCell::new(worker), kept: RefCell::default() }
+    }
+
+    /// Keep the tabs at `places`, `shown` the one shown.
+    pub fn keep(&self, places: &[Place], shown: usize) {
+        let text = render(places, shown);
+        if *self.kept.borrow() == text {
+            return; // on disk already, or on its way
+        }
+        self.kept.replace(text.clone());
+        let unsent = match self.queue.borrow().as_ref() {
+            Some(queue) => queue.send(text).err().map(|refused| refused.0),
+            None => Some(text),
+        };
+        if let Some(text) = unsent {
+            write(&self.path, &text); // no thread to write it (it could not start, or has finished)
+        }
+    }
+
+    /// Wait until what was kept is on disk (the process is ending); anything kept after is written at once.
+    pub fn finish(&self) {
+        drop(self.queue.take());
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            gtk::glib::g_warning!("neodesk-explorer", "{}: the session may not be kept", self.path.display());
+        }
+    }
+}
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 
@@ -164,6 +235,37 @@ pub fn reopenable(options: &ExplorerConfig, state_home: &Path) -> Vec<Place> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keep `places` and wait until they are on disk.
+    fn save(state_home: &Path, places: &[Place], shown: usize) {
+        let keeper = Keeper::new(state_home);
+        keeper.keep(places, shown);
+        keeper.finish();
+    }
+
+    #[test]
+    fn the_newest_tabs_are_kept_whole_and_none_is_lost() {
+        let state = tempfile::tempdir().unwrap();
+        let keeper = Keeper::new(state.path());
+        let folder = |n: usize| Place::Folder(format!("file:///srv/{n}"));
+        for n in 0..50 {
+            keeper.keep(&[Place::Home, folder(n)], 1);
+        }
+        keeper.keep(&[Place::Home, folder(49)], 1); // the same again: nothing more to write
+        keeper.finish();
+        let text = std::fs::read_to_string(file(state.path())).unwrap();
+        assert_eq!(parse(&text), Some((vec![Place::Home, folder(49)], 1)), "the newest tabs, whole");
+        keeper.keep(&[folder(7)], 0); // after the thread has finished: written at once, not lost
+        assert_eq!(read(state.path()), Some((vec![folder(7)], 0)));
+        assert!(
+            std::fs::read_dir(file(state.path()).parent().unwrap()).unwrap().count() == 1,
+            "no temporary file is left beside it"
+        );
+    }
+
+    fn read(state_home: &Path) -> Option<(Vec<Place>, usize)> {
+        parse(&std::fs::read_to_string(file(state_home)).ok()?)
+    }
 
     #[test]
     fn a_crash_restores_the_session_once() {

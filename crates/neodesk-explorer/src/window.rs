@@ -738,7 +738,7 @@ impl Window {
     fn keep_session(&self) {
         let (places, shown) = self.places();
         if !places.is_empty() {
-            crate::session::save(&self.services.dirs.state_home, &places, shown);
+            self.services.session.keep(&places, shown);
         }
     }
 

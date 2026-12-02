@@ -226,6 +226,7 @@ fn main() -> ExitCode {
     let state_home = services.dirs.state_home.clone();
     on_activate(&app, &explorer, open, started, &state_home);
     let status = app.run_with_args::<&str>(&[]);
+    services.session.finish(); // the tabs kept last are on disk
     session::end(&state_home); // a clean end: the next start is not a crash's
     serving.remove();
     if let Some(id) = file_manager {

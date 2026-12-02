@@ -185,6 +185,8 @@ pub struct Services {
     pub problems: RefCell<Vec<String>>,
     /// Each folder's own layout and sort (VIEW-09), when its database can be opened.
     pub layouts: Option<neodesk_explorer_core::layouts::Book>,
+    /// The tabs kept for a crash and the next start (WIN-08, SET-GEN-03), written off the GTK thread.
+    pub session: crate::session::Keeper,
     listeners: RefCell<Vec<Listener>>,
     touch_listeners: RefCell<Vec<TouchListener>>,
     watches: RefCell<Vec<gio::FileMonitor>>,
@@ -231,6 +233,7 @@ impl Services {
             timings: Cell::default(),
             problems: RefCell::new(problems),
             layouts,
+            session: crate::session::Keeper::new(&dirs.state_home),
             listeners: RefCell::default(),
             touch_listeners: RefCell::default(),
             watches: RefCell::default(),

@@ -141,7 +141,7 @@ impl Explorer {
             if let (Some(explorer), Some(window)) = (weak.upgrade(), closing.upgrade()) {
                 // App.Window_Closed: the tabs are kept for "Continue where you left off" (SET-GEN-03)
                 let (places, shown) = window.places();
-                crate::session::save(&explorer.services.dirs.state_home, &places, shown);
+                explorer.services.session.keep(&places, shown);
                 explorer.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &window));
                 neodesk_core::memory::settle();
             }
