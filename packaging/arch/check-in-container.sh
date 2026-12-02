@@ -13,7 +13,10 @@ trap 'rm -rf "$work"' EXIT
 cp "$here/PKGBUILD" "$work/"
 git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk-$version.tar.gz" HEAD
 
-docker run --rm -v "$work:/build" "$image" bash -euo pipefail -c '
+# The build runs as a fresh "builder" user that owns /build; on exit (pass or fail) the files go back to whoever
+# ran this script, or the trap above cannot remove them when the caller's uid differs from builder's (CI's runner).
+docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash -euo pipefail -c '
+	trap "chown -R $HOST_IDS /build" EXIT
 	cd /build
 	# shellcheck disable=SC1091
 	deps=$(source PKGBUILD && echo "${depends[*]} ${makedepends[*]}")

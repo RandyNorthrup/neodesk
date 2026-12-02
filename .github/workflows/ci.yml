@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, m0-foundation]
   pull_request:
 
 permissions:
@@ -20,8 +20,10 @@ jobs:
       image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
       # Docker's default seccomp profile refuses user namespaces, which the password agent's test needs as an
       # unprivileged user (libnm registers an agent only with a NetworkManager owned by root; the mocks run as
-      # namespace root). The container is disposable and runs only this job.
-      options: --security-opt seccomp=unconfined
+      # namespace root). Docker's default AppArmor profile (the runner is Ubuntu) refuses mount(2), which bubblewrap
+      # needs to build the sandbox glycin decodes every image in (gdk-pixbuf and GTK load PNGs through it): each load
+      # failed with "Loader process exited early". The container is disposable and runs only this job.
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined
     env:
       PYGOBJECT_STUB_CONFIG: Gtk4,Gdk4
     steps:
