@@ -159,6 +159,12 @@ All notable changes to NeoDesk are recorded here. The format follows
   dock follows at once, as it does the magnification.
 
 ### Changed
+- CI runs on GitHub as parallel jobs within its time limit: the static gates, the native code, the tests in six
+  shards of whole files balanced by measured time (`just test-shard K/N`), the coverage floor over every shard's data
+  together (`just coverage-report`), the red drills and the package check. Its container now has everything the tests
+  use (gvfs, Hyprland, wl-clipboard, wf-recorder, ffmpeg, Papirus, FUSE, the Windows 11 icon theme built from
+  `packaging/win11-icons`), a skipped test fails the test run (`--forbid-skips`), and `just ci-local` runs every
+  container job, or one, locally.
 - The window switcher leaves minimised windows out (choosing one used to open the hidden workspace they wait on).
 - A minimised File Explorer window comes back onto the workspace shown, not the one it was minimised from.
 - File Explorer's thumbnailers run in bubblewrap under gnome-desktop's seccomp filter too: the system calls a
@@ -191,6 +197,10 @@ All notable changes to NeoDesk are recorded here. The format follows
   once when All applications opens, and the card flip keeps the glass.
 
 ### Fixed
+- The desktop process and the bar no longer leak a connection (five open files) every two seconds while PipeWire is
+  missing; with a low open-files limit the desktop process ran out and crashed.
+- File Explorer: the system drive is C: even when the root filesystem has no UUID (an overlay, NFS or ZFS root, a
+  live system); it was "Local Disk" without a letter, and `C:\` led nowhere.
 - File Explorer: an item's Hidden attribute goes with it, as Windows keeps it with the file. A rename (F2 or
   Properties, even with Hidden ticked in the same Save), a move, a copy and a restore from the Recycle Bin keep the
   item hidden; a delete leaves no stale entry in the folder's `.hidden`. Where the destination drive keeps the real

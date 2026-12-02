@@ -17,3 +17,4 @@ packaging/arch/src/
 .audit-requirements.txt
 .claude/
 target/
+coverage-data/
