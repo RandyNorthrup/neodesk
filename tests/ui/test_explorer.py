@@ -493,8 +493,12 @@ def test_dates_stay_true_while_they_are_shown(tmp_path: Path) -> None:
 
 
 MANY = 10_000
-ROUNDS = 4
-GROWTH_KB = 8 * 1024  # over three rounds; each kept 8 to 10 MB before memory was handed back
+# The first rounds fill GTK's renderer caches, which are kept an hour (`neodesk_core::memory::keep_gpu_caches`, for
+# Super+E's 50 ms after any pause, AC-FILES-1-1): a few MB, once. The rounds after them reuse what is cached, so the
+# growth over them is what a round leaves behind.
+WARM_ROUNDS = 2
+ROUNDS = WARM_ROUNDS + 4
+GROWTH_KB = 8 * 1024  # over four rounds; each kept 8 to 10 MB before memory was handed back
 HANDED_BACK_S = 4.0  # past SETTLE
 
 
@@ -519,7 +523,8 @@ def test_a_large_folder_leaves_no_memory_behind(tmp_path: Path) -> None:
             assert explorer.wait(lambda: explorer.titles() == [])
             time.sleep(HANDED_BACK_S)
             kept.append(anonymous_kb(explorer.shell.process.pid))
-        assert kept[-1] - kept[0] < GROWTH_KB, f"kept after each closing (kB): {kept}"
+        baseline = kept[WARM_ROUNDS - 1]
+        assert kept[-1] - baseline < GROWTH_KB, f"kept after each closing (kB): {kept}, from round {WARM_ROUNDS}"
 
 
 def focused(explorer: Explorer) -> tuple[str, str]:
