@@ -20,13 +20,14 @@ env:
   # WirePlumber (the volume), gvfs (File Explorer's Recycle Bin, through a private gvfsd), wl-clipboard (copying),
   # wf-recorder and ffmpeg (screen recordings; ffprobe reads them back), desktop-file-utils (the desktop entries are
   # validated), shared-mime-info (file types), bubblewrap (the image loaders' and thumbnailers' sandbox), Papirus (the
-  # theme's folder icons), Hyprland (File Explorer and the shell on the owner's compositor, nested in Sway), DejaVu
-  # (the Python surfaces' text) and the .NET SDK (Files' own code, run as the reference of the conformance tests).
+  # theme's folder icons), Hyprland (File Explorer and the shell on the owner's compositor, nested in Sway), UPower
+  # (Settings' scenery puts its own UPower.conf over the machine's), DejaVu (the Python surfaces' text) and the .NET SDK
+  # (Files' own code, run as the reference of the conformance tests).
   PACKAGES: >-
     git python python-gobject gtk4 gtk4-layer-shell python-tomli-w python-cairo python-dbus sway grim wtype dbus uv
     just shellcheck shfmt actionlint zizmor gitleaks osv-scanner libnm libsecret gnome-keyring util-linux pipewire
     wireplumber libwireplumber ttf-dejavu rust dotnet-sdk gvfs wl-clipboard ffmpeg desktop-file-utils shared-mime-info
-    bubblewrap papirus-icon-theme hyprland wf-recorder
+    bubblewrap papirus-icon-theme hyprland wf-recorder upower
 
 # Every container job: the pinned image, the packages, the checkout, then packaging/ci-prepare.sh (an unprivileged
 # user, the environment from the lockfile). Docker's default seccomp profile refuses user namespaces, which the

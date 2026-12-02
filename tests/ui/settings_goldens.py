@@ -19,8 +19,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tests import sandbox
-from tests.ui.settings_scenery import prepare_home, programs, scenery
-from tests.ui.shell_driver import PYTHON_HOST, SCREEN, Screen, Shell, extents, running, wait_for
+from tests.ui import private_system
+from tests.ui.settings_scenery import prepare_home, programs, scenery, system_files
+from tests.ui.shell_driver import BINARY, PYTHON_HOST, SCREEN, Screen, Shell, extents, running, wait_for
 from tests.ui.shell_goldens import CONFIG, PARK, load, save
 
 GOLDEN = Path(__file__).parents[1] / "golden" / "settings"
@@ -165,10 +166,15 @@ def masked(screen: Screen, scene: str, found: list[tuple[int, int, int, int]] | 
 
 
 def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
-    """Every scene's picture (masked), from ``command`` (the reference) or the native desktop process."""
+    """Every scene's picture (masked), from ``command`` (the reference) or the native desktop process.
+
+    Either sees the scenery's copies of the machine's settings and lights (``system_files``), not the machine's own:
+    the goldens were taken on the owner's machine, and a CI runner has other settings and no lights.
+    """
     pictures: dict[str, Screen] = {}
     home = tmp_path / "home"
     prepare_home(home)
+    command = private_system.seeing(system_files(tmp_path / "system"), command or [str(BINARY)])
     with (
         scenery(tmp_path) as world,
         running(

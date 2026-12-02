@@ -9,6 +9,11 @@ workspace=${GITHUB_WORKSPACE:?the checkout}
 # scheduling.
 setcap -r /usr/bin/sway
 
+# The locale Settings' test scenery runs in (tests/ui/settings_scenery.py: the owner's, a 12-hour clock); the image
+# has only C.
+sed -i 's/^#\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen
+locale-gen >/dev/null
+
 # The gates run unprivileged: as root, the tests of unreadable and unwritable files could not fail, and the desktop
 # never runs as root.
 useradd --create-home tester
