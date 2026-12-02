@@ -88,6 +88,8 @@ thread_local! {
     static PAINTER: RefCell<Option<gtk::gsk::Renderer>> = const { RefCell::new(None) };
     /// The drawings drawn ahead ([`draw_ahead`]), kept, by their size and scale.
     static DRAWN_AHEAD: RefCell<std::collections::HashMap<(i32, i32), Vec<gtk::gdk::Texture>>> = RefCell::default();
+    /// Whether the focus ring has been drawn ahead ([`draw_ahead`]).
+    static FOCUS_RING_AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The renderer drawings are drawn with: GTK's GPU renderer, as windows draw with, else its software one.
@@ -144,10 +146,11 @@ const AHEAD: [&str; 2] = ["folder", "text-x-generic"];
 
 /// WORKAROUND for GTK making a GL program the first time it draws each kind of node (3 to 25 ms each on Mesa;
 /// `neodesk-shell` draws its surfaces ahead for the same reason, `ui/rehearse.rs`): draw a folder's and a file's
-/// drawings ahead, at each of `sizes` (the Details and Grid icon sizes) on a screen of `scale`, while nothing waits. Their shadows' blurs, and the pixels drawn as an item shows them, then cost the
-/// first folder shown nothing (it made them in its first screen: about 10 ms of a 10 000-item folder's 100 ms); the
-/// pixels are kept (a few hundred kB at most). Each size and scale is drawn ahead once; the programs stay
-/// (`neodesk_core::memory::keep_gpu_caches`).
+/// drawings ahead, at each of `sizes` (the Details and Grid icon sizes) on a screen of `scale`, and the items' focus
+/// ring ([`draw_focus_ring_ahead`]), while nothing waits. Their shadows' blurs, the pixels drawn as an item shows
+/// them and the ring's way of drawing then cost the first folder shown nothing (it made them in its first screen:
+/// about 10 and 7 ms of a 10 000-item folder's 100 ms); the pixels are kept (a few hundred kB at most). Each size and
+/// scale is drawn ahead once; the programs stay (`neodesk_core::memory::keep_gpu_caches`).
 pub fn draw_ahead(sizes: &[i32], scale: i32) {
     let Some(painter) = gtk::gdk::Display::default().and_then(|display| painter(&display)) else { return };
     for size in sizes {
@@ -167,7 +170,41 @@ pub fn draw_ahead(sizes: &[i32], scale: i32) {
         }
         DRAWN_AHEAD.with_borrow_mut(|ahead| ahead.insert((*size, scale), kept));
     }
+    draw_focus_ring_ahead(&painter);
 }
+
+/// The keyboard focus ring of a row or tile (`explorer.css`: a 2 px outline with the item's rounded corners), as the
+/// renderer draws it in a folder's first frame: inside the window's rounded corners and the list's straight cut, it is
+/// drawn with the border program for a rounded cut, which the first window (Home) never uses, so that program was made
+/// then (about 7 ms of a 10 000-item folder's first screen in Details and in Grid; `GSK_DEBUG=shaders` showed it the
+/// only program made there). Drawn plain, cut straight and cut round (a program each), once per process: the programs
+/// do not depend on the palette, the size or the scale.
+fn draw_focus_ring_ahead(painter: &gtk::gsk::Renderer) {
+    use gtk::gsk;
+    if FOCUS_RING_AHEAD.replace(true) || !painter.is_realized() {
+        return;
+    }
+    let bounds = gtk::graphene::Rect::new(0.0, 0.0, RING_BOX, RING_BOX);
+    let white = gtk::gdk::RGBA::WHITE;
+    let ring = gsk::BorderNode::new(&gsk::RoundedRect::from_rect(bounds, RING_CORNER), &[RING_WIDTH; 4], &[white; 4]);
+    // a cut through the ring's corners, so the renderer must cut every part it draws
+    let cut = bounds.inset_r(RING_WIDTH, RING_WIDTH);
+    let drawings: [gsk::RenderNode; 3] = [
+        ring.clone().upcast(),
+        gsk::ClipNode::new(&ring, &cut).upcast(),
+        gsk::RoundedClipNode::new(&ring, &gsk::RoundedRect::from_rect(cut, RING_CUT_CORNER)).upcast(),
+    ];
+    for drawing in drawings {
+        let _ = painter.render_texture(&drawing, Some(&bounds));
+    }
+}
+
+/// The focus ring drawn ahead: its box, its width and its corners' radius (`explorer.css`, `ControlCornerRadius`), and
+/// the radius of the round cut through it (a window's corner, `OverlayCornerRadius`).
+const RING_BOX: f32 = 40.0;
+const RING_WIDTH: f32 = 2.0;
+const RING_CORNER: f32 = 4.0;
+const RING_CUT_CORNER: f32 = 8.0;
 
 /// The drawing's file `pixels` (from [`drawn`]) were drawn from.
 #[must_use]
