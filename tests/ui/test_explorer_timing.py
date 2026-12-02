@@ -15,7 +15,7 @@ import pytest
 from tests import idle
 from tests.ui import explorer_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
-from tests.ui.test_explorer import wait_title
+from tests.ui.test_explorer import row, wait_title
 from tests.ui.test_explorer_views import config
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
@@ -75,10 +75,18 @@ def many(home: Path) -> None:
 
 
 def open_many(explorer: Explorer) -> tuple[float, float]:
-    """Open the 10 000-item folder; its first screen and complete times, once this listing has measured both."""
+    """Open the 10 000-item folder; its first screen and complete times, once this listing has measured both.
+
+    While it opens, only File Explorer's own figures (``stats``, a few numbers over its socket) are asked for; the
+    window and its items are looked for in the accessibility tree once they are measured. A dump of that tree is a
+    new Python process (a core of the two for its start) and thousands of requests that File Explorer answers on the
+    thread that draws: asked every 50 ms from the Enter on, it held up the frames being timed (ten runs each on one
+    build, 2026-12-01: first screens of 41.6 to 63.4 ms with it, 40.4 to 46.3 without; complete after 0.59 to 0.65 s
+    with it, 0.45 to 0.47 without). What is timed is unchanged: from the move to the first frame drawn with items (the
+    program's ``first_ms``), which the tree then shows: the window titled with the folder, its first item's row.
+    """
     before = explorer.stats()["listing"]
     explorer.go(explorer.home / "many")
-    wait_title(explorer, "many")
 
     def measured() -> bool:
         listing = explorer.stats()["listing"]
@@ -86,6 +94,9 @@ def open_many(explorer: Explorer) -> tuple[float, float]:
         return listing != before and listing.get("complete_ms") is not None and listing["items"] == FILES
 
     assert explorer.wait(measured)
+    wait_title(explorer, "many")
+    first = f"item {0:05}.txt"  # Files' order: the first of the folder's items, at the top of the list
+    assert explorer.wait(lambda: row(explorer, first) is not None), f"{first} is not shown"
     stats = explorer.stats()
     return figure(stats, "listing", "first_ms"), figure(stats, "listing", "complete_ms")
 
