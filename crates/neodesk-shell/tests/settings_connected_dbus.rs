@@ -580,11 +580,12 @@ fn a_refused_first_registration_is_reported() {
 #[test]
 fn passwords_are_kept_in_the_secret_service_with_nm_applets_schema() {
     // a private gnome-keyring on this test session's private session bus (never the owner's keyring)
+    let told = tempfile::NamedTempFile::new().unwrap(); // what the daemon says, for a failure
     let mut daemon = Command::new("gnome-keyring-daemon")
         .args(["--unlock", "--components=secrets", "--foreground"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(told.reopen().unwrap())
         .spawn()
         .expect("gnome-keyring is needed");
     {
@@ -592,13 +593,17 @@ fn passwords_are_kept_in_the_secret_service_with_nm_applets_schema() {
         let mut stdin = daemon.stdin.take().unwrap();
         stdin.write_all(b"test").unwrap(); // a throwaway keyring in the test session's own home
     }
-    let keyring = pa::Keyring::default();
+    // Wait for the unlocked login collection with calls that cannot prompt: a store into a collection that is not
+    // there yet asks the Secret Service to prompt for one, and libsecret's sync call waits for that prompt for ever
+    // (no one answers it in a test session).
     let deadline = Instant::now() + WAIT;
-    while keyring.put("probe", "probe", "probe", "probe", "probe").is_err() {
-        assert!(Instant::now() < deadline, "the login collection was not created");
+    while default_collection().is_none() {
+        let said = || std::fs::read_to_string(told.path()).unwrap_or_default();
+        assert!(daemon.try_wait().unwrap().is_none(), "gnome-keyring-daemon ended: {}", said());
+        assert!(Instant::now() < deadline, "the login collection was not created; gnome-keyring said: {}", said());
         std::thread::sleep(Duration::from_millis(50)); // gnome-keyring creates it shortly after it starts
     }
-    keyring.clear("probe", None, None);
+    let keyring = pa::Keyring::default();
     assert_eq!(keyring.get(UUID, "802-11-wireless-security", "psk"), None);
     keyring.put(UUID, "802-11-wireless-security", "psk", "correct horse", "Network secret for Home").unwrap();
     keyring.put(UUID, "vpn", "password", "p", "Network secret for Home/vpn/password").unwrap();
@@ -610,6 +615,30 @@ fn passwords_are_kept_in_the_secret_service_with_nm_applets_schema() {
     assert_eq!(keyring.get(UUID, "vpn", "password"), None);
     let _ = daemon.kill();
     let _ = daemon.wait();
+}
+
+/// The Secret Service's "default" collection, once it is there and unlocked; never prompts, and each call gives up
+/// after [`SETTLE`].
+fn default_collection() -> Option<String> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+    let timeout = i32::try_from(SETTLE.as_millis()).unwrap_or(i32::MAX);
+    let call = |path: &str, interface: &str, method: &str, args: glib::Variant| {
+        // NO_AUTO_START: the daemon this test started, not one the bus would start without its unlocked keyring
+        let flags = gio::DBusCallFlags::NO_AUTO_START;
+        let none = gio::Cancellable::NONE;
+        bus.call_sync(Some("org.freedesktop.secrets"), path, interface, method, Some(&args), None, flags, timeout, none)
+            .ok()
+    };
+    let service = "org.freedesktop.Secret.Service";
+    let (path,) = call("/org/freedesktop/secrets", service, "ReadAlias", ("default",).to_variant())?
+        .get::<(glib::variant::ObjectPath,)>()?;
+    let path = path.as_str().to_owned();
+    if path == "/" {
+        return None; // not created yet
+    }
+    let property = ("org.freedesktop.Secret.Collection", "Locked").to_variant();
+    let locked = call(&path, "org.freedesktop.DBus.Properties", "Get", property)?.child_value(0).as_variant()?;
+    (!locked.get::<bool>()?).then_some(path)
 }
 
 // BlueZ ------------------------------------------------------------------------------------------------------------
