@@ -353,16 +353,7 @@ BATTERY_AWAKE = MenuState(
 )
 
 CLOCK = ClockState("clock", _local(dt.date(2026, 11, 20), 9, 41, 7), "Asia/Kolkata", True, True, True, CLOCK_ITEM)
-CLOCK_MANUAL = ClockState(  # two-digit hour, PM, automatic time off: the manual time row shows
-    "clock-manual",
-    _local(dt.date(2026, 2, 14), 12, 34, 56),
-    "Asia/Tokyo",
-    False,
-    False,
-    True,
-    CLOCK_ITEM,
-)
-CLOCK_NEXT_MONTH = ClockState(  # the next month, so the Today button shows; still waiting for a time server
+CLOCK_NEXT_MONTH = ClockState(  # the next month, so the Today button shows
     "clock-next-month",
     _local(dt.date(2026, 11, 30), 21, 5, 59),
     "Asia/Kathmandu",
@@ -371,25 +362,6 @@ CLOCK_NEXT_MONTH = ClockState(  # the next month, so the Today button shows; sti
     True,
     CLOCK_ITEM,
     click=NEXT_MONTH,
-)
-CLOCK_NO_SYNC = ClockState(  # no time sync service: the switch is greyed out
-    "clock-no-sync-service",
-    _local(dt.date(2026, 7, 4), 0, 0, 0),
-    "UTC",
-    False,
-    False,
-    False,
-    CLOCK_ITEM,
-)
-CLOCK_ZONES = ClockState(  # the time zone page, the current zone marked and selected
-    "clock-zones",
-    _local(dt.date(2026, 11, 20), 9, 41, 7),
-    "Asia/Kolkata",
-    True,
-    True,
-    True,
-    CLOCK_ITEM,
-    click="Change…",
 )
 
 type State = MenuState | ClockState
@@ -404,10 +376,7 @@ STATES: tuple[State, ...] = (
     BATTERY,
     BATTERY_AWAKE,
     CLOCK,
-    CLOCK_MANUAL,
     CLOCK_NEXT_MONTH,
-    CLOCK_NO_SYNC,
-    CLOCK_ZONES,
 )
 
 

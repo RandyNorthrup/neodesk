@@ -19,7 +19,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::process::Command;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -30,8 +29,8 @@ use zbus::zvariant::{OwnedValue, Value};
 use super::frame::{
     self, Action, Anchor, Cells, Column, Flyout, HeaderToggle, Item, KeyHandler, Menu, MenuSpec, Section, cells, label,
 };
+use crate::dbus;
 use crate::dbus::notify::{Notifier, Urgency};
-use crate::dbus::{self, CallError};
 use crate::log;
 use crate::nm::{self, AccessPoint, Active, Device, Event, Nm, Profile};
 
@@ -39,12 +38,9 @@ use crate::nm::{self, AccessPoint, Active, Device, Event, Nm, Profile};
 pub const NAME: &str = "wifi-menu";
 const TITLE: &str = "Wi-Fi & VPN";
 const PLACEHOLDER: &str = "Search Wi-Fi & VPN";
-const SYS_NET: &str = "/sys/class/net";
-/// Linux `ARPHRD_IEEE80211_RADIOTAP` (/sys/class/net/<iface>/type when in monitor mode).
-const ARPHRD_MONITOR: &str = "803";
+pub use crate::nm::{SYS_NET, extract_secret, parse_iw_supports_monitor, wifi_is_monitor, wifi_supports_monitor};
 const HELPER: &str = "/usr/lib/neodesk/neodesk-helper";
 const PKEXEC: &str = "/usr/bin/pkexec";
-const IW: &str = "/usr/bin/iw";
 const WPA_MIN_LEN: usize = 8;
 const WPA_MAX_LEN: usize = 63;
 /// USB product names of machine-internal network links.
@@ -103,50 +99,6 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).map_or_default(|t| t.trim().to_owned())
 }
 
-/// Whether `iface` is currently in 802.11 radiotap monitor mode (`/sys/class/net/<iface>/type == 803`).
-#[must_use]
-pub fn wifi_is_monitor(sys_net: &Path, iface: &str) -> bool {
-    read(&sys_net.join(iface).join("type")) == ARPHRD_MONITOR
-}
-
-/// Whether `iw phy <phy> info` output lists `* monitor` under `Supported interface modes`.
-#[must_use]
-pub fn parse_iw_supports_monitor(output: &str) -> bool {
-    let mut in_modes = false;
-    for line in output.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("Supported interface modes:") {
-            in_modes = true;
-            continue;
-        }
-        if in_modes {
-            if let Some(mode) = trimmed.strip_prefix('*') {
-                if mode.trim() == "monitor" {
-                    return true;
-                }
-            } else {
-                in_modes = false;
-            }
-        }
-    }
-    false
-}
-
-/// Whether the wireless phy backing `iface` supports monitor mode.
-#[must_use]
-pub fn wifi_supports_monitor(sys_net: &Path, iface: &str) -> bool {
-    let phy = read(&sys_net.join(iface).join("phy80211").join("name"));
-    if phy.is_empty() {
-        return false;
-    }
-    Command::new(IW)
-        .args(["phy", &phy, "info"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .is_some_and(|o| parse_iw_supports_monitor(&String::from_utf8_lossy(&o.stdout)))
-}
-
 /// The most recent `connection.timestamp` among saved Wi-Fi profiles matching `point` and `adapter` (0 if none).
 #[must_use]
 pub fn recent_timestamp(point: &AccessPoint, adapter: &Device, connections: &[Profile]) -> i64 {
@@ -174,21 +126,6 @@ fn save_default_interface(iface: &str) -> Result<(), String> {
     let mut cfg = neodesk_core::config::load(&path).unwrap_or_default();
     iface.clone_into(&mut cfg.network.default_wifi_interface);
     neodesk_core::config::write(&cfg, &path).map_err(|e| e.to_string())
-}
-
-/// Read a PSK or WEP passphrase out of a `GetSecrets` response map.
-#[must_use]
-pub fn extract_secret(secrets: &nm::Settings) -> Option<String> {
-    let sec = secrets.get("802-11-wireless-security")?;
-    for key in ["psk", "wep-key0", "password"] {
-        if let Some(val) = sec.get(key) {
-            let text = dbus::value_string(val);
-            if !text.is_empty() {
-                return Some(text);
-            }
-        }
-    }
-    None
 }
 
 /// Append a Wi-Fi interface selector row to `card` when more than one Wi-Fi adapter is present.
@@ -770,11 +707,6 @@ impl NetworkFlyout {
             .into_iter()
             .map(|(label, action)| Other { order: OTHER_PROFILES, label, action })
             .collect();
-        others.push(if wifi_on {
-            Other { order: 6.0, label: "Turn Wi-Fi off".into(), action: self.act(|f| f.set_wifi(false)) }
-        } else {
-            Other { order: 0.0, label: "Turn Wi-Fi on".into(), action: self.act(|f| f.set_wifi(true)) }
-        });
         if !networking_on {
             // turning networking off would cut every connection, VPN included: not offered
             others.push(Other {
@@ -783,16 +715,6 @@ impl NetworkFlyout {
                 action: self.act(NetworkFlyout::networking_on),
             });
         }
-        others.push(Other {
-            order: 4.0,
-            label: "Network settings…".into(),
-            action: Rc::new(|| frame::open_settings("network")),
-        });
-        others.push(Other {
-            order: 5.0,
-            label: "Forget a saved connection…".into(),
-            action: self.act(NetworkFlyout::forget),
-        });
         if wifi_on {
             others.push(Other {
                 order: 1.0,
@@ -821,12 +743,6 @@ impl NetworkFlyout {
                 action: self.act(move |f| f.toggle_monitor(&iface, !in_monitor)),
             });
         }
-        let saved = connections.to_vec();
-        others.push(Other {
-            order: 3.0,
-            label: "Saved connections…".into(),
-            action: self.act(move |f| f.saved(&saved, modems)),
-        });
         let connectivity = client.connectivity();
         let no_internet = connectivity == nm::CONNECTIVITY_PORTAL || connectivity == nm::CONNECTIVITY_LIMITED;
         // NeoDesk's own captive-portal handling (it replaced captive-portal-helper, which wifi-menu still started)
@@ -1304,55 +1220,6 @@ impl NetworkFlyout {
         let menu = Menu::new(NAME, self.0.anchor.clone(), MenuSpec::new(title, "", &COLUMNS, vec![section]));
         self.0.follow_up.replace(Some(menu.clone()));
         menu.open();
-    }
-
-    /// The profiles listed under no heading (Wi-Fi networks, bridges); choosing one activates it, as before.
-    fn saved(&self, connections: &[Profile], modems: bool) {
-        let mut listed = vec![VPN_SETTING, WIREGUARD_SETTING, WIRED_SETTING, BLUETOOTH_SETTING, VLAN_SETTING];
-        if modems {
-            listed.push(GSM_SETTING); // mobile broadband profiles have their own rows only while ModemManager is installed
-        }
-        let saved: Vec<Profile> =
-            connections.iter().filter(|c| !listed.iter().any(|t| c.is_type(t)) && !is_hotspot(c)).cloned().collect();
-        // networkmanager-dmenu listed these as never active, so choosing one always activates it
-        let then: Then = Rc::new(|f: &NetworkFlyout, c: &Profile| f.activate(c, None, None, &c.id()));
-        self.choose("Saved connections", "SAVED CONNECTIONS", &saved, &then);
-    }
-
-    /// Choose a saved profile, confirm, and delete it (never the machine's internal links: see WIRED).
-    fn forget(&self) {
-        let forgettable: Vec<Profile> =
-            self.0.client.connections().into_iter().filter(|c| !self.is_internal(c)).collect();
-        let then: Then = Rc::new(|f: &NetworkFlyout, c: &Profile| f.confirm_delete(c));
-        self.choose("Forget a saved connection", "CHOOSE CONNECTION TO DELETE", &forgettable, &then);
-    }
-
-    fn confirm_delete(&self, connection: &Profile) {
-        let name = unique_names(std::slice::from_ref(connection)).remove(0);
-        let doomed = connection.clone();
-        let items = vec![
-            Item::new(label("No"), Some(Rc::new(|| {}))).key("no"),
-            Item::new(label("Yes"), Some(self.act(move |f| f.delete(&doomed)))).key("yes"),
-        ];
-        let section = Section { title: format!("DELETE '{}'?", name.to_uppercase()), headers: None, items };
-        let menu = Menu::new(
-            NAME,
-            self.0.anchor.clone(),
-            MenuSpec::new(&format!("Delete '{name}'?"), "", &COLUMNS, vec![section]),
-        );
-        self.0.follow_up.replace(Some(menu.clone()));
-        menu.open();
-    }
-
-    fn delete(&self, connection: &Profile) {
-        let (flyout, path, name) = (self.clone(), connection.path.clone(), connection.id());
-        dbus::spawn(async move {
-            let result: Result<(), CallError> = flyout.0.client.delete(&path).await;
-            match result {
-                Err(err) => flyout.say(&format!("Problem deleting {name}: {}", err.message), "", true),
-                Ok(()) => flyout.say(&format!("Deleted {name}"), "", false),
-            }
-        });
     }
 }
 

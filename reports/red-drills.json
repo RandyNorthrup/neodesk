@@ -6150,7 +6150,7 @@
     "bar-wifi-monitor-detection": {
       "name": "bar-wifi-monitor-detection",
       "claim": "monitor mode capability detection checks * monitor under Supported interface modes",
-      "path": "crates/neodesk-bar/src/flyouts/network.rs",
+      "path": "crates/neodesk-services/src/nm.rs",
       "command": [
         "/usr/bin/cargo",
         "test",
@@ -6162,14 +6162,14 @@
       ],
       "expected": "monitor_mode_detection_parses_iw_and_sysfs",
       "baseline_exit": 0,
-      "mutated_sha256": "baa6e8140fe1e01a51a87aacbb586678a9831ae0298c8136f7ea1f481e3d9d40",
+      "mutated_sha256": "f1fa6b9f4ced97145377dc1f6b162f66e9bd3d90cea658c5e35821f8362049d7",
       "mutated_exit": 101,
       "observed": "monitor_mode_detection_parses_iw_and_sysfs",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 4.7,
-      "source_revision": "e878d50765119954b3736a6e6c2ab88e3ce829b4+uncommitted"
+      "seconds": 24.8,
+      "source_revision": "0c17ad6cb27478460defaf12c5b54083a0e1b7e1+uncommitted"
     },
     "bar-wifi-autoconnect-option": {
       "name": "bar-wifi-autoconnect-option",
@@ -6194,6 +6194,78 @@
       "ok": true,
       "seconds": 4.7,
       "source_revision": "e878d50765119954b3736a6e6c2ab88e3ce829b4+uncommitted"
+    },
+    "settings-bar-page-validation": {
+      "name": "settings-bar-page-validation",
+      "claim": "Settings > Bar rejects invalid preview background hex colours",
+      "path": "crates/neodesk-shell/src/settings/personal/pages/bar.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "settings::personal::pages::bar::tests"
+      ],
+      "expected": "bar_settings_round_trip_and_reject_bad_colours",
+      "baseline_exit": 0,
+      "mutated_sha256": "657192aa3f7c580f3ed1b9dc2658f740e7fecb8f7b12baa7313c9dcabd91b3a8",
+      "mutated_exit": 101,
+      "observed": "bar_settings_round_trip_and_reject_bad_colours",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 54.1,
+      "source_revision": "0c17ad6cb27478460defaf12c5b54083a0e1b7e1+uncommitted"
+    },
+    "settings-screenshots-page-sound": {
+      "name": "settings-screenshots-page-sound",
+      "claim": "Settings > Screenshots persists recording sound choices in [screenshots] sound",
+      "path": "crates/neodesk-shell/src/settings/personal/pages/screenshots.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "settings::personal::pages::screenshots::tests"
+      ],
+      "expected": "recording_sound_round_trips_through_config",
+      "baseline_exit": 0,
+      "mutated_sha256": "241916e99efe63ba87ce3e6d9924df0cfc5504c6df671cee8fba194af4ce8457",
+      "mutated_exit": 101,
+      "observed": "recording_sound_round_trips_through_config",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 15.3,
+      "source_revision": "0c17ad6cb27478460defaf12c5b54083a0e1b7e1+uncommitted"
+    },
+    "settings-network-wifi-adapters": {
+      "name": "settings-network-wifi-adapters",
+      "claim": "Settings > Network lists only monitor-capable Wi-Fi adapters under Monitor mode",
+      "path": "crates/neodesk-shell/src/settings/connected/pages/network.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "settings::connected::pages::network::tests"
+      ],
+      "expected": "wifi_adapters_default_interface_monitor_mode_and_password_copy",
+      "baseline_exit": 0,
+      "mutated_sha256": "2f4912daa14250aef5eca78c4fe27fe75a889052e94a29e7b77764c42e7cb56c",
+      "mutated_exit": 101,
+      "observed": "wifi_adapters_default_interface_monitor_mode_and_password_copy",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.6,
+      "source_revision": "0c17ad6cb27478460defaf12c5b54083a0e1b7e1+uncommitted"
     }
   }
 }

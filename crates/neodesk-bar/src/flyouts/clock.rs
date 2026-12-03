@@ -56,9 +56,6 @@ const GLOW: (f64, f64, f64) = (0.72, 0.43, 0.47);
 const GLOW_PASSES: [(f64, f64); 3] = [(1.6, 0.06), (1.0, 0.10), (0.5, 0.16)];
 const DISPLAY_TOP: f64 = 10.0;
 const DISPLAY_PAD: f64 = 20.0;
-const ZONE_WIDTH_CHARS: i32 = 1;
-const ERROR_WIDTH_CHARS: i32 = 44;
-const TRANSITION_MS: u32 = 160;
 const CSS: &str = "
 window.dropdown .face { background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015) 55%,
                                     rgba(0, 0, 0, 0.18));
@@ -429,7 +426,6 @@ fn install_css(display: &gdk::Display) {
 
 struct Widgets {
     panel: gtk4::Box,
-    stack: gtk4::Stack,
     display: gtk4::DrawingArea,
     am: gtk4::Label,
     pm: gtk4::Label,
@@ -438,21 +434,6 @@ struct Widgets {
     month_label: gtk4::Label,
     today_button: gtk4::Button,
     day_buttons: Vec<gtk4::Button>,
-    auto_switch: gtk4::Switch,
-    auto_detail: gtk4::Label,
-    zone_button: gtk4::Button,
-    zone_detail: gtk4::Label,
-    manual: gtk4::Box,
-    manual_date: gtk4::Label,
-    hour_spin: gtk4::SpinButton,
-    minute_spin: gtk4::SpinButton,
-    am_toggle: gtk4::ToggleButton,
-    pm_toggle: gtk4::ToggleButton,
-    set_button: gtk4::Button,
-    error_label: gtk4::Label,
-    zone_search: gtk4::SearchEntry,
-    zone_list: gtk4::ListBox,
-    back_button: gtk4::Button,
     prev_button: gtk4::Button,
     next_button: gtk4::Button,
     settings_button: gtk4::Button,
@@ -466,13 +447,10 @@ struct Inner {
     month: Cell<i32>,
     selected: Cell<Day>,
     today: Cell<Day>,
-    /// Set while the switch is moved to match timedated (not a change of the owner's).
-    updating: Cell<bool>,
     tick: RefCell<Option<glib::SourceId>>,
     shown: RefCell<(String, String, String, String)>,
     /// The day each calendar button shows, in the buttons' order.
     days: RefCell<Vec<Day>>,
-    zone_rows: RefCell<Vec<(gtk4::ListBoxRow, String, String)>>,
     listener: Cell<Option<u64>>,
     widgets: Widgets,
 }
@@ -495,11 +473,9 @@ impl ClockFlyout {
             month: Cell::new(today.month),
             selected: Cell::new(today),
             today: Cell::new(today),
-            updating: Cell::new(false),
             tick: RefCell::new(None),
             shown: RefCell::new(moment.as_ref().map_or_default(clock_text)),
             days: RefCell::new(Vec::new()),
-            zone_rows: RefCell::new(Vec::new()),
             listener: Cell::new(None),
             widgets,
             now,
@@ -555,23 +531,6 @@ impl ClockFlyout {
             calendar.add_controller(scroll);
         }
         let weak = self.weak();
-        w.auto_switch.connect_active_notify(move |switch| Self::with(&weak, |f| f.auto_toggled(switch)));
-        let weak = self.weak();
-        w.zone_button.connect_clicked(move |_| Self::with(&weak, ClockFlyout::open_zones));
-        let weak = self.weak();
-        w.set_button.connect_clicked(move |_| Self::with(&weak, ClockFlyout::set_time));
-        let weak = self.weak();
-        w.zone_list
-            .set_filter_func(move |row| weak.upgrade().is_some_and(|inner| ClockFlyout(inner).zone_visible(row)));
-        let weak = self.weak();
-        w.zone_search.connect_search_changed(move |_| Self::with(&weak, ClockFlyout::search_changed));
-        let weak = self.weak();
-        w.zone_search.connect_activate(move |_| Self::with(&weak, |f| f.choose_zone(f.selected_or_first())));
-        let weak = self.weak();
-        w.zone_list.connect_row_activated(move |_, row| Self::with(&weak, |f| f.choose_zone(Some(row.clone()))));
-        let weak = self.weak();
-        w.back_button.connect_clicked(move |_| Self::with(&weak, ClockFlyout::close_zones));
-        let weak = self.weak();
         w.settings_button.connect_clicked(move |_| {
             Self::with(&weak, ClockFlyout::close);
             frame::open_settings("datetime");
@@ -609,11 +568,9 @@ impl ClockFlyout {
             install_css(&display);
         }
         self.render_calendar();
-        self.manual_sync_date();
-        self.manual_fill_now();
-        self.show_state();
+        self.redraw();
         let weak = self.weak();
-        let key = self.0.source.listeners().add(Rc::new(move || Self::with(&weak, ClockFlyout::show_state)));
+        let key = self.0.source.listeners().add(Rc::new(move || Self::with(&weak, ClockFlyout::redraw)));
         self.0.listener.set(Some(key));
         self.0.source.refresh();
         self.tick();
@@ -726,7 +683,6 @@ impl ClockFlyout {
         self.0.month.set(today.month);
         self.0.selected.set(today);
         self.render_calendar();
-        self.manual_sync_date();
     }
 
     fn pick_day(&self, button: &gtk4::Button) {
@@ -738,211 +694,12 @@ impl ClockFlyout {
             self.0.month.set(picked.month);
         }
         self.render_calendar();
-        self.manual_sync_date();
-    }
-
-    // Time & date -------------------------------------------------------------------------------------------------
-
-    /// Show what timedated reports (or "Checking…" until it has answered).
-    fn show_state(&self) {
-        let w = &self.0.widgets;
-        let state = self.0.source.state();
-        let Some(state) = state else {
-            w.auto_switch.set_sensitive(false);
-            w.auto_detail.set_label("Checking…");
-            w.manual.set_visible(false);
-            self.redraw();
-            return;
-        };
-        self.0.updating.set(true);
-        w.auto_switch.set_active(state.ntp);
-        self.0.updating.set(false);
-        w.auto_switch.set_sensitive(state.can_ntp);
-        let detail = if !state.can_ntp {
-            "No time sync service installed"
-        } else if state.ntp {
-            if state.synced { "Synced with a time server" } else { "Waiting for a time server…" }
-        } else {
-            "Off: the time is set by hand below"
-        };
-        w.auto_detail.set_label(detail);
-        w.zone_detail.set_label(&zone_text(&state.timezone));
-        w.manual.set_visible(!state.ntp);
-        self.redraw();
-    }
-
-    /// Show a change's error under the settings (nothing: hide it).
-    fn show_error(&self, message: &str) {
-        let text = if message.is_empty() { String::new() } else { timedatectl_error(message) };
-        self.0.widgets.error_label.set_label(&text);
-        self.0.widgets.error_label.set_visible(!text.is_empty());
-    }
-
-    fn done(&self) -> timedate::Done {
-        let weak = self.weak();
-        Box::new(move |message| {
-            Self::with(&weak, |f| {
-                if f.is_open() {
-                    f.show_error(&message);
-                }
-            });
-        })
-    }
-
-    fn auto_toggled(&self, switch: &gtk4::Switch) {
-        if self.0.updating.get() {
-            return;
-        }
-        if !switch.is_active() {
-            self.manual_fill_now();
-        }
-        self.show_error("");
-        self.0.source.set_ntp(switch.is_active(), self.done());
-    }
-
-    fn manual_sync_date(&self) {
-        self.0.widgets.manual_date.set_label(&format!("Date: {}", long_date(self.0.selected.get())));
-    }
-
-    fn manual_fill_now(&self) {
-        let w = &self.0.widgets;
-        let Some(now) = (self.0.now)() else { return };
-        let hour: f64 = now.format("%I").ok().and_then(|h| h.parse().ok()).unwrap_or(12.0);
-        w.hour_spin.set_value(hour);
-        w.minute_spin.set_value(f64::from(now.minute()));
-        if now.hour() >= NOON { w.pm_toggle.set_active(true) } else { w.am_toggle.set_active(true) }
-    }
-
-    /// Set the clock to the selected day at the time entered.
-    #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
-    fn set_time(&self) {
-        let w = &self.0.widgets;
-        let hour = (w.hour_spin.value() as i32).rem_euclid(NOON) + if w.pm_toggle.is_active() { NOON } else { 0 };
-        let day = self.0.selected.get();
-        let Some(zone) = local_zone_now().map(|now| now.timezone()) else { return };
-        // a naive moment is local time, as timedatectl reads it
-        let moment = glib::DateTime::new(&zone, day.year, day.month, day.day, hour, w.minute_spin.value() as i32, 0.0);
-        self.show_error("");
-        if let Ok(moment) = moment {
-            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
-            self.0.source.set_time(moment.to_unix() as f64, self.done());
-        }
-    }
-
-    // The time zone page ------------------------------------------------------------------------------------------
-
-    fn open_zones(&self) {
-        if !self.0.zone_rows.borrow().is_empty() {
-            self.show_zones();
-            return;
-        }
-        let weak = self.weak();
-        self.0.source.zones(Box::new(move |zones| {
-            Self::with(&weak, |f| {
-                if !f.is_open() {
-                    return;
-                }
-                let zones = if zones.is_empty() { available_zones() } else { zones };
-                f.fill_zones(&zones);
-                f.show_zones();
-            });
-        }));
-    }
-
-    fn fill_zones(&self, zones: &[String]) {
-        let now = glib::DateTime::now_utc().ok();
-        let current = self.zone();
-        for zone in zones {
-            let (abbrev, offset) = zone_offset(zone, now.as_ref());
-            let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-            let mark = text_label(if *zone == current { "✓" } else { "" }, &["mark"], 0.0);
-            mark.set_width_chars(ZONE_WIDTH_CHARS);
-            row_box.append(&mark);
-            let names = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).hexpand(true).build();
-            names.append(&text_label(&zone_city(zone), &["setting-label"], 0.0));
-            let region = zone.rsplit_once('/').map_or_default(|(r, _)| r.replace('_', " "));
-            names.append(&text_label(&region, &["setting-detail"], 0.0));
-            row_box.append(&names);
-            row_box.append(&text_label(format!("{abbrev}  {offset}").trim(), &["setting-detail"], 1.0));
-            let row = gtk4::ListBoxRow::builder().child(&row_box).build();
-            let search = format!("{zone} {} {abbrev} {offset}", zone_city(zone)).to_lowercase().replace('_', " ");
-            self.0.zone_rows.borrow_mut().push((row.clone(), zone.clone(), search));
-            self.0.widgets.zone_list.append(&row);
-        }
-    }
-
-    fn show_zones(&self) {
-        let w = &self.0.widgets;
-        w.zone_search.set_text("");
-        w.stack.set_visible_child_name("zones");
-        let zone = self.zone();
-        let current = self.0.zone_rows.borrow().iter().find(|(_, z, _)| *z == zone).map(|(r, _, _)| r.clone());
-        if let Some(current) = current {
-            w.zone_list.select_row(Some(&current));
-            glib::idle_add_local_once(move || {
-                current.grab_focus();
-            });
-        }
-        w.zone_search.grab_focus();
-    }
-
-    fn close_zones(&self) {
-        self.0.widgets.stack.set_visible_child_name("main");
-        self.0.widgets.zone_button.grab_focus();
-    }
-
-    fn choose_zone(&self, row: Option<gtk4::ListBoxRow>) {
-        let Some(row) = row else { return };
-        let zone = self.0.zone_rows.borrow().iter().find(|(r, _, _)| *r == row).map(|(_, z, _)| z.clone());
-        let Some(zone) = zone else { return };
-        self.close_zones();
-        self.0.zone_rows.borrow_mut().clear();
-        self.0.widgets.zone_list.remove_all(); // rebuilt next time with the new check mark
-        self.show_error("");
-        self.0.source.set_timezone(&zone, self.done());
-    }
-
-    fn zone_visible(&self, row: &gtk4::ListBoxRow) -> bool {
-        let query = self.0.widgets.zone_search.text().to_lowercase();
-        self.0
-            .zone_rows
-            .borrow()
-            .iter()
-            .find(|(r, _, _)| r == row)
-            .is_some_and(|(_, _, search)| search.contains(&query))
-    }
-
-    fn first_visible(&self) -> Option<gtk4::ListBoxRow> {
-        self.0.zone_rows.borrow().iter().map(|(r, _, _)| r.clone()).find(WidgetExt::is_child_visible)
-    }
-
-    fn selected_or_first(&self) -> Option<gtk4::ListBoxRow> {
-        self.0.widgets.zone_list.selected_row().or_else(|| self.first_visible())
-    }
-
-    fn search_changed(&self) {
-        self.0.widgets.zone_list.invalidate_filter();
-        self.0.widgets.zone_list.select_row(self.first_visible().as_ref());
     }
 
     // Keys --------------------------------------------------------------------------------------------------------
 
-    /// Page Up/Down and Home on the calendar; Esc and the arrows on the time zone page.
+    /// Page Up/Down and Home on the calendar.
     fn on_key(&self, keyval: gdk::Key) -> bool {
-        let w = &self.0.widgets;
-        if w.stack.visible_child_name().as_deref() == Some("zones") {
-            if keyval == gdk::Key::Escape {
-                self.close_zones();
-                return true;
-            }
-            if matches!(keyval, gdk::Key::Down | gdk::Key::Up) && w.zone_search.has_focus() {
-                if let Some(row) = self.selected_or_first() {
-                    row.grab_focus();
-                }
-                return true;
-            }
-            return false;
-        }
         match keyval {
             gdk::Key::Page_Up => self.shift_month(-1),
             gdk::Key::Page_Down => self.shift_month(1),
@@ -952,49 +709,14 @@ impl ClockFlyout {
         true
     }
 
-    /// The stack's visible page ("main" or "zones").
-    #[must_use]
-    pub fn page(&self) -> String {
-        self.0.widgets.stack.visible_child_name().map_or_default(|s| s.to_string())
-    }
-
-    /// Click a button of the flyout by its label (for showing fixed states: "Today", "Change…", "›").
+    /// Click a button of the flyout by its label (for showing fixed states: "Today", "›", "‹").
     pub fn click(&self, label: &str) {
         let w = &self.0.widgets;
-        let buttons = [&w.today_button, &w.zone_button, &w.prev_button, &w.next_button, &w.set_button, &w.back_button];
+        let buttons = [&w.today_button, &w.prev_button, &w.next_button];
         if let Some(button) = buttons.into_iter().find(|b| b.label().as_deref() == Some(label)) {
             button.emit_clicked();
         }
     }
-
-    /// Turn automatic time off as a click on its switch does (for showing fixed states).
-    pub fn switch_off(&self) {
-        self.0.widgets.auto_switch.set_active(false);
-    }
-}
-
-/// The time zones Python's zoneinfo knows, when timedated lists none (every zone file under /usr/share/zoneinfo).
-fn available_zones() -> Vec<String> {
-    let root = std::path::Path::new("/usr/share/zoneinfo");
-    let mut found = Vec::new();
-    let mut folders = vec![root.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if let Ok(relative) = path.strip_prefix(root) {
-                let name = relative.to_string_lossy().into_owned();
-                let is_zone = std::fs::read(&path).is_ok_and(|bytes| bytes.starts_with(b"TZif"));
-                if is_zone && !name.starts_with("posix/") && !name.starts_with("right/") && name != "localtime" {
-                    found.push(name);
-                }
-            }
-        }
-    }
-    found.sort();
-    found
 }
 
 struct Face {
@@ -1076,128 +798,6 @@ fn build_calendar(page: &gtk4::Box) -> Calendar {
     Calendar { month_label, today_button, prev_button, next_button, day_buttons }
 }
 
-struct Settings {
-    auto_switch: gtk4::Switch,
-    auto_detail: gtk4::Label,
-    zone_button: gtk4::Button,
-    zone_detail: gtk4::Label,
-    manual: gtk4::Box,
-    manual_date: gtk4::Label,
-    hour_spin: gtk4::SpinButton,
-    minute_spin: gtk4::SpinButton,
-    am_toggle: gtk4::ToggleButton,
-    pm_toggle: gtk4::ToggleButton,
-    set_button: gtk4::Button,
-    error_label: gtk4::Label,
-}
-
-/// One setting: its title and detail, and its control at the end.
-fn setting_row(settings: &gtk4::Box, title: &str, widget: &gtk4::Widget) -> gtk4::Label {
-    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-    row.add_css_class("setting");
-    let text =
-        gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).hexpand(true).valign(gtk4::Align::Center).build();
-    let detail = text_label("", &["setting-detail"], 0.0);
-    text.append(&text_label(title, &["setting-label"], 0.0));
-    text.append(&detail);
-    row.append(&text);
-    widget.set_valign(gtk4::Align::Center);
-    row.append(widget);
-    settings.append(&row);
-    detail
-}
-
-/// The manual time: hour, minutes, AM/PM and Set.
-fn build_time_row(
-    manual: &gtk4::Box,
-) -> (gtk4::SpinButton, gtk4::SpinButton, gtk4::ToggleButton, gtk4::ToggleButton, gtk4::Button) {
-    let time_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-    let hour_spin = gtk4::SpinButton::with_range(1.0, 12.0, 1.0);
-    let minute_spin = gtk4::SpinButton::with_range(0.0, 59.0, 1.0);
-    minute_spin.connect_output(|spin| {
-        #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
-        spin.set_text(&format!("{:02}", spin.value() as i64));
-        glib::Propagation::Stop
-    });
-    for spin in [&hour_spin, &minute_spin] {
-        spin.set_wrap(true);
-        spin.set_numeric(true);
-        spin.set_width_chars(2);
-    }
-    let (am_toggle, pm_toggle) = (gtk4::ToggleButton::with_label("AM"), gtk4::ToggleButton::with_label("PM"));
-    pm_toggle.set_group(Some(&am_toggle));
-    let set_button = gtk4::Button::with_label("Set");
-    am_toggle.add_css_class("pill");
-    pm_toggle.add_css_class("pill");
-    set_button.add_css_class("pill");
-    set_button.add_css_class("primary");
-    time_row.append(&hour_spin);
-    time_row.append(&text_label(":", &["setting-label"], 0.0));
-    time_row.append(&minute_spin);
-    time_row.append(&am_toggle);
-    time_row.append(&pm_toggle);
-    time_row.append(&gtk4::Box::builder().hexpand(true).build());
-    time_row.append(&set_button);
-    manual.append(&time_row);
-    (hour_spin, minute_spin, am_toggle, pm_toggle, set_button)
-}
-
-/// TIME & DATE: automatic time, the time zone, the manual time and the error line.
-fn build_settings(page: &gtk4::Box) -> Settings {
-    let settings = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    settings.append(&text_label("TIME & DATE", &["section"], 0.0));
-    let auto_switch = gtk4::Switch::new();
-    let auto_detail = setting_row(&settings, "Set time automatically", auto_switch.upcast_ref());
-    let zone_button = gtk4::Button::with_label("Change…");
-    zone_button.add_css_class("pill");
-    let zone_detail = setting_row(&settings, "Time zone", zone_button.upcast_ref());
-    let manual = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-    manual.add_css_class("setting");
-    let manual_date = text_label("", &["setting-label"], 0.0);
-    manual.append(&manual_date);
-    manual.append(&text_label("Pick the day on the calendar, then the time", &["setting-detail"], 0.0));
-    let (hour_spin, minute_spin, am_toggle, pm_toggle, set_button) = build_time_row(&manual);
-    settings.append(&manual);
-    let error_label = text_label("", &["error"], 0.0);
-    error_label.set_wrap(true);
-    error_label.set_max_width_chars(ERROR_WIDTH_CHARS);
-    error_label.set_visible(false);
-    settings.append(&error_label);
-    page.append(&settings);
-    Settings {
-        auto_switch,
-        auto_detail,
-        zone_button,
-        zone_detail,
-        manual,
-        manual_date,
-        hour_spin,
-        minute_spin,
-        am_toggle,
-        pm_toggle,
-        set_button,
-        error_label,
-    }
-}
-
-/// The time zone page: back, search and the list.
-fn build_zones_page() -> (gtk4::Box, gtk4::Button, gtk4::SearchEntry, gtk4::ListBox) {
-    let page = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-    let head = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-    let back_button = gtk4::Button::with_label(PREVIOUS);
-    back_button.add_css_class("flat-button");
-    head.append(&back_button);
-    head.append(&text_label("Time zone", &["month"], 0.0));
-    page.append(&head);
-    let zone_search = gtk4::SearchEntry::builder().placeholder_text("Search cities and regions").build();
-    page.append(&zone_search);
-    let zone_list = gtk4::ListBox::builder().selection_mode(gtk4::SelectionMode::Browse).build();
-    let scroller = gtk4::ScrolledWindow::builder().hscrollbar_policy(gtk4::PolicyType::Never).vexpand(true).build();
-    scroller.set_child(Some(&zone_list));
-    page.append(&scroller);
-    (page, back_button, zone_search, zone_list)
-}
-
 fn build_widgets() -> Widgets {
     let panel = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     panel.add_css_class("panel"); // the shared glass style
@@ -1212,36 +812,10 @@ fn build_widgets() -> Widgets {
     header.append(&title);
     header.append(&settings_button);
     panel.append(&header);
-    let stack = gtk4::Stack::builder()
-        .transition_type(gtk4::StackTransitionType::SlideLeftRight)
-        .transition_duration(TRANSITION_MS)
-        .vhomogeneous(true)
-        .hhomogeneous(true)
-        .build();
-    let main_page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    let Face { display, am, pm, date_label, zone_label } = build_face(&main_page);
-    let Calendar { month_label, today_button, prev_button, next_button, day_buttons } = build_calendar(&main_page);
-    let Settings {
-        auto_switch,
-        auto_detail,
-        zone_button,
-        zone_detail,
-        manual,
-        manual_date,
-        hour_spin,
-        minute_spin,
-        am_toggle,
-        pm_toggle,
-        set_button,
-        error_label,
-    } = build_settings(&main_page);
-    stack.add_named(&main_page, Some("main"));
-    let (page, back_button, zone_search, zone_list) = build_zones_page();
-    stack.add_named(&page, Some("zones"));
-    panel.append(&stack);
+    let Face { display, am, pm, date_label, zone_label } = build_face(&panel);
+    let Calendar { month_label, today_button, prev_button, next_button, day_buttons } = build_calendar(&panel);
     Widgets {
         panel,
-        stack,
         display,
         am,
         pm,
@@ -1250,21 +824,6 @@ fn build_widgets() -> Widgets {
         month_label,
         today_button,
         day_buttons,
-        auto_switch,
-        auto_detail,
-        zone_button,
-        zone_detail,
-        manual,
-        manual_date,
-        hour_spin,
-        minute_spin,
-        am_toggle,
-        pm_toggle,
-        set_button,
-        error_label,
-        zone_search,
-        zone_list,
-        back_button,
         prev_button,
         next_button,
         settings_button,

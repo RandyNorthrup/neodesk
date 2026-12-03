@@ -1152,7 +1152,7 @@ DRILLS = [
         "        self.profile_read(profile.as_str()).await;",
         "        let _ = profile;",
         _pytest("tests/ui/test_bar_flyouts_outside_in.py", "-k", "network and native"),
-        r"choosing a new network adds a profile for it and connects: False",
+        r"confirming adds a profile for it and connects: False",
     ),
     Drill(
         "native-bar-conformance",
@@ -3096,7 +3096,7 @@ DRILLS = [
     Drill(
         "bar-wifi-monitor-detection",
         "monitor mode capability detection checks * monitor under Supported interface modes",
-        "crates/neodesk-bar/src/flyouts/network.rs",
+        "crates/neodesk-services/src/nm.rs",
         '                if mode.trim() == "monitor" {',
         '                if mode.trim() == "managed" {',
         (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "flyouts::network::tests"),
@@ -3110,6 +3110,35 @@ DRILLS = [
         '            ("autoconnect".to_owned(), owned(&Value::from(true))),',
         (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "flyouts::network::tests"),
         r"new_profile_with_options_sets_autoconnect_password_and_interface",
+    ),
+    # Milestone B: Settings Bar & Screenshots pages and Network Wi-Fi adapter settings.
+    Drill(
+        "settings-bar-page-validation",
+        "Settings > Bar rejects invalid preview background hex colours",
+        "crates/neodesk-shell/src/settings/personal/pages/bar.rs",
+        "        if !valid_hex_colour(trimmed) {",
+        "        if false && !valid_hex_colour(trimmed) {",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::personal::pages::bar::tests"),
+        r"bar_settings_round_trip_and_reject_bad_colours",
+    ),
+    Drill(
+        "settings-screenshots-page-sound",
+        "Settings > Screenshots persists recording sound choices in [screenshots] sound",
+        "crates/neodesk-shell/src/settings/personal/pages/screenshots.rs",
+        '                        set(move |v: String| p_set.desktop.set_config("screenshots", '
+        '"sound", &ConfigValue::Str(v))),',
+        "                        set(move |_v: String| Ok(())),",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::personal::pages::screenshots::tests"),
+        r"recording_sound_round_trips_through_config",
+    ),
+    Drill(
+        "settings-network-wifi-adapters",
+        "Settings > Network lists only monitor-capable Wi-Fi adapters under Monitor mode",
+        "crates/neodesk-shell/src/settings/connected/pages/network.rs",
+        "            if !adapter.supports_monitor {",
+        "            if false && !adapter.supports_monitor {",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::connected::pages::network::tests"),
+        r"wifi_adapters_default_interface_monitor_mode_and_password_copy",
     ),
 ]
 
