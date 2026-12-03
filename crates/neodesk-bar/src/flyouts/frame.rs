@@ -19,7 +19,7 @@ use gtk4::{gdk, glib, pango};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer};
 use indexmap::IndexMap;
 
-use crate::{layer, theming};
+use crate::{layer, log, theming};
 
 /// Longer names are shortened with an ellipsis.
 pub const NAME_MAX: usize = 28;
@@ -191,25 +191,97 @@ impl Section {
     }
 }
 
+/// A mute toggle button next to a slider (clickable speaker or microphone icon).
+#[derive(Clone)]
+pub struct ControlMute {
+    /// Icon name when unmuted.
+    pub icon: &'static str,
+    /// Icon name when muted.
+    pub muted_icon: &'static str,
+    /// Current muted state.
+    pub muted: bool,
+    /// Underlying unmuted value to snap back to when unmuting.
+    pub restore_value: i64,
+    /// Called with the new muted state when clicked.
+    pub on_toggle: Rc<dyn Fn(bool)>,
+}
+
 /// A live slider above the list (a volume): its change callback gets each new 0-100 value at once.
 #[derive(Clone)]
 pub struct Control {
     /// Its name.
     pub label: String,
-    /// Its value.
+    /// Its displayed value (0 while muted).
     pub value: i64,
     /// Told each new value.
     pub on_change: Rc<dyn Fn(i64)>,
     /// What follows the value ("%").
     pub suffix: String,
+    /// Optional clickable mute button beside the slider.
+    pub mute: Option<ControlMute>,
 }
 
 impl Control {
     /// A slider in percent.
     #[must_use]
     pub fn new(label: &str, value: i64, on_change: Rc<dyn Fn(i64)>) -> Self {
-        Self { label: label.to_owned(), value, on_change, suffix: "%".to_owned() }
+        Self { label: label.to_owned(), value, on_change, suffix: "%".to_owned(), mute: None }
     }
+
+    /// Attach a clickable mute icon button beside the slider.
+    #[must_use]
+    pub fn with_mute(mut self, mute: ControlMute) -> Self {
+        self.mute = Some(mute);
+        self
+    }
+}
+
+/// An on/off switch in a flyout's header bar (Wi-Fi, Bluetooth).
+#[derive(Clone)]
+pub struct HeaderToggle {
+    /// Accessible label (e.g. "Wi-Fi" or "Bluetooth").
+    pub label: String,
+    /// Current on/off state.
+    pub active: bool,
+    /// Whether the switch can be toggled.
+    pub sensitive: bool,
+    /// Called when the user flips the switch.
+    pub on_toggle: Rc<dyn Fn(bool)>,
+}
+
+/// Open NeoDesk Settings on `page` (via the resident shell if running, else by spawning `neodesk settings <page>`).
+pub fn open_settings(page: &str) {
+    let page = page.to_owned();
+    std::thread::spawn(move || {
+        let req = neodesk_core::ipc::Request::new("settings").with("page", page.as_str());
+        let sent = neodesk_core::paths::resolve().is_ok_and(|dirs| {
+            dirs.socket(neodesk_core::ipc::WARM_SOCKET)
+                .is_ok_and(|sock| neodesk_core::ipc::call(&sock, &req, Duration::from_millis(500)).is_ok())
+        });
+        if !sent {
+            let argv = vec!["neodesk".to_owned(), "settings".to_owned(), page];
+            if let Err(err) = neodesk_core::launching::spawn_here(&argv) {
+                log::warn(&format!("could not open Settings: {err}"));
+            }
+        }
+    });
+}
+
+/// A settings gear icon button opening NeoDesk Settings on `page` after running `before_open`.
+#[must_use]
+pub fn settings_button(title: &str, page: &'static str, before_open: Option<Action>) -> gtk4::Button {
+    let button = gtk4::Button::from_icon_name("emblem-system-symbolic");
+    button.add_css_class("icon-button");
+    let label = format!("Open {title} settings");
+    button.set_tooltip_text(Some(&label));
+    button.update_property(&[gtk4::accessible::Property::Label(&label)]);
+    button.connect_clicked(move |_| {
+        if let Some(before) = &before_open {
+            before();
+        }
+        open_settings(page);
+    });
+    button
 }
 
 /// Where the flyout hangs from: the bar item's place on its monitor, in logical pixels.
@@ -534,6 +606,69 @@ impl Flyout {
         OPENED.with(|opened| opened.borrow_mut().push(Rc::downgrade(&self.0)));
     }
 
+    /// Show `card` as a centred frosted-glass overlay over a subtle scrim (matching Settings); Escape or clicking the
+    /// scrim outside `card` dismisses it.
+    pub fn open_centered(&self, card: &gtk4::Widget, on_key: Option<KeyHandler>, focus: Option<&gtk4::Widget>) {
+        if let Some(display) = self.display() {
+            install_css(&display);
+        }
+        let scrim = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        scrim.add_css_class("scrim");
+        let click = gtk4::GestureClick::new();
+        let weak = Rc::downgrade(&self.0);
+        click.connect_pressed(move |_, _, _, _| {
+            if let Some(inner) = weak.upgrade() {
+                Flyout(inner).close(None);
+            }
+        });
+        scrim.add_controller(click);
+        let center = gtk4::Box::builder()
+            .halign(gtk4::Align::Center)
+            .valign(gtk4::Align::Center)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        center.append(card);
+        let stack = gtk4::Overlay::builder().child(&scrim).build();
+        stack.add_overlay(&center);
+        let popup = gtk4::Window::builder().child(&stack).build();
+        popup.add_css_class("dropdown");
+        layer::init(&popup, &self.0.name, Layer::Overlay, KeyboardMode::Exclusive);
+        if let Some(anchor) = &self.0.anchor {
+            layer::set_monitor(&popup, &anchor.monitor);
+        }
+        layer::anchor(&popup, &layer::ALL_EDGES, &[]);
+        layer::cover_everything(&popup);
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_name(Some(KEYS_CONTROLLER));
+        let weak = Rc::downgrade(&self.0);
+        keys.connect_key_pressed(move |_, keyval, _code, state| {
+            let Some(inner) = weak.upgrade() else { return glib::Propagation::Proceed };
+            if on_key.as_ref().is_some_and(|handler| handler(keyval, state)) {
+                return glib::Propagation::Stop;
+            }
+            if keyval == gdk::Key::Escape {
+                Flyout(inner).close(None);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        popup.add_controller(keys);
+        let weak = Rc::downgrade(&self.0);
+        popup.connect_close_request(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Flyout(inner).close(None);
+            }
+            glib::Propagation::Stop
+        });
+        self.0.windows.borrow_mut().push(popup.clone());
+        popup.present();
+        if let Some(focus) = focus {
+            focus.grab_focus();
+        }
+        OPENED.with(|opened| opened.borrow_mut().push(Rc::downgrade(&self.0)));
+    }
+
     /// A transparent layer under the popup over the rest of the output: a click anywhere else closes it.
     ///
     /// It leaves out the bar (it keeps to the space the bar does not reserve, as windows do), so a click on another
@@ -672,6 +807,10 @@ pub struct MenuSpec {
     pub info_title: Option<String>,
     /// Whether it has a search box.
     pub searchable: bool,
+    /// Optional on/off toggle switch in the header bar.
+    pub header_toggle: Option<HeaderToggle>,
+    /// Optional Settings page id opened by a gear icon in the header bar.
+    pub settings_page: Option<&'static str>,
 }
 
 impl MenuSpec {
@@ -689,6 +828,8 @@ impl MenuSpec {
     }
 }
 
+type SliderRow = (Control, gtk4::Scale, gtk4::Label, Option<gtk4::Button>);
+
 struct MenuInner {
     spec: RefCell<MenuSpec>,
     flyout: Flyout,
@@ -696,8 +837,10 @@ struct MenuInner {
     current: RefCell<Vec<Section>>,
     listbox: gtk4::ListBox,
     search: gtk4::SearchEntry,
-    sliders: RefCell<Vec<(Control, gtk4::Scale, gtk4::Label)>>,
+    sliders: RefCell<Vec<SliderRow>>,
     controls: RefCell<Vec<Rc<RefCell<Control>>>>,
+    header_switch: RefCell<Option<gtk4::Switch>>,
+    updating_switch: Cell<bool>,
     info_grid: RefCell<Option<gtk4::Grid>>,
     panel: RefCell<Option<gtk4::Box>>,
 }
@@ -728,6 +871,8 @@ impl Menu {
             search,
             sliders: RefCell::new(Vec::new()),
             controls: RefCell::new(Vec::new()),
+            header_switch: RefCell::new(None),
+            updating_switch: Cell::new(false),
             info_grid: RefCell::new(None),
             panel: RefCell::new(None),
         }));
@@ -757,7 +902,17 @@ impl Menu {
     /// The sliders.
     #[must_use]
     pub fn sliders(&self) -> Vec<gtk4::Scale> {
-        self.0.sliders.borrow().iter().map(|(_, s, _)| s.clone()).collect()
+        self.0.sliders.borrow().iter().map(|(_, s, _, _)| s.clone()).collect()
+    }
+
+    /// Sync the header on/off switch without firing its callback.
+    pub fn set_toggle(&self, active: bool, sensitive: bool) {
+        if let Some(switch) = self.0.header_switch.borrow().as_ref() {
+            self.0.updating_switch.set(true);
+            switch.set_active(active);
+            switch.set_sensitive(sensitive);
+            self.0.updating_switch.set(false);
+        }
     }
 
     /// Whether the menu is on screen.
@@ -802,7 +957,7 @@ impl Menu {
         }
         let controls_held: Vec<Rc<RefCell<Control>>> = self.0.controls.borrow().clone();
         let sliders = self.0.sliders.borrow().clone();
-        for (((_, slider, value_label), control), value) in sliders.iter().zip(&controls_held).zip(controls) {
+        for (((_, slider, value_label, _), control), value) in sliders.iter().zip(&controls_held).zip(controls) {
             #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
             let shown = slider.value().round_ties_even() as i64;
             if slider.has_focus() || shown == *value {
@@ -816,6 +971,41 @@ impl Menu {
             #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             slider.set_value(*value as f64);
             value_label.set_label(&format!("{value}{suffix}"));
+        }
+    }
+
+    /// Update slider values together with their mute states (snapping to 0 when muted and back on unmute).
+    pub fn update_controls(&self, states: &[(i64, Option<(bool, i64)>)]) {
+        let controls_held: Vec<Rc<RefCell<Control>>> = self.0.controls.borrow().clone();
+        let sliders = self.0.sliders.borrow().clone();
+        for (((_, slider, value_label, mute_btn), control), (value, mute_state)) in
+            sliders.iter().zip(&controls_held).zip(states)
+        {
+            let mut held_ref = control.borrow_mut();
+            let held = &mut *held_ref;
+            let mut mute_changed = false;
+            if let (Some(mute), Some((muted, restore))) = (held.mute.as_mut(), *mute_state) {
+                if mute.muted != muted {
+                    mute_changed = true;
+                }
+                mute.muted = muted;
+                if restore > 0 {
+                    mute.restore_value = restore;
+                }
+                if let Some(btn) = mute_btn {
+                    apply_mute_visual(btn, &held.label, mute);
+                }
+            }
+            #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
+            let shown = slider.value().round_ties_even() as i64;
+            let suffix = held.suffix.clone();
+            if (!slider.has_focus() || mute_changed) && shown != *value {
+                held.value = *value;
+                drop(held_ref);
+                #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
+                slider.set_value(*value as f64);
+                value_label.set_label(&format!("{value}{suffix}"));
+            }
         }
     }
 
@@ -1055,11 +1245,44 @@ impl Menu {
             .max_content_height(MAX_LIST_HEIGHT)
             .build();
         scroller.set_child(Some(&self.0.listbox));
-        let heading = gtk4::Label::builder().label(&spec.title).xalign(0.0).build();
+        let heading = gtk4::Label::builder().label(&spec.title).xalign(0.0).hexpand(true).build();
         heading.add_css_class("title");
         let panel = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
         panel.add_css_class("panel");
-        panel.append(&heading);
+        if spec.header_toggle.is_some() || spec.settings_page.is_some() {
+            let bar = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).build();
+            bar.add_css_class("header-bar");
+            bar.append(&heading);
+            if let Some(toggle) = &spec.header_toggle {
+                let switch = gtk4::Switch::builder()
+                    .active(toggle.active)
+                    .sensitive(toggle.sensitive)
+                    .valign(gtk4::Align::Center)
+                    .build();
+                switch.update_property(&[gtk4::accessible::Property::Label(&toggle.label)]);
+                let weak = Rc::downgrade(&self.0);
+                let on_toggle = Rc::clone(&toggle.on_toggle);
+                switch.connect_active_notify(move |sw| {
+                    if weak.upgrade().is_some_and(|inner| !inner.updating_switch.get()) {
+                        on_toggle(sw.is_active());
+                    }
+                });
+                bar.append(&switch);
+                self.0.header_switch.replace(Some(switch));
+            }
+            if let Some(page) = spec.settings_page {
+                let weak = Rc::downgrade(&self.0);
+                let close: Action = Rc::new(move || {
+                    if let Some(inner) = weak.upgrade() {
+                        inner.flyout.close(None);
+                    }
+                });
+                bar.append(&settings_button(&spec.title, page, Some(close)));
+            }
+            panel.append(&bar);
+        } else {
+            panel.append(&heading);
+        }
         if !spec.info.is_empty() {
             self.info(&panel, spec.info_title.as_deref());
         }
@@ -1109,7 +1332,8 @@ impl Menu {
 
     fn controls(&self, panel: &gtk4::Box, spec: &MenuSpec) {
         Self::section_title(panel, spec.controls_title.as_deref());
-        let grid = gtk4::Grid::builder().column_spacing(12).row_spacing(2).build();
+        let grid = gtk4::Grid::builder().column_spacing(10).row_spacing(2).build();
+        let has_mute = spec.controls.iter().any(|c| c.mute.is_some());
         for (index, control) in spec.controls.iter().enumerate() {
             let row = i32::try_from(index).unwrap_or(i32::MAX);
             let name_label = gtk4::Label::builder().label(&control.label).xalign(0.0).build();
@@ -1128,32 +1352,96 @@ impl Menu {
             slider.add_css_class("control");
             slider.update_property(&[gtk4::accessible::Property::Label(&control.label)]);
             let held = Rc::new(RefCell::new(control.clone()));
-            let (moved, shown) = (Rc::clone(&held), value_label.clone());
+            let mute_button = control.mute.as_ref().map(|mute| {
+                let btn = gtk4::Button::from_icon_name(if mute.muted { mute.muted_icon } else { mute.icon });
+                btn.add_css_class("icon-button");
+                apply_mute_visual(&btn, &control.label, mute);
+                let (state, sc, lbl) = (Rc::clone(&held), slider.clone(), value_label.clone());
+                btn.connect_clicked(move |btn| {
+                    let (new_muted, target, suffix, on_toggle) = {
+                        let mut ctrl_ref = state.borrow_mut();
+                        let ctrl = &mut *ctrl_ref;
+                        let Some(m) = ctrl.mute.as_mut() else { return };
+                        let next = !m.muted;
+                        if next && ctrl.value > 0 {
+                            m.restore_value = ctrl.value;
+                        }
+                        m.muted = next;
+                        let snapped = if next { 0 } else { m.restore_value };
+                        ctrl.value = snapped;
+                        apply_mute_visual(btn, &ctrl.label, m);
+                        (next, snapped, ctrl.suffix.clone(), Rc::clone(&m.on_toggle))
+                    };
+                    #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
+                    sc.set_value(target as f64);
+                    lbl.set_label(&format!("{target}{suffix}"));
+                    on_toggle(new_muted);
+                });
+                btn
+            });
+            let (moved, shown, mbtn) = (Rc::clone(&held), value_label.clone(), mute_button.clone());
             slider.connect_value_changed(move |slider| {
                 #[allow(clippy::cast_possible_truncation)]
                 // rounded on purpose, as the Python did
                 let value = slider.value().round_ties_even() as i64;
-                let (on_change, suffix) = {
-                    let mut control = moved.borrow_mut();
-                    if value == control.value {
-                        return; // set by update(), not by the person dragging
+                let (on_change, suffix, unmute) = {
+                    let mut ctrl_ref = moved.borrow_mut();
+                    let ctrl = &mut *ctrl_ref;
+                    if value == ctrl.value {
+                        return; // set by update() or mute snap, not by the person dragging
                     }
-                    control.value = value;
-                    (Rc::clone(&control.on_change), control.suffix.clone())
+                    ctrl.value = value;
+                    let mut unmute = None;
+                    if let Some(m) = ctrl.mute.as_mut() {
+                        if value > 0 {
+                            m.restore_value = value;
+                        }
+                        if m.muted && value > 0 {
+                            m.muted = false;
+                            if let Some(btn) = &mbtn {
+                                apply_mute_visual(btn, &ctrl.label, m);
+                            }
+                            unmute = Some(Rc::clone(&m.on_toggle));
+                        }
+                    }
+                    (Rc::clone(&ctrl.on_change), ctrl.suffix.clone(), unmute)
                 };
                 shown.set_label(&format!("{value}{suffix}"));
+                if let Some(unmute) = unmute {
+                    unmute(false);
+                }
                 on_change(value);
             });
-            grid.attach(&name_label, 0, row, 1, 1);
-            grid.attach(&slider, 1, row, 1, 1);
-            grid.attach(&value_label, 2, row, 1, 1);
-            self.0.sliders.borrow_mut().push((control.clone(), slider, value_label));
+            let mut col = 0;
+            grid.attach(&name_label, col, row, 1, 1);
+            col += 1;
+            if has_mute {
+                if let Some(btn) = &mute_button {
+                    grid.attach(btn, col, row, 1, 1);
+                }
+                col += 1;
+            }
+            grid.attach(&slider, col, row, 1, 1);
+            grid.attach(&value_label, col + 1, row, 1, 1);
+            self.0.sliders.borrow_mut().push((control.clone(), slider, value_label, mute_button));
             self.0.controls.borrow_mut().push(held);
         }
         grid.add_css_class("control");
         grid.set_margin_bottom(8);
         panel.append(&grid);
     }
+}
+
+fn apply_mute_visual(btn: &gtk4::Button, control_label: &str, mute: &ControlMute) {
+    btn.set_icon_name(if mute.muted { mute.muted_icon } else { mute.icon });
+    if mute.muted {
+        btn.add_css_class("muted");
+    } else {
+        btn.remove_css_class("muted");
+    }
+    let tip = format!("{} {control_label}", if mute.muted { "Unmute" } else { "Mute" });
+    btn.set_tooltip_text(Some(&tip));
+    btn.update_property(&[gtk4::accessible::Property::Label(&tip)]);
 }
 
 #[cfg(test)]

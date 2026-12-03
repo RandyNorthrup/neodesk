@@ -420,6 +420,8 @@ section! {
     NetworkConfig = "network" {
         open_login_pages: bool = true, Kind::Bool,
             "Open a network's sign-in page when it needs one (hotel, cafe Wi-Fi)";
+        default_wifi_interface: String = String::new(), Kind::Str(None),
+            "Default Wi-Fi interface when more than one is present (empty: automatic)";
     }
 }
 

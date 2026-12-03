@@ -4,8 +4,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use neodesk_core::config::Value as ConfigValue;
+
 use crate::settings::connected::backends::ipaddr::{IPV4, IPV6};
 use crate::settings::connected::backends::network::{Details, IpConfig, ManualIp, NetworkService, PORTAL_PAGE};
+use crate::settings::context::Desktop;
 use crate::settings::controls::build::{NOTHING_HERE, action, choice, info, rows, text, toggle};
 use crate::settings::controls::{Options, PageSpec, Res, Row, RowAction, Section, SettingError, get, options, set};
 
@@ -74,6 +77,7 @@ pub fn format_fixed(manual: Option<&ManualIp>) -> String {
 pub struct NetworkPage {
     backend: Option<Rc<dyn NetworkService>>,
     open: Opener,
+    desktop: Option<Rc<Desktop>>,
     selected: RefCell<String>,
     hidden_ssid: RefCell<String>,
 }
@@ -82,7 +86,25 @@ impl NetworkPage {
     /// Bind the page; `open` opens the login page.
     #[must_use]
     pub fn new(backend: Option<Rc<dyn NetworkService>>, open: Opener) -> Rc<Self> {
-        Rc::new(Self { backend, open, selected: RefCell::new(String::new()), hidden_ssid: RefCell::new(String::new()) })
+        Rc::new(Self {
+            backend,
+            open,
+            desktop: None,
+            selected: RefCell::new(String::new()),
+            hidden_ssid: RefCell::new(String::new()),
+        })
+    }
+
+    /// Bind the page with `desktop` so `[network] default_wifi_interface` can be read and saved.
+    #[must_use]
+    pub fn with_desktop(backend: Option<Rc<dyn NetworkService>>, open: Opener, desktop: Rc<Desktop>) -> Rc<Self> {
+        Rc::new(Self {
+            backend,
+            open,
+            desktop: Some(desktop),
+            selected: RefCell::new(String::new()),
+            hidden_ssid: RefCell::new(String::new()),
+        })
     }
 
     /// The backend (the full page is only built when it exists).
@@ -248,6 +270,82 @@ impl NetworkPage {
         Ok(())
     }
 
+    /// Options for `[network] default_wifi_interface`: Automatic plus every Wi-Fi adapter.
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn wifi_interface_options(&self) -> Res<Options> {
+        let mut found = options(&[("", "Automatic")]);
+        for adapter in self.service()?.wifi_adapters() {
+            found.push((adapter.interface.clone(), adapter.interface));
+        }
+        let current = self.default_wifi_interface()?;
+        if !current.is_empty() && !found.iter().any(|(v, _)| *v == current) {
+            found.push((current.clone(), format!("{current} (disconnected)")));
+        }
+        Ok(found)
+    }
+
+    /// Read `[network] default_wifi_interface` (empty when unset or no desktop config).
+    ///
+    /// # Errors
+    /// The config file is invalid.
+    pub fn default_wifi_interface(&self) -> Res<String> {
+        match &self.desktop {
+            Some(desktop) => Ok(desktop.load()?.network.default_wifi_interface),
+            None => Ok(String::new()),
+        }
+    }
+
+    /// Save `[network] default_wifi_interface`.
+    ///
+    /// # Errors
+    /// The config file cannot be saved.
+    pub fn set_default_wifi_interface(&self, iface: &str) -> Res<()> {
+        let Some(desktop) = &self.desktop else {
+            return Ok(());
+        };
+        desktop.set_config("network", "default_wifi_interface", &ConfigValue::Str(iface.to_owned()))
+    }
+
+    /// Monitor-mode rows for Wi-Fi adapters that support 802.11 monitor mode.
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn monitor_rows(&self) -> Res<Vec<Row>> {
+        let service = self.service()?;
+        let mut found = Vec::new();
+        for adapter in service.wifi_adapters() {
+            if !adapter.supports_monitor {
+                continue;
+            }
+            let svc = Rc::clone(&service);
+            let iface = adapter.interface.clone();
+            let next = !adapter.monitor_active;
+            let btn_label = if adapter.monitor_active { "Disable monitor mode" } else { "Enable monitor mode" };
+            let detail = if adapter.monitor_active { "Monitor mode" } else { "Managed" };
+            let toggle_action = RowAction::new(btn_label, move || svc.set_monitor_mode(&iface, next));
+            found.push(Row::new(&adapter.interface, detail, vec![toggle_action], "network-wireless-symbolic"));
+        }
+        Ok(found)
+    }
+
+    /// Copy the selected saved connection's Wi-Fi password to the clipboard.
+    ///
+    /// # Errors
+    /// No connection selected, NetworkManager refused, or clipboard copy failed.
+    pub fn copy_saved_password(&self) -> Res<String> {
+        let uuid = self.uuid()?;
+        match self.service()?.connection_password(&uuid)? {
+            Some(password) => {
+                neodesk_core::launching::copy_text(&password)
+                    .map_err(|err| SettingError(format!("could not copy password: {err}")))?;
+                Ok("Wi-Fi password copied to clipboard".to_owned())
+            }
+            None => Ok("No saved Wi-Fi password for this connection".to_owned()),
+        }
+    }
+
     /// Basic settings.
     #[must_use]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
@@ -294,6 +392,7 @@ impl NetworkPage {
         let (ip6, set_ip6, fixed6, set_fixed6) = (p(), p(), p(), p());
         let (auto, set_auto, metered, set_metered, mac, set_mac, proxy, set_proxy) =
             (p(), p(), p(), p(), p(), p(), p(), p());
+        let (copy_pw, iface_opts, iface_get, iface_set, monitor) = (p(), p(), p(), p(), p());
         let (hidden, set_hidden, join, import) = (p(), p(), p(), p());
         vec![
             Section::new(
@@ -363,6 +462,30 @@ impl NetworkPage {
                         set(move |v: String| set_proxy.service()?.set_proxy(&set_proxy.uuid()?, &v)),
                         "http://proxy.example/proxy.pac",
                         "Empty for no proxy",
+                    ),
+                    action(
+                        "Copy saved Wi-Fi password",
+                        get(move || copy_pw.copy_saved_password().map(Some)),
+                        "Copies the selected connection's Wi-Fi passphrase to the clipboard",
+                        false,
+                    ),
+                ],
+            ),
+            Section::new(
+                "Wi-Fi adapters",
+                vec![
+                    choice(
+                        "Default Wi-Fi interface",
+                        get(move || iface_opts.wifi_interface_options()),
+                        get(move || iface_get.default_wifi_interface()),
+                        set(move |v: String| iface_set.set_default_wifi_interface(&v)),
+                        "Adapter used first when multiple Wi-Fi interfaces are present",
+                    ),
+                    rows(
+                        "Monitor mode",
+                        get(move || monitor.monitor_rows()),
+                        "No adapter with monitor mode",
+                        "Switch a capable Wi-Fi adapter between managed and monitor mode",
                     ),
                 ],
             ),
@@ -621,5 +744,49 @@ mod tests {
         assert_eq!(read(&basic[0].controls[0]), Ok(SERVICE_MISSING.to_owned()));
         assert!((spec.advanced)().is_empty());
         assert_eq!(page.service().err(), Some(SettingError::new(SERVICE_MISSING)));
+    }
+
+    #[test]
+    fn wifi_adapters_default_interface_monitor_mode_and_password_copy() {
+        use crate::settings::connected::backends::network::WifiAdapterInfo;
+        let (desktop, _dir) = structure::desktop();
+        let network = Rc::new(FakeNetwork::default());
+        *network.adapters.borrow_mut() = vec![
+            WifiAdapterInfo { interface: "wlan0".into(), supports_monitor: false, monitor_active: false },
+            WifiAdapterInfo { interface: "wlan1".into(), supports_monitor: true, monitor_active: false },
+        ];
+        let (open, _) = recording();
+        let page = NetworkPage::with_desktop(Some(Rc::clone(&network) as Rc<dyn NetworkService>), open, desktop);
+        let spec = page.spec();
+
+        assert_eq!(
+            options_of(&control(&spec, "Default Wi-Fi interface")),
+            [
+                (String::new(), "Automatic".to_owned()),
+                ("wlan0".to_owned(), "wlan0".to_owned()),
+                ("wlan1".to_owned(), "wlan1".to_owned()),
+            ]
+        );
+        change(&control(&spec, "Default Wi-Fi interface"), "wlan1").unwrap();
+        assert_eq!(read(&control(&spec, "Default Wi-Fi interface")), Ok("wlan1".to_owned()));
+
+        let monitor_list = rows_of(&control(&spec, "Monitor mode"));
+        assert_eq!(monitor_list.len(), 1);
+        assert_eq!(monitor_list[0].title, "wlan1");
+        assert_eq!(monitor_list[0].detail, "Managed");
+        assert_eq!(run(&action_of(&monitor_list[0], "Enable monitor mode"), ""), "Monitor mode enabled on wlan1");
+        assert_eq!(network.calls.borrow().last(), Some(&Call::SetMonitorMode("wlan1".into(), true)));
+
+        let monitor_list = rows_of(&control(&spec, "Monitor mode"));
+        assert_eq!(monitor_list[0].detail, "Monitor mode");
+        assert_eq!(run(&action_of(&monitor_list[0], "Disable monitor mode"), ""), "Monitor mode disabled on wlan1");
+
+        // Copy password requires a selected connection first; open connections report no password.
+        assert_eq!(press(&control(&spec, "Copy saved Wi-Fi password")), Err("choose a connection first".to_owned()));
+        change(&control(&spec, "Connection to change"), HOME_UUID).unwrap();
+        assert_eq!(
+            press(&control(&spec, "Copy saved Wi-Fi password")),
+            Ok("No saved Wi-Fi password for this connection".to_owned())
+        );
     }
 }

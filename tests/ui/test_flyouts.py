@@ -1,5 +1,6 @@
 """AC-BAR-6: the bar's built-in flyouts look exactly as desktop-menus' flyouts did with the same data."""
 
+import os
 from pathlib import Path
 
 import gi
@@ -18,6 +19,7 @@ pytestmark = pytest.mark.ui
 ROOT = Path(__file__).resolve().parents[2]
 SCALE = 2
 RGB = 3
+UPDATE = os.environ.get("NEODESK_UPDATE_GOLDEN") == "1"
 
 type Box = tuple[int, int, int, int]  # x, y, width, height in output pixels
 
@@ -62,6 +64,8 @@ def test_the_flyouts_are_desktop_menus_flyouts(xdg_env: paths.XdgDirs, tmp_path:
     differing: dict[str, int | str] = {}
     off_centre = {}
     for state in flyout_states.STATES:
+        if UPDATE:
+            (flyout_states.GOLDEN / f"{state.name}.png").write_bytes((shots / f"{state.name}.png").read_bytes())
         seen = load_png(shots / f"{state.name}.png")
         original = load_png(flyout_states.GOLDEN / f"{state.name}.png")
         assert seen is not None

@@ -131,6 +131,17 @@ pub struct Profile {
     pub active: bool,
 }
 
+/// A Wi-Fi adapter and its monitor-mode capability/state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WifiAdapterInfo {
+    /// Kernel interface name (e.g. `wlan0`).
+    pub interface: String,
+    /// Whether the wireless phy supports 802.11 monitor mode.
+    pub supports_monitor: bool,
+    /// Whether the interface is currently in monitor mode (`ARPHRD_IEEE80211_RADIOTAP`).
+    pub monitor_active: bool,
+}
+
 /// What the Network page asks of NetworkManager (tests pass a fake).
 pub trait NetworkService {
     /// Whether Wi-Fi is switched on.
@@ -200,6 +211,24 @@ pub trait NetworkService {
     /// # Errors
     /// The connection no longer exists.
     fn toggle(&self, uuid: &str) -> Res<String>;
+    /// Detected Wi-Fi adapters and their monitor-mode capability/state.
+    fn wifi_adapters(&self) -> Vec<WifiAdapterInfo> {
+        Vec::new()
+    }
+    /// Enable or disable wireless monitor mode on `iface` through `neodesk-helper`.
+    ///
+    /// # Errors
+    /// The helper refused or failed.
+    fn set_monitor_mode(&self, _iface: &str, _enable: bool) -> Res<String> {
+        Err(SettingError::new("monitor mode is not available"))
+    }
+    /// Fetch the saved Wi-Fi passphrase for connection `uuid` via NetworkManager `GetSecrets`.
+    ///
+    /// # Errors
+    /// The connection does not exist or NetworkManager refused.
+    fn connection_password(&self, _uuid: &str) -> Res<Option<String>> {
+        Ok(None)
+    }
 }
 
 /// What a finished change tells the user.
@@ -1132,6 +1161,62 @@ impl NetworkService for Network {
         }
         self.activate(profile.path, None, None);
         Ok(format!("Connecting {name}…"))
+    }
+
+    fn wifi_adapters(&self) -> Vec<WifiAdapterInfo> {
+        let sys_net = Path::new(nm::SYS_NET);
+        self.nm
+            .wifi_adapters()
+            .into_iter()
+            .map(|dev| WifiAdapterInfo {
+                supports_monitor: nm::wifi_supports_monitor(sys_net, &dev.interface),
+                monitor_active: nm::wifi_is_monitor(sys_net, &dev.interface),
+                interface: dev.interface,
+            })
+            .collect()
+    }
+
+    fn set_monitor_mode(&self, iface: &str, enable: bool) -> Res<String> {
+        let mode = if enable { "on" } else { "off" };
+        tools::ask_helper(&tools::helper(), &["wifi-monitor", iface, mode], "switch Wi-Fi monitor mode")?;
+        Ok(format!("Monitor mode {} on {iface}", if enable { "enabled" } else { "disabled" }))
+    }
+
+    fn connection_password(&self, uuid: &str) -> Res<Option<String>> {
+        let profile = self.connection(uuid)?;
+        let reply = self
+            .system
+            .call_sync(
+                Some(nm::NM),
+                &profile.path,
+                nm::CONNECTION,
+                "GetSecrets",
+                Some(&("802-11-wireless-security",).to_variant()),
+                Some(glib::VariantTy::new("(a{sa{sv}})").map_err(|e| SettingError(e.to_string()))?),
+                gio::DBusCallFlags::NONE,
+                DEFAULT_TIMEOUT_MS,
+                gio::Cancellable::NONE,
+            )
+            .map_err(|err| SettingError(format!("could not read password: {}", err.message())))?;
+        let settings = reply.child_value(0);
+        for entry in settings.iter() {
+            let section_val = entry.child_value(0);
+            if section_val.str() != Some(SECURITY) {
+                continue;
+            }
+            for item in entry.child_value(1).iter() {
+                let key_val = item.child_value(0);
+                let Some(key) = key_val.str() else { continue };
+                if matches!(key, "psk" | "wep-key0" | "password")
+                    && let Some(val) = item.child_value(1).as_variant()
+                    && let Some(secret) = val.str()
+                    && !secret.is_empty()
+                {
+                    return Ok(Some(secret.to_owned()));
+                }
+            }
+        }
+        Ok(None)
     }
 }
 

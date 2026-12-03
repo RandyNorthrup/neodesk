@@ -1,14 +1,19 @@
 //! Settings, Date & time page: time zone, automatic time, 12/24-hour clock; time servers, manual time, formats
 //! (`neodesk.settings.pages.datetime_page`).
 
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 use neodesk_core::pyrepr;
+use neodesk_services::calendar::{Account, CalendarStore, Keyring, Provider, SecretServiceKeyring, sync as cal_sync};
 
-use crate::settings::controls::build::{choice, text, toggle};
-use crate::settings::controls::{Options, PageSpec, Res, Section, SettingError, always, get, options, set};
+use crate::settings::controls::build::{NOTHING_HERE, action, choice, rows, text, toggle};
+use crate::settings::controls::{
+    Options, PageSpec, Res, Row, RowAction, Section, SettingError, always, get, options, set,
+};
 use crate::settings::system::backends::datetime::{self as dtb, DateTimeBackend, LocaleFacts, Wall};
 use crate::settings::system::backends::localtime::Zone;
 
@@ -53,18 +58,223 @@ pub fn parse(text: &str, zone: &Zone) -> Res<i64> {
 /// Installed locales.
 pub type Locales = Rc<dyn Fn() -> Vec<String>>;
 
+/// Provider options for linked calendar & reminders accounts.
+pub const PROVIDER_OPTIONS: [(&str, &str); 3] = [
+    ("apple", "Apple iCloud (CalDAV)"),
+    ("google", "Google Calendar & Tasks"),
+    ("microsoft", "Microsoft Outlook & To Do"),
+];
+
+/// Calendar & reminders account backend (real implementation uses SQLite cache + `libsecret` keyring).
+pub trait CalendarAccounts {
+    /// Linked accounts.
+    ///
+    /// # Errors
+    /// The account store could not be read.
+    fn accounts(&self) -> Res<Vec<Account>>;
+    /// Link a new account, storing `secret` strictly in the login keyring.
+    ///
+    /// # Errors
+    /// Validation, keyring storage, or database write failed.
+    fn link(&self, provider: Provider, email: &str, endpoint: &str, secret: &str) -> Res<String>;
+    /// Remove a linked account and clear its credential from the login keyring.
+    ///
+    /// # Errors
+    /// Keyring or database removal failed.
+    fn remove(&self, account_id: &str, provider: Provider) -> Res<String>;
+    /// Sync one account (or all enabled accounts when `account_id` is `None`).
+    ///
+    /// # Errors
+    /// Store or sync failed.
+    fn sync(&self, account_id: Option<&str>) -> Res<String>;
+}
+
+struct EmptyCalendar;
+
+impl CalendarAccounts for EmptyCalendar {
+    fn accounts(&self) -> Res<Vec<Account>> {
+        Ok(Vec::new())
+    }
+    fn link(&self, _provider: Provider, _email: &str, _endpoint: &str, _secret: &str) -> Res<String> {
+        Err(SettingError::new("calendar sync is not configured"))
+    }
+    fn remove(&self, _account_id: &str, _provider: Provider) -> Res<String> {
+        Err(SettingError::new("calendar sync is not configured"))
+    }
+    fn sync(&self, _account_id: Option<&str>) -> Res<String> {
+        Ok("No calendar accounts linked".to_owned())
+    }
+}
+
+/// Production calendar account backend backed by `calendar.db` and `libsecret`.
+pub struct RealCalendarAccounts {
+    db_path: PathBuf,
+    keyring: Box<dyn Keyring>,
+}
+
+impl RealCalendarAccounts {
+    /// Create a backend using `db_path` and the system Secret Service login keyring.
+    #[must_use]
+    pub fn new(db_path: PathBuf) -> Self {
+        Self::with_keyring(db_path, Box::new(SecretServiceKeyring))
+    }
+
+    /// Create a backend using `db_path` and a custom keyring (for testing).
+    #[must_use]
+    pub fn with_keyring(db_path: PathBuf, keyring: Box<dyn Keyring>) -> Self {
+        Self { db_path, keyring }
+    }
+
+    fn store(&self) -> Res<CalendarStore> {
+        CalendarStore::open(&self.db_path).map_err(|err| SettingError(err.0))
+    }
+}
+
+impl CalendarAccounts for RealCalendarAccounts {
+    fn accounts(&self) -> Res<Vec<Account>> {
+        self.store()?.accounts().map_err(|err| SettingError(err.0))
+    }
+
+    fn link(&self, provider: Provider, email: &str, endpoint: &str, secret: &str) -> Res<String> {
+        let email = pyrepr::strip(email);
+        if email.is_empty() {
+            return Err(SettingError::new("enter the account email first"));
+        }
+        let secret = secret.trim();
+        if secret.is_empty() {
+            return Err(SettingError::new("enter an app-specific password or OAuth token"));
+        }
+        let raw_endpoint = pyrepr::strip(endpoint);
+        let endpoint = if raw_endpoint.is_empty() {
+            provider.default_endpoint().to_owned()
+        } else {
+            cal_sync::validate_endpoint(raw_endpoint).map_err(|err| SettingError(err.0))?
+        };
+        let id = glib::uuid_string_random().to_string();
+        self.keyring.store(&id, provider, email, secret).map_err(|err| SettingError(err.0))?;
+        let account = Account {
+            id: id.clone(),
+            provider,
+            label: email.to_owned(),
+            username: email.to_owned(),
+            endpoint,
+            enabled: true,
+            last_sync: String::new(),
+            last_error: String::new(),
+        };
+        self.store()?.upsert_account(&account).map_err(|err| SettingError(err.0))?;
+        Ok(format!("Linked {} ({email}); credentials saved in login keyring", provider.label()))
+    }
+
+    fn remove(&self, account_id: &str, provider: Provider) -> Res<String> {
+        let _ = self.keyring.clear(account_id, provider);
+        self.store()?.remove_account(account_id).map_err(|err| SettingError(err.0))?;
+        Ok("Account removed".to_owned())
+    }
+
+    fn sync(&self, account_id: Option<&str>) -> Res<String> {
+        let mut store = self.store()?;
+        let outcomes = cal_sync::sync_all(&mut store, self.keyring.as_ref());
+        let matching: Vec<_> = match account_id {
+            Some(id) => outcomes.into_iter().filter(|o| o.account_id == id).collect(),
+            None => outcomes,
+        };
+        if matching.is_empty() {
+            return Ok("No calendar accounts linked".to_owned());
+        }
+        let errors: Vec<String> =
+            matching.iter().filter_map(|o| o.error.as_ref().map(|e| format!("{}: {e}", o.label))).collect();
+        let events: usize = matching.iter().map(|o| o.events).sum();
+        let reminders: usize = matching.iter().map(|o| o.reminders).sum();
+        if !errors.is_empty() {
+            return Err(SettingError(errors.join("; ")));
+        }
+        Ok(format!("Synced {events} events and {reminders} reminders"))
+    }
+}
+
 /// The page's settings and their backend.
 pub struct DateTimePage {
     dt: Rc<dyn DateTimeBackend>,
     locales: Locales,
     facts: LocaleFacts,
+    calendar: Rc<dyn CalendarAccounts>,
+    link_provider: RefCell<String>,
+    link_email: RefCell<String>,
+    link_endpoint: RefCell<String>,
 }
 
 impl DateTimePage {
     /// Bind the page; `locales` and `facts` list the installed locales and describe one.
     #[must_use]
     pub fn new(backend: Rc<dyn DateTimeBackend>, locales: Locales, facts: LocaleFacts) -> Rc<Self> {
-        Rc::new(Self { dt: backend, locales, facts })
+        Self::with_calendar(backend, locales, facts, Rc::new(EmptyCalendar))
+    }
+
+    /// Bind the page with a calendar & reminders sync backend.
+    #[must_use]
+    pub fn with_calendar(
+        backend: Rc<dyn DateTimeBackend>,
+        locales: Locales,
+        facts: LocaleFacts,
+        calendar: Rc<dyn CalendarAccounts>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            dt: backend,
+            locales,
+            facts,
+            calendar,
+            link_provider: RefCell::new("apple".to_owned()),
+            link_email: RefCell::new(String::new()),
+            link_endpoint: RefCell::new(String::new()),
+        })
+    }
+
+    /// Rows listing linked Apple/Google/Microsoft calendar accounts.
+    ///
+    /// # Errors
+    /// The account store could not be read.
+    pub fn account_rows(&self) -> Res<Vec<Row>> {
+        let mut found = Vec::new();
+        for acc in self.calendar.accounts()? {
+            let status = if !acc.last_error.is_empty() {
+                format!("{} · Error: {}", acc.provider.label(), acc.last_error)
+            } else if !acc.last_sync.is_empty() {
+                format!("{} · Synced", acc.provider.label())
+            } else {
+                format!("{} · Linked", acc.provider.label())
+            };
+            let (cal_sync, id_sync) = (Rc::clone(&self.calendar), acc.id.clone());
+            let sync_act = RowAction::new("Sync", move || cal_sync.sync(Some(&id_sync)));
+            let (cal_rm, id_rm, provider) = (Rc::clone(&self.calendar), acc.id.clone(), acc.provider);
+            let remove_act = RowAction::new("Remove", move || cal_rm.remove(&id_rm, provider)).destructive();
+            found.push(Row::new(&acc.label, &status, vec![sync_act, remove_act], "x-office-calendar-symbolic"));
+        }
+        Ok(found)
+    }
+
+    /// Row that links the entered account with a secret password/token stored in the login keyring.
+    #[must_use]
+    pub fn link_rows(self: &Rc<Self>) -> Vec<Row> {
+        let page = Rc::clone(self);
+        let provider = Provider::parse(&self.link_provider.borrow()).unwrap_or(Provider::Apple);
+        let email = self.link_email.borrow().clone();
+        let title = if email.is_empty() {
+            format!("Link {} account", provider.label())
+        } else {
+            format!("Link {} ({email})", provider.label())
+        };
+        let connect = RowAction::with_text("Link", provider.credential_hint(), move |secret| {
+            let provider = Provider::parse(&page.link_provider.borrow()).unwrap_or(Provider::Apple);
+            let email = page.link_email.borrow().clone();
+            let endpoint = page.link_endpoint.borrow().clone();
+            let msg = page.calendar.link(provider, &email, &endpoint, &secret)?;
+            page.link_email.borrow_mut().clear();
+            page.link_endpoint.borrow_mut().clear();
+            Ok(msg)
+        })
+        .secret();
+        vec![Row::new(&title, "Credentials are saved in the login keyring", vec![connect], "")]
     }
 
     /// The current local time, as typed into the manual field.
@@ -103,31 +313,94 @@ impl DateTimePage {
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
         let d = |page: &Rc<Self>| Rc::clone(&page.dt);
         let (z1, z2, z3, a1, a2, c1, c2) = (d(self), d(self), d(self), d(self), d(self), d(self), d(self));
-        vec![Section::new(
-            "Date and time",
-            vec![
-                choice(
-                    "Time zone",
-                    get(move || Ok(z1.timezones()?.into_iter().map(|z| (z.clone(), z.replace('_', " "))).collect())),
-                    get(move || z2.timezone()),
-                    set(move |zone: String| z3.set_timezone(&zone)),
-                    "Changing it may ask for the administrator password",
-                ),
-                toggle(
-                    "Set the time automatically",
-                    get(move || a1.automatic()),
-                    set(move |on: bool| a2.set_automatic(on)),
-                    "From time servers on the internet",
-                ),
-                choice(
-                    "Clock",
-                    always(|| options(&[("24h", "24-hour (21:30)"), ("12h", "12-hour (9:30 PM)")])),
-                    get(move || c1.clock_format()),
-                    set(move |value: String| c2.set_clock_format(&value)),
-                    "In apps that follow the desktop setting",
-                ),
-            ],
-        )]
+        let (acc_rows, p_get, p_set, e_get, e_set, u_get, u_set, link_row, sync_all) = (
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+        );
+        vec![
+            Section::new(
+                "Date and time",
+                vec![
+                    choice(
+                        "Time zone",
+                        get(move || {
+                            Ok(z1.timezones()?.into_iter().map(|z| (z.clone(), z.replace('_', " "))).collect())
+                        }),
+                        get(move || z2.timezone()),
+                        set(move |zone: String| z3.set_timezone(&zone)),
+                        "Changing it may ask for the administrator password",
+                    ),
+                    toggle(
+                        "Set the time automatically",
+                        get(move || a1.automatic()),
+                        set(move |on: bool| a2.set_automatic(on)),
+                        "From time servers on the internet",
+                    ),
+                    choice(
+                        "Clock",
+                        always(|| options(&[("24h", "24-hour (21:30)"), ("12h", "12-hour (9:30 PM)")])),
+                        get(move || c1.clock_format()),
+                        set(move |value: String| c2.set_clock_format(&value)),
+                        "In apps that follow the desktop setting",
+                    ),
+                ],
+            ),
+            Section::new(
+                "Calendar & reminders",
+                vec![
+                    rows(
+                        "Linked accounts",
+                        get(move || acc_rows.account_rows()),
+                        "No calendar accounts linked",
+                        "Synced events and reminders appear in the Clock & Calendar flyout",
+                    ),
+                    choice(
+                        "Account provider",
+                        always(|| options(&PROVIDER_OPTIONS)),
+                        get(move || Ok(p_get.link_provider.borrow().clone())),
+                        set(move |value: String| {
+                            p_set.link_provider.replace(value);
+                            Ok(())
+                        }),
+                        "",
+                    ),
+                    text(
+                        "Account email",
+                        get(move || Ok(e_get.link_email.borrow().clone())),
+                        set(move |value: String| {
+                            e_set.link_email.replace(pyrepr::strip(&value).to_owned());
+                            Ok(())
+                        }),
+                        "you@example.com",
+                        "Apple ID, Google, or Microsoft account email",
+                    ),
+                    text(
+                        "CalDAV or API URL",
+                        get(move || Ok(u_get.link_endpoint.borrow().clone())),
+                        set(move |value: String| {
+                            u_set.link_endpoint.replace(pyrepr::strip(&value).to_owned());
+                            Ok(())
+                        }),
+                        "Leave empty for provider default",
+                        "Optional custom HTTPS endpoint (e.g. specific iCloud calendar URL)",
+                    ),
+                    rows("Connect account", get(move || Ok(link_row.link_rows())), NOTHING_HERE, ""),
+                    action(
+                        "Sync calendars now",
+                        get(move || sync_all.calendar.sync(None).map(Some)),
+                        "Fetch upcoming events and reminders from all linked accounts",
+                        false,
+                    ),
+                ],
+            ),
+        ]
     }
 
     /// Advanced settings.
@@ -244,5 +517,72 @@ mod tests {
         assert_eq!(parse_wall("2026-1- 5 9:3"), Some((2026, 1, 5, 9, 3, 0)));
         assert_eq!(parse_wall("2026-02-29 10:00"), None);
         assert_eq!(parse_wall("2026-12-31 21:300"), None, "unconverted data remains");
+    }
+
+    #[test]
+    fn calendar_accounts_link_validate_and_remove_via_keyring() {
+        use neodesk_services::calendar::CalendarError;
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct MemKeyring(Arc<Mutex<HashMap<(String, Provider), String>>>);
+
+        impl Keyring for MemKeyring {
+            fn store(
+                &self,
+                account_id: &str,
+                provider: Provider,
+                _label: &str,
+                secret: &str,
+            ) -> Result<(), CalendarError> {
+                self.0.lock().unwrap().insert((account_id.to_owned(), provider), secret.to_owned());
+                Ok(())
+            }
+            fn lookup(&self, account_id: &str, provider: Provider) -> Result<Option<String>, CalendarError> {
+                Ok(self.0.lock().unwrap().get(&(account_id.to_owned(), provider)).cloned())
+            }
+            fn clear(&self, account_id: &str, provider: Provider) -> Result<(), CalendarError> {
+                self.0.lock().unwrap().remove(&(account_id.to_owned(), provider));
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let kr = MemKeyring::default();
+        let accounts =
+            Rc::new(RealCalendarAccounts::with_keyring(dir.path().join("calendar.db"), Box::new(kr.clone())));
+        assert_eq!(
+            accounts.link(Provider::Apple, "", "", "pw"),
+            Err(SettingError::new("enter the account email first"))
+        );
+        assert_eq!(
+            accounts.link(Provider::Google, "me@gmail.com", "", "   "),
+            Err(SettingError::new("enter an app-specific password or OAuth token"))
+        );
+        assert!(accounts.link(Provider::Microsoft, "me@outlook.com", "http://evil.example", "tok").is_err());
+
+        let linked = accounts.link(Provider::Apple, "randy@icloud.com", "", "app-pass-123").unwrap();
+        assert!(linked.contains("Apple iCloud"));
+        let list = accounts.accounts().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].provider, Provider::Apple);
+        assert_eq!(list[0].endpoint, neodesk_services::calendar::ICLOUD_CALDAV_URL);
+        assert_eq!(kr.lookup(&list[0].id, Provider::Apple).unwrap().as_deref(), Some("app-pass-123"));
+
+        let view = DateTimePage::with_calendar(
+            Rc::new(FakeDateTime::default()),
+            Rc::new(Vec::new),
+            Rc::new(|_| None),
+            accounts.clone(),
+        );
+        let rows = view.account_rows().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "randy@icloud.com");
+        assert_eq!(rows[0].detail, "Apple iCloud \u{00b7} Linked");
+
+        accounts.remove(&list[0].id, Provider::Apple).unwrap();
+        assert_eq!(accounts.accounts().unwrap().len(), 0);
+        assert_eq!(kr.lookup(&list[0].id, Provider::Apple).unwrap(), None);
     }
 }

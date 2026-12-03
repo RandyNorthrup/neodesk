@@ -7,6 +7,25 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ### Added
 
+- Built-in Task Manager overlay (`neodesk task-manager`, `data/applications/neodesk-task-manager.desktop`):
+  - Centered frosted-glass overlay matching Settings (`neodesk-task-manager`) with six views: **Processes** (running apps & background processes, live summary strip, search, sort by CPU/Memory/Name/PID, End task & Force kill), **Performance** (live Cairo area charts, mini-sparkline resource tiles, and per-core CPU bars for CPU, Memory/Swap, Disk I/O, Network, and GPU), **Startup apps** (XDG autostart enable/disable via per-user overrides), **Users** (per-user process, CPU, and memory totals), **Details** (PID, threads, nice priority adjustments, full command line), and **Services** (systemd user and system `.service` units).
+  - Added validated `neodesk-helper service <start|stop|restart|reload> <unit>` for privileged system service control (with protected-unit stop guards and no shell execution).
+- Calendar and reminders cloud sync:
+  - Shared `neodesk-services::calendar` sync engine supporting **Apple iCloud** (CalDAV `VEVENT` + `VTODO`), **Google** (Calendar v3 + Tasks v1), and **Microsoft** (Graph Calendar + To Do) over HTTPS via `libsoup3`.
+  - Credentials and OAuth tokens are stored exclusively in the system login keyring (`libsecret`, schema `org.neodesk.CalendarAccount`); non-secret account metadata and synced items are cached in `$XDG_CACHE_HOME/neodesk/calendar.db` (mode `0600`).
+  - Added **Calendar & reminders** account linking, per-account sync/remove controls, and **Sync calendars now** in **Settings > Date & time**.
+  - Updated the Clock & Calendar bar flyout to mark days that have synced events or due reminders and show an **AGENDA** list for the selected day whenever accounts are linked.
+- Bar flyouts and Wi-Fi upgrades:
+  - Settings gear icon on every bar flyout header opening the matching NeoDesk Settings page (`network`, `bluetooth`, `sound`, `power`, `datetime`), replacing external `nm-connection-editor` and `kitty -e bluetui` links.
+  - On/off slider toggle (`GtkSwitch`) in the Wi-Fi and Bluetooth flyout headers synced live with NetworkManager and BlueZ.
+  - Clickable speaker and microphone mute icons beside the Volume flyout sliders: muting snaps the slider visually to `0%` while remembering the prior level, unmuting snaps it back, and dragging above `0%` unmutes.
+  - Session power actions (`Lock`, `Log out`, `Restart`, `Shut down`) in the Power flyout sharing `neodesk-services::power_actions` with the power menu.
+  - Centered frosted-glass Wi-Fi **Connect** overlay (password entry, **Connect automatically** checked by default, and interface picker when multiple Wi-Fi adapters exist) that prompts before disconnecting the current network, plus a centered frosted-glass **Wi-Fi Password** overlay (`GetSecrets` + Copy + Close) replacing `kitty --hold nmcli`.
+  - Multi-interface Wi-Fi switcher persisted in `[network] default_wifi_interface`, recent-connection priority sorting (`connection.timestamp`), and wireless monitor-mode capability detection (`iw` + sysfs) with privileged toggling via `neodesk-helper wifi-monitor <iface> on|off`.
+- Settings GUI expansion and flyout decluttering:
+  - Added **Bar** (`neodesk settings bar`) and **Screenshots** (`neodesk settings screenshots`) Settings pages covering `[bar]` and `[screenshots]` configuration keys in the GUI.
+  - Expanded **Network** Settings with Default Wi-Fi interface selection (`[network] default_wifi_interface`), monitor-mode toggles for capable wireless adapters (via `neodesk-helper`), and **Copy saved Wi-Fi password** (`GetSecrets`).
+  - Moved redundant management menus (inline Clock time/zone settings, Bluetooth/Wi-Fi on/off rows and forget menus) out of the bar flyouts into NeoDesk Settings, leaving flyouts focused on quick controls with a one-click Settings gear.
 - Project foundation: validated TOML config with documented defaults (`neodesk config check|show|path`), XDG paths,
   a private Unix-socket request protocol, the resident `neodesk warm` host (`neodesk ping`), quality gates, CI and an
   Arch package skeleton.

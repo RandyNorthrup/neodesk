@@ -22,11 +22,15 @@ use std::path::Path;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use gtk4::prelude::*;
+use gtk4::{gdk, glib};
 use zbus::zvariant::{OwnedValue, Value};
 
-use super::frame::{Action, Anchor, Cells, Column, Item, Menu, MenuSpec, Section, cells, label};
+use super::frame::{
+    self, Action, Anchor, Cells, Column, Flyout, HeaderToggle, Item, KeyHandler, Menu, MenuSpec, Section, cells, label,
+};
+use crate::dbus;
 use crate::dbus::notify::{Notifier, Urgency};
-use crate::dbus::{self, CallError};
 use crate::log;
 use crate::nm::{self, AccessPoint, Active, Device, Event, Nm, Profile};
 
@@ -34,15 +38,13 @@ use crate::nm::{self, AccessPoint, Active, Device, Event, Nm, Profile};
 pub const NAME: &str = "wifi-menu";
 const TITLE: &str = "Wi-Fi & VPN";
 const PLACEHOLDER: &str = "Search Wi-Fi & VPN";
-const SYS_NET: &str = "/sys/class/net";
+pub use crate::nm::{SYS_NET, extract_secret, parse_iw_supports_monitor, wifi_is_monitor, wifi_supports_monitor};
+const HELPER: &str = "/usr/lib/neodesk/neodesk-helper";
+const PKEXEC: &str = "/usr/bin/pkexec";
+const WPA_MIN_LEN: usize = 8;
+const WPA_MAX_LEN: usize = 63;
 /// USB product names of machine-internal network links.
 const INTERNAL_PRODUCTS: [&str; 2] = ["T2 Controller", "iBridge"];
-/// networkmanager-dmenu's `[dmenu_passphrase] show_pass`.
-const REVEAL_KEY_COMMAND: [&str; 6] = ["kitty", "--hold", "nmcli", "device", "wifi", "show-password"];
-/// `[editor] gui`.
-const EDITOR: &str = "nm-connection-editor";
-/// `[editor] terminal`.
-const TERMINAL: &str = "kitty";
 /// `[nmdm] rescan_delay`.
 const RESCAN_DELAY: Duration = Duration::from_secs(5);
 /// networkmanager-dmenu's default `notification_timeout`.
@@ -95,6 +97,54 @@ fn wired_headers() -> Cells {
 
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).map_or_default(|t| t.trim().to_owned())
+}
+
+/// The most recent `connection.timestamp` among saved Wi-Fi profiles matching `point` and `adapter` (0 if none).
+#[must_use]
+pub fn recent_timestamp(point: &AccessPoint, adapter: &Device, connections: &[Profile]) -> i64 {
+    connections
+        .iter()
+        .filter(|c| c.has_wireless() && matches_adapter(c, adapter) && nm::connection_valid(point, c))
+        .map(Profile::timestamp)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Read the configured default Wi-Fi interface name (empty when unset).
+fn configured_default_interface() -> String {
+    neodesk_core::paths::resolve()
+        .ok()
+        .and_then(|dirs| neodesk_core::config::load(&dirs.config_file()).ok())
+        .map_or_default(|cfg| cfg.network.default_wifi_interface)
+}
+
+/// Save `iface` as `[network] default_wifi_interface` in `config.toml`.
+fn save_default_interface(iface: &str) -> Result<(), String> {
+    let dirs = neodesk_core::paths::resolve().map_err(|e| e.to_string())?;
+    let path = dirs.config_file();
+    let mut cfg = neodesk_core::config::load(&path).unwrap_or_default();
+    iface.clone_into(&mut cfg.network.default_wifi_interface);
+    neodesk_core::config::write(&cfg, &path).map_err(|e| e.to_string())
+}
+
+/// Append a Wi-Fi interface selector row to `card` when more than one Wi-Fi adapter is present.
+fn build_interface_picker(card: &gtk4::Box, adapters: &[Device], current: &str) -> Option<gtk4::DropDown> {
+    if adapters.len() <= 1 {
+        return None;
+    }
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let lbl = gtk4::Label::builder().label("Interface").xalign(0.0).hexpand(true).build();
+    lbl.add_css_class("setting-label");
+    let names: Vec<&str> = adapters.iter().map(|d| d.interface.as_str()).collect();
+    let dropdown = gtk4::DropDown::from_strings(&names);
+    if let Some(pos) = adapters.iter().position(|d| d.interface == current) {
+        dropdown.set_selected(u32::try_from(pos).unwrap_or(0));
+    }
+    dropdown.update_property(&[gtk4::accessible::Property::Label("Wi-Fi interface")]);
+    row.append(&lbl);
+    row.append(&dropdown);
+    card.append(&row);
+    Some(dropdown)
 }
 
 /// Interface names and MAC addresses of links internal to the machine.
@@ -324,7 +374,10 @@ struct Inner {
     desktop: Desktop,
     menu: RefCell<Option<Menu>>,
     follow_up: RefCell<Option<Menu>>,
+    overlay: RefCell<Option<Flyout>>,
     again: RefCell<Option<NetworkFlyout>>,
+    selected_interface: RefCell<String>,
+    monitor_caps: RefCell<HashMap<String, bool>>,
     listener: Cell<Option<u64>>,
     rescan_timer: RefCell<Option<glib::SourceId>>,
     rescan_cancelled: Cell<bool>,
@@ -349,6 +402,8 @@ impl NetworkFlyout {
     /// The flyout for `client`'s connections, hanging from `anchor`.
     #[must_use]
     pub fn new(client: Rc<Nm>, anchor: Option<Anchor>, notify: Notifier, desktop: Option<Desktop>) -> Self {
+        let default_iface = configured_default_interface();
+        let initial_iface = client.preferred_wifi_adapter(&default_iface).map_or(default_iface, |d| d.interface);
         let flyout = Self(Rc::new(Inner {
             client,
             anchor: anchor.clone(),
@@ -356,12 +411,29 @@ impl NetworkFlyout {
             desktop: desktop.unwrap_or_default(),
             menu: RefCell::new(None),
             follow_up: RefCell::new(None),
+            overlay: RefCell::new(None),
             again: RefCell::new(None),
+            selected_interface: RefCell::new(initial_iface),
+            monitor_caps: RefCell::new(HashMap::new()),
             listener: Cell::new(None),
             rescan_timer: RefCell::new(None),
             rescan_cancelled: Cell::new(false),
         }));
-        let menu = Menu::new(NAME, anchor, MenuSpec::new(TITLE, PLACEHOLDER, &COLUMNS, flyout.build()));
+        let mut spec = MenuSpec::new(TITLE, PLACEHOLDER, &COLUMNS, flyout.build());
+        let weak_toggle = flyout.weak();
+        let has_wifi = !flyout.0.client.wifi_adapters().is_empty();
+        spec.header_toggle = Some(HeaderToggle {
+            label: "Wi-Fi".to_owned(),
+            active: flyout.0.client.manager_flag("WirelessEnabled"),
+            sensitive: has_wifi,
+            on_toggle: Rc::new(move |on| {
+                if let Some(inner) = weak_toggle.upgrade() {
+                    NetworkFlyout(inner).set_wifi(on);
+                }
+            }),
+        });
+        spec.settings_page = Some("network");
+        let menu = Menu::new(NAME, anchor, spec);
         let weak = Rc::downgrade(&flyout.0);
         menu.flyout().on_close(Rc::new(move |action| {
             if let Some(inner) = weak.upgrade()
@@ -375,6 +447,20 @@ impl NetworkFlyout {
         }));
         flyout.0.menu.replace(Some(menu));
         flyout
+    }
+
+    fn current_adapter(&self) -> Option<Device> {
+        let chosen = self.0.selected_interface.borrow().clone();
+        self.0.client.preferred_wifi_adapter(&chosen)
+    }
+
+    fn supports_monitor(&self, iface: &str) -> bool {
+        if let Some(&cached) = self.0.monitor_caps.borrow().get(iface) {
+            return cached;
+        }
+        let supported = wifi_supports_monitor(Path::new(SYS_NET), iface);
+        self.0.monitor_caps.borrow_mut().insert(iface.to_owned(), supported);
+        supported
     }
 
     /// The menu.
@@ -413,6 +499,9 @@ impl NetworkFlyout {
         if let Some(follow_up) = self.follow_up() {
             follow_up.close();
         }
+        if let Some(overlay) = self.0.overlay.borrow_mut().take() {
+            overlay.close(None);
+        }
         if let Some(again) = self.0.again.borrow().clone() {
             again.close();
         }
@@ -450,7 +539,11 @@ impl NetworkFlyout {
         let connections = client.connections();
         let active = client.active_connections();
         let active_uuids: HashSet<String> = active.iter().map(|a| a.uuid.clone()).collect();
-        let mut sections = vec![self.networks(&connections, &active)];
+        let mut sections = Vec::new();
+        if let Some(adapters_section) = self.adapters_section(&active) {
+            sections.push(adapters_section);
+        }
+        sections.push(self.networks(&connections, &active));
         let mut vpn = Section::new("VPN", Some(vpn_headers()));
         let vpns: Vec<Profile> = connections.iter().filter(|c| c.is_type(VPN_SETTING)).cloned().collect();
         let wireguards: Vec<Profile> = connections.iter().filter(|c| c.is_type(WIREGUARD_SETTING)).cloned().collect();
@@ -501,22 +594,85 @@ impl NetworkFlyout {
         sections
     }
 
+    fn adapters_section(&self, active: &[Active]) -> Option<Section> {
+        let adapters = self.0.client.wifi_adapters();
+        if adapters.len() <= 1 {
+            return None;
+        }
+        let selected = self.current_adapter().map_or_default(|d| d.interface);
+        let default_iface = configured_default_interface();
+        let mut section = Section::new("WI-FI INTERFACES", None);
+        for adapter in adapters {
+            let iface = adapter.interface.clone();
+            let is_selected = iface == selected;
+            let connected = adapter
+                .active_access_point
+                .as_deref()
+                .and_then(|ap| self.0.client.access_point(ap))
+                .map(|ap| ap.name())
+                .filter(|n| !n.is_empty())
+                .or_else(|| active.iter().find(|a| a.devices.iter().any(|d| d == &adapter.path)).map(|a| a.id.clone()));
+            let detail = if wifi_is_monitor(Path::new(SYS_NET), &iface) {
+                "Monitor mode".to_owned()
+            } else if let Some(ssid) = connected {
+                format!("Connected to {ssid}")
+            } else {
+                "Disconnected".to_owned()
+            };
+            let tag = if !default_iface.is_empty() && iface == default_iface { "Default" } else { "" };
+            let row =
+                cells(&[("type", "Adapter"), ("name", &iface), ("detail", &detail), ("band", ""), ("signal", tag)]);
+            let pick = iface.clone();
+            let action = self.act(move |f| {
+                f.0.selected_interface.replace(pick.clone());
+                if let Err(err) = save_default_interface(&pick) {
+                    f.say("Could not save default Wi-Fi interface", &err, true);
+                } else {
+                    f.say(&format!("Default Wi-Fi interface set to {pick}"), "", false);
+                }
+                let again = NetworkFlyout::new(
+                    Rc::clone(&f.0.client),
+                    f.0.anchor.clone(),
+                    f.0.notify.clone(),
+                    Some(f.0.desktop.clone()),
+                );
+                f.0.follow_up.replace(again.menu());
+                f.0.again.replace(Some(again.clone()));
+                again.open();
+            });
+            section.items.push(Item::new(row, Some(action)).active(is_selected).key(&format!("iface-{iface}")));
+        }
+        Some(section)
+    }
+
     fn networks(&self, connections: &[Profile], active: &[Active]) -> Section {
-        let mut section = Section::new("WI-FI NETWORKS", Some(network_headers()));
+        let adapters = self.0.client.wifi_adapters();
+        let multi = adapters.len() > 1;
+        let current = self.current_adapter();
+        let title = match (&current, multi) {
+            (Some(adapter), true) => format!("WI-FI NETWORKS ({})", adapter.interface),
+            _ => "WI-FI NETWORKS".to_owned(),
+        };
+        let mut section = Section::new(&title, Some(network_headers()));
         let client = &self.0.client;
         let mut rows = Vec::new();
-        if let Some(adapter) = client.wifi_adapter() {
+        if let Some(adapter) = current {
             let found = access_points(client, &adapter, active, connections);
             let bssid = found.active.as_ref().map_or_default(|p| p.bssid.clone());
             for point in &found.points {
-                rows.push((point.bssid == bssid, point.clone()));
+                let ts = recent_timestamp(point, &adapter, connections);
+                rows.push((point.bssid == bssid, ts, point.clone()));
             }
-            rows.sort_by_key(|(on, point)| (!*on, -point.strength));
-            for (on, point) in &rows {
+            // Active network first, then recently connected in-range networks (most recent first), then strongest signal.
+            rows.sort_by_key(|(on, ts, point)| {
+                (!*on, *ts == 0, std::cmp::Reverse(*ts), std::cmp::Reverse(point.strength))
+            });
+            let type_label = if multi { format!("Wi-Fi ({})", adapter.interface) } else { "Wi-Fi".to_owned() };
+            for (on, _ts, point) in &rows {
                 let name = point.name();
                 let sec = security(point);
                 let row = cells(&[
-                    ("type", "Wi-Fi"),
+                    ("type", &type_label),
                     ("name", if name.is_empty() { "(hidden network)" } else { &name }),
                     ("detail", if sec == "--" { "Open" } else { &sec }),
                     ("band", band(point.frequency)),
@@ -550,11 +706,6 @@ impl NetworkFlyout {
             .into_iter()
             .map(|(label, action)| Other { order: OTHER_PROFILES, label, action })
             .collect();
-        others.push(if wifi_on {
-            Other { order: 6.0, label: "Turn Wi-Fi off".into(), action: self.act(|f| f.set_wifi(false)) }
-        } else {
-            Other { order: 0.0, label: "Turn Wi-Fi on".into(), action: self.act(|f| f.set_wifi(true)) }
-        });
         if !networking_on {
             // turning networking off would cut every connection, VPN included: not offered
             others.push(Other {
@@ -563,16 +714,6 @@ impl NetworkFlyout {
                 action: self.act(NetworkFlyout::networking_on),
             });
         }
-        others.push(Other {
-            order: 4.0,
-            label: "Network settings: edit, add or import VPN…".into(),
-            action: self.act(NetworkFlyout::editor),
-        });
-        others.push(Other {
-            order: 5.0,
-            label: "Forget a saved connection…".into(),
-            action: self.act(NetworkFlyout::forget),
-        });
         if wifi_on {
             others.push(Other {
                 order: 1.0,
@@ -585,12 +726,22 @@ impl NetworkFlyout {
                 action: self.act(NetworkFlyout::show_password),
             });
         }
-        let saved = connections.to_vec();
-        others.push(Other {
-            order: 3.0,
-            label: "Saved connections…".into(),
-            action: self.act(move |f| f.saved(&saved, modems)),
-        });
+        if let Some(adapter) = self.current_adapter()
+            && self.supports_monitor(&adapter.interface)
+        {
+            let iface = adapter.interface;
+            let in_monitor = wifi_is_monitor(Path::new(SYS_NET), &iface);
+            let label_text = if in_monitor {
+                format!("Disable monitor mode ({iface})")
+            } else {
+                format!("Enable monitor mode ({iface})")
+            };
+            others.push(Other {
+                order: 5.5,
+                label: label_text,
+                action: self.act(move |f| f.toggle_monitor(&iface, !in_monitor)),
+            });
+        }
         let connectivity = client.connectivity();
         let no_internet = connectivity == nm::CONNECTIVITY_PORTAL || connectivity == nm::CONNECTIVITY_LIMITED;
         // NeoDesk's own captive-portal handling (it replaced captive-portal-helper, which wifi-menu still started)
@@ -633,7 +784,7 @@ impl NetworkFlyout {
 
     /// Show it, and follow NetworkManager (networks found or lost, connections coming and going).
     pub fn open(&self) {
-        let adapter = self.0.client.wifi_adapter().map(|a| a.path);
+        let adapter = self.current_adapter().map(|a| a.path);
         let weak = self.weak();
         let key = self.0.client.listen(Rc::new(move |event| {
             let Some(inner) = weak.upgrade() else { return };
@@ -651,6 +802,8 @@ impl NetworkFlyout {
             if follows {
                 let flyout = NetworkFlyout(inner);
                 if let Some(menu) = flyout.menu() {
+                    let has_wifi = !flyout.0.client.wifi_adapters().is_empty();
+                    menu.set_toggle(flyout.0.client.manager_flag("WirelessEnabled"), has_wifi);
                     menu.update(&flyout.build(), &[], None);
                 }
             }
@@ -780,16 +933,125 @@ impl NetworkFlyout {
         })
     }
 
+    /// Prompt for password, auto-connect (on by default) and Wi-Fi interface before disconnecting the current network.
     fn new_network(&self, point: &AccessPoint, adapter: &Device) {
         let sec = security(point);
         if sec.contains("802.1X") {
-            self.say("802.1X networks are not supported", "Add the connection with the editor first", true);
+            self.say("802.1X networks are not supported", "Add the connection in Network settings first", true);
             return;
         }
-        let profile = new_profile(point, adapter, &sec);
+        self.prompt_connect(point, adapter.clone(), &sec);
+    }
+
+    fn prompt_connect(&self, point: &AccessPoint, adapter: Device, sec: &str) {
+        let ssid = point.name();
+        let secured = sec != "--";
+        let adapters = self.0.client.wifi_adapters();
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        card.add_css_class("panel");
+        card.add_css_class("overlay-card");
+        let heading = gtk4::Label::builder().label(format!("Connect to {ssid}")).xalign(0.0).build();
+        heading.add_css_class("title");
+        card.append(&heading);
+        let subtitle_text = if secured { format!("Security: {sec}") } else { "Open network".to_owned() };
+        let subtitle = gtk4::Label::builder().label(&subtitle_text).xalign(0.0).build();
+        subtitle.add_css_class("setting-detail");
+        card.append(&subtitle);
+
+        let password_entry = secured.then(|| {
+            let entry = gtk4::PasswordEntry::builder().show_peek_icon(true).hexpand(true).build();
+            entry.set_placeholder_text(Some("Wi-Fi password"));
+            entry.update_property(&[gtk4::accessible::Property::Label(&format!("Password for {ssid}"))]);
+            card.append(&entry);
+            entry
+        });
+
+        let autoconnect = gtk4::CheckButton::with_label("Connect automatically");
+        autoconnect.set_active(true);
+        card.append(&autoconnect);
+        let iface_dropdown = build_interface_picker(&card, &adapters, &adapter.interface);
+
+        let error_label = gtk4::Label::builder().xalign(0.0).wrap(true).visible(false).build();
+        error_label.add_css_class("error");
+        card.append(&error_label);
+
+        let buttons =
+            gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
+        let cancel = gtk4::Button::with_label("Cancel");
+        cancel.add_css_class("pill");
+        let connect = gtk4::Button::with_label("Connect");
+        connect.add_css_class("pill");
+        connect.add_css_class("primary");
+        buttons.append(&cancel);
+        buttons.append(&connect);
+        card.append(&buttons);
+
+        let overlay = Flyout::new(&format!("{NAME}-connect"), self.0.anchor.clone(), frame::Align::Center, true);
+        let close_overlay = overlay.clone();
+        cancel.connect_clicked(move |_| close_overlay.close(None));
+
+        let submit: Rc<dyn Fn()> = {
+            let flyout = self.clone();
+            let overlay = overlay.clone();
+            let point = point.clone();
+            let fallback_adapter = adapter;
+            let adapters = adapters.clone();
+            let sec = sec.to_owned();
+            let password_entry = password_entry.clone();
+            let autoconnect = autoconnect.clone();
+            let iface_dropdown = iface_dropdown.clone();
+            let error_label = error_label.clone();
+            Rc::new(move || {
+                let password = password_entry.as_ref().map(|e| e.text().to_string());
+                if let Some(pw) = &password
+                    && sec.contains("WPA")
+                    && !(WPA_MIN_LEN..=WPA_MAX_LEN).contains(&pw.chars().count())
+                {
+                    error_label.set_label("A Wi-Fi password has 8 to 63 characters");
+                    error_label.set_visible(true);
+                    return;
+                }
+                let chosen_adapter = iface_dropdown
+                    .as_ref()
+                    .and_then(|dd| usize::try_from(dd.selected()).ok())
+                    .and_then(|idx| adapters.get(idx))
+                    .cloned()
+                    .unwrap_or_else(|| fallback_adapter.clone());
+                let auto = autoconnect.is_active();
+                overlay.close(None);
+                flyout.connect_with_options(&point, &chosen_adapter, &sec, password.as_deref(), auto);
+            })
+        };
+        let submit_click = Rc::clone(&submit);
+        connect.connect_clicked(move |_| submit_click());
+        if let Some(entry) = &password_entry {
+            let submit_enter = Rc::clone(&submit);
+            entry.connect_activate(move |_| submit_enter());
+        }
+        let submit_key = Rc::clone(&submit);
+        let on_key: KeyHandler = Rc::new(move |keyval, _| {
+            if matches!(keyval, gdk::Key::Return | gdk::Key::KP_Enter) {
+                submit_key();
+                return true;
+            }
+            false
+        });
+        let focus: gtk4::Widget = password_entry.map_or_else(|| connect.clone().upcast(), Cast::upcast);
+        self.0.overlay.replace(Some(overlay.clone()));
+        overlay.open_centered(card.upcast_ref(), Some(on_key), Some(&focus));
+    }
+
+    fn connect_with_options(
+        &self,
+        point: &AccessPoint,
+        adapter: &Device,
+        sec: &str,
+        password: Option<&str>,
+        autoconnect: bool,
+    ) {
+        let profile = new_profile_with_options(point, adapter, sec, password, autoconnect);
         let (flyout, device, ap, name, adapter) =
             (self.clone(), adapter.path.clone(), point.path.clone(), point.name(), adapter.clone());
-        // No password in the profile: NetworkManager asks NeoDesk's password agent for it, as for every secret.
         dbus::spawn(async move {
             let started = flyout.0.client.add_and_activate(profile, &device, &ap).await;
             let connection =
@@ -800,14 +1062,18 @@ impl NetworkFlyout {
                     flyout.say(&format!("Connecting to {}", connection.id()), "", false);
                     flyout.watch_activation(&started, Some(adapter));
                 }
-                // libnm handed back no profile: Python's message for calling get_id() on None
-                _ => flyout.say(
-                    &format!("Connection to {name} failed: 'NoneType' object has no attribute 'get_id'"),
-                    "",
-                    true,
-                ),
+                _ => flyout.say(&format!("Connection to {name} failed"), "", true),
             }
         });
+    }
+
+    fn toggle_monitor(&self, iface: &str, enable: bool) {
+        let mode = if enable { "on" } else { "off" };
+        let argv =
+            vec![PKEXEC.to_owned(), HELPER.to_owned(), "wifi-monitor".to_owned(), iface.to_owned(), mode.to_owned()];
+        (self.0.desktop.spawn)(&argv);
+        let state = if enable { "Enabling" } else { "Disabling" };
+        self.say(&format!("{state} monitor mode on {iface}"), "", false);
     }
 
     fn set_wifi(&self, on: bool) {
@@ -825,24 +1091,78 @@ impl NetworkFlyout {
         self.say("Networking enabled", "", false);
     }
 
-    fn editor(&self) {
-        let desktop = &self.0.desktop;
-        if (desktop.installed)(EDITOR) {
-            (desktop.spawn)(&[EDITOR.to_owned()]);
-        } else if (desktop.installed)("nmtui") {
-            (desktop.spawn)(&[TERMINAL.to_owned(), "-e".to_owned(), "nmtui".to_owned()]);
-        } else {
-            self.say("No network connection editor installed", "", true);
-        }
+    fn show_password(&self) {
+        let Some(adapter) = self.current_adapter() else {
+            self.say("No Wi-Fi adapter found", "", true);
+            return;
+        };
+        let active = self.0.client.active_connections();
+        let connections = self.0.client.connections();
+        let found = access_points(&self.0.client, &adapter, &active, &connections);
+        let Some(active_conn) = found.active_connection else {
+            self.say("Not connected to a Wi-Fi network", "", true);
+            return;
+        };
+        let ssid = found.active.map_or_else(|| active_conn.id.clone(), |p| p.name());
+        let iface = adapter.interface;
+        let profile_path = active_conn.connection;
+        let flyout = self.clone();
+        dbus::spawn(async move {
+            let secret = match flyout.0.client.get_secrets(&profile_path, "802-11-wireless-security").await {
+                Ok(secrets) => Ok(extract_secret(&secrets)),
+                Err(err) => Err(err.message),
+            };
+            flyout.open_password_card(&ssid, &iface, secret);
+        });
     }
 
-    fn show_password(&self) {
-        let argv: Vec<String> = REVEAL_KEY_COMMAND.iter().map(|s| (*s).to_owned()).collect();
-        (self.0.desktop.spawn)(&argv);
+    fn open_password_card(&self, ssid: &str, iface: &str, secret: Result<Option<String>, String>) {
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        card.add_css_class("panel");
+        card.add_css_class("overlay-card");
+        let heading = gtk4::Label::builder().label("Wi-Fi Password").xalign(0.0).build();
+        heading.add_css_class("title");
+        card.append(&heading);
+        let sub = gtk4::Label::builder().label(format!("{ssid} · {iface}")).xalign(0.0).build();
+        sub.add_css_class("setting-detail");
+        card.append(&sub);
+
+        let (secret_text, copyable) = match secret {
+            Ok(Some(pw)) => (pw, true),
+            Ok(None) => ("Open network (no password)".to_owned(), false),
+            Err(msg) => (format!("Could not read password: {msg}"), false),
+        };
+        let box_label = gtk4::Label::builder().label(&secret_text).xalign(0.0).selectable(true).wrap(true).build();
+        box_label.add_css_class("secret-box");
+        card.append(&box_label);
+
+        let buttons =
+            gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
+        if copyable {
+            let copy_btn = gtk4::Button::with_label("Copy password");
+            copy_btn.add_css_class("pill");
+            copy_btn.add_css_class("primary");
+            let pw_copy = secret_text.clone();
+            copy_btn.connect_clicked(move |btn| {
+                let _ = neodesk_core::launching::copy_text(&pw_copy);
+                btn.set_label("Copied");
+            });
+            buttons.append(&copy_btn);
+        }
+        let close_btn = gtk4::Button::with_label("Close");
+        close_btn.add_css_class("pill");
+        buttons.append(&close_btn);
+        card.append(&buttons);
+
+        let overlay = Flyout::new(&format!("{NAME}-password"), self.0.anchor.clone(), frame::Align::Center, true);
+        let closer = overlay.clone();
+        close_btn.connect_clicked(move |_| closer.close(None));
+        self.0.overlay.replace(Some(overlay.clone()));
+        overlay.open_centered(card.upcast_ref(), None, Some(close_btn.upcast_ref()));
     }
 
     fn rescan(&self) {
-        let Some(adapter) = self.0.client.wifi_adapter() else { return };
+        let Some(adapter) = self.current_adapter() else { return };
         let weak = self.weak();
         let client = Rc::clone(&self.0.client);
         let notify = self.0.notify.clone();
@@ -900,65 +1220,27 @@ impl NetworkFlyout {
         self.0.follow_up.replace(Some(menu.clone()));
         menu.open();
     }
-
-    /// The profiles listed under no heading (Wi-Fi networks, bridges); choosing one activates it, as before.
-    fn saved(&self, connections: &[Profile], modems: bool) {
-        let mut listed = vec![VPN_SETTING, WIREGUARD_SETTING, WIRED_SETTING, BLUETOOTH_SETTING, VLAN_SETTING];
-        if modems {
-            listed.push(GSM_SETTING); // mobile broadband profiles have their own rows only while ModemManager is installed
-        }
-        let saved: Vec<Profile> =
-            connections.iter().filter(|c| !listed.iter().any(|t| c.is_type(t)) && !is_hotspot(c)).cloned().collect();
-        // networkmanager-dmenu listed these as never active, so choosing one always activates it
-        let then: Then = Rc::new(|f: &NetworkFlyout, c: &Profile| f.activate(c, None, None, &c.id()));
-        self.choose("Saved connections", "SAVED CONNECTIONS", &saved, &then);
-    }
-
-    /// Choose a saved profile, confirm, and delete it (never the machine's internal links: see WIRED).
-    fn forget(&self) {
-        let forgettable: Vec<Profile> =
-            self.0.client.connections().into_iter().filter(|c| !self.is_internal(c)).collect();
-        let then: Then = Rc::new(|f: &NetworkFlyout, c: &Profile| f.confirm_delete(c));
-        self.choose("Forget a saved connection", "CHOOSE CONNECTION TO DELETE", &forgettable, &then);
-    }
-
-    fn confirm_delete(&self, connection: &Profile) {
-        let name = unique_names(std::slice::from_ref(connection)).remove(0);
-        let doomed = connection.clone();
-        let items = vec![
-            Item::new(label("No"), Some(Rc::new(|| {}))).key("no"),
-            Item::new(label("Yes"), Some(self.act(move |f| f.delete(&doomed)))).key("yes"),
-        ];
-        let section = Section { title: format!("DELETE '{}'?", name.to_uppercase()), headers: None, items };
-        let menu = Menu::new(
-            NAME,
-            self.0.anchor.clone(),
-            MenuSpec::new(&format!("Delete '{name}'?"), "", &COLUMNS, vec![section]),
-        );
-        self.0.follow_up.replace(Some(menu.clone()));
-        menu.open();
-    }
-
-    fn delete(&self, connection: &Profile) {
-        let (flyout, path, name) = (self.clone(), connection.path.clone(), connection.id());
-        dbus::spawn(async move {
-            let result: Result<(), CallError> = flyout.0.client.delete(&path).await;
-            match result {
-                Err(err) => flyout.say(&format!("Problem deleting {name}: {}", err.message), "", true),
-                Ok(()) => flyout.say(&format!("Deleted {name}"), "", false),
-            }
-        });
-    }
 }
 
 fn owned(value: &Value<'_>) -> OwnedValue {
     value.try_to_owned().unwrap_or_else(|_| OwnedValue::from(false))
 }
 
-/// A profile for a network not saved before: networkmanager-dmenu's `create_wifi_profile` without the password
-/// (NetworkManager asks the password agent for it).
+/// A profile for a network not saved before, with default auto-connect enabled and no embedded password.
 #[must_use]
 pub fn new_profile(point: &AccessPoint, adapter: &Device, sec: &str) -> HashMap<String, HashMap<String, OwnedValue>> {
+    new_profile_with_options(point, adapter, sec, None, true)
+}
+
+/// A profile for a network not saved before, with explicit `password` and `autoconnect` flag.
+#[must_use]
+pub fn new_profile_with_options(
+    point: &AccessPoint,
+    adapter: &Device,
+    sec: &str,
+    password: Option<&str>,
+    autoconnect: bool,
+) -> HashMap<String, HashMap<String, OwnedValue>> {
     let text = |s: &str| owned(&Value::from(s.to_owned()));
     let mut profile = HashMap::new();
     profile.insert(
@@ -967,6 +1249,8 @@ pub fn new_profile(point: &AccessPoint, adapter: &Device, sec: &str) -> HashMap<
             ("id".to_owned(), text(&point.name())),
             ("uuid".to_owned(), text(&glib::uuid_string_random())),
             ("type".to_owned(), text("802-11-wireless")),
+            ("autoconnect".to_owned(), owned(&Value::from(autoconnect))),
+            ("interface-name".to_owned(), text(&adapter.interface)),
         ]),
     );
     let mut wireless = HashMap::from([("mode".to_owned(), text("infrastructure"))]);
@@ -985,9 +1269,15 @@ pub fn new_profile(point: &AccessPoint, adapter: &Device, sec: &str) -> HashMap<
         if sec.contains("WPA") {
             secured.insert("key-mgmt".to_owned(), text(if sec.contains("WPA3") { "sae" } else { "wpa-psk" }));
             secured.insert("auth-alg".to_owned(), text("open"));
+            if let Some(pw) = password.filter(|p| !p.is_empty()) {
+                secured.insert("psk".to_owned(), text(pw));
+            }
         } else if sec.contains("WEP") {
             secured.insert("key-mgmt".to_owned(), text("None"));
             secured.insert("wep-key-type".to_owned(), owned(&Value::U32(2))); // NM_WEP_KEY_TYPE_PASSPHRASE
+            if let Some(pw) = password.filter(|p| !p.is_empty()) {
+                secured.insert("wep-key0".to_owned(), text(pw));
+            }
         }
         profile.insert("802-11-wireless-security".to_owned(), secured);
     }
@@ -996,6 +1286,8 @@ pub fn new_profile(point: &AccessPoint, adapter: &Device, sec: &str) -> HashMap<
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     fn point(flags: i64, wpa: i64, rsn: i64) -> AccessPoint {
@@ -1014,5 +1306,103 @@ mod tests {
         assert_eq!(band(5180), "5 GHz");
         assert_eq!(band(6115), "6 GHz");
         assert_eq!(band(0), "");
+    }
+
+    #[test]
+    fn monitor_mode_detection_parses_iw_and_sysfs() {
+        let iw_with_monitor = "\
+Wiphy phy0
+\tSupported interface modes:
+\t\t * IBSS
+\t\t * managed
+\t\t * AP
+\t\t * monitor
+\tBand 1:
+";
+        let iw_without_monitor = "\
+Wiphy phy1
+\tSupported interface modes:
+\t\t * managed
+\t\t * P2P-client
+\tBand 1:
+";
+        assert!(parse_iw_supports_monitor(iw_with_monitor));
+        assert!(!parse_iw_supports_monitor(iw_without_monitor));
+
+        let dir = tempfile::tempdir().unwrap();
+        let wlan0 = dir.path().join("wlan0");
+        fs::create_dir_all(&wlan0).unwrap();
+        fs::write(wlan0.join("type"), "1\n").unwrap();
+        assert!(!wifi_is_monitor(dir.path(), "wlan0"));
+        fs::write(wlan0.join("type"), "803\n").unwrap();
+        assert!(wifi_is_monitor(dir.path(), "wlan0"));
+        assert!(!wifi_is_monitor(dir.path(), "missing0"));
+    }
+
+    #[test]
+    fn new_profile_with_options_sets_autoconnect_password_and_interface() {
+        let ap = AccessPoint { ssid: Some(b"CafeNet".to_vec()), ..AccessPoint::default() };
+        let dev = Device { interface: "wlan1".to_owned(), ..Device::default() };
+        let profile = new_profile_with_options(&ap, &dev, "WPA2", Some("s3cr3tpass"), false);
+        assert_eq!(profile["connection"]["interface-name"], OwnedValue::from(zbus::zvariant::Str::from("wlan1")));
+        assert_eq!(profile["connection"]["autoconnect"], OwnedValue::from(false));
+        assert_eq!(
+            profile["802-11-wireless-security"]["psk"],
+            OwnedValue::from(zbus::zvariant::Str::from("s3cr3tpass"))
+        );
+
+        let open = new_profile(&ap, &dev, "--");
+        assert_eq!(open["connection"]["autoconnect"], OwnedValue::from(true));
+        assert!(!open.contains_key("802-11-wireless-security"));
+    }
+
+    #[test]
+    fn recent_timestamp_picks_latest_matching_saved_profile() {
+        const MODE_INFRA: i64 = 2;
+        let adapter = Device { interface: "wlan0".to_owned(), ..Device::default() };
+        let home_ap = AccessPoint {
+            ssid: Some(b"HomeNet".to_vec()),
+            bssid: "00:11:22:33:44:55".to_owned(),
+            mode: MODE_INFRA,
+            ..AccessPoint::default()
+        };
+        let cafe_ap = AccessPoint {
+            ssid: Some(b"CafeFree".to_vec()),
+            bssid: "00:11:22:33:44:56".to_owned(),
+            mode: MODE_INFRA,
+            ..AccessPoint::default()
+        };
+        let make_profile = |id: &str, ssid: &[u8], ts: u64| -> Profile {
+            let mut conn = HashMap::new();
+            conn.insert("id".to_owned(), OwnedValue::from(zbus::zvariant::Str::from(id.to_owned())));
+            conn.insert("type".to_owned(), OwnedValue::from(zbus::zvariant::Str::from("802-11-wireless")));
+            conn.insert("timestamp".to_owned(), OwnedValue::from(ts));
+            let mut wifi = HashMap::new();
+            wifi.insert("ssid".to_owned(), owned(&Value::from(ssid.to_vec())));
+            Profile {
+                path: format!("/org/freedesktop/NetworkManager/Settings/{id}"),
+                settings: HashMap::from([("connection".to_owned(), conn), ("802-11-wireless".to_owned(), wifi)]),
+            }
+        };
+        let profiles = vec![make_profile("home-old", b"HomeNet", 1000), make_profile("home-new", b"HomeNet", 5000)];
+        assert_eq!(recent_timestamp(&home_ap, &adapter, &profiles), 5000);
+        assert_eq!(recent_timestamp(&cafe_ap, &adapter, &profiles), 0);
+    }
+
+    #[test]
+    fn extract_secret_reads_psk_and_wep_and_ignores_missing() {
+        let psk = HashMap::from([(
+            "802-11-wireless-security".to_owned(),
+            HashMap::from([("psk".to_owned(), OwnedValue::from(zbus::zvariant::Str::from("hunter22")))]),
+        )]);
+        assert_eq!(extract_secret(&psk), Some("hunter22".to_owned()));
+
+        let wep = HashMap::from([(
+            "802-11-wireless-security".to_owned(),
+            HashMap::from([("wep-key0".to_owned(), OwnedValue::from(zbus::zvariant::Str::from("1234567890")))]),
+        )]);
+        assert_eq!(extract_secret(&wep), Some("1234567890".to_owned()));
+
+        assert_eq!(extract_secret(&HashMap::new()), None);
     }
 }

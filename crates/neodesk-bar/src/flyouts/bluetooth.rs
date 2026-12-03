@@ -16,15 +16,13 @@ use std::rc::Rc;
 
 use futures_channel::oneshot;
 
-use super::frame::{Action, Anchor, Cells, Column, Item, Menu, MenuSpec, Section, cells, label};
+use super::frame::{Action, Anchor, Cells, Column, HeaderToggle, Item, Menu, MenuSpec, Section, cells, label};
 use crate::bluez::{BlueZ, DeviceInfo};
-use crate::log;
 
 /// The flyout's layer namespace.
 pub const NAME: &str = "bt-menu";
 const TITLE: &str = "Bluetooth";
 const PLACEHOLDER: &str = "Search Bluetooth devices";
-const SETTINGS_COMMAND: [&str; 3] = ["kitty", "-e", "bluetui"];
 const NO_SIGNAL: i64 = -200;
 /// BlueZ Icon property -> what the Type column says.
 const KINDS: [(&str, &str); 16] = [
@@ -63,14 +61,6 @@ pub fn kind(device: &DeviceInfo) -> &'static str {
     KINDS.iter().find(|(icon, _)| *icon == device.icon).map_or("Device", |(_, kind)| kind)
 }
 
-/// Open bluetui (in its own scope, so it stays open if the bar restarts).
-fn settings() {
-    let argv: Vec<String> = SETTINGS_COMMAND.iter().map(|s| (*s).to_owned()).collect();
-    if let Err(err) = neodesk_core::launching::spawn_here(&argv) {
-        log::warn(&format!("bluetui could not be started: {err}"));
-    }
-}
-
 /// The Bluetooth flyout, scanning and following BlueZ while it is open.
 pub struct BluetoothFlyout {
     bluez: Rc<BlueZ>,
@@ -88,10 +78,28 @@ impl BluetoothFlyout {
     pub fn new(bluez: &Rc<BlueZ>, anchor: Option<Anchor>) -> Rc<Self> {
         let flyout = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
             let sections = build(bluez, weak);
+            let mut spec = MenuSpec::new(TITLE, PLACEHOLDER, &COLUMNS, sections);
+            let (adapter_path, _) = bluez.adapter();
+            let switcher = Rc::clone(bluez);
+            spec.header_toggle = Some(HeaderToggle {
+                label: "Bluetooth".to_owned(),
+                active: bluez.powered(),
+                sensitive: adapter_path.is_some(),
+                on_toggle: Rc::new(move |on| {
+                    if on {
+                        let scanner = Rc::clone(&switcher);
+                        switcher.power(true, Some(Box::new(move || scanner.scan(true))));
+                    } else {
+                        switcher.scan(false);
+                        switcher.power(false, None);
+                    }
+                }),
+            });
+            spec.settings_page = Some("bluetooth");
             Self {
                 bluez: Rc::clone(bluez),
                 anchor: anchor.clone(),
-                menu: Menu::new(NAME, anchor, MenuSpec::new(TITLE, PLACEHOLDER, &COLUMNS, sections)),
+                menu: Menu::new(NAME, anchor, spec),
                 follow_up: RefCell::new(None),
                 listener: Cell::new(None),
             }
@@ -117,6 +125,8 @@ impl BluetoothFlyout {
         let weak = Rc::downgrade(self);
         let key = self.bluez.listeners.add(Rc::new(move || {
             if let Some(flyout) = weak.upgrade() {
+                let (adapter_path, _) = flyout.bluez.adapter();
+                flyout.menu.set_toggle(flyout.bluez.powered(), adapter_path.is_some());
                 flyout.menu.update(&build(&flyout.bluez, &Rc::downgrade(&flyout)), &[], None);
             }
         }));
@@ -131,32 +141,6 @@ impl BluetoothFlyout {
     #[must_use]
     pub fn following(&self) -> bool {
         self.listener.get().is_some_and(|key| self.bluez.listeners.contains(key))
-    }
-
-    /// A second flyout listing the paired devices; choosing one forgets it.
-    pub fn forget(&self) {
-        let mut paired: Vec<DeviceInfo> = self.bluez.devices().into_iter().filter(|d| d.paired).collect();
-        paired.sort_by_key(|d| d.name.to_lowercase());
-        let items = paired
-            .iter()
-            .map(|d| {
-                let (bluez, path, name) = (Rc::clone(&self.bluez), d.path.clone(), d.name.clone());
-                let action: Action = Rc::new(move || bluez.forget(&path, &name));
-                Item::new(
-                    cells(&[("type", kind(d)), ("name", &d.name), ("battery", ""), ("status", "Forget")]),
-                    Some(action),
-                )
-                .key(&d.path)
-            })
-            .collect();
-        let section = Section { title: "PAIRED DEVICES".to_owned(), headers: Some(plain_headers()), items };
-        let menu = Menu::new(
-            NAME,
-            self.anchor.clone(),
-            MenuSpec::new("Forget a device", "Search devices", &COLUMNS, vec![section]),
-        );
-        self.follow_up.replace(Some(menu.clone()));
-        menu.open();
     }
 
     /// Ask a pairing question in a flyout of the same style; dismissing it says no.
@@ -191,18 +175,11 @@ impl BluetoothFlyout {
 fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Section> {
     let (path, _adapter) = bluez.adapter();
     if path.is_none() {
-        return vec![
-            Section {
-                title: "BLUETOOTH".into(),
-                headers: None,
-                items: vec![Item::new(label("No Bluetooth adapter found"), None)],
-            },
-            Section {
-                title: "ACTIONS".into(),
-                headers: None,
-                items: vec![Item::new(label("Bluetooth settings (bluetui)…"), Some(Rc::new(settings)))],
-            },
-        ];
+        return vec![Section {
+            title: "BLUETOOTH".into(),
+            headers: None,
+            items: vec![Item::new(label("No Bluetooth adapter found"), None)],
+        }];
     }
     let powered = bluez.powered();
     let devices = bluez.devices();
@@ -261,24 +238,5 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
         available.headers = None;
         available.items.push(Item::new(label("Bluetooth is off"), None).key("off"));
     }
-    let mut actions = Section::new("ACTIONS", None);
-    let power = Rc::clone(bluez);
-    actions.items.push(
-        Item::new(
-            label(if powered { "Turn Bluetooth off" } else { "Turn Bluetooth on" }),
-            Some(Rc::new(move || power.power(!powered, None))),
-        )
-        .key("power"),
-    );
-    if !known.is_empty() {
-        let f = flyout.clone();
-        let forget: Action = Rc::new(move || {
-            if let Some(flyout) = f.upgrade() {
-                flyout.forget();
-            }
-        });
-        actions.items.push(Item::new(label("Forget a device…"), Some(forget)).key("forget"));
-    }
-    actions.items.push(Item::new(label("Bluetooth settings (bluetui)…"), Some(Rc::new(settings))).key("settings"));
-    vec![mine, available, actions]
+    vec![mine, available]
 }

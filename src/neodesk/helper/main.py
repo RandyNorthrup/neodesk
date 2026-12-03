@@ -76,6 +76,24 @@ FAILLOCK_DENY = range(11)  # 0 turns lockout off
 FAILLOCK_UNLOCK_S = range(3601)
 TIME_SERVER = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*")
 MAX_TIME_SERVERS = 8
+IFACE_NAME = re.compile(r"[A-Za-z0-9._-]{1,15}")
+MONITOR_MODES = frozenset({"on", "off"})
+SERVICE_ACTIONS = frozenset({"start", "stop", "restart", "reload"})
+SERVICE_UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._-]{0,120}\.service")
+PROTECTED_STOP_SERVICES = frozenset(
+    {
+        "dbus.service",
+        "dbus-broker.service",
+        "polkit.service",
+        "sddm.service",
+        "systemd-journald.service",
+        "systemd-logind.service",
+        "systemd-udevd.service",
+    }
+)
+NMCLI = "/usr/bin/nmcli"
+IP = "/usr/bin/ip"
+IW = "/usr/bin/iw"
 
 
 class Refused(ValueError):  # noqa: N818 - "refused" is the outcome the caller reports
@@ -105,6 +123,7 @@ class Environment:
     tmpfiles_dir: Path = Path("/etc/tmpfiles.d")
     faillock_conf: Path = Path("/etc/security/faillock.conf")
     timesyncd_dir: Path = Path("/etc/systemd/timesyncd.conf.d")
+    sys_net: Path = Path("/sys/class/net")
     run: Runner = _run
 
 
@@ -302,6 +321,51 @@ def time_servers(servers_text: str, env: Environment) -> None:
     env.run([SYSTEMCTL, "try-restart", "systemd-timesyncd.service"])
 
 
+def wifi_monitor(interface: str, mode: str, env: Environment) -> None:
+    """Switch a validated wireless interface between monitor mode (``on``) and managed mode (``off``)."""
+    if not IFACE_NAME.fullmatch(interface) or mode not in MONITOR_MODES:
+        msg = f"invalid wifi-monitor request: {interface!r} {mode!r}"
+        raise Refused(msg)
+    iface_dir = env.sys_net / interface
+    if not (iface_dir.is_dir() and ((iface_dir / "wireless").exists() or (iface_dir / "phy80211").exists())):
+        msg = f"{interface!r} is not a wireless network interface"
+        raise Refused(msg)
+    steps = (
+        [
+            [NMCLI, "device", "set", interface, "managed", "no"],
+            [IP, "link", "set", interface, "down"],
+            [IW, "dev", interface, "set", "type", "monitor"],
+            [IP, "link", "set", interface, "up"],
+        ]
+        if mode == "on"
+        else [
+            [IP, "link", "set", interface, "down"],
+            [IW, "dev", interface, "set", "type", "managed"],
+            [IP, "link", "set", interface, "up"],
+            [NMCLI, "device", "set", interface, "managed", "yes"],
+        ]
+    )
+    for argv in steps:
+        code = env.run(argv)
+        if code != 0:
+            msg = f"{argv[0]} exited with status {code}"
+            raise OSError(msg)
+
+
+def service(action: str, unit: str, env: Environment) -> None:
+    """Start, stop, restart, or reload a validated system systemd ``.service`` unit."""
+    if action not in SERVICE_ACTIONS or not SERVICE_UNIT.fullmatch(unit) or ".." in unit:
+        msg = f"invalid service request: {action!r} {unit!r}"
+        raise Refused(msg)
+    if action == "stop" and unit in PROTECTED_STOP_SERVICES:
+        msg = f"{unit} is a protected system service and cannot be stopped"
+        raise Refused(msg)
+    code = env.run([SYSTEMCTL, action, "--", unit])
+    if code != 0:
+        msg = f"systemctl {action} {unit} exited with status {code}"
+        raise OSError(msg)
+
+
 # Actions that either succeed or raise; each takes its validated text arguments and the environment.
 ACTIONS: dict[str, Callable[..., None]] = {
     "sddm-theme": sddm_theme,
@@ -312,6 +376,8 @@ ACTIONS: dict[str, Callable[..., None]] = {
     "charge-limit": charge_limit,
     "faillock": faillock,
     "time-servers": time_servers,
+    "wifi-monitor": wifi_monitor,
+    "service": service,
 }
 ARITY = {
     "sddm-theme": 2,
@@ -322,6 +388,8 @@ ARITY = {
     "charge-limit": 1,
     "faillock": 2,
     "time-servers": 1,
+    "wifi-monitor": 2,
+    "service": 2,
 }
 
 

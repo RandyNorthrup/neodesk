@@ -37,6 +37,7 @@ use crate::screenshot::{self, Screenshots};
 use crate::settings::window::{Hooks, Settings};
 use crate::switcher::model::{VIEWS, View};
 use crate::switcher::window::{self as switcher_window, Switcher};
+use crate::task_manager::{Tab as TaskManagerTab, TaskManager};
 use crate::ui::prompt::Prompt;
 use crate::ui::style::{NoDisplay, Stylesheet};
 use crate::ui::warmup;
@@ -140,6 +141,10 @@ struct Surfaces {
     settings: OnceCell<Option<Settings>>,
     /// Settings' thread, with its backends and agents (started with the process).
     settings_thread: Option<crate::settings::Thread>,
+    /// Built-in Task Manager overlay (created on first request, ticks only while open).
+    task_manager: OnceCell<TaskManager>,
+    /// XDG directories needed when lazily constructing surfaces.
+    dirs: XdgDirs,
 }
 
 /// The desktop process: its surfaces and its socket.
@@ -265,6 +270,8 @@ impl Shell {
             prompt: Prompt::new(),
             settings: OnceCell::new(),
             settings_thread,
+            task_manager: OnceCell::new(),
+            dirs: dirs.clone(),
         });
         surfaces.settings_later();
         let weak = Rc::downgrade(&surfaces);
@@ -455,6 +462,10 @@ impl Surfaces {
             .as_ref()
     }
 
+    fn task_manager(&self) -> &TaskManager {
+        self.task_manager.get_or_init(|| TaskManager::new(&self.dirs))
+    }
+
     /// `stats`: the key-to-screen figures, and whether the orb can be seen and how many frames it has drawn.
     fn stats(&self) -> Value {
         let orb = self.dock.orb();
@@ -514,6 +525,7 @@ impl Surfaces {
                 Ok(json!({"open": settings.toggle((!page.is_empty()).then_some(page.as_str()), watch)?}))
             }),
         );
+        handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
         handlers.extend(self.screenshot_handler());
         let surfaces = Rc::clone(self);
         handlers.insert(
@@ -562,6 +574,29 @@ impl Surfaces {
             ),
         );
         handlers
+    }
+
+    fn task_manager_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "task-manager",
+            move |args| {
+                let tab_str = text_arg(args, "tab");
+                let tab = if tab_str.is_empty() {
+                    None
+                } else {
+                    Some(TaskManagerTab::parse(&tab_str).ok_or_else(|| {
+                        format!(
+                            "task-manager: unknown tab {} (processes, performance, startup, users, details, services)",
+                            neodesk_core::pyrepr::string(&tab_str)
+                        )
+                    })?)
+                };
+                Ok(json!({"open": surfaces.task_manager().toggle(tab)}))
+            },
+            |s| s.task_manager().window().clone(),
+        );
+        ("task-manager".to_owned(), handler)
     }
 
     /// The `screenshot` request (None without screenshots). It times itself: its surfaces show once the screen is

@@ -601,6 +601,41 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
         say(results, "at once, while it is held, with the flyout open", flyout_box(drive) is not None)
         drive.release(1)
         say(results, "letting go leaves the flyout open", stays_open(drive))
+        say(
+            results,
+            "the sound flyout has mute icon buttons and a Settings gear",
+            any(n["name"] == "Open Sound settings" for n in flyout_nodes(drive, "button"))
+            and any(n["name"] == "Mute Output" for n in flyout_nodes(drive, "button"))
+            and any(n["name"] == "Mute Microphone" for n in flyout_nodes(drive, "button")),
+        )
+
+        def output_pct() -> str:
+            out_slider = next(n for n in flyout_nodes(drive, "slider") if n["name"] == "Output")
+            return next(
+                str(n["name"])
+                for n in flyout_nodes(drive, "label")
+                if str(n["name"]).endswith("%") and abs(n["y"] - out_slider["y"]) < 12
+            )
+
+        before_mute = output_pct()
+        mute_btn = next(n for n in flyout_nodes(drive, "button") if n["name"] == "Mute Output")
+        click_in_flyout(drive, mute_btn)
+        muted_snapped = lambda: (  # noqa: E731
+            any(n["name"] == "Unmute Output" for n in flyout_nodes(drive, "button"))
+            and output_pct() == "0%"
+            and (vol := drive.item("Vol ")) is not None
+            and "muted" in str(vol["name"]).lower()
+        )
+        say(results, "clicking the output mute icon mutes and snaps the slider to 0", wait(muted_snapped))
+        unmute_btn = next(n for n in flyout_nodes(drive, "button") if n["name"] == "Unmute Output")
+        click_in_flyout(drive, unmute_btn)
+        restored = lambda: (  # noqa: E731
+            any(n["name"] == "Mute Output" for n in flyout_nodes(drive, "button"))
+            and output_pct() == before_mute
+            and (vol := drive.item("Vol ")) is not None
+            and "muted" not in str(vol["name"]).lower()
+        )
+        say(results, "clicking it again unmutes and snaps the slider back to its prior level", wait(restored))
         make_default(drive, "test-sink")  # changed elsewhere (another program, the volume keys)
         say(results, "an open flyout follows changes made elsewhere", wait(lambda: marked(drive, "Test sink")))
         drive.keys("Escape")

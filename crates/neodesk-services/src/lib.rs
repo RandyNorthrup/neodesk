@@ -7,6 +7,7 @@
 
 pub mod audio;
 pub mod backlight;
+pub mod calendar;
 pub mod capture;
 pub mod compositor;
 pub mod dbus;
@@ -15,4 +16,5 @@ pub mod listeners;
 mod log;
 pub mod nm;
 pub mod players;
+pub mod power_actions;
 pub mod theming;

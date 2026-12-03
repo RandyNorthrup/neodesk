@@ -20,6 +20,7 @@ use zbus::zvariant::{OwnedValue, Value};
 use super::frame::{Action, Anchor, Column, Item, Menu, MenuSpec, Section, cells, label};
 use crate::dbus::{self, Props};
 use neodesk_services::keep_awake::{self, KeepAwake};
+use neodesk_services::power_actions::{self, Action as SessionAction};
 
 use crate::power::Power;
 
@@ -238,7 +239,28 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         .active(lid)
         .key("lid"),
     );
-    vec![modes, keep]
+    vec![modes, keep, session_section()]
+}
+
+/// The Power flyout's `SESSION` section (Lock, Log out, Restart, Shut down).
+#[must_use]
+pub fn session_section() -> Section {
+    let mut session = Section::new("SESSION", None);
+    for (key, name, detail, action) in [
+        ("session-lock", "Lock", "Lock the screen", SessionAction::Lock),
+        ("session-logout", "Log out", "End this session", SessionAction::LogOut),
+        ("session-restart", "Restart", "Reboot the computer", SessionAction::Restart),
+        ("session-shutdown", "Shut down", "Power off the computer", SessionAction::ShutDown),
+    ] {
+        session.items.push(
+            Item::new(
+                cells(&[("name", name), ("detail", detail), ("status", "")]),
+                Some(Rc::new(move || power_actions::run(action))),
+            )
+            .key(key),
+        );
+    }
+    session
 }
 
 /// The battery rows: from UPower, with its on-battery state, else from sysfs.
@@ -271,6 +293,7 @@ impl BatteryFlyout {
         spec.info = info_of(&source);
         spec.info_title = Some("BATTERY".to_owned());
         spec.searchable = false;
+        spec.settings_page = Some("power");
         let flyout = Rc::new(Self { source, awake, menu: Menu::new(NAME, anchor, spec), listeners: Cell::new(None) });
         let weak = Rc::downgrade(&flyout);
         flyout.menu.flyout().on_close(Rc::new(move |action| {
@@ -371,5 +394,14 @@ mod tests {
             ("Health", "80% of original capacity, 120 cycles"),
         ];
         assert_eq!(rows, expected.map(|(k, v)| (k.to_owned(), v.to_owned())));
+    }
+
+    #[test]
+    fn session_section_lists_all_four_power_actions() {
+        let section = session_section();
+        assert_eq!(section.title, "SESSION");
+        let names: Vec<&str> = section.items.iter().filter_map(|i| i.cells.get("name").map(String::as_str)).collect();
+        assert_eq!(names, ["Lock", "Log out", "Restart", "Shut down"]);
+        assert!(section.items.iter().all(|i| i.action.is_some()));
     }
 }

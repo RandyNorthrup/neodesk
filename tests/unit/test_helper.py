@@ -327,3 +327,127 @@ def test_drop_ins_keep_earlier_keys_and_ignore_comments(tmp_path: Path) -> None:
     assert (
         conf.read_text(encoding="utf-8") == "# Written by NeoDesk Settings; change it there.\n[Login]\nA=1\nB=3\nC=4\n"
     )
+
+
+def test_wifi_monitor_switches_wireless_interfaces_and_stops_on_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sys_net = tmp_path / "sys_net"
+    (sys_net / "wlan0" / "wireless").mkdir(parents=True)
+    (sys_net / "wlan1" / "phy80211").mkdir(parents=True)
+    (sys_net / "eth0").mkdir(parents=True)
+    calls: list[list[str]] = []
+
+    def run(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    env = helper.Environment(sys_net=sys_net, run=run)
+    assert helper.main(["wifi-monitor", "wlan0", "on"], env) == helper.EXIT_OK
+    assert calls == [
+        ["/usr/bin/nmcli", "device", "set", "wlan0", "managed", "no"],
+        ["/usr/bin/ip", "link", "set", "wlan0", "down"],
+        ["/usr/bin/iw", "dev", "wlan0", "set", "type", "monitor"],
+        ["/usr/bin/ip", "link", "set", "wlan0", "up"],
+    ]
+    calls.clear()
+    assert helper.main(["wifi-monitor", "wlan1", "off"], env) == helper.EXIT_OK
+    assert calls == [
+        ["/usr/bin/ip", "link", "set", "wlan1", "down"],
+        ["/usr/bin/iw", "dev", "wlan1", "set", "type", "managed"],
+        ["/usr/bin/ip", "link", "set", "wlan1", "up"],
+        ["/usr/bin/nmcli", "device", "set", "wlan1", "managed", "yes"],
+    ]
+
+    # Non-zero exit from any command stops immediately and reports EXIT_FAILED.
+    fail_calls: list[list[str]] = []
+
+    def fail_on_iw(argv: Sequence[str]) -> int:
+        fail_calls.append(list(argv))
+        return 2 if argv[0] == "/usr/bin/iw" else 0
+
+    env_fail = helper.Environment(sys_net=sys_net, run=fail_on_iw)
+    assert helper.main(["wifi-monitor", "wlan0", "on"], env_fail) == helper.EXIT_FAILED
+    assert len(fail_calls) == 3
+    assert "exited with status 2" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["wifi-monitor", "eth0", "on"],
+        ["wifi-monitor", "missing0", "on"],
+        ["wifi-monitor", "../wlan0", "on"],
+        ["wifi-monitor", "wlan0;reboot", "on"],
+        ["wifi-monitor", "-wlan0", "on"],
+        ["wifi-monitor", "a" * 20, "on"],
+        ["wifi-monitor", "wlan0", "monitor"],
+        ["wifi-monitor", "wlan0"],
+        ["wifi-monitor", "wlan0", "on", "extra"],
+    ],
+)
+def test_wifi_monitor_refuses_invalid_or_non_wireless_requests(tmp_path: Path, argv: list[str]) -> None:
+    sys_net = tmp_path / "sys_net"
+    (sys_net / "wlan0" / "wireless").mkdir(parents=True)
+    (sys_net / "eth0").mkdir(parents=True)
+    calls: list[list[str]] = []
+
+    def run(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    env = helper.Environment(sys_net=sys_net, run=run)
+    assert helper.main(argv, env) == helper.EXIT_REFUSED
+    assert calls == []
+
+
+def test_service_controls_validated_system_units(capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    env = helper.Environment(run=run)
+    for action in ("start", "stop", "restart", "reload"):
+        assert helper.main(["service", action, "bluetooth.service"], env) == helper.EXIT_OK
+    assert helper.main(["service", "restart", "getty@tty1.service"], env) == helper.EXIT_OK
+    assert calls == [
+        ["/usr/bin/systemctl", "start", "--", "bluetooth.service"],
+        ["/usr/bin/systemctl", "stop", "--", "bluetooth.service"],
+        ["/usr/bin/systemctl", "restart", "--", "bluetooth.service"],
+        ["/usr/bin/systemctl", "reload", "--", "bluetooth.service"],
+        ["/usr/bin/systemctl", "restart", "--", "getty@tty1.service"],
+    ]
+
+    env_fail = helper.Environment(run=lambda _argv: 5)
+    assert helper.main(["service", "restart", "bluetooth.service"], env_fail) == helper.EXIT_FAILED
+    assert "exited with status 5" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["service", "enable", "bluetooth.service"],
+        ["service", "mask", "bluetooth.service"],
+        ["service", "stop", "dbus.service"],
+        ["service", "stop", "polkit.service"],
+        ["service", "restart", "bluetooth"],
+        ["service", "restart", "bluetooth.socket"],
+        ["service", "restart", "../evil.service"],
+        ["service", "restart", "-flag.service"],
+        ["service", "restart", "foo;reboot.service"],
+        ["service", "restart", f"{'a' * 130}.service"],
+        ["service", "restart"],
+    ],
+)
+def test_service_refuses_invalid_actions_units_or_protected_stops(argv: list[str]) -> None:
+    calls: list[list[str]] = []
+
+    def run(cmd: Sequence[str]) -> int:
+        calls.append(list(cmd))
+        return 0
+
+    env = helper.Environment(run=run)
+    assert helper.main(argv, env) == helper.EXIT_REFUSED
+    assert calls == []

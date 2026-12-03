@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::backends::bluetooth::{BluetoothService, Device};
-use super::backends::network::{Details, IpConfig, ManualIp, NetworkService, Profile, WifiNetwork};
+use super::backends::network::{Details, IpConfig, ManualIp, NetworkService, Profile, WifiAdapterInfo, WifiNetwork};
 use super::backends::sound::InputMeter;
 use crate::settings::controls::{Control, Level, PageSpec, Res, Row, RowAction, SettingError};
 use crate::settings::tools::Runner;
@@ -36,6 +36,8 @@ pub enum Call {
     Forget(String),
     /// `toggle(uuid)`.
     Toggle(String),
+    /// `set_monitor_mode(iface, enable)`.
+    SetMonitorMode(String, bool),
 }
 
 /// Records what the page asks for; refuses what the real backend refuses.
@@ -50,6 +52,10 @@ pub struct FakeNetwork {
     pub vpn_active: Cell<bool>,
     /// The saved connection's settings.
     pub saved: RefCell<Details>,
+    /// Detected Wi-Fi adapters.
+    pub adapters: RefCell<Vec<WifiAdapterInfo>>,
+    /// Saved Wi-Fi password returned by `connection_password`.
+    pub secret: RefCell<Option<String>>,
 }
 
 impl Default for FakeNetwork {
@@ -67,6 +73,8 @@ impl Default for FakeNetwork {
                 ip4: IpConfig::new("auto"),
                 ip6: IpConfig::new("auto"),
             }),
+            adapters: RefCell::new(Vec::new()),
+            secret: RefCell::new(None),
         }
     }
 }
@@ -180,6 +188,24 @@ impl NetworkService for FakeNetwork {
         self.calls.borrow_mut().push(Call::Toggle(uuid.to_owned()));
         self.vpn_active.set(!self.vpn_active.get());
         Ok(if self.vpn_active.get() { "Connecting Office…" } else { "Disconnecting Office…" }.to_owned())
+    }
+
+    fn wifi_adapters(&self) -> Vec<WifiAdapterInfo> {
+        self.adapters.borrow().clone()
+    }
+
+    fn set_monitor_mode(&self, iface: &str, enable: bool) -> Res<String> {
+        self.calls.borrow_mut().push(Call::SetMonitorMode(iface.to_owned(), enable));
+        for adapter in self.adapters.borrow_mut().iter_mut() {
+            if adapter.interface == iface {
+                adapter.monitor_active = enable;
+            }
+        }
+        Ok(format!("Monitor mode {} on {iface}", if enable { "enabled" } else { "disabled" }))
+    }
+
+    fn connection_password(&self, _uuid: &str) -> Res<Option<String>> {
+        Ok(self.secret.borrow().clone())
     }
 }
 

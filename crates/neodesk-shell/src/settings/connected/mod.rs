@@ -169,7 +169,8 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
         Interface::new(SOUND_SCHEMA),
         Rc::new(Meter::default()),
     );
-    let network_page = NetworkPage::new(network.map(|n| n as Rc<dyn NetworkService>), open);
+    let network_page =
+        NetworkPage::with_desktop(network.map(|n| n as Rc<dyn NetworkService>), open, Rc::clone(desktop));
     let bluetooth_page = BluetoothPage::new(bluetooth.map(|b| b as Rc<dyn BluetoothService>), Some(Rc::clone(&sound)));
     vec![holding(network_page.spec(), services), bluetooth_page.spec(), sound.spec()]
 }

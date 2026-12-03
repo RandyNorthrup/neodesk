@@ -28,6 +28,7 @@ GOLDEN = Path(__file__).parents[1] / "golden" / "settings"
 PAGES = (
     ("appearance", "Appearance"),
     ("dock", "Dock"),
+    ("bar", "Bar"),
     ("network", "Network"),
     ("bluetooth", "Bluetooth"),
     ("sound", "Sound"),
@@ -40,6 +41,7 @@ PAGES = (
     ("installed-apps", "Installed apps"),
     ("default-apps", "Default apps"),
     ("wallpaper", "Wallpaper"),
+    ("screenshots", "Screenshots"),
     ("privacy", "Search & privacy"),
     ("about", "About"),
 )
@@ -117,7 +119,7 @@ def scenes() -> list[Scene]:
     found = []
     for page, title in PAGES:
         found.append(Scene(page, _open(page, title)))
-        if page != "about":  # About has no Advanced settings
+        if page not in {"about", "screenshots"}:  # About and Screenshots have no Advanced settings
             found.append(Scene(f"{page}-advanced", _advanced(title)))
     return found
 

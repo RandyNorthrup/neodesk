@@ -32,6 +32,11 @@ pub fn reserve_space(window: &gtk4::Window) {
     window.auto_exclusive_zone_enable();
 }
 
+/// Cover the entire output, including over exclusive zones such as the bar (modal scrim overlays).
+pub fn cover_everything(window: &gtk4::Window) {
+    window.set_exclusive_zone(-1);
+}
+
 /// Put `window` on `monitor`.
 pub fn set_monitor(window: &gtk4::Window, monitor: &gtk4::gdk::Monitor) {
     window.set_monitor(Some(monitor));

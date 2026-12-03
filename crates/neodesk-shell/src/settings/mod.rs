@@ -56,10 +56,11 @@ const fn info(id: &'static str, title: &'static str, icon: &'static str) -> Page
     PageInfo { id, title, icon }
 }
 
-/// Every page, in sidebar order (the Python `Rest`'s list).
-pub const PAGES: [PageInfo; 16] = [
+/// Every page, in sidebar order.
+pub const PAGES: [PageInfo; 18] = [
     info("appearance", "Appearance", "preferences-desktop-appearance-symbolic"),
     info("dock", "Dock", "view-app-grid-symbolic"),
+    info("bar", "Bar", "focus-top-bar-symbolic"),
     info("network", "Network", "network-wireless-symbolic"),
     info("bluetooth", "Bluetooth", "bluetooth-symbolic"),
     info("sound", "Sound", "audio-volume-high-symbolic"),
@@ -72,6 +73,7 @@ pub const PAGES: [PageInfo; 16] = [
     info("installed-apps", "Installed apps", "view-app-grid-symbolic"),
     info("default-apps", "Default apps", "applications-system-symbolic"),
     info("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic"),
+    info("screenshots", "Screenshots", "camera-photo-symbolic"),
     info("privacy", "Search & privacy", "system-search-symbolic"),
     info("about", "About", "help-about-symbolic"),
 ];

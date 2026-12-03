@@ -27,7 +27,8 @@ pub const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 const ROOT: &str = "/org/freedesktop";
 const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
 const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
-const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+/// NetworkManager saved connection D-Bus interface.
+pub const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 /// An active connection's interface.
 pub const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
@@ -920,6 +921,29 @@ impl Nm {
         paths_of(self.manager().get("Devices")).iter().filter_map(|p| self.device(p)).collect()
     }
 
+    /// Every Wi-Fi adapter, in NetworkManager's order.
+    #[must_use]
+    pub fn wifi_adapters(&self) -> Vec<Device> {
+        self.devices().into_iter().filter(|d| d.device_type == DEVICE_TYPE_WIFI).collect()
+    }
+
+    /// The preferred Wi-Fi adapter: `preferred` (by interface name) if present, else the first connected Wi-Fi
+    /// adapter, else the first Wi-Fi adapter.
+    #[must_use]
+    pub fn preferred_wifi_adapter(&self, preferred: &str) -> Option<Device> {
+        let adapters = self.wifi_adapters();
+        if !preferred.is_empty()
+            && let Some(found) = adapters.iter().find(|d| d.interface == preferred)
+        {
+            return Some(found.clone());
+        }
+        adapters
+            .iter()
+            .find(|d| d.state == DEVICE_STATE_ACTIVATED || d.active_access_point.is_some())
+            .or_else(|| adapters.first())
+            .cloned()
+    }
+
     /// The (first) Wi-Fi adapter.
     #[must_use]
     pub fn wifi_adapter(&self) -> Option<Device> {
@@ -1074,6 +1098,16 @@ impl Nm {
             .map(|_| ())
     }
 
+    /// Read a profile's secrets for `setting` (`Connection.GetSecrets`).
+    ///
+    /// # Errors
+    /// NetworkManager refused or the caller is not authorised.
+    pub async fn get_secrets(&self, profile: &str, setting: &str) -> Result<Settings, CallError> {
+        let (secrets,): (Settings,) =
+            dbus::call_for(&self.bus, (NM, profile, CONNECTION, "GetSecrets"), &(setting,), CALL_TIMEOUT).await?;
+        Ok(secrets)
+    }
+
     /// Ask a Wi-Fi adapter to scan.
     ///
     /// # Errors
@@ -1098,6 +1132,75 @@ impl Nm {
             let _ = dbus::call(&bus, (NM, NM_PATH, NM, "Enable"), &(true,), CALL_TIMEOUT).await;
         });
     }
+}
+
+/// Linux `ARPHRD_IEEE80211_RADIOTAP` (`/sys/class/net/<iface>/type` when in monitor mode).
+pub const ARPHRD_MONITOR: &str = "803";
+/// Default sysfs network class folder.
+pub const SYS_NET: &str = "/sys/class/net";
+const IW: &str = "/usr/bin/iw";
+
+fn read_sysfs(path: &std::path::Path) -> String {
+    std::fs::read_to_string(path).map_or_default(|t| t.trim().to_owned())
+}
+
+/// Whether `iface` is currently in 802.11 radiotap monitor mode (`/sys/class/net/<iface>/type == 803`).
+#[must_use]
+pub fn wifi_is_monitor(sys_net: &std::path::Path, iface: &str) -> bool {
+    read_sysfs(&sys_net.join(iface).join("type")) == ARPHRD_MONITOR
+}
+
+/// Whether `iw phy <phy> info` output lists `* monitor` under `Supported interface modes`.
+#[must_use]
+pub fn parse_iw_supports_monitor(output: &str) -> bool {
+    let mut in_modes = false;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Supported interface modes:") {
+            in_modes = true;
+            continue;
+        }
+        if in_modes {
+            if let Some(mode) = trimmed.strip_prefix('*') {
+                if mode.trim() == "monitor" {
+                    return true;
+                }
+            } else {
+                in_modes = false;
+            }
+        }
+    }
+    false
+}
+
+/// Whether the wireless phy backing `iface` supports monitor mode.
+#[must_use]
+pub fn wifi_supports_monitor(sys_net: &std::path::Path, iface: &str) -> bool {
+    let phy = read_sysfs(&sys_net.join(iface).join("phy80211").join("name"));
+    if phy.is_empty() {
+        return false;
+    }
+    std::process::Command::new(IW)
+        .args(["phy", &phy, "info"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .is_some_and(|o| parse_iw_supports_monitor(&String::from_utf8_lossy(&o.stdout)))
+}
+
+/// Read a PSK or WEP passphrase out of a `GetSecrets` response map.
+#[must_use]
+pub fn extract_secret(secrets: &Settings) -> Option<String> {
+    let sec = secrets.get("802-11-wireless-security")?;
+    for key in ["psk", "wep-key0", "password"] {
+        if let Some(val) = sec.get(key) {
+            let text = dbus::value_string(val);
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

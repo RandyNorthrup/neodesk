@@ -392,6 +392,9 @@
 | Telemetry | Confirmed | None, no update checks | Consistent with local, private tool | Owner | — | none |
 | File manager | Confirmed | File Explorer: a native port of files-community/Files (Windows 11 File Explorer look and behaviour; Windows features emulated with their nearest Linux meaning) is NeoDesk's only file manager, replacing Thunar; named "File Explorer" with no Files branding, links or About page in the UI (licence notices only in source and `/usr/share/licenses/`); its look reference is Files/Explorer, not the NeoDesk themes, with Files' light and dark palettes (dark by default) and the theme's accent; English only, no telemetry, no update checks, no review or sponsor prompts; plan `docs/native/files-port.md` | Owner, 2026-11-23 (decisions Q1-Q28 and the checklist) | Owner | — | v0.1.0 is larger |
 | Data locations | Confirmed | XDG config/cache/state/runtime dirs under `neodesk/` | Portability; no home paths | Owner | — | none |
+| Bar flyouts & Settings split | Confirmed | Every bar flyout gets a Settings gear button opening its Settings page; Wi-Fi & Bluetooth flyouts get on/off switches; Volume flyout gets clickable mute icons next to Output/Input that snap the slider to 0 on mute and restore prior level on unmute; Power flyout gets Lock/Log out/Restart/Shut down; Wi-Fi flyout prompts before disconnecting (password + auto-connect default on + interface picker), supports multiple Wi-Fi adapters & a default Wi-Fi interface, sorts recent networks to the top, supports monitor mode via `neodesk-helper` where hardware supports it, and shows the current Wi-Fi password in a centred frosted-glass overlay; heavy management moves to Settings (incl. Bar & Screenshots pages) | Owner, 2026-12-02 | Owner | — | none |
+| Calendar & Reminders sync | Confirmed | Link Apple (iCloud CalDAV), Google, and Microsoft accounts in Settings (tokens stored in the system login keyring) to sync calendars and reminders into the Clock/Calendar flyout | Owner, 2026-12-02 | Owner | — | none |
+| Task Manager | Confirmed | Built-in Task Manager as a centred frosted-glass overlay (Windows Task Manager feature set: Processes, Performance live graphs/charts, Startup apps, Users, Details, Services via `neodesk-helper`); once built and certified, bind to `Super+S` and remove `btop` from the device (and remove `thunar` once File Explorer is certified) | Owner, 2026-12-02 | Owner | — | none |
 | Exact dependency versions | Open (non-blocking) | Verified and pinned in PLAN.md before install | Compatibility check step | Agent | before scaffold | Blocks install only |
 
 ## Readiness confirmation
@@ -414,4 +417,6 @@
 admin prompt per uninstall, no telemetry, XDG data dirs) confirmed. Amended 2026-11-20: the bar replaces Waybar; the
 power menu, window switcher, key OSD and image viewer move into v0.1.0 (the last three were planned for v0.2.0); the
 Super tap opens the dock. Amended 2026-11-23: File Explorer, a native port of
-files-community/Files, becomes the only file manager, replacing Thunar (see the decision ledger).
+files-community/Files, becomes the only file manager, replacing Thunar (see the decision ledger). Amended 2026-12-02:
+bar flyout UX upgrades and Settings split, Apple/Google/Microsoft Calendar & Reminders sync, and built-in Task Manager
+overlay (replacing `btop` on `Super+S` once certified, alongside removing `thunar` once File Explorer is certified).

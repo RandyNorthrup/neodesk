@@ -42,6 +42,11 @@ ADVANCED
     · 'stable': A fixed random one for this network
     · 'random': A new random one each time
   Text 'Proxy configuration URL' — Empty for no proxy placeholder='http://proxy.example/proxy.pac'
+  Action 'Copy saved Wi-Fi password' — Copies the selected connection's Wi-Fi passphrase to the clipboard destructive=False
+ Wi-Fi adapters
+  Choice 'Default Wi-Fi interface' — Adapter used first when multiple Wi-Fi interfaces are present
+    · '': Automatic
+  Rows 'Monitor mode' — Switch a capable Wi-Fi adapter between managed and monitor mode empty='No adapter with monitor mode'
  Hidden and imported networks
   Text 'Hidden network name' placeholder=''
   Rows 'Join it' empty='Nothing here'

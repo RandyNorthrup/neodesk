@@ -145,3 +145,12 @@ def test_file_explorers_choices_are_remembered(tmp_path: Path) -> None:
     config.write(config.with_value(chosen, "explorer", "show_dot_files", True), path)
     kept = config.load(path).explorer
     assert (kept.theme, kept.show_hidden_items, kept.show_dot_files) == ("light", True, True)
+
+
+def test_default_wifi_interface_is_remembered(tmp_path: Path) -> None:
+    """Preferred Wi-Fi adapter is remembered in ``[network] default_wifi_interface``, empty by default."""
+    assert config.DEFAULT.network.default_wifi_interface == ""
+    path = tmp_path / "config.toml"
+    chosen = config.with_value(config.DEFAULT, "network", "default_wifi_interface", "wlan1")
+    config.write(chosen, path)
+    assert config.load(path).network.default_wifi_interface == "wlan1"
