@@ -41,7 +41,7 @@ STICK_SECONDS = 240 * MIB  # some twenty seconds of it: a copy that is let go to
 STICK_FILES = 2000
 TEMPORARY_PREFIX = ".explorer-part-"  # copy.rs: a file being copied
 BWRAP = shutil.which("bwrap") or "/usr/bin/bwrap"
-SETPRIV = shutil.which("setpriv") or "/usr/bin/setpriv"
+UNSHARE = shutil.which("unshare") or "/usr/bin/unshare"
 # Where udisks2 mounts a user's stick (/run/media/$USER/LABEL), and so where GIO shows a mount as a drive whatever
 # folder the test runs in: g_unix_mount_entry_guess_should_display (gio/gunixmounts.c) hides any mount with "/." in its
 # path (the test folder may be under ~/.cache) and otherwise shows only those in /media/, /run/media/$USER/ or the home.
@@ -286,18 +286,16 @@ def on_a_stick(stick: Path, pull: Path, then: str = "") -> list[str]:
     session's, not in ``/run``). :func:`stick_gone` tells when it has been pulled out and its process has ended.
     """
     in_media = stick.is_relative_to(MEDIA)
-    mkdir = 'mkdir -p "$2" || exit 1; ' if in_media else ""
+    media = f'mount -t tmpfs -o mode=0755 media {RUN} && mkdir -p "$2" || exit 1; ' if in_media else ""
     script = (
-        f'{mkdir}"$0" "$1" "$2" "$3" "$3{READY}" & '
+        f'{media}"$0" "$1" "$2" "$3" "$3{READY}" & '
         f'n=0; while [ ! -e "$3{READY}" ]; do [ $n -lt 600 ] || exit 1; sleep 0.05; n=$((n + 1)); done; '
-        f'{then}exec "$4" --inh-caps -all --ambient-caps -all -- "$5" --open'
+        f'{then}exec "$4" --user --map-user=$5 --map-group=$6 "$7" --open'
     )
-    run_tmpfs = ["--tmpfs", str(RUN)] if in_media else []
     return [
-        BWRAP, "--dev-bind", "/", "/", *run_tmpfs, "--unshare-user", "--cap-add", "CAP_SYS_ADMIN",
-        "--", "sh", "-c", script,
+        UNSHARE, "--user", "--map-root-user", "--mount", "sh", "-c", script,
         sys.executable, str(Path(fuse_stick.__file__)), str(stick), str(pull),
-        SETPRIV, str(explorer_driver.BINARY),
+        UNSHARE, str(os.getuid()), str(os.getgid()), str(explorer_driver.BINARY),
     ]  # fmt: skip
 
 

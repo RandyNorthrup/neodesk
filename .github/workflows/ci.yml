@@ -108,6 +108,7 @@ jobs:
           SHARDS: ${{ strategy.job-total }}
         run: |
           docker run --rm \
+            --cap-add=SYS_ADMIN \
             --security-opt seccomp=unconfined \
             --security-opt apparmor=unconfined \
             --security-opt systempaths=unconfined \
@@ -130,6 +131,8 @@ jobs:
               runuser -u tester -- env HOME=/home/tester \
                 bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --proc /proc --dev /dev --tmpfs /tmp \
                   --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin /usr/bin/true
+              runuser -u tester -- env HOME=/home/tester \
+                unshare --user --map-root-user --mount -- sh -c "d=\$(mktemp -d); mount -t tmpfs tmpfs \"\$d\" && umount \"\$d\"; rmdir \"\$d\""
               if [ ! -e /dev/dri/renderD128 ]; then
                 echo "Note: no /dev/dri/renderD128 on this runner — omitting @pytest.mark.gpu tests (run locally via just quality)."
                 runuser -u tester -- env HOME=/home/tester PYGOBJECT_STUB_CONFIG="$PYGOBJECT_STUB_CONFIG" \
@@ -196,6 +199,7 @@ jobs:
           SHARDS: ${{ strategy.job-total }}
         run: |
           docker run --rm \
+            --cap-add=SYS_ADMIN \
             --security-opt seccomp=unconfined \
             --security-opt apparmor=unconfined \
             --security-opt systempaths=unconfined \
