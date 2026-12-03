@@ -775,6 +775,7 @@ def test_a_screen_is_recorded_with_the_sound_chosen(
         shell.neodesk("screenshot", "toolbar")
         opened(shell)
         assert shell.act("Record Entire Screen")
+        assert wait_for(lambda: shell.showing("Record"))
         assert shell.act("Record")
         assert wait_for(lambda: len(started(record)) == 1)
         [recorder] = started(record)
@@ -791,6 +792,7 @@ def test_a_real_recording_of_the_screen_is_a_video_of_it(tmp_path: Path, wallpap
         shell.neodesk("screenshot", "toolbar")
         opened(shell)
         assert shell.act("Record Entire Screen")
+        assert wait_for(lambda: shell.showing("Record"))
         assert shell.act("Record")
         state = shell.session.runtime_dir / "neodesk-recording.json"
         assert wait_for(state.exists)
