@@ -315,11 +315,11 @@ def _timed(argv: list[str]) -> float:
 
 
 def _against_cp(engine: Path, sources: list[Path], scratch: Path) -> tuple[float, float]:
-    """The ``engine``'s time and ``cp -r``'s for copying ``sources``: the best of three, taken in turn."""
+    """The ``engine``'s time and ``cp -r``'s for copying ``sources``: the best of five, taken in turn."""
     ours: list[float] = []
     cps: list[float] = []
     paths = [str(p) for p in sources]
-    for _ in range(3):
+    for _ in range(5):
         for times, argv in (
             (cps, ["/usr/bin/cp", "-r", *paths, str(scratch)]),
             (ours, [str(engine), "copy", *paths, "--to", str(scratch)]),

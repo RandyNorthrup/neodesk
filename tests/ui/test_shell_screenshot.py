@@ -738,7 +738,7 @@ def test_a_region_is_recorded_with_both_sounds_shown_in_the_bar_file_and_stopped
         shell.neodesk("screenshot", "toolbar")
         opened(shell)
         assert shell.act("Record Selected Portion")
-        assert shell.showing("Record"), "the button does not say it records"
+        assert wait_for(lambda: shell.showing("Record")), "the button does not say it records"
         assert shell.act("Record")
         assert wait_for(lambda: len(started(record)) == 2), started(record)
         # each program writes its own line as it starts: in either order

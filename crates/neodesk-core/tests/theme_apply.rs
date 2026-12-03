@@ -163,7 +163,11 @@ fn apply_themes_every_surface_and_reloads() {
     let report = apply::apply_theme(&slate, &all(), &mut ctx, &rose).unwrap();
     assert_eq!(report.failed, vec![]);
     assert_eq!(report.done, all());
-    assert!(report.seconds < THEME_SWITCH_BUDGET_S);
+    assert!(
+        report.seconds < THEME_SWITCH_BUDGET_S,
+        "theme switch took {:.2} s (budget {THEME_SWITCH_BUDGET_S} s)",
+        report.seconds
+    );
 
     let cfg = &desktop.dirs.config_home;
     assert!(read(&cfg.join("waybar/style.css")).starts_with("@import url(\"file://"));

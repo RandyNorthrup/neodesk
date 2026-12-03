@@ -166,6 +166,11 @@ def test_orphans_of_dead_runs_are_those_of_this_namespace_only() -> None:
     orphan = subprocess.Popen(["/usr/bin/sleep", "63"], env=dead)
     other = subprocess.Popen(["/usr/bin/sleep", "64"], env=elsewhere)
     try:
+        sleep = Path("/usr/bin/sleep").resolve()
+        deadline = time.monotonic() + GONE_S
+        for proc in (orphan, other):
+            while Path(f"/proc/{proc.pid}/exe").resolve() != sleep and time.monotonic() < deadline:
+                time.sleep(sandbox.POLL_S)  # wait for exec so /proc/<pid>/environ holds the child's env
         found = {proc.pid for proc in sandbox.orphans_of_dead_runs()}
         assert orphan.pid in found
         assert other.pid not in found
