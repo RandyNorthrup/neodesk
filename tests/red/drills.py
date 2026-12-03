@@ -3177,6 +3177,52 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::tests"),
         r"sqlite_store_round_trips_accounts_events_reminders_and_cascades",
     ),
+    # Milestone D: Built-in Task Manager overlay and privileged systemd service control.
+    Drill(
+        "helper-service-validation",
+        "neodesk-helper service refuses stopping protected system services such as dbus and polkit",
+        "src/neodesk/helper/main.py",
+        '    if action == "stop" and unit in PROTECTED_STOP_SERVICES:',
+        "    if False and unit in PROTECTED_STOP_SERVICES:",
+        _pytest("tests/unit/test_helper.py", "-k", "service"),
+        r"test_service_refuses_invalid_actions_units_or_protected_stops",
+    ),
+    Drill(
+        "task-manager-pid-guard",
+        "Task Manager refuses sending signals to PID <= 1 or the warm shell's own PID",
+        "crates/neodesk-shell/src/task_manager/system.rs",
+        "    pid <= 1 || pid == self_pid",
+        "    pid <= 1",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "task_manager::system::tests"),
+        r"systemctl_parser_and_unit_validator_and_pid_guards_work",
+    ),
+    Drill(
+        "task-manager-cpu-delta",
+        "Task Manager CPU delta computes active percentage from busy/total jiffy deltas",
+        "crates/neodesk-shell/src/task_manager/system.rs",
+        "        let db = self.busy.saturating_sub(prev.busy);",
+        "        let db = 0;",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "task_manager::system::tests"),
+        r"proc_stat_and_cpu_deltas_compute_exact_percentages",
+    ),
+    Drill(
+        "task-manager-startup-override",
+        "disabling an XDG autostart app writes Hidden=true in the user override without editing system files",
+        "crates/neodesk-shell/src/task_manager/system.rs",
+        '    if in_entry {\n        out.push(format!("Hidden={}", if enabled { "false" } else { "true" }));',
+        '    if in_entry {\n        out.push("Hidden=false".to_owned());',
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "task_manager::system::tests"),
+        r"startup_apps_override_user_dir_without_modifying_system_dir",
+    ),
+    Drill(
+        "task-manager-overlay-tabs",
+        "Task Manager IPC tab parser accepts all six Windows Task Manager tabs",
+        "crates/neodesk-shell/src/task_manager/window.rs",
+        '            "services" => Some(Self::Services),',
+        '            "services" => None,',
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "task_manager::window::tests"),
+        r"tab_parser_recognises_all_six_windows_task_manager_tabs",
+    ),
 ]
 
 

@@ -6362,6 +6362,126 @@
       "ok": true,
       "seconds": 4.2,
       "source_revision": "ea1e428cdfe7310c4bf9be7aa8c7241eabbb81cb+uncommitted"
+    },
+    "helper-service-validation": {
+      "name": "helper-service-validation",
+      "claim": "neodesk-helper service refuses stopping protected system services such as dbus and polkit",
+      "path": "src/neodesk/helper/main.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_helper.py",
+        "-k",
+        "service"
+      ],
+      "expected": "test_service_refuses_invalid_actions_units_or_protected_stops",
+      "baseline_exit": 0,
+      "mutated_sha256": "86f2cc0416a392ba4bddb4d7ad1c2f2681a9391bb99dd63a833f527cc7323810",
+      "mutated_exit": 1,
+      "observed": "test_service_refuses_invalid_actions_units_or_protected_stops",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.0,
+      "source_revision": "8ebf23aa6b8a5521c2d167efd4d2f7e3d77017d0+uncommitted"
+    },
+    "task-manager-pid-guard": {
+      "name": "task-manager-pid-guard",
+      "claim": "Task Manager refuses sending signals to PID <= 1 or the warm shell's own PID",
+      "path": "crates/neodesk-shell/src/task_manager/system.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "task_manager::system::tests"
+      ],
+      "expected": "systemctl_parser_and_unit_validator_and_pid_guards_work",
+      "baseline_exit": 0,
+      "mutated_sha256": "527fe062f6a2b396185c3cd3a258eac4ba88706969b33aca8bffa2e55f06d9a2",
+      "mutated_exit": 101,
+      "observed": "systemctl_parser_and_unit_validator_and_pid_guards_work",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 42.2,
+      "source_revision": "8ebf23aa6b8a5521c2d167efd4d2f7e3d77017d0+uncommitted"
+    },
+    "task-manager-cpu-delta": {
+      "name": "task-manager-cpu-delta",
+      "claim": "Task Manager CPU delta computes active percentage from busy/total jiffy deltas",
+      "path": "crates/neodesk-shell/src/task_manager/system.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "task_manager::system::tests"
+      ],
+      "expected": "proc_stat_and_cpu_deltas_compute_exact_percentages",
+      "baseline_exit": 0,
+      "mutated_sha256": "abad137fd8d9df2585b9e0d39e0cbf90d815567b71f8399cbd55664f71d31d7f",
+      "mutated_exit": 101,
+      "observed": "proc_stat_and_cpu_deltas_compute_exact_percentages",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.5,
+      "source_revision": "8ebf23aa6b8a5521c2d167efd4d2f7e3d77017d0+uncommitted"
+    },
+    "task-manager-startup-override": {
+      "name": "task-manager-startup-override",
+      "claim": "disabling an XDG autostart app writes Hidden=true in the user override without editing system files",
+      "path": "crates/neodesk-shell/src/task_manager/system.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "task_manager::system::tests"
+      ],
+      "expected": "startup_apps_override_user_dir_without_modifying_system_dir",
+      "baseline_exit": 0,
+      "mutated_sha256": "06fdd679388ccffb1ac229c4af8f6e58da5fe28e3f4b393a0e8c642d153ca232",
+      "mutated_exit": 101,
+      "observed": "startup_apps_override_user_dir_without_modifying_system_dir",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 42.5,
+      "source_revision": "8ebf23aa6b8a5521c2d167efd4d2f7e3d77017d0+uncommitted"
+    },
+    "task-manager-overlay-tabs": {
+      "name": "task-manager-overlay-tabs",
+      "claim": "Task Manager IPC tab parser accepts all six Windows Task Manager tabs",
+      "path": "crates/neodesk-shell/src/task_manager/window.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "task_manager::window::tests"
+      ],
+      "expected": "tab_parser_recognises_all_six_windows_task_manager_tabs",
+      "baseline_exit": 0,
+      "mutated_sha256": "c1145db2828a186b58045bd588f2648e6de243122e9ea787fc8d51649e9c569a",
+      "mutated_exit": 101,
+      "observed": "tab_parser_recognises_all_six_windows_task_manager_tabs",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 8.0,
+      "source_revision": "8ebf23aa6b8a5521c2d167efd4d2f7e3d77017d0+uncommitted"
     }
   }
 }

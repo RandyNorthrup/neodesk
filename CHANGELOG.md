@@ -7,6 +7,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ### Added
 
+- Built-in Task Manager overlay (`neodesk task-manager`, `data/applications/neodesk-task-manager.desktop`):
+  - Centered frosted-glass overlay matching Settings (`neodesk-task-manager`) with six views: **Processes** (running apps & background processes, live summary strip, search, sort by CPU/Memory/Name/PID, End task & Force kill), **Performance** (live Cairo area charts, mini-sparkline resource tiles, and per-core CPU bars for CPU, Memory/Swap, Disk I/O, Network, and GPU), **Startup apps** (XDG autostart enable/disable via per-user overrides), **Users** (per-user process, CPU, and memory totals), **Details** (PID, threads, nice priority adjustments, full command line), and **Services** (systemd user and system `.service` units).
+  - Added validated `neodesk-helper service <start|stop|restart|reload> <unit>` for privileged system service control (with protected-unit stop guards and no shell execution).
 - Calendar and reminders cloud sync:
   - Shared `neodesk-services::calendar` sync engine supporting **Apple iCloud** (CalDAV `VEVENT` + `VTODO`), **Google** (Calendar v3 + Tasks v1), and **Microsoft** (Graph Calendar + To Do) over HTTPS via `libsoup3`.
   - Credentials and OAuth tokens are stored exclusively in the system login keyring (`libsecret`, schema `org.neodesk.CalendarAccount`); non-secret account metadata and synced items are cached in `$XDG_CACHE_HOME/neodesk/calendar.db` (mode `0600`).

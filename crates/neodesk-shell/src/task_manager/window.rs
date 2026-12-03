@@ -1,0 +1,1348 @@
+//! The centered frosted-glass Task Manager overlay (`neodesk task-manager`).
+//!
+//! Built on [`Overlay`] with the same dark frosted-glass sheet language as Settings (`neodesk-glass neodesk-sheet`),
+//! featuring six Windows Task Manager views: **Processes**, **Performance** (live Cairo graphs & per-core bars),
+//! **Startup apps**, **Users**, **Details**, and **Services**.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use gtk::prelude::*;
+use neodesk_core::paths::XdgDirs;
+use nix::sys::signal::Signal;
+
+use super::charts;
+use super::system::{
+    Collector, History, ProcessInfo, ServiceAction, ServiceScope, ServiceUnit, StartupApp, SystemSnapshot,
+    control_service, format_bytes, format_rate, format_uptime, list_services, list_startup_apps, renice_process,
+    set_startup_enabled, signal_process,
+};
+use crate::ui::{a11y, overlay::Overlay};
+
+/// Overlay sheet width in logical pixels.
+pub const WIDTH_PX: i32 = 1040;
+/// Overlay sheet height in logical pixels.
+pub const HEIGHT_PX: i32 = 680;
+/// Left sidebar width in logical pixels.
+pub const SIDEBAR_PX: i32 = 195;
+/// Refresh interval while the overlay is open (0 CPU used while closed).
+const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+/// Maximum process rows rendered in one pass to keep GTK frame times under 4 ms.
+const MAX_VISIBLE_ROWS: usize = 80;
+/// Maximum service rows rendered in one pass.
+const MAX_VISIBLE_SERVICES: usize = 100;
+/// System XDG autostart folder.
+const SYSTEM_AUTOSTART: &str = "/etc/xdg/autostart";
+
+/// Task Manager's own styles, layered over NeoDesk's shared glass stylesheet.
+pub const CSS: &str = "
+.tm-sidebar row { border-radius: 10px; padding: 7px 10px; }
+.tm-sidebar row:selected { background: rgba(255, 255, 255, 0.14); }
+.tm-card { padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); }
+.tm-row { padding: 6px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.035); }
+.tm-row:hover { background: rgba(255, 255, 255, 0.08); }
+.tm-heading { font-size: 13pt; font-weight: bold; }
+.tm-section { font-size: 8.5pt; font-weight: bold; letter-spacing: 1px; opacity: 0.7; }
+.tm-mono { font-family: monospace; font-size: 9pt; }
+.tm-dim { font-size: 8.5pt; opacity: 0.72; }
+.tm-metric-value { font-size: 13pt; font-weight: bold; }
+.tm-status-active { color: #9be5a8; font-weight: bold; font-size: 8.5pt; }
+.tm-status-failed { color: #e8737c; font-weight: bold; font-size: 8.5pt; }
+.tm-status-inactive { opacity: 0.6; font-size: 8.5pt; }
+.tm-banner { padding: 7px 12px; border-radius: 10px; background: rgba(232, 115, 124, 0.16); font-size: 9pt; }
+.tm-danger { background: rgba(232, 115, 124, 0.22); }
+.tm-perf-tile { padding: 6px 8px; border-radius: 10px; }
+.tm-perf-list row { border-radius: 10px; padding: 2px; }
+.tm-perf-list row:selected { background: rgba(255, 255, 255, 0.13); }
+";
+
+/// Sidebar tabs in Windows Task Manager order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    /// Running apps & background processes with search, sort, End task & Force kill.
+    Processes,
+    /// Live Cairo graphs for CPU, Memory, Disk, Network, and GPU.
+    Performance,
+    /// XDG autostart applications with enable/disable switches.
+    StartupApps,
+    /// Per-user process, CPU, and memory totals.
+    Users,
+    /// Detailed technical process table with nice/priority & signal controls.
+    Details,
+    /// Systemd user and system services with start/stop/restart controls.
+    Services,
+}
+
+impl Tab {
+    /// All tabs in sidebar order.
+    pub const ALL: [Self; 6] =
+        [Self::Processes, Self::Performance, Self::StartupApps, Self::Users, Self::Details, Self::Services];
+
+    /// Stack child ID.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Processes => "processes",
+            Self::Performance => "performance",
+            Self::StartupApps => "startup",
+            Self::Users => "users",
+            Self::Details => "details",
+            Self::Services => "services",
+        }
+    }
+
+    /// Parse a tab ID passed from IPC/CLI.
+    #[must_use]
+    pub fn parse(id: &str) -> Option<Self> {
+        match id {
+            "processes" => Some(Self::Processes),
+            "performance" => Some(Self::Performance),
+            "startup" | "startup-apps" => Some(Self::StartupApps),
+            "users" => Some(Self::Users),
+            "details" => Some(Self::Details),
+            "services" => Some(Self::Services),
+            _ => None,
+        }
+    }
+
+    /// Sidebar label.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Processes => "Processes",
+            Self::Performance => "Performance",
+            Self::StartupApps => "Startup apps",
+            Self::Users => "Users",
+            Self::Details => "Details",
+            Self::Services => "Services",
+        }
+    }
+
+    /// Symbolic icon name.
+    #[must_use]
+    pub const fn icon(self) -> &'static str {
+        match self {
+            Self::Processes => "view-list-symbolic",
+            Self::Performance => "computer-symbolic",
+            Self::StartupApps => "system-run-symbolic",
+            Self::Users => "system-users-symbolic",
+            Self::Details => "view-more-symbolic",
+            Self::Services => "preferences-system-symbolic",
+        }
+    }
+}
+
+/// Process table sort key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortBy {
+    /// Highest CPU % first.
+    Cpu,
+    /// Highest resident memory first.
+    Memory,
+    /// Alphabetical process name.
+    Name,
+    /// Numeric PID ascending.
+    Pid,
+}
+
+/// Selected resource in the Performance tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PerfResource {
+    /// CPU total & per-core utilization.
+    Cpu,
+    /// RAM & Swap utilization.
+    Memory,
+    /// Physical disk read/write throughput.
+    Disk,
+    /// Network receive/send throughput.
+    Network,
+    /// DRM GPU utilization & VRAM.
+    Gpu,
+}
+
+impl PerfResource {
+    /// All resource tiles in order.
+    pub const ALL: [Self; 5] = [Self::Cpu, Self::Memory, Self::Disk, Self::Network, Self::Gpu];
+
+    /// Display label.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Cpu => "CPU",
+            Self::Memory => "Memory",
+            Self::Disk => "Disk",
+            Self::Network => "Network",
+            Self::Gpu => "GPU",
+        }
+    }
+}
+
+/// Filter and sort processes according to search query and sort mode.
+#[must_use]
+pub fn filter_and_sort_processes(processes: &[ProcessInfo], query: &str, sort: SortBy) -> Vec<ProcessInfo> {
+    let q = query.trim().to_lowercase();
+    let mut out: Vec<ProcessInfo> = processes
+        .iter()
+        .filter(|p| {
+            q.is_empty()
+                || p.name.to_lowercase().contains(&q)
+                || p.cmdline.to_lowercase().contains(&q)
+                || p.user.to_lowercase().contains(&q)
+                || p.pid.to_string().contains(&q)
+        })
+        .cloned()
+        .collect();
+    match sort {
+        SortBy::Cpu => out.sort_by(|a, b| {
+            b.cpu_pct.total_cmp(&a.cpu_pct).then_with(|| b.rss_bytes.cmp(&a.rss_bytes)).then_with(|| a.pid.cmp(&b.pid))
+        }),
+        SortBy::Memory => out.sort_by(|a, b| {
+            b.rss_bytes.cmp(&a.rss_bytes).then_with(|| b.cpu_pct.total_cmp(&a.cpu_pct)).then_with(|| a.pid.cmp(&b.pid))
+        }),
+        SortBy::Name => {
+            out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.pid.cmp(&b.pid)));
+        }
+        SortBy::Pid => out.sort_by_key(|p| p.pid),
+    }
+    out
+}
+
+struct PerfWidgets {
+    mini_areas: [gtk::DrawingArea; 5],
+    mini_values: [gtk::Label; 5],
+    detail_title: gtk::Label,
+    detail_subtitle: gtk::Label,
+    main_chart: gtk::DrawingArea,
+    core_chart: gtk::DrawingArea,
+    stats_grid: gtk::Box,
+}
+
+struct Inner {
+    surface: Overlay,
+    _css: gtk::CssProvider,
+    user_autostart: PathBuf,
+    collector: RefCell<Collector>,
+    snapshot: RefCell<SystemSnapshot>,
+    active_tab: Cell<Tab>,
+    sort_by: Cell<SortBy>,
+    perf_selected: Cell<PerfResource>,
+    service_scope: Cell<ServiceScope>,
+    proc_filter: RefCell<String>,
+    details_filter: RefCell<String>,
+    service_filter: RefCell<String>,
+    services: RefCell<Vec<ServiceUnit>>,
+    startup_apps: RefCell<Vec<StartupApp>>,
+    timer: RefCell<Option<glib::SourceId>>,
+    sidebar: gtk::ListBox,
+    stack: gtk::Stack,
+    banner: gtk::Label,
+    // Processes tab widgets
+    summary_cpu: gtk::Label,
+    summary_mem: gtk::Label,
+    summary_disk: gtk::Label,
+    summary_net: gtk::Label,
+    proc_list: gtk::Box,
+    // Performance tab widgets
+    perf: PerfWidgets,
+    // Startup apps widgets
+    startup_list: gtk::Box,
+    // Users tab widgets
+    users_list: gtk::Box,
+    // Details tab widgets
+    details_list: gtk::Box,
+    // Services tab widgets
+    services_list: gtk::Box,
+}
+
+/// The built-in Task Manager overlay.
+#[derive(Clone)]
+pub struct TaskManager {
+    inner: Rc<Inner>,
+}
+
+impl TaskManager {
+    /// Build the centered frosted-glass Task Manager overlay (hidden until opened).
+    #[must_use]
+    pub fn new(dirs: &XdgDirs) -> Self {
+        let surface = Overlay::new("neodesk-task-manager", "Task Manager", true);
+        // Keep open if a polkit authentication prompt takes focus when controlling a system service.
+        surface.set_close_on_focus_loss(false);
+        let css = crate::ui::style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+
+        let sheet = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        sheet.add_css_class("neodesk-glass");
+        sheet.add_css_class("neodesk-sheet");
+        sheet.set_size_request(WIDTH_PX, HEIGHT_PX);
+
+        let (sidebar_box, sidebar) = build_sidebar();
+        sheet.append(&sidebar_box);
+
+        // Right column: top close bar + status banner + view stack.
+        let right =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).hexpand(true).vexpand(true).build();
+        let (top_bar, banner, close_btn) = build_top_bar();
+        right.append(&top_bar);
+
+        let stack = gtk::Stack::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(120)
+            .build();
+
+        let (proc_page, summary_cpu, summary_mem, summary_disk, summary_net, proc_list, proc_search, sort_buttons) =
+            build_processes_page();
+        let (perf_page, perf_widgets, perf_list) = build_performance_page();
+        let (startup_page, startup_list, startup_refresh) = build_startup_page();
+        let (users_page, users_list) = build_users_page();
+        let (details_page, details_list, details_search) = build_details_page();
+        let (services_page, services_list, svc_search, svc_user_btn, svc_sys_btn, svc_refresh) = build_services_page();
+
+        stack.add_named(&proc_page, Some(Tab::Processes.id()));
+        stack.add_named(&perf_page, Some(Tab::Performance.id()));
+        stack.add_named(&startup_page, Some(Tab::StartupApps.id()));
+        stack.add_named(&users_page, Some(Tab::Users.id()));
+        stack.add_named(&details_page, Some(Tab::Details.id()));
+        stack.add_named(&services_page, Some(Tab::Services.id()));
+        right.append(&stack);
+        sheet.append(&right);
+        surface.set_child(&sheet);
+
+        let inner = Rc::new(Inner {
+            surface,
+            _css: css,
+            user_autostart: dirs.config_home.join("autostart"),
+            collector: RefCell::new(Collector::default()),
+            snapshot: RefCell::new(SystemSnapshot::default()),
+            active_tab: Cell::new(Tab::Processes),
+            sort_by: Cell::new(SortBy::Cpu),
+            perf_selected: Cell::new(PerfResource::Cpu),
+            service_scope: Cell::new(ServiceScope::User),
+            proc_filter: RefCell::new(String::new()),
+            details_filter: RefCell::new(String::new()),
+            service_filter: RefCell::new(String::new()),
+            services: RefCell::new(Vec::new()),
+            startup_apps: RefCell::new(Vec::new()),
+            timer: RefCell::new(None),
+            sidebar,
+            stack,
+            banner,
+            summary_cpu,
+            summary_mem,
+            summary_disk,
+            summary_net,
+            proc_list,
+            perf: perf_widgets,
+            startup_list,
+            users_list,
+            details_list,
+            services_list,
+        });
+        let tm = Self { inner };
+        tm.wire(
+            &close_btn,
+            &proc_search,
+            &sort_buttons,
+            &perf_list,
+            &startup_refresh,
+            &details_search,
+            &svc_search,
+            &svc_user_btn,
+            &svc_sys_btn,
+            &svc_refresh,
+        );
+        if let Some(first) = tm.inner.sidebar.row_at_index(0) {
+            tm.inner.sidebar.select_row(Some(&first));
+        }
+        if let Some(first) = perf_list.row_at_index(0) {
+            perf_list.select_row(Some(&first));
+        }
+        tm
+    }
+
+    fn weak(&self) -> Weak<Inner> {
+        Rc::downgrade(&self.inner)
+    }
+
+    fn with(weak: &Weak<Inner>, run: impl FnOnce(&Self)) {
+        if let Some(inner) = weak.upgrade() {
+            run(&Self { inner });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wire(
+        &self,
+        close_btn: &gtk::Button,
+        proc_search: &gtk::SearchEntry,
+        sort_buttons: &[(SortBy, gtk::Button)],
+        perf_list: &gtk::ListBox,
+        startup_refresh: &gtk::Button,
+        details_search: &gtk::SearchEntry,
+        svc_search: &gtk::SearchEntry,
+        svc_user_btn: &gtk::Button,
+        svc_sys_btn: &gtk::Button,
+        svc_refresh: &gtk::Button,
+    ) {
+        let weak = self.weak();
+        self.inner.surface.set_on_closed(move || Self::with(&weak, Self::stopped));
+
+        let weak = self.weak();
+        close_btn.connect_clicked(move |_| Self::with(&weak, Self::close));
+
+        let weak = self.weak();
+        self.inner.sidebar.connect_row_selected(move |_, row| {
+            let Some(row) = row else { return };
+            let Ok(idx) = usize::try_from(row.index()) else { return };
+            if let Some(&tab) = Tab::ALL.get(idx) {
+                Self::with(&weak, |tm| tm.switch_tab(tab));
+            }
+        });
+
+        let weak = self.weak();
+        proc_search.connect_search_changed(move |entry| {
+            let q = entry.text().to_string();
+            Self::with(&weak, |tm| {
+                tm.inner.proc_filter.replace(q);
+                tm.render_processes();
+            });
+        });
+
+        for (mode, button) in sort_buttons {
+            let mode = *mode;
+            let weak = self.weak();
+            button.connect_clicked(move |_| {
+                Self::with(&weak, |tm| {
+                    tm.inner.sort_by.set(mode);
+                    tm.render_processes();
+                });
+            });
+        }
+
+        self.wire_performance(perf_list);
+
+        let weak = self.weak();
+        startup_refresh.connect_clicked(move |_| Self::with(&weak, Self::reload_startup_apps));
+
+        let weak = self.weak();
+        details_search.connect_search_changed(move |entry| {
+            let q = entry.text().to_string();
+            Self::with(&weak, |tm| {
+                tm.inner.details_filter.replace(q);
+                tm.render_details();
+            });
+        });
+
+        let weak = self.weak();
+        svc_search.connect_search_changed(move |entry| {
+            let q = entry.text().to_string();
+            Self::with(&weak, |tm| {
+                tm.inner.service_filter.replace(q);
+                tm.render_services();
+            });
+        });
+
+        let weak = self.weak();
+        svc_user_btn.connect_clicked(move |_| {
+            Self::with(&weak, |tm| {
+                tm.inner.service_scope.set(ServiceScope::User);
+                tm.reload_services();
+            });
+        });
+        let weak = self.weak();
+        svc_sys_btn.connect_clicked(move |_| {
+            Self::with(&weak, |tm| {
+                tm.inner.service_scope.set(ServiceScope::System);
+                tm.reload_services();
+            });
+        });
+        let weak = self.weak();
+        svc_refresh.connect_clicked(move |_| Self::with(&weak, Self::reload_services));
+    }
+
+    fn wire_performance(&self, perf_list: &gtk::ListBox) {
+        let weak = self.weak();
+        perf_list.connect_row_selected(move |_, row| {
+            let Some(row) = row else { return };
+            let Ok(idx) = usize::try_from(row.index()) else { return };
+            if let Some(&res) = PerfResource::ALL.get(idx) {
+                Self::with(&weak, |tm| {
+                    tm.inner.perf_selected.set(res);
+                    tm.render_performance();
+                });
+            }
+        });
+        for (idx, res) in PerfResource::ALL.into_iter().enumerate() {
+            let weak = self.weak();
+            self.inner.perf.mini_areas[idx].set_draw_func(move |_, cr, w, h| {
+                if let Some(inner) = weak.upgrade() {
+                    let hist = &inner.collector.borrow().history;
+                    let accent = charts::theme_accent();
+                    let (series, max) = mini_series(hist, res);
+                    charts::draw_mini_sparkline(cr, f64::from(w), f64::from(h), &series, max, accent);
+                }
+            });
+        }
+        let weak = self.weak();
+        self.inner.perf.main_chart.set_draw_func(move |_, cr, w, h| {
+            if let Some(inner) = weak.upgrade() {
+                let hist = &inner.collector.borrow().history;
+                let res = inner.perf_selected.get();
+                let accent = charts::theme_accent();
+                let (primary, secondary, max) = detail_series(hist, res);
+                charts::draw_area_chart(cr, f64::from(w), f64::from(h), &primary, secondary.as_deref(), max, accent);
+            }
+        });
+        let weak = self.weak();
+        self.inner.perf.core_chart.set_draw_func(move |_, cr, w, h| {
+            if let Some(inner) = weak.upgrade() {
+                let cores = &inner.snapshot.borrow().per_core_pct;
+                charts::draw_core_bars(cr, f64::from(w), f64::from(h), cores, charts::theme_accent());
+            }
+        });
+    }
+
+    /// The underlying GTK window (for latency tracking and tests).
+    #[must_use]
+    pub fn window(&self) -> &gtk::Window {
+        self.inner.surface.window()
+    }
+
+    /// Whether the overlay is currently visible.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.inner.surface.is_open()
+    }
+
+    /// Toggle visibility (or jump to `tab` when already open on a different tab).
+    #[must_use]
+    pub fn toggle(&self, tab: Option<Tab>) -> bool {
+        if self.is_open() {
+            if let Some(wanted) = tab
+                && wanted != self.inner.active_tab.get()
+            {
+                self.select_tab(wanted);
+                return true;
+            }
+            self.close();
+            false
+        } else {
+            if let Some(wanted) = tab {
+                self.select_tab(wanted);
+            }
+            self.open();
+            true
+        }
+    }
+
+    /// Open the overlay and start the 1-second live telemetry timer.
+    pub fn open(&self) {
+        self.clear_banner();
+        self.tick();
+        if self.inner.active_tab.get() == Tab::StartupApps {
+            self.reload_startup_apps();
+        } else if self.inner.active_tab.get() == Tab::Services {
+            self.reload_services();
+        }
+        self.start_timer();
+        self.inner.surface.open();
+    }
+
+    /// Close the overlay and stop background polling.
+    pub fn close(&self) {
+        self.inner.surface.close();
+    }
+
+    fn stopped(&self) {
+        if let Some(id) = self.inner.timer.borrow_mut().take() {
+            id.remove();
+        }
+    }
+
+    fn start_timer(&self) {
+        self.stopped();
+        let weak = self.weak();
+        let id = glib::timeout_add_local(REFRESH_INTERVAL, move || {
+            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let tm = Self { inner };
+            if !tm.is_open() {
+                tm.inner.timer.borrow_mut().take();
+                return glib::ControlFlow::Break;
+            }
+            tm.tick();
+            glib::ControlFlow::Continue
+        });
+        self.inner.timer.replace(Some(id));
+    }
+
+    fn select_tab(&self, tab: Tab) {
+        if let Some(idx) = Tab::ALL.iter().position(|t| *t == tab)
+            && let Ok(i) = i32::try_from(idx)
+            && let Some(row) = self.inner.sidebar.row_at_index(i)
+        {
+            self.inner.sidebar.select_row(Some(&row));
+        }
+        if self.inner.active_tab.get() != tab {
+            self.switch_tab(tab);
+        }
+    }
+
+    fn switch_tab(&self, tab: Tab) {
+        self.inner.active_tab.set(tab);
+        self.inner.stack.set_visible_child_name(tab.id());
+        match tab {
+            Tab::Processes => self.render_processes(),
+            Tab::Performance => self.render_performance(),
+            Tab::StartupApps => self.reload_startup_apps(),
+            Tab::Users => self.render_users(),
+            Tab::Details => self.render_details(),
+            Tab::Services => self.reload_services(),
+        }
+    }
+
+    fn tick(&self) {
+        let snap = self.inner.collector.borrow_mut().sample();
+        self.inner.snapshot.replace(snap);
+        match self.inner.active_tab.get() {
+            Tab::Processes => self.render_processes(),
+            Tab::Performance => self.render_performance(),
+            Tab::Users => self.render_users(),
+            Tab::Details => self.render_details(),
+            Tab::StartupApps | Tab::Services => {}
+        }
+    }
+
+    fn show_banner(&self, message: &str) {
+        self.inner.banner.set_label(message);
+        self.inner.banner.set_visible(!message.is_empty());
+    }
+
+    fn clear_banner(&self) {
+        self.inner.banner.set_visible(false);
+    }
+
+    fn render_processes(&self) {
+        let snap = self.inner.snapshot.borrow();
+        self.inner.summary_cpu.set_label(&format!("CPU {:.0}%", snap.cpu_pct));
+        self.inner.summary_mem.set_label(&format!(
+            "Memory {:.0}% ({}/{})",
+            snap.memory.used_pct(),
+            format_bytes(snap.memory.used),
+            format_bytes(snap.memory.total)
+        ));
+        self.inner.summary_disk.set_label(&format!(
+            "Disk R {} · W {}",
+            format_rate(snap.disk_read_bps),
+            format_rate(snap.disk_write_bps)
+        ));
+        self.inner.summary_net.set_label(&format!(
+            "Net \u{2193} {} · \u{2191} {}",
+            format_rate(snap.net_rx_bps),
+            format_rate(snap.net_tx_bps)
+        ));
+
+        let query = self.inner.proc_filter.borrow().clone();
+        let rows = filter_and_sort_processes(&snap.processes, &query, self.inner.sort_by.get());
+        drop(snap);
+
+        clear_box(&self.inner.proc_list);
+        for proc in rows.into_iter().take(MAX_VISIBLE_ROWS) {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            row.add_css_class("tm-row");
+            let name_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+            let title = label(&proc.name, &[], 0.0);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            let kind = if proc.is_app { "App" } else { "Background" };
+            let sub = label(&format!("{kind} \u{00b7} PID {} \u{00b7} {}", proc.pid, proc.user), &["tm-dim"], 0.0);
+            name_col.append(&title);
+            name_col.append(&sub);
+
+            let cpu_lbl = label(&format!("{:5.1}%", proc.cpu_pct), &["tm-mono"], 1.0);
+            cpu_lbl.set_width_request(62);
+            let mem_lbl = label(&format_bytes(proc.rss_bytes), &["tm-mono"], 1.0);
+            mem_lbl.set_width_request(78);
+
+            let end_btn = gtk::Button::with_label("End task");
+            end_btn.add_css_class("flat");
+            let kill_btn = gtk::Button::with_label("Kill");
+            kill_btn.add_css_class("flat");
+            kill_btn.add_css_class("tm-danger");
+
+            let pid = proc.pid;
+            let weak = self.weak();
+            end_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGTERM)));
+            let weak = self.weak();
+            kill_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGKILL)));
+
+            row.append(&name_col);
+            row.append(&cpu_lbl);
+            row.append(&mem_lbl);
+            row.append(&end_btn);
+            row.append(&kill_btn);
+            self.inner.proc_list.append(&row);
+        }
+    }
+
+    fn send_signal(&self, pid: i32, sig: Signal) {
+        match signal_process(pid, sig) {
+            Ok(()) => {
+                self.show_banner(&format!("Sent {sig} to PID {pid}"));
+                self.tick();
+            }
+            Err(err) => self.show_banner(&err),
+        }
+    }
+
+    fn adjust_nice(&self, pid: i32, target: i32) {
+        match renice_process(pid, target) {
+            Ok(()) => {
+                self.show_banner(&format!("Set PID {pid} nice priority to {}", target.clamp(-20, 19)));
+                self.tick();
+            }
+            Err(err) => self.show_banner(&err),
+        }
+    }
+
+    fn render_performance(&self) {
+        let snap = self.inner.snapshot.borrow();
+        let perf = &self.inner.perf;
+
+        perf.mini_values[0].set_label(&format!("{:.0}%", snap.cpu_pct));
+        perf.mini_values[1].set_label(&format!("{:.0}%", snap.memory.used_pct()));
+        perf.mini_values[2].set_label(&format_rate(snap.disk_read_bps + snap.disk_write_bps));
+        perf.mini_values[3].set_label(&format_rate(snap.net_rx_bps + snap.net_tx_bps));
+        perf.mini_values[4].set_label(&if snap.gpu.available {
+            format!("{:.0}%", snap.gpu.busy_pct)
+        } else {
+            "N/A".to_owned()
+        });
+        for area in &perf.mini_areas {
+            area.queue_draw();
+        }
+
+        let res = self.inner.perf_selected.get();
+        perf.detail_title.set_label(res.title());
+        perf.core_chart.set_visible(res == PerfResource::Cpu && !snap.per_core_pct.is_empty());
+        clear_box(&perf.stats_grid);
+
+        match res {
+            PerfResource::Cpu => {
+                perf.detail_subtitle.set_label(&snap.cpu_model);
+                let freq = if snap.cpu_freq_mhz > 0 {
+                    format!("{}.{:02} GHz", snap.cpu_freq_mhz / 1000, (snap.cpu_freq_mhz % 1000) / 10)
+                } else {
+                    "N/A".to_owned()
+                };
+                add_stat_pairs(
+                    &perf.stats_grid,
+                    &[
+                        ("Utilization", format!("{:.1}%", snap.cpu_pct)),
+                        ("Speed", freq),
+                        ("Logical cores", snap.per_core_pct.len().to_string()),
+                        ("Processes", snap.processes.len().to_string()),
+                        ("Threads", snap.total_threads.to_string()),
+                        ("Uptime", format_uptime(snap.uptime_secs)),
+                    ],
+                );
+            }
+            PerfResource::Memory => {
+                perf.detail_subtitle.set_label(&format!("{} physical RAM", format_bytes(snap.memory.total)));
+                add_stat_pairs(
+                    &perf.stats_grid,
+                    &[
+                        ("In use", format!("{} ({:.1}%)", format_bytes(snap.memory.used), snap.memory.used_pct())),
+                        ("Available", format_bytes(snap.memory.available)),
+                        ("Cached", format_bytes(snap.memory.cached)),
+                        (
+                            "Swap",
+                            format!(
+                                "{} / {}",
+                                format_bytes(snap.memory.swap_used),
+                                format_bytes(snap.memory.swap_total)
+                            ),
+                        ),
+                    ],
+                );
+            }
+            PerfResource::Disk => {
+                perf.detail_subtitle.set_label("Physical block devices (solid: Read, dashed: Write)");
+                add_stat_pairs(
+                    &perf.stats_grid,
+                    &[
+                        ("Read speed", format_rate(snap.disk_read_bps)),
+                        ("Write speed", format_rate(snap.disk_write_bps)),
+                        ("Combined", format_rate(snap.disk_read_bps + snap.disk_write_bps)),
+                    ],
+                );
+            }
+            PerfResource::Network => {
+                perf.detail_subtitle.set_label("Active non-loopback interfaces (solid: Receive, dashed: Send)");
+                add_stat_pairs(
+                    &perf.stats_grid,
+                    &[
+                        ("Receive", format_rate(snap.net_rx_bps)),
+                        ("Send", format_rate(snap.net_tx_bps)),
+                        ("Combined", format_rate(snap.net_rx_bps + snap.net_tx_bps)),
+                    ],
+                );
+            }
+            PerfResource::Gpu => {
+                let subtitle = if snap.gpu.available {
+                    snap.gpu.name.clone()
+                } else {
+                    "No DRM GPU busy telemetry exposed by current driver".to_owned()
+                };
+                perf.detail_subtitle.set_label(&subtitle);
+                let vram = if snap.gpu.vram_total > 0 {
+                    format!("{} / {}", format_bytes(snap.gpu.vram_used), format_bytes(snap.gpu.vram_total))
+                } else {
+                    "Shared / N/A".to_owned()
+                };
+                add_stat_pairs(
+                    &perf.stats_grid,
+                    &[("GPU utilization", format!("{:.1}%", snap.gpu.busy_pct)), ("Dedicated VRAM", vram)],
+                );
+            }
+        }
+        perf.main_chart.queue_draw();
+        perf.core_chart.queue_draw();
+    }
+
+    fn reload_startup_apps(&self) {
+        let apps = list_startup_apps(Path::new(SYSTEM_AUTOSTART), &self.inner.user_autostart);
+        self.inner.startup_apps.replace(apps);
+        self.render_startup_apps();
+    }
+
+    fn render_startup_apps(&self) {
+        clear_box(&self.inner.startup_list);
+        let apps = self.inner.startup_apps.borrow().clone();
+        if apps.is_empty() {
+            self.inner.startup_list.append(&label("No XDG autostart applications found", &["tm-dim"], 0.0));
+            return;
+        }
+        for app in apps {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            row.add_css_class("tm-row");
+            let text_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+            text_col.append(&label(&app.name, &[], 0.0));
+            let detail = if app.comment.is_empty() { &app.command } else { &app.comment };
+            let sub = label(detail, &["tm-dim"], 0.0);
+            sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            text_col.append(&sub);
+
+            let sw = gtk::Switch::builder().active(app.enabled).valign(gtk::Align::Center).build();
+            a11y::name(&sw, &format!("Enable {} at login", app.name), None);
+            let app_clone = app.clone();
+            let weak = self.weak();
+            sw.connect_state_set(move |_, active| {
+                Self::with(&weak, |tm| match set_startup_enabled(&tm.inner.user_autostart, &app_clone, active) {
+                    Ok(()) => tm.show_banner(&format!(
+                        "{} {} at login",
+                        if active { "Enabled" } else { "Disabled" },
+                        app_clone.name
+                    )),
+                    Err(err) => tm.show_banner(&err),
+                });
+                glib::Propagation::Proceed
+            });
+            row.append(&text_col);
+            row.append(&sw);
+            self.inner.startup_list.append(&row);
+        }
+    }
+
+    fn render_users(&self) {
+        clear_box(&self.inner.users_list);
+        let snap = self.inner.snapshot.borrow();
+        for user in &snap.users {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            row.add_css_class("tm-row");
+            let name_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+            name_col.append(&label(&user.user, &[], 0.0));
+            name_col.append(&label(
+                &format!("UID {} \u{00b7} {} processes", user.uid, user.processes),
+                &["tm-dim"],
+                0.0,
+            ));
+            let cpu = label(&format!("{:5.1}% CPU", user.cpu_pct), &["tm-mono"], 1.0);
+            cpu.set_width_request(95);
+            let mem = label(&format_bytes(user.rss_bytes), &["tm-mono"], 1.0);
+            mem.set_width_request(90);
+            row.append(&name_col);
+            row.append(&cpu);
+            row.append(&mem);
+            self.inner.users_list.append(&row);
+        }
+    }
+
+    fn render_details(&self) {
+        let snap = self.inner.snapshot.borrow();
+        let query = self.inner.details_filter.borrow().clone();
+        let rows = filter_and_sort_processes(&snap.processes, &query, SortBy::Pid);
+        drop(snap);
+
+        clear_box(&self.inner.details_list);
+        for proc in rows.into_iter().take(MAX_VISIBLE_ROWS) {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            row.add_css_class("tm-row");
+            let pid_lbl = label(&proc.pid.to_string(), &["tm-mono"], 1.0);
+            pid_lbl.set_width_request(54);
+            let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+            let top = label(
+                &format!(
+                    "{}  [{} \u{00b7} {} \u{00b7} {} thr \u{00b7} nice {}]",
+                    proc.name, proc.user, proc.state, proc.threads, proc.nice
+                ),
+                &[],
+                0.0,
+            );
+            top.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            let cmd = label(&proc.cmdline, &["tm-dim", "tm-mono"], 0.0);
+            cmd.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            col.append(&top);
+            col.append(&cmd);
+
+            let rss = label(&format_bytes(proc.rss_bytes), &["tm-mono"], 1.0);
+            rss.set_width_request(76);
+
+            let lower_btn = gtk::Button::with_label("Nice+");
+            lower_btn.add_css_class("flat");
+            lower_btn.set_tooltip_text(Some("Lower scheduling priority (higher nice)"));
+            let raise_btn = gtk::Button::with_label("Nice-");
+            raise_btn.add_css_class("flat");
+            raise_btn.set_tooltip_text(Some("Raise scheduling priority (lower nice)"));
+            let kill_btn = gtk::Button::with_label("End");
+            kill_btn.add_css_class("flat");
+            kill_btn.add_css_class("tm-danger");
+
+            let (pid, cur_nice) = (proc.pid, proc.nice);
+            let weak = self.weak();
+            lower_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.adjust_nice(pid, cur_nice + 5)));
+            let weak = self.weak();
+            raise_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.adjust_nice(pid, cur_nice - 5)));
+            let weak = self.weak();
+            kill_btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.send_signal(pid, Signal::SIGTERM)));
+
+            row.append(&pid_lbl);
+            row.append(&col);
+            row.append(&rss);
+            row.append(&lower_btn);
+            row.append(&raise_btn);
+            row.append(&kill_btn);
+            self.inner.details_list.append(&row);
+        }
+    }
+
+    fn reload_services(&self) {
+        let scope = self.inner.service_scope.get();
+        let (tx, rx) = std::sync::mpsc::channel::<(ServiceScope, Vec<ServiceUnit>)>();
+        std::thread::spawn(move || {
+            let _ = tx.send((scope, list_services(scope)));
+        });
+        let weak = self.weak();
+        glib::timeout_add_local(Duration::from_millis(60), move || {
+            let Ok((loaded_scope, units)) = rx.try_recv() else { return glib::ControlFlow::Continue };
+            Self::with(&weak, |tm| {
+                if tm.inner.service_scope.get() == loaded_scope {
+                    tm.inner.services.replace(units);
+                    tm.render_services();
+                }
+            });
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn render_services(&self) {
+        clear_box(&self.inner.services_list);
+        let q = self.inner.service_filter.borrow().trim().to_lowercase();
+        let units: Vec<ServiceUnit> = self
+            .inner
+            .services
+            .borrow()
+            .iter()
+            .filter(|u| q.is_empty() || u.unit.to_lowercase().contains(&q) || u.description.to_lowercase().contains(&q))
+            .cloned()
+            .collect();
+        if units.is_empty() {
+            self.inner.services_list.append(&label("No matching systemd services", &["tm-dim"], 0.0));
+            return;
+        }
+        for svc in units.into_iter().take(MAX_VISIBLE_SERVICES) {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            row.add_css_class("tm-row");
+            let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+            let title = label(&svc.unit, &["tm-mono"], 0.0);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            let desc = label(&svc.description, &["tm-dim"], 0.0);
+            desc.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            col.append(&title);
+            col.append(&desc);
+
+            let status_css = match svc.active.as_str() {
+                "active" => "tm-status-active",
+                "failed" => "tm-status-failed",
+                _ => "tm-status-inactive",
+            };
+            let status = label(&format!("{} ({})", svc.active, svc.sub), &[status_css], 1.0);
+            status.set_width_request(118);
+
+            let start_btn = gtk::Button::with_label("Start");
+            start_btn.add_css_class("flat");
+            let stop_btn = gtk::Button::with_label("Stop");
+            stop_btn.add_css_class("flat");
+            let restart_btn = gtk::Button::with_label("Restart");
+            restart_btn.add_css_class("flat");
+
+            for (btn, act) in [
+                (&start_btn, ServiceAction::Start),
+                (&stop_btn, ServiceAction::Stop),
+                (&restart_btn, ServiceAction::Restart),
+            ] {
+                let unit = svc.unit.clone();
+                let scope = svc.scope;
+                let weak = self.weak();
+                btn.connect_clicked(move |_| Self::with(&weak, |tm| tm.run_service_action(scope, act, &unit)));
+            }
+
+            row.append(&col);
+            row.append(&status);
+            row.append(&start_btn);
+            row.append(&stop_btn);
+            row.append(&restart_btn);
+            self.inner.services_list.append(&row);
+        }
+    }
+
+    fn run_service_action(&self, scope: ServiceScope, action: ServiceAction, unit: &str) {
+        let unit = unit.to_owned();
+        self.show_banner(&format!("Running {} on {unit}...", action.as_str()));
+        let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+        std::thread::spawn(move || {
+            let _ = tx.send(control_service(scope, action, &unit));
+        });
+        let weak = self.weak();
+        glib::timeout_add_local(Duration::from_millis(80), move || {
+            let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
+            Self::with(&weak, |tm| {
+                match result {
+                    Ok(msg) => tm.show_banner(&msg),
+                    Err(err) => tm.show_banner(&err),
+                }
+                tm.reload_services();
+            });
+            glib::ControlFlow::Break
+        });
+    }
+}
+
+// Widget builders & helpers -------------------------------------------------------------------------------------------
+
+fn build_sidebar() -> (gtk::Box, gtk::ListBox) {
+    let sidebar_box =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).width_request(SIDEBAR_PX).build();
+    sidebar_box.append(&label("Task Manager", &["heading"], 0.0));
+    let sidebar = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
+    sidebar.add_css_class("tm-sidebar");
+    a11y::name(&sidebar, "Task Manager views", None);
+    for tab in Tab::ALL {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row.append(&gtk::Image::from_icon_name(tab.icon()));
+        row.append(&label(tab.title(), &[], 0.0));
+        sidebar.append(&row);
+        if let Some(list_row) = sidebar.last_child().and_downcast::<gtk::ListBoxRow>() {
+            a11y::name(&list_row, tab.title(), None);
+        }
+    }
+    sidebar_box.append(&sidebar);
+    (sidebar_box, sidebar)
+}
+
+fn build_top_bar() -> (gtk::Box, gtk::Label, gtk::Button) {
+    let top_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let banner = label("", &["tm-banner"], 0.0);
+    banner.set_hexpand(true);
+    banner.set_visible(false);
+    let close_btn = gtk::Button::from_icon_name("window-close-symbolic");
+    close_btn.add_css_class("flat");
+    a11y::name(&close_btn, "Close Task Manager", None);
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    top_bar.append(&banner);
+    top_bar.append(&spacer);
+    top_bar.append(&close_btn);
+    (top_bar, banner, close_btn)
+}
+
+fn label(text: &str, css: &[&str], xalign: f32) -> gtk::Label {
+    let w = gtk::Label::builder().label(text).xalign(xalign).build();
+    for class in css {
+        w.add_css_class(class);
+    }
+    w
+}
+
+fn clear_box(container: &gtk::Box) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+}
+
+fn scrolled_list() -> (gtk::ScrolledWindow, gtk::Box) {
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let scroll = gtk::ScrolledWindow::builder().hexpand(true).vexpand(true).child(&list).build();
+    (scroll, list)
+}
+
+fn add_stat_pairs(container: &gtk::Box, pairs: &[(&str, String)]) {
+    let grid = gtk::Grid::builder().column_spacing(18).row_spacing(8).column_homogeneous(true).build();
+    for (idx, (k, v)) in pairs.iter().enumerate() {
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        card.add_css_class("tm-card");
+        card.append(&label(k, &["tm-dim"], 0.0));
+        card.append(&label(v, &["tm-mono"], 0.0));
+        let col = i32::try_from(idx % 2).unwrap_or(0);
+        let row = i32::try_from(idx / 2).unwrap_or(0);
+        grid.attach(&card, col, row, 1, 1);
+    }
+    container.append(&grid);
+}
+
+#[allow(clippy::type_complexity)]
+fn build_processes_page()
+-> (gtk::Box, gtk::Label, gtk::Label, gtk::Label, gtk::Label, gtk::Box, gtk::SearchEntry, Vec<(SortBy, gtk::Button)>) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let strip = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).homogeneous(true).build();
+    let summary_cpu = label("CPU 0%", &["tm-card", "tm-mono"], 0.0);
+    let summary_mem = label("Memory 0%", &["tm-card", "tm-mono"], 0.0);
+    let summary_disk = label("Disk 0 B/s", &["tm-card", "tm-mono"], 0.0);
+    let summary_net = label("Net 0 B/s", &["tm-card", "tm-mono"], 0.0);
+    for lbl in [&summary_cpu, &summary_mem, &summary_disk, &summary_net] {
+        strip.append(lbl);
+    }
+    page.append(&strip);
+
+    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let search =
+        gtk::SearchEntry::builder().placeholder_text("Filter processes by name, PID, or user").hexpand(true).build();
+    a11y::name(&search, "Filter processes", None);
+    toolbar.append(&search);
+    let mut sort_buttons = Vec::new();
+    for (mode, text) in
+        [(SortBy::Cpu, "Sort: CPU"), (SortBy::Memory, "Memory"), (SortBy::Name, "Name"), (SortBy::Pid, "PID")]
+    {
+        let btn = gtk::Button::with_label(text);
+        btn.add_css_class("flat");
+        toolbar.append(&btn);
+        sort_buttons.push((mode, btn));
+    }
+    page.append(&toolbar);
+
+    let (scroll, list) = scrolled_list();
+    page.append(&scroll);
+    (page, summary_cpu, summary_mem, summary_disk, summary_net, list, search, sort_buttons)
+}
+
+fn build_performance_page() -> (gtk::Box, PerfWidgets, gtk::ListBox) {
+    let page = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    let left_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).width_request(185).build();
+    left_list.add_css_class("tm-perf-list");
+    a11y::name(&left_list, "Performance resources", None);
+
+    let mut mini_areas_vec = Vec::with_capacity(5);
+    let mut mini_values_vec = Vec::with_capacity(5);
+    for res in PerfResource::ALL {
+        let tile = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        tile.add_css_class("tm-perf-tile");
+        let area = gtk::DrawingArea::builder().content_width(54).content_height(32).build();
+        let text_col = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        text_col.append(&label(res.title(), &["tm-section"], 0.0));
+        let val = label("0%", &["tm-mono"], 0.0);
+        text_col.append(&val);
+        tile.append(&area);
+        tile.append(&text_col);
+        left_list.append(&tile);
+        if let Some(row) = left_list.last_child().and_downcast::<gtk::ListBoxRow>() {
+            a11y::name(&row, res.title(), None);
+        }
+        mini_areas_vec.push(area);
+        mini_values_vec.push(val);
+    }
+    page.append(&left_list);
+
+    let right =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).hexpand(true).vexpand(true).build();
+    let detail_title = label("CPU", &["tm-heading"], 0.0);
+    let detail_subtitle = label("", &["tm-dim"], 0.0);
+    detail_subtitle.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let main_chart = gtk::DrawingArea::builder().hexpand(true).content_height(210).build();
+    let core_chart = gtk::DrawingArea::builder().hexpand(true).content_height(56).build();
+    let stats_grid = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    right.append(&detail_title);
+    right.append(&detail_subtitle);
+    right.append(&main_chart);
+    right.append(&core_chart);
+    right.append(&stats_grid);
+    page.append(&right);
+
+    #[allow(clippy::unwrap_used)] // exactly 5 items pushed from PerfResource::ALL
+    let mini_areas: [gtk::DrawingArea; 5] = mini_areas_vec.try_into().unwrap();
+    #[allow(clippy::unwrap_used)] // exactly 5 items pushed from PerfResource::ALL
+    let mini_values: [gtk::Label; 5] = mini_values_vec.try_into().unwrap();
+    let widgets =
+        PerfWidgets { mini_areas, mini_values, detail_title, detail_subtitle, main_chart, core_chart, stats_grid };
+    (page, widgets, left_list)
+}
+
+fn build_startup_page() -> (gtk::Box, gtk::Box, gtk::Button) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let heading = label("Startup apps (XDG autostart)", &["tm-heading"], 0.0);
+    heading.set_hexpand(true);
+    let refresh = gtk::Button::with_label("Refresh");
+    refresh.add_css_class("flat");
+    top.append(&heading);
+    top.append(&refresh);
+    page.append(&top);
+    let (scroll, list) = scrolled_list();
+    page.append(&scroll);
+    (page, list, refresh)
+}
+
+fn build_users_page() -> (gtk::Box, gtk::Box) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    page.append(&label("Users and resource totals", &["tm-heading"], 0.0));
+    let (scroll, list) = scrolled_list();
+    page.append(&scroll);
+    (page, list)
+}
+
+fn build_details_page() -> (gtk::Box, gtk::Box, gtk::SearchEntry) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let search =
+        gtk::SearchEntry::builder().placeholder_text("Filter details by PID, command, or user").hexpand(true).build();
+    a11y::name(&search, "Filter details", None);
+    page.append(&search);
+    let (scroll, list) = scrolled_list();
+    page.append(&scroll);
+    (page, list, search)
+}
+
+fn build_services_page() -> (gtk::Box, gtk::Box, gtk::SearchEntry, gtk::Button, gtk::Button, gtk::Button) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let user_btn = gtk::Button::with_label("User services");
+    user_btn.add_css_class("flat");
+    let sys_btn = gtk::Button::with_label("System services");
+    sys_btn.add_css_class("flat");
+    let search = gtk::SearchEntry::builder().placeholder_text("Filter systemd services").hexpand(true).build();
+    a11y::name(&search, "Filter services", None);
+    let refresh = gtk::Button::with_label("Refresh");
+    refresh.add_css_class("flat");
+    toolbar.append(&user_btn);
+    toolbar.append(&sys_btn);
+    toolbar.append(&search);
+    toolbar.append(&refresh);
+    page.append(&toolbar);
+    let (scroll, list) = scrolled_list();
+    page.append(&scroll);
+    (page, list, search, user_btn, sys_btn, refresh)
+}
+
+fn mini_series(history: &History, res: PerfResource) -> (Vec<f64>, f64) {
+    match res {
+        PerfResource::Cpu => (History::as_vec(&history.cpu), 100.0),
+        PerfResource::Memory => (History::as_vec(&history.mem), 100.0),
+        PerfResource::Disk => {
+            let r = History::as_vec(&history.disk_read);
+            let w = History::as_vec(&history.disk_write);
+            let combined: Vec<f64> = r.iter().zip(&w).map(|(a, b)| a + b).collect();
+            let max = charts::auto_scale_max(&combined, None, 64.0 * 1024.0);
+            (combined, max)
+        }
+        PerfResource::Network => {
+            let rx = History::as_vec(&history.net_rx);
+            let tx = History::as_vec(&history.net_tx);
+            let combined: Vec<f64> = rx.iter().zip(&tx).map(|(a, b)| a + b).collect();
+            let max = charts::auto_scale_max(&combined, None, 16.0 * 1024.0);
+            (combined, max)
+        }
+        PerfResource::Gpu => (History::as_vec(&history.gpu), 100.0),
+    }
+}
+
+fn detail_series(history: &History, res: PerfResource) -> (Vec<f64>, Option<Vec<f64>>, f64) {
+    match res {
+        PerfResource::Cpu => (History::as_vec(&history.cpu), None, 100.0),
+        PerfResource::Memory => (History::as_vec(&history.mem), None, 100.0),
+        PerfResource::Disk => {
+            let r = History::as_vec(&history.disk_read);
+            let w = History::as_vec(&history.disk_write);
+            let max = charts::auto_scale_max(&r, Some(&w), 64.0 * 1024.0);
+            (r, Some(w), max)
+        }
+        PerfResource::Network => {
+            let rx = History::as_vec(&history.net_rx);
+            let tx = History::as_vec(&history.net_tx);
+            let max = charts::auto_scale_max(&rx, Some(&tx), 16.0 * 1024.0);
+            (rx, Some(tx), max)
+        }
+        PerfResource::Gpu => (History::as_vec(&history.gpu), None, 100.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proc_fixture(pid: i32, name: &str, cpu: f64, rss: u64) -> ProcessInfo {
+        ProcessInfo {
+            pid,
+            ppid: 1,
+            name: name.to_owned(),
+            cmdline: format!("/usr/bin/{name}"),
+            user: "randy".to_owned(),
+            uid: 1000,
+            state: 'S',
+            cpu_pct: cpu,
+            rss_bytes: rss,
+            vsize_bytes: rss * 2,
+            threads: 2,
+            nice: 0,
+            raw_jiffies: 0,
+            is_app: true,
+        }
+    }
+
+    #[test]
+    fn process_filter_and_sort_modes_order_and_match_accurately() {
+        let items = vec![
+            proc_fixture(200, "firefox", 12.5, 900_000),
+            proc_fixture(100, "alacritty", 40.0, 200_000),
+            proc_fixture(300, "code", 2.0, 1_500_000),
+        ];
+        let by_cpu = filter_and_sort_processes(&items, "", SortBy::Cpu);
+        assert_eq!(by_cpu.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![100, 200, 300]);
+        let by_mem = filter_and_sort_processes(&items, "", SortBy::Memory);
+        assert_eq!(by_mem.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![300, 200, 100]);
+        let by_name = filter_and_sort_processes(&items, "", SortBy::Name);
+        assert_eq!(by_name.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["alacritty", "code", "firefox"]);
+        let filtered = filter_and_sort_processes(&items, "200", SortBy::Pid);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "firefox");
+    }
+
+    #[test]
+    fn tab_parser_recognises_all_six_windows_task_manager_tabs() {
+        assert_eq!(Tab::parse("processes"), Some(Tab::Processes));
+        assert_eq!(Tab::parse("performance"), Some(Tab::Performance));
+        assert_eq!(Tab::parse("startup"), Some(Tab::StartupApps));
+        assert_eq!(Tab::parse("startup-apps"), Some(Tab::StartupApps));
+        assert_eq!(Tab::parse("users"), Some(Tab::Users));
+        assert_eq!(Tab::parse("details"), Some(Tab::Details));
+        assert_eq!(Tab::parse("services"), Some(Tab::Services));
+        assert_eq!(Tab::parse("unknown"), None);
+    }
+}

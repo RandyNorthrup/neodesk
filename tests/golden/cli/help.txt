@@ -1,11 +1,11 @@
 usage: neodesk [-h] [--version]
-               {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,osd,screenshot,view,warm,bar,ping,stats,migrate} ...
+               {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,task-manager,osd,screenshot,view,warm,bar,ping,stats,migrate} ...
 
 NeoDesk desktop components for Hyprland: launcher, window switcher, dock, power menu, key OSD, All
 applications, Settings and the image viewer.
 
 positional arguments:
-  {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,osd,screenshot,view,warm,bar,ping,stats,migrate}
+  {config,theme,indexer,launcher,switcher,dock,power-menu,apps,settings,task-manager,osd,screenshot,view,warm,bar,ping,stats,migrate}
     config              create, check or show the config file
     theme               list, apply or restore desktop themes
     indexer             run, query or rebuild the file index
@@ -15,6 +15,7 @@ positional arguments:
     power-menu          open or close the power menu (bind to the power key; it closes it again)
     apps                open or close All applications
     settings            open or close Settings (optionally on a page)
+    task-manager        open or close Task Manager (optionally on a tab)
     osd                 a top-row key: make its change and show the card (bind the keys to it)
     screenshot          take a screenshot or a screen recording (bind the keys to it)
     view                show pictures, each file in its own window (the image viewer)
@@ -103,6 +104,15 @@ usage: neodesk settings [-h] [page]
 
 positional arguments:
   page        a page: network, bluetooth, sound, display, power, keyboard, …
+
+options:
+  -h, --help  show this help message and exit
+
+== task-manager
+usage: neodesk task-manager [-h] [tab]
+
+positional arguments:
+  tab         a tab: processes, performance, startup, users, details, services
 
 options:
   -h, --help  show this help message and exit

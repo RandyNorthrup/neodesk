@@ -354,6 +354,10 @@ def build_parser() -> argparse.ArgumentParser:
     settings.add_argument(
         "page", nargs="?", default="", help="a page: network, bluetooth, sound, display, power, keyboard, …"
     )
+    tm = sub.add_parser("task-manager", help="open or close Task Manager (optionally on a tab)")
+    tm.add_argument(
+        "tab", nargs="?", default="", help="a tab: processes, performance, startup, users, details, services"
+    )
     osd = sub.add_parser("osd", help="a top-row key: make its change and show the card (bind the keys to it)")
     osd.add_argument("action", choices=keys.ACTIONS, metavar="action", help=", ".join(keys.ACTIONS))
     screenshot = sub.add_parser("screenshot", help="take a screenshot or a screen recording (bind the keys to it)")
@@ -395,6 +399,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "power-menu": lambda: _warm_request(dirs, ipc.Request("power-menu")),
         "apps": lambda: _warm_request(dirs, ipc.Request("all-apps")),
         "settings": lambda: _warm_request(dirs, ipc.Request("settings", {"page": args.page})),
+        "task-manager": lambda: _warm_request(dirs, ipc.Request("task-manager", {"tab": args.tab})),
         "osd": lambda: _osd_command(dirs, args.action),
         "screenshot": lambda: _warm_request(dirs, ipc.Request("screenshot", {"action": args.action})),
         "indexer": lambda: _indexer_command(args, dirs),

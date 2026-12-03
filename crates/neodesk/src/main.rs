@@ -106,6 +106,10 @@ fn parse(args: &[String]) -> Option<Native> {
         ["apps"] => Native::Surface(Request::new("all-apps")),
         ["settings"] => Native::Surface(Request::new("settings").with("page", "")),
         ["settings", page] if !page.starts_with('-') => Native::Surface(Request::new("settings").with("page", *page)),
+        ["task-manager"] => Native::Surface(Request::new("task-manager").with("tab", "")),
+        ["task-manager", tab] if !tab.starts_with('-') => {
+            Native::Surface(Request::new("task-manager").with("tab", *tab))
+        }
         ["osd", action] => Native::Osd(one_of(action, OSD_ACTIONS)?),
         ["screenshot", action] => {
             Native::Surface(Request::new("screenshot").with("action", one_of(action, SCREENSHOT_ACTIONS)?))
@@ -409,6 +413,11 @@ mod tests {
         assert_eq!(
             parse(&words("settings network")),
             Some(Native::Surface(Request::new("settings").with("page", "network")))
+        );
+        assert_eq!(parse(&words("task-manager")), Some(Native::Surface(Request::new("task-manager").with("tab", ""))));
+        assert_eq!(
+            parse(&words("task-manager performance")),
+            Some(Native::Surface(Request::new("task-manager").with("tab", "performance")))
         );
         assert_eq!(parse(&words("osd volume-up")), Some(Native::Osd("volume-up".to_owned())));
         assert_eq!(parse(&words("indexer serve")), Some(Native::Indexer(words("serve"))));

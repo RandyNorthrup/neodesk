@@ -399,3 +399,55 @@ def test_wifi_monitor_refuses_invalid_or_non_wireless_requests(tmp_path: Path, a
     env = helper.Environment(sys_net=sys_net, run=run)
     assert helper.main(argv, env) == helper.EXIT_REFUSED
     assert calls == []
+
+
+def test_service_controls_validated_system_units(capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    env = helper.Environment(run=run)
+    for action in ("start", "stop", "restart", "reload"):
+        assert helper.main(["service", action, "bluetooth.service"], env) == helper.EXIT_OK
+    assert helper.main(["service", "restart", "getty@tty1.service"], env) == helper.EXIT_OK
+    assert calls == [
+        ["/usr/bin/systemctl", "start", "--", "bluetooth.service"],
+        ["/usr/bin/systemctl", "stop", "--", "bluetooth.service"],
+        ["/usr/bin/systemctl", "restart", "--", "bluetooth.service"],
+        ["/usr/bin/systemctl", "reload", "--", "bluetooth.service"],
+        ["/usr/bin/systemctl", "restart", "--", "getty@tty1.service"],
+    ]
+
+    env_fail = helper.Environment(run=lambda _argv: 5)
+    assert helper.main(["service", "restart", "bluetooth.service"], env_fail) == helper.EXIT_FAILED
+    assert "exited with status 5" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["service", "enable", "bluetooth.service"],
+        ["service", "mask", "bluetooth.service"],
+        ["service", "stop", "dbus.service"],
+        ["service", "stop", "polkit.service"],
+        ["service", "restart", "bluetooth"],
+        ["service", "restart", "bluetooth.socket"],
+        ["service", "restart", "../evil.service"],
+        ["service", "restart", "-flag.service"],
+        ["service", "restart", "foo;reboot.service"],
+        ["service", "restart", f"{'a' * 130}.service"],
+        ["service", "restart"],
+    ],
+)
+def test_service_refuses_invalid_actions_units_or_protected_stops(argv: list[str]) -> None:
+    calls: list[list[str]] = []
+
+    def run(cmd: Sequence[str]) -> int:
+        calls.append(list(cmd))
+        return 0
+
+    env = helper.Environment(run=run)
+    assert helper.main(argv, env) == helper.EXIT_REFUSED
+    assert calls == []

@@ -17,6 +17,7 @@ pub mod settings;
 pub mod shell;
 pub mod state;
 pub mod switcher;
+pub mod task_manager;
 pub mod trace;
 pub mod ui;
 pub mod wallpaper;
