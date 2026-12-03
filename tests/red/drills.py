@@ -3140,6 +3140,43 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::connected::pages::network::tests"),
         r"wifi_adapters_default_interface_monitor_mode_and_password_copy",
     ),
+    # Milestone C: Calendar & Reminders cloud sync (Apple iCloud, Google, Microsoft).
+    Drill(
+        "calendar-endpoint-https-only",
+        "calendar account endpoints reject plain HTTP outside loopback test servers",
+        "crates/neodesk-services/src/calendar/sync.rs",
+        '    if trimmed.starts_with("https://")',
+        '    if trimmed.starts_with("http")',
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::sync::tests"),
+        r"endpoint_validation_rejects_plain_http_except_loopback",
+    ),
+    Drill(
+        "calendar-ics-parser",
+        "Apple iCloud CalDAV XML and RFC 5545 iCalendar parser extracts VEVENTs and VTODO reminders",
+        "crates/neodesk-services/src/calendar/parsers.rs",
+        '            "SUMMARY" => summary = unescape_ics_text(value),',
+        '            "SUMMARY" => summary = value.trim().to_owned(),',
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::parsers::tests"),
+        r"apple_caldav_xml_and_ics_parse_events_and_reminders",
+    ),
+    Drill(
+        "calendar-google-microsoft-parsers",
+        "Google Calendar and Microsoft Graph parsers skip cancelled events",
+        "crates/neodesk-services/src/calendar/parsers.rs",
+        '        if item.get("status").and_then(Value::as_str) == Some("cancelled") {',
+        "        if false {",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::parsers::tests"),
+        r"google_events_and_tasks_parse_and_skip_cancelled",
+    ),
+    Drill(
+        "calendar-sqlite-cascade",
+        "removing a linked calendar account cascades deletion of its cached events and reminders",
+        "crates/neodesk-services/src/calendar/mod.rs",
+        '"PRAGMA foreign_keys = ON;',
+        '"PRAGMA foreign_keys = OFF;',
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::tests"),
+        r"sqlite_store_round_trips_accounts_events_reminders_and_cascades",
+    ),
 ]
 
 

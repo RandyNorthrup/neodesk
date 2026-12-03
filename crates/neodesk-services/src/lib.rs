@@ -7,6 +7,7 @@
 
 pub mod audio;
 pub mod backlight;
+pub mod calendar;
 pub mod capture;
 pub mod compositor;
 pub mod dbus;

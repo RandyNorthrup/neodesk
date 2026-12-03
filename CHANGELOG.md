@@ -7,6 +7,11 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ### Added
 
+- Calendar and reminders cloud sync:
+  - Shared `neodesk-services::calendar` sync engine supporting **Apple iCloud** (CalDAV `VEVENT` + `VTODO`), **Google** (Calendar v3 + Tasks v1), and **Microsoft** (Graph Calendar + To Do) over HTTPS via `libsoup3`.
+  - Credentials and OAuth tokens are stored exclusively in the system login keyring (`libsecret`, schema `org.neodesk.CalendarAccount`); non-secret account metadata and synced items are cached in `$XDG_CACHE_HOME/neodesk/calendar.db` (mode `0600`).
+  - Added **Calendar & reminders** account linking, per-account sync/remove controls, and **Sync calendars now** in **Settings > Date & time**.
+  - Updated the Clock & Calendar bar flyout to mark days that have synced events or due reminders and show an **AGENDA** list for the selected day whenever accounts are linked.
 - Bar flyouts and Wi-Fi upgrades:
   - Settings gear icon on every bar flyout header opening the matching NeoDesk Settings page (`network`, `bluetooth`, `sound`, `power`, `datetime`), replacing external `nm-connection-editor` and `kitty -e bluetui` links.
   - On/off slider toggle (`GtkSwitch`) in the Wi-Fi and Bluetooth flyout headers synced live with NetworkManager and BlueZ.

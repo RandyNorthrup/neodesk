@@ -8,6 +8,17 @@ BASIC
   Choice 'Clock' — In apps that follow the desktop setting
     · '24h': 24-hour (21:30)
     · '12h': 12-hour (9:30 PM)
+ Calendar & reminders
+  Rows 'Linked accounts' — Synced events and reminders appear in the Clock & Calendar flyout empty='No calendar accounts linked'
+  Choice 'Account provider'
+    · 'apple': Apple iCloud (CalDAV)
+    · 'google': Google Calendar & Tasks
+    · 'microsoft': Microsoft Outlook & To Do
+  Text 'Account email' — Apple ID, Google, or Microsoft account email placeholder='you@example.com'
+  Text 'CalDAV or API URL' — Optional custom HTTPS endpoint (e.g. specific iCloud calendar URL) placeholder='Leave empty for provider default'
+  Rows 'Connect account' empty='Nothing here'
+    · Link Apple iCloud account | Credentials are saved in the login keyring |  | Link (secret) [App-specific password]
+  Action 'Sync calendars now' — Fetch upcoming events and reminders from all linked accounts destructive=False
 ADVANCED
  Time
   Text 'Time servers' — Separated by spaces; empty uses your distribution's servers placeholder='0.pool.ntp.org 1.pool.ntp.org'

@@ -6266,6 +6266,102 @@
       "ok": true,
       "seconds": 7.6,
       "source_revision": "0c17ad6cb27478460defaf12c5b54083a0e1b7e1+uncommitted"
+    },
+    "calendar-endpoint-https-only": {
+      "name": "calendar-endpoint-https-only",
+      "claim": "calendar account endpoints reject plain HTTP outside loopback test servers",
+      "path": "crates/neodesk-services/src/calendar/sync.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "calendar::sync::tests"
+      ],
+      "expected": "endpoint_validation_rejects_plain_http_except_loopback",
+      "baseline_exit": 0,
+      "mutated_sha256": "16312c0167cb5a475fb3db8d287c3ad189b7bc72ad78cd67227601dae4c77a00",
+      "mutated_exit": 101,
+      "observed": "endpoint_validation_rejects_plain_http_except_loopback",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 10.8,
+      "source_revision": "ea1e428cdfe7310c4bf9be7aa8c7241eabbb81cb+uncommitted"
+    },
+    "calendar-ics-parser": {
+      "name": "calendar-ics-parser",
+      "claim": "Apple iCloud CalDAV XML and RFC 5545 iCalendar parser extracts VEVENTs and VTODO reminders",
+      "path": "crates/neodesk-services/src/calendar/parsers.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "calendar::parsers::tests"
+      ],
+      "expected": "apple_caldav_xml_and_ics_parse_events_and_reminders",
+      "baseline_exit": 0,
+      "mutated_sha256": "3a57a801c5cc019cde42b01d24ffec224632b3b0c7f1e316e4150a5cac216ae3",
+      "mutated_exit": 101,
+      "observed": "apple_caldav_xml_and_ics_parse_events_and_reminders",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.8,
+      "source_revision": "ea1e428cdfe7310c4bf9be7aa8c7241eabbb81cb+uncommitted"
+    },
+    "calendar-google-microsoft-parsers": {
+      "name": "calendar-google-microsoft-parsers",
+      "claim": "Google Calendar and Microsoft Graph parsers skip cancelled events",
+      "path": "crates/neodesk-services/src/calendar/parsers.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "calendar::parsers::tests"
+      ],
+      "expected": "google_events_and_tasks_parse_and_skip_cancelled",
+      "baseline_exit": 0,
+      "mutated_sha256": "70aedc1bd945c418438f93861f9281839eaf48c7fcc02ea83beec8b3e0adf13b",
+      "mutated_exit": 101,
+      "observed": "google_events_and_tasks_parse_and_skip_cancelled",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.8,
+      "source_revision": "ea1e428cdfe7310c4bf9be7aa8c7241eabbb81cb+uncommitted"
+    },
+    "calendar-sqlite-cascade": {
+      "name": "calendar-sqlite-cascade",
+      "claim": "removing a linked calendar account cascades deletion of its cached events and reminders",
+      "path": "crates/neodesk-services/src/calendar/mod.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "calendar::tests"
+      ],
+      "expected": "sqlite_store_round_trips_accounts_events_reminders_and_cascades",
+      "baseline_exit": 0,
+      "mutated_sha256": "365b52834a9ce0b7ba32f50c02fe43b44d9e60b123d1c4c4a8730b8621fbaa17",
+      "mutated_exit": 101,
+      "observed": "sqlite_store_round_trips_accounts_events_reminders_and_cascades",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.2,
+      "source_revision": "ea1e428cdfe7310c4bf9be7aa8c7241eabbb81cb+uncommitted"
     }
   }
 }

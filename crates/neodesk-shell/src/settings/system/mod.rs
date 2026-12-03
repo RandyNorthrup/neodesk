@@ -122,10 +122,13 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
             Rc::new(Backlight::new("leds", Path::new(LEDS), KEYBOARD_LIGHT, SystemBus, 0)),
         )
         .spec(),
-        pages::datetime::DateTimePage::new(
+        pages::datetime::DateTimePage::with_calendar(
             Rc::new(date_time),
             Rc::new(dtb::installed_locales),
             Rc::new(dtb::locale_facts),
+            Rc::new(pages::datetime::RealCalendarAccounts::new(
+                desktop.dirs.cache_dir().join(neodesk_services::calendar::CACHE_DB_NAME),
+            )),
         )
         .spec(),
     ]

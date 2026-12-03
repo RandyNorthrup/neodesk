@@ -14,12 +14,13 @@
 //! state follows timedated's signals as well as the original's 15 s refresh (timedated does not signal sync status).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, glib};
+use neodesk_services::calendar::{CalendarEvent, CalendarStore, Reminder};
 
 use super::frame::{self, Align, Anchor, Flyout, KeyHandler};
 use crate::theming;
@@ -54,6 +55,8 @@ const LIT_BOTTOM: (f64, f64, f64) = (0.80, 0.50, 0.56);
 const GLOW: (f64, f64, f64) = (0.72, 0.43, 0.47);
 /// (stroke width in segment thicknesses, alpha).
 const GLOW_PASSES: [(f64, f64); 3] = [(1.6, 0.06), (1.0, 0.10), (0.5, 0.16)];
+/// Maximum combined events and reminders shown in the flyout agenda for a selected day.
+const MAX_AGENDA_ITEMS: usize = 8;
 const DISPLAY_TOP: f64 = 10.0;
 const DISPLAY_PAD: f64 = 20.0;
 const CSS: &str = "
@@ -78,9 +81,17 @@ window.dropdown button.today-button { font-size: 9pt; color: #e0bfb8; border: 1p
 window.dropdown button.day { min-width: 36px; min-height: 30px; padding: 0; border-radius: 10px; font-size: 10pt; }
 window.dropdown button.day.weekend { color: rgba(224, 191, 184, 0.72); }
 window.dropdown button.day.other { color: rgba(224, 191, 184, 0.26); }
+window.dropdown button.day.has-events { box-shadow: inset 0 -2px 0 #d79aa3; }
 window.dropdown button.day.selected { box-shadow: inset 0 0 0 1px #e0bfb8; }
+window.dropdown button.day.selected.has-events { box-shadow: inset 0 0 0 1px #e0bfb8, inset 0 -2px 0 #d79aa3; }
 window.dropdown button.day.today { background: linear-gradient(180deg, #d79aa3, #b76e79); color: #1a0f12;
                    font-weight: bold; box-shadow: 0 0 10px rgba(183, 110, 121, 0.55); }
+window.dropdown .agenda-box { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(224, 191, 184, 0.14); }
+window.dropdown .agenda-heading { font-size: 8.5pt; font-weight: bold; letter-spacing: 0.8px;
+                                  color: rgba(224, 191, 184, 0.55); margin-bottom: 4px; }
+window.dropdown .agenda-item { font-size: 9.5pt; color: #f0d4cf; }
+window.dropdown .agenda-meta { font-size: 8.5pt; color: rgba(224, 191, 184, 0.62); }
+window.dropdown .agenda-empty { font-size: 9pt; color: rgba(224, 191, 184, 0.50); }
 ";
 
 /// What tells the time (the flyout's own clock, or a fixed moment for showing states).
@@ -118,6 +129,51 @@ impl Day {
     fn format(self, pattern: &str) -> String {
         self.at_noon().and_then(|d| d.format(pattern).ok()).map_or_default(|s| s.to_string())
     }
+
+    /// ISO calendar date (`YYYY-MM-DD`).
+    #[must_use]
+    pub fn iso(self) -> String {
+        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+/// Subtitle metadata for a synced calendar event (plain text).
+#[must_use]
+pub fn format_event_meta(event: &CalendarEvent) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if event.all_day {
+        parts.push("All day".to_owned());
+    } else if !event.start_time.is_empty() && !event.end_time.is_empty() {
+        parts.push(format!("{}\u{2013}{}", event.start_time, event.end_time));
+    } else if !event.start_time.is_empty() {
+        parts.push(event.start_time.clone());
+    }
+    if !event.location.is_empty() {
+        parts.push(event.location.clone());
+    }
+    parts.push(event.provider.label().to_owned());
+    parts.join(" \u{00b7} ")
+}
+
+/// Subtitle metadata for a synced reminder (plain text).
+#[must_use]
+pub fn format_reminder_meta(reminder: &Reminder) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    parts.push(
+        if reminder.completed {
+            "Done"
+        } else if reminder.due_date.is_empty() {
+            "Reminder"
+        } else {
+            "Due"
+        }
+        .to_owned(),
+    );
+    if !reminder.list_name.is_empty() {
+        parts.push(reminder.list_name.clone());
+    }
+    parts.push(reminder.provider.label().to_owned());
+    parts.join(" \u{00b7} ")
 }
 
 /// The local time zone as C's `localtime` after `tzset` sees it: `TZ`, else /etc/localtime's zone.
@@ -437,6 +493,9 @@ struct Widgets {
     prev_button: gtk4::Button,
     next_button: gtk4::Button,
     settings_button: gtk4::Button,
+    agenda_box: gtk4::Box,
+    agenda_heading: gtk4::Label,
+    agenda_list: gtk4::Box,
 }
 
 struct Inner {
@@ -642,7 +701,7 @@ impl ClockFlyout {
 
     // The calendar ------------------------------------------------------------------------------------------------
 
-    /// The month in view, today and the selected day marked.
+    /// The month in view, today and the selected day marked, plus synced agenda items when accounts are linked.
     fn render_calendar(&self) {
         let w = &self.0.widgets;
         let (year, month, today, selected) =
@@ -651,13 +710,16 @@ impl ClockFlyout {
         w.today_button.set_visible((year, month) != (today.year, today.month) || selected != today);
         let dates: Vec<Day> = month_weeks(year, month).into_iter().flatten().collect();
         self.0.days.replace(dates.clone());
+        let (marked, agenda) = load_calendar_agenda(&dates, selected, today);
         for (button, day) in w.day_buttons.iter().zip(dates) {
             button.set_label(&day.day.to_string());
+            let has_events = marked.contains(&day.iso());
             for (name, on) in [
                 ("other", day.month != month),
                 ("today", day == today),
                 ("selected", day == selected && day != today),
                 ("weekend", matches!(day.weekday(), 5 | 6)),
+                ("has-events", has_events),
             ] {
                 if on {
                     button.add_css_class(name);
@@ -666,6 +728,7 @@ impl ClockFlyout {
                 }
             }
         }
+        render_agenda(w, selected, today, agenda.as_ref());
     }
 
     /// Page the calendar by `delta` months.
@@ -814,6 +877,14 @@ fn build_widgets() -> Widgets {
     panel.append(&header);
     let Face { display, am, pm, date_label, zone_label } = build_face(&panel);
     let Calendar { month_label, today_button, prev_button, next_button, day_buttons } = build_calendar(&panel);
+    let agenda_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    agenda_box.add_css_class("agenda-box");
+    agenda_box.set_visible(false);
+    let agenda_heading = text_label("AGENDA", &["agenda-heading"], 0.0);
+    let agenda_list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    agenda_box.append(&agenda_heading);
+    agenda_box.append(&agenda_list);
+    panel.append(&agenda_box);
     Widgets {
         panel,
         display,
@@ -827,7 +898,94 @@ fn build_widgets() -> Widgets {
         prev_button,
         next_button,
         settings_button,
+        agenda_box,
+        agenda_heading,
+        agenda_list,
     }
+}
+
+struct DayAgenda {
+    events: Vec<CalendarEvent>,
+    reminders: Vec<Reminder>,
+}
+
+fn load_calendar_agenda(dates: &[Day], selected: Day, today: Day) -> (HashSet<String>, Option<DayAgenda>) {
+    let Ok(path) = CalendarStore::default_path() else { return (HashSet::new(), None) };
+    if !path.is_file() {
+        return (HashSet::new(), None);
+    }
+    let Ok(store) = CalendarStore::open(&path) else { return (HashSet::new(), None) };
+    let Ok(accounts) = store.accounts() else { return (HashSet::new(), None) };
+    if !accounts.iter().any(|acc| acc.enabled) {
+        return (HashSet::new(), None);
+    }
+    let mut months: Vec<(i32, i32)> = Vec::new();
+    for day in dates {
+        let key = (day.year, day.month);
+        if !months.contains(&key) {
+            months.push(key);
+        }
+    }
+    let mut marked = HashSet::new();
+    for (y, m) in months {
+        if let Ok(days) = store.marked_dates_in_month(y, m) {
+            marked.extend(days);
+        }
+    }
+    let iso = selected.iso();
+    let events = store.events_for_date(&iso).unwrap_or_default();
+    let reminders = store.reminders_for_date(&iso, selected == today).unwrap_or_default();
+    (marked, Some(DayAgenda { events, reminders }))
+}
+
+fn clear_box(container: &gtk4::Box) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+}
+
+fn render_agenda(w: &Widgets, selected: Day, today: Day, agenda: Option<&DayAgenda>) {
+    clear_box(&w.agenda_list);
+    let Some(agenda) = agenda else {
+        w.agenda_box.set_visible(false);
+        return;
+    };
+    let label = if selected == today { "TODAY".to_owned() } else { selected.format("%b %d").to_uppercase() };
+    w.agenda_heading.set_label(&format!("AGENDA \u{00b7} {label}"));
+    let mut shown = 0usize;
+    for ev in &agenda.events {
+        if shown >= MAX_AGENDA_ITEMS {
+            break;
+        }
+        let row = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let title = text_label(&ev.title, &["agenda-item"], 0.0);
+        title.set_ellipsize(pango::EllipsizeMode::End);
+        let meta = text_label(&format_event_meta(ev), &["agenda-meta"], 0.0);
+        meta.set_ellipsize(pango::EllipsizeMode::End);
+        row.append(&title);
+        row.append(&meta);
+        w.agenda_list.append(&row);
+        shown += 1;
+    }
+    for rem in &agenda.reminders {
+        if shown >= MAX_AGENDA_ITEMS {
+            break;
+        }
+        let row = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let prefix = if rem.completed { "\u{2611} " } else { "\u{2610} " };
+        let title = text_label(&format!("{prefix}{}", rem.title), &["agenda-item"], 0.0);
+        title.set_ellipsize(pango::EllipsizeMode::End);
+        let meta = text_label(&format_reminder_meta(rem), &["agenda-meta"], 0.0);
+        meta.set_ellipsize(pango::EllipsizeMode::End);
+        row.append(&title);
+        row.append(&meta);
+        w.agenda_list.append(&row);
+        shown += 1;
+    }
+    if shown == 0 {
+        w.agenda_list.append(&text_label("No events or reminders", &["agenda-empty"], 0.0));
+    }
+    w.agenda_box.set_visible(true);
 }
 
 #[cfg(test)]
@@ -867,5 +1025,38 @@ mod tests {
         assert_eq!(glyphs.len(), 6);
         assert!((width - 192.78).abs() < 1e-3, "{width}");
         assert_eq!(display_size(), (260, 82));
+    }
+
+    #[test]
+    fn agenda_metadata_formats_events_and_reminders() {
+        use neodesk_services::calendar::Provider;
+
+        assert_eq!(Day { year: 2026, month: 12, day: 3 }.iso(), "2026-12-03");
+        let timed = CalendarEvent {
+            id: "1".into(),
+            account_id: "a".into(),
+            provider: Provider::Apple,
+            title: "Dentist".into(),
+            start_date: "2026-12-03".into(),
+            start_time: "14:00".into(),
+            end_time: "15:00".into(),
+            location: "Main St".into(),
+            all_day: false,
+        };
+        assert_eq!(format_event_meta(&timed), "14:00\u{2013}15:00 \u{00b7} Main St \u{00b7} Apple iCloud");
+        let all_day = CalendarEvent { all_day: true, location: String::new(), provider: Provider::Google, ..timed };
+        assert_eq!(format_event_meta(&all_day), "All day \u{00b7} Google");
+        let rem = Reminder {
+            id: "r1".into(),
+            account_id: "a".into(),
+            provider: Provider::Microsoft,
+            title: "Pay bill".into(),
+            due_date: "2026-12-03".into(),
+            completed: false,
+            list_name: "Tasks".into(),
+        };
+        assert_eq!(format_reminder_meta(&rem), "Due \u{00b7} Tasks \u{00b7} Microsoft");
+        let done = Reminder { completed: true, ..rem };
+        assert_eq!(format_reminder_meta(&done), "Done \u{00b7} Tasks \u{00b7} Microsoft");
     }
 }
