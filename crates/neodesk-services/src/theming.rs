@@ -109,6 +109,23 @@ window.dropdown .panel { ",
             $crate::panel_glass!(),
             " }
 window.dropdown .title { font-weight: bold; font-size: 12pt; color: #f0d4cf; margin: 0 4px 8px 4px; }
+window.dropdown .header-bar { margin: 0 4px 8px 4px; }
+window.dropdown .header-bar .title { margin: 0; }
+window.dropdown button.icon-button { background: none; border: none; box-shadow: none;
+                                     color: rgba(224, 191, 184, 0.72); border-radius: 8px;
+                                     min-width: 28px; min-height: 28px; padding: 0 4px; outline: none; }
+window.dropdown button.icon-button:hover { background: rgba(224, 191, 184, 0.12); color: #f0d4cf; }
+window.dropdown button.icon-button.muted { color: #b76e79; }
+window.dropdown .scrim { background: rgba(0, 0, 0, 0.38); }
+window.dropdown .overlay-card { border-top: 1px solid rgba(224, 191, 184, 0.32); border-radius: 20px;
+                                padding: 20px 22px 18px 22px; min-width: 340px; }
+window.dropdown .secret-box { background: rgba(26, 16, 19, 0.82); color: #f6e4e0;
+                              border: 1px solid rgba(183, 110, 121, 0.45); border-radius: 10px;
+                              padding: 10px 14px; font-family: monospace; font-size: 11.5pt; }
+window.dropdown checkbutton { color: #e0bfb8; }
+window.dropdown checkbutton check { background: rgba(26, 16, 19, 0.75); border: 1px solid rgba(183, 110, 121, 0.55);
+                                    border-radius: 5px; box-shadow: none; }
+window.dropdown checkbutton:checked check { background: #b76e79; border-color: #b76e79; color: #1a0f12; }
 window.dropdown entry { background: rgba(26, 16, 19, 0.75); color: #e0bfb8; border: 1px solid rgba(183, 110, 121, 0.45);
         border-radius: 8px; min-height: 30px; caret-color: #b76e79; box-shadow: none; outline: none; }
 window.dropdown entry:focus-within { border-color: #b76e79; }

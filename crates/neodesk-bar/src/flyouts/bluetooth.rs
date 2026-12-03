@@ -16,15 +16,13 @@ use std::rc::Rc;
 
 use futures_channel::oneshot;
 
-use super::frame::{Action, Anchor, Cells, Column, Item, Menu, MenuSpec, Section, cells, label};
+use super::frame::{self, Action, Anchor, Cells, Column, HeaderToggle, Item, Menu, MenuSpec, Section, cells, label};
 use crate::bluez::{BlueZ, DeviceInfo};
-use crate::log;
 
 /// The flyout's layer namespace.
 pub const NAME: &str = "bt-menu";
 const TITLE: &str = "Bluetooth";
 const PLACEHOLDER: &str = "Search Bluetooth devices";
-const SETTINGS_COMMAND: [&str; 3] = ["kitty", "-e", "bluetui"];
 const NO_SIGNAL: i64 = -200;
 /// BlueZ Icon property -> what the Type column says.
 const KINDS: [(&str, &str); 16] = [
@@ -63,12 +61,9 @@ pub fn kind(device: &DeviceInfo) -> &'static str {
     KINDS.iter().find(|(icon, _)| *icon == device.icon).map_or("Device", |(_, kind)| kind)
 }
 
-/// Open bluetui (in its own scope, so it stays open if the bar restarts).
+/// Open NeoDesk Settings on the Bluetooth page.
 fn settings() {
-    let argv: Vec<String> = SETTINGS_COMMAND.iter().map(|s| (*s).to_owned()).collect();
-    if let Err(err) = neodesk_core::launching::spawn_here(&argv) {
-        log::warn(&format!("bluetui could not be started: {err}"));
-    }
+    frame::open_settings("bluetooth");
 }
 
 /// The Bluetooth flyout, scanning and following BlueZ while it is open.
@@ -88,10 +83,20 @@ impl BluetoothFlyout {
     pub fn new(bluez: &Rc<BlueZ>, anchor: Option<Anchor>) -> Rc<Self> {
         let flyout = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
             let sections = build(bluez, weak);
+            let mut spec = MenuSpec::new(TITLE, PLACEHOLDER, &COLUMNS, sections);
+            let (adapter_path, _) = bluez.adapter();
+            let switcher = Rc::clone(bluez);
+            spec.header_toggle = Some(HeaderToggle {
+                label: "Bluetooth".to_owned(),
+                active: bluez.powered(),
+                sensitive: adapter_path.is_some(),
+                on_toggle: Rc::new(move |on| switcher.power(on, None)),
+            });
+            spec.settings_page = Some("bluetooth");
             Self {
                 bluez: Rc::clone(bluez),
                 anchor: anchor.clone(),
-                menu: Menu::new(NAME, anchor, MenuSpec::new(TITLE, PLACEHOLDER, &COLUMNS, sections)),
+                menu: Menu::new(NAME, anchor, spec),
                 follow_up: RefCell::new(None),
                 listener: Cell::new(None),
             }
@@ -117,6 +122,8 @@ impl BluetoothFlyout {
         let weak = Rc::downgrade(self);
         let key = self.bluez.listeners.add(Rc::new(move || {
             if let Some(flyout) = weak.upgrade() {
+                let (adapter_path, _) = flyout.bluez.adapter();
+                flyout.menu.set_toggle(flyout.bluez.powered(), adapter_path.is_some());
                 flyout.menu.update(&build(&flyout.bluez, &Rc::downgrade(&flyout)), &[], None);
             }
         }));
@@ -200,7 +207,7 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
             Section {
                 title: "ACTIONS".into(),
                 headers: None,
-                items: vec![Item::new(label("Bluetooth settings (bluetui)…"), Some(Rc::new(settings)))],
+                items: vec![Item::new(label("Bluetooth settings…"), Some(Rc::new(settings)))],
             },
         ];
     }
@@ -279,6 +286,6 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
         });
         actions.items.push(Item::new(label("Forget a device…"), Some(forget)).key("forget"));
     }
-    actions.items.push(Item::new(label("Bluetooth settings (bluetui)…"), Some(Rc::new(settings))).key("settings"));
+    actions.items.push(Item::new(label("Bluetooth settings…"), Some(Rc::new(settings))).key("settings"));
     vec![mine, available, actions]
 }

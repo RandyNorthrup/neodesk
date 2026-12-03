@@ -159,6 +159,9 @@ class NetworkConfig:
     """``[network]``: behaviour NeoDesk adds to NetworkManager."""
 
     open_login_pages: bool = _setting(True, "Open a network's sign-in page when it needs one (hotel, cafe Wi-Fi)")  # noqa: FBT003
+    default_wifi_interface: str = _setting(
+        "", "Default Wi-Fi interface when more than one is present (empty: automatic)"
+    )
 
 
 PREVIEW_FITS = ("fill", "fit", "center", "stretch")  # waybar-workspace-preview's "wallpaper-fit"

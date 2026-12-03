@@ -24,20 +24,8 @@ pub const ENTRIES: [&str; 6] = ["  Lock", "  Sleep", "  Restart", "  Shut down",
 /// fuzzel's selection is a `size_t`: with no matches it can wrap to this and come back at the end.
 pub const SIZE_MAX: u128 = u64::MAX as u128;
 
-/// What choosing a line does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    /// `loginctl lock-session`.
-    Lock,
-    /// `systemctl suspend`.
-    Sleep,
-    /// `systemctl reboot`.
-    Restart,
-    /// `systemctl poweroff`.
-    ShutDown,
-    /// `hyprctl dispatch 'hl.dsp.exit()'`.
-    LogOut,
-}
+/// What choosing a line does (shared with the bar's Power flyout).
+pub use neodesk_services::power_actions::Action;
 
 const CHOICES: [(&str, Action); 5] = [
     ("Lock", Action::Lock),

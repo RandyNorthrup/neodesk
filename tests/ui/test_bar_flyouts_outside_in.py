@@ -141,6 +141,12 @@ def test_the_bluetooth_flyout(implementation: str, tmp_path: Path, mocked_bluez:
         reopen(drive, "BT")
         listed = lambda: named(drive, "Randy's Headphones") and named(drive, "Desk Speaker")  # noqa: E731
         say(results, "paired and nearby devices are listed", wait(listed) and named(drive, "Turn Bluetooth off"))
+        say(
+            results,
+            "the header has a Bluetooth toggle and Settings gear",
+            bool(flyout_nodes(drive, "switch"))
+            and any(n["name"] == "Open Bluetooth settings" for n in flyout_nodes(drive, "button")),
+        )
         say(results, "it scans while open", wait(lambda: adapter()["Discovering"]))
         bluez_mock().AddDevice("hci0", "AA:BB:CC:DD:EE:03", "Keyboard K380")  # found by the scan
         say(results, "a device found while it is open appears", wait(lambda: named(drive, "Keyboard K380")))
@@ -273,6 +279,12 @@ def test_the_open_power_flyout_follows_its_sources(
         reopen(drive, battery.split()[0])
         assert wait(lambda: marked(drive, "Balanced"))
         assert wait(lambda: "80%" in flyout_text(drive)), flyout_text(drive)
+        say(
+            results,
+            "the power flyout has session actions and a Settings gear",
+            all(named(drive, action) for action in ("Lock", "Log out", "Restart", "Shut down"))
+            and any(n["name"] == "Open Power settings" for n in flyout_nodes(drive, "button")),
+        )
         profiles = dbus.Interface(
             bus("DBUS_SYSTEM_BUS_ADDRESS").get_object(
                 "org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"
@@ -323,7 +335,7 @@ NETWORK_ROWS = [
     "Open Wi-Fi login page (hotel, airport, café)",
     "Show current Wi-Fi password",
     "Saved connections…",
-    "Network settings: edit, add or import VPN…",
+    "Network settings…",
     "Forget a saved connection…",
     "Turn Wi-Fi off",
 ]
@@ -331,7 +343,7 @@ NETWORK_ACTIONS_OFF = [
     "Open Wi-Fi login page (hotel, airport, café)",
     "Turn Wi-Fi on",
     "Saved connections…",
-    "Network settings: edit, add or import VPN…",
+    "Network settings…",
     "Forget a saved connection…",
 ]
 REFUSE = "raise dbus.exceptions.DBusException('refused', name='org.freedesktop.NetworkManager.PermissionDenied')"
@@ -402,6 +414,13 @@ def network_setup() -> str:
         "802-11-wireless-security": {"key-mgmt": "wpa-psk"},
     }
     add_profile("HomeNet", "802-11-wireless", wireless)
+    nm_mock(saved()["HomeNet"]).AddMethod(
+        NM_BUS + ".Settings.Connection",
+        "GetSecrets",
+        "s",
+        "a{sa{sv}}",
+        "ret = {'802-11-wireless-security': {'psk': dbus.String('super-secret-psk')}}",
+    )
     vpn = {
         "vpn": {
             "service-type": "org.freedesktop.NetworkManager.openvpn",
@@ -449,13 +468,19 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
     """network_behaviour.py from outside."""
     wifi = network_setup()
     results: list[str] = []
-    fakes = ("kitty", "gio", "nm-connection-editor")  # started through systemd-run, recorded, and doing nothing
+    fakes = ("neodesk", "gio")  # started as fallback when the resident shell is absent, recorded, and doing nothing
     with running_bar(implementation, tmp_path, env=mocked_nm, fakes=fakes) as drive:
         assert wait(lambda: drive.item("BT ") is not None)
         item = network_item(drive)
         reopen(drive, item)
         listed = lambda: in_order(drive, NETWORK_ROWS)  # noqa: E731
         say(results, "one row per network, strongest first, then VPN, wired and the actions", wait(listed))
+        say(
+            results,
+            "the header has a Wi-Fi toggle and Settings gear",
+            bool(flyout_nodes(drive, "switch"))
+            and any(n["name"] == "Open Wi-Fi & VPN settings" for n in flyout_nodes(drive, "button")),
+        )
         detail = row_of(drive, "HomeNet").endswith("WPA1 WPA2 2.4 GHz 90%")
         say(results, "a network shows its security, band and signal", detail)
         say(results, "a VPN shows its protocol", "OpenVPN" in row_of(drive, "Home VPN"))
@@ -482,10 +507,28 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         say(results, "the network in use comes first and is marked", wait(in_use))
         choose(drive, "Cafe")
 
+        # Clicking an unsaved network prompts in a centered overlay before dropping the current Wi-Fi.
+        def connect_card() -> bool:
+            return "Connect to Cafe Free" in labels(drive)
+
+        say(results, "choosing a new network opens the Connect overlay first", wait(connect_card))
+        auto_box = next((n for n in flyout_nodes(drive, "check box") if n["name"] == "Connect automatically"), None)
+        say(results, "connect automatically is checked by default", auto_box is not None and bool(auto_box["checked"]))
+        drive.keys("Escape")
+        say(
+            results,
+            "cancelling leaves the current Wi-Fi connected",
+            wait(lambda: not connect_card()) and active() == ["HomeNet"] and "Cafe Free" not in saved(),
+        )
+        reopen(drive, item)
+        choose(drive, "Cafe")
+        assert wait(connect_card)
+        drive.keys("Return")
+
         def added() -> bool:
             return "Cafe Free" in saved() and "Connecting to Cafe Free" in notifications()
 
-        say(results, "choosing a new network adds a profile for it and connects", wait(added))
+        say(results, "confirming adds a profile for it and connects", wait(added))
         if not added():
             results.append(f"(saved {sorted(saved())}, told {notifications()})")
         reopen(drive, item)
@@ -504,10 +547,20 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         say(results, "yes deletes it and says so", wait(deleted))
         reopen(drive, item)
         choose(drive, "Show current")
+
+        def pw_card() -> bool:
+            return "Wi-Fi Password" in labels(drive) and "super-secret-psk" in labels(drive)
+
+        say(results, "show current Wi-Fi password opens the frosted overlay with the secret", wait(pw_card))
+        drive.keys("Escape")
+        assert wait(lambda: not pw_card())
         reopen(drive, item)
         choose(drive, "Network settings")
-        opened = ["kitty --hold nmcli device wifi show-password", "nm-connection-editor"]
-        say(results, "the password and the settings open as before", wait(lambda: drive.started() == opened))
+        say(
+            results,
+            "network settings opens NeoDesk Settings instead of nm-connection-editor",
+            wait(lambda: drive.started() == ["neodesk settings network"]),
+        )
         reopen(drive, item)
         choose(drive, "Rescan")
         told = lambda: {"WiFi scan running...", "WiFi scan complete"} <= set(notifications())  # noqa: E731
@@ -522,9 +575,27 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         page = ["gio open http://neverssl.com/"]
         say(results, "and opens it", wait(lambda: drive.started()[-1:] == page))
         refuse_everything(wifi)
-        for row in ("Home VPN", "HomeNet", "Wi-Fi Office"):  # connect, disconnect, join a new network
+        for row in ("Home VPN", "HomeNet"):  # connect, disconnect
             reopen(drive, item)
             choose(drive, row)
+        # Joining a secured unsaved network validates the password in place, then submits to NM.
+        reopen(drive, item)
+        choose(drive, "Wi-Fi Office")
+
+        def office_card() -> bool:
+            return "Connect to Office" in labels(drive)
+
+        assert wait(office_card)
+        drive.type_text("short")
+        drive.keys("Return")
+        say(
+            results,
+            "a short WPA password is rejected inside the Connect overlay",
+            wait(lambda: "A Wi-Fi password has 8 to 63 characters" in labels(drive)),
+        )
+        drive.type_text("12345")
+        drive.keys("Return")
+        assert wait(lambda: not office_card())
         reopen(drive, item)
         choose(drive, "Forget a saved")
         assert wait(lambda: named(drive, "Cafe Free"))
@@ -679,7 +750,7 @@ def press(drive: Drive, name: str) -> None:
 
 
 CITIES = {"America/Los_Angeles": "Los Angeles", "Asia/Kolkata": "Kolkata", "Europe/Paris": "Paris", "UTC": "UTC"}
-FACE_PX = 110  # the drawn face at the top of the clock flyout
+FACE_PX = 155  # the drawn face at the top of the clock flyout (below the header bar)
 
 
 def zone_cities(drive: Drive) -> list[str]:
@@ -716,6 +787,11 @@ def test_the_clock_flyout(implementation: str, tmp_path: Path, mocked_timedate: 
         date = now.strftime("%A, %B ") + f"{now.day}, {now.year}"
         zone = f"Los Angeles · {now.strftime('%Z')}, UTC{MINUS}{-now.utcoffset().total_seconds() // 3600:.0f}"  # type: ignore[union-attr]
         say(results, "and the date and zone", date in shown and zone in shown)
+        say(
+            results,
+            "the clock flyout has a Settings gear",
+            any(n["name"] == "Open Date & time settings" for n in flyout_nodes(drive, "button")),
+        )
         say(
             results,
             "automatic time is on and synced",

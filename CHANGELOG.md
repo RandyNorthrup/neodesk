@@ -7,6 +7,13 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ### Added
 
+- Bar flyouts and Wi-Fi upgrades:
+  - Settings gear icon on every bar flyout header opening the matching NeoDesk Settings page (`network`, `bluetooth`, `sound`, `power`, `datetime`), replacing external `nm-connection-editor` and `kitty -e bluetui` links.
+  - On/off slider toggle (`GtkSwitch`) in the Wi-Fi and Bluetooth flyout headers synced live with NetworkManager and BlueZ.
+  - Clickable speaker and microphone mute icons beside the Volume flyout sliders: muting snaps the slider visually to `0%` while remembering the prior level, unmuting snaps it back, and dragging above `0%` unmutes.
+  - Session power actions (`Lock`, `Log out`, `Restart`, `Shut down`) in the Power flyout sharing `neodesk-services::power_actions` with the power menu.
+  - Centered frosted-glass Wi-Fi **Connect** overlay (password entry, **Connect automatically** checked by default, and interface picker when multiple Wi-Fi adapters exist) that prompts before disconnecting the current network, plus a centered frosted-glass **Wi-Fi Password** overlay (`GetSecrets` + Copy + Close) replacing `kitty --hold nmcli`.
+  - Multi-interface Wi-Fi switcher persisted in `[network] default_wifi_interface`, recent-connection priority sorting (`connection.timestamp`), and wireless monitor-mode capability detection (`iw` + sysfs) with privileged toggling via `neodesk-helper wifi-monitor <iface> on|off`.
 - Project foundation: validated TOML config with documented defaults (`neodesk config check|show|path`), XDG paths,
   a private Unix-socket request protocol, the resident `neodesk warm` host (`neodesk ping`), quality gates, CI and an
   Arch package skeleton.

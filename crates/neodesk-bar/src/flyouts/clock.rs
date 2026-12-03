@@ -455,6 +455,7 @@ struct Widgets {
     back_button: gtk4::Button,
     prev_button: gtk4::Button,
     next_button: gtk4::Button,
+    settings_button: gtk4::Button,
 }
 
 struct Inner {
@@ -570,6 +571,11 @@ impl ClockFlyout {
         w.zone_list.connect_row_activated(move |_, row| Self::with(&weak, |f| f.choose_zone(Some(row.clone()))));
         let weak = self.weak();
         w.back_button.connect_clicked(move |_| Self::with(&weak, ClockFlyout::close_zones));
+        let weak = self.weak();
+        w.settings_button.connect_clicked(move |_| {
+            Self::with(&weak, ClockFlyout::close);
+            frame::open_settings("datetime");
+        });
     }
 
     /// Whether the flyout is on screen.
@@ -1195,6 +1201,17 @@ fn build_zones_page() -> (gtk4::Box, gtk4::Button, gtk4::SearchEntry, gtk4::List
 fn build_widgets() -> Widgets {
     let panel = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     panel.add_css_class("panel"); // the shared glass style
+    let header = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).build();
+    header.add_css_class("header-bar");
+    let title = text_label("Clock & Calendar", &["title"], 0.0);
+    title.set_hexpand(true);
+    let settings_button = gtk4::Button::from_icon_name("emblem-system-symbolic");
+    settings_button.add_css_class("icon-button");
+    settings_button.set_tooltip_text(Some("Open Date & time settings"));
+    settings_button.update_property(&[gtk4::accessible::Property::Label("Open Date & time settings")]);
+    header.append(&title);
+    header.append(&settings_button);
+    panel.append(&header);
     let stack = gtk4::Stack::builder()
         .transition_type(gtk4::StackTransitionType::SlideLeftRight)
         .transition_duration(TRANSITION_MS)
@@ -1250,6 +1267,7 @@ fn build_widgets() -> Widgets {
         back_button,
         prev_button,
         next_button,
+        settings_button,
     }
 }
 

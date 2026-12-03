@@ -920,6 +920,29 @@ impl Nm {
         paths_of(self.manager().get("Devices")).iter().filter_map(|p| self.device(p)).collect()
     }
 
+    /// Every Wi-Fi adapter, in NetworkManager's order.
+    #[must_use]
+    pub fn wifi_adapters(&self) -> Vec<Device> {
+        self.devices().into_iter().filter(|d| d.device_type == DEVICE_TYPE_WIFI).collect()
+    }
+
+    /// The preferred Wi-Fi adapter: `preferred` (by interface name) if present, else the first connected Wi-Fi
+    /// adapter, else the first Wi-Fi adapter.
+    #[must_use]
+    pub fn preferred_wifi_adapter(&self, preferred: &str) -> Option<Device> {
+        let adapters = self.wifi_adapters();
+        if !preferred.is_empty()
+            && let Some(found) = adapters.iter().find(|d| d.interface == preferred)
+        {
+            return Some(found.clone());
+        }
+        adapters
+            .iter()
+            .find(|d| d.state == DEVICE_STATE_ACTIVATED || d.active_access_point.is_some())
+            .or_else(|| adapters.first())
+            .cloned()
+    }
+
     /// The (first) Wi-Fi adapter.
     #[must_use]
     pub fn wifi_adapter(&self) -> Option<Device> {
@@ -1072,6 +1095,16 @@ impl Nm {
         dbus::call(&self.bus, (NM, profile, CONNECTION, "Update2"), &(settings, flags, args), CALL_TIMEOUT)
             .await
             .map(|_| ())
+    }
+
+    /// Read a profile's secrets for `setting` (`Connection.GetSecrets`).
+    ///
+    /// # Errors
+    /// NetworkManager refused or the caller is not authorised.
+    pub async fn get_secrets(&self, profile: &str, setting: &str) -> Result<Settings, CallError> {
+        let (secrets,): (Settings,) =
+            dbus::call_for(&self.bus, (NM, profile, CONNECTION, "GetSecrets"), &(setting,), CALL_TIMEOUT).await?;
+        Ok(secrets)
     }
 
     /// Ask a Wi-Fi adapter to scan.
