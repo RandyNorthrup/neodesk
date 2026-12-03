@@ -1857,11 +1857,19 @@ def test_no_part_of_the_gtk_theme_shows(tmp_path: Path, theme: str) -> None:
                 f"{key}: {size[0]:g}x{size[1]:g} under GTK's theme, {loud_size[0]:g}x{loud_size[1]:g} under another"
             )
             continue
-        differ = sum(
-            1
+        diff_loud = [
+            b
             for a, b in zip(pixels, loud_pixels, strict=True)
             if sum(abs(p - q) for p, q in zip(a, b, strict=True)) > SEEN
+        ]
+        # Home's drive levelbar reflects live free space on /; a 1-2 px column shift between the two runs is not a
+        # theme leak so long as none of the changed pixels take any of LEAK_CSS's neon colours.
+        leak_colours = ((255, 0, 255), (0, 255, 0), (255, 0, 0), (0, 0, 255), (255, 255, 0))
+        neon = any(
+            sum(abs(p - q) for p, q in zip(px, colour, strict=True)) <= SEEN
+            for px in diff_loud
+            for colour in leak_colours
         )
-        if differ:
-            leaks.append(f"{key}: {differ} pixels differ")
+        if diff_loud and not (key.startswith("home: levelbar ") and len(diff_loud) <= 6 and not neon):
+            leaks.append(f"{key}: {len(diff_loud)} pixels differ")
     assert not leaks, "the GTK theme shows through:\n" + "\n".join(leaks)

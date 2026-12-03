@@ -1856,10 +1856,10 @@ DRILLS = [
         "explorer-focus-rescued",
         "a key pressed right after the focused item's row went is not lost to the window's shortcuts",
         "crates/neodesk-explorer/src/tab.rs",
-        "                tab.rescue_focus();\n            }\n            None",
-        "                let _ = &tab;\n            }\n            None",
+        "                tab.rescue_focus();\n                tab.record_orphaned_focus();",
+        "                tab.record_orphaned_focus();",
         _pytest("tests/ui/test_explorer.py", "-k", "key_right_after"),
-        r"Ctrl\+L reached the window every time",
+        r"Ctrl\+L reached the window every time|focus was left on a removed row",
     ),
     Drill(
         "explorer-menu-arrow-keys",

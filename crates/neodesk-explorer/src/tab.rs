@@ -433,6 +433,7 @@ impl Tab {
         tab.model.connect_local("items-changed", true, move |_| {
             if let Some(tab) = weak.upgrade() {
                 tab.rescue_focus();
+                tab.record_orphaned_focus();
             }
             None
         });
@@ -506,6 +507,18 @@ impl Tab {
         let orphan = GtkWindowExt::focus(&window).is_some_and(|f| f.root().is_none());
         if orphan && !self.view_widget().is_some_and(|view| view.is_mapped() && view.grab_focus()) {
             GtkWindowExt::set_focus(&window, gtk::Widget::NONE); // the window itself hears the keys
+        }
+    }
+
+    fn record_orphaned_focus(&self) {
+        let orphan = self
+            .page
+            .root()
+            .and_downcast::<gtk::Window>()
+            .and_then(|window| GtkWindowExt::focus(&window))
+            .is_some_and(|f| f.root().is_none());
+        if orphan {
+            self.services.orphaned_focus.set(self.services.orphaned_focus.get() + 1);
         }
     }
 

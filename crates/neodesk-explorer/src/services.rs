@@ -181,6 +181,8 @@ pub struct Services {
     pub config: RefCell<config::Config>,
     /// The last listing's and search's timings.
     pub timings: Cell<Timings>,
+    /// How many times `items-changed` left window focus on a removed (unrooted) row (0 when `rescue_focus` runs).
+    pub orphaned_focus: Cell<u64>,
     /// A problem found while starting (a garbled state file): shown once, never fatal.
     pub problems: RefCell<Vec<String>>,
     /// Each folder's own layout and sort (VIEW-09), when its database can be opened.
@@ -231,6 +233,7 @@ impl Services {
             index,
             config: RefCell::new(cfg),
             timings: Cell::default(),
+            orphaned_focus: Cell::new(0),
             problems: RefCell::new(problems),
             layouts,
             session: crate::session::Keeper::new(&dirs.state_home),

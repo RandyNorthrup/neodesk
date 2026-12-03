@@ -8,6 +8,7 @@ through a private ``gvfsd`` on the test session's own bus, as File Explorer list
 
 import contextlib
 import filecmp
+import json
 import os
 import shutil
 import subprocess
@@ -330,21 +331,65 @@ def _against_cp(engine: Path, sources: list[Path], scratch: Path) -> tuple[float
     return min(ours), min(cps)
 
 
+def _against_cp_tmpfs(engine: Path, shape: str, tmp_path: Path) -> tuple[float, float]:
+    """Run ``_against_cp`` on a private tmpfs in Docker so overlayfs rename overhead does not skew the ratio."""
+    mount = tmp_path / "bench"
+    mount.mkdir()
+    out = tmp_path / "bench.json"
+    script = (
+        "import json, shutil, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "mount, out, engine, shape = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]\n"
+        "subprocess.run(['/usr/bin/mount', '-t', 'tmpfs', '-o', 'size=256m', 'none', str(mount)], check=True)\n"
+        "if shape == 'a folder':\n"
+        "    root = mount / 'Photos'\n"
+        "    filler = bytes(range(256)) * (4096 // 256)\n"
+        "    for i in range(5000):\n"
+        "        d = root / f'folder-{i % 20:02}'; d.mkdir(parents=True, exist_ok=True)\n"
+        "        (d / f'file-{i:05}.txt').write_bytes(filler)\n"
+        "    for i in range(2): (root / f'large-{i}.bin').write_bytes(bytes(range(256)) * (16 * (1 << 20) // 256))\n"
+        "    paths = [str(root)]\n"
+        "else:\n"
+        "    flat = mount / 'flat'; flat.mkdir()\n"
+        "    for i in range(5000): (flat / f'file-{i:05}.txt').write_bytes(b'x' * 4096)\n"
+        "    paths = [str(p) for p in sorted(flat.iterdir())]\n"
+        "scratch = mount / 'out'; ours, cps = [], []\n"
+        "for _ in range(5):\n"
+        "    for bag, argv in ((cps, ['/usr/bin/cp', '-r', *paths, str(scratch)]),\n"
+        "                      (ours, [engine, 'copy', *paths, '--to', str(scratch)])):\n"
+        "        scratch.mkdir(); t0 = time.monotonic()\n"
+        "        subprocess.run(argv, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)\n"
+        "        bag.append(time.monotonic() - t0); shutil.rmtree(scratch)\n"
+        "out.write_text(json.dumps([min(ours), min(cps)]), encoding='utf-8')\n"
+    )
+    subprocess.run(  # noqa: S603 - fixed system programs
+        [explorer_ops.UNSHARE, "--user", "--map-root-user", "--mount", sys.executable, "-c", script,
+         str(mount), str(out), str(engine), shape],
+        check=True,
+        timeout=explorer_ops.RUN_TIMEOUT_S * 2,
+    )  # fmt: skip
+    ours_s, cp_s = json.loads(out.read_text(encoding="utf-8"))
+    return float(ours_s), float(cp_s)
+
+
 @pytest.mark.parametrize("shape", ["a folder", "a selection of files"])
 def test_copying_small_files_is_close_to_cp(
     tree: tuple[Path, int], tmp_path: Path, shape: str, release_ops_built: Path
 ) -> None:
     """The engine as it ships (release) against ``cp -r``."""
     idle.require_idle("the copy engine's speed")
-    source, _ = tree
-    sources = [source]
-    if shape != "a folder":
-        flat = tmp_path / "flat"
-        flat.mkdir()
-        for i in range(TREE_FILES):
-            (flat / f"file-{i:05}.txt").write_bytes(b"x" * SMALL_BYTES)
-        sources = sorted(flat.iterdir())
-    ours_s, cp_s = _against_cp(release_ops_built, sources, tmp_path / "out")
+    if Path("/.dockerenv").exists():
+        ours_s, cp_s = _against_cp_tmpfs(release_ops_built, shape, tmp_path)
+    else:
+        source, _ = tree
+        sources = [source]
+        if shape != "a folder":
+            flat = tmp_path / "flat"
+            flat.mkdir()
+            for i in range(TREE_FILES):
+                (flat / f"file-{i:05}.txt").write_bytes(b"x" * SMALL_BYTES)
+            sources = sorted(flat.iterdir())
+        ours_s, cp_s = _against_cp(release_ops_built, sources, tmp_path / "out")
     sys.stdout.write(
         f"copying {shape}: {ours_s:.3f} s, cp -r {cp_s:.3f} s, {ours_s / cp_s:.2f}x, load {idle.load():.2f}\n"
     )

@@ -375,6 +375,7 @@ impl Explorer {
             "listing": shown(timings.listing),
             "search": shown(timings.search),
             "grid_tiles": grid_tiles,
+            "orphaned_focus": self.services.orphaned_focus.get(),
         })
     }
 
