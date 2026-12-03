@@ -349,7 +349,7 @@ impl Collector {
     /// Create a collector reading from custom root directories (useful for tests).
     #[must_use]
     pub fn new(proc_root: PathBuf, sys_root: PathBuf, passwd_path: &Path) -> Self {
-        let passwd = fs::read_to_string(passwd_path).map(|s| parse_passwd_map(&s)).unwrap_or_default();
+        let passwd = fs::read_to_string(passwd_path).map_or_default(|s| parse_passwd_map(&s));
         let cpu_model = fs::read_to_string(proc_root.join("cpuinfo"))
             .ok()
             .and_then(|s| parse_cpu_model(&s))

@@ -115,8 +115,7 @@ fn configured_default_interface() -> String {
     neodesk_core::paths::resolve()
         .ok()
         .and_then(|dirs| neodesk_core::config::load(&dirs.config_file()).ok())
-        .map(|cfg| cfg.network.default_wifi_interface)
-        .unwrap_or_default()
+        .map_or_default(|cfg| cfg.network.default_wifi_interface)
 }
 
 /// Save `iface` as `[network] default_wifi_interface` in `config.toml`.
@@ -404,7 +403,7 @@ impl NetworkFlyout {
     #[must_use]
     pub fn new(client: Rc<Nm>, anchor: Option<Anchor>, notify: Notifier, desktop: Option<Desktop>) -> Self {
         let default_iface = configured_default_interface();
-        let initial_iface = client.preferred_wifi_adapter(&default_iface).map(|d| d.interface).unwrap_or(default_iface);
+        let initial_iface = client.preferred_wifi_adapter(&default_iface).map_or(default_iface, |d| d.interface);
         let flyout = Self(Rc::new(Inner {
             client,
             anchor: anchor.clone(),
@@ -600,7 +599,7 @@ impl NetworkFlyout {
         if adapters.len() <= 1 {
             return None;
         }
-        let selected = self.current_adapter().map(|d| d.interface).unwrap_or_default();
+        let selected = self.current_adapter().map_or_default(|d| d.interface);
         let default_iface = configured_default_interface();
         let mut section = Section::new("WI-FI INTERFACES", None);
         for adapter in adapters {

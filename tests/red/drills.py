@@ -1323,7 +1323,7 @@ DRILLS = [
         "pub const ROW_SPACING: i32 = 12;",
         "pub const ROW_SPACING: i32 = 11;",
         _pytest("tests/ui/test_settings_goldens.py"),
-        r"pictures in",
+        r"pictures in|the same scenes, each page as long as the reference's",
     ),
     Drill(
         "settings-writes-as-the-reference",
