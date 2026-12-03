@@ -8,6 +8,7 @@ photographed, and the colour inside each box's edge is compared with the theme's
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,8 @@ pytestmark = pytest.mark.ui
 HERE = Path(__file__).parent
 GRIM = shutil.which("grim") or "grim"
 TIMEOUT_S = 60
+PAINT_WAIT_S = 10.0  # cold-start software GTK rendering in containers can take >500 ms before the first frame paints
+POLL_S = 0.2
 LEVELS = 2  # a channel's rounding through the renderer
 INSET_PX = 3  # below the box's top edge, in the middle: its background, not its border or the mark drawn inside
 
@@ -42,9 +45,18 @@ def colours(theme: str, work: Path) -> dict[str, tuple[int, int, int]]:
                 name, *numbers = line.split()
                 boxes[name] = [float(n) for n in numbers]
             grim = [GRIM, "-t", "ppm", "-"]
-            shot = decode_ppm(subprocess.run(grim, env=env, capture_output=True, check=True, timeout=TIMEOUT_S).stdout)  # noqa: S603
-            for name, (x, y, width, _height) in boxes.items():
-                found[name] = shot.at(round(x + width / 2), round(y + INSET_PX))
+            deadline = time.monotonic() + PAINT_WAIT_S
+            while True:
+                shot = decode_ppm(
+                    subprocess.run(grim, env=env, capture_output=True, check=True, timeout=TIMEOUT_S).stdout  # noqa: S603
+                )
+                found = {
+                    name: shot.at(round(x + width / 2), round(y + INSET_PX))
+                    for name, (x, y, width, _h) in boxes.items()
+                }
+                if all(colour != (0, 0, 0) for colour in found.values()) or time.monotonic() >= deadline:
+                    break
+                time.sleep(POLL_S)
         finally:
             probe.terminate()
             probe.wait(timeout=TIMEOUT_S)
