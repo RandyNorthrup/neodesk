@@ -6125,7 +6125,7 @@
     },
     "bar-battery-session-actions": {
       "name": "bar-battery-session-actions",
-      "claim": "the Power flyout includes Lock, Log out, Restart and Shut down session actions",
+      "claim": "the Power flyout includes Lock, Log out, Restart and Shut down Fluent UI icon footer actions",
       "path": "crates/neodesk-bar/src/flyouts/battery.rs",
       "command": [
         "/usr/bin/cargo",
@@ -6136,16 +6136,16 @@
         "--lib",
         "flyouts::battery::tests"
       ],
-      "expected": "session_section_lists_all_four_power_actions",
+      "expected": "session_footer_lists_all_four_power_actions",
       "baseline_exit": 0,
-      "mutated_sha256": "9fc7b355502fcc830f455420f9b0391ba041c5094fe98a889c3f5d04ffaa5c6a",
+      "mutated_sha256": "7a700163046067a9bf1475b8f2abd388ed79615ceb1b4b39cca6aa1acab65159",
       "mutated_exit": 101,
-      "observed": "session_section_lists_all_four_power_actions",
+      "observed": "session_footer_lists_all_four_power_actions",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 4.8,
-      "source_revision": "e878d50765119954b3736a6e6c2ab88e3ce829b4+uncommitted"
+      "seconds": 12.5,
+      "source_revision": "b6c686543459ca05d708f16fa1a0e0c181866942+uncommitted"
     },
     "bar-wifi-monitor-detection": {
       "name": "bar-wifi-monitor-detection",
@@ -6482,6 +6482,30 @@
       "ok": true,
       "seconds": 8.0,
       "source_revision": "8ebf23aa6b8a5521c2d167efd4d2f7e3d77017d0+uncommitted"
+    },
+    "native-bar-flyout-focus-settles": {
+      "name": "native-bar-flyout-focus-settles",
+      "claim": "AC-BAR-6 (native): a flyout closes on focus loss only once the focus has really moved",
+      "path": "crates/neodesk-bar/src/flyouts/frame.rs",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/ui/test_bar_outside_in.py",
+        "-k",
+        "sound and native"
+      ],
+      "expected": "leaves it open: False|test_the_sound_flyout\\[native\\] - StopI",
+      "baseline_exit": 0,
+      "mutated_sha256": "ec80b61e075437b5c10d94936a3e512549a7e316e94824384dc42d06a5d485da",
+      "mutated_exit": 1,
+      "observed": "test_the_sound_flyout[native] - StopI",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 107.1,
+      "source_revision": "b6c686543459ca05d708f16fa1a0e0c181866942+uncommitted"
     }
   }
 }

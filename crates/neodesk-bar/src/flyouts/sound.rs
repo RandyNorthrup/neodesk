@@ -21,8 +21,13 @@ pub const NAME: &str = "audio-menu";
 const TITLE: &str = "Sound";
 const PLACEHOLDER: &str = "Search outputs & inputs";
 /// The table's columns.
-pub const COLUMNS: [Column; 5] =
-    [Column::dim("type"), Column::name("name"), Column::dim("detail"), Column::meter("volume"), Column::dim("status")];
+pub const COLUMNS: [Column; 5] = [
+    Column::dim("type"),
+    Column::name("name"),
+    Column::dim("detail"),
+    Column::meter("volume"),
+    Column::dim("status").with_min_chars(5),
+];
 
 fn out_headers() -> Cells {
     cells(&[("type", "Type"), ("name", "Output"), ("detail", "Detail"), ("volume", "Volume"), ("status", "")])
@@ -115,6 +120,7 @@ pub fn build(output: &Rc<Audio>) -> (Vec<Section>, Vec<Control>) {
                 shown_value,
                 Rc::new(move |value| setter.set_volume(id, value)),
             )
+            .without_label()
             .with_mute(ControlMute {
                 icon,
                 muted_icon,

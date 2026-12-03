@@ -188,6 +188,10 @@ impl Bar {
         layer::anchor(&window, &[Edge::Top, Edge::Left, Edge::Right], &[]);
         layer::reserve_space(&window);
         layer::set_monitor(&window, monitor);
+        let bar_motion = gtk4::EventControllerMotion::new();
+        bar_motion.connect_enter(|_, _, _| crate::flyouts::frame::set_bar_hovered(true));
+        bar_motion.connect_leave(|_| crate::flyouts::frame::set_bar_hovered(false));
+        window.add_controller(bar_motion);
         let workspace_box = gtk4::Box::builder().css_classes(["workspaces"]).build();
         let tooltip = Tooltip::new(monitor, &window, Rc::clone(&wiring.browse));
         let tray_box = gtk4::Box::builder().css_classes(["item", "tray"]).spacing(tray::SPACING_PX).build();

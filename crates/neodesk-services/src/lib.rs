@@ -17,4 +17,5 @@ mod log;
 pub mod nm;
 pub mod players;
 pub mod power_actions;
+pub mod qr;
 pub mod theming;

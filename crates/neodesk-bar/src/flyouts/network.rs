@@ -1103,6 +1103,7 @@ impl NetworkFlyout {
             self.say("Not connected to a Wi-Fi network", "", true);
             return;
         };
+        let sec = found.active.as_ref().map_or_else(|| "WPA2".to_owned(), security);
         let ssid = found.active.map_or_else(|| active_conn.id.clone(), |p| p.name());
         let iface = adapter.interface;
         let profile_path = active_conn.connection;
@@ -1112,11 +1113,11 @@ impl NetworkFlyout {
                 Ok(secrets) => Ok(extract_secret(&secrets)),
                 Err(err) => Err(err.message),
             };
-            flyout.open_password_card(&ssid, &iface, secret);
+            flyout.open_password_card(&ssid, &iface, &sec, secret);
         });
     }
 
-    fn open_password_card(&self, ssid: &str, iface: &str, secret: Result<Option<String>, String>) {
+    fn open_password_card(&self, ssid: &str, iface: &str, sec: &str, secret: Result<Option<String>, String>) {
         let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
         card.add_css_class("panel");
         card.add_css_class("overlay-card");
@@ -1127,11 +1128,52 @@ impl NetworkFlyout {
         sub.add_css_class("setting-detail");
         card.append(&sub);
 
-        let (secret_text, copyable) = match secret {
-            Ok(Some(pw)) => (pw, true),
-            Ok(None) => ("Open network (no password)".to_owned(), false),
-            Err(msg) => (format!("Could not read password: {msg}"), false),
+        let (secret_text, copyable, qr_password) = match secret {
+            Ok(Some(pw)) => {
+                let copy = pw.clone();
+                (pw, true, Some(Some(copy)))
+            }
+            Ok(None) => ("Open network (no password)".to_owned(), false, Some(None)),
+            Err(msg) => (format!("Could not read password: {msg}"), false, None),
         };
+        if let Some(pw_opt) = qr_password {
+            let payload = neodesk_services::qr::wifi_payload(ssid, pw_opt.as_deref(), sec);
+            if let Some(matrix) = neodesk_services::qr::encode(payload.as_bytes()) {
+                let qr_frame = gtk4::Box::builder().halign(gtk4::Align::Center).build();
+                qr_frame.add_css_class("qr-card");
+                let qr_area = gtk4::DrawingArea::builder().content_width(184).content_height(184).build();
+                qr_area.update_property(&[gtk4::accessible::Property::Label(&format!("QR code for {ssid}"))]);
+                qr_area.set_draw_func(move |_, cr, width, height| {
+                    let quiet = 2_usize;
+                    let total = matrix.size + quiet * 2;
+                    #[allow(clippy::cast_precision_loss)]
+                    let cell = (f64::from(width.min(height)) / total as f64).floor().max(1.0);
+                    #[allow(clippy::cast_precision_loss)]
+                    let drawn = cell * total as f64;
+                    let ox = ((f64::from(width) - drawn) / 2.0).floor();
+                    let oy = ((f64::from(height) - drawn) / 2.0).floor();
+                    cr.set_source_rgb(1.0, 1.0, 1.0);
+                    let _ = cr.paint();
+                    cr.set_source_rgb(0.0, 0.0, 0.0);
+                    for y in 0..matrix.size {
+                        for x in 0..matrix.size {
+                            if matrix.get(x, y) {
+                                #[allow(clippy::cast_precision_loss)]
+                                cr.rectangle(
+                                    ox + (x + quiet) as f64 * cell,
+                                    oy + (y + quiet) as f64 * cell,
+                                    cell,
+                                    cell,
+                                );
+                            }
+                        }
+                    }
+                    let _ = cr.fill();
+                });
+                qr_frame.append(&qr_area);
+                card.append(&qr_frame);
+            }
+        }
         let box_label = gtk4::Label::builder().label(&secret_text).xalign(0.0).selectable(true).wrap(true).build();
         box_label.add_css_class("secret-box");
         card.append(&box_label);
