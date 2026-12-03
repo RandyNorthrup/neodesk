@@ -619,7 +619,8 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
 
         before_mute = output_pct()
         mute_btn = next(n for n in flyout_nodes(drive, "button") if n["name"] == "Mute Output")
-        click_in_flyout(drive, mute_btn)
+        mute_pos = in_flyout(drive, mute_btn)
+        drive.click(*mute_pos)
         muted_snapped = lambda: (  # noqa: E731
             any(n["name"] == "Unmute Output" for n in flyout_nodes(drive, "button"))
             and output_pct() == "0%"
@@ -627,8 +628,7 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
             and "muted" in str(vol["name"]).lower()
         )
         say(results, "clicking the output mute icon mutes and snaps the slider to 0", wait(muted_snapped))
-        unmute_btn = next(n for n in flyout_nodes(drive, "button") if n["name"] == "Unmute Output")
-        click_in_flyout(drive, unmute_btn)
+        drive.click(*mute_pos)
         restored = lambda: (  # noqa: E731
             any(n["name"] == "Mute Output" for n in flyout_nodes(drive, "button"))
             and output_pct() == before_mute

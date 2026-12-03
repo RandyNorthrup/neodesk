@@ -72,13 +72,22 @@ pub struct Column {
     pub dim: bool,
     /// What it holds.
     pub content: Content,
+    /// Minimum character width reserved so dynamic values (e.g. "Muted") never widen the flyout.
+    pub min_chars: Option<i32>,
 }
 
 impl Column {
     /// A plain column.
     #[must_use]
     pub const fn plain(key: &'static str) -> Self {
-        Self { key, end: false, dim: false, content: Content::Text }
+        Self { key, end: false, dim: false, content: Content::Text, min_chars: None }
+    }
+
+    /// Reserve a minimum character width for this column.
+    #[must_use]
+    pub const fn with_min_chars(mut self, chars: i32) -> Self {
+        self.min_chars = Some(chars);
+        self
     }
 
     /// A dimmed column.
@@ -209,8 +218,10 @@ pub struct ControlMute {
 /// A live slider above the list (a volume): its change callback gets each new 0-100 value at once.
 #[derive(Clone)]
 pub struct Control {
-    /// Its name.
+    /// Its name (used for accessibility, tooltips, and optional text label).
     pub label: String,
+    /// Whether to display the text label next to the slider (false when an icon button represents it).
+    pub show_label: bool,
     /// Its displayed value (0 while muted).
     pub value: i64,
     /// Told each new value.
@@ -225,7 +236,14 @@ impl Control {
     /// A slider in percent.
     #[must_use]
     pub fn new(label: &str, value: i64, on_change: Rc<dyn Fn(i64)>) -> Self {
-        Self { label: label.to_owned(), value, on_change, suffix: "%".to_owned(), mute: None }
+        Self { label: label.to_owned(), show_label: true, value, on_change, suffix: "%".to_owned(), mute: None }
+    }
+
+    /// Hide the text label while preserving tooltips and accessible names.
+    #[must_use]
+    pub const fn without_label(mut self) -> Self {
+        self.show_label = false;
+        self
     }
 
     /// Attach a clickable mute icon button beside the slider.
@@ -234,6 +252,32 @@ impl Control {
         self.mute = Some(mute);
         self
     }
+}
+
+/// Fluent UI vector icon drawn inside a flyout's bottom icon action row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FooterIcon {
+    /// Fluent Lock Closed icon.
+    Lock,
+    /// Fluent Sign Out icon.
+    LogOut,
+    /// Fluent Arrow Clockwise (Restart) icon.
+    Restart,
+    /// Fluent Power (Shut down) icon.
+    ShutDown,
+}
+
+/// A bottom-bar icon action button (e.g. Lock, Log out, Restart, Shut down in the Power flyout).
+#[derive(Clone)]
+pub struct FooterAction {
+    /// Accessible name and tooltip label.
+    pub name: &'static str,
+    /// Tooltip description.
+    pub tooltip: &'static str,
+    /// Fluent UI icon to draw.
+    pub icon: FooterIcon,
+    /// Action executed once the flyout closes.
+    pub action: Action,
 }
 
 /// An on/off switch in a flyout's header bar (Wi-Fi, Bluetooth).
@@ -418,6 +462,8 @@ struct FlyoutInner {
     windows: RefCell<Vec<gtk4::Window>>,
     timers: RefCell<Vec<glib::SourceId>>,
     was_active: Cell<bool>,
+    pointer_in_popup: Cell<bool>,
+    pointer_on_catcher: Cell<bool>,
     focus_check: RefCell<Option<glib::SourceId>>,
 }
 
@@ -461,6 +507,8 @@ impl Flyout {
             windows: RefCell::new(Vec::new()),
             timers: RefCell::new(Vec::new()),
             was_active: Cell::new(false),
+            pointer_in_popup: Cell::new(false),
+            pointer_on_catcher: Cell::new(false),
             focus_check: RefCell::new(None),
         }))
     }
@@ -563,6 +611,20 @@ impl Flyout {
             layer::set_keyboard(&popup, KeyboardMode::Exclusive);
         } else {
             self.catcher();
+            let popup_motion = gtk4::EventControllerMotion::new();
+            let weak_enter = Rc::downgrade(&self.0);
+            popup_motion.connect_enter(move |_, _, _| {
+                if let Some(inner) = weak_enter.upgrade() {
+                    inner.pointer_in_popup.set(true);
+                }
+            });
+            let weak_leave = Rc::downgrade(&self.0);
+            popup_motion.connect_leave(move |_| {
+                if let Some(inner) = weak_leave.upgrade() {
+                    inner.pointer_in_popup.set(false);
+                }
+            });
+            popup.add_controller(popup_motion);
             // ON_DEMAND, not EXCLUSIVE: while a layer holds exclusive keyboard focus Hyprland sends pointer input only
             // to that layer, so the click-catcher would never see a click outside the menu.
             let weak: Weak<FlyoutInner> = Rc::downgrade(&self.0);
@@ -574,15 +636,16 @@ impl Flyout {
                     && !inner.windows.borrow().is_empty()
                     && inner.focus_check.borrow().is_none()
                 {
-                    // Decided once the events already received are handled: a compositor may take the keyboard away
-                    // and give it straight back (Sway does on a click inside the popup); only focus that has really
-                    // moved elsewhere (another window, a shortcut) closes the flyout.
+                    // Decided after a brief settle window so tooltip popups and Hyprland follow_mouse hover moves
+                    // never dismiss the flyout; only focus genuinely moving to another client closes it.
                     let weak = Rc::downgrade(&inner);
                     let popup = popup.clone();
-                    let check = glib::idle_add_local_once(move || {
+                    let check = glib::timeout_add_local_once(Duration::from_millis(150), move || {
                         let Some(inner) = weak.upgrade() else { return };
                         inner.focus_check.replace(None);
-                        if !inner.windows.borrow().is_empty() && !popup.is_active() {
+                        let pointer_on_ours =
+                            inner.pointer_in_popup.get() || inner.pointer_on_catcher.get() || bar_hovered();
+                        if !inner.windows.borrow().is_empty() && !popup.is_active() && !pointer_on_ours {
                             Flyout(inner).close(None);
                         }
                     });
@@ -690,6 +753,20 @@ impl Flyout {
             }
         });
         catcher.add_controller(click);
+        let catcher_motion = gtk4::EventControllerMotion::new();
+        let weak_enter = Rc::downgrade(&self.0);
+        catcher_motion.connect_enter(move |_, _, _| {
+            if let Some(inner) = weak_enter.upgrade() {
+                inner.pointer_on_catcher.set(true);
+            }
+        });
+        let weak_leave = Rc::downgrade(&self.0);
+        catcher_motion.connect_leave(move |_| {
+            if let Some(inner) = weak_leave.upgrade() {
+                inner.pointer_on_catcher.set(false);
+            }
+        });
+        catcher.add_controller(catcher_motion);
         catcher.present();
         self.0.windows.borrow_mut().push(catcher);
     }
@@ -701,10 +778,15 @@ impl Flyout {
             return;
         };
         let width = popup.measure(gtk4::Orientation::Horizontal, -1).1;
-        let left =
+        let ideal_left =
             if self.0.align == Align::Center { anchor.x + (anchor.width - width).div_euclid(2) } else { anchor.x };
-        let margin = EDGE_GAP.max(left.min(anchor.bar_width - width - EDGE_GAP));
-        layer::anchor(popup, &[Edge::Top, Edge::Left], &[(Edge::Left, margin)]);
+        if ideal_left + width > anchor.bar_width - EDGE_GAP {
+            // Anchor to the right edge so dynamic content updates can never push the flyout off-screen.
+            layer::anchor(popup, &[Edge::Top, Edge::Right], &[(Edge::Right, EDGE_GAP)]);
+        } else {
+            let margin = EDGE_GAP.max(ideal_left);
+            layer::anchor(popup, &[Edge::Top, Edge::Left], &[(Edge::Left, margin)]);
+        }
     }
 }
 
@@ -712,6 +794,17 @@ thread_local! {
     /// The flyouts that have opened, every bar's (GTK runs on this thread only); one is on screen while it has its
     /// windows, so a flyout closed or dropped in any way stops counting at once.
     static OPENED: RefCell<Vec<Weak<FlyoutInner>>> = const { RefCell::new(Vec::new()) };
+    /// Whether the pointer is currently hovering over any NeoDesk bar window.
+    static BAR_HOVERED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Record whether the pointer is currently over a bar window (prevents hover focus churn from closing flyouts).
+pub fn set_bar_hovered(hovered: bool) {
+    BAR_HOVERED.with(|flag| flag.set(hovered));
+}
+
+fn bar_hovered() -> bool {
+    BAR_HOVERED.with(Cell::get)
 }
 
 /// Whether a flyout (a menu, a follow-up or a prompt) is on screen.
@@ -811,6 +904,8 @@ pub struct MenuSpec {
     pub header_toggle: Option<HeaderToggle>,
     /// Optional Settings page id opened by a gear icon in the header bar.
     pub settings_page: Option<&'static str>,
+    /// Optional row of Fluent UI icon buttons across the bottom of the flyout.
+    pub footer_actions: Vec<FooterAction>,
 }
 
 impl MenuSpec {
@@ -1023,6 +1118,8 @@ impl Menu {
             label.set_ellipsize(pango::EllipsizeMode::End);
             label.set_max_width_chars(i32::try_from(NAME_MAX).unwrap_or(i32::MAX));
             label.set_width_chars(NAME_WIDTH_CHARS);
+        } else if let Some(min_chars) = column.min_chars {
+            label.set_width_chars(min_chars);
         }
         if column.dim {
             label.add_css_class("dim");
@@ -1293,7 +1390,40 @@ impl Menu {
             panel.append(&self.0.search);
         }
         panel.append(&scroller);
+        if !spec.footer_actions.is_empty() {
+            self.footer(&panel, &spec.footer_actions);
+        }
         panel
+    }
+
+    fn footer(&self, panel: &gtk4::Box, actions: &[FooterAction]) {
+        let bar = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).homogeneous(true).build();
+        bar.add_css_class("footer-bar");
+        for item in actions {
+            let icon = gtk4::DrawingArea::builder()
+                .content_width(20)
+                .content_height(20)
+                .halign(gtk4::Align::Center)
+                .valign(gtk4::Align::Center)
+                .build();
+            let glyph = item.icon;
+            icon.set_draw_func(move |_, cr, width, height| {
+                draw_footer_icon(cr, f64::from(width), f64::from(height), glyph);
+            });
+            let btn = gtk4::Button::builder().child(&icon).build();
+            btn.add_css_class("footer-action");
+            btn.set_tooltip_text(Some(item.tooltip));
+            btn.update_property(&[gtk4::accessible::Property::Label(item.name)]);
+            let weak = Rc::downgrade(&self.0);
+            let act = Rc::clone(&item.action);
+            btn.connect_clicked(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.flyout.close(Some(Rc::clone(&act)));
+                }
+            });
+            bar.append(&btn);
+        }
+        panel.append(&bar);
     }
 
     fn section_title(panel: &gtk4::Box, title: Option<&str>) {
@@ -1334,14 +1464,19 @@ impl Menu {
         Self::section_title(panel, spec.controls_title.as_deref());
         let grid = gtk4::Grid::builder().column_spacing(10).row_spacing(2).build();
         let has_mute = spec.controls.iter().any(|c| c.mute.is_some());
+        let has_labels = spec.controls.iter().any(|c| c.show_label);
         for (index, control) in spec.controls.iter().enumerate() {
             let row = i32::try_from(index).unwrap_or(i32::MAX);
-            let name_label = gtk4::Label::builder().label(&control.label).xalign(0.0).build();
-            name_label.add_css_class("control-label");
+            let name_label = control.show_label.then(|| {
+                let lbl = gtk4::Label::builder().label(&control.label).xalign(0.0).build();
+                lbl.add_css_class("control-label");
+                lbl
+            });
             let value_label = gtk4::Label::builder()
                 .label(format!("{}{}", control.value, control.suffix))
                 .xalign(1.0)
                 .width_chars(CONTROL_VALUE_CHARS)
+                .max_width_chars(CONTROL_VALUE_CHARS)
                 .build();
             value_label.add_css_class("control-value");
             let slider = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
@@ -1349,36 +1484,13 @@ impl Menu {
             slider.set_value(control.value as f64);
             slider.set_draw_value(false);
             slider.set_hexpand(true);
+            slider.set_size_request(180, -1);
+            slider.set_tooltip_text(Some(&control.label));
             slider.add_css_class("control");
             slider.update_property(&[gtk4::accessible::Property::Label(&control.label)]);
             let held = Rc::new(RefCell::new(control.clone()));
-            let mute_button = control.mute.as_ref().map(|mute| {
-                let btn = gtk4::Button::from_icon_name(if mute.muted { mute.muted_icon } else { mute.icon });
-                btn.add_css_class("icon-button");
-                apply_mute_visual(&btn, &control.label, mute);
-                let (state, sc, lbl) = (Rc::clone(&held), slider.clone(), value_label.clone());
-                btn.connect_clicked(move |btn| {
-                    let (new_muted, target, suffix, on_toggle) = {
-                        let mut ctrl_ref = state.borrow_mut();
-                        let ctrl = &mut *ctrl_ref;
-                        let Some(m) = ctrl.mute.as_mut() else { return };
-                        let next = !m.muted;
-                        if next && ctrl.value > 0 {
-                            m.restore_value = ctrl.value;
-                        }
-                        m.muted = next;
-                        let snapped = if next { 0 } else { m.restore_value };
-                        ctrl.value = snapped;
-                        apply_mute_visual(btn, &ctrl.label, m);
-                        (next, snapped, ctrl.suffix.clone(), Rc::clone(&m.on_toggle))
-                    };
-                    #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
-                    sc.set_value(target as f64);
-                    lbl.set_label(&format!("{target}{suffix}"));
-                    on_toggle(new_muted);
-                });
-                btn
-            });
+            let mute_button =
+                control.mute.as_ref().map(|mute| build_mute_button(&control.label, mute, &held, &slider, &value_label));
             let (moved, shown, mbtn) = (Rc::clone(&held), value_label.clone(), mute_button.clone());
             slider.connect_value_changed(move |slider| {
                 #[allow(clippy::cast_possible_truncation)]
@@ -1413,8 +1525,12 @@ impl Menu {
                 on_change(value);
             });
             let mut col = 0;
-            grid.attach(&name_label, col, row, 1, 1);
-            col += 1;
+            if has_labels {
+                if let Some(lbl) = &name_label {
+                    grid.attach(lbl, col, row, 1, 1);
+                }
+                col += 1;
+            }
             if has_mute {
                 if let Some(btn) = &mute_button {
                     grid.attach(btn, col, row, 1, 1);
@@ -1432,6 +1548,40 @@ impl Menu {
     }
 }
 
+fn build_mute_button(
+    control_label: &str,
+    mute: &ControlMute,
+    held: &Rc<RefCell<Control>>,
+    slider: &gtk4::Scale,
+    value_label: &gtk4::Label,
+) -> gtk4::Button {
+    let btn = gtk4::Button::from_icon_name(if mute.muted { mute.muted_icon } else { mute.icon });
+    btn.add_css_class("icon-button");
+    apply_mute_visual(&btn, control_label, mute);
+    let (state, sc, lbl) = (Rc::clone(held), slider.clone(), value_label.clone());
+    btn.connect_clicked(move |btn| {
+        let (new_muted, target, suffix, on_toggle) = {
+            let mut ctrl_ref = state.borrow_mut();
+            let ctrl = &mut *ctrl_ref;
+            let Some(m) = ctrl.mute.as_mut() else { return };
+            let next = !m.muted;
+            if next && ctrl.value > 0 {
+                m.restore_value = ctrl.value;
+            }
+            m.muted = next;
+            let snapped = if next { 0 } else { m.restore_value };
+            ctrl.value = snapped;
+            apply_mute_visual(btn, &ctrl.label, m);
+            (next, snapped, ctrl.suffix.clone(), Rc::clone(&m.on_toggle))
+        };
+        #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
+        sc.set_value(target as f64);
+        lbl.set_label(&format!("{target}{suffix}"));
+        on_toggle(new_muted);
+    });
+    btn
+}
+
 fn apply_mute_visual(btn: &gtk4::Button, control_label: &str, mute: &ControlMute) {
     btn.set_icon_name(if mute.muted { mute.muted_icon } else { mute.icon });
     if mute.muted {
@@ -1442,6 +1592,81 @@ fn apply_mute_visual(btn: &gtk4::Button, control_label: &str, mute: &ControlMute
     let tip = format!("{} {control_label}", if mute.muted { "Unmute" } else { "Mute" });
     btn.set_tooltip_text(Some(&tip));
     btn.update_property(&[gtk4::accessible::Property::Label(&tip)]);
+}
+
+fn footer_icon_rgb() -> (f64, f64, f64) {
+    theming::current().map_or((0.88, 0.75, 0.72), |t| {
+        (f64::from(t.hi.r) / 255.0, f64::from(t.hi.g) / 255.0, f64::from(t.hi.b) / 255.0)
+    })
+}
+
+/// Draw crisp Fluent UI 24px-grid vector icons (rounded strokes) for the Power flyout footer row.
+fn draw_footer_icon(cr: &cairo::Context, width: f64, height: f64, icon: FooterIcon) {
+    let pi = std::f64::consts::PI;
+    let (r, g, b) = footer_icon_rgb();
+    let _ = cr.save();
+    cr.scale(width / 24.0, height / 24.0);
+    cr.set_source_rgba(r, g, b, 0.92);
+    cr.set_line_width(1.85);
+    cr.set_line_cap(cairo::LineCap::Round);
+    cr.set_line_join(cairo::LineJoin::Round);
+    match icon {
+        FooterIcon::Lock => {
+            // Shackle arch
+            cr.move_to(8.5, 10.0);
+            cr.line_to(8.5, 7.5);
+            cr.arc(12.0, 7.5, 3.5, pi, 2.0 * pi);
+            cr.line_to(15.5, 10.0);
+            let _ = cr.stroke();
+            // Rounded padlock body
+            let (left, top, bw, bh, rad) = (5.0, 10.0, 14.0, 10.0, 2.5);
+            cr.new_sub_path();
+            cr.arc(left + bw - rad, top + rad, rad, -pi / 2.0, 0.0);
+            cr.arc(left + bw - rad, top + bh - rad, rad, 0.0, pi / 2.0);
+            cr.arc(left + rad, top + bh - rad, rad, pi / 2.0, pi);
+            cr.arc(left + rad, top + rad, rad, pi, 1.5 * pi);
+            cr.close_path();
+            let _ = cr.stroke();
+            // Keyhole dot
+            cr.arc(12.0, 15.0, 1.25, 0.0, 2.0 * pi);
+            let _ = cr.fill();
+        }
+        FooterIcon::LogOut => {
+            // Left rounded door frame
+            cr.move_to(11.0, 4.5);
+            cr.line_to(7.0, 4.5);
+            cr.arc_negative(7.0, 6.5, 2.0, -pi / 2.0, -pi);
+            cr.line_to(5.0, 17.5);
+            cr.arc_negative(7.0, 17.5, 2.0, pi, pi / 2.0);
+            cr.line_to(11.0, 19.5);
+            let _ = cr.stroke();
+            // Outward arrow
+            cr.move_to(10.0, 12.0);
+            cr.line_to(19.5, 12.0);
+            cr.move_to(16.0, 8.5);
+            cr.line_to(19.5, 12.0);
+            cr.line_to(16.0, 15.5);
+            let _ = cr.stroke();
+        }
+        FooterIcon::Restart => {
+            // Clockwise arc + arrowhead
+            cr.arc(12.0, 12.0, 6.8, -0.35 * pi, 1.35 * pi);
+            let _ = cr.stroke();
+            cr.move_to(15.2, 4.2);
+            cr.line_to(16.0, 8.4);
+            cr.line_to(11.8, 8.4);
+            let _ = cr.stroke();
+        }
+        FooterIcon::ShutDown => {
+            // Open power ring with top gap + vertical stem
+            cr.arc(12.0, 12.8, 6.8, -0.28 * pi, 1.28 * pi);
+            let _ = cr.stroke();
+            cr.move_to(12.0, 4.2);
+            cr.line_to(12.0, 11.2);
+            let _ = cr.stroke();
+        }
+    }
+    let _ = cr.restore();
 }
 
 #[cfg(test)]

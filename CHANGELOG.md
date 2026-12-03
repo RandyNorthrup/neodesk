@@ -18,9 +18,10 @@ All notable changes to NeoDesk are recorded here. The format follows
 - Bar flyouts and Wi-Fi upgrades:
   - Settings gear icon on every bar flyout header opening the matching NeoDesk Settings page (`network`, `bluetooth`, `sound`, `power`, `datetime`), replacing external `nm-connection-editor` and `kitty -e bluetui` links.
   - On/off slider toggle (`GtkSwitch`) in the Wi-Fi and Bluetooth flyout headers synced live with NetworkManager and BlueZ.
-  - Clickable speaker and microphone mute icons beside the Volume flyout sliders: muting snaps the slider visually to `0%` while remembering the prior level, unmuting snaps it back, and dragging above `0%` unmutes.
-  - Session power actions (`Lock`, `Log out`, `Restart`, `Shut down`) in the Power flyout sharing `neodesk-services::power_actions` with the power menu.
-  - Centered frosted-glass Wi-Fi **Connect** overlay (password entry, **Connect automatically** checked by default, and interface picker when multiple Wi-Fi adapters exist) that prompts before disconnecting the current network, plus a centered frosted-glass **Wi-Fi Password** overlay (`GetSecrets` + Copy + Close) replacing `kitty --hold nmcli`.
+  - Clickable speaker and microphone mute icons beside icon-only Volume flyout sliders (with tooltips and fixed-width layout + right-edge anchoring so muting never shifts or pushes sliders off-screen): muting snaps the slider visually to `0%` while remembering the prior level, unmuting snaps it back, and dragging above `0%` unmutes.
+  - Session power actions (`Lock`, `Log out`, `Restart`, `Shut down`) rendered as a bottom row of Fluent UI vector icons in the Power flyout, sharing `neodesk-services::power_actions` with the power menu.
+  - Centered frosted-glass Wi-Fi **Connect** overlay (password entry, **Connect automatically** checked by default, and interface picker when multiple Wi-Fi adapters exist) that prompts before disconnecting the current network, plus a centered frosted-glass **Wi-Fi Password** overlay with a scannable pure-Rust ISO/IEC 18004 QR code (`WIFI:` payload), `GetSecrets`, Copy, and Close replacing `kitty --hold nmcli`.
+  - Fixed bar flyouts closing unexpectedly on tooltip hover or pointer motion under Hyprland (`follow_mouse = 1`).
   - Multi-interface Wi-Fi switcher persisted in `[network] default_wifi_interface`, recent-connection priority sorting (`connection.timestamp`), and wireless monitor-mode capability detection (`iw` + sysfs) with privileged toggling via `neodesk-helper wifi-monitor <iface> on|off`.
 - Settings GUI expansion and flyout decluttering:
   - Added **Bar** (`neodesk settings bar`) and **Screenshots** (`neodesk settings screenshots`) Settings pages covering `[bar]` and `[screenshots]` configuration keys in the GUI.

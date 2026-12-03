@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 use zbus::zvariant::{OwnedValue, Value};
 
-use super::frame::{Action, Anchor, Column, Item, Menu, MenuSpec, Section, cells, label};
+use super::frame::{Action, Anchor, Column, FooterAction, FooterIcon, Item, Menu, MenuSpec, Section, cells, label};
 use crate::dbus::{self, Props};
 use neodesk_services::keep_awake::{self, KeepAwake};
 use neodesk_services::power_actions::{self, Action as SessionAction};
@@ -239,28 +239,26 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         .active(lid)
         .key("lid"),
     );
-    vec![modes, keep, session_section()]
+    vec![modes, keep]
 }
 
-/// The Power flyout's `SESSION` section (Lock, Log out, Restart, Shut down).
+/// The Power flyout's bottom Fluent UI icon row (Lock, Log out, Restart, Shut down).
 #[must_use]
-pub fn session_section() -> Section {
-    let mut session = Section::new("SESSION", None);
-    for (key, name, detail, action) in [
-        ("session-lock", "Lock", "Lock the screen", SessionAction::Lock),
-        ("session-logout", "Log out", "End this session", SessionAction::LogOut),
-        ("session-restart", "Restart", "Reboot the computer", SessionAction::Restart),
-        ("session-shutdown", "Shut down", "Power off the computer", SessionAction::ShutDown),
-    ] {
-        session.items.push(
-            Item::new(
-                cells(&[("name", name), ("detail", detail), ("status", "")]),
-                Some(Rc::new(move || power_actions::run(action))),
-            )
-            .key(key),
-        );
-    }
-    session
+pub fn session_footer_actions() -> Vec<FooterAction> {
+    [
+        ("Lock", "Lock the screen", FooterIcon::Lock, SessionAction::Lock),
+        ("Log out", "End this session", FooterIcon::LogOut, SessionAction::LogOut),
+        ("Restart", "Reboot the computer", FooterIcon::Restart, SessionAction::Restart),
+        ("Shut down", "Power off the computer", FooterIcon::ShutDown, SessionAction::ShutDown),
+    ]
+    .into_iter()
+    .map(|(name, tooltip, icon, action)| FooterAction {
+        name,
+        tooltip,
+        icon,
+        action: Rc::new(move || power_actions::run(action)),
+    })
+    .collect()
 }
 
 /// The battery rows: from UPower, with its on-battery state, else from sysfs.
@@ -294,6 +292,7 @@ impl BatteryFlyout {
         spec.info_title = Some("BATTERY".to_owned());
         spec.searchable = false;
         spec.settings_page = Some("power");
+        spec.footer_actions = session_footer_actions();
         let flyout = Rc::new(Self { source, awake, menu: Menu::new(NAME, anchor, spec), listeners: Cell::new(None) });
         let weak = Rc::downgrade(&flyout);
         flyout.menu.flyout().on_close(Rc::new(move |action| {
@@ -397,11 +396,11 @@ mod tests {
     }
 
     #[test]
-    fn session_section_lists_all_four_power_actions() {
-        let section = session_section();
-        assert_eq!(section.title, "SESSION");
-        let names: Vec<&str> = section.items.iter().filter_map(|i| i.cells.get("name").map(String::as_str)).collect();
+    fn session_footer_lists_all_four_power_actions() {
+        let actions = session_footer_actions();
+        let names: Vec<&str> = actions.iter().map(|a| a.name).collect();
         assert_eq!(names, ["Lock", "Log out", "Restart", "Shut down"]);
-        assert!(section.items.iter().all(|i| i.action.is_some()));
+        let icons: Vec<FooterIcon> = actions.iter().map(|a| a.icon).collect();
+        assert_eq!(icons, [FooterIcon::Lock, FooterIcon::LogOut, FooterIcon::Restart, FooterIcon::ShutDown]);
     }
 }

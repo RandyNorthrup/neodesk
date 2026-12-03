@@ -113,9 +113,16 @@ window.dropdown .header-bar { margin: 0 4px 8px 4px; }
 window.dropdown .header-bar .title { margin: 0; }
 window.dropdown button.icon-button { background: none; border: none; box-shadow: none;
                                      color: rgba(224, 191, 184, 0.72); border-radius: 8px;
-                                     min-width: 28px; min-height: 28px; padding: 0 4px; outline: none; }
+                                     min-width: 30px; min-height: 30px; padding: 0; outline: none; }
 window.dropdown button.icon-button:hover { background: rgba(224, 191, 184, 0.12); color: #f0d4cf; }
 window.dropdown button.icon-button.muted { color: #b76e79; }
+window.dropdown .footer-bar { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(183, 110, 121, 0.30); }
+window.dropdown button.footer-action { background: rgba(224, 191, 184, 0.06); color: #e0bfb8;
+                                       border: 1px solid rgba(224, 191, 184, 0.14); border-radius: 10px;
+                                       min-height: 36px; padding: 6px; box-shadow: none; outline: none; }
+window.dropdown button.footer-action:hover { background: rgba(183, 110, 121, 0.24); color: #f0d4cf;
+                                             border-color: rgba(224, 191, 184, 0.35); }
+window.dropdown .qr-card { background: #ffffff; border-radius: 12px; padding: 10px; }
 window.dropdown .scrim { background: rgba(0, 0, 0, 0.38); }
 window.dropdown .overlay-card { border-top: 1px solid rgba(224, 191, 184, 0.32); border-radius: 20px;
                                 padding: 20px 22px 18px 22px; min-width: 340px; }
