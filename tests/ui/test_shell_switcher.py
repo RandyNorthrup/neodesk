@@ -110,13 +110,20 @@ def chosen(hyprland: FakeHyprland, address: str, count: int) -> bool:
 
 
 def test_the_switcher_lists_switches_and_closes(tmp_path: Path) -> None:
-    record = tmp_path / "grim.record"
+    capture_dir = tmp_path / "captures"
+    capture_dir.mkdir()
+    (capture_dir / "default.ppm").write_bytes(b"P6\n64 40\n255\n" + bytes(RED) * (64 * 40))
+    (capture_dir / "id-other.fail").write_text("", encoding="utf-8")
+    record = capture_dir / "requests.log"
     grim = GRIM.format(record=str(record), red=RED)
     compositor = Compositor()
     with running(
         tmp_path,
         config(QUIET),
-        extra_env={"HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE},
+        extra_env={
+            "HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE,
+            "NEODESK_TEST_CAPTURE_DIR": str(capture_dir),
+        },
         apps={"org.example.notes.desktop": NOTES},
         programs={"grim": grim},
     ) as shell:

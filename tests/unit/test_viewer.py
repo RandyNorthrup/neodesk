@@ -231,5 +231,6 @@ def test_desktop_entry_opens_files_with_the_viewer() -> None:
 
 def test_the_package_installs_the_desktop_entry() -> None:
     text = PKGBUILD.read_text(encoding="utf-8")
+    assert 'install -Dm755 target/release/neodesk-view "$pkgdir/usr/bin/neodesk-view"' in text
     assert "data/applications/org.neodesk.ImageViewer.desktop" in text
     assert '"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"' in text

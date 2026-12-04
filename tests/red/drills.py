@@ -1246,12 +1246,16 @@ DRILLS = [
     ),
     Drill(
         "services-capture-whole-picture",
-        "a window capture is the whole picture grim wrote into memory",
+        "native Wayland window capture converts full XRGB8888 rows to RGB PPM cleanly",
         "crates/neodesk-services/src/capture.rs",
-        "    let mut out = vec![0; size];",
-        "    let mut out = vec![0; size.min(65_536)];",
+        "            ShmPixelFormat::Xrgb8888 | ShmPixelFormat::Argb8888 => {\n"
+        "                for px in row.as_chunks::<4>().0 {\n"
+        "                    out.extend_from_slice(&[px[2], px[1], px[0]]);",
+        "            ShmPixelFormat::Xrgb8888 | ShmPixelFormat::Argb8888 => {\n"
+        "                for px in row.as_chunks::<4>().0 {\n"
+        "                    out.extend_from_slice(&[px[0], px[1], px[2]]);",
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "capture"),
-        r"a_capture_is_what_grim_wrote_for_the_window_it_was_asked_for",
+        r"shm_to_ppm_converts_xrgb_xbgr_and_flips_y_cleanly",
     ),
     Drill(
         "shell-rehearse-parts-only",
@@ -3340,6 +3344,44 @@ DRILLS = [
         "        let safe_name = raw.clone();",
         (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "portal::tests"),
         r"resolve_save_files_sanitizes_paths_and_avoids_overwriting_existing",
+    ),
+    # Phase 2B: Native Rust Image Viewer (crates/neodesk-view)
+    Drill(
+        "viewer-natural-order-numbers",
+        "neodesk-view sorts numbered image names naturally (img2 before img10)",
+        "crates/neodesk-view/src/folder.rs",
+        "            (Self::Number(a), Self::Number(b)) => a.cmp(b),",
+        "            (Self::Number(a), Self::Number(b)) => a.to_string().cmp(&b.to_string()),",
+        (CARGO, "test", "-p", "neodesk-view", "--locked", "--bin", "neodesk-view", "folder::tests"),
+        r"natural_order_counts_numbers_and_ignores_case",
+    ),
+    Drill(
+        "viewer-zoom-clamped-bounds",
+        "neodesk-view clamps zoom within [ZOOM_MIN, ZOOM_MAX]",
+        "crates/neodesk-view/src/zoom.rs",
+        "    zoom.clamp(ZOOM_MIN, ZOOM_MAX)",
+        "    zoom",
+        (CARGO, "test", "-p", "neodesk-view", "--locked", "--bin", "neodesk-view", "zoom::tests"),
+        r"clamp_and_fitted_follow_bounds",
+    ),
+    # Phase 2C: Native Rust neodesk-helper
+    Drill(
+        "helper-rust-refuses-protected-package",
+        "Rust neodesk-helper refuses removing protected packages such as systemd",
+        "crates/neodesk-helper/src/main.rs",
+        "    if PROTECTED_PACKAGES.contains(&name) {",
+        "    if false && PROTECTED_PACKAGES.contains(&name) {",
+        (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "tests::remove_package"),
+        r"remove_package_refuses_hostile_and_protected_names",
+    ),
+    Drill(
+        "helper-rust-refuses-protected-service-stop",
+        "Rust neodesk-helper refuses stopping protected system services such as dbus and polkit",
+        "crates/neodesk-helper/src/main.rs",
+        '    if action == "stop" && PROTECTED_STOP_SERVICES.contains(&unit) {',
+        '    if false && action == "stop" && PROTECTED_STOP_SERVICES.contains(&unit) {',
+        (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "tests::service"),
+        r"service_refuses_protected_stops_and_invalid_units",
     ),
 ]
 

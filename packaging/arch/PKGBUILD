@@ -8,13 +8,14 @@ url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
 # Typelibs and libraries NeoDesk loads itself: GTK's own (graphene, gdk-pixbuf2, pango) by GObject introspection,
 # WirePlumber's for the bar's volume and the volume keys, and the four the power menu draws with as fuzzel did
-# (fontconfig, freetype2, harfbuzz, pixman, through ctypes); grim captures the thumbnails; the native file index links
+# (fontconfig, freetype2, harfbuzz, pixman, through ctypes); window thumbnails use Wayland ext-image-copy-capture-v1;
+# the native file index links
 # the system SQLite, the same library the Python launcher reads the index with; the native desktop process links
 # GTK, gtk4-layer-shell, libGLESv2 (the orb) and libsoup (the launcher's web suggestions); the native bar links GTK,
 # gtk4-layer-shell, Pango, cairo, gdk-pixbuf and WirePlumber; File Explorer links libseccomp for its thumbnailers'
 # seccomp filter (gnome-desktop's, given to bubblewrap).
 depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'libglvnd' 'python-tomli-w' 'libnm'
-         'libsecret' 'libwireplumber' 'grim' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
+         'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam')
 backup=('etc/pam.d/neodesk-lock')
 optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links'
@@ -82,10 +83,12 @@ package() {
 	# Its text face, Selawik (OFL-1.1), given to its own font map only (crates/neodesk-explorer/src/fonts.rs).
 	install -Dm644 -t "$pkgdir/usr/share/neodesk/explorer/fonts" crates/neodesk-explorer/fonts/*.ttf \
 		crates/neodesk-explorer/fonts/OFL.txt
-	install -Dm755 data/bin/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
+	install -Dm755 target/release/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"
 	install -Dm644 data/applications/neodesk-task-manager.desktop "$pkgdir/usr/share/applications/neodesk-task-manager.desktop"
+	# The native image viewer (`neodesk view`).
+	install -Dm755 target/release/neodesk-view "$pkgdir/usr/bin/neodesk-view"
 	install -Dm644 data/applications/org.neodesk.ImageViewer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"
 	_install_licences "$pkgdir"

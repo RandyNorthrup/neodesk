@@ -82,7 +82,10 @@ def pictured(tmp_path: Path, extra_env: dict[str, str] | None = None) -> Iterato
     capture = tmp_path / "capture.ppm"
     capture.write_bytes(b"P6\n%d %d\n255\n" % CAPTURE + pattern(*CAPTURE, 1))
     config = f'{CONFIG}\n[wallpaper]\nmode = "image"\nimage = "{wallpaper}"\n'
-    env = (extra_env or {}) | {"HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE}
+    env = (extra_env or {}) | {
+        "HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE,
+        "NEODESK_TEST_CAPTURE_PPM": str(capture),
+    }
     grim = GRIM.format(picture=capture)
     with running(tmp_path, config, extra_env=env, programs={"grim": grim}) as shell:
         hyprland = FakeHyprland(shell.session.runtime_dir, _answer)

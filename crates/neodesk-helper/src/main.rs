@@ -1,0 +1,694 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! `neodesk-helper`: the only NeoDesk code that runs as root, started through Polkit (`pkexec`).
+//!
+//! Accepts a fixed set of actions and validates every argument before acting; no shell is ever used.
+//! Exit codes: `0` = success, `1` = action failed, `2` = invalid request refused (nothing done).
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use neodesk_core::theme::{literals, model};
+
+const EXIT_OK: u8 = 0;
+const EXIT_FAILED: u8 = 1;
+const EXIT_REFUSED: u8 = 2;
+
+const QML: &str = "Main.qml";
+const TEMPLATE_SUFFIX: &str = ".neodesk-template";
+const BACKUP_SUFFIX: &str = ".before-neodesk";
+const USER_CONF: &str = "theme.conf.user";
+const BACKGROUND_NAME: &str = "neodesk-background";
+const DROP_IN: &str = "80-neodesk.conf";
+const CHARGE_FILE: &str = "charge_control_end_threshold";
+const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
+const MAX_TIME_SERVERS: usize = 8;
+const MAX_PACKAGE_LEN: usize = 128;
+const MAX_THEME_DIR_LEN: usize = 64;
+const MAX_IFACE_LEN: usize = 15;
+const MAX_SERVICE_UNIT_LEN: usize = 129;
+
+const PACMAN: &str = "/usr/bin/pacman";
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
+const NMCLI: &str = "/usr/bin/nmcli";
+const IP: &str = "/usr/bin/ip";
+const IW: &str = "/usr/bin/iw";
+
+const PROTECTED_PACKAGES: &[&str] = &[
+    "base",
+    "linux",
+    "linux-lts",
+    "linux-zen",
+    "linux-t2",
+    "linux-firmware",
+    "glibc",
+    "systemd",
+    "pacman",
+    "sudo",
+    "polkit",
+    "bash",
+    "coreutils",
+    "filesystem",
+    "hyprland",
+    "neodesk",
+    "python",
+    "gtk4",
+    "networkmanager",
+    "sddm",
+];
+
+const LOGIND_KEYS: &[&str] = &["HandleLidSwitch", "HandleLidSwitchExternalPower", "HandlePowerKey", "HandleSuspendKey"];
+const LOGIND_ACTIONS: &[&str] =
+    &["ignore", "poweroff", "reboot", "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate", "lock"];
+const CRITICAL_ACTIONS: &[&str] = &["PowerOff", "Hibernate", "HybridSleep"];
+const MONITOR_MODES: &[&str] = &["on", "off"];
+const SERVICE_ACTIONS: &[&str] = &["start", "stop", "restart", "reload"];
+const PROTECTED_STOP_SERVICES: &[&str] = &[
+    "dbus.service",
+    "dbus-broker.service",
+    "polkit.service",
+    "sddm.service",
+    "systemd-journald.service",
+    "systemd-logind.service",
+    "systemd-udevd.service",
+];
+
+/// Outcome error separating refused invalid requests (exit 2) from operational failures (exit 1).
+#[derive(Debug, PartialEq, Eq)]
+enum HelperError {
+    Refused(String),
+    Failed(String),
+}
+
+impl From<std::io::Error> for HelperError {
+    fn from(err: std::io::Error) -> Self {
+        Self::Failed(err.to_string())
+    }
+}
+
+impl From<model::ThemeError> for HelperError {
+    fn from(err: model::ThemeError) -> Self {
+        Self::Failed(err.to_string())
+    }
+}
+
+type Runner<'a> = dyn FnMut(&[&str]) -> i32 + 'a;
+
+/// Filesystem paths and command runner used by the helper (overridable in unit tests).
+struct Environment<'a> {
+    sddm_themes: PathBuf,
+    sddm_configs: Vec<PathBuf>,
+    logind_dir: PathBuf,
+    upower_dir: PathBuf,
+    power_supply: PathBuf,
+    tmpfiles_dir: PathBuf,
+    faillock_conf: PathBuf,
+    timesyncd_dir: PathBuf,
+    sys_net: PathBuf,
+    run: &'a mut Runner<'a>,
+}
+
+impl<'a> Environment<'a> {
+    fn system(run: &'a mut Runner<'a>) -> Self {
+        Self {
+            sddm_themes: PathBuf::from("/usr/share/sddm/themes"),
+            sddm_configs: vec![
+                PathBuf::from("/usr/lib/sddm/sddm.conf.d"),
+                PathBuf::from("/etc/sddm.conf.d"),
+                PathBuf::from("/etc/sddm.conf"),
+            ],
+            logind_dir: PathBuf::from("/etc/systemd/logind.conf.d"),
+            upower_dir: PathBuf::from("/etc/UPower/UPower.conf.d"),
+            power_supply: PathBuf::from("/sys/class/power_supply"),
+            tmpfiles_dir: PathBuf::from("/etc/tmpfiles.d"),
+            faillock_conf: PathBuf::from("/etc/security/faillock.conf"),
+            timesyncd_dir: PathBuf::from("/etc/systemd/timesyncd.conf.d"),
+            sys_net: PathBuf::from("/sys/class/net"),
+            run,
+        }
+    }
+}
+
+fn system_run(argv: &[&str]) -> i32 {
+    let Some((program, rest)) = argv.split_first() else {
+        return 1;
+    };
+    Command::new(program).args(rest).status().map_or(1, |status| status.code().unwrap_or(1))
+}
+
+fn valid_package_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if name.len() > MAX_PACKAGE_LEN {
+        return false;
+    }
+    let first_ok = first.is_ascii_lowercase() || first.is_ascii_digit() || matches!(first, '@' | '_' | '+');
+    first_ok && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '@' | '.' | '_' | '+' | '-'))
+}
+
+fn valid_theme_dir_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_THEME_DIR_LEN
+        && name != "."
+        && name != ".."
+        && !name.contains("..")
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn valid_iface_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_IFACE_LEN
+        && name != "."
+        && name != ".."
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn valid_service_unit(unit: &str) -> bool {
+    let Some(stem) = unit.strip_suffix(".service") else {
+        return false;
+    };
+    if stem.is_empty() || unit.len() > MAX_SERVICE_UNIT_LEN || unit.contains("..") {
+        return false;
+    }
+    let mut chars = stem.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric() && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '@' | '.' | '_' | '-'))
+}
+
+fn valid_hostname(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    host.split('.').all(|label| {
+        if label.is_empty() || label.len() > 63 {
+            return false;
+        }
+        let bytes = label.as_bytes();
+        bytes[0].is_ascii_alphanumeric()
+            && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+            && bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+    })
+}
+
+fn sddm_config_files(env: &Environment<'_>) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in &env.sddm_configs {
+        if entry.is_dir() {
+            if let Ok(read) = fs::read_dir(entry) {
+                let mut children: Vec<PathBuf> = read
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|e| e == "conf"))
+                    .collect();
+                children.sort();
+                files.extend(children);
+            }
+        } else if entry.is_file() {
+            files.push(entry.clone());
+        }
+    }
+    files
+}
+
+fn active_sddm_theme(env: &Environment<'_>) -> Result<PathBuf, HelperError> {
+    let mut current: Option<String> = None;
+    for path in sddm_config_files(env) {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let mut section: Option<String> = None;
+        for raw in text.lines() {
+            let line = raw.trim();
+            if let Some(inner) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                section = Some(inner.trim().to_owned());
+            } else if section.as_deref() == Some("Theme")
+                && let Some((key, value)) = line.split_once('=')
+                && key.trim() == "Current"
+            {
+                current = Some(value.trim().to_owned());
+            }
+        }
+    }
+    let Some(name) = current.filter(|n| valid_theme_dir_name(n)) else {
+        return Err(HelperError::Refused("no valid [Theme] Current= in the SDDM configuration".to_owned()));
+    };
+    let folder = env.sddm_themes.join(&name);
+    if !folder.join(QML).is_file() {
+        return Err(HelperError::Refused(format!("SDDM theme '{name}' has no {QML}")));
+    }
+    Ok(folder)
+}
+
+fn builtin_theme(key: &str) -> Result<model::Theme, HelperError> {
+    model::builtin(key).map_err(|err| HelperError::Refused(err.to_string()))
+}
+
+fn sddm_theme(from_key: &str, to_key: &str, env: &Environment<'_>) -> Result<(), HelperError> {
+    let source = builtin_theme(from_key)?;
+    let target = builtin_theme(to_key)?;
+    let folder = active_sddm_theme(env)?;
+    let qml = folder.join(QML);
+    let template = folder.join(format!("{QML}{TEMPLATE_SUFFIX}"));
+    let backup = folder.join(format!("{QML}{BACKUP_SUFFIX}"));
+    if !template.exists() {
+        let original = fs::read_to_string(&qml)?;
+        if !backup.exists() {
+            fs::write(&backup, &original)?;
+        }
+        let adopted = literals::adopt_template(&original, &source)?;
+        fs::write(&template, adopted)?;
+    }
+    let rendered = literals::render_template(&fs::read_to_string(&template)?, &target)?;
+    let temp = folder.join(format!("{QML}.neodesk-new"));
+    fs::write(&temp, rendered)?;
+    fs::set_permissions(&temp, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&temp, &qml)?;
+    Ok(())
+}
+
+fn sddm_restore(env: &Environment<'_>) -> Result<(), HelperError> {
+    let folder = active_sddm_theme(env)?;
+    let backup = folder.join(format!("{QML}{BACKUP_SUFFIX}"));
+    if !backup.exists() {
+        return Err(HelperError::Refused("the SDDM theme was never themed by NeoDesk (no backup)".to_owned()));
+    }
+    fs::rename(&backup, folder.join(QML))?;
+    let _ = fs::remove_file(folder.join(format!("{QML}{TEMPLATE_SUFFIX}")));
+    Ok(())
+}
+
+fn sddm_background(path_text: &str, env: &Environment<'_>) -> Result<(), HelperError> {
+    let path = Path::new(path_text);
+    if !path.is_absolute() {
+        return Err(HelperError::Refused("the image path must be absolute".to_owned()));
+    }
+    let meta =
+        fs::metadata(path).map_err(|err| HelperError::Refused(format!("cannot read {}: {err}", path.display())))?;
+    if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
+        return Err(HelperError::Refused(format!(
+            "{} is not a readable image of at most {} MiB",
+            path.display(),
+            MAX_IMAGE_BYTES / (1024 * 1024)
+        )));
+    }
+    let data = fs::read(path).map_err(|err| HelperError::Refused(format!("cannot read {}: {err}", path.display())))?;
+    let suffix = if data.starts_with(PNG_MAGIC) {
+        ".png"
+    } else if data.starts_with(JPEG_MAGIC) {
+        ".jpg"
+    } else {
+        return Err(HelperError::Refused(format!("{} is not a PNG or JPEG image", path.display())));
+    };
+
+    let folder = active_sddm_theme(env)?;
+    if let Ok(entries) = fs::read_dir(&folder) {
+        for entry in entries.filter_map(Result::ok) {
+            if entry.file_name().to_string_lossy().starts_with(&format!("{BACKGROUND_NAME}.")) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    let target = folder.join(format!("{BACKGROUND_NAME}{suffix}"));
+    fs::write(&target, &data)?;
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
+
+    let conf = folder.join(USER_CONF);
+    let mut lines: Vec<String> =
+        if conf.exists() { fs::read_to_string(&conf)?.lines().map(str::to_owned).collect() } else { Vec::new() };
+    let backup = folder.join(format!("{USER_CONF}{BACKUP_SUFFIX}"));
+    if conf.exists() && !backup.exists() {
+        fs::write(&backup, format!("{}\n", lines.join("\n")))?;
+    }
+    lines.retain(|line| line.split_once('=').is_none_or(|(k, _)| k.trim() != "background"));
+    let pos = if let Some(idx) = lines.iter().position(|line| line.trim() == "[General]") {
+        idx + 1
+    } else {
+        lines.insert(0, "[General]".to_owned());
+        1
+    };
+    let name = target.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    lines.insert(pos, format!("background={name}"));
+    fs::write(&conf, format!("{}\n", lines.join("\n")))?;
+    fs::set_permissions(&conf, fs::Permissions::from_mode(0o644))?;
+    Ok(())
+}
+
+fn remove_package(name: &str, env: &mut Environment<'_>) -> Result<i32, HelperError> {
+    if !valid_package_name(name) {
+        return Err(HelperError::Refused(format!("'{name}' is not a valid package name")));
+    }
+    if PROTECTED_PACKAGES.contains(&name) {
+        return Err(HelperError::Refused(format!(
+            "{name} is protected: removing it would break the system or NeoDesk"
+        )));
+    }
+    if (env.run)(&[PACMAN, "-Qq", "--", name]) != 0 {
+        return Err(HelperError::Refused(format!("{name} is not installed")));
+    }
+    Ok((env.run)(&[PACMAN, "-Rns", "--noconfirm", "--", name]))
+}
+
+fn set_ini_keys(path: &Path, section: &str, values: &[(&str, &str)]) -> Result<(), HelperError> {
+    let mut current: BTreeMap<String, String> = BTreeMap::new();
+    if path.exists() {
+        for line in fs::read_to_string(path)?.lines() {
+            if !line.starts_with('#')
+                && !line.starts_with('[')
+                && let Some((k, v)) = line.split_once('=')
+            {
+                current.insert(k.trim().to_owned(), v.trim().to_owned());
+            }
+        }
+    }
+    for (k, v) in values {
+        current.insert((*k).to_owned(), (*v).to_owned());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut body = format!("# Written by NeoDesk Settings; change it there.\n[{section}]\n");
+    for (k, v) in current {
+        let _ = writeln!(body, "{k}={v}");
+    }
+    fs::write(path, body)?;
+    Ok(())
+}
+
+fn logind(key: &str, value: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    if !LOGIND_KEYS.contains(&key) || !LOGIND_ACTIONS.contains(&value) {
+        return Err(HelperError::Refused(format!("{key}={value} is not an allowed logind setting")));
+    }
+    set_ini_keys(&env.logind_dir.join(DROP_IN), "Login", &[(key, value)])?;
+    let _ = (env.run)(&[SYSTEMCTL, "kill", "--signal=SIGHUP", "systemd-logind.service"]);
+    Ok(())
+}
+
+fn critical_action(action: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    if !CRITICAL_ACTIONS.contains(&action) {
+        return Err(HelperError::Refused(format!("'{action}' is not a valid critical power action")));
+    }
+    set_ini_keys(&env.upower_dir.join(DROP_IN), "UPower", &[("CriticalPowerAction", action)])?;
+    let _ = (env.run)(&[SYSTEMCTL, "restart", "upower.service"]);
+    Ok(())
+}
+
+fn charge_limit(percent_text: &str, env: &Environment<'_>) -> Result<(), HelperError> {
+    let Ok(percent) = percent_text.parse::<u32>() else {
+        return Err(HelperError::Refused("the charge limit is 50 to 100 %".to_owned()));
+    };
+    if !(50..=100).contains(&percent) || !percent_text.chars().all(|c| c.is_ascii_digit()) {
+        return Err(HelperError::Refused("the charge limit is 50 to 100 %".to_owned()));
+    }
+    let mut batteries: Vec<PathBuf> = fs::read_dir(&env.power_supply)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("BAT"))
+        .map(|entry| entry.path().join(CHARGE_FILE))
+        .filter(|path| path.is_file())
+        .collect();
+    batteries.sort();
+    let Some(battery) = batteries.first() else {
+        return Err(HelperError::Refused("this battery has no charge limit".to_owned()));
+    };
+    fs::write(battery, percent_text)?;
+    fs::create_dir_all(&env.tmpfiles_dir)?;
+    fs::write(
+        env.tmpfiles_dir.join("neodesk-charge-limit.conf"),
+        format!(
+            "# Written by NeoDesk Settings (Power > Battery charge limit).\nw {} - - - - {percent_text}\n",
+            battery.display()
+        ),
+    )?;
+    Ok(())
+}
+
+fn faillock(deny_text: &str, unlock_text: &str, env: &Environment<'_>) -> Result<(), HelperError> {
+    let deny_ok = deny_text.chars().all(|c| c.is_ascii_digit()) && deny_text.parse::<u32>().is_ok_and(|n| n <= 10);
+    if !deny_ok {
+        return Err(HelperError::Refused("failed attempts are 0 (off) to 10".to_owned()));
+    }
+    let unlock_ok =
+        unlock_text.chars().all(|c| c.is_ascii_digit()) && unlock_text.parse::<u32>().is_ok_and(|n| n <= 3600);
+    if !unlock_ok {
+        return Err(HelperError::Refused("the lockout lasts 0 to 3600 seconds".to_owned()));
+    }
+    let text = if env.faillock_conf.exists() { fs::read_to_string(&env.faillock_conf)? } else { String::new() };
+    let backup = env.faillock_conf.with_file_name(format!(
+        "{}{BACKUP_SUFFIX}",
+        env.faillock_conf.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    ));
+    if env.faillock_conf.exists() && !backup.exists() {
+        fs::write(&backup, &text)?;
+    }
+    let mut kept: Vec<String> = text
+        .lines()
+        .filter(|line| {
+            let key = line.split('=').next().unwrap_or("").trim().trim_start_matches(['#', ' ']);
+            !matches!(key, "deny" | "unlock_time")
+        })
+        .map(str::to_owned)
+        .collect();
+    kept.push(format!("deny = {deny_text}"));
+    kept.push(format!("unlock_time = {unlock_text}"));
+    fs::write(&env.faillock_conf, format!("{}\n", kept.join("\n")))?;
+    Ok(())
+}
+
+fn time_servers(servers_text: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    let servers: Vec<&str> = servers_text.split_whitespace().collect();
+    if servers.len() > MAX_TIME_SERVERS || !servers.iter().all(|s| valid_hostname(s)) {
+        return Err(HelperError::Refused(format!(
+            "time servers are up to {MAX_TIME_SERVERS} host names separated by spaces"
+        )));
+    }
+    let joined = servers.join(" ");
+    set_ini_keys(&env.timesyncd_dir.join(DROP_IN), "Time", &[("NTP", &joined)])?;
+    let _ = (env.run)(&[SYSTEMCTL, "try-restart", "systemd-timesyncd.service"]);
+    Ok(())
+}
+
+fn wifi_monitor(interface: &str, mode: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    if !valid_iface_name(interface) || !MONITOR_MODES.contains(&mode) {
+        return Err(HelperError::Refused(format!("invalid wifi-monitor request: '{interface}' '{mode}'")));
+    }
+    let iface_dir = env.sys_net.join(interface);
+    if !(iface_dir.is_dir() && (iface_dir.join("wireless").exists() || iface_dir.join("phy80211").exists())) {
+        return Err(HelperError::Refused(format!("'{interface}' is not a wireless network interface")));
+    }
+    let steps: Vec<Vec<&str>> = if mode == "on" {
+        vec![
+            vec![NMCLI, "device", "set", interface, "managed", "no"],
+            vec![IP, "link", "set", interface, "down"],
+            vec![IW, "dev", interface, "set", "type", "monitor"],
+            vec![IP, "link", "set", interface, "up"],
+        ]
+    } else {
+        vec![
+            vec![IP, "link", "set", interface, "down"],
+            vec![IW, "dev", interface, "set", "type", "managed"],
+            vec![IP, "link", "set", interface, "up"],
+            vec![NMCLI, "device", "set", interface, "managed", "yes"],
+        ]
+    };
+    for argv in steps {
+        let code = (env.run)(&argv);
+        if code != 0 {
+            return Err(HelperError::Failed(format!("{} exited with status {code}", argv[0])));
+        }
+    }
+    Ok(())
+}
+
+fn service(action: &str, unit: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    if !SERVICE_ACTIONS.contains(&action) || !valid_service_unit(unit) {
+        return Err(HelperError::Refused(format!("invalid service request: '{action}' '{unit}'")));
+    }
+    if action == "stop" && PROTECTED_STOP_SERVICES.contains(&unit) {
+        return Err(HelperError::Refused(format!("{unit} is a protected system service and cannot be stopped")));
+    }
+    let code = (env.run)(&[SYSTEMCTL, action, "--", unit]);
+    if code != 0 {
+        return Err(HelperError::Failed(format!("systemctl {action} {unit} exited with status {code}")));
+    }
+    Ok(())
+}
+
+fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperError> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["remove-package", name] => Ok(if remove_package(name, env)? == 0 { EXIT_OK } else { EXIT_FAILED }),
+        ["sddm-theme", from_key, to_key] => {
+            sddm_theme(from_key, to_key, env)?;
+            Ok(EXIT_OK)
+        }
+        ["sddm-restore"] => {
+            sddm_restore(env)?;
+            Ok(EXIT_OK)
+        }
+        ["sddm-background", path] => {
+            sddm_background(path, env)?;
+            Ok(EXIT_OK)
+        }
+        ["logind", key, value] => {
+            logind(key, value, env)?;
+            Ok(EXIT_OK)
+        }
+        ["critical-action", action] => {
+            critical_action(action, env)?;
+            Ok(EXIT_OK)
+        }
+        ["charge-limit", percent] => {
+            charge_limit(percent, env)?;
+            Ok(EXIT_OK)
+        }
+        ["faillock", deny, unlock] => {
+            faillock(deny, unlock, env)?;
+            Ok(EXIT_OK)
+        }
+        ["time-servers", servers] => {
+            time_servers(servers, env)?;
+            Ok(EXIT_OK)
+        }
+        ["wifi-monitor", iface, mode] => {
+            wifi_monitor(iface, mode, env)?;
+            Ok(EXIT_OK)
+        }
+        ["service", action, unit] => {
+            service(action, unit, env)?;
+            Ok(EXIT_OK)
+        }
+        _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),
+    }
+}
+
+fn run_with(args: &[String], env: &mut Environment<'_>) -> u8 {
+    match dispatch(args, env) {
+        Ok(code) => code,
+        Err(HelperError::Refused(msg)) => {
+            let _ = writeln!(std::io::stderr(), "neodesk-helper: refused: {msg}");
+            EXIT_REFUSED
+        }
+        Err(HelperError::Failed(msg)) => {
+            let _ = writeln!(std::io::stderr(), "neodesk-helper: failed: {msg}");
+            EXIT_FAILED
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut runner = system_run;
+    let mut env = Environment::system(&mut runner);
+    ExitCode::from(run_with(&args, &mut env))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_env<'a>(root: &Path, run: &'a mut Runner<'a>) -> Environment<'a> {
+        let themes = root.join("themes");
+        fs::create_dir_all(themes.join("arch-black")).expect("themes");
+        let conf = root.join("sddm.conf.d");
+        fs::create_dir_all(&conf).expect("conf");
+        fs::write(conf.join("10-theme.conf"), "[Theme]\nCurrent=arch-black\n").expect("conf file");
+        Environment {
+            sddm_themes: themes,
+            sddm_configs: vec![conf],
+            logind_dir: root.join("logind.conf.d"),
+            upower_dir: root.join("UPower.conf.d"),
+            power_supply: root.join("power_supply"),
+            tmpfiles_dir: root.join("tmpfiles.d"),
+            faillock_conf: root.join("faillock.conf"),
+            timesyncd_dir: root.join("timesyncd.conf.d"),
+            sys_net: root.join("net"),
+            run,
+        }
+    }
+
+    fn words(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn remove_package_refuses_hostile_and_protected_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let calls: std::cell::RefCell<Vec<Vec<String>>> = std::cell::RefCell::default();
+        let mut run = |argv: &[&str]| {
+            calls.borrow_mut().push(argv.iter().map(|s| (*s).to_owned()).collect());
+            0
+        };
+        let mut env = test_env(dir.path(), &mut run);
+
+        assert_eq!(run_with(&words(&["remove-package", "gimp"]), &mut env), EXIT_OK);
+        for hostile in ["systemd", "gimp; rm -rf /", "-Rdd", "../x", "Gimp", "a b", ""] {
+            let before = calls.borrow().len();
+            assert_eq!(run_with(&words(&["remove-package", hostile]), &mut env), EXIT_REFUSED, "{hostile}");
+            assert_eq!(calls.borrow().len(), before, "hostile name {hostile} must not invoke pacman");
+        }
+    }
+
+    #[test]
+    fn service_refuses_protected_stops_and_invalid_units() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let calls: std::cell::RefCell<Vec<Vec<String>>> = std::cell::RefCell::default();
+        let mut run = |argv: &[&str]| {
+            calls.borrow_mut().push(argv.iter().map(|s| (*s).to_owned()).collect());
+            0
+        };
+        let mut env = test_env(dir.path(), &mut run);
+
+        assert_eq!(run_with(&words(&["service", "restart", "bluetooth.service"]), &mut env), EXIT_OK);
+        assert_eq!(run_with(&words(&["service", "stop", "dbus.service"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["service", "stop", "polkit.service"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["service", "start", "../evil.service"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["service", "mask", "bluetooth.service"]), &mut env), EXIT_REFUSED);
+    }
+
+    #[test]
+    fn wifi_monitor_validates_wireless_interface_and_mode() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("net/wlan0/wireless")).expect("wlan0");
+        fs::create_dir_all(dir.path().join("net/eth0")).expect("eth0");
+        let mut run = |_: &[&str]| 0;
+        let mut env = test_env(dir.path(), &mut run);
+
+        assert_eq!(run_with(&words(&["wifi-monitor", "wlan0", "on"]), &mut env), EXIT_OK);
+        assert_eq!(run_with(&words(&["wifi-monitor", "wlan0", "off"]), &mut env), EXIT_OK);
+        assert_eq!(run_with(&words(&["wifi-monitor", "eth0", "on"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["wifi-monitor", "../wlan0", "on"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["wifi-monitor", "wlan0", "promisc"]), &mut env), EXIT_REFUSED);
+    }
+
+    #[test]
+    fn logind_faillock_time_servers_and_charge_limit_validate_and_write() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("power_supply/BAT0")).expect("bat");
+        fs::write(dir.path().join("power_supply/BAT0/charge_control_end_threshold"), "100").expect("charge");
+        let mut run = |_: &[&str]| 0;
+        let mut env = test_env(dir.path(), &mut run);
+
+        assert_eq!(run_with(&words(&["logind", "HandleLidSwitch", "lock"]), &mut env), EXIT_OK);
+        assert_eq!(run_with(&words(&["logind", "BadKey", "lock"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["charge-limit", "80"]), &mut env), EXIT_OK);
+        assert_eq!(run_with(&words(&["charge-limit", "10"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["faillock", "5", "600"]), &mut env), EXIT_OK);
+        assert_eq!(run_with(&words(&["faillock", "99", "600"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["time-servers", "0.arch.pool.ntp.org 1.arch.pool.ntp.org"]), &mut env), EXIT_OK);
+        assert_eq!(run_with(&words(&["time-servers", "bad host;rm"]), &mut env), EXIT_REFUSED);
+    }
+}
