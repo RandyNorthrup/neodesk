@@ -26,6 +26,7 @@ use crate::apps::Apps;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
+use crate::idle::IdleManager;
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
 use crate::notifications::NotificationDaemon;
@@ -147,6 +148,8 @@ struct Surfaces {
     notifications: Option<NotificationDaemon>,
     /// Native Polkit authentication agent (None without system bus).
     _polkit: Option<PolkitAgent>,
+    /// Native session idle manager (`ext-idle-notify-v1` + `systemd-logind`).
+    _idle: IdleManager,
     power_menu: PowerMenu,
     switcher: Switcher,
     /// Screenshots and recording (None, with a warning, when its worker could not start).
@@ -299,7 +302,10 @@ impl Shell {
         if let Some(hyprland) = &hyprland {
             dock.follow_windows(hyprland); // the open apps, and windows asked to be minimised
         }
-        dock.follow_sight(neodesk_services::compositor::sight::Sight::follow(hyprland));
+        let sight = neodesk_services::compositor::sight::Sight::follow(hyprland);
+        dock.follow_sight(sight.clone());
+        let idle = IdleManager::start(dirs, &sight);
+        crate::trace::startup("idle manager started");
         crate::trace::startup_frame(dock.window(), "the dock");
         dock.show();
         crate::trace::startup("dock shown");
@@ -311,6 +317,7 @@ impl Shell {
             osd,
             notifications,
             _polkit: polkit,
+            _idle: idle,
             power_menu,
             switcher,
             screenshots,
@@ -333,17 +340,21 @@ impl Shell {
         .map_err(|err| glib::g_warning!("neodesk-shell", "the config file is not followed: {err}"))
         .ok();
         if surfaces.settings_thread.is_none() {
-            // Without Settings' thread nothing else changes Hyprland's settings: the keys are bound from here.
-            let mut hypr = Store::new(
-                dirs.clone(),
-                Box::new(|code| Hyprland::default().eval_lua(code)),
-                Box::new(|| Hyprland::default().reload()),
-            );
-            bind_own_keys(&mut hypr, &cfg.dock.wake_key);
-            crate::trace::startup("dock key bound");
+            Self::bind_fallback_keys(dirs, &cfg.dock.wake_key);
         }
         let handlers = surfaces.handlers();
         Ok(Self { _surfaces: surfaces, handlers, _follow: follow, _dock: dock_cell })
+    }
+
+    fn bind_fallback_keys(dirs: &XdgDirs, wake_key: &str) {
+        // Without Settings' thread nothing else changes Hyprland's settings: the keys are bound from here.
+        let mut hypr = Store::new(
+            dirs.clone(),
+            Box::new(|code| Hyprland::default().eval_lua(code)),
+            Box::new(|| Hyprland::default().reload()),
+        );
+        bind_own_keys(&mut hypr, wake_key);
+        crate::trace::startup("dock key bound");
     }
 
     /// The surfaces get ready in steps, below the socket, input and drawing ([`warmup`]): the key OSD first

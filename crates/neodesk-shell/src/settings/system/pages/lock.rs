@@ -424,7 +424,7 @@ mod tests {
     use crate::settings::structure;
     use crate::settings::system::backends::idle::IdleSettings;
     use crate::settings::system::backends::test_support::{
-        self as support, Commands, FakeFingerprints, Found, desktop, notes, write,
+        self as support, FakeFingerprints, Found, desktop, notes, write,
     };
 
     struct Setup {
@@ -448,7 +448,7 @@ mod tests {
         let (helper, asked) = support::helper();
         let page = LockPage::new(Sources {
             desktop: Rc::clone(desktop),
-            idle: Rc::new(Idle::new(root.path(), Commands::new(&[], &[]).run)),
+            idle: Rc::new(Idle::new(root.path())),
             prints: Rc::clone(&prints) as Rc<dyn Prints>,
             wallpaper: Wallpaper::new(desktop, Rc::clone(&helper)),
             apply_login: Rc::new(move |theme: model::Theme| applying.borrow_mut().push(theme.key)),
@@ -476,7 +476,7 @@ mod tests {
         let found = Found::of([s.page.basic(), s.page.advanced()].concat());
         (found.choice("Lock the screen after").set)("15".to_owned()).unwrap();
         (found.toggle("Lock when going to sleep").set)(false).unwrap();
-        let idle = Idle::new(s.root.path(), Commands::new(&[], &[]).run);
+        let idle = Idle::new(s.root.path());
         let expected =
             IdleSettings { lock_minutes: 15, screen_off_minutes: 0, sleep_minutes: 0, lock_on_suspend: false };
         assert_eq!(idle.read().unwrap(), expected);

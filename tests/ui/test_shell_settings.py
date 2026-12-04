@@ -49,7 +49,7 @@ WRITTEN = (  # the files Settings writes, under the home
     ".config/neodesk/config.toml",
     ".config/neodesk/generated/hyprland-settings.lua",
     ".config/hypr/hyprland.lua",
-    ".config/hypr/hypridle.conf",
+    ".config/neodesk/idle.toml",
     ".config/hypr/hyprsunset.conf",
 )
 HYPR_SETTINGS = ".config/neodesk/generated/hyprland-settings.lua"

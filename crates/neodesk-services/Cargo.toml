@@ -29,7 +29,9 @@ indexmap.workspace = true
 glib-unix.workspace = true
 wayland-client.workspace = true
 wayland-scanner.workspace = true
+wayland-protocols = { workspace = true, features = ["staging"] }
 wayland-protocols-wlr.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -254,53 +254,22 @@ fn the_night_light_schedule_reads_and_writes_as_the_reference() {
     }
 }
 
-fn idle_settings(value: &Value) -> IdleSettings {
-    IdleSettings {
-        lock_minutes: int(&value["lock_minutes"]),
-        screen_off_minutes: int(&value["screen_off_minutes"]),
-        sleep_minutes: int(&value["sleep_minutes"]),
-        lock_on_suspend: value["lock_on_suspend"].as_bool().unwrap(),
-    }
-}
-
 #[test]
-fn hypridle_files_render_parse_and_write_as_the_reference() {
-    let all = cases();
-    let idle_cases = &all["idle"];
-    for case in list(&idle_cases["render"]) {
-        assert_eq!(idl::render(&idle_settings(&case["settings"])), text(&case["text"]), "{case}");
-    }
-    for case in list(&idle_cases["parse"]) {
-        assert_eq!(idl::parse(text(&case["text"])), idle_settings(&case["settings"]), "{case}");
-    }
-    for case in list(&idle_cases["read"]) {
-        let scratch = tempfile::tempdir().unwrap();
-        let idle = Idle::new(scratch.path(), recorder(None).0);
-        if let Some(file) = optional(&case["file"]) {
-            fs::create_dir_all(idle.path.parent().unwrap()).unwrap();
-            fs::write(&idle.path, file).unwrap();
-        }
-        assert_eq!(idle.read().unwrap(), idle_settings(&case["settings"]), "{case}");
-    }
-    for case in list(&idle_cases["write"]) {
-        let scratch = tempfile::tempdir().unwrap();
-        let failing = case["pkill_fails"].as_bool().unwrap().then_some("pkill");
-        let (run, calls) = recorder(failing);
-        let idle = Idle::new(scratch.path(), run);
-        if let Some(existing) = optional(&case["existing"]) {
-            fs::create_dir_all(idle.path.parent().unwrap()).unwrap();
-            fs::write(&idle.path, existing).unwrap();
-        }
-        let backup = PathBuf::from(format!("{}{}", idle.path.display(), idl::BACKUP_SUFFIX));
-        for step in list(&case["steps"]) {
-            calls.borrow_mut().clear();
-            assert_eq!(outcome(idle.write(&idle_settings(&step["settings"]))), step["error"], "{step}");
-            assert_eq!(read_or_null(&idle.path), step["file"], "{step}");
-            assert_eq!(read_or_null(&backup), step["backup"], "{step}");
-            assert_eq!(json!(*calls.borrow()), step["commands"], "{step}");
-            assert_eq!(idle.read().unwrap(), idle_settings(&step["read"]), "{step}");
-        }
-    }
+fn idle_files_render_parse_and_write_natively() {
+    let scratch = tempfile::tempdir().unwrap();
+    let idle = Idle::new(scratch.path());
+    assert_eq!(idle.read().unwrap(), IdleSettings::OFF);
+
+    let saved = IdleSettings { lock_minutes: 5, screen_off_minutes: 10, sleep_minutes: 30, lock_on_suspend: true };
+    idle.write(&saved).unwrap();
+    assert_eq!(idle.read().unwrap(), saved);
+    assert_eq!(fs::read_to_string(&idle.path).unwrap(), saved.render_toml());
+
+    let bad = IdleSettings { lock_minutes: -1, ..saved };
+    assert!(idle.write(&bad).is_err());
+    let too_long = IdleSettings { sleep_minutes: idl::MAX_MINUTES + 1, ..saved };
+    assert!(idle.write(&too_long).is_err());
+    assert_eq!(idle.read().unwrap(), saved);
 }
 
 #[test]

@@ -47,7 +47,7 @@ fn keep_awake(desktop: &Rc<Desktop>) -> Rc<KeepAwake> {
 pub fn specs(shared: &Shared) -> Vec<PageSpec> {
     let desktop = &shared.desktop;
     let config_home: &Path = &desktop.dirs.config_home;
-    let idle = Rc::new(Idle::new(config_home, tools::runner()));
+    let idle = Rc::new(Idle::new(config_home));
     let (desktop_ask, desktop_withdraw) = (Rc::clone(desktop), Rc::clone(desktop));
     let (compositor, hypr) = (Rc::clone(&shared.compositor), Rc::clone(&shared.hypr));
     let display = Display::new(

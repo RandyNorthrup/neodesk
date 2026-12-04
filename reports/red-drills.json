@@ -3871,27 +3871,27 @@
     },
     "idle-screen-set-not-toggled-native": {
       "name": "idle-screen-set-not-toggled-native",
-      "claim": "the native Settings writes the same hypridle configuration as the reference",
-      "path": "crates/neodesk-shell/src/settings/system/backends/idle.rs",
+      "claim": "the native idle manager uses Hyprland's table syntax for DPMS enable rather than toggle",
+      "path": "crates/neodesk-services/src/idle.rs",
       "command": [
         "/usr/bin/cargo",
         "test",
         "-p",
-        "neodesk-shell",
+        "neodesk-services",
         "--locked",
-        "--test",
-        "settings_system_conformance"
+        "--lib",
+        "idle::tests"
       ],
-      "expected": "hypridle_files_render_parse_and_write_as_the_reference",
+      "expected": "dpms_dispatchers_use_hyprland_table_syntax",
       "baseline_exit": 0,
-      "mutated_sha256": "036114d926e116e037c037d067cfa04eb61b896b1f92baa64ca07e6c84b030ce",
+      "mutated_sha256": "c4776d72d312b06d73181f98d7afabd7c37fff342f91325fed473ae947f8e559",
       "mutated_exit": 101,
-      "observed": "hypridle_files_render_parse_and_write_as_the_reference",
+      "observed": "dpms_dispatchers_use_hyprland_table_syntax",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 16.1,
-      "source_revision": "20821c8b8d840b34b3adb694a768abf474a6735d"
+      "seconds": 216.7,
+      "source_revision": "77d98f8c8abe85a4ad6beef2687054e3222ff4dd+uncommitted"
     },
     "rehearsal-survives-a-gone-surface": {
       "name": "rehearsal-survives-a-gone-surface",
@@ -6602,6 +6602,54 @@
       "ok": true,
       "seconds": 2.8,
       "source_revision": "ce6b4fa7c7546c6a965bd8f4294f8a7142526e8d+uncommitted"
+    },
+    "idle-inhibit-blocks-timeout": {
+      "name": "idle-inhibit-blocks-timeout",
+      "claim": "an active logind idle block inhibitor prevents idle lock, screen-off and sleep actions",
+      "path": "crates/neodesk-services/src/idle.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "idle::tests"
+      ],
+      "expected": "idle_inhibitor_blocks_all_idle_timeouts",
+      "baseline_exit": 0,
+      "mutated_sha256": "2a3711be35012f8e456629d6de6f14fe678b0a71ac1881194e3d546345c32765",
+      "mutated_exit": 101,
+      "observed": "idle_inhibitor_blocks_all_idle_timeouts",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.8,
+      "source_revision": "77d98f8c8abe85a4ad6beef2687054e3222ff4dd+uncommitted"
+    },
+    "idle-suspend-locks-before-release": {
+      "name": "idle-suspend-locks-before-release",
+      "claim": "PrepareForSleep(true) requests session lock before releasing the sleep delay inhibitor",
+      "path": "crates/neodesk-services/src/idle.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "idle::tests"
+      ],
+      "expected": "prepare_for_sleep_locks_before_releasing_inhibitor_and_wakes_dpms",
+      "baseline_exit": 0,
+      "mutated_sha256": "f34643818ec3f80e35d5099705ddda9a8ec24df46edd563745ceaaff2aaf30dd",
+      "mutated_exit": 101,
+      "observed": "prepare_for_sleep_locks_before_releasing_inhibitor_and_wakes_dpms",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.1,
+      "source_revision": "77d98f8c8abe85a4ad6beef2687054e3222ff4dd+uncommitted"
     }
   }
 }

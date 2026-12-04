@@ -6,6 +6,10 @@ All notable changes to NeoDesk are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Native session idle manager (`neodesk_services::idle`, `neodesk_shell::idle::IdleManager`) replacing `hypridle`: tracks idle timeouts via Wayland `ext-idle-notify-v1`, respects `systemd-logind` `BlockInhibited` inhibitors (including `keep-awake.service`), holds a `"sleep"` `"delay"` inhibitor to lock before suspend via `PrepareForSleep` + `hyprland-lock-notify-v1`, spawns the lock screen on `Session.Lock`, drives Hyprland DPMS via Lua table dispatchers, and live-reloads `$XDG_CONFIG_HOME/neodesk/idle.toml`.
+
+### Changed
+- `Settings → Power` and `Settings → Lock & login` now read and write `$XDG_CONFIG_HOME/neodesk/idle.toml` directly instead of `~/.config/hypr/hypridle.conf` and `pkill hypridle`; `hypridle` dropped from Arch `PKGBUILD` `optdepends`.
 
 - Native Polkit Authentication Agent (replaces `hyprpolkitagent`):
   - Implemented `org.freedesktop.PolicyKit1.AuthenticationAgent` (`BeginAuthentication`, `CancelAuthentication`, automatic `RegisterAuthenticationAgent` + `polkitd` restart re-registration) and `/usr/lib/polkit-1/polkit-agent-helper-1` PAM driver (`crates/neodesk-services/src/polkit.rs` + `crates/neodesk-shell/src/polkit/`).
