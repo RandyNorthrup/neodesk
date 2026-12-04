@@ -16,6 +16,7 @@ import pytest
 from gi.repository import Gio, GLib
 
 from tests.ui import explorer_driver
+from tests.ui.explorer_driver import explorer_built
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,7 +31,8 @@ RESPONSE_OK = 0
 RESPONSE_CANCELLED = 1
 RESPONSE_OTHER = 2
 
-pytestmark = pytest.mark.skipif(not explorer_driver.binary_built(), reason="neodesk-explorer not built")
+pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("explorer_built")]
+__all__ = ["explorer_built"]
 
 
 def _session_bus(env: dict[str, str]) -> Gio.DBusConnection:
