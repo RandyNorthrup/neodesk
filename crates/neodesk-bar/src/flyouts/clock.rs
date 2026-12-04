@@ -22,6 +22,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 use neodesk_services::calendar::{CalendarEvent, CalendarStore, Reminder};
 
+use super::clock_tools::{ClockTab, ClockToolsUi, TOOLS_CSS};
 use super::frame::{self, Align, Anchor, Flyout, KeyHandler};
 use crate::theming;
 use crate::timedate::{self, TimeSource};
@@ -476,12 +477,15 @@ fn text_label(text: &str, css: &[&str], xalign: f32) -> gtk4::Label {
 fn install_css(display: &gdk::Display) {
     frame::install_css(display);
     theming::install(display, "clock", CSS, theming::APPLICATION);
+    theming::install(display, "clock-tools", TOOLS_CSS, theming::APPLICATION);
 }
 
 // The flyout ---------------------------------------------------------------------------------------------------------
 
 struct Widgets {
     panel: gtk4::Box,
+    stack: gtk4::Stack,
+    title_label: gtk4::Label,
     display: gtk4::DrawingArea,
     am: gtk4::Label,
     pm: gtk4::Label,
@@ -512,6 +516,7 @@ struct Inner {
     days: RefCell<Vec<Day>>,
     listener: Cell<Option<u64>>,
     widgets: Widgets,
+    tools: ClockToolsUi,
 }
 
 /// The clock flyout, following timedated while it is open.
@@ -525,6 +530,7 @@ impl ClockFlyout {
         let moment = now();
         let today = moment.as_ref().map_or(Day { year: 1970, month: 1, day: 1 }, Day::of);
         let widgets = build_widgets();
+        let tools = ClockToolsUi::attach(&widgets.panel, &widgets.stack, &widgets.title_label, Rc::clone(&now));
         let flyout = Self(Rc::new(Inner {
             source,
             flyout: Flyout::new(NAME, anchor, Align::Center, false),
@@ -537,6 +543,7 @@ impl ClockFlyout {
             days: RefCell::new(Vec::new()),
             listener: Cell::new(None),
             widgets,
+            tools,
             now,
         }));
         flyout.wire();
@@ -626,6 +633,7 @@ impl ClockFlyout {
         if let Some(display) = display {
             install_css(&display);
         }
+        self.0.tools.select_tab(ClockTab::Clock);
         self.render_calendar();
         self.redraw();
         let weak = self.weak();
@@ -695,7 +703,8 @@ impl ClockFlyout {
                 self.0.selected.set(today);
             }
             self.0.today.set(today);
-            self.render_calendar();
+            self.0.tools.select_tab(ClockTab::Clock);
+        self.render_calendar();
         }
     }
 
@@ -736,6 +745,7 @@ impl ClockFlyout {
         let month = self.0.year.get() * MONTHS_PER_YEAR + self.0.month.get() - 1 + delta;
         self.0.year.set(month.div_euclid(MONTHS_PER_YEAR));
         self.0.month.set(month.rem_euclid(MONTHS_PER_YEAR) + 1);
+        self.0.tools.select_tab(ClockTab::Clock);
         self.render_calendar();
     }
 
@@ -745,6 +755,7 @@ impl ClockFlyout {
         self.0.year.set(today.year);
         self.0.month.set(today.month);
         self.0.selected.set(today);
+        self.0.tools.select_tab(ClockTab::Clock);
         self.render_calendar();
     }
 
@@ -756,6 +767,7 @@ impl ClockFlyout {
             self.0.year.set(picked.year);
             self.0.month.set(picked.month);
         }
+        self.0.tools.select_tab(ClockTab::Clock);
         self.render_calendar();
     }
 
@@ -866,17 +878,20 @@ fn build_widgets() -> Widgets {
     panel.add_css_class("panel"); // the shared glass style
     let header = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).build();
     header.add_css_class("header-bar");
-    let title = text_label("Clock & Calendar", &["title"], 0.0);
-    title.set_hexpand(true);
+    let title_label = text_label("Clock & Calendar", &["title"], 0.0);
+    title_label.set_hexpand(true);
     let settings_button = gtk4::Button::from_icon_name("emblem-system-symbolic");
     settings_button.add_css_class("icon-button");
     settings_button.set_tooltip_text(Some("Open Date & time settings"));
     settings_button.update_property(&[gtk4::accessible::Property::Label("Open Date & time settings")]);
-    header.append(&title);
+    header.append(&title_label);
     header.append(&settings_button);
     panel.append(&header);
-    let Face { display, am, pm, date_label, zone_label } = build_face(&panel);
-    let Calendar { month_label, today_button, prev_button, next_button, day_buttons } = build_calendar(&panel);
+
+    let stack = gtk4::Stack::builder().vhomogeneous(false).hhomogeneous(true).build();
+    let clock_page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    let Face { display, am, pm, date_label, zone_label } = build_face(&clock_page);
+    let Calendar { month_label, today_button, prev_button, next_button, day_buttons } = build_calendar(&clock_page);
     let agenda_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
     agenda_box.add_css_class("agenda-box");
     agenda_box.set_visible(false);
@@ -884,9 +899,14 @@ fn build_widgets() -> Widgets {
     let agenda_list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
     agenda_box.append(&agenda_heading);
     agenda_box.append(&agenda_list);
-    panel.append(&agenda_box);
+    clock_page.append(&agenda_box);
+    stack.add_named(&clock_page, Some(ClockTab::Clock.stack_name()));
+    panel.append(&stack);
+
     Widgets {
         panel,
+        stack,
+        title_label,
         display,
         am,
         pm,

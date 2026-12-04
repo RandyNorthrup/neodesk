@@ -3370,6 +3370,41 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "udisks::tests"),
         r"nul_bytes_and_sizes_format_cleanly",
     ),
+    # Phase 4D: Clock flyout Timers & Alarms
+    Drill(
+        "timers-countdown-rings-at-zero",
+        "Clock flyout countdown timer stops running and enters ringing state at zero",
+        "crates/neodesk-services/src/timers.rs",
+        (
+            "            if timer.remaining_secs == 0 {\n"
+            "                timer.running = false;\n"
+            "                timer.ringing = true;"
+        ),
+        (
+            "            if timer.remaining_secs == 0 {\n"
+            "                timer.running = false;\n"
+            "                timer.ringing = false;"
+        ),
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "timers::tests"),
+        r"timer_counts_down_rings_and_resets",
+    ),
+    Drill(
+        "alarms-deduplicate-same-minute",
+        "Clock flyout alarms fire at most once per minute instead of repeating every second",
+        "crates/neodesk-services/src/timers.rs",
+        (
+            "            if self.last_fired_minute.get(&alarm.id) == Some(&epoch_minute) {\n"
+            "                continue;\n"
+            "            }"
+        ),
+        (
+            "            if false && self.last_fired_minute.get(&alarm.id) == Some(&epoch_minute) {\n"
+            "                continue;\n"
+            "            }"
+        ),
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "timers::tests"),
+        r"alarm_schedule_matches_weekdays_snoozes_and_deduplicates_minute",
+    ),
     # Phase 2A: Native xdg-desktop-portal FileChooser backend hosted by neodesk-explorer
     Drill(
         "portal-file-chooser-tuple-signature",

@@ -7088,6 +7088,54 @@
       "ok": true,
       "seconds": 14.0,
       "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "timers-countdown-rings-at-zero": {
+      "name": "timers-countdown-rings-at-zero",
+      "claim": "Clock flyout countdown timer stops running and enters ringing state at zero",
+      "path": "crates/neodesk-services/src/timers.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "timers::tests"
+      ],
+      "expected": "timer_counts_down_rings_and_resets",
+      "baseline_exit": 0,
+      "mutated_sha256": "7dbacade4e03098d173e505e8e6e52f9a49e0950e40ec1941f56ba531cf9e82b",
+      "mutated_exit": 101,
+      "observed": "timer_counts_down_rings_and_resets",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 12.5,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "alarms-deduplicate-same-minute": {
+      "name": "alarms-deduplicate-same-minute",
+      "claim": "Clock flyout alarms fire at most once per minute instead of repeating every second",
+      "path": "crates/neodesk-services/src/timers.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "timers::tests"
+      ],
+      "expected": "alarm_schedule_matches_weekdays_snoozes_and_deduplicates_minute",
+      "baseline_exit": 0,
+      "mutated_sha256": "106b940faa82e410f21dd29aa56b12357cef36b8ae462d822d2072fee9e2dded",
+      "mutated_exit": 101,
+      "observed": "alarm_schedule_matches_weekdays_snoozes_and_deduplicates_minute",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.5,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
     }
   }
 }

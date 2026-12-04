@@ -24,3 +24,4 @@ pub mod power_actions;
 pub mod qr;
 pub mod theming;
 pub mod udisks;
+pub mod timers;
