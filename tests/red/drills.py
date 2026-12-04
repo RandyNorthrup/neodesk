@@ -3324,6 +3324,33 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-lock", "--locked", "--lib", "fprint::tests"),
         r"t2_sep_locked_parser_reads_latest_status_first",
     ),
+    # Phase 4A: Native Loopback PKCE OAuth 2.0 (Google & Microsoft Calendar/Reminders)
+    Drill(
+        "oauth-pkce-s256-challenge-valid",
+        "OAuth PKCE S256 challenge hashes verifier with SHA-256 and encodes URL-safe base64 without padding",
+        "crates/neodesk-services/src/calendar/oauth.rs",
+        "    base64url_encode(&sha256_bytes(verifier.as_bytes()))",
+        "    verifier.to_owned()",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::oauth::tests"),
+        r"pkce_s256_matches_rfc7636_appendix_b_vector",
+    ),
+    Drill(
+        "oauth-rejects-csrf-state-mismatch",
+        "OAuth loopback callback rejects requests with a mismatched CSRF state token",
+        "crates/neodesk-services/src/calendar/oauth.rs",
+        (
+            "    if !constant_time_eq(received_state.as_bytes(), expected_state.as_bytes()) {\n"
+            '        return Err(CalendarError::new("OAuth callback CSRF state mismatch"));\n'
+            "    }"
+        ),
+        (
+            "    if false && !constant_time_eq(received_state.as_bytes(), expected_state.as_bytes()) {\n"
+            '        return Err(CalendarError::new("OAuth callback CSRF state mismatch"));\n'
+            "    }"
+        ),
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::oauth::tests"),
+        r"callback_parser_verifies_csrf_state_and_rejects_mismatch",
+    ),
     # Phase 2A: Native xdg-desktop-portal FileChooser backend hosted by neodesk-explorer
     Drill(
         "portal-file-chooser-tuple-signature",

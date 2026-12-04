@@ -6920,6 +6920,54 @@
       "ok": true,
       "seconds": 12.5,
       "source_revision": "44e7eb5cee4b5c63e2c89b67ac04f30a8f2106e2+uncommitted"
+    },
+    "oauth-pkce-s256-challenge-valid": {
+      "name": "oauth-pkce-s256-challenge-valid",
+      "claim": "OAuth PKCE S256 challenge hashes verifier with SHA-256 and encodes URL-safe base64 without padding",
+      "path": "crates/neodesk-services/src/calendar/oauth.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "calendar::oauth::tests"
+      ],
+      "expected": "pkce_s256_matches_rfc7636_appendix_b_vector",
+      "baseline_exit": 0,
+      "mutated_sha256": "f49b7804b15eb10ed3ae5dd951907bf46d7afc34cfaca4878f5a5d669cb804ea",
+      "mutated_exit": 101,
+      "observed": "pkce_s256_matches_rfc7636_appendix_b_vector",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 13.7,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "oauth-rejects-csrf-state-mismatch": {
+      "name": "oauth-rejects-csrf-state-mismatch",
+      "claim": "OAuth loopback callback rejects requests with a mismatched CSRF state token",
+      "path": "crates/neodesk-services/src/calendar/oauth.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "calendar::oauth::tests"
+      ],
+      "expected": "callback_parser_verifies_csrf_state_and_rejects_mismatch",
+      "baseline_exit": 0,
+      "mutated_sha256": "867419abc52d2bc98bf71861a76040b936538be6596e95c5dfdb986f5ddfad8c",
+      "mutated_exit": 101,
+      "observed": "callback_parser_verifies_csrf_state_and_rejects_mismatch",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.4,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
     }
   }
 }
