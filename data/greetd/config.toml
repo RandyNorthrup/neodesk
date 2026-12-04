@@ -1,0 +1,7 @@
+# NeoDesk greetd configuration (copy to /etc/greetd/config.toml and enable greetd.service).
+[terminal]
+vt = 1
+
+[default_session]
+command = "cage -s -- /usr/bin/neodesk-greeter"
+user = "greeter"

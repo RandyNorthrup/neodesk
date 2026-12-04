@@ -3482,6 +3482,34 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "colour_picker::model::tests"),
         r"sample_pixel_decodes_bgra_scales_and_clamps",
     ),
+    # Phase 5: Native Wayland greetd Login Greeter (neodesk-greeter)
+    Drill(
+        "greeter-ipc-rejects-oversized-frame",
+        "neodesk-greeter rejects greetd IPC frames larger than MAX_FRAME_BYTES",
+        "crates/neodesk-greeter/src/protocol.rs",
+        "    if len == 0 || len > MAX_FRAME_BYTES {",
+        "    if false {",
+        (CARGO, "test", "-p", "neodesk-greeter", "--locked", "--bin", "neodesk-greeter", "protocol::tests"),
+        r"greetd_ipc_rejects_oversized_frame",
+    ),
+    Drill(
+        "greeter-sessions-skip-hidden-prioritize-hyprland",
+        "neodesk-greeter skips Hidden=true desktop sessions and puts Hyprland first",
+        "crates/neodesk-greeter/src/sessions.rs",
+        "    if hidden {\n        return None;\n    }",
+        "    if false && hidden {\n        return None;\n    }",
+        (CARGO, "test", "-p", "neodesk-greeter", "--locked", "--bin", "neodesk-greeter", "sessions::tests"),
+        r"sessions_skip_hidden_and_prioritize_hyprland",
+    ),
+    Drill(
+        "greeter-passwd-skips-system-accounts",
+        "neodesk-greeter filters out system/nologin accounts from the user picker",
+        "crates/neodesk-greeter/src/sessions.rs",
+        "        if uid < MIN_HUMAN_UID || uid == NOBODY_UID {",
+        "        if false {",
+        (CARGO, "test", "-p", "neodesk-greeter", "--locked", "--bin", "neodesk-greeter", "sessions::tests"),
+        r"passwd_skips_system_and_nologin_accounts",
+    ),
 ]
 
 

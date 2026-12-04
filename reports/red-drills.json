@@ -7160,6 +7160,81 @@
       "ok": true,
       "seconds": 8.5,
       "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "greeter-ipc-rejects-oversized-frame": {
+      "name": "greeter-ipc-rejects-oversized-frame",
+      "claim": "neodesk-greeter rejects greetd IPC frames larger than MAX_FRAME_BYTES",
+      "path": "crates/neodesk-greeter/src/protocol.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-greeter",
+        "--locked",
+        "--bin",
+        "neodesk-greeter",
+        "protocol::tests"
+      ],
+      "expected": "greetd_ipc_rejects_oversized_frame",
+      "baseline_exit": 0,
+      "mutated_sha256": "166df7bbdd055ab235646af92928c04fb874bad55071f12210ecb11564984586",
+      "mutated_exit": 101,
+      "observed": "greetd_ipc_rejects_oversized_frame",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 133.1,
+      "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
+    },
+    "greeter-sessions-skip-hidden-prioritize-hyprland": {
+      "name": "greeter-sessions-skip-hidden-prioritize-hyprland",
+      "claim": "neodesk-greeter skips Hidden=true desktop sessions and puts Hyprland first",
+      "path": "crates/neodesk-greeter/src/sessions.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-greeter",
+        "--locked",
+        "--bin",
+        "neodesk-greeter",
+        "sessions::tests"
+      ],
+      "expected": "sessions_skip_hidden_and_prioritize_hyprland",
+      "baseline_exit": 0,
+      "mutated_sha256": "dcbe915b0f8398e74e9269165ce0977364d44fb61717786d62b3b110be3f2d75",
+      "mutated_exit": 101,
+      "observed": "sessions_skip_hidden_and_prioritize_hyprland",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.5,
+      "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
+    },
+    "greeter-passwd-skips-system-accounts": {
+      "name": "greeter-passwd-skips-system-accounts",
+      "claim": "neodesk-greeter filters out system/nologin accounts from the user picker",
+      "path": "crates/neodesk-greeter/src/sessions.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-greeter",
+        "--locked",
+        "--bin",
+        "neodesk-greeter",
+        "sessions::tests"
+      ],
+      "expected": "passwd_skips_system_and_nologin_accounts",
+      "baseline_exit": 0,
+      "mutated_sha256": "999f1297f1952cbf03c8011a7ec0bdb3e51a2f3aef6ea236ac7237eed83d785d",
+      "mutated_exit": 101,
+      "observed": "passwd_skips_system_and_nologin_accounts",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.5,
+      "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
     }
   }
 }

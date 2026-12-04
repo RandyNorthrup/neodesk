@@ -17,7 +17,7 @@ license=('MIT')
 depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'libglvnd' 'python-tomli-w' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam')
-backup=('etc/pam.d/neodesk-lock')
+backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml')
 optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links'
             'networkmanager: the Network page' 'bluez: the Bluetooth page'
             'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)'
@@ -60,6 +60,10 @@ package() {
 	# Isolated native Wayland lock screen (ext-session-lock-v1 + PAM + fprintd).
 	install -Dm755 target/release/neodesk-lock "$pkgdir/usr/bin/neodesk-lock"
 	install -Dm644 data/pam/neodesk-lock "$pkgdir/etc/pam.d/neodesk-lock"
+	# Native Wayland greetd login greeter (replaces SDDM).
+	install -Dm755 target/release/neodesk-greeter "$pkgdir/usr/bin/neodesk-greeter"
+	install -Dm644 data/greetd/config.toml "$pkgdir/usr/share/neodesk/greetd.toml"
+	install -Dm644 data/greetd/greeter.toml "$pkgdir/etc/neodesk/greeter.toml"
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"
