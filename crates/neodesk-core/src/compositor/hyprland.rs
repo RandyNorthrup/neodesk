@@ -444,6 +444,12 @@ impl Backend for Hyprland {
     fn restore_window(&self, window: &Window) -> Result<(), CompositorError> {
         self.restore(&window.address)
     }
+
+    fn close_window(&self, window: &Window) -> Result<(), CompositorError> {
+        Self::checked(&window.address)?;
+        let dispatch = format!("hl.dsp.window.close({{ window = \"address:{}\" }})", window.address);
+        self.expect_ok(&["dispatch", &dispatch], "Hyprland did not close the window")
+    }
 }
 
 #[cfg(test)]
@@ -620,5 +626,24 @@ mod tests {
             Err(CompositorError("hyprctl -c echo '  said  '; exit 1 failed: said".to_owned()))
         );
         assert_eq!(run_hyprctl_with("echo", signature, &args(&["-j", "x"])), Ok("-j x\n".to_owned()));
+    }
+
+    #[test]
+    fn close_window_dispatches_close_and_rejects_bad_addresses() {
+        let (hypr, calls) = recording(vec![("dispatch", "ok")]);
+        let win = |address: &str| Window {
+            address: address.to_owned(),
+            stable_id: String::new(),
+            wm_class: String::new(),
+            initial_class: String::new(),
+            title: String::new(),
+            workspace: "1".to_owned(),
+        };
+        assert!(hypr.close_window(&win(ADDRESS)).is_ok());
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![args(&["dispatch", &format!("hl.dsp.window.close({{ window = \"address:{ADDRESS}\" }})")])]
+        );
+        assert!(hypr.close_window(&win("not-an-address")).is_err());
     }
 }

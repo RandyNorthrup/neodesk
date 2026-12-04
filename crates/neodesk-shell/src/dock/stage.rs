@@ -37,6 +37,8 @@ mod imp {
     pub struct Stage {
         pub places: RefCell<Vec<(gtk::Widget, Place)>>,
         pub frame: Cell<(i32, i32)>,
+        pub centre_frozen: Cell<bool>,
+        pub centre_size: Cell<Option<(i32, i32, i32, i32)>>,
     }
 
     #[glib::object_subclass]
@@ -75,15 +77,25 @@ mod imp {
                     }
                     Place::Fill => child.allocate(width, height, -1, None),
                     Place::Centre => {
-                        let (minimum, natural) = child.preferred_size();
-                        let w = minimum.width().max(width.min(natural.width()));
-                        let h = minimum.height().max(height.min(natural.height()));
+                        let (w, h) = match self.centre_size.get() {
+                            Some((sw, sh, cw, ch)) if self.centre_frozen.get() && sw == width && sh == height => {
+                                (cw, ch)
+                            }
+                            _ => {
+                                let (minimum, natural) = child.preferred_size();
+                                let cw = minimum.width().max(width.min(natural.width()));
+                                let ch = minimum.height().max(height.min(natural.height()));
+                                self.centre_size.set(Some((width, height, cw, ch)));
+                                (cw, ch)
+                            }
+                        };
                         let (x, y) = (width / 2 - w / 2, height / 2 - h / 2);
                         #[allow(clippy::cast_precision_loss)] // whole pixels
                         let at = gtk::gsk::Transform::new().translate(&gtk::graphene::Point::new(x as f32, y as f32));
                         child.allocate(w, h, -1, Some(at));
                     }
                     Place::Rect(x, y, w, h) => {
+                        let _ = child.preferred_size();
                         #[allow(clippy::cast_possible_truncation)] // pixel positions
                         let at = gtk::gsk::Transform::new()
                             .translate(&gtk::graphene::Point::new((*x + ox) as f32, (*y + oy) as f32));
@@ -174,5 +186,89 @@ impl Stage {
     /// Draw `child` just below `sibling` from now on (the drawing order is the children's order).
     pub fn raise_below(&self, child: &impl IsA<gtk::Widget>, sibling: &impl IsA<gtk::Widget>) {
         child.insert_before(self, Some(sibling));
+    }
+
+    /// Reuse the last measured size for [`Place::Centre`] during a morph transition so 60 fps frames do not
+    /// re-measure the All applications sheet on every tick.
+    pub fn freeze_centre_measure(&self, frozen: bool) {
+        self.imp().centre_frozen.set(frozen);
+        if !frozen {
+            self.imp().centre_size.set(None);
+        }
+    }
+}
+
+mod scaled_imp {
+    use std::cell::{Cell, RefCell};
+
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct ScaledFace {
+        pub child: RefCell<Option<gtk::Widget>>,
+        pub base: Cell<f64>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for ScaledFace {
+        const NAME: &'static str = "NeoDeskScaledFace";
+        type Type = super::ScaledFace;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for ScaledFace {
+        fn dispose(&self) {
+            if let Some(child) = self.child.take() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for ScaledFace {
+        fn measure(&self, _orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            (0, 0, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
+            let Some(child) = self.child.borrow().clone() else { return };
+            if !child.should_layout() {
+                return;
+            }
+            let _ = child.preferred_size();
+            let base = self.base.get().max(1.0);
+            #[allow(clippy::cast_possible_truncation)] // whole pixel base size
+            let base_i = base.round().max(1.0) as i32;
+            if width == base_i && height == base_i {
+                child.allocate(base_i, base_i, -1, None);
+            } else {
+                #[allow(clippy::cast_possible_truncation)] // GPU scale factors
+                let (sx, sy) = ((f64::from(width) / base) as f32, (f64::from(height) / base) as f32);
+                let transform = gtk::gsk::Transform::new().scale(sx, sy);
+                child.allocate(base_i, base_i, -1, Some(transform));
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// Scales a dock tile's inner icon and badge to fill the button's allocated size without applying a GSK scale
+    /// transform to the outer `.neodesk-glass` button (avoiding Hyprland's rectangular blur halo on scaled glass).
+    pub struct ScaledFace(ObjectSubclass<scaled_imp::ScaledFace>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl ScaledFace {
+    /// Wrap `child` laid out at `base_size` logical pixels and scale it smoothly to whatever size this widget gets.
+    #[must_use]
+    pub fn new(child: &impl IsA<gtk::Widget>, base_size: f64) -> Self {
+        let widget: Self = glib::Object::new();
+        widget.set_hexpand(true);
+        widget.set_vexpand(true);
+        widget.imp().base.set(base_size.max(1.0));
+        child.set_parent(&widget);
+        widget.imp().child.replace(Some(child.clone().upcast()));
+        widget
     }
 }

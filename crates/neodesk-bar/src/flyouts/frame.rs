@@ -1397,8 +1397,14 @@ impl Menu {
     }
 
     fn footer(&self, panel: &gtk4::Box, actions: &[FooterAction]) {
-        let bar = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).homogeneous(true).build();
+        let bar = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).hexpand(true).build();
         bar.add_css_class("footer-bar");
+        let row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(12)
+            .halign(gtk4::Align::Center)
+            .hexpand(true)
+            .build();
         for item in actions {
             let icon = gtk4::DrawingArea::builder()
                 .content_width(20)
@@ -1410,7 +1416,12 @@ impl Menu {
             icon.set_draw_func(move |_, cr, width, height| {
                 draw_footer_icon(cr, f64::from(width), f64::from(height), glyph);
             });
-            let btn = gtk4::Button::builder().child(&icon).build();
+            let btn = gtk4::Button::builder()
+                .child(&icon)
+                .hexpand(false)
+                .halign(gtk4::Align::Center)
+                .valign(gtk4::Align::Center)
+                .build();
             btn.add_css_class("footer-action");
             btn.set_tooltip_text(Some(item.tooltip));
             btn.update_property(&[gtk4::accessible::Property::Label(item.name)]);
@@ -1421,8 +1432,9 @@ impl Menu {
                     inner.flyout.close(Some(Rc::clone(&act)));
                 }
             });
-            bar.append(&btn);
+            row.append(&btn);
         }
+        bar.append(&row);
         panel.append(&bar);
     }
 

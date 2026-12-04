@@ -129,6 +129,7 @@
     backlight, disable touchpad while typing, gestures, acceleration profile, keyboard shortcuts editor.
   - **Date & time** — Basic: time zone, automatic time, 12/24-hour clock. Advanced: time servers, manual date and time
     when automatic is off, first day of week, date format.
+  - **Printers & scanners** (CUPS), **Users & local accounts**, **Accessibility** (Orca, WCAG AAA high contrast, text scale/magnifier, sticky/slow/bounce keys), and **System updates** (`pacman` + AUR pending updates & optional bar badge) — added 2026-12-03.
   - **Search & privacy** — Basic: web suggestions on/off (states that typed text goes to Google), browser history on
     /off. Advanced: indexed folders and exclusions, browsers to read, clear launcher usage history, rebuild the index.
   - **Apps** — a submenu with two pages:
@@ -233,8 +234,7 @@
 - Checksum, signature, SBOM, provenance, and offline-verification requirements: SHA-256 checksums for every release
   artifact; GitHub artifact attestation (provenance); SBOM attached to releases; verifiable with `sha256sum` offline
   and `gh attestation verify` online.
-- Telemetry, crash reporting, update checks, and opt-out behavior: none. No update checks; updates come from the
-  package manager.
+- Telemetry, crash reporting, update checks, and opt-out behavior: zero telemetry or crash reporting. Local system update checking (`pacman` + optional AUR helper) is supported in Settings → System updates with an optional bar badge (owner, 2026-12-03).
 
 ## Data, security, privacy, and compliance
 
@@ -395,6 +395,7 @@
 | Bar flyouts & Settings split | Confirmed | Every bar flyout gets a Settings gear button opening its Settings page; Wi-Fi & Bluetooth flyouts get on/off switches; Volume flyout gets clickable mute icons next to Output/Input that snap the slider to 0 on mute and restore prior level on unmute; Power flyout gets Lock/Log out/Restart/Shut down; Wi-Fi flyout prompts before disconnecting (password + auto-connect default on + interface picker), supports multiple Wi-Fi adapters & a default Wi-Fi interface, sorts recent networks to the top, supports monitor mode via `neodesk-helper` where hardware supports it, and shows the current Wi-Fi password in a centred frosted-glass overlay; heavy management moves to Settings (incl. Bar & Screenshots pages) | Owner, 2026-12-02 | Owner | — | none |
 | Calendar & Reminders sync | Confirmed | Link Apple (iCloud CalDAV), Google, and Microsoft accounts in Settings (tokens stored in the system login keyring) to sync calendars and reminders into the Clock/Calendar flyout | Owner, 2026-12-02 | Owner | — | none |
 | Task Manager | Confirmed | Built-in Task Manager as a centred frosted-glass overlay (Windows Task Manager feature set: Processes, Performance live graphs/charts, Startup apps, Users, Details, Services via `neodesk-helper`); once built and certified, bind to `Super+S` and remove `btop` from the device (and remove `thunar` once File Explorer is certified) | Owner, 2026-12-02 | Owner | — | none |
+| Zero-fallback full OS desktop & mini-apps | Confirmed | Complete zero-fallback replacement of all remaining desktop daemons (`mako`, `hyprpolkitagent`, `hypridle`, `hyprlock`, `hyprsunset`, `sddm` via `greetd` + native `neodesk-greeter`) plus `xdg-desktop-portal-neodesk` FileChooser, OAuth loopback PKCE sign-in for Calendar/Reminders, UDisks2 removable media UX, Printers/Users/Accessibility/System Updates Settings pages, First-Run Setup Wizard, full Python removal, and three focused native mini-apps: Apple Notes-style Notes app, Windows 11-style Calculator app, and Timers & Alarms as Fluent UI icon tabs in the Clock flyout (PDF/media viewers explicitly kept external: Chrome/VLC/Papers). Clipboard History binds to `Super+Shift+V` (no float keybind). Bar volume item is icon-only (no percent text on bar); Power flyout icon buttons fit their icon width; Dock tiles have a right-click context menu (Open, Pin/Unpin, Close/Quit). | Owner, 2026-12-03 | Owner | — | expands roadmap through v1.0 |
 | Exact dependency versions | Open (non-blocking) | Verified and pinned in PLAN.md before install | Compatibility check step | Agent | before scaffold | Blocks install only |
 
 ## Readiness confirmation

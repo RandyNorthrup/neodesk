@@ -13,13 +13,12 @@ use std::time::Duration;
 
 use gio::prelude::*;
 use gtk::prelude::*;
-use neodesk_core::config::{self, Value};
 use neodesk_core::desktop_entries::App;
 use neodesk_core::paths::XdgDirs;
 
 use super::model::{self, ALL, Sort};
 use crate::apps::Apps;
-use crate::dock::pins::Roles;
+use crate::dock::pins::{self, Roles};
 use crate::packages::{self, PackageInfo, UninstallError};
 use crate::state::{self, FAVORITES_FILE, Favorites, USAGE_FILE, Usage};
 use crate::ui::warmup::Step;
@@ -62,22 +61,21 @@ pub struct Env {
     pub close: Rc<dyn Fn()>,
 }
 
-/// An app's fields and its icon's text, by value.
-type TileKey = (String, String, String, String, Vec<String>, String, Vec<String>, String, Option<String>);
-
-/// `app` by value: a tile (and the click and menu it holds) can be kept for an app that compares equal.
-fn tile_key(app: &App) -> TileKey {
-    (
-        app.id.clone(),
-        app.name.clone(),
-        app.generic.clone(),
-        app.description.clone(),
-        app.keywords.clone(),
-        app.executable.clone(),
-        app.categories.clone(),
-        app.filename.clone(),
-        app.icon.as_ref().and_then(IconExt::to_string).map(|s| s.to_string()),
-    )
+/// Whether two apps render identically as a tile, without allocating.
+fn same_app(a: &App, b: &App) -> bool {
+    a.id == b.id
+        && a.name == b.name
+        && a.generic == b.generic
+        && a.description == b.description
+        && a.keywords == b.keywords
+        && a.executable == b.executable
+        && a.categories == b.categories
+        && a.filename == b.filename
+        && match (&a.icon, &b.icon) {
+            (Some(x), Some(y)) => x.equal(Some(y)),
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 /// One side of the card: the same controls, showing all apps or only favourites.
@@ -104,6 +102,7 @@ struct Inner {
     usage: RefCell<Usage>,
     apps: RefCell<Vec<App>>,
     apps_stale: Cell<bool>,
+    back_stale: Cell<bool>,
     packages: RefCell<HashMap<String, PackageInfo>>,
     catalogued: RefCell<Option<Vec<String>>>,
     query: RefCell<String>,
@@ -138,6 +137,7 @@ impl AllApps {
             usage: RefCell::new(Usage::new(state_dir.join(USAGE_FILE))),
             apps: RefCell::new(Vec::new()),
             apps_stale: Cell::new(true),
+            back_stale: Cell::new(false),
             packages: RefCell::new(HashMap::new()),
             catalogued: RefCell::new(None),
             query: RefCell::new(String::new()),
@@ -320,13 +320,21 @@ impl AllApps {
 
     /// Get ready to show: the current app list, an empty search, the front of the card, `reduced_motion` flips.
     pub fn prepare_to_open(&self, reduced_motion: bool) {
+        let mut dirty = false;
         if self.inner.apps_stale.get() {
             self.read_apps();
+            dirty = true;
             crate::trace::mark("all-apps: apps read (they had changed)");
         }
-        self.inner.query.replace(String::new());
+        if !self.inner.query.borrow().is_empty() {
+            self.inner.query.replace(String::new());
+            dirty = true;
+        }
         for face in &self.inner.faces {
-            face.search.set_text(""); // last time's search would otherwise filter the new list
+            if !face.search.text().is_empty() {
+                face.search.set_text(""); // last time's search would otherwise filter the new list
+                dirty = true;
+            }
         }
         crate::trace::mark("all-apps: searches emptied");
         let card = &self.inner.card;
@@ -335,7 +343,13 @@ impl AllApps {
             card.flip();
         }
         card.set_reduced_motion(reduced_motion);
-        self.refresh();
+        if dirty {
+            self.inner.back_stale.set(true);
+        }
+        let changed = self.sync(FRONT);
+        if changed || self.inner.faces[FRONT].scroller.max_content_height() <= 0 {
+            self.fit_rows();
+        }
         crate::trace::mark("all-apps: grids refreshed");
     }
 
@@ -369,10 +383,14 @@ impl AllApps {
     }
 
     fn refresh(&self) {
+        let mut changed = false;
         for index in [FRONT, BACK] {
-            self.sync(index);
+            changed |= self.sync(index);
         }
-        self.fit_rows();
+        self.inner.back_stale.set(false);
+        if changed || self.inner.faces[FRONT].scroller.max_content_height() <= 0 {
+            self.fit_rows();
+        }
     }
 
     /// Make both faces' grids [`GRID_ROWS`] whole rows tall, as tall as the tiles are now (the text size sets that).
@@ -397,6 +415,12 @@ impl AllApps {
 
     fn flip(&self) {
         let target = if self.inner.card.showing_back() { FRONT } else { BACK };
+        if target == BACK && self.inner.back_stale.replace(false) {
+            let changed = self.sync(BACK);
+            if changed || self.inner.faces[BACK].scroller.max_content_height() <= 0 {
+                self.fit_rows();
+            }
+        }
         self.inner.card.flip();
         let weak = self.weak();
         let delay = Duration::from_secs_f64(flip::HALF_TURN_MS / 1000.0);
@@ -430,7 +454,7 @@ impl AllApps {
         }
     }
 
-    fn sync(&self, index: usize) {
+    fn sync(&self, index: usize) -> bool {
         let inner = &self.inner;
         let face = &inner.faces[index];
         let query = inner.query.borrow().clone();
@@ -453,12 +477,12 @@ impl AllApps {
         let shown = model::visible(&apps, &query, &category, face.favorites_only, &|id| favorites.contains(id))
             .unwrap_or_default();
         let ordered = model::ordered(&shown, inner.sort.get(), &inner.usage.borrow(), &inner.packages.borrow());
-        let keys: Vec<_> = ordered.iter().map(|a| tile_key(a)).collect();
-        let same = keys == face.tiles.borrow().iter().map(|(_, a)| tile_key(a)).collect::<Vec<_>>();
+        let same = {
+            let current = face.tiles.borrow();
+            ordered.len() == current.len() && ordered.iter().zip(current.iter()).all(|(a, (_, b))| same_app(a, b))
+        };
         if same {
             // the same tiles in the same order: keep them (rebuilding ~100 tiles on every open blocked the host)
-            let kept: Vec<gtk::Button> = face.tiles.borrow().iter().map(|(t, _)| t.clone()).collect();
-            face.tiles.replace(kept.into_iter().zip(ordered.iter().map(|a| (*a).clone())).collect());
         } else {
             while let Some(child) = face.grid.first_child() {
                 face.grid.remove(&child);
@@ -480,6 +504,7 @@ impl AllApps {
         }
         drop(favorites);
         self.show_empty(index, shown.is_empty());
+        !same
     }
 
     fn show_empty(&self, index: usize, nothing: bool) {
@@ -524,22 +549,11 @@ impl AllApps {
     }
 
     fn pinned(&self) -> Option<Vec<String>> {
-        match config::load(&self.inner.env.dirs.config_file()) {
-            Ok(loaded) => Some(loaded.dock.pinned),
-            Err(err) => {
-                glib::g_warning!("neodesk-shell", "the pins cannot be read: {err}");
-                None
-            }
-        }
+        pins::read_pinned(&self.inner.env.dirs)
     }
 
     fn set_pinned(&self, pinned: Vec<String>) {
-        let path = self.inner.env.dirs.config_file();
-        let saved = config::load(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|c| c.with_value("dock", "pinned", &Value::List(pinned.clone())).map_err(|e| e.to_string()))
-            .and_then(|c| config::write(&c, &path).map_err(|e| config::strerror(&e)));
-        match saved {
+        match pins::write_pinned(&self.inner.env.dirs, &pinned) {
             Ok(()) => (self.inner.env.on_pins_changed)(pinned),
             Err(err) => glib::g_warning!("neodesk-shell", "the pins could not be saved: {err}"),
         }

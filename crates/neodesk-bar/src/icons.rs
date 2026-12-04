@@ -459,20 +459,20 @@ pub fn battery(state: Option<&BatteryState>) -> Shown {
     }
 }
 
-/// The volume item: "40%" and the speaker, its waves by level; muted, the slash and the percentage dimmed.
+/// The volume item: the speaker icon only (its waves by level, or a slash when muted; no percentage text on the bar).
 #[must_use]
 pub fn volume(state: Option<&VolumeState>) -> Shown {
     match state {
         None => Shown {
             glyph: Glyph::Volume { percent: 0, muted: true },
             percent: String::new(),
-            dim_percent: true,
+            dim_percent: false,
             spoken: "Volume muted".to_owned(),
         },
         Some(state) => Shown {
             glyph: Glyph::Volume { percent: state.percent, muted: state.muted },
-            percent: format!("{}%", state.percent),
-            dim_percent: state.muted,
+            percent: String::new(),
+            dim_percent: false,
             spoken: format!("Volume {} %{}", state.percent, if state.muted { ", muted" } else { "" }),
         },
     }
@@ -539,10 +539,15 @@ mod tests {
     }
 
     #[test]
-    fn a_muted_volume_dims_its_percentage() {
-        let shown = volume(Some(&VolumeState { percent: 40, muted: true }));
-        assert!(shown.dim_percent);
-        assert_eq!(shown.spoken, "Volume 40 %, muted");
+    fn volume_is_icon_only_and_speaks_its_state() {
+        let active = volume(Some(&VolumeState { percent: 65, muted: false }));
+        assert_eq!(active.percent, "");
+        assert_eq!(active.glyph, Glyph::Volume { percent: 65, muted: false });
+        assert_eq!(active.spoken, "Volume 65 %");
+        let muted = volume(Some(&VolumeState { percent: 40, muted: true }));
+        assert_eq!(muted.percent, "");
+        assert_eq!(muted.glyph, Glyph::Volume { percent: 40, muted: true });
+        assert_eq!(muted.spoken, "Volume 40 %, muted");
         assert_eq!(volume(None).spoken, "Volume muted");
     }
 
