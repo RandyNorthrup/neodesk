@@ -69,6 +69,11 @@ package() {
 	install -Dm644 data/systemd/neodesk-explorer.service "$pkgdir/usr/lib/systemd/user/neodesk-explorer.service"
 	install -Dm644 data/applications/org.neodesk.FileExplorer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.FileExplorer.desktop"
+	# Native xdg-desktop-portal FileChooser backend hosted by the resident neodesk-explorer process.
+	install -Dm644 data/portals/neodesk.portal \
+		"$pkgdir/usr/share/xdg-desktop-portal/portals/neodesk.portal"
+	install -Dm644 data/dbus/org.freedesktop.impl.portal.desktop.neodesk.service \
+		"$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.neodesk.service"
 	# Its own icons (ThemedIcons, Fluent glyphs), found beside the program (crates/neodesk-explorer/src/icons.rs).
 	find crates/neodesk-explorer/icons/hicolor -name '*.svg' -exec \
 		install -Dm644 -t "$pkgdir/usr/share/neodesk/explorer/icons/hicolor/scalable/actions" {} +

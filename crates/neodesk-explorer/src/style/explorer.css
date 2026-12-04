@@ -2038,3 +2038,31 @@ window.explorer switch.explorer-layout-switch > image {
   background: var(--MenuFlyoutItemBackgroundPointerOver);
   color: var(--MenuFlyoutItemForegroundPointerOver);
 }
+
+/* Native xdg-desktop-portal FileChooser dialog hosted by neodesk-explorer. */
+.explorer-chooser-header {
+  padding: 6px 8px;
+}
+
+.explorer-chooser-footer {
+  padding: 10px 14px 12px 14px;
+  border-top: 1px solid var(--CardStrokeColorDefaultBrush);
+  background: var(--LayerFillColorDefaultBrush);
+}
+
+.explorer-chooser-label {
+  color: var(--TextFillColorSecondaryBrush);
+  font-size: var(--BodyTextBlockFontSize-scaled);
+}
+
+.explorer-chooser-choices {
+  padding-bottom: 2px;
+}
+
+.explorer-chooser-filter {
+  min-width: 160px;
+}
+
+.explorer-chooser-button {
+  min-width: 88px;
+}

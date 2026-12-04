@@ -428,6 +428,23 @@ impl Explorer {
         handlers
     }
 
+    /// The GTK application owning explorer windows and chooser dialogs.
+    #[must_use]
+    pub fn application(&self) -> &gtk::Application {
+        &self.app
+    }
+
+    /// Shared File Explorer services (bookmarks, drives, theme palette, config).
+    #[must_use]
+    pub fn services(&self) -> &Rc<Services> {
+        &self.services
+    }
+
+    /// Own `org.freedesktop.impl.portal.desktop.neodesk` on the session bus for `FileChooser`.
+    pub fn serve_file_chooser(self: &Rc<Self>) -> Option<gio::OwnerId> {
+        crate::portal::serve(self)
+    }
+
     /// Own `org.freedesktop.FileManager1` on the session bus (taking it over from a file manager that allows it).
     pub fn serve_file_manager(self: &Rc<Self>) -> Option<gio::OwnerId> {
         let node = gio::DBusNodeInfo::for_xml(FILE_MANAGER_XML).ok()?;

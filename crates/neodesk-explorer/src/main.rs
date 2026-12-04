@@ -11,6 +11,7 @@
 mod app;
 mod boxes;
 mod card_layout;
+mod chooser;
 mod chrome;
 mod cleanup_dialog;
 mod clock;
@@ -29,6 +30,7 @@ mod menu_popover;
 mod mica;
 mod model;
 mod overflow;
+mod portal;
 mod properties;
 mod ring;
 mod selection_rectangle;
@@ -224,12 +226,16 @@ fn main() -> ExitCode {
         glib::ControlFlow::Continue
     });
     let file_manager = explorer.serve_file_manager();
+    let file_chooser = explorer.serve_file_chooser();
     let state_home = services.dirs.state_home.clone();
     on_activate(&app, &explorer, open, started, &state_home);
     let status = app.run_with_args::<&str>(&[]);
     services.session.finish(); // the tabs kept last are on disk
     session::end(&state_home); // a clean end: the next start is not a crash's
     serving.remove();
+    if let Some(id) = file_chooser {
+        gio::bus_unown_name(id);
+    }
     if let Some(id) = file_manager {
         gio::bus_unown_name(id);
     }

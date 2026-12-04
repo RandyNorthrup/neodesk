@@ -73,4 +73,18 @@ def test_the_package_installs_the_program_unit_and_entry() -> None:
 
 def test_the_package_claims_no_file_manager_service() -> None:
     installs = [line for line in PKGBUILD.read_text(encoding="utf-8").splitlines() if "install " in line]
-    assert not [line for line in installs if "dbus-1" in line or "FileManager1" in line]
+    assert not [line for line in installs if "FileManager1" in line]
+
+
+def test_the_package_installs_the_file_chooser_portal_backend() -> None:
+    text = PKGBUILD.read_text(encoding="utf-8")
+    assert '"$pkgdir/usr/share/xdg-desktop-portal/portals/neodesk.portal"' in text
+    assert '"$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.neodesk.service"' in text
+    portal = (ROOT / "data" / "portals" / "neodesk.portal").read_text(encoding="utf-8")
+    assert "DBusName=org.freedesktop.impl.portal.desktop.neodesk" in portal
+    assert "org.freedesktop.impl.portal.FileChooser;" in portal
+    service = (ROOT / "data" / "dbus" / "org.freedesktop.impl.portal.desktop.neodesk.service").read_text(
+        encoding="utf-8"
+    )
+    assert "Name=org.freedesktop.impl.portal.desktop.neodesk" in service
+    assert "Exec=/usr/bin/neodesk-explorer" in service

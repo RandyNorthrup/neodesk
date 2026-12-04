@@ -19,14 +19,20 @@ use gtk::{gio, glib, prelude::*};
 use neodesk_explorer_core::item::Item;
 use neodesk_explorer_core::sorting::{self, SortSettings};
 
+/// A predicate deciding whether a listed item is shown by [`ItemModel`].
+pub type FilterFn = Rc<dyn Fn(&Item) -> bool>;
+
 mod imp {
-    use super::{HashMap, Item, Rc, RefCell, SortSettings};
+    use super::{FilterFn, HashMap, Item, Rc, RefCell, SortSettings};
     use gtk::subclass::prelude::*;
     use gtk::{gio, glib, prelude::*};
     use neodesk_explorer_core::options::{SortDirection, SortOption};
 
     pub struct ItemModel {
         pub(super) items: RefCell<Vec<Rc<Item>>>,
+        /// All listed items while a filter is installed, so switching filters never re-reads disk.
+        pub(super) unfiltered: RefCell<Vec<Rc<Item>>>,
+        pub(super) filter: RefCell<Option<FilterFn>>,
         /// The object given to GTK for each listed item, by the item's address (the object holds the item, so the
         /// address is not reused while it is here).
         pub(super) objects: RefCell<HashMap<*const Item, glib::Object>>,
@@ -37,6 +43,8 @@ mod imp {
         fn default() -> Self {
             Self {
                 items: RefCell::default(),
+                unfiltered: RefCell::default(),
+                filter: RefCell::default(),
                 objects: RefCell::default(),
                 sort: RefCell::new(SortSettings {
                     option: SortOption::Name,
@@ -113,9 +121,43 @@ impl ItemModel {
         order.into_iter().filter_map(|i| slots.get_mut(i).and_then(Option::take)).collect()
     }
 
+    fn filtered(&self, items: Vec<Rc<Item>>) -> Vec<Rc<Item>> {
+        let filter = self.imp().filter.borrow();
+        let Some(predicate) = filter.as_ref() else {
+            return items;
+        };
+        items.into_iter().filter(|item| predicate(item)).collect()
+    }
+
+    /// Install or clear a live filter predicate (used by the File Chooser portal).
+    pub fn set_filter(&self, filter: Option<FilterFn>) {
+        let had = self.imp().filter.borrow().is_some();
+        let source = if had {
+            self.imp().unfiltered.borrow().clone()
+        } else {
+            let current = self.imp().items.borrow().clone();
+            if filter.is_some() {
+                self.imp().unfiltered.replace(current.clone());
+            }
+            current
+        };
+        self.imp().filter.replace(filter);
+        if self.imp().filter.borrow().is_none() {
+            self.imp().unfiltered.borrow_mut().clear();
+        }
+        let sorted = self.sorted(self.filtered(source));
+        self.replace(sorted);
+    }
+
     /// Replace everything.
     pub fn set(&self, items: Vec<Rc<Item>>) {
-        let sorted = self.sorted(items);
+        let visible = if self.imp().filter.borrow().is_some() {
+            self.imp().unfiltered.replace(items.clone());
+            self.filtered(items)
+        } else {
+            items
+        };
+        let sorted = self.sorted(visible);
         self.replace(sorted);
     }
 
@@ -141,6 +183,12 @@ impl ItemModel {
         if chunk.is_empty() {
             return;
         }
+        if self.imp().filter.borrow().is_some() {
+            let mut all = self.imp().unfiltered.borrow().clone();
+            all.extend(chunk);
+            self.set(all);
+            return;
+        }
         let mut all = self.imp().items.borrow().clone();
         all.extend(chunk);
         self.set(all);
@@ -149,12 +197,27 @@ impl ItemModel {
     /// Sort again with `settings`.
     pub fn resort(&self, settings: SortSettings) {
         self.imp().sort.replace(settings);
-        let all = self.imp().items.borrow().clone();
+        let all = if self.imp().filter.borrow().is_some() {
+            self.imp().unfiltered.borrow().clone()
+        } else {
+            self.imp().items.borrow().clone()
+        };
         self.set(all);
     }
 
     /// Add or update one item (a monitor's event), keeping the order; returns its position.
     pub fn upsert(&self, item: Rc<Item>) -> u32 {
+        if self.imp().filter.borrow().is_some() {
+            let uri = item.uri.clone();
+            let mut all = self.imp().unfiltered.borrow().clone();
+            if let Some(slot) = all.iter_mut().find(|existing| existing.uri == uri) {
+                *slot = item;
+            } else {
+                all.push(item);
+            }
+            self.set(all);
+            return self.position_of(&uri).unwrap_or(0);
+        }
         if let Some(at) = self.position_of(&item.uri) {
             let uri = item.uri.clone();
             let old = std::mem::replace(&mut self.imp().items.borrow_mut()[usize::try_from(at).unwrap_or(0)], item);
@@ -183,6 +246,22 @@ impl ItemModel {
     /// announced, and an item reported again unchanged stays as it is: rows outside it keep their widgets (a name
     /// being edited in place is not ended by another item's change).
     pub fn apply(&self, upserts: Vec<Rc<Item>>, removals: &[String]) {
+        if self.imp().filter.borrow().is_some() {
+            let old: Vec<Rc<Item>> = self.imp().unfiltered.borrow().clone();
+            let at: HashMap<&str, &Rc<Item>> = old.iter().map(|i| (i.uri.as_str(), i)).collect();
+            let upserts: Vec<Rc<Item>> =
+                upserts.into_iter().filter(|i| at.get(i.uri.as_str()).is_none_or(|o| ***o != **i)).collect();
+            let removals: Vec<&str> = removals.iter().map(String::as_str).filter(|u| at.contains_key(u)).collect();
+            if upserts.is_empty() && removals.is_empty() {
+                return;
+            }
+            let replaced: HashSet<&str> =
+                upserts.iter().map(|i| i.uri.as_str()).chain(removals.iter().copied()).collect();
+            let mut all: Vec<Rc<Item>> = old.iter().filter(|i| !replaced.contains(i.uri.as_str())).cloned().collect();
+            all.extend(upserts);
+            self.set(all);
+            return;
+        }
         let old: Vec<Rc<Item>> = self.imp().items.borrow().clone();
         let at: HashMap<&str, &Rc<Item>> = old.iter().map(|i| (i.uri.as_str(), i)).collect();
         let upserts: Vec<Rc<Item>> =
@@ -200,6 +279,9 @@ impl ItemModel {
 
     /// Remove the item at `uri` (a monitor's event).
     pub fn remove_uri(&self, uri: &str) {
+        if self.imp().filter.borrow().is_some() {
+            self.imp().unfiltered.borrow_mut().retain(|i| i.uri != uri);
+        }
         if let Some(at) = self.position_of(uri) {
             let old = self.imp().items.borrow_mut().remove(usize::try_from(at).unwrap_or(0));
             self.imp().objects.borrow_mut().remove(&Rc::as_ptr(&old));
@@ -293,5 +375,25 @@ mod tests {
         // nothing new: nothing announced
         model.apply(vec![listed(folder.path(), "d")], &["file:///not/listed".to_owned()]);
         assert!(changes.borrow().is_empty());
+    }
+
+    #[test]
+    fn switching_filters_updates_visible_items_without_dropping_unfiltered_entries() {
+        let folder = tempfile::tempdir().expect("scratch folder");
+        let model = ItemModel::default();
+        model.set(["notes.txt", "photo.png", "report.pdf"].iter().map(|n| listed(folder.path(), n)).collect());
+        assert_eq!(names(&model), ["notes.txt", "photo.png", "report.pdf"]);
+
+        let has_ext = |item: &Item, ext: &str| {
+            std::path::Path::new(&item.name).extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
+        };
+        model.set_filter(Some(Rc::new(move |item| has_ext(item, "png"))));
+        assert_eq!(names(&model), ["photo.png"]);
+
+        model.set_filter(Some(Rc::new(move |item| has_ext(item, "txt") || has_ext(item, "pdf"))));
+        assert_eq!(names(&model), ["notes.txt", "report.pdf"]);
+
+        model.set_filter(None);
+        assert_eq!(names(&model), ["notes.txt", "photo.png", "report.pdf"]);
     }
 }

@@ -6746,6 +6746,56 @@
       "ok": true,
       "seconds": 2.1,
       "source_revision": "ea4bf5a3a95aefff6456971e7c6f8ff12a66d795+uncommitted"
+    },
+    "portal-file-chooser-tuple-signature": {
+      "name": "portal-file-chooser-tuple-signature",
+      "claim": "FileChooser D-Bus reply encodes (ua{sv}) without boxing the dictionary as a variant",
+      "path": "crates/neodesk-explorer/src/portal.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer",
+        "--locked",
+        "--bin",
+        "neodesk-explorer",
+        "portal::tests"
+      ],
+      "expected": "encode_response_produces_exact_dbus_tuple_without_variant_boxing",
+      "baseline_exit": 0,
+      "mutated_sha256": "23d1ce72d55c484133d25f886fc2575c3745746e347d800a7607c27fdb9b1e00",
+      "mutated_exit": 101,
+      "observed": "encode_response_produces_exact_dbus_tuple_without_variant_boxing",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 25.2,
+      "source_revision": "5ab60e7d935eb1875cbc7d08a19b5e8842de2311+uncommitted"
+    },
+    "portal-save-files-sanitizes-traversal": {
+      "name": "portal-save-files-sanitizes-traversal",
+      "claim": "SaveFiles sanitizes ../ path traversal and avoids clobbering existing files",
+      "path": "crates/neodesk-explorer/src/portal.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer",
+        "--locked",
+        "--bin",
+        "neodesk-explorer",
+        "portal::tests"
+      ],
+      "expected": "resolve_save_files_sanitizes_paths_and_avoids_overwriting_existing",
+      "baseline_exit": 0,
+      "mutated_sha256": "916c474a6d2f935a0f2b46192e007bb897d99068255a04d4d67c159b2b2997ea",
+      "mutated_exit": 101,
+      "observed": "resolve_save_files_sanitizes_paths_and_avoids_overwriting_existing",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.8,
+      "source_revision": "5ab60e7d935eb1875cbc7d08a19b5e8842de2311+uncommitted"
     }
   }
 }
