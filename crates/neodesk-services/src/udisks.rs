@@ -216,10 +216,8 @@ pub fn list_removable(system_bus: &gio::DBusConnection) -> Result<Vec<RemovableV
             let dict = glib::VariantDict::new(Some(&props));
             let drive_path =
                 dict.lookup_value("Drive", None).and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
-            let device = dict
-                .lookup_value("Device", None)
-                .map(|v| decode_nul_bytes(v.data_as_bytes().as_ref()))
-                .unwrap_or_default();
+            let device =
+                dict.lookup_value("Device", None).map_or_default(|v| decode_nul_bytes(v.data_as_bytes().as_ref()));
             let mount_points = fs_props.as_ref().map_or_default(extract_mount_points);
             blocks.push(BlockInfo {
                 object_path: path,

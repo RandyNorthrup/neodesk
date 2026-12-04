@@ -3535,6 +3535,15 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-calculator", "--locked", "--bin", "neodesk-calculator", "engine::tests"),
         r"programmer_mode_masks_word_sizes_and_bitwise_ops",
     ),
+    Drill(
+        "explorer-home-drive-usage-metrics",
+        "File Explorer Home drive usage computes used-space ratio accurately for live refreshes",
+        "crates/neodesk-explorer/src/home.rs",
+        "        (usage.total.saturating_sub(usage.free) as f64 / usage.total as f64).clamp(0.0, 1.0)",
+        "        (usage.free as f64 / usage.total as f64).clamp(0.0, 1.0)",
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "home::tests"),
+        r"usage_metrics_computes_ratio_and_warning_state_accurately",
+    ),
 ]
 
 

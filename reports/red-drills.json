@@ -7236,6 +7236,31 @@
       "ok": true,
       "seconds": 1.5,
       "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
+    },
+    "explorer-home-drive-usage-metrics": {
+      "name": "explorer-home-drive-usage-metrics",
+      "claim": "File Explorer Home drive usage computes used-space ratio accurately for live refreshes",
+      "path": "crates/neodesk-explorer/src/home.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer",
+        "--locked",
+        "--bin",
+        "neodesk-explorer",
+        "home::tests"
+      ],
+      "expected": "usage_metrics_computes_ratio_and_warning_state_accurately",
+      "baseline_exit": 0,
+      "mutated_sha256": "348898e6099e2515ff8a44ee01b362f75a83d144642f6094bc5ef5b8ced4bdb6",
+      "mutated_exit": 101,
+      "observed": "usage_metrics_computes_ratio_and_warning_state_accurately",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 250.4,
+      "source_revision": "af1451800da73d0eb9a8e2474e470a614fb2fef0+uncommitted"
     }
   }
 }
