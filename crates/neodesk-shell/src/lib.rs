@@ -4,6 +4,7 @@
 pub mod all_apps;
 pub mod apps;
 pub mod clipboard;
+pub mod colour_picker;
 pub mod config_watch;
 pub mod dock;
 pub mod emoji;

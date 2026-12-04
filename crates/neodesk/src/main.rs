@@ -37,6 +37,7 @@ const CONFIG_ACTIONS: &[&str] = &["check", "show", "path"];
 const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window", "stop"];
 const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggle", "dismiss-all", "clear", "restore"];
 const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "clear", "clear-all", "list"];
+const COLOUR_FORMATS: &[&str] = &["hex", "rgb", "hsl"];
 /// The key OSD's actions (`neodesk.osd.keys.ACTIONS`).
 const OSD_ACTIONS: &[&str] = &[
     "brightness-up",
@@ -119,6 +120,11 @@ fn parse(args: &[String]) -> Option<Native> {
         ["power-menu"] => Native::Surface(Request::new("power-menu")),
         ["overview"] => Native::Surface(Request::new("overview")),
         ["emoji"] => Native::Surface(Request::new("emoji")),
+        ["colour-picker"] => Native::Surface(Request::new("colour-picker").with("action", "toggle")),
+        ["colour-picker", "history"] => Native::Surface(Request::new("colour-picker").with("action", "history")),
+        ["colour-picker", fmt] if COLOUR_FORMATS.contains(fmt) => {
+            Native::Surface(Request::new("colour-picker").with("action", "toggle").with("format", *fmt))
+        }
         ["apps"] => Native::Surface(Request::new("all-apps")),
         ["settings"] => Native::Surface(Request::new("settings").with("page", "")),
         ["settings", page] if !page.starts_with('-') => Native::Surface(Request::new("settings").with("page", *page)),
@@ -523,6 +529,14 @@ mod tests {
         assert_eq!(parse(&words("apps")), Some(Native::Surface(Request::new("all-apps"))));
         assert_eq!(parse(&words("overview")), Some(Native::Surface(Request::new("overview"))));
         assert_eq!(parse(&words("emoji")), Some(Native::Surface(Request::new("emoji"))));
+        assert_eq!(
+            parse(&words("colour-picker")),
+            Some(Native::Surface(Request::new("colour-picker").with("action", "toggle")))
+        );
+        assert_eq!(
+            parse(&words("colour-picker hsl")),
+            Some(Native::Surface(Request::new("colour-picker").with("action", "toggle").with("format", "hsl")))
+        );
         assert_eq!(
             parse(&words("launcher open the pod bay")),
             Some(Native::Surface(Request::new("launcher").with("query", "open the pod bay")))

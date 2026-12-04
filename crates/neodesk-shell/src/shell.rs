@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 use crate::all_apps::sheet::{self, AllApps};
 use crate::apps::Apps;
 use crate::clipboard::ClipboardOverlay;
+use crate::colour_picker::ColourPicker;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
@@ -165,6 +166,8 @@ struct Surfaces {
     screenshots: Option<Screenshots>,
     /// Native Clipboard History watcher & overlay (None, with a warning, if its store could not open).
     clipboard: Option<ClipboardOverlay>,
+    /// Native Screen Colour Picker overlay (reuses `screenshots`' `wlr-screencopy` client).
+    colour_picker: ColourPicker,
     dock: Dock,
     apps: Apps,
     applied: RefCell<Config>,
@@ -293,6 +296,7 @@ impl Shell {
         let clipboard = ClipboardOverlay::start(dirs)
             .map_err(|err| glib::g_warning!("neodesk-shell", "clipboard history is not available: {err}"))
             .ok();
+        let colour_picker = ColourPicker::new(dirs, screenshots.clone());
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
         crate::trace::startup("wallpaper made");
@@ -341,6 +345,7 @@ impl Shell {
             switcher,
             screenshots,
             clipboard,
+            colour_picker,
             dock,
             apps,
             applied: RefCell::new(cfg.clone()),
@@ -635,6 +640,7 @@ impl Surfaces {
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
         handlers.extend(self.clipboard_handler());
+        handlers.insert(self.colour_picker_handler().0, self.colour_picker_handler().1);
         handlers.extend(self.notifications_handler());
         let surfaces = Rc::clone(self);
         handlers.insert(
@@ -754,6 +760,12 @@ impl Surfaces {
             |s| s.clipboard.as_ref().map_or_else(gtk::Window::new, |c| c.window().clone()),
         );
         Some(("clipboard".to_owned(), handler))
+    }
+
+    fn colour_picker_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| surfaces.colour_picker.handle_request(args));
+        ("colour-picker".to_owned(), handler)
     }
 
     fn notifications_handler(self: &Rc<Self>) -> Option<(String, Handler)> {

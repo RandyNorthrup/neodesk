@@ -3441,6 +3441,24 @@ DRILLS = [
         "    if false && !entry.toneable {\n        return entry.glyph.to_owned();\n    }",
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "emoji::catalog::tests"),
         r"skin_tone_applies_only_to_toneable_emoji",
+    # Phase 3D: Native Screen Colour Picker
+    Drill(
+        "colour-picker-hsl-conversion-accurate",
+        "Screen colour picker computes accurate sRGB-to-HSL hue/saturation/lightness values",
+        "crates/neodesk-shell/src/colour_picker/model.rs",
+        "        let light = f64::midpoint(max, min);",
+        "        let light = max;",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "colour_picker::model::tests"),
+        r"hex_rgb_hsl_formatting_matches_known_colours",
+    ),
+    Drill(
+        "colour-picker-sample-pixel-bgra-order",
+        "Screen colour picker decodes Wayland BGRA pixels without swapping red and blue channels",
+        "crates/neodesk-shell/src/colour_picker/model.rs",
+        "        Self { r: pixel[2], g: pixel[1], b: pixel[0] }",
+        "        Self { r: pixel[0], g: pixel[1], b: pixel[2] }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "colour_picker::model::tests"),
+        r"sample_pixel_decodes_bgra_scales_and_clamps",
     ),
 ]
 

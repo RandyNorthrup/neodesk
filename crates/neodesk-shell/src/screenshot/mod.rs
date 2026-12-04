@@ -360,6 +360,54 @@ impl Screenshots {
         self.0.overlay.toolbar().show_sound(sound);
     }
 
+    /// Copy every connected output into CPU-readable BGRA [`Pixels`] for tools like the Screen Colour Picker.
+    pub fn capture_pixels(&self, done: impl FnOnce(Result<Vec<(Screen, Pixels)>, String>) + 'static) {
+        let capture = {
+            let client = self.client();
+            let Some(client) = client.as_ref() else {
+                done(Err("the screen cannot be copied (no connection to the compositor)".to_owned()));
+                return;
+            };
+            client.capture()
+        };
+        let screens = overlay::screens();
+        glib::MainContext::default().spawn_local(async move {
+            let shots = match capture.await {
+                Ok(shots) => shots,
+                Err(problem) => {
+                    done(Err(problem));
+                    return;
+                }
+            };
+            let mut shots = shots;
+            let mut out = Vec::with_capacity(screens.len());
+            for screen in screens {
+                let Some(idx) = shots.iter().position(|s| s.output == screen.name) else { continue };
+                let shot = shots.swap_remove(idx);
+                let (mut pixels, red_first) = match shot.picture {
+                    Picture::Memory { pixels, red_first } => (pixels, red_first),
+                    Picture::Gpu { buffer, layout } => match wayland::read_back(&buffer, layout) {
+                        Ok(pair) => pair,
+                        Err(err) => {
+                            done(Err(err));
+                            return;
+                        }
+                    },
+                };
+                if red_first {
+                    for px in pixels.data.as_chunks_mut::<{ pixels::BYTES }>().0 {
+                        px.swap(0, 2);
+                    }
+                }
+                for px in pixels.data.as_chunks_mut::<{ pixels::BYTES }>().0 {
+                    px[3] = 0xff;
+                }
+                out.push((screen, pixels));
+            }
+            done(Ok(out));
+        });
+    }
+
     /// Answer a `screenshot` request.
     ///
     /// # Errors

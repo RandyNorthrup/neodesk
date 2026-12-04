@@ -7064,6 +7064,54 @@
       "ok": true,
       "seconds": 10.2,
       "source_revision": "ba669936b4627a096b23e8a1da88adf8c9b14660+uncommitted"
+    },
+    "colour-picker-hsl-conversion-accurate": {
+      "name": "colour-picker-hsl-conversion-accurate",
+      "claim": "Screen colour picker computes accurate sRGB-to-HSL hue/saturation/lightness values",
+      "path": "crates/neodesk-shell/src/colour_picker/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "colour_picker::model::tests"
+      ],
+      "expected": "hex_rgb_hsl_formatting_matches_known_colours",
+      "baseline_exit": 0,
+      "mutated_sha256": "67d78a6887e7af8f708d5d48790f6d7dd2e9b602ce1d28b504a817a8136cf5b3",
+      "mutated_exit": 101,
+      "observed": "hex_rgb_hsl_formatting_matches_known_colours",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 43.5,
+      "source_revision": "ba669936b4627a096b23e8a1da88adf8c9b14660+uncommitted"
+    },
+    "colour-picker-sample-pixel-bgra-order": {
+      "name": "colour-picker-sample-pixel-bgra-order",
+      "claim": "Screen colour picker decodes Wayland BGRA pixels without swapping red and blue channels",
+      "path": "crates/neodesk-shell/src/colour_picker/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "colour_picker::model::tests"
+      ],
+      "expected": "sample_pixel_decodes_bgra_scales_and_clamps",
+      "baseline_exit": 0,
+      "mutated_sha256": "80f0e0c5ee0a8bd194e955920b4c13dfdf6208c252f2b698a2c20813182d1a41",
+      "mutated_exit": 101,
+      "observed": "sample_pixel_decodes_bgra_scales_and_clamps",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.6,
+      "source_revision": "ba669936b4627a096b23e8a1da88adf8c9b14660+uncommitted"
     }
   }
 }
