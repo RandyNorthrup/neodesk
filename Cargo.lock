@@ -1232,6 +1232,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodesk-helper"
+version = "0.1.0-dev.0"
+dependencies = [
+ "neodesk-core",
+ "tempfile",
+]
+
+[[package]]
 name = "neodesk-indexer"
 version = "0.1.0-dev.0"
 dependencies = [

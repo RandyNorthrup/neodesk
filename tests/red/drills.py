@@ -3360,6 +3360,25 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-view", "--locked", "--bin", "neodesk-view", "zoom::tests"),
         r"clamp_and_fitted_follow_bounds",
     ),
+    # Phase 2C: Native Rust neodesk-helper
+    Drill(
+        "helper-rust-refuses-protected-package",
+        "Rust neodesk-helper refuses removing protected packages such as systemd",
+        "crates/neodesk-helper/src/main.rs",
+        "    if PROTECTED_PACKAGES.contains(&name) {",
+        "    if false && PROTECTED_PACKAGES.contains(&name) {",
+        (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "tests::remove_package"),
+        r"remove_package_refuses_hostile_and_protected_names",
+    ),
+    Drill(
+        "helper-rust-refuses-protected-service-stop",
+        "Rust neodesk-helper refuses stopping protected system services such as dbus and polkit",
+        "crates/neodesk-helper/src/main.rs",
+        '    if action == "stop" && PROTECTED_STOP_SERVICES.contains(&unit) {',
+        '    if false && action == "stop" && PROTECTED_STOP_SERVICES.contains(&unit) {',
+        (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "tests::service"),
+        r"service_refuses_protected_stops_and_invalid_units",
+    ),
 ]
 
 

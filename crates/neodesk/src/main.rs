@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use neodesk_core::ipc::{self, IpcError, Request};
 use neodesk_core::paths::{self, XdgDirs};
+use neodesk_core::theme::{apply as theme_apply, model as theme_model};
 use neodesk_core::{config, pyrepr};
 use serde_json::Value;
 
@@ -91,6 +92,8 @@ enum Native {
     Explorer(Vec<String>),
     /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
     View(Vec<String>),
+    /// `theme list|status|apply [NAME]|restore`: native theme CLI.
+    Theme(String, Option<String>),
 }
 
 /// The command line as this command understands it, or None to hand it to the Python command.
@@ -106,6 +109,11 @@ fn parse(args: &[String]) -> Option<Native> {
         ["warm"] => Native::Warm,
         ["stats"] => Native::Stats,
         ["config", action] => Native::Config(one_of(action, CONFIG_ACTIONS)?),
+        ["theme", action @ ("list" | "status" | "restore")] => Native::Theme((*action).to_owned(), None),
+        ["theme", "apply"] => Native::Theme("apply".to_owned(), None),
+        ["theme", "apply", name] if !name.starts_with('-') => {
+            Native::Theme("apply".to_owned(), Some((*name).to_owned()))
+        }
         ["dock", action] => Native::Surface(Request::new("dock").with("action", one_of(action, DOCK_ACTIONS)?)),
         ["power-menu"] => Native::Surface(Request::new("power-menu")),
         ["apps"] => Native::Surface(Request::new("all-apps")),
@@ -349,6 +357,92 @@ fn config_command(dirs: &XdgDirs, action: &str) -> u8 {
     }
 }
 
+fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
+    let cfg = match config::load(&dirs.config_file()) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            complain(&err.to_string());
+            return EXIT_FAILED;
+        }
+    };
+    if action == "list" {
+        let Ok(themes) = theme_model::all_builtin() else {
+            complain("failed to load built-in themes");
+            return EXIT_FAILED;
+        };
+        for theme in themes {
+            let marker = if theme.key == cfg.appearance.theme { "*" } else { " " };
+            say(&format!("{marker} {:14} {}", theme.key, theme.name));
+        }
+        return EXIT_OK;
+    }
+    let state = match theme_apply::load_state(dirs) {
+        Ok(state) => state,
+        Err(err) => {
+            complain(&err.0);
+            return EXIT_FAILED;
+        }
+    };
+    if action == "status" {
+        for surface in config::THEMED_SURFACES {
+            let enabled = if cfg.appearance.themed_surfaces.iter().any(|s| s == surface) { "on " } else { "off" };
+            let adopted = if state.contains_key(*surface) { "adopted" } else { "not adopted" };
+            say(&format!("{surface:12} {enabled} {adopted}"));
+        }
+        return EXIT_OK;
+    }
+    let mut ctx = theme_apply::Context::new(dirs.clone(), state);
+    let report = if action == "restore" {
+        match theme_apply::restore(&mut ctx) {
+            Ok(report) => report,
+            Err(err) => {
+                complain(&err.0);
+                return EXIT_FAILED;
+            }
+        }
+    } else {
+        let key = name.unwrap_or(cfg.appearance.theme.as_str());
+        let theme = match theme_model::builtin(key) {
+            Ok(theme) => theme,
+            Err(err) => {
+                complain(&err.to_string());
+                return EXIT_FAILED;
+            }
+        };
+        let adopt_with = match theme_model::builtin(&cfg.appearance.theme) {
+            Ok(theme) => theme,
+            Err(err) => {
+                complain(&err.to_string());
+                return EXIT_FAILED;
+            }
+        };
+        let report = match theme_apply::apply_theme(&theme, &cfg.appearance.themed_surfaces, &mut ctx, &adopt_with) {
+            Ok(report) => report,
+            Err(err) => {
+                complain(&err.0);
+                return EXIT_FAILED;
+            }
+        };
+        if key != cfg.appearance.theme {
+            let mut updated = cfg.clone();
+            key.clone_into(&mut updated.appearance.theme);
+            let _ = config::write(&updated, &dirs.config_file());
+        }
+        if let Ok(socket) = dirs.socket(ipc::WARM_SOCKET) {
+            let _ = ipc::call(&socket, &Request::new("theme").with("theme", key), ipc::DEFAULT_TIMEOUT);
+        }
+        report
+    };
+    for surface in &report.done {
+        say(&format!("{surface:12} ok"));
+    }
+    for (surface, error) in &report.failed {
+        let _ = writeln!(io::stderr(), "{surface:12} FAILED: {error}");
+    }
+    say(&format!("{action}: {} done, {} failed in {:.2} s", report.done.len(), report.failed.len(), report.seconds));
+    if report.failed.is_empty() { EXIT_OK } else { EXIT_FAILED }
+}
+
 /// Run the Python command with the same arguments, in place of this process.
 fn hand_over(args: &[String]) -> u8 {
     let err = Command::new(PYTHON).arg("-m").arg("neodesk").args(args.iter().map(OsString::from)).exec();
@@ -393,6 +487,7 @@ fn run(args: &[String]) -> u8 {
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
         Native::Config(action) => config_command(&dirs, &action),
+        Native::Theme(action, name) => theme_command(&dirs, &action, name.as_deref()),
         Native::Surface(request) => surface(&dirs, request),
         Native::Osd(action) => osd(&dirs, &action),
     }
@@ -438,6 +533,14 @@ mod tests {
         assert_eq!(parse(&words("explorer")), Some(Native::Explorer(Vec::new())));
         assert_eq!(parse(&words("explorer Documents /tmp")), Some(Native::Explorer(words("Documents /tmp"))));
         assert_eq!(parse(&words("view photo.png")), Some(Native::View(words("photo.png"))));
+        assert_eq!(parse(&words("theme list")), Some(Native::Theme("list".to_owned(), None)));
+        assert_eq!(parse(&words("theme status")), Some(Native::Theme("status".to_owned(), None)));
+        assert_eq!(parse(&words("theme apply")), Some(Native::Theme("apply".to_owned(), None)));
+        assert_eq!(
+            parse(&words("theme apply slate")),
+            Some(Native::Theme("apply".to_owned(), Some("slate".to_owned())))
+        );
+        assert_eq!(parse(&words("theme restore")), Some(Native::Theme("restore".to_owned(), None)));
         for action in ["screen", "selection", "toolbar", "window", "stop"] {
             assert_eq!(
                 parse(&words(&format!("screenshot {action}"))),
@@ -469,7 +572,8 @@ mod tests {
             "switcher --preview soon",
             "config",
             "config edit",
-            "theme list",
+            "theme --help",
+            "theme apply --unknown",
             "migrate --desktop",
             "settings --help",
             "view --help",

@@ -82,7 +82,7 @@ package() {
 	# Its text face, Selawik (OFL-1.1), given to its own font map only (crates/neodesk-explorer/src/fonts.rs).
 	install -Dm644 -t "$pkgdir/usr/share/neodesk/explorer/fonts" crates/neodesk-explorer/fonts/*.ttf \
 		crates/neodesk-explorer/fonts/OFL.txt
-	install -Dm755 data/bin/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
+	install -Dm755 target/release/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"
 	install -Dm644 data/applications/neodesk-task-manager.desktop "$pkgdir/usr/share/applications/neodesk-task-manager.desktop"
