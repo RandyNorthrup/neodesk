@@ -181,8 +181,9 @@ impl SwatchHistory {
         let swatches = fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-            .map(|items| items.into_iter().filter_map(|s| Rgb::from_hex(&s).map(Rgb::hex)).take(MAX_SWATCHES).collect())
-            .unwrap_or_default();
+            .map_or_default(|items| {
+                items.into_iter().filter_map(|s| Rgb::from_hex(&s).map(Rgb::hex)).take(MAX_SWATCHES).collect()
+            });
         Self { path, swatches }
     }
 

@@ -178,11 +178,10 @@ impl RecentStore {
         let items = fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-            .map(|mut v| {
+            .map_or_default(|mut v| {
                 v.truncate(MAX_RECENT);
                 v
-            })
-            .unwrap_or_default();
+            });
         Self { path, items }
     }
 
