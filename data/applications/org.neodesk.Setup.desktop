@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NeoDesk Setup
+GenericName=First-Run Setup Wizard
+Comment=Configure your NeoDesk glass theme, wallpaper, Night Light, and security
+Exec=neodesk setup
+Icon=preferences-desktop-theme
+Terminal=false
+Categories=Settings;System;
+Keywords=setup;welcome;wizard;onboarding;theme;
+StartupWMClass=org.neodesk.Setup

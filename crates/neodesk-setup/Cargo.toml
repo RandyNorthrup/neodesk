@@ -1,0 +1,24 @@
+[package]
+name = "neodesk-setup"
+description = "NeoDesk native GTK 4 frosted-glass First-Run Setup Wizard (neodesk setup)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "neodesk-setup"
+path = "src/main.rs"
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+gtk.workspace = true
+neodesk-core = { path = "../neodesk-core" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -95,6 +95,10 @@ package() {
 	install -Dm755 target/release/neodesk-view "$pkgdir/usr/bin/neodesk-view"
 	install -Dm644 data/applications/org.neodesk.ImageViewer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"
+	# Native first-run setup wizard (`neodesk setup`).
+	install -Dm755 target/release/neodesk-setup "$pkgdir/usr/bin/neodesk-setup"
+	install -Dm644 data/applications/org.neodesk.Setup.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.Setup.desktop"
 	_install_licences "$pkgdir"
 }
 

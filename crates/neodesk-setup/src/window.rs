@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! 5-step frosted-glass GTK 4 First-Run Setup Wizard window for `neodesk-setup`.
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{gdk, glib};
+use neodesk_core::paths;
+use neodesk_core::theme::{model as theme_model, recolour};
+
+use crate::model::{LOCK_TIMEOUT_PRESETS, SetupChoices, apply_choices, discover_wallpapers};
+
+const DEFAULT_WIDTH: i32 = 760;
+const DEFAULT_HEIGHT: i32 = 540;
+const TOTAL_STEPS: usize = 5;
+
+const CSS: &str = r"
+window.setup-app { background: radial-gradient(circle at 20% 15%, #2c1820 0%, #140c0f 75%); color: #f5e0dc; }
+.setup-card { background: rgba(28, 16, 20, 0.88); border: 1px solid rgba(183, 110, 121, 0.34);
+              border-radius: 18px; padding: 26px 32px; margin: 22px; }
+.setup-step-tag { font-size: 9pt; font-weight: bold; letter-spacing: 0.08em; color: #d4949f; }
+.setup-heading { font-size: 20pt; font-weight: bold; color: #fdf2f0; margin-top: 2px; }
+.setup-sub { font-size: 10.5pt; color: rgba(224, 191, 184, 0.72); margin-bottom: 14px; }
+.setup-row { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(183, 110, 121, 0.22);
+             border-radius: 11px; padding: 12px 16px; }
+.setup-theme-btn { background: rgba(255, 255, 255, 0.06); color: #f5e0dc;
+                   border: 1px solid rgba(183, 110, 121, 0.26); border-radius: 10px;
+                   padding: 10px 14px; box-shadow: none; }
+.setup-theme-btn:hover { background: rgba(224, 191, 184, 0.14); }
+.setup-theme-btn.selected { background: rgba(183, 110, 121, 0.34); border-color: #d4949f; font-weight: bold; }
+.setup-nav-btn { background: rgba(255, 255, 255, 0.08); color: #f5e0dc;
+                 border: 1px solid rgba(183, 110, 121, 0.28); border-radius: 10px;
+                 padding: 8px 18px; box-shadow: none; }
+.setup-nav-btn:hover { background: rgba(224, 191, 184, 0.16); }
+.setup-primary-btn { background: #b76e79; color: #160c0f; font-weight: bold; border: none;
+                     border-radius: 10px; padding: 8px 22px; box-shadow: none; }
+.setup-primary-btn:hover { background: #c98591; }
+.setup-shortcut { font-family: monospace; font-size: 9.5pt; color: #f0d4cf;
+                  background: rgba(183, 110, 121, 0.22); border-radius: 6px; padding: 3px 8px; }
+.setup-error { color: #f59ba3; font-size: 9.5pt; font-weight: 600; }
+";
+
+/// Install or live-update the theme-recoloured CSS provider on `display`.
+pub fn apply_theme_css(provider: &gtk::CssProvider, theme_name: &str) {
+    let css = theme_model::builtin(theme_name)
+        .and_then(|theme| recolour::recolour(CSS, &theme))
+        .unwrap_or_else(|_| CSS.to_owned());
+    provider.load_from_string(&css);
+}
+
+/// Top-level NeoDesk First-Run Setup Wizard controller.
+pub struct SetupWindow {
+    window: gtk::ApplicationWindow,
+    provider: gtk::CssProvider,
+    choices: RefCell<SetupChoices>,
+    step: Cell<usize>,
+    stack: gtk::Stack,
+    step_lbl: gtk::Label,
+    back_btn: gtk::Button,
+    next_btn: gtk::Button,
+    error_lbl: gtk::Label,
+    summary_lbl: gtk::Label,
+}
+
+impl SetupWindow {
+    /// Build and present the Setup Wizard window.
+    pub fn open(app: &gtk::Application) {
+        let provider = gtk::CssProvider::new();
+        apply_theme_css(&provider, "rose-gold");
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+
+        let window = gtk::ApplicationWindow::builder()
+            .application(app)
+            .title("Welcome to NeoDesk")
+            .default_width(DEFAULT_WIDTH)
+            .default_height(DEFAULT_HEIGHT)
+            .css_classes(["setup-app"])
+            .build();
+
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        card.add_css_class("setup-card");
+        card.set_vexpand(true);
+
+        let step_lbl = gtk::Label::builder().halign(gtk::Align::Start).css_classes(["setup-step-tag"]).build();
+        let stack = gtk::Stack::new();
+        stack.set_vexpand(true);
+        let error_lbl = gtk::Label::builder().halign(gtk::Align::Start).css_classes(["setup-error"]).build();
+
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let back_btn = gtk::Button::builder().label("Back").css_classes(["setup-nav-btn"]).build();
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        let next_btn = gtk::Button::builder().label("Next").css_classes(["setup-primary-btn"]).build();
+        footer.append(&back_btn);
+        footer.append(&spacer);
+        footer.append(&next_btn);
+
+        let summary_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).build();
+
+        card.append(&step_lbl);
+        card.append(&stack);
+        card.append(&error_lbl);
+        card.append(&footer);
+        window.set_child(Some(&card));
+
+        let state = Rc::new(Self {
+            window,
+            provider,
+            choices: RefCell::new(SetupChoices::default()),
+            step: Cell::new(0),
+            stack,
+            step_lbl,
+            back_btn,
+            next_btn,
+            error_lbl,
+            summary_lbl,
+        });
+
+        state.stack.add_named(&build_step_appearance(&state), Some("step-0"));
+        state.stack.add_named(&build_step_wallpaper(&state), Some("step-1"));
+        state.stack.add_named(&build_step_time_display(&state), Some("step-2"));
+        state.stack.add_named(&build_step_security(&state), Some("step-3"));
+        state.stack.add_named(&build_step_ready(&state), Some("step-4"));
+
+        let s_back = Rc::clone(&state);
+        state.back_btn.connect_clicked(move |_| {
+            let cur = s_back.step.get();
+            if cur > 0 {
+                s_back.step.set(cur - 1);
+                s_back.sync_step();
+            }
+        });
+        let s_next = Rc::clone(&state);
+        state.next_btn.connect_clicked(move |_| {
+            let cur = s_next.step.get();
+            if cur + 1 < TOTAL_STEPS {
+                s_next.step.set(cur + 1);
+                s_next.sync_step();
+            } else {
+                s_next.finish();
+            }
+        });
+
+        state.sync_step();
+        state.window.present();
+    }
+
+    fn sync_step(&self) {
+        let idx = self.step.get();
+        self.step_lbl.set_label(&format!("STEP {} OF {TOTAL_STEPS}", idx + 1));
+        self.stack.set_visible_child_name(&format!("step-{idx}"));
+        self.back_btn.set_sensitive(idx > 0);
+        self.next_btn.set_label(if idx + 1 == TOTAL_STEPS { "Apply & Finish" } else { "Next" });
+        self.error_lbl.set_label("");
+        if idx + 1 == TOTAL_STEPS {
+            self.refresh_summary();
+        }
+    }
+
+    fn refresh_summary(&self) {
+        let c = self.choices.borrow();
+        let wp = c
+            .wallpaper
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map_or_else(|| "Keep current".to_owned(), |n| n.to_string_lossy().into_owned());
+        let lock_txt =
+            if c.lock_timeout_s == 0 { "Never".to_owned() } else { format!("{} min", c.lock_timeout_s / 60) };
+        self.summary_lbl.set_label(&format!(
+            "Theme: {}\nAnimations: {}\nWallpaper: {}\nNight Light: {}\nLock timeout: {} · Fingerprint: {}",
+            c.theme,
+            c.animations,
+            wp,
+            if c.night_light { "Enabled" } else { "Off" },
+            lock_txt,
+            if c.fingerprint { "Enabled" } else { "Off" },
+        ));
+    }
+
+    fn finish(&self) {
+        let Ok(dirs) = paths::resolve() else {
+            self.error_lbl.set_label("Could not resolve XDG configuration directories");
+            return;
+        };
+        if let Err(err) = apply_choices(&dirs, &self.choices.borrow()) {
+            self.error_lbl.set_label(&err);
+            return;
+        }
+        self.window.close();
+    }
+}
+
+fn step_header(title: &str, subtitle: &str) -> gtk::Box {
+    let bx = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    bx.append(&gtk::Label::builder().label(title).halign(gtk::Align::Start).css_classes(["setup-heading"]).build());
+    bx.append(
+        &gtk::Label::builder().label(subtitle).halign(gtk::Align::Start).wrap(true).css_classes(["setup-sub"]).build(),
+    );
+    bx
+}
+
+fn toggle_row(title: &str, initial: bool, on_toggle: impl Fn(bool) + 'static) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row.add_css_class("setup-row");
+    let lbl = gtk::Label::builder().label(title).halign(gtk::Align::Start).hexpand(true).build();
+    let sw = gtk::Switch::builder().active(initial).valign(gtk::Align::Center).build();
+    sw.update_property(&[gtk::accessible::Property::Label(title)]);
+    sw.connect_state_set(move |_, active| {
+        on_toggle(active);
+        glib::Propagation::Proceed
+    });
+    row.append(&lbl);
+    row.append(&sw);
+    row
+}
+
+fn build_step_appearance(state: &Rc<SetupWindow>) -> gtk::Box {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    page.append(&step_header(
+        "Choose your glass theme",
+        "NeoDesk styles your dock, bar, launcher, lock screen, and apps in real time.",
+    ));
+
+    let flow = gtk::FlowBox::new();
+    flow.set_selection_mode(gtk::SelectionMode::None);
+    flow.set_column_spacing(8);
+    flow.set_row_spacing(8);
+    flow.set_max_children_per_line(4);
+
+    let themes = theme_model::all_builtin().unwrap_or_default();
+    let buttons: Rc<RefCell<Vec<(String, gtk::Button)>>> = Rc::new(RefCell::new(Vec::new()));
+    for theme in themes {
+        let btn = gtk::Button::builder().label(&theme.name).css_classes(["setup-theme-btn"]).build();
+        if theme.key == "rose-gold" {
+            btn.add_css_class("selected");
+        }
+        buttons.borrow_mut().push((theme.key.clone(), btn.clone()));
+        let s = Rc::clone(state);
+        let btns = Rc::clone(&buttons);
+        let key = theme.key.clone();
+        btn.connect_clicked(move |_| {
+            s.choices.borrow_mut().theme.clone_from(&key);
+            apply_theme_css(&s.provider, &key);
+            for (k, b) in btns.borrow().iter() {
+                if *k == key {
+                    b.add_css_class("selected");
+                } else {
+                    b.remove_css_class("selected");
+                }
+            }
+        });
+        flow.append(&btn);
+    }
+    page.append(&flow);
+
+    let s = Rc::clone(state);
+    page.append(&toggle_row("Reduce desktop animations", false, move |on| {
+        (if on { "reduced" } else { "full" }).clone_into(&mut s.choices.borrow_mut().animations);
+    }));
+    page
+}
+
+fn build_step_wallpaper(state: &Rc<SetupWindow>) -> gtk::Box {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    page.append(&step_header("Pick a wallpaper", "Applied to both your Hyprland desktop and the native lock screen."));
+
+    let home = paths::resolve().map_or_else(|_| PathBuf::from("/"), |d| d.home);
+    let wallpapers = discover_wallpapers(&home);
+    let mut names = vec!["Keep current wallpaper".to_owned()];
+    for wp in &wallpapers {
+        let label = wp.file_name().map_or_else(|| wp.display().to_string(), |n| n.to_string_lossy().into_owned());
+        names.push(label);
+    }
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let drop = gtk::DropDown::new(Some(gtk::StringList::new(&refs)), gtk::Expression::NONE);
+    drop.update_property(&[gtk::accessible::Property::Label("Wallpaper")]);
+    let s = Rc::clone(state);
+    drop.connect_selected_notify(move |dd| {
+        let idx = usize::try_from(dd.selected()).unwrap_or(0);
+        s.choices.borrow_mut().wallpaper = idx.checked_sub(1).and_then(|i| wallpapers.get(i).cloned());
+    });
+    page.append(&drop);
+    page
+}
+
+fn build_step_time_display(state: &Rc<SetupWindow>) -> gtk::Box {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    page.append(&step_header(
+        "Display & Night Light",
+        "Keep evening lighting easy on your eyes with native Wayland gamma warmth.",
+    ));
+    let s1 = Rc::clone(state);
+    page.append(&toggle_row("Enable Night Light (21:00 – 07:00)", true, move |on| {
+        s1.choices.borrow_mut().night_light = on;
+    }));
+    let s2 = Rc::clone(state);
+    page.append(&toggle_row("Use 24-hour clock format", false, move |on| {
+        s2.choices.borrow_mut().clock_24h = on;
+    }));
+    page
+}
+
+fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    page.append(&step_header(
+        "Security & lock screen",
+        "Configure automatic idle locking and Touch ID / fingerprint unlock.",
+    ));
+
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row.add_css_class("setup-row");
+    row.append(
+        &gtk::Label::builder().label("Auto-lock after inactivity").halign(gtk::Align::Start).hexpand(true).build(),
+    );
+    let labels: Vec<&str> = LOCK_TIMEOUT_PRESETS.iter().map(|(_, l)| *l).collect();
+    let drop = gtk::DropDown::new(Some(gtk::StringList::new(&labels)), gtk::Expression::NONE);
+    drop.update_property(&[gtk::accessible::Property::Label("Auto-lock timeout")]);
+    let s1 = Rc::clone(state);
+    drop.connect_selected_notify(move |dd| {
+        let idx = usize::try_from(dd.selected()).unwrap_or(0);
+        if let Some(&(secs, _)) = LOCK_TIMEOUT_PRESETS.get(idx) {
+            s1.choices.borrow_mut().lock_timeout_s = secs;
+        }
+    });
+    row.append(&drop);
+    page.append(&row);
+
+    let s2 = Rc::clone(state);
+    page.append(&toggle_row("Enable fingerprint / Touch ID on lock screen", true, move |on| {
+        s2.choices.borrow_mut().fingerprint = on;
+    }));
+    page
+}
+
+fn build_step_ready(state: &Rc<SetupWindow>) -> gtk::Box {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    page.append(&step_header("Ready to launch NeoDesk", "Review your setup choices and essential shortcuts:"));
+
+    let summary_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    summary_box.add_css_class("setup-row");
+    summary_box.append(&state.summary_lbl);
+    page.append(&summary_box);
+
+    let keys_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    keys_box.add_css_class("setup-row");
+    for (combo, desc) in [
+        ("Super", "Open Arc Burst Dock"),
+        ("Super + Space", "Open Universal Launcher"),
+        ("Super + Shift + V", "Open Clipboard History"),
+        ("Print", "Screenshot & Screen Recording"),
+    ] {
+        let r = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        r.append(&gtk::Label::builder().label(combo).css_classes(["setup-shortcut"]).build());
+        r.append(&gtk::Label::builder().label(desc).halign(gtk::Align::Start).build());
+        keys_box.append(&r);
+    }
+    page.append(&keys_box);
+    page
+}

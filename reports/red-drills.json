@@ -7235,6 +7235,56 @@
       "ok": true,
       "seconds": 2.5,
       "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
+    },
+    "setup-rejects-unknown-theme": {
+      "name": "setup-rejects-unknown-theme",
+      "claim": "NeoDesk Setup rejects unknown theme names before modifying configs or writing setup-complete",
+      "path": "crates/neodesk-setup/src/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-setup",
+        "--locked",
+        "--bin",
+        "neodesk-setup",
+        "model::tests"
+      ],
+      "expected": "apply_choices_rejects_unknown_theme_without_writing_marker",
+      "baseline_exit": 0,
+      "mutated_sha256": "1c16520b98a68bba413b4dcb3b779d78ea02b7936661d9e04876f0cd04a2d892",
+      "mutated_exit": 101,
+      "observed": "apply_choices_rejects_unknown_theme_without_writing_marker",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 130.1,
+      "source_revision": "0b0d40b7818ad09039a84fae2d06b4292a3e847e+uncommitted"
+    },
+    "setup-writes-config-and-marker": {
+      "name": "setup-writes-config-and-marker",
+      "claim": "NeoDesk Setup writes native config.toml, lock.toml, idle.toml, night-light.toml, and setup-complete marker",
+      "path": "crates/neodesk-setup/src/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-setup",
+        "--locked",
+        "--bin",
+        "neodesk-setup",
+        "model::tests"
+      ],
+      "expected": "apply_choices_writes_all_native_configs_and_completion_marker",
+      "baseline_exit": 0,
+      "mutated_sha256": "46adbe34ac9fb4fd932a62caf9c12836921213cf6dcdb86fcb8d4478ba3adb81",
+      "mutated_exit": 101,
+      "observed": "apply_choices_writes_all_native_configs_and_completion_marker",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 1.4,
+      "source_revision": "0b0d40b7818ad09039a84fae2d06b4292a3e847e+uncommitted"
     }
   }
 }

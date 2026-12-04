@@ -3510,6 +3510,25 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-greeter", "--locked", "--bin", "neodesk-greeter", "sessions::tests"),
         r"passwd_skips_system_and_nologin_accounts",
     ),
+    # Phase 6A: First-Run Setup Wizard (neodesk setup)
+    Drill(
+        "setup-rejects-unknown-theme",
+        "NeoDesk Setup rejects unknown theme names before modifying configs or writing setup-complete",
+        "crates/neodesk-setup/src/model.rs",
+        "    if theme_model::builtin(&choices.theme).is_err() {",
+        "    if false {",
+        (CARGO, "test", "-p", "neodesk-setup", "--locked", "--bin", "neodesk-setup", "model::tests"),
+        r"apply_choices_rejects_unknown_theme_without_writing_marker",
+    ),
+    Drill(
+        "setup-writes-config-and-marker",
+        "NeoDesk Setup writes native config.toml, lock.toml, idle.toml, night-light.toml, and setup-complete marker",
+        "crates/neodesk-setup/src/model.rs",
+        '    fs::write(state_dir.join(MARKER_FILE), "done\\n").map_err(|err| format!("write setup marker: {err}"))?;',
+        "    let _ = state_dir;",
+        (CARGO, "test", "-p", "neodesk-setup", "--locked", "--bin", "neodesk-setup", "model::tests"),
+        r"apply_choices_writes_all_native_configs_and_completion_marker",
+    ),
 ]
 
 

@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Pure configuration choices, wallpaper discovery, and atomic config writer for NeoDesk First-Run Setup.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use neodesk_core::config::{self, Value as ConfigValue};
+use neodesk_core::paths::XdgDirs;
+use neodesk_core::theme::model as theme_model;
+
+/// Completion marker written under `$XDG_STATE_HOME/neodesk/` once the user finishes first-run setup.
+pub const MARKER_FILE: &str = "setup-complete";
+const MAX_WALLPAPERS: usize = 24;
+const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp"];
+
+/// Idle lock timeout presets offered in the Security step (`0` = never auto-lock).
+pub const LOCK_TIMEOUT_PRESETS: &[(u32, &str)] =
+    &[(300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes"), (1800, "30 minutes"), (0, "Never")];
+
+/// Wizard selections gathered across all steps and committed on Finish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupChoices {
+    /// Built-in NeoDesk theme key (`"rose-gold"`, ...).
+    pub theme: String,
+    /// Animation mode (`"full"` or `"reduced"`).
+    pub animations: String,
+    /// Optional wallpaper path selected for desktop & lock screen.
+    pub wallpaper: Option<PathBuf>,
+    /// Use 24-hour clock format.
+    pub clock_24h: bool,
+    /// Enable Night Light after sunset.
+    pub night_light: bool,
+    /// Enable fingerprint / Touch ID on the lock screen.
+    pub fingerprint: bool,
+    /// Idle lock timeout in seconds (`0` = disabled).
+    pub lock_timeout_s: u32,
+}
+
+impl Default for SetupChoices {
+    fn default() -> Self {
+        Self {
+            theme: "rose-gold".to_owned(),
+            animations: "full".to_owned(),
+            wallpaper: None,
+            clock_24h: false,
+            night_light: true,
+            fingerprint: true,
+            lock_timeout_s: 300,
+        }
+    }
+}
+
+/// Whether first-run setup has already completed for `dirs`.
+#[must_use]
+pub fn is_complete(dirs: &XdgDirs) -> bool {
+    dirs.state_dir().join(MARKER_FILE).is_file()
+}
+
+/// Discover available wallpaper images in `~/Pictures/Wallpapers` and `/usr/share/backgrounds`.
+#[must_use]
+pub fn discover_wallpapers(home: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for dir in [home.join("Pictures").join("Wallpapers"), PathBuf::from("/usr/share/backgrounds")] {
+        let Ok(entries) = fs::read_dir(dir) else { continue };
+        let mut batch: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|ext| IMAGE_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
+            })
+            .collect();
+        batch.sort();
+        for item in batch {
+            if found.len() >= MAX_WALLPAPERS {
+                return found;
+            }
+            found.push(item);
+        }
+    }
+    found
+}
+
+/// Validate `choices` and persist NeoDesk's native TOML configuration files + completion marker.
+///
+/// # Errors
+/// Returns an error if the chosen theme is unknown or a config file cannot be written.
+pub fn apply_choices(dirs: &XdgDirs, choices: &SetupChoices) -> Result<(), String> {
+    if theme_model::builtin(&choices.theme).is_err() {
+        return Err(format!("unknown theme {:?}", choices.theme));
+    }
+    let config_file = dirs.config_file();
+    let mut cfg = config::load(&config_file).unwrap_or_default();
+    cfg = cfg
+        .with_value("appearance", "theme", &ConfigValue::Str(choices.theme.clone()))
+        .map_err(|err| format!("set theme: {err}"))?;
+    cfg = cfg
+        .with_value("appearance", "animations", &ConfigValue::Str(choices.animations.clone()))
+        .map_err(|err| format!("set animations: {err}"))?;
+    if let Some(ref wp) = choices.wallpaper {
+        cfg = cfg
+            .with_value("wallpaper", "mode", &ConfigValue::Str("image".to_owned()))
+            .map_err(|err| format!("set wallpaper mode: {err}"))?;
+        cfg = cfg
+            .with_value("wallpaper", "image", &ConfigValue::Str(wp.to_string_lossy().into_owned()))
+            .map_err(|err| format!("set wallpaper: {err}"))?;
+    }
+    config::write(&cfg, &config_file).map_err(|err| format!("write config.toml: {err}"))?;
+
+    let cfg_dir = dirs.config_home.join("neodesk");
+    fs::create_dir_all(&cfg_dir).map_err(|err| format!("create config dir: {err}"))?;
+
+    let lock_image = choices.wallpaper.as_ref().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
+    let lock_toml = format!("image = {}\nfingerprint = {}\n", toml_quote(&lock_image), choices.fingerprint);
+    fs::write(cfg_dir.join("lock.toml"), lock_toml).map_err(|err| format!("write lock.toml: {err}"))?;
+
+    let screen_off = if choices.lock_timeout_s == 0 { 0 } else { choices.lock_timeout_s.saturating_add(120) };
+    let idle_toml = format!("lock_timeout_s = {}\nscreen_off_timeout_s = {}\n", choices.lock_timeout_s, screen_off);
+    fs::write(cfg_dir.join("idle.toml"), idle_toml).map_err(|err| format!("write idle.toml: {err}"))?;
+
+    let nl_toml =
+        format!("enabled = {}\ntemperature_k = 3800\nstart = \"21:00\"\nend = \"07:00\"\n", choices.night_light);
+    fs::write(cfg_dir.join("night-light.toml"), nl_toml).map_err(|err| format!("write night-light.toml: {err}"))?;
+
+    let state_dir = dirs.state_dir();
+    fs::create_dir_all(&state_dir).map_err(|err| format!("create state dir: {err}"))?;
+    fs::write(state_dir.join(MARKER_FILE), "done\n").map_err(|err| format!("write setup marker: {err}"))?;
+    Ok(())
+}
+
+fn toml_quote(text: &str) -> String {
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dirs(root: &Path) -> XdgDirs {
+        XdgDirs {
+            home: root.to_path_buf(),
+            config_home: root.join(".config"),
+            cache_home: root.join(".cache"),
+            state_home: root.join(".local/state"),
+            data_home: root.join(".local/share"),
+            runtime_dir: None,
+        }
+    }
+
+    #[test]
+    fn apply_choices_rejects_unknown_theme_without_writing_marker() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(dir.path());
+        let bad = SetupChoices { theme: "nonexistent-theme".to_owned(), ..SetupChoices::default() };
+        let err = apply_choices(&dirs, &bad).expect_err("must reject unknown theme");
+        assert!(err.contains("unknown theme"), "unexpected error: {err}");
+        assert!(!is_complete(&dirs));
+    }
+
+    #[test]
+    fn apply_choices_writes_all_native_configs_and_completion_marker() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(dir.path());
+        let choices = SetupChoices {
+            theme: "rose-gold".to_owned(),
+            animations: "reduced".to_owned(),
+            wallpaper: Some(PathBuf::from("/tmp/wall.png")),
+            clock_24h: true,
+            night_light: true,
+            fingerprint: true,
+            lock_timeout_s: 600,
+        };
+        apply_choices(&dirs, &choices).expect("apply");
+        assert!(is_complete(&dirs));
+        let loaded = config::load(&dirs.config_file()).expect("load config");
+        assert_eq!(loaded.appearance.theme, "rose-gold");
+        assert_eq!(loaded.appearance.animations, "reduced");
+        let lock_txt = fs::read_to_string(dirs.config_home.join("neodesk/lock.toml")).expect("lock");
+        assert!(lock_txt.contains("fingerprint = true"));
+        let idle_txt = fs::read_to_string(dirs.config_home.join("neodesk/idle.toml")).expect("idle");
+        assert!(idle_txt.contains("lock_timeout_s = 600"));
+    }
+}
