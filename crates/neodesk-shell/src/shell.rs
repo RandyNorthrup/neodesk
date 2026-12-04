@@ -340,17 +340,21 @@ impl Shell {
         .map_err(|err| glib::g_warning!("neodesk-shell", "the config file is not followed: {err}"))
         .ok();
         if surfaces.settings_thread.is_none() {
-            // Without Settings' thread nothing else changes Hyprland's settings: the keys are bound from here.
-            let mut hypr = Store::new(
-                dirs.clone(),
-                Box::new(|code| Hyprland::default().eval_lua(code)),
-                Box::new(|| Hyprland::default().reload()),
-            );
-            bind_own_keys(&mut hypr, &cfg.dock.wake_key);
-            crate::trace::startup("dock key bound");
+            Self::bind_fallback_keys(dirs, &cfg.dock.wake_key);
         }
         let handlers = surfaces.handlers();
         Ok(Self { _surfaces: surfaces, handlers, _follow: follow, _dock: dock_cell })
+    }
+
+    fn bind_fallback_keys(dirs: &XdgDirs, wake_key: &str) {
+        // Without Settings' thread nothing else changes Hyprland's settings: the keys are bound from here.
+        let mut hypr = Store::new(
+            dirs.clone(),
+            Box::new(|code| Hyprland::default().eval_lua(code)),
+            Box::new(|| Hyprland::default().reload()),
+        );
+        bind_own_keys(&mut hypr, wake_key);
+        crate::trace::startup("dock key bound");
     }
 
     /// The surfaces get ready in steps, below the socket, input and drawing ([`warmup`]): the key OSD first
