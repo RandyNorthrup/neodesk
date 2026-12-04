@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use gio::prelude::*;
+use neodesk_core::config::{self, Value};
 use neodesk_core::desktop_entries::App;
+use neodesk_core::paths::XdgDirs;
 
 use super::layout::MAX_PINS;
 
@@ -113,6 +115,30 @@ impl Roles<'_> {
     pub fn is_pinned(&self, pinned: &[String], app_id: &str) -> bool {
         self.resolve(pinned).iter().any(|a| a.id == app_id)
     }
+}
+
+/// Read the configured `[dock] pinned` list from `dirs` (None if config cannot be loaded).
+#[must_use]
+pub fn read_pinned(dirs: &XdgDirs) -> Option<Vec<String>> {
+    match config::load(&dirs.config_file()) {
+        Ok(loaded) => Some(loaded.dock.pinned),
+        Err(err) => {
+            glib::g_warning!("neodesk-shell", "the pins cannot be read: {err}");
+            None
+        }
+    }
+}
+
+/// Save `pinned` back to `[dock] pinned` in `dirs`' config file.
+///
+/// # Errors
+/// The config could not be loaded, updated, or written.
+pub fn write_pinned(dirs: &XdgDirs, pinned: &[String]) -> Result<(), String> {
+    let path = dirs.config_file();
+    config::load(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|c| c.with_value("dock", "pinned", &Value::List(pinned.to_vec())).map_err(|e| e.to_string()))
+        .and_then(|c| config::write(&c, &path).map_err(|e| config::strerror(&e)))
 }
 
 #[cfg(test)]

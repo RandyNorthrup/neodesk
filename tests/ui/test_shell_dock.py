@@ -434,3 +434,21 @@ def test_the_dock_controls_are_named_and_reachable(tmp_path: Path) -> None:
         buttons = [n for n in shell.tree() if n["role"] == "button" and n["showing"]]
         assert {n["name"] for n in buttons} >= {ORB, *TILES}
         assert all(n["name"] and n["focusable"] for n in buttons), buttons
+
+
+def test_right_clicking_a_dock_tile_opens_its_menu_and_unpins(tmp_path: Path) -> None:
+    with running(tmp_path, config(PINS, QUIET, REDUCED)) as shell:
+        assert shell.request("dock", action="toggle") == {"open": True}
+        assert wait_for(lambda: on_screen(shell, "Test Browser") is not None)
+        bx, by, _w, _h = on_screen(shell, "Test Browser") or (0, 0, 0, 0)
+        shell.click(bx, by, button="right")
+        assert wait_for(lambda: shell.showing("Remove from dock", "button")), "right-click opens the tile's menu"
+        assert shell.showing("Open", "button")
+        shell.key("Escape")
+        assert wait_for(lambda: not shell.showing("Remove from dock", "button")), "Esc closes the menu"
+        assert shown_tiles(shell) == TILES, "Esc on the menu keeps the dock open"
+        shell.click(bx, by, button="right")
+        assert wait_for(lambda: shell.showing("Remove from dock", "button"))
+        assert shell.act("Remove from dock", "button")
+        assert wait_for(lambda: on_screen(shell, "Test Browser") is None), "unpinning removes the tile from the dock"
+        assert "test-browser.desktop" not in shell.config_file.read_text(encoding="utf-8")

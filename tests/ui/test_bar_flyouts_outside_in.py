@@ -271,13 +271,16 @@ def test_the_open_power_flyout_follows_its_sources(
         reopen(drive, battery.split()[0])
         assert wait(lambda: marked(drive, "Balanced"))
         assert wait(lambda: "80%" in flyout_text(drive)), flyout_text(drive)
+        footer_buttons = {
+            n["name"]: n
+            for n in flyout_nodes(drive, "button")
+            if n["name"] in ("Lock", "Log out", "Restart", "Shut down")
+        }
         say(
             results,
-            "the power flyout has session icon actions and a Settings gear",
-            all(
-                any(n["name"] == action for n in flyout_nodes(drive, "button"))
-                for action in ("Lock", "Log out", "Restart", "Shut down")
-            )
+            "the power flyout has compact session icon actions and a Settings gear",
+            set(footer_buttons) == {"Lock", "Log out", "Restart", "Shut down"}
+            and all(int(b["width"]) <= 48 for b in footer_buttons.values())
             and any(n["name"] == "Open Power settings" for n in flyout_nodes(drive, "button")),
         )
         profiles = dbus.Interface(

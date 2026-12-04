@@ -100,15 +100,28 @@ fn text_arg(args: &Map<String, Value>, key: &str) -> String {
 }
 
 /// What the dock needs: starting apps, the installed apps and its pins, who windows belong to, and the compositor.
-fn dock_env(dirs: &XdgDirs, apps: &Apps) -> dock_window::Env {
+fn dock_env(dirs: &XdgDirs, dock: &Rc<RefCell<Option<Dock>>>, apps: &Apps) -> dock_window::Env {
     let config_home = dirs.clone();
+    let pinning = Rc::downgrade(dock);
+    let (pin_dirs, pin_apps) = (dirs.clone(), apps.clone());
     dock_window::Env {
+        dirs: dirs.clone(),
         launch: Rc::new(launch_app),
         installed: Rc::new({
             let apps = apps.clone();
             move || apps.current().installed.clone()
         }),
         resolve: Rc::new(move |settings, apps| resolve_pins(settings, apps, &config_home)),
+        on_pins_changed: Rc::new(move |pinned| {
+            let Some(dock) = pinning.upgrade().and_then(|cell| cell.borrow().clone()) else { return };
+            let settings = config::load(&pin_dirs.config_file())
+                .and_then(|c| c.with_value("dock", "pinned", &ConfigValue::List(pinned)))
+                .map(|c| c.dock);
+            match settings {
+                Ok(settings) => dock.set_pins(&resolve_pins(&settings, &pin_apps.current().installed, &pin_dirs)),
+                Err(err) => glib::g_warning!("neodesk-shell", "the dock keeps its pins: {err}"),
+            }
+        }),
         apps: Rc::new({
             let apps = apps.clone();
             move || apps.current()
@@ -236,7 +249,7 @@ impl Shell {
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
         let sheet = Self::all_apps(dirs, &dock_cell, &apps);
         crate::trace::startup("All applications made");
-        let dock = Dock::new(theme, cfg.dock.clone(), reduced, dock_env(dirs, &apps), sheet.clone());
+        let dock = Dock::new(theme, cfg.dock.clone(), reduced, dock_env(dirs, &dock_cell, &apps), sheet.clone());
         dock.set_sheet_radius(cfg.appearance.corner_radius);
         dock_cell.replace(Some(dock.clone()));
         crate::trace::startup("dock made");
@@ -411,12 +424,20 @@ impl Surfaces {
 
     /// Follow a changed config (Settings saved it, or the file changed); Settings restyles by itself.
     fn config_changed(&self, changed: &Config) {
-        self.applied.replace(changed.clone());
-        self.dock.apply_settings(changed.dock.clone(), &self.apps.current().installed);
+        let previous = self.applied.replace(changed.clone());
+        if changed.dock != previous.dock {
+            self.dock.apply_settings(changed.dock.clone(), &self.apps.current().installed);
+        }
         self.dock.set_reduced_motion(changed.appearance.animations != "full"); // All applications reads it on opening
-        self.launcher.set_settings(changed.search.clone());
-        self.wallpaper.update(changed.wallpaper.clone());
-        if let Some(screenshots) = &self.screenshots {
+        if changed.search != previous.search {
+            self.launcher.set_settings(changed.search.clone());
+        }
+        if changed.wallpaper != previous.wallpaper {
+            self.wallpaper.update(changed.wallpaper.clone());
+        }
+        if changed.screenshots != previous.screenshots
+            && let Some(screenshots) = &self.screenshots
+        {
             screenshots.set_sound(&changed.screenshots.sound);
         }
     }

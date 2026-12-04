@@ -7,6 +7,11 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ### Added
 
+- Arc Burst dock & bar polish:
+  - Added right-click (and `Menu`/`Shift+F10`) context menus on dock app tiles (**Open**, **New window**, **Pin to dock** / **Remove from dock**, and **Close** via compositor `close_window`), opening cleanly above the tile without covering the orb.
+  - Eliminated the sharp rectangular blur halo around zoomed dock cards on Hyprland by allocating magnified tiles directly (`Place::Rect`) and scaling only the inner icon/badge (`ScaledFace`), and fixed resting-orb buffer stretching after mapped layer-surface resizes.
+  - Optimized All Applications opening and morph transition (zero-allocation tile comparison, lazy Favorites face sync, cached flying icon targets & paintable reuse, single-class ghost corner radius updates, frozen sheet measurement during morph, and skipping unrelated dock rebuilds on config edits).
+  - Made the bar volume item icon-only (no percentage text on the bar; tooltip and screen-reader state kept) and sized the Power flyout's bottom Fluent UI icon buttons to fit their icons instead of stretching across the flyout.
 - Built-in Task Manager overlay (`neodesk task-manager`, `data/applications/neodesk-task-manager.desktop`):
   - Centered frosted-glass overlay matching Settings (`neodesk-task-manager`) with six views: **Processes** (running apps & background processes, live summary strip, search, sort by CPU/Memory/Name/PID, End task & Force kill), **Performance** (live Cairo area charts, mini-sparkline resource tiles, and per-core CPU bars for CPU, Memory/Swap, Disk I/O, Network, and GPU), **Startup apps** (XDG autostart enable/disable via per-user overrides), **Users** (per-user process, CPU, and memory totals), **Details** (PID, threads, nice priority adjustments, full command line), and **Services** (systemd user and system `.service` units).
   - Added validated `neodesk-helper service <start|stop|restart|reload> <unit>` for privileged system service control (with protected-unit stop guards and no shell execution).

@@ -142,6 +142,12 @@ pub trait Backend {
     /// Not a window the compositor knows, or it refused.
     fn restore_window(&self, window: &Window) -> Result<(), CompositorError>;
 
+    /// Ask the compositor to close `window`.
+    ///
+    /// # Errors
+    /// Not a window the compositor knows, or it refused.
+    fn close_window(&self, window: &Window) -> Result<(), CompositorError>;
+
     /// The output with keyboard focus (the first enabled one if none reports focus).
     ///
     /// # Errors

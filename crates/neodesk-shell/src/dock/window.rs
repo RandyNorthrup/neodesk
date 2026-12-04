@@ -29,12 +29,14 @@ use neodesk_core::compositor::hyprland::minimise_requested;
 use neodesk_core::compositor::{Backend, Window};
 use neodesk_core::config::DockConfig;
 use neodesk_core::desktop_entries::App;
+use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::model::Theme;
 
 use super::layout::{self, Slot};
 use super::motion::{self, FOLDED, Rect, TileFrame};
+use super::pins::{self, Roles};
 use super::running::{self, Click, DockApp};
-use super::stage::{Place, Stage};
+use super::stage::{Place, ScaledFace, Stage};
 use super::wake::{self, Look};
 use crate::all_apps::sheet::AllApps;
 use crate::apps::{Apps, Snapshot};
@@ -128,6 +130,11 @@ pub fn css(tile_size: i64) -> String {
 .dock-ghost {{ padding: 0; min-width: 0; min-height: 0; }}
 .dock-badge {{ background: var(--neodesk-accent); border-radius: 999px; min-width: 0; min-height: 0;
               box-shadow: 0 0 {glow}px var(--neodesk-accent); }}
+popover.dock-tile-menu > contents {{ background: transparent; border: none; padding: 0; box-shadow: none; }}
+popover.dock-tile-menu .neodesk-menu {{
+  background: linear-gradient(170deg, var(--neodesk-glass) 0%, var(--neodesk-deep) 50%, var(--neodesk-bg) 100%);
+  backdrop-filter: none;
+}}
 ",
         layer::CATCHER_BACKGROUND
     );
@@ -151,17 +158,24 @@ pub fn placed(x: f64, y: f64, scale: f64, half: f64) -> gtk::gsk::Transform {
 /// Resolves the pins of these settings to these installed apps.
 pub type Resolve = Rc<dyn Fn(&DockConfig, &[App]) -> Vec<App>>;
 
+/// Secondary mouse button (right-click) for dock tile context menus.
+const SECONDARY_BUTTON: u32 = 3;
+
 /// What the dock needs from the rest of the desktop.
 pub struct Env {
+    /// Where config lives (for pinning / unpinning from the dock context menu).
+    pub dirs: XdgDirs,
     /// Starts an app (its desktop file).
     pub launch: Rc<dyn Fn(&str)>,
     /// The apps installed now (GIO's list).
     pub installed: Rc<dyn Fn() -> Vec<App>>,
     /// The pinned apps for these settings and these installed apps.
     pub resolve: Resolve,
+    /// Told the new pin list after Pin to dock / Remove from dock.
+    pub on_pins_changed: Rc<dyn Fn(Vec<String>)>,
     /// The installed apps and every desktop entry under the window classes it names (who a window belongs to).
     pub apps: Rc<dyn Fn() -> Rc<Snapshot>>,
-    /// The compositor: the open windows, and focusing, minimising and restoring them.
+    /// The compositor: the open windows, and focusing, minimising, restoring and closing them.
     pub compositor: Rc<dyn Backend>,
 }
 
@@ -182,6 +196,15 @@ struct Tile {
     /// None: All applications.
     app: Option<App>,
     pinned: bool,
+}
+
+#[derive(Clone)]
+struct FlyingIcon {
+    index: usize,
+    app_id: String,
+    image: gtk::Image,
+    target: Option<(Rect, bool)>,
+    grid_tile: Option<gtk::Button>,
 }
 
 #[allow(clippy::struct_excessive_bools)] // independent states of one surface, as the reference kept them
@@ -222,7 +245,9 @@ struct State {
     sheet_deadline: Option<glib::SourceId>,
     sheet_frame_us: Option<i64>,
     full_screen: bool,
-    flying: Vec<(usize, gtk::Image)>,
+    flying: Vec<FlyingIcon>,
+    flying_resolved: bool,
+    ghost_radius: Option<i32>,
     was_active: bool,
     sheet_radius: i32,
 }
@@ -337,6 +362,8 @@ impl Dock {
                 sheet_frame_us: None,
                 full_screen: false,
                 flying: Vec::new(),
+                flying_resolved: false,
+                ghost_radius: None,
                 was_active: false,
                 sheet_radius: 24,
             }),
@@ -385,7 +412,13 @@ impl Dock {
         });
         let click = gtk::GestureClick::builder().button(0).build(); // any button
         let weak = self.weak();
-        click.connect_pressed(move |_, _, _, _| Self::with(&weak, Self::close));
+        click.connect_pressed(move |_, _, _, _| {
+            Self::with(&weak, |dock| {
+                if !overlay::popover_open(&dock.inner.window) {
+                    dock.close();
+                }
+            });
+        });
         inner.catcher.add_controller(click);
         let motion = gtk::EventControllerMotion::new();
         let weak = self.weak();
@@ -412,7 +445,23 @@ impl Dock {
         let weak = self.weak();
         inner.window.connect_is_active_notify(move |_| Self::with(&weak, Self::focus_changed));
         let weak = self.weak();
-        inner.window.connect_realize(move |_| Self::with(&weak, Self::update_input_region));
+        inner.window.connect_realize(move |window| {
+            Self::with(&weak, Self::update_input_region);
+            if let Some(surface) = window.surface() {
+                let last = std::cell::Cell::new((0, 0));
+                let weak_orb = weak.clone();
+                surface.connect_layout(move |_, w, h| {
+                    if last.replace((w, h)) != (w, h) {
+                        // Force one EGL swap after Wayland configure resizes the layer surface so a still orb
+                        // (animations off) never stays stretched in the previous buffer's dimensions.
+                        let weak_orb = weak_orb.clone();
+                        glib::idle_add_local_once(move || {
+                            Self::with(&weak_orb, |dock| dock.inner.orb.widget().queue_render());
+                        });
+                    }
+                });
+            }
+        });
     }
 
     /// The layer surface.
@@ -454,6 +503,9 @@ impl Dock {
 
     /// Use new dock settings (sizes, spacing, magnification, wake behaviour, pins, monitor) at once.
     pub fn apply_settings(&self, settings: DockConfig, apps: &[App]) {
+        if settings == self.inner.state.borrow().settings {
+            return;
+        }
         let orb_px = i32::try_from(settings.orb_size).unwrap_or(72);
         self.inner.orb.widget().set_size_request(orb_px, orb_px);
         let pins = (self.inner.env.resolve)(&settings, apps);
@@ -576,7 +628,7 @@ impl Dock {
         ordered.extend(apps.iter().skip(apex).take(slots.len().saturating_sub(apex + 1)).map(Some));
         let tiles: Vec<Tile> = slots.iter().zip(ordered).map(|(slot, app)| self.tile(app, slot.size)).collect();
         for tile in &tiles {
-            inner.stage.put_below(&tile.button, &inner.orb_button, Place::Transform(gtk::gsk::Transform::new()));
+            inner.stage.put_below(&tile.button, &inner.orb_button, Place::Rect(0.0, 0.0, 1.0, 1.0));
         }
         let (width, height) = {
             let mut state = inner.state.borrow_mut();
@@ -752,7 +804,7 @@ impl Dock {
         let label = app.as_ref().map_or_else(|| "All applications".to_owned(), |a| a.name.clone());
         let image = gtk::Image::from_paintable(Some(&self.icon(app.as_ref(), size)));
         #[allow(clippy::cast_possible_truncation)] // pixel sizes
-        let (icon_px, tile_px) = ((size * ICON_FRACTION).round() as i32, size.round() as i32);
+        let icon_px = (size * ICON_FRACTION).round() as i32;
         image.set_pixel_size(icon_px);
         let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         badge.add_css_class("dock-badge");
@@ -770,17 +822,121 @@ impl Dock {
         let face = gtk::Overlay::new();
         face.set_child(Some(&image));
         face.add_overlay(&badge);
-        let button = gtk::Button::builder().child(&face).build();
+        let rim = (TILE_RIM_PX * tile_scale(self.inner.state.borrow().settings.tile_size)).round();
+        let scaled = ScaledFace::new(&face, (size - 2.0 * rim).max(1.0));
+        let button = gtk::Button::builder().child(&scaled).build();
         button.add_css_class("neodesk-glass");
         button.add_css_class("dock-tile");
-        button.set_size_request(tile_px, tile_px);
         a11y::name(&button, &label, None);
         Self::show_running(&button, &badge, placed);
         button.set_tooltip_text(Some(&label));
         let weak = self.weak();
         let chosen = app.clone();
         button.connect_clicked(move |_| Self::with(&weak, |dock| dock.activated(chosen.as_ref())));
+        if let Some(app_item) = &app {
+            self.attach_tile_menu(&button, app_item);
+        }
         Tile { button, image, badge, app, pinned: placed.is_some_and(|p| p.pinned) }
+    }
+
+    fn attach_tile_menu(&self, button: &gtk::Button, app: &App) {
+        let click = gtk::GestureClick::builder().button(SECONDARY_BUTTON).build();
+        let (weak, owner, app_item) = (self.weak(), button.downgrade(), app.clone());
+        click.connect_released(move |_, _, _, _| {
+            if let (Some(inner), Some(tile)) = (weak.upgrade(), owner.upgrade()) {
+                Self { inner }.menu_for(&tile, &app_item).popup();
+            }
+        });
+        button.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        let (weak, owner, app_item) = (self.weak(), button.downgrade(), app.clone());
+        keys.connect_key_pressed(move |_, keyval, _, state| {
+            let shift_f10 = keyval == gtk::gdk::Key::F10 && state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            if (keyval == gtk::gdk::Key::Menu || shift_f10)
+                && let (Some(inner), Some(tile)) = (weak.upgrade(), owner.upgrade())
+            {
+                Self { inner }.menu_for(&tile, &app_item).popup();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        button.add_controller(keys);
+    }
+
+    fn windows_of(&self, app: &App) -> Vec<Window> {
+        let windows = self.inner.env.compositor.windows().unwrap_or_else(|_| self.inner.state.borrow().windows.clone());
+        let snapshot = (self.inner.env.apps)();
+        windows
+            .into_iter()
+            .filter(|w| running::app_of(w, &snapshot.installed, &snapshot.by_window_class).id == app.id)
+            .collect()
+    }
+
+    fn menu_for(&self, tile: &gtk::Button, app: &App) -> gtk::Popover {
+        let mine = self.windows_of(app);
+        let is_running = !mine.is_empty();
+        let installed = (self.inner.env.installed)();
+        let roles = Roles { apps: &installed, config_home: &self.inner.env.dirs.config_home };
+        let pinned_now = pins::read_pinned(&self.inner.env.dirs).is_some_and(|p| roles.is_pinned(&p, &app.id));
+        let mut items: Vec<glass::MenuItem> = Vec::new();
+        {
+            let weak = self.weak();
+            let chosen = app.clone();
+            items.push(glass::MenuItem::new("Open", "document-open-symbolic", move || {
+                Self::with(&weak, |dock| dock.activated(Some(&chosen)));
+            }));
+        }
+        if is_running && !app.filename.is_empty() {
+            let weak = self.weak();
+            let filename = app.filename.clone();
+            items.push(glass::MenuItem::new("New window", "window-new-symbolic", move || {
+                Self::with(&weak, |dock| {
+                    dock.close();
+                    (dock.inner.env.launch)(&filename);
+                });
+            }));
+        }
+        {
+            let weak = self.weak();
+            let id = app.id.clone();
+            let pin_label = if pinned_now { "Remove from dock" } else { "Pin to dock" };
+            items.push(glass::MenuItem::new(pin_label, "view-pin-symbolic", move || {
+                let weak = weak.clone();
+                let id = id.clone();
+                // Defer until the popover finishes popping down so rebuilding the tile does not destroy its parent mid-close.
+                glib::idle_add_local_once(move || {
+                    Self::with(&weak, |dock| dock.toggle_pin(&id, pinned_now));
+                });
+            }));
+        }
+        if is_running {
+            let weak = self.weak();
+            let to_close = mine;
+            items.push(glass::MenuItem::new("Close", "window-close-symbolic", move || {
+                Self::with(&weak, |dock| {
+                    for window in &to_close {
+                        if let Err(err) = dock.inner.env.compositor.close_window(window) {
+                            glib::g_warning!("neodesk-shell", "could not close window {}: {err}", window.address);
+                        }
+                    }
+                });
+            }));
+        }
+        let popover = glass::context_menu(tile, &app.name, &items);
+        popover.add_css_class("dock-tile-menu");
+        popover.set_position(gtk::PositionType::Top);
+        popover
+    }
+
+    fn toggle_pin(&self, app_id: &str, was_pinned: bool) {
+        let Some(current) = pins::read_pinned(&self.inner.env.dirs) else { return };
+        let installed = (self.inner.env.installed)();
+        let roles = Roles { apps: &installed, config_home: &self.inner.env.dirs.config_home };
+        let changed = if was_pinned { roles.unpin(&current, app_id) } else { roles.pin(&current, app_id) };
+        match pins::write_pinned(&self.inner.env.dirs, &changed) {
+            Ok(()) => (self.inner.env.on_pins_changed)(changed),
+            Err(err) => glib::g_warning!("neodesk-shell", "the pins could not be saved: {err}"),
+        }
     }
 
     fn place_orb(&self) {
@@ -882,14 +1038,15 @@ impl Dock {
                     Some(ms) => motion::burst_frame(slot, state.apex, ms, speed),
                 })
                 .collect();
-            let placements: Vec<(gtk::Button, gtk::gsk::Transform, f64)> = state
+            let placements: Vec<(gtk::Button, Place, f64)> = state
                 .tiles
                 .iter()
                 .zip(&state.slots)
                 .zip(frames.iter().zip(&grown))
                 .map(|((tile, slot), (frame, grow))| {
-                    let transform = placed(cx + frame.dx, cy + frame.dy, frame.scale * grow, slot.size / 2.0);
-                    (tile.button.clone(), transform, frame.opacity * sheet)
+                    let side = (slot.size * frame.scale * grow).round().max(1.0);
+                    let place = Place::Rect(cx + frame.dx - side / 2.0, cy + frame.dy - side / 2.0, side, side);
+                    (tile.button.clone(), place, frame.opacity * sheet)
                 })
                 .collect();
             state.frames = frames;
@@ -897,8 +1054,8 @@ impl Dock {
             (placements, grown)
         };
         let open = inner.state.borrow().is_open && inner.state.borrow().fold == Fold::None;
-        for (button, transform, opacity) in placements {
-            inner.stage.place(&button, Place::Transform(transform));
+        for (button, place, opacity) in placements {
+            inner.stage.place(&button, place);
             button.set_opacity(opacity);
             button.set_visible(opacity > 0.0);
             button.set_can_target(open);
@@ -1139,7 +1296,9 @@ impl Dock {
             elapsed
         };
         self.place_tiles(Some(elapsed));
-        self.sheet_frame();
+        if self.inner.state.borrow().sheet_tick.is_none() {
+            self.sheet_frame();
+        }
     }
 
     fn stop_animation(&self) {
@@ -1385,6 +1544,7 @@ impl Dock {
             self.sheet_settled();
         } else {
             self.inner.sheet.set_morphing(true);
+            self.inner.stage.freeze_centre_measure(true);
             self.inner.ghost.set_visible(true);
             self.start_flying();
             crate::trace::mark("all-apps: glass and flying icons ready");
@@ -1410,6 +1570,7 @@ impl Dock {
             return;
         }
         self.inner.sheet.set_morphing(true);
+        self.inner.stage.freeze_centre_measure(true);
         self.inner.ghost.set_visible(true);
         self.start_flying();
         self.sheet_frame();
@@ -1517,6 +1678,7 @@ impl Dock {
         };
         if p >= 1.0 {
             self.stop_flying();
+            self.inner.stage.freeze_centre_measure(false);
             self.inner.ghost.set_visible(false);
             self.inner.sheet.set_morphing(false);
             self.sheet_frame();
@@ -1542,6 +1704,7 @@ impl Dock {
             deadline.remove();
         }
         self.stop_flying();
+        self.inner.stage.freeze_centre_measure(false);
         self.inner.ghost.set_visible(false);
         self.inner.scrim.set_visible(false);
         self.inner.sheet.card().set_child_visible(false);
@@ -1624,33 +1787,80 @@ impl Dock {
         if !self.inner.state.borrow().flying.is_empty() {
             return;
         }
-        let pinned: Vec<(usize, App)> = self
+        let pinned: Vec<(usize, String, Option<gtk::gdk::Paintable>, Option<gio::Icon>)> = self
             .inner
             .state
             .borrow()
             .tiles
             .iter()
             .enumerate()
-            .filter_map(|(i, t)| t.app.clone().map(|a| (i, a)))
+            .filter_map(|(i, t)| t.app.as_ref().map(|a| (i, a.id.clone(), t.image.paintable(), a.icon.clone())))
             .collect();
-        let mut flying = Vec::new();
-        for (index, app) in pinned {
-            let image = app
-                .icon
-                .as_ref()
-                .map_or_else(|| gtk::Image::from_icon_name(glass::FALLBACK_ICON), gtk::Image::from_gicon);
+        let mut flying = Vec::with_capacity(pinned.len());
+        for (index, app_id, paintable, icon) in pinned {
+            let image = if let Some(paintable) = paintable {
+                gtk::Image::from_paintable(Some(&paintable))
+            } else {
+                icon.as_ref().map_or_else(|| gtk::Image::from_icon_name(glass::FALLBACK_ICON), gtk::Image::from_gicon)
+            };
             image.set_pixel_size(glass::TILE_ICON_PX);
             image.set_can_target(false);
             self.inner.stage.put(&image, Place::Transform(gtk::gsk::Transform::new()));
-            flying.push((index, image));
+            flying.push(FlyingIcon { index, app_id, image, target: None, grid_tile: None });
         }
-        self.inner.state.borrow_mut().flying = flying;
+        let mut state = self.inner.state.borrow_mut();
+        state.flying = flying;
+        state.flying_resolved = false;
     }
 
     fn stop_flying(&self) {
-        for (_, image) in std::mem::take(&mut self.inner.state.borrow_mut().flying) {
-            self.inner.stage.remove(&image);
+        let items = {
+            let mut state = self.inner.state.borrow_mut();
+            state.flying_resolved = false;
+            std::mem::take(&mut state.flying)
+        };
+        for item in items {
+            if let Some(tile) = item.grid_tile {
+                tile.set_opacity(1.0);
+            }
+            self.inner.stage.remove(&item.image);
         }
+    }
+
+    /// Resolve every flying icon's target rectangle in the grid once the sheet has been laid out.
+    fn resolve_flying(&self) {
+        let surface = &self.inner.stage;
+        let items: Vec<(usize, String)> = {
+            let state = self.inner.state.borrow();
+            if state.flying_resolved || state.flying.is_empty() {
+                return;
+            }
+            state.flying.iter().enumerate().map(|(pos, f)| (pos, f.app_id.clone())).collect()
+        };
+        let resolved: Vec<_> = items
+            .into_iter()
+            .map(|(pos, app_id)| {
+                let found = self.inner.sheet.grid_tile(&app_id).and_then(|(tile, icon, in_view)| {
+                    let bounds = icon.compute_bounds(surface)?;
+                    Some(((self.in_frame(&bounds), in_view), tile))
+                });
+                match found {
+                    Some((target, tile)) => {
+                        tile.set_opacity(0.0);
+                        (pos, Some(target), Some(tile))
+                    }
+                    None => (pos, None, None),
+                }
+            })
+            .collect();
+        let mut state = self.inner.state.borrow_mut();
+        for (pos, target, grid_tile) in resolved {
+            if let Some(item) = state.flying.get_mut(pos) {
+                item.target = target;
+                item.grid_tile = grid_tile;
+            }
+        }
+        state.flying_resolved = true;
     }
 
     /// Draw the transition at its current progress.
@@ -1668,10 +1878,12 @@ impl Dock {
         inner.scrim.set_opacity(motion::ease_in_out(p));
         card.set_opacity(motion::content_opacity(p));
         let card_rect = card.compute_bounds(surface).map(|b| self.in_frame(&b));
-        let (dock_tiles, frames, grown, slots, apex, centre, radius_to, scale) = {
+        if card_rect.is_some() && self.sheet_ready() {
+            self.resolve_flying();
+        }
+        let (dock_tiles, frames, grown, slots, apex, centre, radius_to, scale, prev_radius) = {
             let state = inner.state.borrow();
-            let pairs: Vec<(gtk::Button, Option<String>)> =
-                state.tiles.iter().map(|t| (t.button.clone(), t.app.as_ref().map(|a| a.id.clone()))).collect();
+            let pairs: Vec<gtk::Button> = state.tiles.iter().map(|t| t.button.clone()).collect();
             (
                 pairs,
                 state.frames.clone(),
@@ -1681,6 +1893,7 @@ impl Dock {
                 Self::orb_centre_at(&state, 1.0),
                 state.sheet_radius,
                 tile_scale(state.settings.tile_size),
+                state.ghost_radius,
             )
         };
         let tile_rect = |i: usize| -> Rect {
@@ -1689,7 +1902,7 @@ impl Dock {
             let (x, y) = (centre.0 + frame.dx, centre.1 + frame.dy);
             Rect { x: x - size / 2.0, y: y - size / 2.0, width: size, height: size }
         };
-        for (i, (button, _)) in dock_tiles.iter().enumerate() {
+        for (i, button) in dock_tiles.iter().enumerate() {
             let opacity = frames.get(i).map_or(0.0, |f| f.opacity) * motion::glass_opacity(p);
             button.set_opacity(opacity);
             button.set_visible(opacity > 0.0);
@@ -1700,34 +1913,26 @@ impl Dock {
             let rect = motion::sheet_rect(tile_rect(apex), card_rect, p);
             surface.place(&inner.ghost, Place::Rect(rect.x, rect.y, rect.width, rect.height));
             let now = motion::sheet_radius(tile_radius(scale), radius_to, p);
-            for r in SHEET_RADII {
-                if r == now {
-                    inner.ghost.add_css_class(&format!("dock-r{r}"));
-                } else {
-                    inner.ghost.remove_css_class(&format!("dock-r{r}"));
+            if prev_radius != Some(now) {
+                if let Some(old) = prev_radius {
+                    inner.ghost.remove_css_class(&format!("dock-r{old}"));
                 }
+                inner.ghost.add_css_class(&format!("dock-r{now}"));
+                inner.state.borrow_mut().ghost_radius = Some(now);
             }
         }
         // The pinned apps: their icons fly from the arc to the grid; their grid tiles show once they land.
-        let flying: Vec<(usize, gtk::Image)> = inner.state.borrow().flying.clone();
-        for (tile, opacity) in inner.sheet.grid_tiles().iter().map(|t| (t, 1.0)) {
-            tile.set_opacity(opacity);
-        }
-        for (index, image) in &flying {
-            let Some(app_id) = dock_tiles.get(*index).and_then(|(_, id)| id.clone()) else { continue };
+        let flying: Vec<FlyingIcon> = inner.state.borrow().flying.clone();
+        for item in &flying {
             let from = {
-                let rect = tile_rect(*index);
-                let grow = frames.get(*index).map_or(0.0, |f| f.scale) * grown.get(*index).copied().unwrap_or(1.0);
-                let icon = (slots[*index].size * ICON_FRACTION).round() * grow;
+                let rect = tile_rect(item.index);
+                let grow =
+                    frames.get(item.index).map_or(0.0, |f| f.scale) * grown.get(item.index).copied().unwrap_or(1.0);
+                let icon = (slots[item.index].size * ICON_FRACTION).round() * grow;
                 let (cx, cy) = rect.centre();
                 Rect { x: cx - icon / 2.0, y: cy - icon / 2.0, width: icon, height: icon }
             };
-            let target = inner.sheet.grid_tile(&app_id).and_then(|(tile, icon, in_view)| {
-                tile.set_opacity(if p >= 1.0 { 1.0 } else { 0.0 });
-                let bounds = icon.compute_bounds(surface)?;
-                Some((self.in_frame(&bounds), in_view))
-            });
-            let (to, fade) = match target {
+            let (to, fade) = match item.target {
                 Some((rect, true)) => (rect, 1.0),
                 Some((rect, false)) => (rect, 1.0 - motion::ramp(p, 0.0, 0.5)),
                 None => (from, 1.0 - motion::ramp(p, 0.0, 0.5)),
@@ -1736,10 +1941,10 @@ impl Dock {
             let (cx, cy) = now.centre();
             let half = f64::from(glass::TILE_ICON_PX) / 2.0;
             let scale = now.width / f64::from(glass::TILE_ICON_PX);
-            surface.place(image, Place::Transform(placed(cx, cy, scale, half)));
-            let shown = frames.get(*index).map_or(0.0, |f| f.opacity) * fade;
-            image.set_opacity(shown);
-            image.set_visible(shown > 0.0 && p > 0.0 && p < 1.0);
+            surface.place(&item.image, Place::Transform(placed(cx, cy, scale, half)));
+            let shown = frames.get(item.index).map_or(0.0, |f| f.opacity) * fade;
+            item.image.set_opacity(shown);
+            item.image.set_visible(shown > 0.0 && p > 0.0 && p < 1.0);
         }
     }
 
@@ -1825,6 +2030,9 @@ impl Dock {
     }
 
     fn left(&self) {
+        if overlay::popover_open(&self.inner.window) {
+            return; // a tile's right-click menu is open: keep the dock open while choosing from it
+        }
         self.inner.state.borrow_mut().pointer = None;
         self.place_orb();
         self.regrow();
@@ -1839,7 +2047,9 @@ impl Dock {
                     let away = {
                         let mut state = dock.inner.state.borrow_mut();
                         state.leave = None;
-                        state.pointer.is_none() && state.fold == Fold::None
+                        state.pointer.is_none()
+                            && state.fold == Fold::None
+                            && !overlay::popover_open(&dock.inner.window)
                     };
                     if away {
                         dock.close();
@@ -1851,6 +2061,9 @@ impl Dock {
     }
 
     fn key_pressed(&self, keyval: gtk::gdk::Key) -> bool {
+        if keyval == gtk::gdk::Key::Escape && overlay::popover_open(&self.inner.window) {
+            return false; // let the open context menu dismiss itself first
+        }
         if self.inner.state.borrow().fold == Fold::Sheet {
             if keyval == gtk::gdk::Key::Escape {
                 self.close_sheet();
