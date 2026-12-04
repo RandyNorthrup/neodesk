@@ -215,9 +215,6 @@ def changes(run: Session) -> None:
     ):
         open_page(shell, page, switch)
         toggle(shell, switch)
-    assert wait_for(
-        lambda: isinstance(ans := shell.request("notifications", action="state"), dict) and ans.get("dnd") is True
-    ), "Do not disturb reached NeoDesk's native notification daemon"
     close(shell)  # opened afresh, the keyboard starts on the sidebar's first row
     open_page(shell, "wallpaper", "Colour")
     type_into(shell, "Colour", "#102030")
@@ -230,7 +227,13 @@ def outcome(tmp_path: Path, command: list[str] | None, act: Callable[[Session], 
     with session(tmp_path, command) as run:
         act(run)
         time.sleep(SETTLE_S)
-        return {"files": written(run.home), "tools": tool_calls(run.world), "services": mock_calls(run.world)}
+        dnd_state = run.shell.request("notifications", action="state")
+        return {
+            "files": written(run.home),
+            "tools": tool_calls(run.world),
+            "services": mock_calls(run.world),
+            "notifications_dnd": isinstance(dnd_state, dict) and dnd_state.get("dnd") is True,
+        }
 
 
 CHANGES_GOLDEN = Path(__file__).parents[1] / "golden" / "settings_changes.json"
@@ -251,6 +254,7 @@ def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None
     assert tools == reference["tools"], "the same tools, with the same arguments, in the same order"
     services = {path: [[method, args] for method, args in calls] for path, calls in native["services"].items()}  # type: ignore[attr-defined]
     assert services == reference["services"], "the same calls reached the services"
+    assert native["notifications_dnd"] is True, "Do not disturb reached NeoDesk's native notification daemon"
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
