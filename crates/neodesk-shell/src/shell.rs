@@ -27,6 +27,7 @@ use crate::clipboard::ClipboardOverlay;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
+use crate::emoji::EmojiPicker;
 use crate::idle::IdleManager;
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
@@ -177,6 +178,8 @@ struct Surfaces {
     task_manager: OnceCell<TaskManager>,
     /// Native full-screen Workspace Overview (created lazily on first request).
     overview: OnceCell<WorkspaceOverview>,
+    /// Native Emoji & Symbol Picker overlay (created lazily on first request).
+    emoji: OnceCell<EmojiPicker>,
     /// XDG directories needed when lazily constructing surfaces.
     dirs: XdgDirs,
 }
@@ -346,6 +349,7 @@ impl Shell {
             settings_thread,
             task_manager: OnceCell::new(),
             overview: OnceCell::new(),
+            emoji: OnceCell::new(),
             dirs: dirs.clone(),
         });
         surfaces.settings_later();
@@ -562,6 +566,10 @@ impl Surfaces {
         self.overview.get_or_init(|| WorkspaceOverview::new(Box::new(switcher_window::compositor()), self.apps.clone()))
     }
 
+    fn emoji(&self) -> &EmojiPicker {
+        self.emoji.get_or_init(|| EmojiPicker::new(&self.dirs))
+    }
+
     /// `stats`: the key-to-screen figures, and whether the orb can be seen and how many frames it has drawn.
     fn stats(&self) -> Value {
         let orb = self.dock.orb();
@@ -623,6 +631,7 @@ impl Surfaces {
         );
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
         handlers.insert(self.overview_handler().0, self.overview_handler().1);
+        handlers.insert(self.emoji_handler().0, self.emoji_handler().1);
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
         handlers.extend(self.clipboard_handler());
@@ -708,6 +717,16 @@ impl Surfaces {
             |s| s.overview().window().clone(),
         );
         ("overview".to_owned(), handler)
+    }
+
+    fn emoji_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "emoji",
+            move |_args| Ok(json!({"open": surfaces.emoji().toggle()})),
+            |s| s.emoji().window().clone(),
+        );
+        ("emoji".to_owned(), handler)
     }
 
     /// The `screenshot` request (None without screenshots). It times itself: its surfaces show once the screen is

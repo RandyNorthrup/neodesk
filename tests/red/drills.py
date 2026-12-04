@@ -3423,6 +3423,24 @@ DRILLS = [
         "const DB_FILE_MODE: u32 = 0o644;",
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "clipboard::tests"),
         r"store_records_images_and_enforces_0600_permissions",
+    # Phase 3C: Native Emoji & Symbol Picker
+    Drill(
+        "emoji-search-finds-symbols-and-keywords",
+        "Emoji picker multi-token search matches symbols and keywords across categories",
+        "crates/neodesk-shell/src/emoji/catalog.rs",
+        "                    || entry.keywords.contains(tok.as_str())",
+        "                    || false",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "emoji::catalog::tests"),
+        r"search_matches_keywords_and_symbols",
+    ),
+    Drill(
+        "emoji-skin-tone-preserves-non-toneable",
+        "Emoji skin-tone rendering only appends Fitzpatrick modifiers to tone-capable emoji",
+        "crates/neodesk-shell/src/emoji/catalog.rs",
+        "    if !entry.toneable {\n        return entry.glyph.to_owned();\n    }",
+        "    if false && !entry.toneable {\n        return entry.glyph.to_owned();\n    }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "emoji::catalog::tests"),
+        r"skin_tone_applies_only_to_toneable_emoji",
     ),
 ]
 

@@ -6,6 +6,7 @@ pub mod apps;
 pub mod clipboard;
 pub mod config_watch;
 pub mod dock;
+pub mod emoji;
 pub mod idle;
 pub mod latency;
 pub mod launcher;

@@ -6,6 +6,7 @@ All notable changes to NeoDesk are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Native Emoji & Symbol Picker (`neodesk emoji`, `neodesk_shell::emoji`): searchable frosted-glass overlay with categorized emoji & typography/math/arrow/currency symbols, Fitzpatrick skin-tone selector (UTS #51 variation selector handling), persistent MRU recents under `$XDG_STATE_HOME/neodesk/emoji-recent.json`, and instant copy (Shift keeps open).
 - Native full-screen Workspace Overview (`neodesk overview`, `neodesk_shell::overview`): multi-workspace frosted-glass expose with natural workspace ordering, async window thumbnails, live type-to-filter, drag-and-drop window moves across workspaces, click-to-switch/focus, per-window close button, and `+ New workspace` creation.
 - Native Wayland Clipboard History (`neodesk clipboard`, `Super+Shift+V`, `neodesk_services::clipboard`, `neodesk_shell::clipboard`): observes and persists text & PNG selections via `ext-data-control-v1` (with `zwlr-data-control-unstable-v1` fallback), automatically skips password-manager offers (`x-kde-passwordManagerHint`, KeePass, Bitwarden), stores capped deduplicated history in an owner-only `0600` SQLite database, and renders a searchable frosted-glass overlay with pin/delete/clear actions.
 - Native Rust privileged helper (`crates/neodesk-helper`, installed to `/usr/lib/neodesk/neodesk-helper`, replacing Python `data/bin/neodesk-helper`) and native `neodesk theme <list|status|apply|restore>` subcommands directly in the `neodesk` Rust CLI.
