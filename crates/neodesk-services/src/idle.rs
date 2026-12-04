@@ -10,6 +10,7 @@
 //!   because Hyprland reads any non-table argument as a toggle.
 
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::fs;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
@@ -24,7 +25,7 @@ use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1::{self, ExtIdleNotificationV1},
     ext_idle_notifier_v1::ExtIdleNotifierV1,
 };
-use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue};
+use zbus::zvariant::{OwnedFd, OwnedValue};
 
 use crate::compositor::{Hyprland, hyprland_dir};
 use crate::dbus::{self, Subscription};
@@ -51,7 +52,6 @@ pub const LOGIND_PATH: &str = "/org/freedesktop/login1";
 pub const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 /// logind session interface.
 pub const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
-const CURRENT_SESSION: &str = "auto";
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 const SEAT_VERSION: u32 = 1;
 const IDLE_NOTIFIER_VERSION: u32 = 1;
@@ -707,16 +707,8 @@ impl LogindIdle {
             || {},
         ));
 
-        // Resolve current session path for Session.Lock
-        let session_path = dbus::call_for::<_, (OwnedObjectPath,)>(
-            &bus,
-            (LOGIND, LOGIND_PATH, LOGIND_MANAGER, "GetSession"),
-            &(CURRENT_SESSION,),
-            CALL_TIMEOUT,
-        )
-        .await
-        .ok()
-        .map(|(p,)| p.to_string());
+        // Derive current session object path locally (zero GetSession D-Bus calls on Manager).
+        let session_path = current_session_object_path();
 
         let weak_lock = Rc::downgrade(self);
         subs.push(dbus::subscribe(
@@ -750,6 +742,43 @@ impl LogindIdle {
             self.acquire_sleep_inhibitor();
         }
     }
+}
+
+/// Compute systemd-logind's D-Bus object path for `session_id` (e.g. `"2"` → `"/org/freedesktop/login1/session/_32"`).
+#[must_use]
+pub fn session_object_path(session_id: &str) -> Option<String> {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return None;
+    }
+    let mut escaped = String::with_capacity(sid.len() * 3);
+    for (idx, b) in sid.bytes().enumerate() {
+        let needs_escape = !b.is_ascii_alphanumeric() || (idx == 0 && b.is_ascii_digit());
+        if needs_escape {
+            let _ = write!(escaped, "_{b:02x}");
+        } else {
+            escaped.push(char::from(b));
+        }
+    }
+    Some(format!("/org/freedesktop/login1/session/{escaped}"))
+}
+
+fn current_session_object_path() -> Option<String> {
+    if let Ok(sid) = std::env::var("XDG_SESSION_ID")
+        && let Some(path) = session_object_path(&sid)
+    {
+        return Some(path);
+    }
+    let path = format!("/run/systemd/users/{}", crate::polkit::current_uid());
+    let text = fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.trim().strip_prefix("DISPLAY=")
+            && let Some(obj) = session_object_path(rest)
+        {
+            return Some(obj);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -874,5 +903,8 @@ mod tests {
     fn dpms_dispatchers_use_hyprland_table_syntax() {
         assert!(DPMS_OFF_DISPATCHER.contains("action = \"disable\""));
         assert!(DPMS_ON_DISPATCHER.contains("action = \"enable\""));
+        assert_eq!(session_object_path("2").as_deref(), Some("/org/freedesktop/login1/session/_32"));
+        assert_eq!(session_object_path("c1").as_deref(), Some("/org/freedesktop/login1/session/c1"));
+        assert_eq!(session_object_path(""), None);
     }
 }
