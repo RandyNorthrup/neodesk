@@ -11,6 +11,7 @@ pub mod memory;
 pub mod notifications;
 pub mod osd;
 pub mod packages;
+pub mod polkit;
 pub mod power_menu;
 pub mod preload;
 pub mod screenshot;

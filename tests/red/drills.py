@@ -3245,6 +3245,24 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "notifications::tests"),
         r"dnd_and_muted_apps_suppress_toasts_and_keep_unread_history",
     ),
+    Drill(
+        "polkit-cookie-newline-rejected",
+        "Polkit BeginAuthentication rejects cookies containing newlines",
+        "crates/neodesk-services/src/polkit.rs",
+        "    if cookie.is_empty() || cookie.contains('\\n') || cookie.contains('\\r') {",
+        "    if cookie.is_empty() {",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "polkit::tests"),
+        r"parse_begin_authentication_parses_identities_and_rejects_bad_cookies",
+    ),
+    Drill(
+        "polkit-helper-protocol",
+        "Polkit helper parser distinguishes SUCCESS and FAILURE responses",
+        "crates/neodesk-services/src/polkit.rs",
+        '    if trimmed == "FAILURE" {\n        return Some(HelperEvent::Failure);\n    }',
+        '    if trimmed == "FAILURE" {\n        return Some(HelperEvent::Success);\n    }',
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "polkit::tests"),
+        r"helper_session_drives_mock_helper_to_success_and_failure",
+    ),
 ]
 
 

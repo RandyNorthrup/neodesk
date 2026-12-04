@@ -32,6 +32,7 @@ use crate::notifications::NotificationDaemon;
 use crate::osd::actions as osd_actions;
 use crate::osd::card::Osd;
 use crate::packages;
+use crate::polkit::PolkitAgent;
 use crate::power_menu::actions as power_actions;
 use crate::power_menu::window::PowerMenu;
 use crate::screenshot::{self, Screenshots};
@@ -144,6 +145,8 @@ struct Surfaces {
     osd: Option<Osd>,
     /// Native desktop notification daemon & frosted-glass toast stack (None without session bus).
     notifications: Option<NotificationDaemon>,
+    /// Native Polkit authentication agent (None without system bus).
+    _polkit: Option<PolkitAgent>,
     power_menu: PowerMenu,
     switcher: Switcher,
     /// Screenshots and recording (None, with a warning, when its worker could not start).
@@ -220,6 +223,18 @@ impl Shell {
         }
     }
 
+    /// Native Polkit authentication agent (`org.freedesktop.PolicyKit1.AuthenticationAgent` on the system bus).
+    fn polkit() -> Option<PolkitAgent> {
+        let system = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok()?;
+        match PolkitAgent::start(system, neodesk_services::polkit::default_helper_path()) {
+            Ok(agent) => Some(agent),
+            Err(err) => {
+                glib::g_warning!("neodesk-shell", "polkit authentication agent is not available: {}", err.message());
+                None
+            }
+        }
+    }
+
     /// Create and show the resident surfaces; Settings starts once they are up.
     ///
     /// # Errors
@@ -248,6 +263,8 @@ impl Shell {
         crate::trace::startup("key OSD made");
         let notifications = Self::notifications(display, cfg.notifications.clone());
         crate::trace::startup("notifications daemon started");
+        let polkit = Self::polkit();
+        crate::trace::startup("polkit agent started");
         let power_menu = PowerMenu::new(display, power_actions::run);
         crate::trace::startup("power menu made");
         let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir(), apps.clone());
@@ -293,6 +310,7 @@ impl Shell {
             launcher,
             osd,
             notifications,
+            _polkit: polkit,
             power_menu,
             switcher,
             screenshots,
