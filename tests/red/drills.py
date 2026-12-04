@@ -2950,12 +2950,33 @@ DRILLS = [
     ),
     Drill(
         "idle-screen-set-not-toggled-native",
-        "the native Settings writes the same hypridle configuration as the reference",
-        "crates/neodesk-shell/src/settings/system/backends/idle.rs",
-        'const SCREEN_ON: &str = "hyprctl dispatch \'hl.dsp.dpms({ action = \\"enable\\" })\'";',
-        'const SCREEN_ON: &str = "hyprctl dispatch \'hl.dsp.dpms(\\"on\\")\'";',
-        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--test", "settings_system_conformance"),
-        r"hypridle_files_render_parse_and_write_as_the_reference",
+        "the native idle manager uses Hyprland's table syntax for DPMS enable rather than toggle",
+        "crates/neodesk-services/src/idle.rs",
+        'pub const DPMS_ON_DISPATCHER: &str = "hl.dsp.dpms({ action = \\"enable\\" })";',
+        'pub const DPMS_ON_DISPATCHER: &str = "hl.dsp.dpms(\\"on\\")";',
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "idle::tests"),
+        r"dpms_dispatchers_use_hyprland_table_syntax",
+    ),
+    Drill(
+        "idle-inhibit-blocks-timeout",
+        "an active logind idle block inhibitor prevents idle lock, screen-off and sleep actions",
+        "crates/neodesk-services/src/idle.rs",
+        "if !self.inhibitors.idle && !self.locked && self.settings.lock_minutes > 0 {",
+        "if !self.locked && self.settings.lock_minutes > 0 {",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "idle::tests"),
+        r"idle_inhibitor_blocks_all_idle_timeouts",
+    ),
+    Drill(
+        "idle-suspend-locks-before-release",
+        "PrepareForSleep(true) requests session lock before releasing the sleep delay inhibitor",
+        "crates/neodesk-services/src/idle.rs",
+        (
+            "                        actions.push(IdleAction::RequestLockSession);\n"
+            "                        actions.push(IdleAction::ArmSleepLockTimeout);"
+        ),
+        "                        actions.push(IdleAction::ReleaseSleepInhibitor);",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "idle::tests"),
+        r"prepare_for_sleep_locks_before_releasing_inhibitor_and_wakes_dpms",
     ),
     Drill(
         "warm-up-steps-named",

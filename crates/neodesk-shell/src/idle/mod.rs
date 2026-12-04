@@ -1,0 +1,236 @@
+//! Native session idle manager hosted inside `neodesk-shell`.
+//!
+//! Coordinates [`neodesk_services::idle::IdlePolicy`] with:
+//! * `$XDG_CONFIG_HOME/neodesk/idle.toml` (live-watched via `gio::FileMonitor`),
+//! * Wayland `ext-idle-notify-v1` ([`WaylandIdle`]),
+//! * `systemd-logind` ([`LogindIdle`]),
+//! * compositor lock state ([`Sight`]),
+//! * Hyprland DPMS (`set_dpms`) and session power actions (`power_actions`).
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gio::prelude::*;
+use neodesk_core::paths::XdgDirs;
+use neodesk_services::compositor::sight::Sight;
+use neodesk_services::idle::{
+    self, CONFIG_FILE, IdleAction, IdleEvent, IdlePolicy, IdleSettings, LogindIdle, SLEEP_LOCK_TIMEOUT_S, WaylandIdle,
+};
+use neodesk_services::power_actions;
+
+const SETTLE: Duration = Duration::from_millis(100);
+/// Lock screen binary spawned on `Session.Lock` (replaced by `neodesk-lock` in Phase 1D).
+const LOCKER_BINARY: &str = "hyprlock";
+
+/// Resident idle manager owned by `neodesk-shell`.
+#[derive(Clone)]
+pub struct IdleManager(Rc<Inner>);
+
+struct Inner {
+    path: PathBuf,
+    policy: RefCell<IdlePolicy>,
+    wayland: RefCell<Option<WaylandIdle>>,
+    logind: RefCell<Option<Rc<LogindIdle>>>,
+    sight: Sight,
+    was_locked: Cell<bool>,
+    sleep_timeout: RefCell<Option<glib::SourceId>>,
+    locker: RefCell<Option<Child>>,
+    monitor: RefCell<Option<gio::FileMonitor>>,
+    pending_reload: Rc<RefCell<Option<glib::SourceId>>>,
+}
+
+impl IdleManager {
+    /// Start the native idle manager for this session.
+    #[must_use]
+    pub fn start(dirs: &XdgDirs, sight: &Sight) -> Self {
+        let path = dirs.config_home.join("neodesk").join(CONFIG_FILE);
+        let initial = match IdleSettings::read_file(&path) {
+            Ok(settings) => settings,
+            Err(err) => {
+                glib::g_warning!("neodesk-shell", "idle manager uses off defaults: {err}");
+                IdleSettings::OFF
+            }
+        };
+        let locked = sight.locked();
+        let manager = Self(Rc::new(Inner {
+            path,
+            policy: RefCell::new(IdlePolicy::new(IdleSettings::OFF, locked)),
+            wayland: RefCell::new(None),
+            logind: RefCell::new(None),
+            sight: sight.clone(),
+            was_locked: Cell::new(locked),
+            sleep_timeout: RefCell::new(None),
+            locker: RefCell::new(None),
+            monitor: RefCell::new(None),
+            pending_reload: Rc::default(),
+        }));
+
+        let weak_wl = Rc::downgrade(&manager.0);
+        let wayland = WaylandIdle::connect(Rc::new(move |event| {
+            if let Some(inner) = weak_wl.upgrade() {
+                Self(inner).dispatch(event);
+            }
+        }));
+        manager.0.wayland.replace(Some(wayland));
+
+        let weak_logind = Rc::downgrade(&manager.0);
+        let logind = LogindIdle::start(Rc::new(move |event| {
+            if let Some(inner) = weak_logind.upgrade() {
+                Self(inner).dispatch(event);
+            }
+        }));
+        manager.0.logind.replace(Some(logind));
+
+        let weak_sight = Rc::downgrade(&manager.0);
+        sight.connect_changed(Rc::new(move || {
+            let Some(inner) = weak_sight.upgrade() else { return };
+            let now_locked = inner.sight.locked();
+            let prev = inner.was_locked.replace(now_locked);
+            if now_locked != prev {
+                let event = if now_locked { IdleEvent::ScreenLocked } else { IdleEvent::ScreenUnlocked };
+                Self(inner).dispatch(event);
+            }
+        }));
+
+        manager.watch_file();
+        manager.dispatch(IdleEvent::Configured(initial));
+        manager
+    }
+
+    /// Current idle settings applied by the manager.
+    #[must_use]
+    pub fn settings(&self) -> IdleSettings {
+        self.0.policy.borrow().settings()
+    }
+
+    fn watch_file(&self) {
+        let monitor = match gio::File::for_path(&self.0.path)
+            .monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        {
+            Ok(monitor) => monitor,
+            Err(err) => {
+                glib::g_warning!("neodesk-shell", "idle.toml is not followed: {err}");
+                return;
+            }
+        };
+        let weak = Rc::downgrade(&self.0);
+        let pending = Rc::clone(&self.0.pending_reload);
+        monitor.connect_changed(move |_, _, _, event| {
+            if !matches!(
+                event,
+                gio::FileMonitorEvent::Changed
+                    | gio::FileMonitorEvent::ChangesDoneHint
+                    | gio::FileMonitorEvent::Created
+                    | gio::FileMonitorEvent::MovedIn
+                    | gio::FileMonitorEvent::Renamed
+                    | gio::FileMonitorEvent::Deleted
+            ) {
+                return;
+            }
+            if let Some(source) = pending.borrow_mut().take() {
+                source.remove();
+            }
+            let weak_reload = weak.clone();
+            let done = Rc::clone(&pending);
+            let source = glib::timeout_add_local_once(SETTLE, move || {
+                done.borrow_mut().take();
+                if let Some(inner) = weak_reload.upgrade() {
+                    Self(inner).reload_from_disk();
+                }
+            });
+            pending.borrow_mut().replace(source);
+        });
+        self.0.monitor.replace(Some(monitor));
+    }
+
+    fn reload_from_disk(&self) {
+        match IdleSettings::read_file(&self.0.path) {
+            Ok(settings) => {
+                if settings != self.0.policy.borrow().settings() {
+                    self.dispatch(IdleEvent::Configured(settings));
+                }
+            }
+            Err(err) => glib::g_warning!("neodesk-shell", "idle manager keeps its settings: {err}"),
+        }
+    }
+
+    fn dispatch(&self, event: IdleEvent) {
+        let actions = self.0.policy.borrow_mut().handle(event);
+        for action in actions {
+            self.execute(action);
+        }
+    }
+
+    fn execute(&self, action: IdleAction) {
+        match action {
+            IdleAction::ReconfigureTimers(settings) => {
+                if let Some(wayland) = self.0.wayland.borrow().as_ref() {
+                    wayland.set_timers(&settings.timers_ms());
+                }
+            }
+            IdleAction::AcquireSleepInhibitor => {
+                if let Some(logind) = self.0.logind.borrow().as_ref() {
+                    logind.acquire_sleep_inhibitor();
+                }
+            }
+            IdleAction::ReleaseSleepInhibitor => {
+                if let Some(logind) = self.0.logind.borrow().as_ref() {
+                    logind.release_sleep_inhibitor();
+                }
+            }
+            IdleAction::ArmSleepLockTimeout => {
+                self.cancel_sleep_timeout();
+                let weak = Rc::downgrade(&self.0);
+                let source =
+                    glib::timeout_add_seconds_local_once(u32::try_from(SLEEP_LOCK_TIMEOUT_S).unwrap_or(4), move || {
+                        if let Some(inner) = weak.upgrade() {
+                            inner.sleep_timeout.borrow_mut().take();
+                            Self(inner).dispatch(IdleEvent::SleepLockTimedOut);
+                        }
+                    });
+                self.0.sleep_timeout.replace(Some(source));
+            }
+            IdleAction::CancelSleepLockTimeout => self.cancel_sleep_timeout(),
+            IdleAction::RequestLockSession => power_actions::run(power_actions::Action::Lock),
+            IdleAction::SpawnLocker => self.spawn_locker(),
+            IdleAction::DpmsOff => {
+                if let Err(err) = idle::set_dpms(false) {
+                    glib::g_warning!("neodesk-shell", "idle manager could not turn screen off: {err}");
+                }
+            }
+            IdleAction::DpmsOn => {
+                if let Err(err) = idle::set_dpms(true) {
+                    glib::g_warning!("neodesk-shell", "idle manager could not turn screen on: {err}");
+                }
+            }
+            IdleAction::Suspend => power_actions::run(power_actions::Action::Sleep),
+        }
+    }
+
+    fn cancel_sleep_timeout(&self) {
+        if let Some(source) = self.0.sleep_timeout.borrow_mut().take() {
+            source.remove();
+        }
+    }
+
+    fn spawn_locker(&self) {
+        let mut locker = self.0.locker.borrow_mut();
+        if let Some(child) = locker.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return, // already running
+                Ok(Some(_)) | Err(_) => {
+                    locker.take();
+                }
+            }
+        }
+        match Command::new(LOCKER_BINARY).spawn() {
+            Ok(child) => {
+                locker.replace(child);
+            }
+            Err(err) => glib::g_warning!("neodesk-shell", "idle manager could not start {LOCKER_BINARY}: {err}"),
+        }
+    }
+}

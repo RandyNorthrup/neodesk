@@ -5,6 +5,7 @@ pub mod all_apps;
 pub mod apps;
 pub mod config_watch;
 pub mod dock;
+pub mod idle;
 pub mod latency;
 pub mod launcher;
 pub mod memory;

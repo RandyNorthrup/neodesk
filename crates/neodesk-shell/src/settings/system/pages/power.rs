@@ -281,11 +281,11 @@ mod tests {
     use super::*;
     use crate::settings::controls::options as menu;
     use crate::settings::structure;
-    use crate::settings::system::backends::test_support::{Commands, FakePower, Found};
+    use crate::settings::system::backends::test_support::{FakePower, Found};
 
     fn page(power: &Rc<FakePower>, root: &std::path::Path) -> Rc<PowerPage> {
         let backend: Rc<dyn PowerBackend> = Rc::clone(power) as Rc<dyn PowerBackend>;
-        PowerPage::new(backend, Rc::new(Idle::new(root, Commands::new(&[], &[]).run)))
+        PowerPage::new(backend, Rc::new(Idle::new(root)))
     }
 
     #[test]
@@ -309,7 +309,7 @@ mod tests {
         (found.choice("Turn the screen off after").set)("5".to_owned()).unwrap();
         (found.choice("Sleep after").set)("60".to_owned()).unwrap();
         (found.choice("Lock the screen after").set)("2".to_owned()).unwrap();
-        let idle = Idle::new(root.path(), Commands::new(&[], &[]).run);
+        let idle = Idle::new(root.path());
         let expected =
             IdleSettings { lock_minutes: 2, screen_off_minutes: 5, sleep_minutes: 60, lock_on_suspend: false };
         assert_eq!(idle.read().unwrap(), expected, "nothing configured before");

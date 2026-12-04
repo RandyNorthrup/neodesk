@@ -26,6 +26,7 @@ use crate::apps::Apps;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
+use crate::idle::IdleManager;
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
 use crate::notifications::NotificationDaemon;
@@ -147,6 +148,8 @@ struct Surfaces {
     notifications: Option<NotificationDaemon>,
     /// Native Polkit authentication agent (None without system bus).
     _polkit: Option<PolkitAgent>,
+    /// Native session idle manager (`ext-idle-notify-v1` + `systemd-logind`).
+    _idle: IdleManager,
     power_menu: PowerMenu,
     switcher: Switcher,
     /// Screenshots and recording (None, with a warning, when its worker could not start).
@@ -299,7 +302,10 @@ impl Shell {
         if let Some(hyprland) = &hyprland {
             dock.follow_windows(hyprland); // the open apps, and windows asked to be minimised
         }
-        dock.follow_sight(neodesk_services::compositor::sight::Sight::follow(hyprland));
+        let sight = neodesk_services::compositor::sight::Sight::follow(hyprland);
+        dock.follow_sight(sight.clone());
+        let idle = IdleManager::start(dirs, &sight);
+        crate::trace::startup("idle manager started");
         crate::trace::startup_frame(dock.window(), "the dock");
         dock.show();
         crate::trace::startup("dock shown");
@@ -311,6 +317,7 @@ impl Shell {
             osd,
             notifications,
             _polkit: polkit,
+            _idle: idle,
             power_menu,
             switcher,
             screenshots,
