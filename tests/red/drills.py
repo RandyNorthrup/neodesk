@@ -1246,12 +1246,16 @@ DRILLS = [
     ),
     Drill(
         "services-capture-whole-picture",
-        "a window capture is the whole picture grim wrote into memory",
+        "native Wayland window capture converts full XRGB8888 rows to RGB PPM cleanly",
         "crates/neodesk-services/src/capture.rs",
-        "    let mut out = vec![0; size];",
-        "    let mut out = vec![0; size.min(65_536)];",
+        "            ShmPixelFormat::Xrgb8888 | ShmPixelFormat::Argb8888 => {\n"
+        "                for px in row.as_chunks::<4>().0 {\n"
+        "                    out.extend_from_slice(&[px[2], px[1], px[0]]);",
+        "            ShmPixelFormat::Xrgb8888 | ShmPixelFormat::Argb8888 => {\n"
+        "                for px in row.as_chunks::<4>().0 {\n"
+        "                    out.extend_from_slice(&[px[0], px[1], px[2]]);",
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "capture"),
-        r"a_capture_is_what_grim_wrote_for_the_window_it_was_asked_for",
+        r"shm_to_ppm_converts_xrgb_xbgr_and_flips_y_cleanly",
     ),
     Drill(
         "shell-rehearse-parts-only",

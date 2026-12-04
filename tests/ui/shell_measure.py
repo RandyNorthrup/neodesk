@@ -292,7 +292,7 @@ def switcher_live(tmp_path: Path, command: list[str] | None, rounds: int, extra:
     wallpaper = tmp_path / "wallpaper.png"
     save_png(width, height, pixels, wallpaper)
     config = f'{CONFIG}\n[wallpaper]\nmode = "image"\nimage = "{wallpaper}"\n'
-    env = extra | {"HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE}
+    env = extra | {"HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE, "NEODESK_TEST_CAPTURE_PPM": str(picture)}
     grim = GRIM_CAT.format(picture=picture)
     with running(tmp_path, config, gpu=True, command=command, extra_env=env, programs={"grim": grim}) as shell:
         osd_look.scale_2x(shell.session)

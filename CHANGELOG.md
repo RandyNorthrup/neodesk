@@ -14,6 +14,7 @@ All notable changes to NeoDesk are recorded here. The format follows
 - Native session idle manager (`neodesk_services::idle`, `neodesk_shell::idle::IdleManager`) replacing `hypridle`: tracks idle timeouts via Wayland `ext-idle-notify-v1`, respects `systemd-logind` `BlockInhibited` inhibitors (including `keep-awake.service`), holds a `"sleep"` `"delay"` inhibitor to lock before suspend via `PrepareForSleep` + `hyprland-lock-notify-v1`, spawns `neodesk-lock` on `Session.Lock`, drives Hyprland DPMS via Lua table dispatchers, and live-reloads `$XDG_CONFIG_HOME/neodesk/idle.toml`.
 
 ### Changed
+- Window capture for the Switcher and Bar workspace thumbnails (`neodesk_services::capture`, `neodesk_bar::thumbnails`) now uses native Wayland `ext-image-copy-capture-v1` + `ext-foreign-toplevel-image-capture-source-v1` directly over `memfd`, dropping the external `grim` runtime dependency from `PKGBUILD`.
 - `Settings → Lock & login` now stores the lock screen wallpaper in `$XDG_CONFIG_HOME/neodesk/lock.toml` instead of editing `~/.config/hypr/hyprlock.conf`.
 - `Settings → Display` Night Light now writes `$XDG_CONFIG_HOME/neodesk/night-light.toml` directly instead of `~/.config/hypr/hyprsunset.conf` and `systemctl --user enable/restart hyprsunset.service`; `hyprsunset` dropped from Arch `PKGBUILD` `optdepends`.
 - `Settings → Power` and `Settings → Lock & login` now read and write `$XDG_CONFIG_HOME/neodesk/idle.toml` directly instead of `~/.config/hypr/hypridle.conf` and `pkill hypridle`; `hypridle` dropped from Arch `PKGBUILD` `optdepends`.

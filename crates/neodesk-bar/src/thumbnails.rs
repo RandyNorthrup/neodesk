@@ -11,9 +11,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -37,10 +35,6 @@ pub const WIDTH_PX: i64 = 320;
 const LEAVE_DELAY: Duration = Duration::from_millis(250);
 /// On hover, re-capture a picture older than this.
 const REFRESH_AGE: Duration = Duration::from_millis(1500);
-const GRIM: &str = "grim";
-/// A capture that never comes back must not block the rest.
-const GRIM_TIMEOUT: Duration = Duration::from_secs(3);
-const GRIM_POLL: Duration = Duration::from_millis(5);
 const DEFAULT_ASPECT: f64 = 10.0 / 16.0;
 const BITS_PER_SAMPLE: i32 = 8;
 /// Hyprland's focusHistoryID is -1 or small; unknown windows go to the bottom.
@@ -281,54 +275,10 @@ fn compose(layout: &Layout, shots: &[Option<Pixbuf>], under: &Pixbuf) -> Option<
 
 pub use neodesk_services::capture::decode_ppm;
 
-/// Start grim capturing one window to a pipe, or None.
-fn start_capture(stable_id: &str) -> Option<Child> {
-    if stable_id.is_empty() {
-        return None;
-    }
-    let child = Command::new(GRIM)
-        .args(["-T", stable_id, "-t", "ppm", "-"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    if child.is_err() {
-        log::warn("grim could not be started; window thumbnails need grim 1.5 or later");
-    }
-    child.ok()
-}
-
-/// The picture `child` sends, or None when it fails or does not finish within the timeout.
-fn finish_capture(child: Option<Child>, deadline: Instant) -> Option<glib::Bytes> {
-    let mut child = child?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let _ = stdout.read_to_end(&mut out);
-        out
-    });
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(GRIM_POLL),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return None;
-            }
-        }
-    }
-    let status = child.wait().ok()?;
-    let out = reader.join().ok()?;
-    (status.success() && !out.is_empty()).then(|| glib::Bytes::from_owned(out))
-}
-
-/// Every window's pixels from grim, all at once (on the worker thread); a capture that does not come back in time is
-/// given up, so one stuck window never holds up the others.
+/// Capture every window on a workspace natively over one Wayland connection (`ext-image-copy-capture-v1`).
 fn capture_windows(windows: &[Window]) -> Vec<Option<glib::Bytes>> {
-    let started: Vec<Option<Child>> = windows.iter().map(|w| start_capture(&w.stable_id)).collect();
-    started.into_iter().map(|child| finish_capture(child, Instant::now() + GRIM_TIMEOUT)).collect()
+    let ids: Vec<&str> = windows.iter().map(|w| w.stable_id.as_str()).collect();
+    neodesk_services::capture::capture_windows(&ids)
 }
 
 /// The image drawn behind the windows, or None (none set, or unreadable: logged).
