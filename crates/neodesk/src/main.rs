@@ -117,6 +117,7 @@ fn parse(args: &[String]) -> Option<Native> {
         }
         ["dock", action] => Native::Surface(Request::new("dock").with("action", one_of(action, DOCK_ACTIONS)?)),
         ["power-menu"] => Native::Surface(Request::new("power-menu")),
+        ["overview"] => Native::Surface(Request::new("overview")),
         ["apps"] => Native::Surface(Request::new("all-apps")),
         ["settings"] => Native::Surface(Request::new("settings").with("page", "")),
         ["settings", page] if !page.starts_with('-') => Native::Surface(Request::new("settings").with("page", *page)),
@@ -519,6 +520,7 @@ mod tests {
     fn the_keys_requests_are_built_natively() {
         assert_eq!(parse(&words("dock toggle")), Some(Native::Surface(Request::new("dock").with("action", "toggle"))));
         assert_eq!(parse(&words("apps")), Some(Native::Surface(Request::new("all-apps"))));
+        assert_eq!(parse(&words("overview")), Some(Native::Surface(Request::new("overview"))));
         assert_eq!(
             parse(&words("launcher open the pod bay")),
             Some(Native::Surface(Request::new("launcher").with("query", "open the pod bay")))

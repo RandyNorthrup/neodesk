@@ -6968,6 +6968,54 @@
       "ok": true,
       "seconds": 4.2,
       "source_revision": "ba669936b4627a096b23e8a1da88adf8c9b14660+uncommitted"
+    },
+    "overview-natural-workspace-sort": {
+      "name": "overview-natural-workspace-sort",
+      "claim": "Workspace Overview sorts numeric workspaces naturally (2 before 10)",
+      "path": "crates/neodesk-shell/src/overview/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "overview::model::tests"
+      ],
+      "expected": "groups_order_workspaces_naturally_and_skip_hidden",
+      "baseline_exit": 0,
+      "mutated_sha256": "da0c2dd87a7d5e1bb8ee4a78e6942b62225b52ae4c99d4c5ba29355c9e1d491c",
+      "mutated_exit": 101,
+      "observed": "groups_order_workspaces_naturally_and_skip_hidden",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 46.2,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "overview-skips-hidden-special-windows": {
+      "name": "overview-skips-hidden-special-windows",
+      "claim": "Workspace Overview excludes hidden special workspaces and minimised windows",
+      "path": "crates/neodesk-shell/src/overview/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "overview::model::tests"
+      ],
+      "expected": "groups_order_workspaces_naturally_and_skip_hidden",
+      "baseline_exit": 0,
+      "mutated_sha256": "3777c1fb6988ed68b3fd54bf1421e7b20e6e009e2ae16e615e2aa7c7721c4c67",
+      "mutated_exit": 101,
+      "observed": "groups_order_workspaces_naturally_and_skip_hidden",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 10.1,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
     }
   }
 }

@@ -13,6 +13,7 @@ pub mod memory;
 pub mod night_light;
 pub mod notifications;
 pub mod osd;
+pub mod overview;
 pub mod packages;
 pub mod polkit;
 pub mod power_menu;

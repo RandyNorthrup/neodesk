@@ -450,6 +450,36 @@ impl Backend for Hyprland {
         let dispatch = format!("hl.dsp.window.close({{ window = \"address:{}\" }})", window.address);
         self.expect_ok(&["dispatch", &dispatch], "Hyprland did not close the window")
     }
+
+    fn switch_workspace(&self, workspace: &str) -> Result<(), CompositorError> {
+        let trimmed = workspace.trim();
+        if trimmed.is_empty() {
+            return Err(CompositorError("workspace name cannot be empty".to_owned()));
+        }
+        let target = if let Ok(num) = trimmed.parse::<u32>()
+            && num > 0
+        {
+            num.to_string()
+        } else {
+            lua_string(&format!("name:{trimmed}"))
+        };
+        let dispatch = format!("hl.dsp.focus({{ workspace = {target} }})");
+        self.expect_ok(&["dispatch", &dispatch], "Hyprland did not switch workspace")
+    }
+
+    fn move_window_to_workspace(&self, window: &Window, workspace: &str) -> Result<(), CompositorError> {
+        Self::checked(&window.address)?;
+        let trimmed = workspace.trim();
+        if trimmed.is_empty() {
+            return Err(CompositorError("workspace name cannot be empty".to_owned()));
+        }
+        let selector = if trimmed.parse::<u32>().is_ok_and(|n| n > 0) {
+            trimmed.to_owned()
+        } else {
+            format!("name:{trimmed}")
+        };
+        self.move_window(&window.address, &selector)
+    }
 }
 
 #[cfg(test)]

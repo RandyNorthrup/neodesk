@@ -3324,6 +3324,29 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-lock", "--locked", "--lib", "fprint::tests"),
         r"t2_sep_locked_parser_reads_latest_status_first",
     ),
+    # Phase 3B: Native Workspace Overview
+    Drill(
+        "overview-natural-workspace-sort",
+        "Workspace Overview sorts numeric workspaces naturally (2 before 10)",
+        "crates/neodesk-shell/src/overview/model.rs",
+        "        (Ok(na), Ok(nb)) => na.cmp(&nb),",
+        "        (Ok(na), Ok(nb)) => na.to_string().cmp(&nb.to_string()),",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "overview::model::tests"),
+        r"groups_order_workspaces_naturally_and_skip_hidden",
+    ),
+    Drill(
+        "overview-skips-hidden-special-windows",
+        "Workspace Overview excludes hidden special workspaces and minimised windows",
+        "crates/neodesk-shell/src/overview/model.rs",
+        (
+            "        if is_hidden_away(win) || is_minimised(win) || win.workspace.is_empty() {\n"
+            "            continue;\n"
+            "        }"
+        ),
+        "        if win.workspace.is_empty() {\n            continue;\n        }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "overview::model::tests"),
+        r"groups_order_workspaces_naturally_and_skip_hidden",
+    ),
     # Phase 2A: Native xdg-desktop-portal FileChooser backend hosted by neodesk-explorer
     Drill(
         "portal-file-chooser-tuple-signature",

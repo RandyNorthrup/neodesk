@@ -34,6 +34,7 @@ use crate::night_light::NightLightManager;
 use crate::notifications::NotificationDaemon;
 use crate::osd::actions as osd_actions;
 use crate::osd::card::Osd;
+use crate::overview::WorkspaceOverview;
 use crate::packages;
 use crate::polkit::PolkitAgent;
 use crate::power_menu::actions as power_actions;
@@ -174,6 +175,8 @@ struct Surfaces {
     settings_thread: Option<crate::settings::Thread>,
     /// Built-in Task Manager overlay (created on first request, ticks only while open).
     task_manager: OnceCell<TaskManager>,
+    /// Native full-screen Workspace Overview (created lazily on first request).
+    overview: OnceCell<WorkspaceOverview>,
     /// XDG directories needed when lazily constructing surfaces.
     dirs: XdgDirs,
 }
@@ -342,6 +345,7 @@ impl Shell {
             settings: OnceCell::new(),
             settings_thread,
             task_manager: OnceCell::new(),
+            overview: OnceCell::new(),
             dirs: dirs.clone(),
         });
         surfaces.settings_later();
@@ -554,6 +558,10 @@ impl Surfaces {
         self.task_manager.get_or_init(|| TaskManager::new(&self.dirs))
     }
 
+    fn overview(&self) -> &WorkspaceOverview {
+        self.overview.get_or_init(|| WorkspaceOverview::new(Box::new(switcher_window::compositor()), self.apps.clone()))
+    }
+
     /// `stats`: the key-to-screen figures, and whether the orb can be seen and how many frames it has drawn.
     fn stats(&self) -> Value {
         let orb = self.dock.orb();
@@ -614,6 +622,7 @@ impl Surfaces {
             }),
         );
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
+        handlers.insert(self.overview_handler().0, self.overview_handler().1);
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
         handlers.extend(self.clipboard_handler());
@@ -689,6 +698,16 @@ impl Surfaces {
             |s| s.task_manager().window().clone(),
         );
         ("task-manager".to_owned(), handler)
+    }
+
+    fn overview_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "overview",
+            move |_args| Ok(json!({"open": surfaces.overview().toggle()})),
+            |s| s.overview().window().clone(),
+        );
+        ("overview".to_owned(), handler)
     }
 
     /// The `screenshot` request (None without screenshots). It times itself: its surfaces show once the screen is
