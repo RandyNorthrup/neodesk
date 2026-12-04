@@ -6968,6 +6968,54 @@
       "ok": true,
       "seconds": 3.4,
       "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "udisks-skips-internal-system-disks": {
+      "name": "udisks-skips-internal-system-disks",
+      "claim": "UDisks2 removable volume filter skips internal system disks and ignored partitions",
+      "path": "crates/neodesk-services/src/udisks.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "udisks::tests"
+      ],
+      "expected": "parser_finds_removable_usb_and_skips_internal_system_disks",
+      "baseline_exit": 0,
+      "mutated_sha256": "2e3b4c3bd89aa703d54616e1dc8ef34269ba7a2d6a5399f371e14a8f40397b0b",
+      "mutated_exit": 101,
+      "observed": "parser_finds_removable_usb_and_skips_internal_system_disks",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 11.5,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "udisks-decodes-nul-terminated-mount-points": {
+      "name": "udisks-decodes-nul-terminated-mount-points",
+      "claim": "UDisks2 NUL-terminated byte array decoder strips trailing NUL bytes cleanly",
+      "path": "crates/neodesk-services/src/udisks.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "udisks::tests"
+      ],
+      "expected": "nul_bytes_and_sizes_format_cleanly",
+      "baseline_exit": 0,
+      "mutated_sha256": "3ddbf7d28cf93448d98221062fa3ef53485703951f189451c6b13952d539b058",
+      "mutated_exit": 101,
+      "observed": "nul_bytes_and_sizes_format_cleanly",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.3,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
     }
   }
 }

@@ -23,3 +23,4 @@ pub mod polkit;
 pub mod power_actions;
 pub mod qr;
 pub mod theming;
+pub mod udisks;

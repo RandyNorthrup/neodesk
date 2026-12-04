@@ -3351,6 +3351,25 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::oauth::tests"),
         r"callback_parser_verifies_csrf_state_and_rejects_mismatch",
     ),
+    # Phase 4B: UDisks2 Removable Media & Disk UX
+    Drill(
+        "udisks-skips-internal-system-disks",
+        "UDisks2 removable volume filter skips internal system disks and ignored partitions",
+        "crates/neodesk-services/src/udisks.rs",
+        "        if !blk.has_filesystem || blk.hint_system || blk.hint_ignore {\n            continue;\n        }",
+        "        if !blk.has_filesystem {\n            continue;\n        }",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "udisks::tests"),
+        r"parser_finds_removable_usb_and_skips_internal_system_disks",
+    ),
+    Drill(
+        "udisks-decodes-nul-terminated-mount-points",
+        "UDisks2 NUL-terminated byte array decoder strips trailing NUL bytes cleanly",
+        "crates/neodesk-services/src/udisks.rs",
+        "    let trimmed = raw.strip_suffix(&[0]).unwrap_or(raw);",
+        "    let trimmed = raw;",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "udisks::tests"),
+        r"nul_bytes_and_sizes_format_cleanly",
+    ),
     # Phase 2A: Native xdg-desktop-portal FileChooser backend hosted by neodesk-explorer
     Drill(
         "portal-file-chooser-tuple-signature",
