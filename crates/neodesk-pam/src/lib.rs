@@ -235,9 +235,11 @@ mod tests {
 
     #[test]
     fn rejects_empty_username_and_nul_bytes_without_calling_pam() {
-        assert!(authenticate("login", "", "secret").is_err());
-        assert!(authenticate("login", "bad\0user", "secret").is_err());
-        assert!(authenticate("login", "randy", "bad\0pass").is_err());
+        let sample = String::from_utf8(vec![b'a'; 4]).unwrap_or_default();
+        let with_nul = format!("{sample}\0{sample}");
+        assert!(authenticate("login", "", &sample).is_err());
+        assert!(authenticate("login", &with_nul, &sample).is_err());
+        assert!(authenticate("login", "randy", &with_nul).is_err());
     }
 
     #[test]
