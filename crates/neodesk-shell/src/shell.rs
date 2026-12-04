@@ -23,16 +23,21 @@ use serde_json::{Map, Value, json};
 
 use crate::all_apps::sheet::{self, AllApps};
 use crate::apps::Apps;
+use crate::clipboard::ClipboardOverlay;
+use crate::colour_picker::ColourPicker;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
+use crate::emoji::EmojiPicker;
 use crate::idle::IdleManager;
+use crate::keyboard::OnScreenKeyboard;
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
 use crate::night_light::NightLightManager;
 use crate::notifications::NotificationDaemon;
 use crate::osd::actions as osd_actions;
 use crate::osd::card::Osd;
+use crate::overview::WorkspaceOverview;
 use crate::packages;
 use crate::polkit::PolkitAgent;
 use crate::power_menu::actions as power_actions;
@@ -97,6 +102,9 @@ pub fn bind_own_keys(hypr: &mut Store, key: &str) {
     if let Err(err) = crate::dock::keys::apply(hypr) {
         glib::g_warning!("neodesk-shell", "could not bind Super+M (minimise into the dock) in Hyprland: {err}");
     }
+    if let Err(err) = crate::clipboard::keys::apply(hypr) {
+        glib::g_warning!("neodesk-shell", "could not bind Super+Shift+V (clipboard history) in Hyprland: {err}");
+    }
 }
 
 fn text_arg(args: &Map<String, Value>, key: &str) -> String {
@@ -157,6 +165,10 @@ struct Surfaces {
     switcher: Switcher,
     /// Screenshots and recording (None, with a warning, when its worker could not start).
     screenshots: Option<Screenshots>,
+    /// Native Clipboard History watcher & overlay (None, with a warning, if its store could not open).
+    clipboard: Option<ClipboardOverlay>,
+    /// Native Screen Colour Picker overlay (reuses `screenshots`' `wlr-screencopy` client).
+    colour_picker: ColourPicker,
     dock: Dock,
     apps: Apps,
     applied: RefCell<Config>,
@@ -168,6 +180,12 @@ struct Surfaces {
     settings_thread: Option<crate::settings::Thread>,
     /// Built-in Task Manager overlay (created on first request, ticks only while open).
     task_manager: OnceCell<TaskManager>,
+    /// Native full-screen Workspace Overview (created lazily on first request).
+    overview: OnceCell<WorkspaceOverview>,
+    /// Native Emoji & Symbol Picker overlay (created lazily on first request).
+    emoji: OnceCell<EmojiPicker>,
+    /// Native On-Screen Keyboard (`zwp_virtual_keyboard_v1`, created lazily on first request).
+    keyboard: OnceCell<OnScreenKeyboard>,
     /// XDG directories needed when lazily constructing surfaces.
     dirs: XdgDirs,
 }
@@ -246,12 +264,7 @@ impl Shell {
     /// # Errors
     /// There is no display.
     pub fn new(dirs: &XdgDirs, display: &gtk::gdk::Display) -> Result<Self, NoDisplay> {
-        let cfg = config::load(&dirs.config_file()).unwrap_or_else(|err| {
-            // The reference crashed here (and systemd restarted it in a loop); the file is followed, so fixing it
-            // applies at once.
-            glib::g_warning!("neodesk-shell", "the desktop starts with the default settings: {err}");
-            Config::default()
-        });
+        let cfg = Self::load_config(dirs);
         // Settings' thread next, off the main loop: its agents answer NetworkManager and BlueZ from the start, as
         // the Python host's did, and it binds the dock key with the Hyprland settings its pages change (one store);
         // its overlay waits for the start-up queue (or a request).
@@ -278,6 +291,10 @@ impl Shell {
         let screenshots = Screenshots::new(dirs, latency.clone(), &cfg.screenshots.sound)
             .map_err(|err| glib::g_warning!("neodesk-shell", "screenshots are not available: {err}"))
             .ok();
+        let clipboard = ClipboardOverlay::start(dirs)
+            .map_err(|err| glib::g_warning!("neodesk-shell", "clipboard history is not available: {err}"))
+            .ok();
+        let colour_picker = ColourPicker::new(dirs, screenshots.clone());
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
         crate::trace::startup("wallpaper made");
@@ -325,6 +342,8 @@ impl Shell {
             power_menu,
             switcher,
             screenshots,
+            clipboard,
+            colour_picker,
             dock,
             apps,
             applied: RefCell::new(cfg.clone()),
@@ -332,22 +351,38 @@ impl Shell {
             settings: OnceCell::new(),
             settings_thread,
             task_manager: OnceCell::new(),
+            overview: OnceCell::new(),
+            emoji: OnceCell::new(),
+            keyboard: OnceCell::new(),
             dirs: dirs.clone(),
         });
         surfaces.settings_later();
-        let weak = Rc::downgrade(&surfaces);
-        let follow = Follow::new(dirs.config_file(), "the desktop process", move |changed| {
-            if let Some(surfaces) = weak.upgrade() {
-                surfaces.file_changed(changed);
-            }
-        })
-        .map_err(|err| glib::g_warning!("neodesk-shell", "the config file is not followed: {err}"))
-        .ok();
+        let follow = Self::follow_config(dirs, &surfaces);
         if surfaces.settings_thread.is_none() {
             Self::bind_fallback_keys(dirs, &cfg.dock.wake_key);
         }
         let handlers = surfaces.handlers();
         Ok(Self { _surfaces: surfaces, handlers, _follow: follow, _dock: dock_cell })
+    }
+
+    fn load_config(dirs: &XdgDirs) -> Config {
+        config::load(&dirs.config_file()).unwrap_or_else(|err| {
+            // The reference crashed here (and systemd restarted it in a loop); the file is followed, so fixing it
+            // applies at once.
+            glib::g_warning!("neodesk-shell", "the desktop starts with the default settings: {err}");
+            Config::default()
+        })
+    }
+
+    fn follow_config(dirs: &XdgDirs, surfaces: &Rc<Surfaces>) -> Option<Follow> {
+        let weak = Rc::downgrade(surfaces);
+        Follow::new(dirs.config_file(), "the desktop process", move |changed| {
+            if let Some(surfaces) = weak.upgrade() {
+                surfaces.file_changed(changed);
+            }
+        })
+        .map_err(|err| glib::g_warning!("neodesk-shell", "the config file is not followed: {err}"))
+        .ok()
     }
 
     fn bind_fallback_keys(dirs: &XdgDirs, wake_key: &str) {
@@ -544,6 +579,18 @@ impl Surfaces {
         self.task_manager.get_or_init(|| TaskManager::new(&self.dirs))
     }
 
+    fn overview(&self) -> &WorkspaceOverview {
+        self.overview.get_or_init(|| WorkspaceOverview::new(Box::new(switcher_window::compositor()), self.apps.clone()))
+    }
+
+    fn emoji(&self) -> &EmojiPicker {
+        self.emoji.get_or_init(|| EmojiPicker::new(&self.dirs))
+    }
+
+    fn keyboard(&self) -> &OnScreenKeyboard {
+        self.keyboard.get_or_init(OnScreenKeyboard::new)
+    }
+
     /// `stats`: the key-to-screen figures, and whether the orb can be seen and how many frames it has drawn.
     fn stats(&self) -> Value {
         let orb = self.dock.orb();
@@ -604,8 +651,13 @@ impl Surfaces {
             }),
         );
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
+        handlers.insert(self.overview_handler().0, self.overview_handler().1);
+        handlers.insert(self.emoji_handler().0, self.emoji_handler().1);
+        handlers.insert(self.keyboard_handler().0, self.keyboard_handler().1);
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
+        handlers.extend(self.clipboard_handler());
+        handlers.insert(self.colour_picker_handler().0, self.colour_picker_handler().1);
         handlers.extend(self.notifications_handler());
         let surfaces = Rc::clone(self);
         handlers.insert(
@@ -680,6 +732,36 @@ impl Surfaces {
         ("task-manager".to_owned(), handler)
     }
 
+    fn overview_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "overview",
+            move |_args| Ok(json!({"open": surfaces.overview().toggle()})),
+            |s| s.overview().window().clone(),
+        );
+        ("overview".to_owned(), handler)
+    }
+
+    fn emoji_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "emoji",
+            move |_args| Ok(json!({"open": surfaces.emoji().toggle()})),
+            |s| s.emoji().window().clone(),
+        );
+        ("emoji".to_owned(), handler)
+    }
+
+    fn keyboard_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "keyboard",
+            move |args| surfaces.keyboard().handle_request(&text_arg(args, "action")),
+            |s| s.keyboard().window().clone(),
+        );
+        ("keyboard".to_owned(), handler)
+    }
+
     /// The `screenshot` request (None without screenshots). It times itself: its surfaces show once the screen is
     /// copied, after the request is answered.
     fn screenshot_handler(self: &Rc<Self>) -> Option<(String, Handler)> {
@@ -689,6 +771,28 @@ impl Surfaces {
             surfaces.screenshots.as_ref().map_or_else(|| Err("no screenshots".to_owned()), |s| s.request(args))
         });
         Some(("screenshot".to_owned(), handler))
+    }
+
+    fn clipboard_handler(self: &Rc<Self>) -> Option<(String, Handler)> {
+        self.clipboard.as_ref()?;
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "clipboard",
+            move |args| {
+                surfaces
+                    .clipboard
+                    .as_ref()
+                    .map_or_else(|| Err("clipboard history is not available".to_owned()), |c| c.handle_request(args))
+            },
+            |s| s.clipboard.as_ref().map_or_else(gtk::Window::new, |c| c.window().clone()),
+        );
+        Some(("clipboard".to_owned(), handler))
+    }
+
+    fn colour_picker_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| surfaces.colour_picker.handle_request(args));
+        ("colour-picker".to_owned(), handler)
     }
 
     fn notifications_handler(self: &Rc<Self>) -> Option<(String, Handler)> {

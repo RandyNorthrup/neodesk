@@ -3,15 +3,20 @@
 
 pub mod all_apps;
 pub mod apps;
+pub mod clipboard;
+pub mod colour_picker;
 pub mod config_watch;
 pub mod dock;
+pub mod emoji;
 pub mod idle;
+pub mod keyboard;
 pub mod latency;
 pub mod launcher;
 pub mod memory;
 pub mod night_light;
 pub mod notifications;
 pub mod osd;
+pub mod overview;
 pub mod packages;
 pub mod polkit;
 pub mod power_menu;
