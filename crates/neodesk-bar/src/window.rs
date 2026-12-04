@@ -20,6 +20,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer};
 use neodesk_core::config::BarConfig;
+use neodesk_services::notifications::StateSnapshot;
 
 use crate::flyouts::frame::Anchor;
 use crate::icons::{self, StatusIcon};
@@ -42,7 +43,7 @@ pub const ANCHOR_ENV: &str = "DROPDOWN_ANCHOR";
 /// NeoDesk's own preload must not reach the commands it starts.
 const DROPPED_ENV: [&str; 1] = ["LD_PRELOAD"];
 /// The items on the right, in order.
-pub const RIGHT_ITEMS: [&str; 4] = ["bluetooth", "network", "volume", "battery"];
+pub const RIGHT_ITEMS: [&str; 5] = ["bluetooth", "network", "volume", "battery", "notifications"];
 const CSS: &str = "
 window.neodesk-bar { background: linear-gradient(90deg, #b76e79, #e0bfb8, #b76e79); color: #2b1a1e; }
 window.neodesk-bar label { font-family: \"DejaVu Sans\"; font-size: 12px; }
@@ -138,6 +139,8 @@ pub struct State {
     pub volume: Option<VolumeState>,
     /// The battery.
     pub battery: Option<BatteryState>,
+    /// The Notification Centre bell (`None` when the notification daemon is not on the bus).
+    pub notifications: Option<StateSnapshot>,
     /// The default output's description ("" without one).
     pub output: String,
 }
@@ -151,6 +154,7 @@ pub fn tooltips(state: &State) -> HashMap<&'static str, String> {
         ("network", text::network_tooltip(&state.network)),
         ("volume", text::volume_tooltip(&state.output)),
         ("battery", text::battery_tooltip(state.battery.as_ref())),
+        ("notifications", icons::notifications_tooltip(state.notifications.as_ref())),
     ])
 }
 
@@ -418,6 +422,7 @@ impl Bar {
         self.show_status("network", &icons::network(&state.network));
         self.show_status("volume", &icons::volume(state.volume.as_ref()));
         self.show_status("battery", &icons::battery(state.battery.as_ref()));
+        self.show_status("notifications", &icons::notifications(state.notifications.as_ref()));
         let new = tooltips(state);
         let old = self.0.tips.replace(new.clone());
         for (name, shown) in &new {

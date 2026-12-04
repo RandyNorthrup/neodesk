@@ -51,14 +51,13 @@ WRITTEN = (  # the files Settings writes, under the home
     ".config/hypr/hyprland.lua",
     ".config/hypr/hypridle.conf",
     ".config/hypr/hyprsunset.conf",
-    ".config/mako/config",
 )
 HYPR_SETTINGS = ".config/neodesk/generated/hyprland-settings.lua"
 # Bound by the native process only, not Settings' doing: the screenshot keys (AC-ENV-SCREENSHOT) and Super+M, which
 # minimises the focused window into the dock (AC-DOCK-10)
 NATIVE_KEYS = ('("neodesk screenshot ', '("SUPER + M", hl.dsp.window.move({ workspace = "special:minimized"')
 NATIVE_KEY_COUNT = 5
-TOOLS = ("wpctl", "pactl", "makoctl", "systemctl", "pkill", "hyprctl", "nmcli")
+TOOLS = ("wpctl", "pactl", "systemctl", "pkill", "hyprctl", "nmcli")
 MOCKED = (  # (bus name, object path) of the services whose calls are compared
     (NM_BUS, NM_PATH),
     (BLUEZ, "/org/bluez/hci0"),
@@ -228,7 +227,13 @@ def outcome(tmp_path: Path, command: list[str] | None, act: Callable[[Session], 
     with session(tmp_path, command) as run:
         act(run)
         time.sleep(SETTLE_S)
-        return {"files": written(run.home), "tools": tool_calls(run.world), "services": mock_calls(run.world)}
+        dnd_state = run.shell.request("notifications", action="state")
+        return {
+            "files": written(run.home),
+            "tools": tool_calls(run.world),
+            "services": mock_calls(run.world),
+            "notifications_dnd": isinstance(dnd_state, dict) and dnd_state.get("dnd") is True,
+        }
 
 
 CHANGES_GOLDEN = Path(__file__).parents[1] / "golden" / "settings_changes.json"
@@ -249,6 +254,7 @@ def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None
     assert tools == reference["tools"], "the same tools, with the same arguments, in the same order"
     services = {path: [[method, args] for method, args in calls] for path, calls in native["services"].items()}  # type: ignore[attr-defined]
     assert services == reference["services"], "the same calls reached the services"
+    assert native["notifications_dnd"] is True, "Do not disturb reached NeoDesk's native notification daemon"
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)

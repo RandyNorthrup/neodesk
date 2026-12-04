@@ -11,6 +11,8 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 
+use neodesk_services::notifications::StateSnapshot;
+
 use crate::text::{BatteryState, BluetoothState, Link, NetworkState, Power, VolumeState};
 
 /// At or below this charge the battery's fill turns red (and it is not charging).
@@ -72,6 +74,13 @@ pub enum Glyph {
         /// Whether a device is connected (a dot).
         connected: bool,
     },
+    /// The Notification Centre bell.
+    Notifications {
+        /// Whether there are unread notifications (a badge dot).
+        unread: bool,
+        /// Whether Do Not Disturb is active (dimmed bell with a slash).
+        dnd: bool,
+    },
 }
 
 impl Glyph {
@@ -84,6 +93,7 @@ impl Glyph {
             Glyph::Volume { .. } => 18.0,
             Glyph::Wifi { .. } | Glyph::Wired { .. } | Glyph::Offline => 17.0,
             Glyph::Bluetooth { .. } => 11.0,
+            Glyph::Notifications { .. } => 13.0,
         };
         (width, if width > 0.0 { HEIGHT } else { 0.0 })
     }
@@ -121,7 +131,59 @@ pub fn draw(cr: &cairo::Context, glyph: Glyph, color: Rgba) -> Result<(), cairo:
         Glyph::Offline => fan(cr, color, None, false),
         Glyph::Wired { vpn } => wired(cr, color, vpn),
         Glyph::Bluetooth { on, connected } => draw_bluetooth(cr, color, on, connected),
+        Glyph::Notifications { unread, dnd } => draw_notifications(cr, color, unread, dnd),
     }
+}
+
+fn draw_notifications(cr: &cairo::Context, color: Rgba, unread: bool, dnd: bool) -> Result<(), cairo::Error> {
+    cr.push_group();
+    let alpha = if dnd { DIM } else { 1.0 };
+    // Bell dome and flared rim.
+    cr.new_sub_path();
+    cr.arc(6.0, 4.6, 3.2, std::f64::consts::PI, 0.0);
+    cr.line_to(9.6, 8.2);
+    cr.line_to(10.6, 9.2);
+    cr.line_to(1.4, 9.2);
+    cr.line_to(2.4, 8.2);
+    cr.close_path();
+    set(cr, color, alpha);
+    cr.stroke_preserve()?;
+    cr.fill()?;
+    // Top stem and bottom clapper.
+    cr.move_to(6.0, 0.8);
+    cr.line_to(6.0, 1.5);
+    cr.stroke()?;
+    cr.new_sub_path();
+    cr.arc(6.0, 10.1, 1.15, 0.0, std::f64::consts::PI);
+    cr.stroke()?;
+    if dnd {
+        let slash = |cr: &cairo::Context| {
+            cr.move_to(1.2, 1.0);
+            cr.line_to(11.4, 11.0);
+        };
+        cr.save()?;
+        slash(cr);
+        cr.set_operator(cairo::Operator::Clear);
+        cr.set_line_width(STROKE + HALO);
+        cr.stroke()?;
+        cr.restore()?;
+        slash(cr);
+        set(cr, color, 1.0);
+        cr.stroke()?;
+    } else if unread {
+        cr.save()?;
+        cr.new_sub_path();
+        cr.arc(10.4, 2.6, 2.8, 0.0, std::f64::consts::TAU);
+        cr.set_operator(cairo::Operator::Clear);
+        cr.fill()?;
+        cr.restore()?;
+        cr.new_sub_path();
+        cr.arc(10.4, 2.6, 2.0, 0.0, std::f64::consts::TAU);
+        cr.set_source_rgba(RED.0, RED.1, RED.2, color.3);
+        cr.fill()?;
+    }
+    cr.pop_group_to_source()?;
+    cr.paint()
 }
 
 /// Knock `shape` out of what is drawn so far (with a clear halo), then fill it: a mark over a filled shape.
@@ -519,6 +581,38 @@ pub fn bluetooth_tooltip(state: Option<&BluetoothState>) -> String {
     }
 }
 
+/// The Notification Centre bell item (hidden when NeoDesk's notification daemon is not on the bus).
+#[must_use]
+pub fn notifications(state: Option<&StateSnapshot>) -> Shown {
+    let Some(state) = state else { return Shown::default() };
+    let unread = state.unread > 0;
+    let spoken = if state.dnd {
+        if unread {
+            format!("Notifications, do not disturb, {} unread", state.unread)
+        } else {
+            "Notifications, do not disturb".to_owned()
+        }
+    } else if unread {
+        format!("Notifications, {} unread", state.unread)
+    } else {
+        "Notifications".to_owned()
+    };
+    Shown { glyph: Glyph::Notifications { unread, dnd: state.dnd }, percent: String::new(), dim_percent: false, spoken }
+}
+
+/// Tooltip for the Notification Centre bell item.
+#[must_use]
+pub fn notifications_tooltip(state: Option<&StateSnapshot>) -> String {
+    let Some(state) = state else { return String::new() };
+    if state.dnd {
+        if state.unread > 0 { format!("Do not disturb ({} unread)", state.unread) } else { "Do not disturb".to_owned() }
+    } else if state.unread > 0 {
+        format!("{} unread notification{}", state.unread, if state.unread == 1 { "" } else { "s" })
+    } else {
+        "No new notifications".to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,5 +655,20 @@ mod tests {
         assert_eq!(bluetooth(Some(&connected)).glyph, Glyph::Bluetooth { on: true, connected: true });
         assert_eq!(bluetooth_tooltip(Some(&connected)), "K380 (60%)");
         assert_eq!(bluetooth(None).spoken, "Bluetooth off");
+    }
+
+    #[test]
+    fn notifications_bell_reflects_unread_and_dnd() {
+        assert_eq!(notifications(None).glyph, Glyph::None);
+        assert_eq!(notifications_tooltip(None), "");
+        let idle = StateSnapshot { dnd: false, unread: 0, active: Vec::new(), history: Vec::new() };
+        assert_eq!(notifications(Some(&idle)).glyph, Glyph::Notifications { unread: false, dnd: false });
+        assert_eq!(notifications_tooltip(Some(&idle)), "No new notifications");
+        let unread = StateSnapshot { dnd: false, unread: 2, active: Vec::new(), history: Vec::new() };
+        assert_eq!(notifications(Some(&unread)).glyph, Glyph::Notifications { unread: true, dnd: false });
+        assert_eq!(notifications_tooltip(Some(&unread)), "2 unread notifications");
+        let dnd = StateSnapshot { dnd: true, unread: 1, active: Vec::new(), history: Vec::new() };
+        assert_eq!(notifications(Some(&dnd)).glyph, Glyph::Notifications { unread: true, dnd: true });
+        assert_eq!(notifications_tooltip(Some(&dnd)), "Do not disturb (1 unread)");
     }
 }

@@ -7,6 +7,11 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ### Added
 
+- Native Notification Daemon & Notification Centre (replaces `mako`):
+  - Implemented Desktop Notifications Specification v1.2 (`org.freedesktop.Notifications`) and `org.neodesk.Notifications` control service natively in Rust (`crates/neodesk-services/src/notifications.rs` + `crates/neodesk-shell/src/notifications/`) with zero `mako` / `makoctl` dependency.
+  - Frosted-glass toast stack anchored per `[notifications] position`, supporting urgency styling (critical never auto-expires by default), plain-text markup stripping, `replaces_id` and synchronous tags, progress bars (`value` hint), validated `image-data` / icon lookup, action buttons (`ActionInvoked`), hover-to-pause expiry, Do Not Disturb, per-app muting, history ring, and restore-last (`neodesk notifications`).
+  - Added Notification Centre bell icon (with unread dot and DND slash) and frosted-glass flyout to `neodesk-bar` (live unread state, Do Not Disturb toggle, Dismiss popups, Clear all, active + recent history).
+  - Switched **Settings > Notifications** directly onto NeoDesk's native notification service and dropped `mako` from `PKGBUILD` `optdepends`.
 - Arc Burst dock & bar polish:
   - Added right-click (and `Menu`/`Shift+F10`) context menus on dock app tiles (**Open**, **New window**, **Pin to dock** / **Remove from dock**, and **Close** via compositor `close_window`), opening cleanly above the tile without covering the orb.
   - Eliminated the sharp rectangular blur halo around zoomed dock cards on Hyprland by allocating magnified tiles directly (`Place::Rect`) and scaling only the inner icon/badge (`ScaledFace`), and fixed resting-orb buffer stretching after mapped layer-surface resizes.

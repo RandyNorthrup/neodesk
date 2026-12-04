@@ -6,4 +6,5 @@ pub mod bluetooth;
 pub mod clock;
 pub mod frame;
 pub mod network;
+pub mod notifications;
 pub mod sound;

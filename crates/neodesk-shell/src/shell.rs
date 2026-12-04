@@ -28,6 +28,7 @@ use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
+use crate::notifications::NotificationDaemon;
 use crate::osd::actions as osd_actions;
 use crate::osd::card::Osd;
 use crate::packages;
@@ -141,6 +142,8 @@ struct Surfaces {
     launcher: Launcher,
     /// The key OSD (None: no session or system bus to reach the services through).
     osd: Option<Osd>,
+    /// Native desktop notification daemon & frosted-glass toast stack (None without session bus).
+    notifications: Option<NotificationDaemon>,
     power_menu: PowerMenu,
     switcher: Switcher,
     /// Screenshots and recording (None, with a warning, when its worker could not start).
@@ -204,6 +207,19 @@ impl Shell {
         }
     }
 
+    /// Native desktop notification daemon (`org.freedesktop.Notifications` + `org.neodesk.Notifications`).
+    fn notifications(display: &gtk::gdk::Display, config: config::NotificationsConfig) -> Option<NotificationDaemon> {
+        match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+            .and_then(|session| NotificationDaemon::start(display, session, config))
+        {
+            Ok(daemon) => Some(daemon),
+            Err(err) => {
+                glib::g_warning!("neodesk-shell", "notifications are not available: {}", err.message());
+                None
+            }
+        }
+    }
+
     /// Create and show the resident surfaces; Settings starts once they are up.
     ///
     /// # Errors
@@ -230,6 +246,8 @@ impl Shell {
         neodesk_services::theming::use_theme(theme.clone()); // the recreated surfaces (the key OSD) in the theme
         let osd = Self::osd(display);
         crate::trace::startup("key OSD made");
+        let notifications = Self::notifications(display, cfg.notifications.clone());
+        crate::trace::startup("notifications daemon started");
         let power_menu = PowerMenu::new(display, power_actions::run);
         crate::trace::startup("power menu made");
         let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir(), apps.clone());
@@ -274,6 +292,7 @@ impl Shell {
             wallpaper,
             launcher,
             osd,
+            notifications,
             power_menu,
             switcher,
             screenshots,
@@ -440,6 +459,11 @@ impl Surfaces {
         {
             screenshots.set_sound(&changed.screenshots.sound);
         }
+        if changed.notifications != previous.notifications
+            && let Some(notifications) = &self.notifications
+        {
+            notifications.apply_config(changed.notifications.clone());
+        }
     }
 
     /// Settings, started on first use (None, with a message, when its thread could not start).
@@ -547,7 +571,9 @@ impl Surfaces {
             }),
         );
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
+        handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
+        handlers.extend(self.notifications_handler());
         let surfaces = Rc::clone(self);
         handlers.insert(
             "power-menu".to_owned(),
@@ -568,25 +594,6 @@ impl Surfaces {
         );
         let surfaces = Rc::clone(self);
         handlers.insert(
-            "dock".to_owned(),
-            self.timed(
-                "dock",
-                move |args| {
-                    match args.get("action") {
-                        Some(Value::String(action)) if action == "wake" => surfaces.dock.wake(),
-                        Some(Value::String(action)) if action == "toggle" => drop(surfaces.dock.toggle()),
-                        other => {
-                            let shown = other.map_or_else(|| "None".to_owned(), pyvalue::repr);
-                            return Err(format!("dock: unknown action {shown} (wake, toggle)"));
-                        }
-                    }
-                    Ok(json!({"open": surfaces.dock.is_open()}))
-                },
-                |s| s.dock.window().clone(),
-            ),
-        );
-        let surfaces = Rc::clone(self);
-        handlers.insert(
             "all-apps".to_owned(),
             self.timed(
                 "all-apps",
@@ -595,6 +602,26 @@ impl Surfaces {
             ),
         );
         handlers
+    }
+
+    fn dock_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "dock",
+            move |args| {
+                match args.get("action") {
+                    Some(Value::String(action)) if action == "wake" => surfaces.dock.wake(),
+                    Some(Value::String(action)) if action == "toggle" => drop(surfaces.dock.toggle()),
+                    other => {
+                        let shown = other.map_or_else(|| "None".to_owned(), pyvalue::repr);
+                        return Err(format!("dock: unknown action {shown} (wake, toggle)"));
+                    }
+                }
+                Ok(json!({"open": surfaces.dock.is_open()}))
+            },
+            |s| s.dock.window().clone(),
+        );
+        ("dock".to_owned(), handler)
     }
 
     fn task_manager_handler(self: &Rc<Self>) -> (String, Handler) {
@@ -629,6 +656,18 @@ impl Surfaces {
             surfaces.screenshots.as_ref().map_or_else(|| Err("no screenshots".to_owned()), |s| s.request(args))
         });
         Some(("screenshot".to_owned(), handler))
+    }
+
+    fn notifications_handler(self: &Rc<Self>) -> Option<(String, Handler)> {
+        self.notifications.as_ref()?;
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| {
+            surfaces.notifications.as_ref().map_or_else(
+                || Err("notifications are not available".to_owned()),
+                |n| n.handle_request(&text_arg(args, "action")),
+            )
+        });
+        Some(("notifications".to_owned(), handler))
     }
 
     /// `handler`, and the time from the key press to the frame that shows what it opened.
