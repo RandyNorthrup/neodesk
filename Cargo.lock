@@ -801,6 +801,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gtk4-session-lock"
+version = "0.1.0-dev.0"
+dependencies = [
+ "glib",
+ "gtk4",
+ "gtk4-layer-shell-sys",
+]
+
+[[package]]
 name = "gtk4-sys"
 version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1233,6 +1242,29 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "neodesk-lock"
+version = "0.1.0-dev.0"
+dependencies = [
+ "futures-channel",
+ "futures-util",
+ "glib",
+ "gtk4",
+ "gtk4-session-lock",
+ "neodesk-core",
+ "neodesk-pam",
+ "neodesk-services",
+ "tempfile",
+ "zbus",
+]
+
+[[package]]
+name = "neodesk-pam"
+version = "0.1.0-dev.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

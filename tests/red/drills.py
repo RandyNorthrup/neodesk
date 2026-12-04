@@ -3302,6 +3302,24 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "night_light::tests"),
         r"warm_kelvin_reduces_blue_more_than_green_and_6500_is_identity",
     ),
+    Drill(
+        "lock-wrong-password-never-unlocks",
+        "neodesk-lock keeps the session locked and sets Failed ring on PAM failure",
+        "crates/neodesk-lock/src/state.rs",
+        "            LockEvent::PamFinished(Err(msg)) => {\n                self.phase = AuthPhase::Failed;",
+        "            LockEvent::PamFinished(Err(msg)) => {\n                self.phase = AuthPhase::Unlocked;",
+        (CARGO, "test", "-p", "neodesk-lock", "--locked", "--lib", "state::tests"),
+        r"failed_pam_shows_error_and_typing_resets_ring",
+    ),
+    Drill(
+        "lock-t2-sep-locked-detected",
+        "neodesk-lock detects Apple T2 SEP Touch ID lockout from t2-touchid journal output",
+        "crates/neodesk-lock/src/fprint.rs",
+        '        if line.contains("SEP is still locked") {\n            return true;\n        }',
+        '        if line.contains("SEP is still locked") {\n            return false;\n        }',
+        (CARGO, "test", "-p", "neodesk-lock", "--locked", "--lib", "fprint::tests"),
+        r"t2_sep_locked_parser_reads_latest_status_first",
+    ),
 ]
 
 

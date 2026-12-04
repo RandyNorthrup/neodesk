@@ -1,0 +1,12 @@
+[package]
+name = "neodesk-pam"
+description = "Safe Rust PAM authentication wrapper for neodesk-lock and neodesk-greeter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+libc = "0.2"

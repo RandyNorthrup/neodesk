@@ -22,8 +22,8 @@ use neodesk_services::idle::{
 use neodesk_services::power_actions;
 
 const SETTLE: Duration = Duration::from_millis(100);
-/// Lock screen binary spawned on `Session.Lock` (replaced by `neodesk-lock` in Phase 1D).
-const LOCKER_BINARY: &str = "hyprlock";
+/// Lock screen binary spawned on `Session.Lock`.
+const LOCKER_BINARY: &str = "neodesk-lock";
 
 /// Resident idle manager owned by `neodesk-shell`.
 #[derive(Clone)]

@@ -6697,6 +6697,54 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 3.3,
+      "source_revision": "44e7eb5"
+    },
+    "lock-wrong-password-never-unlocks": {
+      "name": "lock-wrong-password-never-unlocks",
+      "claim": "neodesk-lock keeps the session locked and sets Failed ring on PAM failure",
+      "path": "crates/neodesk-lock/src/state.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-lock",
+        "--locked",
+        "--lib",
+        "state::tests"
+      ],
+      "expected": "failed_pam_shows_error_and_typing_resets_ring",
+      "baseline_exit": 0,
+      "mutated_sha256": "878f81708ac0e853e967f3c703a4b3f14f3f0abbbeb99a12fb2c6178155876e4",
+      "mutated_exit": 101,
+      "observed": "failed_pam_shows_error_and_typing_resets_ring",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 217.3,
+      "source_revision": "ea4bf5a3a95aefff6456971e7c6f8ff12a66d795+uncommitted"
+    },
+    "lock-t2-sep-locked-detected": {
+      "name": "lock-t2-sep-locked-detected",
+      "claim": "neodesk-lock detects Apple T2 SEP Touch ID lockout from t2-touchid journal output",
+      "path": "crates/neodesk-lock/src/fprint.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-lock",
+        "--locked",
+        "--lib",
+        "fprint::tests"
+      ],
+      "expected": "t2_sep_locked_parser_reads_latest_status_first",
+      "baseline_exit": 0,
+      "mutated_sha256": "c1fbe1e00c99cd02422643477e90c9c55e5fa9c45e22fa950b42a542642642f8",
+      "mutated_exit": 101,
+      "observed": "t2_sep_locked_parser_reads_latest_status_first",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.1,
       "source_revision": "ea4bf5a3a95aefff6456971e7c6f8ff12a66d795+uncommitted"
     }
   }
