@@ -264,12 +264,7 @@ impl Shell {
     /// # Errors
     /// There is no display.
     pub fn new(dirs: &XdgDirs, display: &gtk::gdk::Display) -> Result<Self, NoDisplay> {
-        let cfg = config::load(&dirs.config_file()).unwrap_or_else(|err| {
-            // The reference crashed here (and systemd restarted it in a loop); the file is followed, so fixing it
-            // applies at once.
-            glib::g_warning!("neodesk-shell", "the desktop starts with the default settings: {err}");
-            Config::default()
-        });
+        let cfg = Self::load_config(dirs);
         // Settings' thread next, off the main loop: its agents answer NetworkManager and BlueZ from the start, as
         // the Python host's did, and it binds the dock key with the Hyprland settings its pages change (one store);
         // its overlay waits for the start-up queue (or a request).
@@ -362,19 +357,32 @@ impl Shell {
             dirs: dirs.clone(),
         });
         surfaces.settings_later();
-        let weak = Rc::downgrade(&surfaces);
-        let follow = Follow::new(dirs.config_file(), "the desktop process", move |changed| {
-            if let Some(surfaces) = weak.upgrade() {
-                surfaces.file_changed(changed);
-            }
-        })
-        .map_err(|err| glib::g_warning!("neodesk-shell", "the config file is not followed: {err}"))
-        .ok();
+        let follow = Self::follow_config(dirs, &surfaces);
         if surfaces.settings_thread.is_none() {
             Self::bind_fallback_keys(dirs, &cfg.dock.wake_key);
         }
         let handlers = surfaces.handlers();
         Ok(Self { _surfaces: surfaces, handlers, _follow: follow, _dock: dock_cell })
+    }
+
+    fn load_config(dirs: &XdgDirs) -> Config {
+        config::load(&dirs.config_file()).unwrap_or_else(|err| {
+            // The reference crashed here (and systemd restarted it in a loop); the file is followed, so fixing it
+            // applies at once.
+            glib::g_warning!("neodesk-shell", "the desktop starts with the default settings: {err}");
+            Config::default()
+        })
+    }
+
+    fn follow_config(dirs: &XdgDirs, surfaces: &Rc<Surfaces>) -> Option<Follow> {
+        let weak = Rc::downgrade(surfaces);
+        Follow::new(dirs.config_file(), "the desktop process", move |changed| {
+            if let Some(surfaces) = weak.upgrade() {
+                surfaces.file_changed(changed);
+            }
+        })
+        .map_err(|err| glib::g_warning!("neodesk-shell", "the config file is not followed: {err}"))
+        .ok()
     }
 
     fn bind_fallback_keys(dirs: &XdgDirs, wake_key: &str) {

@@ -542,6 +542,7 @@ mod tests {
         assert_eq!(
             parse(&words("colour-picker hsl")),
             Some(Native::Surface(Request::new("colour-picker").with("action", "toggle").with("format", "hsl")))
+        );
         assert_eq!(parse(&words("keyboard")), Some(Native::Surface(Request::new("keyboard").with("action", "toggle"))));
         assert_eq!(
             parse(&words("keyboard close")),

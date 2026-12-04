@@ -3346,6 +3346,7 @@ DRILLS = [
         "        if win.workspace.is_empty() {\n            continue;\n        }",
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "overview::model::tests"),
         r"groups_order_workspaces_naturally_and_skip_hidden",
+    ),
     # Phase 3E: Native On-Screen Keyboard (zwp_virtual_keyboard_v1)
     Drill(
         "keyboard-shift-one-shot-clears",
@@ -3423,6 +3424,7 @@ DRILLS = [
         '    if false && action == "stop" && PROTECTED_STOP_SERVICES.contains(&unit) {',
         (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "tests::service"),
         r"service_refuses_protected_stops_and_invalid_units",
+    ),
     # Phase 3A: Native Wayland Clipboard History (ext-data-control-v1 + 0600 SQLite)
     Drill(
         "clipboard-ignores-password-manager-hint",
@@ -3441,6 +3443,7 @@ DRILLS = [
         "const DB_FILE_MODE: u32 = 0o644;",
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "clipboard::tests"),
         r"store_records_images_and_enforces_0600_permissions",
+    ),
     # Phase 3C: Native Emoji & Symbol Picker
     Drill(
         "emoji-search-finds-symbols-and-keywords",
@@ -3459,6 +3462,7 @@ DRILLS = [
         "    if false && !entry.toneable {\n        return entry.glyph.to_owned();\n    }",
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "emoji::catalog::tests"),
         r"skin_tone_applies_only_to_toneable_emoji",
+    ),
     # Phase 3D: Native Screen Colour Picker
     Drill(
         "colour-picker-hsl-conversion-accurate",
