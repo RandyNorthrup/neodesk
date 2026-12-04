@@ -1372,8 +1372,8 @@ DRILLS = [
     ),
     Drill(
         "settings-writes-the-reference-files",
-        "a change saved by Settings is the reference's, byte for byte (the idle settings' marker)",
-        "crates/neodesk-shell/src/settings/system/backends/idle.rs",
+        "a change saved by Settings is the reference's, byte for byte (the idle settings' header)",
+        "crates/neodesk-services/src/idle.rs",
         '"# Written by NeoDesk Settings (Power and Lock & login). Change it there."',
         '"# Written by NeoDesk Settings (Power and Lock and login). Change it there."',
         _pytest("tests/ui/test_shell_settings.py", "-k", "same_files"),
