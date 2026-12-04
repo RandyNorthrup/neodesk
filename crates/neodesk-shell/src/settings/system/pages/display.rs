@@ -583,7 +583,7 @@ mod tests {
         let (asking, withdrawing) = (Rc::clone(&asker), Rc::clone(&asker));
         let page = DisplayPage::new(
             display,
-            Sunset::new(root.path(), Rc::new(|_args: &[&str]| Ok(String::new()))),
+            Sunset::new(root.path()),
             Rc::new(move |question, on_answer| {
                 let id = asking.next.get() + 1;
                 asking.next.set(id);

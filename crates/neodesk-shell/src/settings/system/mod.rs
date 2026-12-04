@@ -57,7 +57,7 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
     );
     let display_page = pages::display::DisplayPage::new(
         display,
-        Sunset::new(config_home, tools::runner()),
+        Sunset::new(config_home),
         Rc::new(move |question, on_answer| desktop_ask.ask(question, on_answer)),
         Rc::new(move |id| desktop_withdraw.withdraw(id)),
         std::time::Duration::from_secs(backends::display::REVERT_S),

@@ -19,7 +19,7 @@ depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4>=4.24' 'gtk4-lay
 optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links'
             'networkmanager: the Network page' 'bluez: the Bluetooth page'
             'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)'
-            'pipewire-pulse: the Sound page (with wireplumber)' 'hyprsunset: night light'
+            'pipewire-pulse: the Sound page (with wireplumber)'
             'power-profiles-daemon: power modes' 'upower: battery status'
             'fprintd: fingerprints'
             'win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)' 'gimp: Edit in GIMP in the image viewer'

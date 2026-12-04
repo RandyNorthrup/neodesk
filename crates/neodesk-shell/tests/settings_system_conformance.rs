@@ -28,7 +28,7 @@ use neodesk_shell::settings::system::backends::{LazyBus, Light, effective};
 use neodesk_shell::settings::system::pages::datetime::parse;
 use neodesk_shell::settings::system::pages::keyboard::{KeyboardPage, parse_new};
 use neodesk_shell::settings::system::pages::{display as display_page, lock, power};
-use neodesk_shell::settings::tools::{Helper, Runner};
+use neodesk_shell::settings::tools::Helper;
 use serde_json::{Map, Value, json};
 
 fn cases() -> Value {
@@ -149,24 +149,6 @@ fn outcome<T>(result: Res<T>) -> Value {
     }
 }
 
-/// A runner recording its commands; `failing` names the program that fails.
-fn recorder(failing: Option<&'static str>) -> (Runner, Rc<RefCell<Vec<Vec<String>>>>) {
-    let calls = Rc::new(RefCell::new(Vec::new()));
-    let seen = Rc::clone(&calls);
-    let run: Runner = Rc::new(move |args: &[&str]| {
-        seen.borrow_mut().push(args.iter().map(|a| (*a).to_owned()).collect());
-        if failing == args.first().copied() {
-            return Err(SettingError(format!("{} failed", args[0])));
-        }
-        Ok(String::new())
-    });
-    (run, calls)
-}
-
-fn read_or_null(path: &Path) -> Value {
-    fs::read_to_string(path).map_or(Value::Null, Value::String)
-}
-
 #[test]
 fn mode_strings_and_menus_match() {
     let all = cases();
@@ -220,38 +202,22 @@ fn monitor_changes_are_checked_applied_in_order_and_reverted() {
     }
 }
 
-fn night(value: &Value) -> NightLight {
-    NightLight {
-        enabled: value["enabled"].as_bool().unwrap(),
-        temperature: int(&value["temperature"]),
-        start: text(&value["start"]).to_owned(),
-        end: text(&value["end"]).to_owned(),
-    }
-}
-
 #[test]
-fn the_night_light_schedule_reads_and_writes_as_the_reference() {
-    let all = cases();
-    for case in list(&all["sunset"]["read"]) {
-        assert_eq!(dsp::read_text(text(&case["text"])), night(&case["light"]), "{case}");
-    }
-    for case in list(&all["sunset"]["write"]) {
-        let scratch = tempfile::tempdir().unwrap();
-        let (run, calls) = recorder(None);
-        let sunset = Sunset::new(scratch.path(), run);
-        if let Some(existing) = optional(&case["existing"]) {
-            fs::create_dir_all(sunset.path.parent().unwrap()).unwrap();
-            fs::write(&sunset.path, existing).unwrap();
-        }
-        let backup = PathBuf::from(format!("{}{}", sunset.path.display(), dsp::SUNSET_BACKUP));
-        for step in list(&case["steps"]) {
-            calls.borrow_mut().clear();
-            assert_eq!(outcome(sunset.write(&night(&step["light"]))), step["error"], "{step}");
-            assert_eq!(read_or_null(&sunset.path), step["file"], "{step}");
-            assert_eq!(read_or_null(&backup), step["backup"], "{step}");
-            assert_eq!(json!(*calls.borrow()), step["commands"], "{step}");
-        }
-    }
+fn the_night_light_schedule_reads_and_writes_natively() {
+    let scratch = tempfile::tempdir().unwrap();
+    let sunset = Sunset::new(scratch.path());
+    assert_eq!(sunset.read(), NightLight::default());
+
+    let saved = NightLight { enabled: true, temperature: 3600, start: "20:30".to_owned(), end: "06:30".to_owned() };
+    sunset.write(&saved).unwrap();
+    assert_eq!(sunset.read(), saved);
+    assert_eq!(fs::read_to_string(&sunset.path).unwrap(), saved.render_toml());
+
+    let bad_temp = NightLight { temperature: dsp::MIN_KELVIN - 1, ..saved.clone() };
+    assert!(sunset.write(&bad_temp).is_err());
+    let bad_time = NightLight { start: "25:00".to_owned(), ..saved.clone() };
+    assert!(sunset.write(&bad_time).is_err());
+    assert_eq!(sunset.read(), saved);
 }
 
 #[test]

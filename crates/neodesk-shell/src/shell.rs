@@ -29,6 +29,7 @@ use crate::dock::window::{self as dock_window, Dock};
 use crate::idle::IdleManager;
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
+use crate::night_light::NightLightManager;
 use crate::notifications::NotificationDaemon;
 use crate::osd::actions as osd_actions;
 use crate::osd::card::Osd;
@@ -150,6 +151,8 @@ struct Surfaces {
     _polkit: Option<PolkitAgent>,
     /// Native session idle manager (`ext-idle-notify-v1` + `systemd-logind`).
     _idle: IdleManager,
+    /// Native Wayland Night Light manager (`wlr-gamma-control-unstable-v1`).
+    _night_light: NightLightManager,
     power_menu: PowerMenu,
     switcher: Switcher,
     /// Screenshots and recording (None, with a warning, when its worker could not start).
@@ -318,6 +321,7 @@ impl Shell {
             notifications,
             _polkit: polkit,
             _idle: idle,
+            _night_light: NightLightManager::start(dirs),
             power_menu,
             switcher,
             screenshots,

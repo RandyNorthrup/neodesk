@@ -6650,6 +6650,54 @@
       "ok": true,
       "seconds": 3.1,
       "source_revision": "77d98f8c8abe85a4ad6beef2687054e3222ff4dd+uncommitted"
+    },
+    "night-light-schedule-overnight": {
+      "name": "night-light-schedule-overnight",
+      "claim": "night light overnight schedule (20:00..07:00) stays active past midnight until end time",
+      "path": "crates/neodesk-services/src/night_light.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "night_light::tests"
+      ],
+      "expected": "overnight_and_same_day_schedules_evaluate_correctly",
+      "baseline_exit": 0,
+      "mutated_sha256": "6361984240c68f6e763c3521d21f46f71bc0f605d8b1d66d1e23a5aec6ee193f",
+      "mutated_exit": 101,
+      "observed": "overnight_and_same_day_schedules_evaluate_correctly",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 215.2,
+      "source_revision": "ea4bf5a3a95aefff6456971e7c6f8ff12a66d795+uncommitted"
+    },
+    "night-light-warm-reduces-blue": {
+      "name": "night-light-warm-reduces-blue",
+      "claim": "warm Kelvin gamma ramps reduce blue more than green while keeping 6500 K identity",
+      "path": "crates/neodesk-services/src/night_light.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "night_light::tests"
+      ],
+      "expected": "warm_kelvin_reduces_blue_more_than_green_and_6500_is_identity",
+      "baseline_exit": 0,
+      "mutated_sha256": "fca77cfef5c21ac1081feee0eca81c704986fdc8f0592a7929b3340ea3058a13",
+      "mutated_exit": 101,
+      "observed": "warm_kelvin_reduces_blue_more_than_green_and_6500_is_identity",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.3,
+      "source_revision": "ea4bf5a3a95aefff6456971e7c6f8ff12a66d795+uncommitted"
     }
   }
 }

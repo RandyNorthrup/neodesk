@@ -15,6 +15,7 @@ pub mod idle;
 pub mod keep_awake;
 pub mod listeners;
 mod log;
+pub mod night_light;
 pub mod nm;
 pub mod notifications;
 pub mod players;

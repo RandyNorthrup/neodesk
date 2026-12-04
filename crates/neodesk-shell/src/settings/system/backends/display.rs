@@ -1,21 +1,21 @@
-//! Displays: monitor layout through the compositor (with automatic revert), brightness, and night light
+//! Displays: monitor layout through the compositor (with automatic revert), brightness, and native Night Light
 //! (`neodesk.settings.backends.display`).
 //!
 //! Monitor changes are applied at once and saved through the Hyprland settings store; the page asks to keep them
-//! and reverts after [`REVERT_S`] seconds otherwise. Brightness goes through logind (no root needed); night light
-//! through hyprsunset, whose schedule NeoDesk writes to `~/.config/hypr/hyprsunset.conf`.
+//! and reverts after [`REVERT_S`] seconds otherwise. Brightness goes through logind (no root needed); Night Light
+//! writes `$XDG_CONFIG_HOME/neodesk/night-light.toml`, followed live by [`crate::night_light::NightLightManager`].
 
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
-use fancy_regex::Regex;
 use neodesk_core::compositor::{CompositorError, Monitor};
-use neodesk_core::pyrepr;
+pub use neodesk_services::night_light::{
+    CONFIG_FILE as SUNSET_FILE, DEFAULT_END, DEFAULT_KELVIN, DEFAULT_START, MAX_KELVIN, MIN_KELVIN,
+    NightLightConfig as NightLight,
+};
 use serde_json::{Map, Value};
 
 use super::Light;
 use crate::settings::controls::{Res, SettingError, fmt_g};
-use crate::settings::tools::Runner;
 
 /// Seconds a monitor change waits to be kept.
 pub const REVERT_S: u64 = 15;
@@ -23,30 +23,6 @@ pub const REVERT_S: u64 = 15;
 pub const SCALES: [f64; 7] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 /// The rotations offered (`wl_output` transforms).
 pub const TRANSFORMS: [(i64, &str); 4] = [(0, "Normal"), (1, "90°"), (2, "180°"), (3, "270°")];
-/// The warmest night light.
-pub const MIN_KELVIN: i64 = 1_500;
-/// The coolest night light.
-pub const MAX_KELVIN: i64 = 6_500;
-/// hyprsunset's schedule file, in `~/.config/hypr`.
-pub const SUNSET_FILE: &str = "hyprsunset.conf";
-/// What an existing schedule is kept as.
-pub const SUNSET_BACKUP: &str = ".before-neodesk";
-/// The night light's colour temperature before NeoDesk wrote one.
-pub const DEFAULT_KELVIN: i64 = 4_000;
-/// When the night light starts before NeoDesk wrote it.
-pub const DEFAULT_START: &str = "20:00";
-/// When it ends before NeoDesk wrote it.
-pub const DEFAULT_END: &str = "07:00";
-const ON_MARKER: &str = "# neodesk: on";
-const WRITTEN_MARKER: &str = "# Written by NeoDesk";
-const SERVICE: &str = "hyprsunset.service";
-
-#[allow(clippy::unwrap_used)] // literal patterns, checked by the tests
-static TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:([01]?\d|2[0-3]):([0-5]\d))$").unwrap());
-#[allow(clippy::unwrap_used)]
-static TIME_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"time\s*=\s*(\S+)").unwrap());
-#[allow(clippy::unwrap_used)]
-static KELVIN_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"temperature\s*=\s*(\d+)").unwrap());
 
 /// hl.monitor fields in the order they were set (Python's dict insertion order: the generated Lua keeps it).
 pub type Fields = Map<String, Value>;
@@ -265,99 +241,32 @@ fn connector_of(folder: &str) -> Option<&str> {
     (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) && !connector.is_empty()).then_some(connector)
 }
 
-/// Night light settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NightLight {
-    /// On or off.
-    pub enabled: bool,
-    /// Kelvin at night.
-    pub temperature: i64,
-    /// "HH:MM".
-    pub start: String,
-    /// "HH:MM".
-    pub end: String,
-}
-
-/// Night light through hyprsunset: a schedule file and the hyprsunset user service.
+/// Reads and writes NeoDesk's native Night Light schedule (`$XDG_CONFIG_HOME/neodesk/night-light.toml`).
 pub struct Sunset {
-    /// The schedule.
+    /// Path to `night-light.toml`.
     pub path: PathBuf,
-    run: Runner,
 }
 
 impl Sunset {
-    /// The schedule goes to `config_home/hypr/hyprsunset.conf` (an existing one is backed up once).
+    /// Open `$XDG_CONFIG_HOME/neodesk/night-light.toml`.
     #[must_use]
-    pub fn new(config_home: &Path, run: Runner) -> Self {
-        Self { path: config_home.join("hypr").join(SUNSET_FILE), run }
+    pub fn new(config_home: &Path) -> Self {
+        Self { path: config_home.join("neodesk").join(SUNSET_FILE) }
     }
 
-    /// The current settings (defaults when NeoDesk has not written them).
+    /// The current settings (defaults when NeoDesk has not written them yet).
     #[must_use]
     pub fn read(&self) -> NightLight {
-        let text = std::fs::read_to_string(&self.path).unwrap_or_default();
-        read_text(&text)
+        NightLight::read_file(&self.path).unwrap_or_default()
     }
 
-    /// Save and apply `light`.
+    /// Validate and atomically save `light` (applied live by [`crate::night_light::NightLightManager`]).
     ///
     /// # Errors
-    /// A value out of range, a file that cannot be written, or systemctl failed.
+    /// A value out of range or a file that cannot be written.
     pub fn write(&self, light: &NightLight) -> Res<()> {
-        if !(MIN_KELVIN..=MAX_KELVIN).contains(&light.temperature) {
-            return Err(SettingError(format!("colour temperature is {MIN_KELVIN} to {MAX_KELVIN} K")));
-        }
-        for value in [&light.start, &light.end] {
-            if !TIME.is_match(value).unwrap_or(false) {
-                return Err(SettingError(format!("{} is not a time like 21:30", pyrepr::string(value))));
-            }
-        }
-        let backup = super::with_suffix(&self.path, SUNSET_BACKUP);
-        if self.path.exists() && !backup.exists() && !super::read_text(&self.path)?.contains(WRITTEN_MARKER) {
-            super::copy_bytes(&self.path, &backup)?;
-        }
-        super::make_parent(&self.path)?;
-        super::write_text(&self.path, &render(light))?;
-        if light.enabled {
-            (self.run)(&["systemctl", "--user", "enable", SERVICE])?;
-            (self.run)(&["systemctl", "--user", "restart", SERVICE])?; // re-reads the schedule
-        } else {
-            (self.run)(&["systemctl", "--user", "disable", "--now", SERVICE])?;
-        }
-        Ok(())
+        NightLight::write_file(&self.path, light).map_err(SettingError)
     }
-}
-
-/// The night light a schedule file's text holds.
-#[must_use]
-pub fn read_text(text: &str) -> NightLight {
-    let times: Vec<String> = TIME_LINE
-        .captures_iter(text)
-        .filter_map(Result::ok)
-        .filter_map(|c| c.get(1).map(|m| m.as_str().to_owned()))
-        .collect();
-    let kelvin =
-        KELVIN_LINE.captures(text).ok().flatten().and_then(|c| c.get(1).and_then(|m| m.as_str().parse::<i64>().ok()));
-    NightLight {
-        enabled: text.contains(ON_MARKER),
-        temperature: kelvin.unwrap_or(DEFAULT_KELVIN),
-        start: times.get(1).cloned().unwrap_or_else(|| DEFAULT_START.to_owned()),
-        end: times.first().cloned().unwrap_or_else(|| DEFAULT_END.to_owned()),
-    }
-}
-
-/// The schedule file for `light`.
-#[must_use]
-pub fn render(light: &NightLight) -> String {
-    format!(
-        "# Written by NeoDesk Settings (Display > Night light). Change it there.\n# neodesk: {}\n\
-         profile {{\n    time = {}\n    identity = true\n}}\n\
-         profile {{\n    time = {}\n    temperature = {}\n}}\n",
-        if light.enabled { "on" } else { "off" },
-        light.end,
-        light.start,
-        light.temperature
-    )
 }
 
 #[cfg(test)]

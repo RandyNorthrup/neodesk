@@ -50,7 +50,7 @@ WRITTEN = (  # the files Settings writes, under the home
     ".config/neodesk/generated/hyprland-settings.lua",
     ".config/hypr/hyprland.lua",
     ".config/neodesk/idle.toml",
-    ".config/hypr/hyprsunset.conf",
+    ".config/neodesk/night-light.toml",
 )
 HYPR_SETTINGS = ".config/neodesk/generated/hyprland-settings.lua"
 # Bound by the native process only, not Settings' doing: the screenshot keys (AC-ENV-SCREENSHOT) and Super+M, which

@@ -9,6 +9,7 @@ pub mod idle;
 pub mod latency;
 pub mod launcher;
 pub mod memory;
+pub mod night_light;
 pub mod notifications;
 pub mod osd;
 pub mod packages;
