@@ -704,7 +704,7 @@ impl ClockFlyout {
             }
             self.0.today.set(today);
             self.0.tools.select_tab(ClockTab::Clock);
-        self.render_calendar();
+            self.render_calendar();
         }
     }
 

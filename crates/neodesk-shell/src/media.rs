@@ -122,10 +122,7 @@ impl MediaManager {
                 let _ = self.inner.pending_actions.borrow().len();
                 Ok(json!({"ejected": vol.label, "device": vol.device}))
             }
-            other => Err(format!(
-                "media: unknown action {} (list, eject)",
-                neodesk_core::pyrepr::string(other)
-            )),
+            other => Err(format!("media: unknown action {} (list, eject)", neodesk_core::pyrepr::string(other))),
         }
     }
 }
@@ -177,9 +174,7 @@ fn on_interfaces_added(
 fn handle_notification_action(system_bus: &gio::DBusConnection, obj_path: &str, mount_point: &str, action: &str) {
     match action {
         "open" => {
-            let _ = std::process::Command::new("neodesk")
-                .args(["explorer", mount_point])
-                .spawn();
+            let _ = std::process::Command::new("neodesk").args(["explorer", mount_point]).spawn();
         }
         "eject" => {
             if let Ok(vols) = list_removable(system_bus)

@@ -23,11 +23,8 @@ pub const TEXT_SCALES: &[(&str, &str)] = &[
 ];
 
 /// Valid cursor sizes in logical pixels.
-pub const CURSOR_SIZES: &[(&str, &str)] = &[
-    ("24", "24 px (Default)"),
-    ("32", "32 px (Medium)"),
-    ("48", "48 px (Large)"),
-];
+pub const CURSOR_SIZES: &[(&str, &str)] =
+    &[("24", "24 px (Default)"), ("32", "32 px (Medium)"), ("48", "48 px (Large)")];
 
 /// Normalize a raw text scaling factor float into the closest supported option string.
 #[must_use]
@@ -133,9 +130,7 @@ impl AccessibilityBackend for RealAccessibility {
     }
 
     fn set_text_scale(&self, value: &str) -> Res<()> {
-        let factor: f64 = value
-            .parse()
-            .map_err(|_| SettingError(format!("invalid text scale factor {value:?}")))?;
+        let factor: f64 = value.parse().map_err(|_| SettingError(format!("invalid text scale factor {value:?}")))?;
         if !(0.75..=3.0).contains(&factor) {
             return Err(SettingError::new("text scale must be between 0.75 and 3.0"));
         }
@@ -152,7 +147,13 @@ impl AccessibilityBackend for RealAccessibility {
 
     fn cursor_size(&self) -> Res<String> {
         let px = self.interface.get_int("cursor-size").unwrap_or(24);
-        let chosen = if px >= 40 { "48" } else if px >= 28 { "32" } else { "24" };
+        let chosen = if px >= 40 {
+            "48"
+        } else if px >= 28 {
+            "32"
+        } else {
+            "24"
+        };
         Ok(chosen.to_owned())
     }
 
@@ -179,8 +180,7 @@ impl AccessibilityBackend for RealAccessibility {
 
     fn set_reduced_motion(&self, on: bool) -> Res<()> {
         let level = if on { "reduced" } else { "full" };
-        self.desktop
-            .set_config("appearance", "animations", &ConfigValue::Str(level.to_owned()))
+        self.desktop.set_config("appearance", "animations", &ConfigValue::Str(level.to_owned()))
     }
 
     fn toggle_on_screen_keyboard(&self) -> Res<String> {

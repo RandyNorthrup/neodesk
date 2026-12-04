@@ -100,11 +100,14 @@ ignoring malformed line
 ";
         let updates = parse_updates_output(sample);
         assert_eq!(updates.len(), 2);
-        assert_eq!(updates[0], PendingUpdate {
-            package: "hyprland".to_owned(),
-            current: "0.56.1-1".to_owned(),
-            next: "0.56.2-1".to_owned(),
-        });
+        assert_eq!(
+            updates[0],
+            PendingUpdate {
+                package: "hyprland".to_owned(),
+                current: "0.56.1-1".to_owned(),
+                next: "0.56.2-1".to_owned(),
+            }
+        );
         assert_eq!(updates[1].package, "mesa");
     }
 }

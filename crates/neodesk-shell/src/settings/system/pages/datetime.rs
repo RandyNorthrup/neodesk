@@ -206,13 +206,11 @@ impl CalendarAccounts for RealCalendarAccounts {
         if email.is_empty() {
             return Err(SettingError::new("enter the account email first"));
         }
-        let config_home = neodesk_core::paths::resolve()
-            .map_err(|err| SettingError(err.to_string()))?
-            .config_home;
-        let cfg = oauth::OAuthConfig::for_provider(provider, client_id, &config_home)
-            .map_err(|err| SettingError(err.0))?;
-        let bundle = oauth::run_pkce_flow(provider, &cfg, oauth::open_default_browser)
-            .map_err(|err| SettingError(err.0))?;
+        let config_home = neodesk_core::paths::resolve().map_err(|err| SettingError(err.to_string()))?.config_home;
+        let cfg =
+            oauth::OAuthConfig::for_provider(provider, client_id, &config_home).map_err(|err| SettingError(err.0))?;
+        let bundle =
+            oauth::run_pkce_flow(provider, &cfg, oauth::open_default_browser).map_err(|err| SettingError(err.0))?;
         self.link(provider, email, endpoint, &bundle)
     }
 }

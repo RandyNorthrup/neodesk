@@ -701,10 +701,10 @@ impl Surfaces {
         self.media.as_ref()?;
         let surfaces = Rc::clone(self);
         let handler: Handler = Box::new(move |args| {
-            surfaces.media.as_ref().map_or_else(
-                || Err("removable media service is not available".to_owned()),
-                |m| m.handle_request(args),
-            )
+            surfaces
+                .media
+                .as_ref()
+                .map_or_else(|| Err("removable media service is not available".to_owned()), |m| m.handle_request(args))
         });
         Some(("media".to_owned(), handler))
     }

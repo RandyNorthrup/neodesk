@@ -36,12 +36,10 @@ impl PrintersPage {
                     let (b, name) = (Rc::clone(&self.backend), p.name.clone());
                     actions.push(RowAction::new("Set default", move || b.set_default(&name)));
                 }
-                let (b_toggle, name_toggle, next_enabled) =
-                    (Rc::clone(&self.backend), p.name.clone(), !p.enabled);
-                actions.push(RowAction::new(
-                    if p.enabled { "Pause" } else { "Resume" },
-                    move || b_toggle.set_enabled(&name_toggle, next_enabled),
-                ));
+                let (b_toggle, name_toggle, next_enabled) = (Rc::clone(&self.backend), p.name.clone(), !p.enabled);
+                actions.push(RowAction::new(if p.enabled { "Pause" } else { "Resume" }, move || {
+                    b_toggle.set_enabled(&name_toggle, next_enabled)
+                }));
                 let (b_test, name_test) = (Rc::clone(&self.backend), p.name.clone());
                 actions.push(RowAction::new("Test page", move || b_test.print_test_page(&name_test)));
                 let (b_rm, name_rm) = (Rc::clone(&self.backend), p.name.clone());
@@ -107,22 +105,12 @@ impl PrintersPage {
                             "No printers configured",
                             "Manage CUPS printers, default destination, and test pages",
                         ),
-                        rows(
-                            "Add printer",
-                            get(move || Ok(p3.add_rows())),
-                            "",
-                            "Driverless IPP Everywhere setup",
-                        ),
+                        rows("Add printer", get(move || Ok(p3.add_rows())), "", "Driverless IPP Everywhere setup"),
                     ],
                 ),
                 Section::new(
                     "Print queue",
-                    vec![rows(
-                        "Active jobs",
-                        get(move || p2.job_rows()),
-                        "No active print jobs",
-                        "",
-                    )],
+                    vec![rows("Active jobs", get(move || p2.job_rows()), "No active print jobs", "")],
                 ),
             ]
         })

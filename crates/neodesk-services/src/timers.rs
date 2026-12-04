@@ -7,13 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// Quick countdown presets offered in the Timers tab (`(label, seconds)`).
-pub const TIMER_PRESETS: &[(&str, u64)] = &[
-    ("1m", 60),
-    ("5m", 300),
-    ("10m", 600),
-    ("15m", 900),
-    ("30m", 1800),
-];
+pub const TIMER_PRESETS: &[(&str, u64)] = &[("1m", 60), ("5m", 300), ("10m", 600), ("15m", 900), ("30m", 1800)];
 
 /// Default snooze duration in minutes.
 pub const DEFAULT_SNOOZE_MINUTES: i64 = 5;
@@ -44,11 +38,7 @@ impl CountdownTimer {
         let hours = secs / 3600;
         let mins = (secs % 3600) / 60;
         let rem = secs % 60;
-        if hours > 0 {
-            format!("{hours:02}:{mins:02}:{rem:02}")
-        } else {
-            format!("{mins:02}:{rem:02}")
-        }
+        if hours > 0 { format!("{hours:02}:{mins:02}:{rem:02}") } else { format!("{mins:02}:{rem:02}") }
     }
 }
 
@@ -140,10 +130,8 @@ impl ClockTools {
     #[must_use]
     pub fn load(state_dir: &Path) -> Self {
         let alarms_path = state_dir.join("clock-alarms.json");
-        let alarms: Vec<Alarm> = fs::read_to_string(&alarms_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
+        let alarms: Vec<Alarm> =
+            fs::read_to_string(&alarms_path).ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
         let next_id = alarms.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1);
         Self { alarms_path, next_id, timers: Vec::new(), alarms, last_fired_minute: HashMap::new() }
     }

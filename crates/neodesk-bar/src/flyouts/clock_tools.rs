@@ -6,9 +6,7 @@ use std::rc::{Rc, Weak};
 use gtk4::prelude::*;
 use gtk4::{cairo, glib};
 use neodesk_core::paths;
-use neodesk_services::timers::{
-    ClockTools, CountdownTimer, DEFAULT_SNOOZE_MINUTES, TIMER_PRESETS, notify_alert,
-};
+use neodesk_services::timers::{ClockTools, CountdownTimer, DEFAULT_SNOOZE_MINUTES, TIMER_PRESETS, notify_alert};
 
 use crate::theming;
 
@@ -294,11 +292,7 @@ impl ClockToolsUi {
                 .orientation(gtk4::Orientation::Horizontal)
                 .spacing(8)
                 .valign(gtk4::Align::Center)
-                .css_classes(if timer.ringing {
-                    vec!["clock-tool-row", "ringing"]
-                } else {
-                    vec!["clock-tool-row"]
-                })
+                .css_classes(if timer.ringing { vec!["clock-tool-row", "ringing"] } else { vec!["clock-tool-row"] })
                 .build();
             let col = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(2).hexpand(true).build();
             let readout = gtk4::Label::builder()
@@ -395,11 +389,7 @@ impl ClockToolsUi {
                 .orientation(gtk4::Orientation::Horizontal)
                 .spacing(8)
                 .valign(gtk4::Align::Center)
-                .css_classes(if alarm.ringing {
-                    vec!["clock-tool-row", "ringing"]
-                } else {
-                    vec!["clock-tool-row"]
-                })
+                .css_classes(if alarm.ringing { vec!["clock-tool-row", "ringing"] } else { vec!["clock-tool-row"] })
                 .build();
             let col = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(2).hexpand(true).build();
             let time_lbl = gtk4::Label::builder()
@@ -488,9 +478,7 @@ impl ClockToolsUi {
                 }
             });
             self.0.bg_tick.replace(Some(source));
-        } else if !needed
-            && let Some(source) = self.0.bg_tick.borrow_mut().take()
-        {
+        } else if !needed && let Some(source) = self.0.bg_tick.borrow_mut().take() {
             source.remove();
         }
     }
@@ -522,24 +510,15 @@ impl ClockToolsUi {
     }
 }
 
-fn build_timers_page() -> (
-    gtk4::Box,
-    gtk4::Box,
-    Vec<(u64, gtk4::Button)>,
-    gtk4::SpinButton,
-    gtk4::Entry,
-    gtk4::Button,
-) {
+fn build_timers_page() -> (gtk4::Box, gtk4::Box, Vec<(u64, gtk4::Button)>, gtk4::SpinButton, gtk4::Entry, gtk4::Button)
+{
     let page = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(10)
         .css_classes(["clock-tools-box"])
         .build();
-    let presets_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(6)
-        .halign(gtk4::Align::Center)
-        .build();
+    let presets_row =
+        gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(6).halign(gtk4::Align::Center).build();
     let mut presets = Vec::with_capacity(TIMER_PRESETS.len());
     for &(text, secs) in TIMER_PRESETS {
         let btn = gtk4::Button::builder().label(text).css_classes(["clock-preset-btn"]).build();
@@ -568,15 +547,8 @@ fn build_timers_page() -> (
 }
 
 #[allow(clippy::type_complexity)]
-fn build_alarms_page() -> (
-    gtk4::Box,
-    gtk4::Box,
-    gtk4::SpinButton,
-    gtk4::SpinButton,
-    gtk4::Entry,
-    [gtk4::ToggleButton; 7],
-    gtk4::Button,
-) {
+fn build_alarms_page()
+-> (gtk4::Box, gtk4::Box, gtk4::SpinButton, gtk4::SpinButton, gtk4::Entry, [gtk4::ToggleButton; 7], gtk4::Button) {
     let page = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(8)
@@ -603,16 +575,10 @@ fn build_alarms_page() -> (
     add_row.append(&add_btn);
     page.append(&add_row);
 
-    let days_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(4)
-        .halign(gtk4::Align::Center)
-        .build();
+    let days_row =
+        gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(4).halign(gtk4::Align::Center).build();
     let day_toggles = std::array::from_fn(|idx| {
-        let btn = gtk4::ToggleButton::builder()
-            .label(DAY_LETTERS[idx])
-            .css_classes(["clock-day-chip"])
-            .build();
+        let btn = gtk4::ToggleButton::builder().label(DAY_LETTERS[idx]).css_classes(["clock-day-chip"]).build();
         days_row.append(&btn);
         btn
     });

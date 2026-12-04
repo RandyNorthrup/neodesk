@@ -45,10 +45,7 @@ pub fn parse_admin_users(group_text: &str) -> HashSet<String> {
 
 /// Parse `/etc/passwd` text into local human [`LocalUser`] entries (`UID >= 1000`, excluding `nobody` and nologin).
 #[must_use]
-pub fn parse_passwd_users<S: std::hash::BuildHasher>(
-    passwd_text: &str,
-    admins: &HashSet<String, S>,
-) -> Vec<LocalUser> {
+pub fn parse_passwd_users<S: std::hash::BuildHasher>(passwd_text: &str, admins: &HashSet<String, S>) -> Vec<LocalUser> {
     let mut users = Vec::new();
     for line in passwd_text.lines() {
         let parts: Vec<&str> = line.split(':').collect();
@@ -111,11 +108,7 @@ impl SystemUsersBackend {
     /// Construct a backend pointing at `passwd_path` and `group_path` (injectable for tests).
     #[must_use]
     pub fn new(passwd_path: &Path, group_path: &Path, current_username: String) -> Self {
-        Self {
-            passwd_path: passwd_path.to_path_buf(),
-            group_path: group_path.to_path_buf(),
-            current_username,
-        }
+        Self { passwd_path: passwd_path.to_path_buf(), group_path: group_path.to_path_buf(), current_username }
     }
 }
 

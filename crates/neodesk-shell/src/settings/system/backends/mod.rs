@@ -20,10 +20,10 @@ pub mod localtime;
 pub mod notifications;
 pub mod power;
 pub mod printers;
-pub mod updates;
-pub mod users;
 #[cfg(test)]
 pub mod test_support;
+pub mod updates;
+pub mod users;
 
 /// A backlight as the pages use it (the screen's, the keyboard's): read from sysfs, set through logind.
 pub trait Light {

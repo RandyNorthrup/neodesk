@@ -81,8 +81,8 @@ impl OAuthConfig {
                         "enter a Google OAuth Client ID (or set google_client_id in ~/.config/neodesk/oauth.toml)",
                     ));
                 }
-                let client_secret = (!file.google_client_secret.trim().is_empty())
-                    .then(|| file.google_client_secret.trim().to_owned());
+                let client_secret =
+                    (!file.google_client_secret.trim().is_empty()).then(|| file.google_client_secret.trim().to_owned());
                 Ok(Self {
                     auth_url: GOOGLE_AUTH_URL.to_owned(),
                     token_url: GOOGLE_TOKEN_URL.to_owned(),
@@ -187,13 +187,10 @@ pub fn build_authorize_url(
 /// Returns an error if the request is malformed, contains an OAuth `error`, or fails constant-time `state` check.
 pub fn parse_callback_request(request_head: &str, expected_state: &str) -> Result<String, CalendarError> {
     let first_line = request_head.lines().next().unwrap_or("");
-    let target = first_line
-        .split_whitespace()
-        .nth(1)
-        .ok_or_else(|| CalendarError::new("malformed OAuth callback request"))?;
-    let (_, query) = target
-        .split_once('?')
-        .ok_or_else(|| CalendarError::new("OAuth callback missing query parameters"))?;
+    let target =
+        first_line.split_whitespace().nth(1).ok_or_else(|| CalendarError::new("malformed OAuth callback request"))?;
+    let (_, query) =
+        target.split_once('?').ok_or_else(|| CalendarError::new("OAuth callback missing query parameters"))?;
 
     let mut code = None;
     let mut state = None;
@@ -239,10 +236,8 @@ pub fn run_pkce_flow(
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|err| CalendarError(format!("bind OAuth loopback socket failed: {err}")))?;
-    let port = listener
-        .local_addr()
-        .map_err(|err| CalendarError(format!("read OAuth loopback port failed: {err}")))?
-        .port();
+    let port =
+        listener.local_addr().map_err(|err| CalendarError(format!("read OAuth loopback port failed: {err}")))?.port();
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
     let auth_url = build_authorize_url(cfg, provider, &redirect_uri, &state, &challenge);
 
@@ -268,15 +263,11 @@ pub fn open_default_browser(url: &str) -> Result<(), CalendarError> {
 }
 
 fn wait_for_callback(listener: &TcpListener, expected_state: &str, timeout: Duration) -> Result<String, CalendarError> {
-    listener
-        .set_nonblocking(false)
-        .map_err(|err| CalendarError(format!("configure OAuth socket: {err}")))?;
+    listener.set_nonblocking(false).map_err(|err| CalendarError(format!("configure OAuth socket: {err}")))?;
     let (mut stream, _) = accept_with_timeout(listener, timeout)?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut buf = vec![0_u8; MAX_CALLBACK_BYTES];
-    let n = stream
-        .read(&mut buf)
-        .map_err(|err| CalendarError(format!("read OAuth callback: {err}")))?;
+    let n = stream.read(&mut buf).map_err(|err| CalendarError(format!("read OAuth callback: {err}")))?;
     let head = String::from_utf8_lossy(&buf[..n]);
     let result = parse_callback_request(&head, expected_state);
     let (status, message) = match &result {
@@ -299,16 +290,14 @@ fn accept_with_timeout(
     listener: &TcpListener,
     timeout: Duration,
 ) -> Result<(std::net::TcpStream, std::net::SocketAddr), CalendarError> {
-    use std::os::fd::AsFd;
     use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use std::os::fd::AsFd;
 
     let wait_ms = u16::try_from(timeout.as_millis()).unwrap_or(u16::MAX);
     let mut fds = [PollFd::new(listener.as_fd(), PollFlags::POLLIN)];
     match poll(&mut fds, PollTimeout::from(wait_ms)) {
         Ok(0) => Err(CalendarError::new("timed out waiting for browser OAuth sign-in")),
-        Ok(_) => listener
-            .accept()
-            .map_err(|err| CalendarError(format!("accept OAuth callback failed: {err}"))),
+        Ok(_) => listener.accept().map_err(|err| CalendarError(format!("accept OAuth callback failed: {err}"))),
         Err(err) => Err(CalendarError(format!("poll OAuth callback socket failed: {err}"))),
     }
 }
@@ -410,21 +399,78 @@ const fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
+/// Round constants for FIPS 180-4 SHA-256.
+const SHA256_K: [u32; 64] = [
+    0x428a_2f98,
+    0x7137_4491,
+    0xb5c0_fbcf,
+    0xe9b5_dba5,
+    0x3956_c25b,
+    0x59f1_11f1,
+    0x923f_82a4,
+    0xab1c_5ed5,
+    0xd807_aa98,
+    0x1283_5b01,
+    0x2431_85be,
+    0x550c_7dc3,
+    0x72be_5d74,
+    0x80de_b1fe,
+    0x9bdc_06a7,
+    0xc19b_f174,
+    0xe49b_69c1,
+    0xefbe_4786,
+    0x0fc1_9dc6,
+    0x240c_a1cc,
+    0x2de9_2c6f,
+    0x4a74_84aa,
+    0x5cb0_a9dc,
+    0x76f9_88da,
+    0x983e_5152,
+    0xa831_c66d,
+    0xb003_27c8,
+    0xbf59_7fc7,
+    0xc6e0_0bf3,
+    0xd5a7_9147,
+    0x06ca_6351,
+    0x1429_2967,
+    0x27b7_0a85,
+    0x2e1b_2138,
+    0x4d2c_6dfc,
+    0x5338_0d13,
+    0x650a_7354,
+    0x766a_0abb,
+    0x81c2_c92e,
+    0x9272_2c85,
+    0xa2bf_e8a1,
+    0xa81a_664b,
+    0xc24b_8b70,
+    0xc76c_51a3,
+    0xd192_e819,
+    0xd699_0624,
+    0xf40e_3585,
+    0x106a_a070,
+    0x19a4_c116,
+    0x1e37_6c08,
+    0x2748_774c,
+    0x34b0_bcb5,
+    0x391c_0cb3,
+    0x4ed8_aa4a,
+    0x5b9c_ca4f,
+    0x682e_6ff3,
+    0x748f_82ee,
+    0x78a5_636f,
+    0x84c8_7814,
+    0x8cc7_0208,
+    0x90be_fffa,
+    0xa450_6ceb,
+    0xbef9_a3f7,
+    0xc671_78f2,
+];
+
 /// Pure-Rust SHA-256 (FIPS 180-4) returning the 32-byte digest for PKCE S256.
 fn sha256_bytes(data: &[u8]) -> [u8; 32] {
-    const K: [u32; 64] = [
-        0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4, 0xab1c_5ed5,
-        0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174,
-        0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
-        0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967,
-        0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85,
-        0xa2bf_e8a1, 0xa81a_664b, 0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
-        0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
-        0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
-    ];
-    let mut state: [u32; 8] = [
-        0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
-    ];
+    let mut state: [u32; 8] =
+        [0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19];
     let bit_len = (data.len() as u64).wrapping_mul(8);
     let mut buf = Vec::with_capacity(data.len() + 72);
     buf.extend_from_slice(data);
@@ -447,7 +493,7 @@ fn sha256_bytes(data: &[u8]) -> [u8; 32] {
         for idx in 0..64 {
             let s1 = re.rotate_right(6) ^ re.rotate_right(11) ^ re.rotate_right(25);
             let ch = (re & rf) ^ ((!re) & rg);
-            let t1 = rh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[idx]).wrapping_add(sched[idx]);
+            let t1 = rh.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA256_K[idx]).wrapping_add(sched[idx]);
             let s0 = ra.rotate_right(2) ^ ra.rotate_right(13) ^ ra.rotate_right(22);
             let maj = (ra & rb) ^ (ra & rc) ^ (rb & rc);
             let t2 = s0.wrapping_add(maj);
@@ -492,7 +538,10 @@ mod tests {
             Ok("abc123".to_owned())
         );
         assert!(parse_callback_request("GET /callback?code=abc123&state=evil HTTP/1.1\r\n", "goodstate").is_err());
-        assert!(parse_callback_request("GET /callback?error=access_denied&state=goodstate HTTP/1.1\r\n", "goodstate").is_err());
+        assert!(
+            parse_callback_request("GET /callback?error=access_denied&state=goodstate HTTP/1.1\r\n", "goodstate")
+                .is_err()
+        );
     }
 
     #[test]
@@ -563,7 +612,8 @@ mod tests {
             let addr = redirect.strip_prefix("http://").unwrap().split('/').next().unwrap().to_owned();
             thread::spawn(move || {
                 let mut stream = TcpStream::connect(addr).unwrap();
-                let req = format!("GET /callback?code=test-auth-code&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                let req =
+                    format!("GET /callback?code=test-auth-code&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
                 stream.write_all(req.as_bytes()).unwrap();
                 let mut reply = String::new();
                 let _ = stream.read_to_string(&mut reply);

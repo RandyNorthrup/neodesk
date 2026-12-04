@@ -175,8 +175,7 @@ pub fn list_removable(system_bus: &gio::DBusConnection) -> Result<Vec<RemovableV
         )
         .map_err(|err| format!("UDisks2 GetManagedObjects failed: {}", err.message()))?;
 
-    let objects = reply
-        .child_value(0);
+    let objects = reply.child_value(0);
     let mut drives = HashMap::new();
     let mut blocks = Vec::new();
 
@@ -215,15 +214,13 @@ pub fn list_removable(system_bus: &gio::DBusConnection) -> Result<Vec<RemovableV
         }
         if let Some(props) = block_props {
             let dict = glib::VariantDict::new(Some(&props));
-            let drive_path = dict
-                .lookup_value("Drive", None)
-                .and_then(|v| v.str().map(str::to_owned))
-                .unwrap_or_default();
+            let drive_path =
+                dict.lookup_value("Drive", None).and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
             let device = dict
                 .lookup_value("Device", None)
                 .map(|v| decode_nul_bytes(v.data_as_bytes().as_ref()))
                 .unwrap_or_default();
-            let mount_points = fs_props.as_ref().map(extract_mount_points).unwrap_or_default();
+            let mount_points = fs_props.as_ref().map_or_default(extract_mount_points);
             blocks.push(BlockInfo {
                 object_path: path,
                 drive_path,
@@ -278,11 +275,7 @@ pub fn mount_volume(system_bus: &gio::DBusConnection, object_path: &str) -> Resu
             gio::Cancellable::NONE,
         )
         .map_err(|err| format!("mount {object_path} failed: {}", err.message()))?;
-    reply
-        .child_value(0)
-        .str()
-        .map(str::to_owned)
-        .ok_or_else(|| "UDisks2 Mount returned unexpected reply".to_owned())
+    reply.child_value(0).str().map(str::to_owned).ok_or_else(|| "UDisks2 Mount returned unexpected reply".to_owned())
 }
 
 /// Unmount `volume` (if mounted) and power off its removable drive (if supported).

@@ -55,8 +55,7 @@ impl UpdatesPage {
     pub fn spec(self: &Rc<Self>) -> PageSpec {
         let page = Rc::clone(self);
         PageSpec::basic_only("updates", "System updates", "software-update-available-symbolic", move || {
-            let (p_status, p_list, b_upgrade) =
-                (Rc::clone(&page), Rc::clone(&page), Rc::clone(&page.backend));
+            let (p_status, p_list, b_upgrade) = (Rc::clone(&page), Rc::clone(&page), Rc::clone(&page.backend));
             vec![
                 Section::new(
                     "Software updates",
