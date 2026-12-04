@@ -269,6 +269,60 @@ pub fn build_subject(session_id: Option<&str>, pid: u32, start_time: u64) -> gli
     ("unix-process", map).to_variant()
 }
 
+/// Build the exact `((sa{sv})ss)` argument tuple for `RegisterAuthenticationAgent`.
+///
+/// Using [`glib::Variant::tuple_from_iter`] embeds `subject` directly as `(sa{sv})` rather than boxing it as `v`.
+#[must_use]
+pub fn register_params(subject: &glib::Variant, locale: &str, object_path: &str) -> glib::Variant {
+    glib::Variant::tuple_from_iter([subject.clone(), locale.to_variant(), object_path.to_variant()])
+}
+
+/// Build the exact `((sa{sv})s)` argument tuple for `UnregisterAuthenticationAgent`.
+#[must_use]
+pub fn unregister_params(subject: &glib::Variant, object_path: &str) -> glib::Variant {
+    glib::Variant::tuple_from_iter([subject.clone(), object_path.to_variant()])
+}
+
+/// Parse the active graphical session ID from `/run/systemd/users/<uid>` text (`DISPLAY=`, else `ACTIVE_SESSIONS=`).
+#[must_use]
+pub fn parse_systemd_user_session(text: &str) -> Option<String> {
+    let mut active_fallback: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("DISPLAY=") {
+            let sid = rest.trim();
+            if !sid.is_empty() {
+                return Some(sid.to_owned());
+            }
+        } else if let Some(rest) = line.strip_prefix("ACTIVE_SESSIONS=")
+            && active_fallback.is_none()
+            && let Some(first) = rest.split_whitespace().next()
+            && !first.is_empty()
+        {
+            active_fallback = Some(first.to_owned());
+        }
+    }
+    active_fallback
+}
+
+/// Resolve the active graphical session ID for `unix-session` Polkit registration.
+///
+/// Prefers `XDG_SESSION_ID` when set; otherwise reads `/run/systemd/users/<uid>` (`DISPLAY=`, matching
+/// `sd_uid_get_display()`), which handles `systemd --user` services launched outside the PAM session scope
+/// without making any D-Bus calls to `org.freedesktop.login1`.
+#[must_use]
+pub fn resolve_session_id() -> Option<String> {
+    if let Ok(sid) = std::env::var("XDG_SESSION_ID") {
+        let trimmed = sid.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_owned());
+        }
+    }
+    let path = format!("/run/systemd/users/{}", current_uid());
+    let text = std::fs::read_to_string(path).ok()?;
+    parse_systemd_user_session(&text)
+}
+
 /// Read the current user's numeric UID from `/proc/self/status` without unsafe FFI.
 #[must_use]
 pub fn current_uid() -> u32 {
@@ -471,9 +525,20 @@ mod tests {
     #[test]
     fn build_subject_prefers_session_id_and_falls_back_to_process() {
         let with_session = build_subject(Some("3"), 42, 999);
+        assert_eq!(with_session.type_().as_str(), "(sa{sv})");
         assert_eq!(with_session.child_value(0).get::<String>().as_deref(), Some("unix-session"));
         let without_session = build_subject(None, 42, 999);
+        assert_eq!(without_session.type_().as_str(), "(sa{sv})");
         assert_eq!(without_session.child_value(0).get::<String>().as_deref(), Some("unix-process"));
+
+        let reg = register_params(&with_session, "en_US.UTF-8", AGENT_PATH);
+        assert_eq!(reg.type_().as_str(), "((sa{sv})ss)");
+        let unreg = unregister_params(&with_session, AGENT_PATH);
+        assert_eq!(unreg.type_().as_str(), "((sa{sv})s)");
+
+        assert_eq!(parse_systemd_user_session("STATE=active\nDISPLAY=2\nACTIVE_SESSIONS=3 2\n").as_deref(), Some("2"));
+        assert_eq!(parse_systemd_user_session("ACTIVE_SESSIONS=4 5\n").as_deref(), Some("4"));
+        assert_eq!(parse_systemd_user_session("STATE=lingering\n"), None);
     }
 
     #[test]

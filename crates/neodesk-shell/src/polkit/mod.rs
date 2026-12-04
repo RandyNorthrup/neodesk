@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use neodesk_services::polkit::{
     self, AGENT_INTERFACE, AGENT_PATH, AGENT_XML, AUTHORITY_INTERFACE, AUTHORITY_PATH, AuthRequest, ERROR_CANCELLED,
     HelperEvent, HelperSession, POLKIT_BUS,
@@ -66,7 +65,7 @@ impl Drop for Inner {
             AUTHORITY_PATH,
             AUTHORITY_INTERFACE,
             "UnregisterAuthenticationAgent",
-            Some(&(self.subject.clone(), AGENT_PATH).to_variant()),
+            Some(&polkit::unregister_params(&self.subject, AGENT_PATH)),
             None,
             gio::DBusCallFlags::NONE,
             CALL_TIMEOUT_MS,
@@ -130,7 +129,7 @@ impl PolkitAgent {
             })
             .build()?;
 
-        let session_id = std::env::var("XDG_SESSION_ID").ok();
+        let session_id = polkit::resolve_session_id();
         let subject =
             polkit::build_subject(session_id.as_deref(), std::process::id(), polkit::current_process_start_time());
         let locale = std::env::var("LANG").unwrap_or_else(|_| "en_US.UTF-8".to_owned());
@@ -179,7 +178,7 @@ impl PolkitAgent {
     }
 
     fn register_with_authority(&self) {
-        let params = (self.inner.subject.clone(), self.inner.locale.as_str(), AGENT_PATH).to_variant();
+        let params = polkit::register_params(&self.inner.subject, &self.inner.locale, AGENT_PATH);
         self.inner.bus.call(
             Some(POLKIT_BUS),
             AUTHORITY_PATH,
