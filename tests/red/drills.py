@@ -3382,6 +3382,24 @@ DRILLS = [
         '    if false && action == "stop" && PROTECTED_STOP_SERVICES.contains(&unit) {',
         (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "tests::service"),
         r"service_refuses_protected_stops_and_invalid_units",
+    # Phase 3A: Native Wayland Clipboard History (ext-data-control-v1 + 0600 SQLite)
+    Drill(
+        "clipboard-ignores-password-manager-hint",
+        "Clipboard watcher ignores sensitive offers marked with x-kde-passwordManagerHint",
+        "crates/neodesk-services/src/clipboard.rs",
+        "    if is_sensitive_offer(mimes) {\n        return None;\n    }",
+        "    if is_sensitive_offer(mimes) {\n        let _ = mimes;\n    }",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "clipboard::tests"),
+        r"sensitive_password_manager_offers_are_ignored",
+    ),
+    Drill(
+        "clipboard-db-enforces-0600",
+        "Clipboard SQLite store enforces owner-only 0600 permissions on disk",
+        "crates/neodesk-services/src/clipboard.rs",
+        "const DB_FILE_MODE: u32 = 0o600;",
+        "const DB_FILE_MODE: u32 = 0o644;",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "clipboard::tests"),
+        r"store_records_images_and_enforces_0600_permissions",
     ),
 ]
 

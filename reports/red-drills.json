@@ -6920,6 +6920,54 @@
       "ok": true,
       "seconds": 12.5,
       "source_revision": "44e7eb5cee4b5c63e2c89b67ac04f30a8f2106e2+uncommitted"
+    },
+    "clipboard-ignores-password-manager-hint": {
+      "name": "clipboard-ignores-password-manager-hint",
+      "claim": "Clipboard watcher ignores sensitive offers marked with x-kde-passwordManagerHint",
+      "path": "crates/neodesk-services/src/clipboard.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "clipboard::tests"
+      ],
+      "expected": "sensitive_password_manager_offers_are_ignored",
+      "baseline_exit": 0,
+      "mutated_sha256": "9e958e82e265e5b0324dad4b7ebea178fbb17a98c2662827840f5ad00a32c8ed",
+      "mutated_exit": 101,
+      "observed": "sensitive_password_manager_offers_are_ignored",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 12.9,
+      "source_revision": "ba669936b4627a096b23e8a1da88adf8c9b14660+uncommitted"
+    },
+    "clipboard-db-enforces-0600": {
+      "name": "clipboard-db-enforces-0600",
+      "claim": "Clipboard SQLite store enforces owner-only 0600 permissions on disk",
+      "path": "crates/neodesk-services/src/clipboard.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "clipboard::tests"
+      ],
+      "expected": "store_records_images_and_enforces_0600_permissions",
+      "baseline_exit": 0,
+      "mutated_sha256": "011686247b3a0ad2f07ce0007c531efd532112fd2c028712cbfc2f1719d4e683",
+      "mutated_exit": 101,
+      "observed": "store_records_images_and_enforces_0600_permissions",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 4.2,
+      "source_revision": "ba669936b4627a096b23e8a1da88adf8c9b14660+uncommitted"
     }
   }
 }

@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 
 use crate::all_apps::sheet::{self, AllApps};
 use crate::apps::Apps;
+use crate::clipboard::ClipboardOverlay;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
@@ -97,6 +98,9 @@ pub fn bind_own_keys(hypr: &mut Store, key: &str) {
     if let Err(err) = crate::dock::keys::apply(hypr) {
         glib::g_warning!("neodesk-shell", "could not bind Super+M (minimise into the dock) in Hyprland: {err}");
     }
+    if let Err(err) = crate::clipboard::keys::apply(hypr) {
+        glib::g_warning!("neodesk-shell", "could not bind Super+Shift+V (clipboard history) in Hyprland: {err}");
+    }
 }
 
 fn text_arg(args: &Map<String, Value>, key: &str) -> String {
@@ -157,6 +161,8 @@ struct Surfaces {
     switcher: Switcher,
     /// Screenshots and recording (None, with a warning, when its worker could not start).
     screenshots: Option<Screenshots>,
+    /// Native Clipboard History watcher & overlay (None, with a warning, if its store could not open).
+    clipboard: Option<ClipboardOverlay>,
     dock: Dock,
     apps: Apps,
     applied: RefCell<Config>,
@@ -278,6 +284,9 @@ impl Shell {
         let screenshots = Screenshots::new(dirs, latency.clone(), &cfg.screenshots.sound)
             .map_err(|err| glib::g_warning!("neodesk-shell", "screenshots are not available: {err}"))
             .ok();
+        let clipboard = ClipboardOverlay::start(dirs)
+            .map_err(|err| glib::g_warning!("neodesk-shell", "clipboard history is not available: {err}"))
+            .ok();
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
         wallpaper.sync();
         crate::trace::startup("wallpaper made");
@@ -325,6 +334,7 @@ impl Shell {
             power_menu,
             switcher,
             screenshots,
+            clipboard,
             dock,
             apps,
             applied: RefCell::new(cfg.clone()),
@@ -606,6 +616,7 @@ impl Surfaces {
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
+        handlers.extend(self.clipboard_handler());
         handlers.extend(self.notifications_handler());
         let surfaces = Rc::clone(self);
         handlers.insert(
@@ -689,6 +700,22 @@ impl Surfaces {
             surfaces.screenshots.as_ref().map_or_else(|| Err("no screenshots".to_owned()), |s| s.request(args))
         });
         Some(("screenshot".to_owned(), handler))
+    }
+
+    fn clipboard_handler(self: &Rc<Self>) -> Option<(String, Handler)> {
+        self.clipboard.as_ref()?;
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "clipboard",
+            move |args| {
+                surfaces.clipboard.as_ref().map_or_else(
+                    || Err("clipboard history is not available".to_owned()),
+                    |c| c.handle_request(args),
+                )
+            },
+            |s| s.clipboard.as_ref().map_or_else(gtk::Window::new, |c| c.window().clone()),
+        );
+        Some(("clipboard".to_owned(), handler))
     }
 
     fn notifications_handler(self: &Rc<Self>) -> Option<(String, Handler)> {

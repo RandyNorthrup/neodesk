@@ -36,6 +36,7 @@ const CONFIG_ACTIONS: &[&str] = &["check", "show", "path"];
 /// the toolbar, the focused window, and stopping a recording (the bar's indicator).
 const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window", "stop"];
 const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggle", "dismiss-all", "clear", "restore"];
+const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "clear", "clear-all", "list"];
 /// The key OSD's actions (`neodesk.osd.keys.ACTIONS`).
 const OSD_ACTIONS: &[&str] = &[
     "brightness-up",
@@ -130,6 +131,13 @@ fn parse(args: &[String]) -> Option<Native> {
         ["notifications"] => Native::Surface(Request::new("notifications").with("action", "state")),
         ["notifications", action] => {
             Native::Surface(Request::new("notifications").with("action", one_of(action, NOTIFICATION_ACTIONS)?))
+        }
+        ["clipboard"] => Native::Surface(Request::new("clipboard").with("action", "toggle")),
+        ["clipboard", action] => {
+            Native::Surface(Request::new("clipboard").with("action", one_of(action, CLIPBOARD_ACTIONS)?))
+        }
+        ["clipboard", "copy", text @ ..] if !text.is_empty() && text.iter().all(|w| !w.starts_with('-')) => {
+            Native::Surface(Request::new("clipboard").with("action", "copy").with("text", text.join(" ")))
         }
         ["launcher", query @ ..] if query.iter().all(|w| !w.starts_with('-')) => {
             Native::Surface(Request::new("launcher").with("query", query.join(" ")))
@@ -550,6 +558,15 @@ mod tests {
         assert_eq!(
             parse(&words("switcher --view list --preview 2.5")),
             Some(Native::Surface(Request::new("switcher").with("view", "list").with("preview", 2.5)))
+        );
+        assert_eq!(parse(&words("clipboard")), Some(Native::Surface(Request::new("clipboard").with("action", "toggle"))));
+        assert_eq!(
+            parse(&words("clipboard clear")),
+            Some(Native::Surface(Request::new("clipboard").with("action", "clear")))
+        );
+        assert_eq!(
+            parse(&words("clipboard copy hello world")),
+            Some(Native::Surface(Request::new("clipboard").with("action", "copy").with("text", "hello world")))
         );
         assert_eq!(
             parse(&words("switcher --view=gallery")),

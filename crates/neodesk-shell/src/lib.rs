@@ -3,6 +3,7 @@
 
 pub mod all_apps;
 pub mod apps;
+pub mod clipboard;
 pub mod config_watch;
 pub mod dock;
 pub mod idle;
