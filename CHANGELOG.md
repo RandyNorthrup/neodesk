@@ -6,9 +6,11 @@ All notable changes to NeoDesk are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Native Wayland Night Light (`neodesk_services::night_light`, `neodesk_shell::night_light::NightLightManager`) replacing `hyprsunset`: computes smooth 16-bit RGB gamma LUT ramps (`1500..=6500` K), applies them via `wlr-gamma-control-unstable-v1` over anonymous `memfd` across all connected and hot-plugged outputs, schedules exact start/end boundary timers with zero periodic polling, and live-reloads `$XDG_CONFIG_HOME/neodesk/night-light.toml`.
 - Native session idle manager (`neodesk_services::idle`, `neodesk_shell::idle::IdleManager`) replacing `hypridle`: tracks idle timeouts via Wayland `ext-idle-notify-v1`, respects `systemd-logind` `BlockInhibited` inhibitors (including `keep-awake.service`), holds a `"sleep"` `"delay"` inhibitor to lock before suspend via `PrepareForSleep` + `hyprland-lock-notify-v1`, spawns the lock screen on `Session.Lock`, drives Hyprland DPMS via Lua table dispatchers, and live-reloads `$XDG_CONFIG_HOME/neodesk/idle.toml`.
 
 ### Changed
+- `Settings → Display` Night Light now writes `$XDG_CONFIG_HOME/neodesk/night-light.toml` directly instead of `~/.config/hypr/hyprsunset.conf` and `systemctl --user enable/restart hyprsunset.service`; `hyprsunset` dropped from Arch `PKGBUILD` `optdepends`.
 - `Settings → Power` and `Settings → Lock & login` now read and write `$XDG_CONFIG_HOME/neodesk/idle.toml` directly instead of `~/.config/hypr/hypridle.conf` and `pkill hypridle`; `hypridle` dropped from Arch `PKGBUILD` `optdepends`.
 
 - Native Polkit Authentication Agent (replaces `hyprpolkitagent`):

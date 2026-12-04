@@ -3284,6 +3284,24 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "polkit::tests"),
         r"helper_session_drives_mock_helper_to_success_and_failure",
     ),
+    Drill(
+        "night-light-schedule-overnight",
+        "night light overnight schedule (20:00..07:00) stays active past midnight until end time",
+        "crates/neodesk-services/src/night_light.rs",
+        "        std::cmp::Ordering::Greater => now_minute >= start || now_minute < end,",
+        "        std::cmp::Ordering::Greater => now_minute >= start && now_minute < end,",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "night_light::tests"),
+        r"overnight_and_same_day_schedules_evaluate_correctly",
+    ),
+    Drill(
+        "night-light-warm-reduces-blue",
+        "warm Kelvin gamma ramps reduce blue more than green while keeping 6500 K identity",
+        "crates/neodesk-services/src/night_light.rs",
+        "    let b = (b_raw / b_ref).clamp(0.0, 1.0);",
+        "    let b = 1.0_f64;",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "night_light::tests"),
+        r"warm_kelvin_reduces_blue_more_than_green_and_6500_is_identity",
+    ),
 ]
 
 
