@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.neodesk
+Exec=/usr/bin/neodesk-explorer
+SystemdService=neodesk-explorer.service

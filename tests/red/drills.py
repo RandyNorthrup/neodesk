@@ -3320,6 +3320,27 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-lock", "--locked", "--lib", "fprint::tests"),
         r"t2_sep_locked_parser_reads_latest_status_first",
     ),
+    # Phase 2A: Native xdg-desktop-portal FileChooser backend hosted by neodesk-explorer
+    Drill(
+        "portal-file-chooser-tuple-signature",
+        "FileChooser D-Bus reply encodes (ua{sv}) without boxing the dictionary as a variant",
+        "crates/neodesk-explorer/src/portal.rs",
+        "    glib::Variant::tuple_from_iter([code.to_variant(), dict.end()])",
+        "    (code, dict.end()).to_variant()",
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "portal::tests"),
+        r"encode_response_produces_exact_dbus_tuple_without_variant_boxing",
+    ),
+    Drill(
+        "portal-save-files-sanitizes-traversal",
+        "SaveFiles sanitizes ../ path traversal and avoids clobbering existing files",
+        "crates/neodesk-explorer/src/portal.rs",
+        "        let safe_name =\n"
+        '            Path::new(raw).file_name().map_or_else(|| "untitled".to_owned(),'
+        " |n| n.to_string_lossy().into_owned());",
+        "        let safe_name = raw.clone();",
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "portal::tests"),
+        r"resolve_save_files_sanitizes_paths_and_avoids_overwriting_existing",
+    ),
 ]
 
 

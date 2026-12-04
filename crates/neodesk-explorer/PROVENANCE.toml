@@ -28,6 +28,10 @@ path = "components/SettingsControls/src/SettingsCard/SettingsCard.xaml"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/chooser.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/chrome.rs"
 licence = "MPL-2.0"
 [[file.source]]
@@ -200,6 +204,10 @@ licence = "MIT"
 
 [[file]]
 path = "crates/neodesk-explorer/src/overflow.rs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/portal.rs"
 licence = "MIT"
 
 [[file]]
