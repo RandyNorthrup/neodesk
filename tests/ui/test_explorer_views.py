@@ -263,6 +263,7 @@ def test_the_sort_menu_and_the_layout_flyout_show_what_is_chosen(tmp_path: Path)
         assert explorer.act("Size", "radio menu item")
         assert explorer.wait(lambda: not chosen_in_menu(explorer)), chosen_in_menu(explorer)
         assert explorer.act("Sort")
+        assert explorer.wait(lambda: explorer.has("Sort by", "menu item"))
         assert explorer.act("Sort by", "menu item")
         assert explorer.wait(lambda: chosen_in_menu(explorer).get("Size") is True), chosen_in_menu(explorer)
         assert not chosen_in_menu(explorer)["Name"]
