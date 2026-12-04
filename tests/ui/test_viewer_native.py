@@ -20,6 +20,8 @@ from tests.ui.harness import headless_sway
 from tests.ui.shell_driver import wait_for
 
 BINARY = cargo_target.debug() / "neodesk-view"
+ROOT = Path(__file__).resolve().parents[2]
+BUILD_TIMEOUT_S = 1800
 COMPLAINT = re.compile(r"(Gtk|GLib|GLib-GObject|GLib-GIO)-(WARNING|CRITICAL|ERROR)")
 MINUS = "\N{MINUS SIGN}"
 LEFT = "\N{LEFTWARDS ARROW}"
@@ -27,10 +29,33 @@ RIGHT = "\N{RIGHTWARDS ARROW}"
 USAGE_TIMEOUT_S = 30
 SECOND_TIMEOUT_S = 15
 
-pytestmark = [
-    pytest.mark.ui,
-    pytest.mark.skipif(not (BINARY.exists() and shell_driver.binary_built()), reason="neodesk-view not built"),
-]
+
+@pytest.fixture(scope="session")
+def viewer_built() -> None:
+    """Build ``neodesk-view`` and the virtual input helper so CI never skips the UI test."""
+    subprocess.run(
+        [  # noqa: S607 - cargo from PATH
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "neodesk-view",
+            "-p",
+            "neodesk-shell",
+            "--bin",
+            "neodesk-view",
+            "--example",
+            "test_input",
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        timeout=BUILD_TIMEOUT_S,
+    )
+
+
+pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("viewer_built")]
+__all__ = ["viewer_built"]
 
 
 def _make_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
