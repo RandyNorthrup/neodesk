@@ -1,0 +1,29 @@
+[package]
+name = "neodesk-lock"
+description = "NeoDesk native Wayland session lock screen (ext-session-lock-v1 + PAM + fprintd Touch ID)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "neodesk-lock"
+path = "src/main.rs"
+
+[dependencies]
+futures-channel.workspace = true
+futures-util.workspace = true
+glib.workspace = true
+gtk.workspace = true
+gtk4-session-lock = { path = "../gtk4-session-lock" }
+neodesk-core = { path = "../neodesk-core" }
+neodesk-pam = { path = "../neodesk-pam" }
+neodesk-services = { path = "../neodesk-services" }
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

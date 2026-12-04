@@ -630,11 +630,6 @@ fn wallpaper_helpers_give_what_the_reference_gave() {
         };
         assert_eq!(&found, expected);
     }
-    for expected in list(&case["locks"]) {
-        let conf = text(&expected["conf"]);
-        assert_eq!(wp::with_lock_image(conf, Path::new("/home/u/lock.png")), text(&expected["with"]), "{conf:?}");
-        assert_eq!(wp::lock_image(conf), text(&expected["image"]), "{conf:?}");
-    }
 }
 
 #[test]

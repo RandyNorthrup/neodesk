@@ -8,6 +8,7 @@ pub mod desktop_entries;
 pub mod helper;
 pub mod ipc;
 pub mod launching;
+pub mod lock_config;
 pub mod memory;
 pub mod paths;
 pub mod process;
