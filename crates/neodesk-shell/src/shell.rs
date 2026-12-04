@@ -30,6 +30,7 @@ use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
 use crate::emoji::EmojiPicker;
 use crate::idle::IdleManager;
+use crate::keyboard::OnScreenKeyboard;
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
 use crate::night_light::NightLightManager;
@@ -183,6 +184,8 @@ struct Surfaces {
     overview: OnceCell<WorkspaceOverview>,
     /// Native Emoji & Symbol Picker overlay (created lazily on first request).
     emoji: OnceCell<EmojiPicker>,
+    /// Native On-Screen Keyboard (`zwp_virtual_keyboard_v1`, created lazily on first request).
+    keyboard: OnceCell<OnScreenKeyboard>,
     /// XDG directories needed when lazily constructing surfaces.
     dirs: XdgDirs,
 }
@@ -355,6 +358,7 @@ impl Shell {
             task_manager: OnceCell::new(),
             overview: OnceCell::new(),
             emoji: OnceCell::new(),
+            keyboard: OnceCell::new(),
             dirs: dirs.clone(),
         });
         surfaces.settings_later();
@@ -575,6 +579,10 @@ impl Surfaces {
         self.emoji.get_or_init(|| EmojiPicker::new(&self.dirs))
     }
 
+    fn keyboard(&self) -> &OnScreenKeyboard {
+        self.keyboard.get_or_init(OnScreenKeyboard::new)
+    }
+
     /// `stats`: the key-to-screen figures, and whether the orb can be seen and how many frames it has drawn.
     fn stats(&self) -> Value {
         let orb = self.dock.orb();
@@ -637,6 +645,7 @@ impl Surfaces {
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
         handlers.insert(self.overview_handler().0, self.overview_handler().1);
         handlers.insert(self.emoji_handler().0, self.emoji_handler().1);
+        handlers.insert(self.keyboard_handler().0, self.keyboard_handler().1);
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
         handlers.extend(self.clipboard_handler());
@@ -733,6 +742,16 @@ impl Surfaces {
             |s| s.emoji().window().clone(),
         );
         ("emoji".to_owned(), handler)
+    }
+
+    fn keyboard_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "keyboard",
+            move |args| surfaces.keyboard().handle_request(&text_arg(args, "action")),
+            |s| s.keyboard().window().clone(),
+        );
+        ("keyboard".to_owned(), handler)
     }
 
     /// The `screenshot` request (None without screenshots). It times itself: its surfaces show once the screen is

@@ -38,6 +38,7 @@ const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window"
 const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggle", "dismiss-all", "clear", "restore"];
 const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "clear", "clear-all", "list"];
 const COLOUR_FORMATS: &[&str] = &["hex", "rgb", "hsl"];
+const KEYBOARD_ACTIONS: &[&str] = &["toggle", "open", "close"];
 /// The key OSD's actions (`neodesk.osd.keys.ACTIONS`).
 const OSD_ACTIONS: &[&str] = &[
     "brightness-up",
@@ -124,6 +125,11 @@ fn parse(args: &[String]) -> Option<Native> {
         ["colour-picker", "history"] => Native::Surface(Request::new("colour-picker").with("action", "history")),
         ["colour-picker", fmt] if COLOUR_FORMATS.contains(fmt) => {
             Native::Surface(Request::new("colour-picker").with("action", "toggle").with("format", *fmt))
+    }
+
+        ["keyboard"] => Native::Surface(Request::new("keyboard").with("action", "toggle")),
+        ["keyboard", action] => {
+            Native::Surface(Request::new("keyboard").with("action", one_of(action, KEYBOARD_ACTIONS)?))
         }
         ["apps"] => Native::Surface(Request::new("all-apps")),
         ["settings"] => Native::Surface(Request::new("settings").with("page", "")),
@@ -536,6 +542,10 @@ mod tests {
         assert_eq!(
             parse(&words("colour-picker hsl")),
             Some(Native::Surface(Request::new("colour-picker").with("action", "toggle").with("format", "hsl")))
+        assert_eq!(parse(&words("keyboard")), Some(Native::Surface(Request::new("keyboard").with("action", "toggle"))));
+        assert_eq!(
+            parse(&words("keyboard close")),
+            Some(Native::Surface(Request::new("keyboard").with("action", "close")))
         );
         assert_eq!(
             parse(&words("launcher open the pod bay")),

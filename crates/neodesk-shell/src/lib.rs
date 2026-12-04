@@ -9,6 +9,7 @@ pub mod config_watch;
 pub mod dock;
 pub mod emoji;
 pub mod idle;
+pub mod keyboard;
 pub mod latency;
 pub mod launcher;
 pub mod memory;

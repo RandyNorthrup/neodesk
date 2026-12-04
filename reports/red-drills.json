@@ -7112,6 +7112,54 @@
       "ok": true,
       "seconds": 7.6,
       "source_revision": "ba669936b4627a096b23e8a1da88adf8c9b14660+uncommitted"
+    },
+    "keyboard-shift-one-shot-clears": {
+      "name": "keyboard-shift-one-shot-clears",
+      "claim": "On-screen keyboard clears one-shot Shift after emitting a single uppercase character",
+      "path": "crates/neodesk-shell/src/keyboard/layout.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "keyboard::layout::tests"
+      ],
+      "expected": "shift_one_shot_and_caps_lock_behave_cleanly",
+      "baseline_exit": 0,
+      "mutated_sha256": "4ba26624efda27ec37abaa103ebb5265534fca76c9475f0888a5e8aafa66b2b7",
+      "mutated_exit": 101,
+      "observed": "shift_one_shot_and_caps_lock_behave_cleanly",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 45.3,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "keyboard-sticky-ctrl-latches-and-clears": {
+      "name": "keyboard-sticky-ctrl-latches-and-clears",
+      "claim": "On-screen keyboard emits MOD_CTRL when Ctrl is latched and releases it after the key",
+      "path": "crates/neodesk-shell/src/keyboard/layout.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "keyboard::layout::tests"
+      ],
+      "expected": "sticky_modifiers_latch_and_release_after_key",
+      "baseline_exit": 0,
+      "mutated_sha256": "e1acf92226166064c73cf36f898a38b1f52ade8665d81b86fe04dfca79f5cd4e",
+      "mutated_exit": 101,
+      "observed": "sticky_modifiers_latch_and_release_after_key",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 8.5,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
     }
   }
 }

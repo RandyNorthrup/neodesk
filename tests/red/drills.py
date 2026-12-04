@@ -3346,6 +3346,24 @@ DRILLS = [
         "        if win.workspace.is_empty() {\n            continue;\n        }",
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "overview::model::tests"),
         r"groups_order_workspaces_naturally_and_skip_hidden",
+    # Phase 3E: Native On-Screen Keyboard (zwp_virtual_keyboard_v1)
+    Drill(
+        "keyboard-shift-one-shot-clears",
+        "On-screen keyboard clears one-shot Shift after emitting a single uppercase character",
+        "crates/neodesk-shell/src/keyboard/layout.rs",
+        "        if self.shift == ShiftMode::Once {\n            self.shift = ShiftMode::Off;\n        }",
+        "        if false && self.shift == ShiftMode::Once {\n            self.shift = ShiftMode::Off;\n        }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::layout::tests"),
+        r"shift_one_shot_and_caps_lock_behave_cleanly",
+    ),
+    Drill(
+        "keyboard-sticky-ctrl-latches-and-clears",
+        "On-screen keyboard emits MOD_CTRL when Ctrl is latched and releases it after the key",
+        "crates/neodesk-shell/src/keyboard/layout.rs",
+        "        if self.ctrl {\n            mods |= MOD_CTRL;\n        }",
+        "        if false && self.ctrl {\n            mods |= MOD_CTRL;\n        }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::layout::tests"),
+        r"sticky_modifiers_latch_and_release_after_key",
     ),
     # Phase 2A: Native xdg-desktop-portal FileChooser backend hosted by neodesk-explorer
     Drill(
