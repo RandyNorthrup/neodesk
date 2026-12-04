@@ -3429,6 +3429,34 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "tests::service"),
         r"service_refuses_protected_stops_and_invalid_units",
     ),
+    # Phase 4C: OS Settings pages (Printers, Users, Accessibility, System updates)
+    Drill(
+        "printers-rejects-uri-injection",
+        "Printers backend rejects non-printer URI schemes like file://",
+        "crates/neodesk-shell/src/settings/system/backends/printers.rs",
+        '    ["ipp://", "ipps://", "socket://", "usb://", "lpd://"].iter().any(|p| trimmed.starts_with(p))',
+        "    true",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::system::backends::printers::tests"),
+        r"printer_name_and_uri_validators_reject_injection",
+    ),
+    Drill(
+        "users-skips-system-accounts",
+        "Users backend filters out system and nologin accounts from local human users",
+        "crates/neodesk-shell/src/settings/system/backends/users.rs",
+        "        if uid < MIN_HUMAN_UID || uid == NOBODY_UID {",
+        "        if false {",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::system::backends::users::tests"),
+        r"passwd_and_group_parsers_identify_human_users_and_admins",
+    ),
+    Drill(
+        "updates-parses-pacman-arrows",
+        "Updates backend parses checkupdates old -> new lines and sorts by package name",
+        "crates/neodesk-shell/src/settings/system/backends/updates.rs",
+        '        if parts.len() >= 4 && parts[2] == "->" {',
+        "        if false {",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::system::backends::updates::tests"),
+        r"parse_updates_extracts_sorted_package_versions",
+    ),
 ]
 
 

@@ -7016,6 +7016,78 @@
       "ok": true,
       "seconds": 3.3,
       "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "printers-rejects-uri-injection": {
+      "name": "printers-rejects-uri-injection",
+      "claim": "Printers backend rejects non-printer URI schemes like file://",
+      "path": "crates/neodesk-shell/src/settings/system/backends/printers.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "settings::system::backends::printers::tests"
+      ],
+      "expected": "printer_name_and_uri_validators_reject_injection",
+      "baseline_exit": 0,
+      "mutated_sha256": "7ce237b994cb7aceac9aabc46f18d669bd80c989789d5cc38484979c117bb3a0",
+      "mutated_exit": 101,
+      "observed": "printer_name_and_uri_validators_reject_injection",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 48.2,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "users-skips-system-accounts": {
+      "name": "users-skips-system-accounts",
+      "claim": "Users backend filters out system and nologin accounts from local human users",
+      "path": "crates/neodesk-shell/src/settings/system/backends/users.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "settings::system::backends::users::tests"
+      ],
+      "expected": "passwd_and_group_parsers_identify_human_users_and_admins",
+      "baseline_exit": 0,
+      "mutated_sha256": "59cf871ecf0ec7be02216fd2e62a2d143104883bcdf1eb174fa236f17f47af3a",
+      "mutated_exit": 101,
+      "observed": "passwd_and_group_parsers_identify_human_users_and_admins",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 8.4,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "updates-parses-pacman-arrows": {
+      "name": "updates-parses-pacman-arrows",
+      "claim": "Updates backend parses checkupdates old -> new lines and sorts by package name",
+      "path": "crates/neodesk-shell/src/settings/system/backends/updates.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "settings::system::backends::updates::tests"
+      ],
+      "expected": "parse_updates_extracts_sorted_package_versions",
+      "baseline_exit": 0,
+      "mutated_sha256": "27d7300e798796617735a0b284f8c587ee062fce2fe5fc961af6c6b00e443281",
+      "mutated_exit": 101,
+      "observed": "parse_updates_extracts_sorted_package_versions",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.0,
+      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
     }
   }
 }
