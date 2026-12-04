@@ -34,6 +34,7 @@ const CONFIG_ACTIONS: &[&str] = &["check", "show", "path"];
 /// The screenshot keys' actions (docs/native/screenshots.md): the whole screen, a selection (window pick with Space),
 /// the toolbar, the focused window, and stopping a recording (the bar's indicator).
 const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window", "stop"];
+const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggle", "dismiss-all", "clear", "restore"];
 /// The key OSD's actions (`neodesk.osd.keys.ACTIONS`).
 const OSD_ACTIONS: &[&str] = &[
     "brightness-up",
@@ -113,6 +114,10 @@ fn parse(args: &[String]) -> Option<Native> {
         ["osd", action] => Native::Osd(one_of(action, OSD_ACTIONS)?),
         ["screenshot", action] => {
             Native::Surface(Request::new("screenshot").with("action", one_of(action, SCREENSHOT_ACTIONS)?))
+        }
+        ["notifications"] => Native::Surface(Request::new("notifications").with("action", "state")),
+        ["notifications", action] => {
+            Native::Surface(Request::new("notifications").with("action", one_of(action, NOTIFICATION_ACTIONS)?))
         }
         ["launcher", query @ ..] if query.iter().all(|w| !w.starts_with('-')) => {
             Native::Surface(Request::new("launcher").with("query", query.join(" ")))

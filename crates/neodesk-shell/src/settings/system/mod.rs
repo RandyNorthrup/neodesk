@@ -5,15 +5,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use neodesk_core::compositor::Backend;
-use neodesk_core::paths::APP_NAME;
-use neodesk_core::theme::{apply, model};
 use neodesk_services::backlight::{Backlight, KEYBOARD_LIGHT, LEDS, SCREENS, SystemBus};
 use neodesk_services::dbus;
 use neodesk_services::keep_awake::{self, KeepAwake};
 
 use super::Shared;
 use super::context::Desktop;
-use super::controls::{PageSpec, Res, SettingError};
+use super::controls::PageSpec;
 use super::interface::{Interface, SCHEMA};
 use super::personal::pages::wallpaper::Wallpaper;
 use super::tools;
@@ -32,22 +30,6 @@ use backends::power::{Power, PowerFiles};
 
 /// The screen keeps a little light: 0 % would turn the panel off.
 const SCREEN_MINIMUM: i64 = 1;
-
-/// Render mako's themed template with the current theme (NeoDesk themes mako); problems are shown on the page.
-fn mako_rerender(desktop: &Rc<Desktop>) -> backends::notifications::Rerender {
-    let desktop = Rc::clone(desktop);
-    Box::new(move || -> Res<()> {
-        let failed = |err: &dyn std::fmt::Display| SettingError(err.to_string());
-        let theme = model::builtin(&desktop.load()?.appearance.theme).map_err(|e| failed(&e))?;
-        let state = apply::load_state(&desktop.dirs).map_err(|e| failed(&e))?;
-        let mut ctx = apply::Context::new(desktop.dirs.clone(), state);
-        let report = apply::apply_theme(&theme, &["mako".to_owned()], &mut ctx, &theme).map_err(|e| failed(&e))?;
-        for (_, problem) in report.failed {
-            desktop.notify(&problem);
-        }
-        Ok(())
-    })
-}
 
 /// The bar's keep awake (one state, the user unit's) on the session bus, told to the open page when it changes.
 fn keep_awake(desktop: &Rc<Desktop>) -> Rc<KeepAwake> {
@@ -90,13 +72,7 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
         helper: tools::helper(),
         files: pages::lock::SystemFiles::default(),
     });
-    let templates = config_home.join(APP_NAME).join("templates");
-    let mako = Notifications::new(
-        &config_home.join("mako").join("config"),
-        &templates.join("mako"),
-        mako_rerender(desktop),
-        tools::runner(),
-    );
+    let notifications = Notifications::session();
     let compositor = Rc::clone(&shared.compositor);
     let keyboard = Keyboard::new(
         Rc::clone(&shared.hypr),
@@ -116,7 +92,7 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
         display_page.spec(),
         pages::power::PowerPage::new(power, idle).spec(),
         lock.spec(),
-        pages::notifications::NotificationsPage::new(desktop, mako).spec(),
+        pages::notifications::NotificationsPage::new(desktop, notifications).spec(),
         pages::keyboard::KeyboardPage::new(
             keyboard,
             Rc::new(Backlight::new("leds", Path::new(LEDS), KEYBOARD_LIGHT, SystemBus, 0)),

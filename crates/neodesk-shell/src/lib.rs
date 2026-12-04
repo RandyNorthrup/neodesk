@@ -8,6 +8,7 @@ pub mod dock;
 pub mod latency;
 pub mod launcher;
 pub mod memory;
+pub mod notifications;
 pub mod osd;
 pub mod packages;
 pub mod power_menu;

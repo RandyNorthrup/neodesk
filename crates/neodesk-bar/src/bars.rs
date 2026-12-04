@@ -22,8 +22,10 @@ use crate::flyouts::bluetooth::BluetoothFlyout;
 use crate::flyouts::clock::{self, ClockFlyout};
 use crate::flyouts::frame::{Anchor, Menu};
 use crate::flyouts::network::NetworkFlyout;
+use crate::flyouts::notifications::NotificationsFlyout;
 use crate::flyouts::sound::SoundFlyout;
 use crate::nm::{self, Event, Nm};
+use crate::notifications::Notifications;
 use crate::power::Power;
 use crate::recording::{self, Recording};
 use crate::sources::{self, Coalesce, Hyprland, HyprlandBar, Workspaces};
@@ -36,7 +38,7 @@ use crate::window::{self, Bar, Commands, State, Wiring};
 use crate::{battery, log, traymenu};
 
 /// The items with a built-in flyout.
-pub const FLYOUT_ITEMS: [&str; 5] = ["clock", "volume", "battery", "bluetooth", "network"];
+pub const FLYOUT_ITEMS: [&str; 6] = ["clock", "volume", "battery", "bluetooth", "network", "notifications"];
 /// The kernel's capacity also changes without UPower saying so.
 const BATTERY_REFRESH: Duration = Duration::from_secs(60);
 const UPOWER_DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
@@ -66,6 +68,8 @@ pub enum Flyout {
     Bluetooth(Rc<BluetoothFlyout>),
     /// The network item's.
     Network(NetworkFlyout),
+    /// The Notification Centre bell's.
+    Notifications(Rc<NotificationsFlyout>),
 }
 
 impl Flyout {
@@ -81,6 +85,7 @@ impl Flyout {
                 menus
             }
             Flyout::Network(network) => network.menus().into_iter().map(Closable::Menu).collect(),
+            Flyout::Notifications(notifications) => vec![Closable::Menu(notifications.menu.clone())],
         }
     }
 }
@@ -121,6 +126,7 @@ struct Inner {
     previews: Option<Rc<Store>>,
     volume: RefCell<Option<Rc<Audio>>>,
     power: Rc<Power>,
+    notifications: Rc<Notifications>,
     keep_awake: Rc<KeepAwake>,
     flyout: RefCell<Option<Flyout>>,
     flyout_item: RefCell<Option<String>>,
@@ -167,6 +173,7 @@ impl Bars {
             network: network.as_ref().map_or_else(NetworkState::offline, |n| nm::network_state(n)),
             volume: None,
             battery: battery::read(std::path::Path::new(battery::POWER_SUPPLY)),
+            notifications: None,
             output: String::new(),
         };
         let tray = Tray::new(session_bus.clone());
@@ -197,6 +204,7 @@ impl Bars {
             previews,
             volume: RefCell::new(None),
             power: Power::new(system_bus.clone()),
+            notifications: Notifications::new(session_bus.clone()),
             keep_awake: KeepAwake::new(session_bus, awake_state, awake_lid),
             flyout: RefCell::new(None),
             flyout_item: RefCell::new(None),
@@ -262,6 +270,14 @@ impl Bars {
             if let Some(inner) = weak.upgrade() {
                 let state = inner.bluez.state();
                 inner.state.borrow_mut().bluetooth = state;
+                Bars(inner).refresh();
+            }
+        }));
+        let weak = Rc::downgrade(&self.0);
+        self.0.notifications.listeners.add(Rc::new(move || {
+            if let Some(inner) = weak.upgrade() {
+                let state = inner.notifications.current();
+                inner.state.borrow_mut().notifications = state;
                 Bars(inner).refresh();
             }
         }));
@@ -449,6 +465,9 @@ impl Bars {
                 Flyout::Battery(BatteryFlyout::new(Rc::clone(&self.0.power), Rc::clone(&self.0.keep_awake), anchor))
             }
             "bluetooth" => Flyout::Bluetooth(BluetoothFlyout::new(&self.0.bluez, anchor)),
+            "notifications" => {
+                Flyout::Notifications(NotificationsFlyout::new(Rc::clone(&self.0.notifications), anchor))
+            }
             _ => {
                 let Some(network) = self.0.network.clone() else { return false };
                 Flyout::Network(NetworkFlyout::new(network, anchor, self.0.network_notify.clone(), None))
@@ -462,6 +481,7 @@ impl Bars {
             Flyout::Battery(power) => power.open(),
             Flyout::Bluetooth(bluetooth) => bluetooth.open(),
             Flyout::Network(network) => network.open(),
+            Flyout::Notifications(notifications) => notifications.open(),
         }
         true
     }

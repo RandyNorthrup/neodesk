@@ -3223,6 +3223,28 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "task_manager::window::tests"),
         r"tab_parser_recognises_all_six_windows_task_manager_tabs",
     ),
+    Drill(
+        "notifications-strip-markup",
+        "untrusted notification markup is stripped into plain text",
+        "crates/neodesk-services/src/notifications.rs",
+        "pub fn strip_markup(input: &str) -> String {\n    let mut no_tags = String::with_capacity(input.len());",
+        (
+            "pub fn strip_markup(input: &str) -> String {\n"
+            "    return input.to_owned();\n"
+            "    let mut no_tags = String::with_capacity(input.len());"
+        ),
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "notifications::tests"),
+        r"strip_markup_removes_tags_and_unescapes_entities_safely",
+    ),
+    Drill(
+        "notifications-dnd-suppresses-toast",
+        "Do Not Disturb suppresses notification popups while keeping unread history",
+        "crates/neodesk-services/src/notifications.rs",
+        "        let suppressed = self.dnd || self.is_muted(&incoming.app_name);",
+        "        let suppressed = self.is_muted(&incoming.app_name);",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "notifications::tests"),
+        r"dnd_and_muted_apps_suppress_toasts_and_keep_unread_history",
+    ),
 ]
 
 

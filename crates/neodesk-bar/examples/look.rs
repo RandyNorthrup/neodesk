@@ -52,6 +52,7 @@ fn state_example(connector: &str) -> State {
         network: NetworkState { link: Link::Wifi, essid: "Wireless".to_owned(), signal: 80, vpn: false },
         volume: Some(VolumeState { percent: 40, muted: false }),
         battery: Some(BatteryState { capacity: 100, power: Power::Full, hours: 0.0 }),
+        notifications: None,
         output: "Built-in Audio Analog Stereo".to_owned(),
     }
 }

@@ -15,6 +15,7 @@ pub mod keep_awake;
 pub mod listeners;
 mod log;
 pub mod nm;
+pub mod notifications;
 pub mod players;
 pub mod power_actions;
 pub mod qr;

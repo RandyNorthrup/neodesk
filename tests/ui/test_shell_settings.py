@@ -51,14 +51,13 @@ WRITTEN = (  # the files Settings writes, under the home
     ".config/hypr/hyprland.lua",
     ".config/hypr/hypridle.conf",
     ".config/hypr/hyprsunset.conf",
-    ".config/mako/config",
 )
 HYPR_SETTINGS = ".config/neodesk/generated/hyprland-settings.lua"
 # Bound by the native process only, not Settings' doing: the screenshot keys (AC-ENV-SCREENSHOT) and Super+M, which
 # minimises the focused window into the dock (AC-DOCK-10)
 NATIVE_KEYS = ('("neodesk screenshot ', '("SUPER + M", hl.dsp.window.move({ workspace = "special:minimized"')
 NATIVE_KEY_COUNT = 5
-TOOLS = ("wpctl", "pactl", "makoctl", "systemctl", "pkill", "hyprctl", "nmcli")
+TOOLS = ("wpctl", "pactl", "systemctl", "pkill", "hyprctl", "nmcli")
 MOCKED = (  # (bus name, object path) of the services whose calls are compared
     (NM_BUS, NM_PATH),
     (BLUEZ, "/org/bluez/hci0"),
@@ -216,6 +215,9 @@ def changes(run: Session) -> None:
     ):
         open_page(shell, page, switch)
         toggle(shell, switch)
+    assert wait_for(
+        lambda: isinstance(ans := shell.request("notifications", action="state"), dict) and ans.get("dnd") is True
+    ), "Do not disturb reached NeoDesk's native notification daemon"
     close(shell)  # opened afresh, the keyboard starts on the sidebar's first row
     open_page(shell, "wallpaper", "Colour")
     type_into(shell, "Colour", "#102030")

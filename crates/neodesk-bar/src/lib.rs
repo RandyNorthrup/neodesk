@@ -15,6 +15,7 @@ pub mod label;
 pub mod layer;
 pub mod log;
 pub mod nm;
+pub mod notifications;
 pub mod power;
 pub mod recording;
 pub mod sources;

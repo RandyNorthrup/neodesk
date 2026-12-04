@@ -1,52 +1,21 @@
-//! Notifications through mako: do not disturb, position, per-app mute, timeout and history
-//! (`neodesk.settings.backends.notifications`).
-//!
-//! NeoDesk's settings are written as two marked blocks in mako's configuration: global options just before the
-//! first section (so they win over the user's own globals) and per-app and do-not-disturb sections at the end.
-//! When NeoDesk themes mako, the blocks go into its template and the theme is re-rendered, so a theme change keeps
-//! them.
+//! Native notifications backend for Settings: talks directly to NeoDesk's resident notification service
+//! (`org.neodesk.Notifications`) and validates `[notifications]` config values (no `mako` / `makoctl` dependency).
 
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::cell::RefCell;
 
-use fancy_regex::Regex;
+use gio::prelude::*;
 use neodesk_core::config::NotificationsConfig;
-use neodesk_core::{pyrepr, pyvalue};
-use serde_json::Value;
+use neodesk_core::pyrepr;
+use neodesk_services::notifications::{
+    DEFAULT_HISTORY_SIZE, DEFAULT_POSITION, DEFAULT_TIMEOUT_SECONDS, NEODESK_BUS, NEODESK_INTERFACE, NEODESK_PATH,
+    StateSnapshot, is_valid_app_name,
+};
 
-use super::{int_text, is_digits};
 use crate::settings::controls::{Res, SettingError};
-use crate::settings::tools::Runner;
 
-/// mako's mode that hides notifications.
-pub const DND: &str = "do-not-disturb";
-/// The global block's first line.
-pub const TOP_START: &str = "# >>> NeoDesk notifications (global)";
-/// The global block's last line.
-pub const TOP_END: &str = "# <<< NeoDesk notifications (global)";
-/// The apps block's first line.
-pub const END_START: &str = "# >>> NeoDesk notifications (apps)";
-/// The apps block's last line.
-pub const END_END: &str = "# <<< NeoDesk notifications (apps)";
-const MS_DIGITS: usize = 3; // seconds to milliseconds: three decimal digits
-const MS_PER_S: i64 = 1000;
-/// mako's own position.
-pub const DEFAULT_POSITION: &str = "top-right";
-/// mako's own history size.
-pub const DEFAULT_HISTORY: &str = "5";
+const CALL_TIMEOUT_MS: i32 = 3000;
 
-#[allow(clippy::unwrap_used)] // literal patterns, checked by the tests
-static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?ms)^# >>> NeoDesk notifications \((global|apps)\)\n.*?^# <<< NeoDesk notifications \(\1\)\n?")
-        .unwrap()
-});
-#[allow(clippy::unwrap_used)]
-static APP_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^(?:[^\]"\n]{1,100})$"#).unwrap());
-
-/// Re-renders mako's themed template (NeoDesk themes mako) and reloads mako.
-pub type Rerender = Box<dyn Fn() -> Res<()>>;
-
-/// A notification in the history.
+/// A notification entry displayed in Settings' Recent list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     /// The app that sent it.
@@ -55,187 +24,169 @@ pub struct Note {
     pub summary: String,
 }
 
-/// (global block, apps block) for `settings`.
-#[must_use]
-pub fn render_blocks(settings: &NotificationsConfig) -> (String, String) {
-    let mut top = vec![TOP_START.to_owned()];
-    if !settings.position.is_empty() {
-        top.push(format!("anchor={}", settings.position));
-    }
-    if settings.timeout_seconds >= 0 {
-        top.push(format!("default-timeout={}", settings.timeout_seconds * MS_PER_S));
-    }
-    if settings.history >= 0 {
-        top.push(format!("max-history={}", settings.history));
-    }
-    top.push(TOP_END.to_owned());
-    let mut end = vec![END_START.to_owned(), format!("[mode={DND}]"), "invisible=1".to_owned()];
-    for app in &settings.muted {
-        end.push(format!("[app-name=\"{app}\"]"));
-        end.push("invisible=1".to_owned());
-    }
-    end.push(END_END.to_owned());
-    (top.join("\n") + "\n", end.join("\n") + "\n")
+/// Transport to the resident notification daemon (`org.neodesk.Notifications`).
+pub trait NotificationsClient {
+    /// Read the current DND state, active toasts and history.
+    ///
+    /// # Errors
+    /// The daemon cannot be reached or returned invalid JSON.
+    fn state(&self) -> Res<StateSnapshot>;
+
+    /// Turn Do Not Disturb on or off.
+    ///
+    /// # Errors
+    /// The daemon rejected the call or is unreachable.
+    fn set_dnd(&self, on: bool) -> Res<()>;
+
+    /// Show the most recent historical notification again (`false` when history is empty).
+    ///
+    /// # Errors
+    /// The daemon rejected the call or is unreachable.
+    fn restore_last(&self) -> Res<bool>;
 }
 
-/// The configuration `text` with NeoDesk's blocks replaced (everything else kept as it was).
-#[must_use]
-pub fn with_blocks(text: &str, settings: &NotificationsConfig) -> String {
-    let text = BLOCK.replace_all(text, "").into_owned();
-    let (top, end) = render_blocks(settings);
-    let lines = pyrepr::splitlines_keepends(&text);
-    let first_section = lines.iter().position(|line| pyrepr::lstrip(line).starts_with('[')).unwrap_or(lines.len());
-    let body = lines[..first_section].concat() + &top + &lines[first_section..].concat();
-    let separator = if body.ends_with('\n') || body.is_empty() { "" } else { "\n" };
-    body + separator + &end
+/// D-Bus client talking to `org.neodesk.Notifications` on the session bus.
+#[derive(Default)]
+pub struct SessionNotificationsClient {
+    bus: RefCell<Option<gio::DBusConnection>>,
 }
 
-/// A global option's value as mako reads it (the last one before the first section).
-#[must_use]
-pub fn effective(text: &str, key: &str) -> Option<String> {
-    let mut value = None;
-    for line in pyrepr::splitlines(text) {
-        if pyrepr::lstrip(line).starts_with('[') {
-            break;
+impl SessionNotificationsClient {
+    fn bus(&self) -> Res<gio::DBusConnection> {
+        if let Some(conn) = self.bus.borrow().clone() {
+            return Ok(conn);
         }
-        if let Some((name, found)) = line.split_once('=')
-            && pyrepr::strip(name) == key
-        {
-            value = Some(pyrepr::strip(found).to_owned());
-        }
+        let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+            .map_err(|err| SettingError(format!("session bus unavailable: {}", err.message())))?;
+        self.bus.replace(Some(conn.clone()));
+        Ok(conn)
     }
-    value
-}
 
-/// Whether mako can match `app` in an `[app-name="…"]` section.
-#[must_use]
-pub fn is_app_name(app: &str) -> bool {
-    APP_NAME.is_match(app).unwrap_or(false)
-}
-
-/// Seconds a notification stays, as the page shows them (`int(ms) // 1000`; "0": until dismissed).
-#[must_use]
-pub fn timeout_of(text: &str) -> String {
-    let value = effective(text, "default-timeout").filter(|v| !v.is_empty()).unwrap_or_else(|| "0".to_owned());
-    if !is_digits(&value) {
-        return "0".to_owned();
+    fn call(&self, method: &str, params: Option<&glib::Variant>) -> Res<glib::Variant> {
+        self.bus()?
+            .call_sync(
+                Some(NEODESK_BUS),
+                NEODESK_PATH,
+                NEODESK_INTERFACE,
+                method,
+                params,
+                None,
+                gio::DBusCallFlags::NONE,
+                CALL_TIMEOUT_MS,
+                gio::Cancellable::NONE,
+            )
+            .map_err(|err| SettingError(format!("NeoDesk notifications ({method}): {}", err.message())))
     }
-    int_text(&value[..value.len().saturating_sub(MS_DIGITS)])
 }
 
-/// How many notifications the history keeps, as the page shows it.
-#[must_use]
-pub fn history_of(text: &str) -> String {
-    let value = effective(text, "max-history").filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_HISTORY.to_owned());
-    if is_digits(&value) { int_text(&value) } else { DEFAULT_HISTORY.to_owned() }
+impl NotificationsClient for SessionNotificationsClient {
+    fn state(&self) -> Res<StateSnapshot> {
+        let reply = self.call("GetState", None)?;
+        let json = reply
+            .child_value(0)
+            .get::<String>()
+            .ok_or_else(|| SettingError("NeoDesk notifications returned an unexpected state".to_owned()))?;
+        serde_json::from_str(&json)
+            .map_err(|err| SettingError(format!("NeoDesk notifications state could not be parsed: {err}")))
+    }
+
+    fn set_dnd(&self, on: bool) -> Res<()> {
+        self.call("SetDnd", Some(&(on,).to_variant())).map(drop)
+    }
+
+    fn restore_last(&self) -> Res<bool> {
+        let reply = self.call("RestoreLast", None)?;
+        Ok(reply.child_value(0).get::<bool>().unwrap_or(false))
+    }
 }
 
-/// The notes `makoctl history -j` printed (nothing when it is not a JSON list).
-#[must_use]
-pub fn notes_of(output: &str) -> Vec<Note> {
-    let output = if output.is_empty() { "[]" } else { output };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(output) else { return Vec::new() };
-    items
-        .iter()
-        .filter_map(Value::as_object)
-        .map(|item| {
-            let text = |key: &str, default: &str| {
-                item.get(key).filter(|v| pyvalue::truthy(v)).map_or_else(|| default.to_owned(), pyvalue::to_str)
-            };
-            Note { app: text("app_name", "Unknown app"), summary: text("summary", "") }
-        })
-        .collect()
-}
-
-/// mako for Settings.
+/// Native notifications backend for `Settings → Notifications`.
 pub struct Notifications {
-    /// mako's configuration.
-    pub config_file: PathBuf,
-    /// NeoDesk's themed copy (used when it exists).
-    pub template: PathBuf,
-    rerender: Rerender,
-    run: Runner,
+    client: Box<dyn NotificationsClient>,
 }
 
 impl Notifications {
-    /// `config_file` is mako's configuration; `template` NeoDesk's themed copy (used when it exists).
+    /// Connect to NeoDesk's live session notification daemon.
     #[must_use]
-    pub fn new(config_file: &Path, template: &Path, rerender: Rerender, run: Runner) -> Self {
-        Self { config_file: config_file.to_path_buf(), template: template.to_path_buf(), rerender, run }
+    pub fn session() -> Self {
+        Self { client: Box::new(SessionNotificationsClient::default()) }
     }
 
-    fn source(&self) -> &Path {
-        if self.template.exists() { &self.template } else { &self.config_file }
-    }
-
-    /// The configuration NeoDesk edits ("" when it cannot be read).
+    /// Build with an injected client (unit tests).
     #[must_use]
-    pub fn text(&self) -> String {
-        std::fs::read_to_string(self.source()).unwrap_or_default()
+    pub fn with_client(client: Box<dyn NotificationsClient>) -> Self {
+        Self { client }
     }
 
-    /// Write `settings` into mako's configuration and reload mako.
+    /// Validate `[notifications]` before/after saving (config watch applies it live to the daemon).
     ///
     /// # Errors
-    /// An app name mako cannot match, a file that cannot be written, or mako did not reload.
-    pub fn apply(&self, settings: &NotificationsConfig) -> Res<()> {
-        if let Some(app) = settings.muted.iter().find(|app| !is_app_name(app)) {
-            return Err(SettingError(format!("{} is not an app name mako can match", pyrepr::string(app))));
+    /// An app name in `muted` is empty, multi-line or too long.
+    pub fn validate(&self, settings: &NotificationsConfig) -> Res<()> {
+        if let Some(app) = settings.muted.iter().find(|app| !is_valid_app_name(app)) {
+            return Err(SettingError(format!("{} is not a valid app name", pyrepr::string(app))));
         }
-        let source = self.source().to_path_buf();
-        super::make_parent(&source)?;
-        super::write_text(&source, &with_blocks(&self.text(), settings))?;
-        if source == self.template {
-            (self.rerender)() // renders the template to mako's config and reloads mako
+        Ok(())
+    }
+
+    /// Effective position shown on the page.
+    #[must_use]
+    pub fn position(settings: &NotificationsConfig) -> String {
+        if settings.position.is_empty() { DEFAULT_POSITION.to_owned() } else { settings.position.clone() }
+    }
+
+    /// Effective timeout in seconds ("0": until dismissed).
+    #[must_use]
+    pub fn timeout_seconds(settings: &NotificationsConfig) -> String {
+        let secs = if settings.timeout_seconds >= 0 { settings.timeout_seconds } else { DEFAULT_TIMEOUT_SECONDS };
+        secs.to_string()
+    }
+
+    /// Effective history ring size.
+    #[must_use]
+    pub fn history_size(settings: &NotificationsConfig) -> String {
+        let cap = if settings.history >= 0 {
+            usize::try_from(settings.history).unwrap_or(DEFAULT_HISTORY_SIZE)
         } else {
-            (self.run)(&["makoctl", "reload"]).map(drop)
-        }
+            DEFAULT_HISTORY_SIZE
+        };
+        cap.to_string()
     }
 
-    /// Where notifications appear now.
-    #[must_use]
-    pub fn position(&self) -> String {
-        effective(&self.text(), "anchor").filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_POSITION.to_owned())
-    }
-
-    /// Seconds a notification stays ("0": until dismissed), as the page shows them.
-    #[must_use]
-    pub fn timeout_seconds(&self) -> String {
-        timeout_of(&self.text())
-    }
-
-    /// How many notifications the history keeps, as the page shows it.
-    #[must_use]
-    pub fn history_size(&self) -> String {
-        history_of(&self.text())
-    }
-
-    /// Whether do not disturb is on.
+    /// Whether Do Not Disturb is active.
     #[must_use]
     pub fn dnd(&self) -> bool {
-        (self.run)(&["makoctl", "mode"]).is_ok_and(|modes| pyrepr::split_whitespace(&modes).contains(&DND))
+        self.client.state().is_ok_and(|s| s.dnd)
     }
 
-    /// Turn do not disturb on or off (until the next login).
+    /// Turn Do Not Disturb on or off.
     ///
     /// # Errors
-    /// makoctl failed.
+    /// The notification daemon could not be reached.
     pub fn set_dnd(&self, on: bool) -> Res<()> {
-        (self.run)(&["makoctl", "mode", if on { "-a" } else { "-r" }, DND]).map(drop)
+        self.client.set_dnd(on)
     }
 
-    /// Recent notifications, newest first.
+    /// Recent notifications, newest first (active popups followed by history).
     #[must_use]
     pub fn history(&self) -> Vec<Note> {
-        (self.run)(&["makoctl", "history", "-j"]).map_or_default(|output| notes_of(&output))
+        let Ok(snapshot) = self.client.state() else { return Vec::new() };
+        snapshot
+            .active
+            .into_iter()
+            .chain(snapshot.history)
+            .map(|n| Note {
+                app: if n.app_name.is_empty() { "Unknown app".to_owned() } else { n.app_name },
+                summary: n.summary,
+            })
+            .collect()
     }
 
     /// Show the most recent notification again.
     ///
     /// # Errors
-    /// makoctl failed.
+    /// The notification daemon could not be reached.
     pub fn restore(&self) -> Res<String> {
-        (self.run)(&["makoctl", "restore"])?;
-        Ok("Shown again".to_owned())
+        if self.client.restore_last()? { Ok("Shown again".to_owned()) } else { Ok("Nothing in history".to_owned()) }
     }
 }

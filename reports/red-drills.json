@@ -6506,6 +6506,54 @@
       "ok": true,
       "seconds": 107.1,
       "source_revision": "b6c686543459ca05d708f16fa1a0e0c181866942+uncommitted"
+    },
+    "notifications-strip-markup": {
+      "name": "notifications-strip-markup",
+      "claim": "untrusted notification markup is stripped into plain text",
+      "path": "crates/neodesk-services/src/notifications.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "notifications::tests"
+      ],
+      "expected": "strip_markup_removes_tags_and_unescapes_entities_safely",
+      "baseline_exit": 0,
+      "mutated_sha256": "8097d7617d0000f5e71e61b883ac746991cbec8e7437e4a17ab5d7bc45f444fd",
+      "mutated_exit": 101,
+      "observed": "strip_markup_removes_tags_and_unescapes_entities_safely",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 216.5,
+      "source_revision": "4702d03bae44c4671f0fbe9a0709728c1ef7cbe6+uncommitted"
+    },
+    "notifications-dnd-suppresses-toast": {
+      "name": "notifications-dnd-suppresses-toast",
+      "claim": "Do Not Disturb suppresses notification popups while keeping unread history",
+      "path": "crates/neodesk-services/src/notifications.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "notifications::tests"
+      ],
+      "expected": "dnd_and_muted_apps_suppress_toasts_and_keep_unread_history",
+      "baseline_exit": 0,
+      "mutated_sha256": "9e3cfe01ff47852a0f6b403299ca157089ab2fb96bdf6f88b9e712faa4120bef",
+      "mutated_exit": 101,
+      "observed": "dnd_and_muted_apps_suppress_toasts_and_keep_unread_history",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.0,
+      "source_revision": "4702d03bae44c4671f0fbe9a0709728c1ef7cbe6+uncommitted"
     }
   }
 }

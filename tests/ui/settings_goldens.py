@@ -18,6 +18,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import dbus
+
 from tests import sandbox
 from tests.ui import private_system
 from tests.ui.settings_scenery import prepare_home, programs, scenery, system_files
@@ -167,6 +169,22 @@ def masked(screen: Screen, scene: str, found: list[tuple[int, int, int, int]] | 
     return Screen(screen.width, screen.height, bytes(pixels))
 
 
+def _seed_notifications(shell: Shell) -> None:
+    """Populate NeoDesk's native notification daemon with two history entries (no popup over Settings)."""
+    shell.request("notifications", action="dnd-on")
+    bus = dbus.bus.BusConnection(shell.env["DBUS_SESSION_BUS_ADDRESS"])
+    iface = dbus.Interface(
+        bus.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications"),
+        "org.freedesktop.Notifications",
+    )
+    empty_actions = dbus.Array([], signature="s")
+    empty_hints = dbus.Dictionary({}, signature="sv")
+    # Sent oldest-first so newest-first history lists Calendar then Mail.
+    iface.Notify("Mail", dbus.UInt32(0), "", "2 new messages", "", empty_actions, empty_hints, dbus.Int32(0))
+    iface.Notify("Calendar", dbus.UInt32(0), "", "Standup in 5 minutes", "", empty_actions, empty_hints, dbus.Int32(0))
+    shell.request("notifications", action="dnd-off")
+
+
 def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
     """Every scene's picture (masked), from ``command`` (the reference) or the native desktop process.
 
@@ -190,6 +208,7 @@ def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
     ):
         shell.pointer(*PARK)
         wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
+        _seed_notifications(shell)
         for scene in scenes():
             scene.act(shell)
             shot = still(shell)

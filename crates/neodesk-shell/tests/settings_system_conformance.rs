@@ -15,7 +15,6 @@ use std::sync::{Arc, Mutex};
 
 use neodesk_core::compositor::hyprland_settings::Store;
 use neodesk_core::compositor::{Mode, Monitor};
-use neodesk_core::config::NotificationsConfig;
 use neodesk_shell::settings::controls::{Res, SettingError};
 use neodesk_shell::settings::interface::{Interface, SCHEMA};
 use neodesk_shell::settings::system::backends::datetime::{self as dtb, DateTime, DateTimeBackend};
@@ -24,7 +23,6 @@ use neodesk_shell::settings::system::backends::fingerprint::finger_name;
 use neodesk_shell::settings::system::backends::idle::{self as idl, Idle, IdleSettings};
 use neodesk_shell::settings::system::backends::keyboard::{self as kb, Keyboard, Shortcut};
 use neodesk_shell::settings::system::backends::localtime::{TZDIR, Zone};
-use neodesk_shell::settings::system::backends::notifications::{self as nt, Notifications};
 use neodesk_shell::settings::system::backends::power::Battery;
 use neodesk_shell::settings::system::backends::{LazyBus, Light, effective};
 use neodesk_shell::settings::system::pages::datetime::parse;
@@ -372,60 +370,6 @@ fn lockout_values_labels_and_finger_names_match() {
     }
     for case in list(&all["lock"]["finger_name"]) {
         assert_eq!(finger_name(text(&case["finger"])), text(&case["name"]), "{case}");
-    }
-}
-
-fn notifications_config(value: &Value) -> NotificationsConfig {
-    NotificationsConfig {
-        position: text(&value["position"]).to_owned(),
-        timeout_seconds: int(&value["timeout_seconds"]),
-        history: int(&value["history"]),
-        muted: strings(&value["muted"]),
-    }
-}
-
-#[test]
-fn makos_configuration_is_read_and_written_as_the_reference() {
-    let all = cases();
-    let found = &all["notifications"];
-    for case in list(&found["render_blocks"]) {
-        let (top, end) = nt::render_blocks(&notifications_config(&case["settings"]));
-        assert_eq!(json!([top, end]), case["blocks"], "{case}");
-    }
-    for case in list(&found["with_blocks"]) {
-        let result = nt::with_blocks(text(&case["text"]), &notifications_config(&case["settings"]));
-        assert_eq!(result, text(&case["result"]), "{case}");
-    }
-    for case in list(&found["readings"]) {
-        let scratch = tempfile::tempdir().unwrap();
-        let conf = scratch.path().join("config");
-        fs::write(&conf, text(&case["text"])).unwrap();
-        let mako = Notifications::new(&conf, &scratch.path().join("template"), Box::new(|| Ok(())), recorder(None).0);
-        assert_eq!(mako.position(), text(&case["position"]), "{case}");
-        assert_eq!(mako.timeout_seconds(), text(&case["timeout"]), "{case}");
-        assert_eq!(mako.history_size(), text(&case["history"]), "{case}");
-        for pair in list(&case["effective"]) {
-            let value = nt::effective(text(&case["text"]), text(&pair[0]));
-            assert_eq!(value.as_deref(), optional(&pair[1]), "{case} {pair}");
-        }
-    }
-    for case in list(&found["apply"]) {
-        let scratch = tempfile::tempdir().unwrap();
-        let mako = Notifications::new(
-            &scratch.path().join("config"),
-            &scratch.path().join("template"),
-            Box::new(|| Ok(())),
-            recorder(None).0,
-        );
-        let settings = NotificationsConfig { muted: vec![text(&case["app"]).to_owned()], ..Default::default() };
-        assert_eq!(outcome(mako.apply(&settings)), case["error"], "{case}");
-    }
-    for case in list(&found["notes"]) {
-        let notes: Vec<Value> = nt::notes_of(text(&case["output"]))
-            .into_iter()
-            .map(|n| json!({"app": n.app, "summary": n.summary}))
-            .collect();
-        assert_eq!(Value::Array(notes), case["notes"], "{case}");
     }
 }
 
