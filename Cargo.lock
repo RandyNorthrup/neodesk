@@ -1337,6 +1337,22 @@ name = "neodesk-test-glass"
 version = "0.1.0-dev.0"
 
 [[package]]
+name = "neodesk-view"
+version = "0.1.0-dev.0"
+dependencies = [
+ "futures-channel",
+ "futures-util",
+ "gdk-pixbuf",
+ "gio",
+ "gio-unix",
+ "glib",
+ "gtk4",
+ "neodesk-core",
+ "pango",
+ "tempfile",
+]
+
+[[package]]
 name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

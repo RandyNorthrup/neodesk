@@ -63,6 +63,8 @@ const SHELL: &str = "neodesk-shell";
 const BAR: &str = "neodesk-bar";
 /// File Explorer's resident process, installed in the same folder as this command.
 const EXPLORER: &str = "neodesk-explorer";
+/// The native image viewer (`neodesk view`), installed in the same folder as this command.
+const VIEW: &str = "neodesk-view";
 /// What File Explorer is asked to do: open a window on the paths (none: Home).
 const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
@@ -87,6 +89,8 @@ enum Native {
     Bar,
     /// `explorer [PATH…]`: File Explorer opens a window on the paths (as given; made absolute when sent).
     Explorer(Vec<String>),
+    /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
+    View(Vec<String>),
 }
 
 /// The command line as this command understands it, or None to hand it to the Python command.
@@ -127,6 +131,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["explorer", paths @ ..] if paths.iter().all(|w| !w.starts_with('-')) => {
             Native::Explorer(paths.iter().map(|w| (*w).to_owned()).collect())
         }
+        ["view", files @ ..] => Native::View(files.iter().map(|w| (*w).to_owned()).collect()),
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
         {
@@ -372,6 +377,7 @@ fn run(args: &[String]) -> u8 {
         Native::Indexer(words) => return beside(INDEXER, words),
         Native::Warm => return beside(SHELL, &[]),
         Native::Bar => return beside(BAR, &[]),
+        Native::View(files) => return beside(VIEW, files),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -382,7 +388,7 @@ fn run(args: &[String]) -> u8 {
         }
     };
     match native {
-        Native::Version | Native::Indexer(_) | Native::Warm | Native::Bar => EXIT_OK,
+        Native::Version | Native::Indexer(_) | Native::Warm | Native::Bar | Native::View(_) => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &paths),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
@@ -431,6 +437,7 @@ mod tests {
         assert_eq!(parse(&words("bar")), Some(Native::Bar));
         assert_eq!(parse(&words("explorer")), Some(Native::Explorer(Vec::new())));
         assert_eq!(parse(&words("explorer Documents /tmp")), Some(Native::Explorer(words("Documents /tmp"))));
+        assert_eq!(parse(&words("view photo.png")), Some(Native::View(words("photo.png"))));
         for action in ["screen", "selection", "toolbar", "window", "stop"] {
             assert_eq!(
                 parse(&words(&format!("screenshot {action}"))),
@@ -465,7 +472,7 @@ mod tests {
             "theme list",
             "migrate --desktop",
             "settings --help",
-            "view a.png",
+            "view --help",
             "indexer",
             "indexer nope",
             "indexer search -x",

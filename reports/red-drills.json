@@ -6796,6 +6796,56 @@
       "ok": true,
       "seconds": 4.8,
       "source_revision": "5ab60e7d935eb1875cbc7d08a19b5e8842de2311+uncommitted"
+    },
+    "viewer-natural-order-numbers": {
+      "name": "viewer-natural-order-numbers",
+      "claim": "neodesk-view sorts numbered image names naturally (img2 before img10)",
+      "path": "crates/neodesk-view/src/folder.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-view",
+        "--locked",
+        "--bin",
+        "neodesk-view",
+        "folder::tests"
+      ],
+      "expected": "natural_order_counts_numbers_and_ignores_case",
+      "baseline_exit": 0,
+      "mutated_sha256": "d47ff2b6e0a896614556b84c07394c49052d4b3f6c5a52d3f7b1c0d693f4ad69",
+      "mutated_exit": 101,
+      "observed": "natural_order_counts_numbers_and_ignores_case",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.6,
+      "source_revision": "5ab60e7d935eb1875cbc7d08a19b5e8842de2311+uncommitted"
+    },
+    "viewer-zoom-clamped-bounds": {
+      "name": "viewer-zoom-clamped-bounds",
+      "claim": "neodesk-view clamps zoom within [ZOOM_MIN, ZOOM_MAX]",
+      "path": "crates/neodesk-view/src/zoom.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-view",
+        "--locked",
+        "--bin",
+        "neodesk-view",
+        "zoom::tests"
+      ],
+      "expected": "clamp_and_fitted_follow_bounds",
+      "baseline_exit": 0,
+      "mutated_sha256": "1b09eb3f527f1c7eac0d5883bf32f8c88ea05f345da4ea576aeabd2d84cda260",
+      "mutated_exit": 101,
+      "observed": "clamp_and_fitted_follow_bounds",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 1.5,
+      "source_revision": "5ab60e7d935eb1875cbc7d08a19b5e8842de2311+uncommitted"
     }
   }
 }

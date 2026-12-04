@@ -86,6 +86,8 @@ package() {
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"
 	install -Dm644 data/applications/neodesk-task-manager.desktop "$pkgdir/usr/share/applications/neodesk-task-manager.desktop"
+	# The native image viewer (`neodesk view`).
+	install -Dm755 target/release/neodesk-view "$pkgdir/usr/bin/neodesk-view"
 	install -Dm644 data/applications/org.neodesk.ImageViewer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"
 	_install_licences "$pkgdir"

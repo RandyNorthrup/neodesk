@@ -3341,6 +3341,25 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "portal::tests"),
         r"resolve_save_files_sanitizes_paths_and_avoids_overwriting_existing",
     ),
+    # Phase 2B: Native Rust Image Viewer (crates/neodesk-view)
+    Drill(
+        "viewer-natural-order-numbers",
+        "neodesk-view sorts numbered image names naturally (img2 before img10)",
+        "crates/neodesk-view/src/folder.rs",
+        "            (Self::Number(a), Self::Number(b)) => a.cmp(b),",
+        "            (Self::Number(a), Self::Number(b)) => a.to_string().cmp(&b.to_string()),",
+        (CARGO, "test", "-p", "neodesk-view", "--locked", "--bin", "neodesk-view", "folder::tests"),
+        r"natural_order_counts_numbers_and_ignores_case",
+    ),
+    Drill(
+        "viewer-zoom-clamped-bounds",
+        "neodesk-view clamps zoom within [ZOOM_MIN, ZOOM_MAX]",
+        "crates/neodesk-view/src/zoom.rs",
+        "    zoom.clamp(ZOOM_MIN, ZOOM_MAX)",
+        "    zoom",
+        (CARGO, "test", "-p", "neodesk-view", "--locked", "--bin", "neodesk-view", "zoom::tests"),
+        r"clamp_and_fitted_follow_bounds",
+    ),
 ]
 
 
