@@ -129,7 +129,7 @@ impl PolkitAgent {
             })
             .build()?;
 
-        let session_id = polkit::resolve_session_id(&bus);
+        let session_id = polkit::resolve_session_id();
         let subject =
             polkit::build_subject(session_id.as_deref(), std::process::id(), polkit::current_process_start_time());
         let locale = std::env::var("LANG").unwrap_or_else(|_| "en_US.UTF-8".to_owned());

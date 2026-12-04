@@ -283,49 +283,44 @@ pub fn unregister_params(subject: &glib::Variant, object_path: &str) -> glib::Va
     glib::Variant::tuple_from_iter([subject.clone(), object_path.to_variant()])
 }
 
+/// Parse the active graphical session ID from `/run/systemd/users/<uid>` text (`DISPLAY=`, else `ACTIVE_SESSIONS=`).
+#[must_use]
+pub fn parse_systemd_user_session(text: &str) -> Option<String> {
+    let mut active_fallback: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("DISPLAY=") {
+            let sid = rest.trim();
+            if !sid.is_empty() {
+                return Some(sid.to_owned());
+            }
+        } else if let Some(rest) = line.strip_prefix("ACTIVE_SESSIONS=")
+            && active_fallback.is_none()
+            && let Some(first) = rest.split_whitespace().next()
+            && !first.is_empty()
+        {
+            active_fallback = Some(first.to_owned());
+        }
+    }
+    active_fallback
+}
+
 /// Resolve the active graphical session ID for `unix-session` Polkit registration.
 ///
-/// Prefers `XDG_SESSION_ID` when set; otherwise queries `org.freedesktop.login1` (`GetSession("auto")` → `Id`),
-/// which handles `systemd --user` services launched outside the PAM session scope.
+/// Prefers `XDG_SESSION_ID` when set; otherwise reads `/run/systemd/users/<uid>` (`DISPLAY=`, matching
+/// `sd_uid_get_display()`), which handles `systemd --user` services launched outside the PAM session scope
+/// without making any D-Bus calls to `org.freedesktop.login1`.
 #[must_use]
-pub fn resolve_session_id(bus: &gio::DBusConnection) -> Option<String> {
+pub fn resolve_session_id() -> Option<String> {
     if let Ok(sid) = std::env::var("XDG_SESSION_ID") {
         let trimmed = sid.trim();
         if !trimmed.is_empty() {
             return Some(trimmed.to_owned());
         }
     }
-    let session_reply = bus
-        .call_sync(
-            Some("org.freedesktop.login1"),
-            "/org/freedesktop/login1",
-            "org.freedesktop.login1.Manager",
-            "GetSession",
-            Some(&("auto",).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            1000,
-            gio::Cancellable::NONE,
-        )
-        .ok()?;
-    let session_path = session_reply.child_value(0).str()?.to_owned();
-    let id_reply = bus
-        .call_sync(
-            Some("org.freedesktop.login1"),
-            &session_path,
-            "org.freedesktop.DBus.Properties",
-            "Get",
-            Some(&("org.freedesktop.login1.Session", "Id").to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            1000,
-            gio::Cancellable::NONE,
-        )
-        .ok()?;
-    let boxed = id_reply.child_value(0);
-    let inner = boxed.as_variant()?;
-    let sid = inner.str()?.trim();
-    (!sid.is_empty()).then(|| sid.to_owned())
+    let path = format!("/run/systemd/users/{}", current_uid());
+    let text = std::fs::read_to_string(path).ok()?;
+    parse_systemd_user_session(&text)
 }
 
 /// Read the current user's numeric UID from `/proc/self/status` without unsafe FFI.
@@ -540,6 +535,10 @@ mod tests {
         assert_eq!(reg.type_().as_str(), "((sa{sv})ss)");
         let unreg = unregister_params(&with_session, AGENT_PATH);
         assert_eq!(unreg.type_().as_str(), "((sa{sv})s)");
+
+        assert_eq!(parse_systemd_user_session("STATE=active\nDISPLAY=2\nACTIVE_SESSIONS=3 2\n").as_deref(), Some("2"));
+        assert_eq!(parse_systemd_user_session("ACTIVE_SESSIONS=4 5\n").as_deref(), Some("4"));
+        assert_eq!(parse_systemd_user_session("STATE=lingering\n"), None);
     }
 
     #[test]
