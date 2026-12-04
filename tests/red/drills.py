@@ -3405,6 +3405,48 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "timers::tests"),
         r"alarm_schedule_matches_weekdays_snoozes_and_deduplicates_minute",
     ),
+    # Phase 3B: Native Workspace Overview
+    Drill(
+        "overview-natural-workspace-sort",
+        "Workspace Overview sorts numeric workspaces naturally (2 before 10)",
+        "crates/neodesk-shell/src/overview/model.rs",
+        "        (Ok(na), Ok(nb)) => na.cmp(&nb),",
+        "        (Ok(na), Ok(nb)) => na.to_string().cmp(&nb.to_string()),",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "overview::model::tests"),
+        r"groups_order_workspaces_naturally_and_skip_hidden",
+    ),
+    Drill(
+        "overview-skips-hidden-special-windows",
+        "Workspace Overview excludes hidden special workspaces and minimised windows",
+        "crates/neodesk-shell/src/overview/model.rs",
+        (
+            "        if is_hidden_away(win) || is_minimised(win) || win.workspace.is_empty() {\n"
+            "            continue;\n"
+            "        }"
+        ),
+        "        if win.workspace.is_empty() {\n            continue;\n        }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "overview::model::tests"),
+        r"groups_order_workspaces_naturally_and_skip_hidden",
+    ),
+    # Phase 3E: Native On-Screen Keyboard (zwp_virtual_keyboard_v1)
+    Drill(
+        "keyboard-shift-one-shot-clears",
+        "On-screen keyboard clears one-shot Shift after emitting a single uppercase character",
+        "crates/neodesk-shell/src/keyboard/layout.rs",
+        "        if self.shift == ShiftMode::Once {\n            self.shift = ShiftMode::Off;\n        }",
+        "        if false && self.shift == ShiftMode::Once {\n            self.shift = ShiftMode::Off;\n        }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::layout::tests"),
+        r"shift_one_shot_and_caps_lock_behave_cleanly",
+    ),
+    Drill(
+        "keyboard-sticky-ctrl-latches-and-clears",
+        "On-screen keyboard emits MOD_CTRL when Ctrl is latched and releases it after the key",
+        "crates/neodesk-shell/src/keyboard/layout.rs",
+        "        if self.ctrl {\n            mods |= MOD_CTRL;\n        }",
+        "        if false && self.ctrl {\n            mods |= MOD_CTRL;\n        }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::layout::tests"),
+        r"sticky_modifiers_latch_and_release_after_key",
+    ),
     # Phase 2A: Native xdg-desktop-portal FileChooser backend hosted by neodesk-explorer
     Drill(
         "portal-file-chooser-tuple-signature",
@@ -3543,6 +3585,63 @@ DRILLS = [
         "        (usage.free as f64 / usage.total as f64).clamp(0.0, 1.0)",
         (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "home::tests"),
         r"usage_metrics_computes_ratio_and_warning_state_accurately",
+    ),
+    # Phase 3A: Native Wayland Clipboard History (ext-data-control-v1 + 0600 SQLite)
+    Drill(
+        "clipboard-ignores-password-manager-hint",
+        "Clipboard watcher ignores sensitive offers marked with x-kde-passwordManagerHint",
+        "crates/neodesk-services/src/clipboard.rs",
+        "    if is_sensitive_offer(mimes) {\n        return None;\n    }",
+        "    if is_sensitive_offer(mimes) {\n        let _ = mimes;\n    }",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "clipboard::tests"),
+        r"sensitive_password_manager_offers_are_ignored",
+    ),
+    Drill(
+        "clipboard-db-enforces-0600",
+        "Clipboard SQLite store enforces owner-only 0600 permissions on disk",
+        "crates/neodesk-services/src/clipboard.rs",
+        "const DB_FILE_MODE: u32 = 0o600;",
+        "const DB_FILE_MODE: u32 = 0o644;",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "clipboard::tests"),
+        r"store_records_images_and_enforces_0600_permissions",
+    ),
+    # Phase 3C: Native Emoji & Symbol Picker
+    Drill(
+        "emoji-search-finds-symbols-and-keywords",
+        "Emoji picker multi-token search matches symbols and keywords across categories",
+        "crates/neodesk-shell/src/emoji/catalog.rs",
+        "                    || entry.keywords.contains(tok.as_str())",
+        "                    || false",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "emoji::catalog::tests"),
+        r"search_matches_keywords_and_symbols",
+    ),
+    Drill(
+        "emoji-skin-tone-preserves-non-toneable",
+        "Emoji skin-tone rendering only appends Fitzpatrick modifiers to tone-capable emoji",
+        "crates/neodesk-shell/src/emoji/catalog.rs",
+        "    if !entry.toneable {\n        return entry.glyph.to_owned();\n    }",
+        "    if false && !entry.toneable {\n        return entry.glyph.to_owned();\n    }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "emoji::catalog::tests"),
+        r"skin_tone_applies_only_to_toneable_emoji",
+    ),
+    # Phase 3D: Native Screen Colour Picker
+    Drill(
+        "colour-picker-hsl-conversion-accurate",
+        "Screen colour picker computes accurate sRGB-to-HSL hue/saturation/lightness values",
+        "crates/neodesk-shell/src/colour_picker/model.rs",
+        "        let light = f64::midpoint(max, min);",
+        "        let light = max;",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "colour_picker::model::tests"),
+        r"hex_rgb_hsl_formatting_matches_known_colours",
+    ),
+    Drill(
+        "colour-picker-sample-pixel-bgra-order",
+        "Screen colour picker decodes Wayland BGRA pixels without swapping red and blue channels",
+        "crates/neodesk-shell/src/colour_picker/model.rs",
+        "        Self { r: pixel[2], g: pixel[1], b: pixel[0] }",
+        "        Self { r: pixel[0], g: pixel[1], b: pixel[2] }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "colour_picker::model::tests"),
+        r"sample_pixel_decodes_bgra_scales_and_clamps",
     ),
 ]
 

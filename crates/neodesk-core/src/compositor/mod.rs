@@ -148,6 +148,22 @@ pub trait Backend {
     /// Not a window the compositor knows, or it refused.
     fn close_window(&self, window: &Window) -> Result<(), CompositorError>;
 
+    /// Focus workspace `workspace` (e.g. `"1"`, `"2"`, or a named workspace).
+    ///
+    /// # Errors
+    /// The compositor refused or does not support workspace switching.
+    fn switch_workspace(&self, _workspace: &str) -> Result<(), CompositorError> {
+        Err(CompositorError("workspace switching is not supported".to_owned()))
+    }
+
+    /// Move `window` silently onto `workspace` without following focus.
+    ///
+    /// # Errors
+    /// The compositor refused or does not support moving windows across workspaces.
+    fn move_window_to_workspace(&self, _window: &Window, _workspace: &str) -> Result<(), CompositorError> {
+        Err(CompositorError("moving windows across workspaces is not supported".to_owned()))
+    }
+
     /// The output with keyboard focus (the first enabled one if none reports focus).
     ///
     /// # Errors
