@@ -17,6 +17,7 @@ mod log;
 pub mod nm;
 pub mod notifications;
 pub mod players;
+pub mod polkit;
 pub mod power_actions;
 pub mod qr;
 pub mod theming;

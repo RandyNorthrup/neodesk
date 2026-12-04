@@ -6554,6 +6554,54 @@
       "ok": true,
       "seconds": 3.0,
       "source_revision": "4702d03bae44c4671f0fbe9a0709728c1ef7cbe6+uncommitted"
+    },
+    "polkit-cookie-newline-rejected": {
+      "name": "polkit-cookie-newline-rejected",
+      "claim": "Polkit BeginAuthentication rejects cookies containing newlines",
+      "path": "crates/neodesk-services/src/polkit.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "polkit::tests"
+      ],
+      "expected": "parse_begin_authentication_parses_identities_and_rejects_bad_cookies",
+      "baseline_exit": 0,
+      "mutated_sha256": "e1c2137d140751b553e7b8db0b5ab73e60fbfefc3b238d17870ae637ff2f2d64",
+      "mutated_exit": 101,
+      "observed": "parse_begin_authentication_parses_identities_and_rejects_bad_cookies",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 211.2,
+      "source_revision": "ce6b4fa7c7546c6a965bd8f4294f8a7142526e8d+uncommitted"
+    },
+    "polkit-helper-protocol": {
+      "name": "polkit-helper-protocol",
+      "claim": "Polkit helper parser distinguishes SUCCESS and FAILURE responses",
+      "path": "crates/neodesk-services/src/polkit.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "polkit::tests"
+      ],
+      "expected": "helper_session_drives_mock_helper_to_success_and_failure",
+      "baseline_exit": 0,
+      "mutated_sha256": "c5d71fbb1c0430051e683317d7f71f22d7115e8030dac154628963c56f3d41b2",
+      "mutated_exit": 101,
+      "observed": "helper_session_drives_mock_helper_to_success_and_failure",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.8,
+      "source_revision": "ce6b4fa7c7546c6a965bd8f4294f8a7142526e8d+uncommitted"
     }
   }
 }

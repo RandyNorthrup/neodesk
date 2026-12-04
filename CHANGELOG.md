@@ -7,6 +7,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ### Added
 
+- Native Polkit Authentication Agent (replaces `hyprpolkitagent`):
+  - Implemented `org.freedesktop.PolicyKit1.AuthenticationAgent` (`BeginAuthentication`, `CancelAuthentication`, automatic `RegisterAuthenticationAgent` + `polkitd` restart re-registration) and `/usr/lib/polkit-1/polkit-agent-helper-1` PAM driver (`crates/neodesk-services/src/polkit.rs` + `crates/neodesk-shell/src/polkit/`).
+  - Centered frosted-glass modal (`neodesk-polkit`) matching NeoDesk's glass overlays with password & visible PAM prompts, live `fprintd` / Touch ID status messages (`PAM_TEXT_INFO`), multi-admin identity picker, action detail display, inline wrong-password retry, and Escape/Cancel dismissal.
 - Native Notification Daemon & Notification Centre (replaces `mako`):
   - Implemented Desktop Notifications Specification v1.2 (`org.freedesktop.Notifications`) and `org.neodesk.Notifications` control service natively in Rust (`crates/neodesk-services/src/notifications.rs` + `crates/neodesk-shell/src/notifications/`) with zero `mako` / `makoctl` dependency.
   - Frosted-glass toast stack anchored per `[notifications] position`, supporting urgency styling (critical never auto-expires by default), plain-text markup stripping, `replaces_id` and synchronous tags, progress bars (`value` hint), validated `image-data` / icon lookup, action buttons (`ActionInvoked`), hover-to-pause expiry, Do Not Disturb, per-app muting, history ring, and restore-last (`neodesk notifications`).
