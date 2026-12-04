@@ -1511,6 +1511,7 @@ impl Dock {
     pub fn open_sheet(&self) {
         let reduced = self.inner.state.borrow().reduced_motion;
         let starting = self.inner.state.borrow().fold != Fold::Sheet;
+        let turning_around = !starting && self.inner.state.borrow().sheet_target < 1.0;
         if starting {
             self.stop_gathering();
             if !self.inner.state.borrow().is_open {
@@ -1531,6 +1532,9 @@ impl Dock {
             self.inner.sheet.set_showing(true);
             self.place_orb();
             crate::trace::mark("all-apps: orb placed");
+        } else if turning_around {
+            self.stop_flying();
+            self.inner.sheet.prepare_to_open(reduced);
         }
         self.inner.state.borrow_mut().sheet_target = 1.0;
         self.set_full_screen(true);
