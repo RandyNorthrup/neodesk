@@ -7136,6 +7136,106 @@
       "ok": true,
       "seconds": 4.5,
       "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+    },
+    "notes-db-enforces-0600": {
+      "name": "notes-db-enforces-0600",
+      "claim": "NeoDesk Notes SQLite database enforces owner-only 0600 permissions on disk",
+      "path": "crates/neodesk-notes/src/store.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-notes",
+        "--locked",
+        "--bin",
+        "neodesk-notes",
+        "store::tests"
+      ],
+      "expected": "store_enforces_0600_and_supports_folders_pin_search_and_trash",
+      "baseline_exit": 0,
+      "mutated_sha256": "0d43c812c70a6b0cd89b371f6b606e53b805363885b5fb749a81f8a02af227c6",
+      "mutated_exit": 101,
+      "observed": "store_enforces_0600_and_supports_folders_pin_search_and_trash",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 133.4,
+      "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
+    },
+    "notes-checklist-toggle-and-markdown": {
+      "name": "notes-checklist-toggle-and-markdown",
+      "claim": "NeoDesk Notes toggles unchecked/checked checklist prefixes and exports GFM Markdown",
+      "path": "crates/neodesk-notes/src/store.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-notes",
+        "--locked",
+        "--bin",
+        "neodesk-notes",
+        "store::tests"
+      ],
+      "expected": "checklist_toggle_and_markdown_export_round_trip",
+      "baseline_exit": 0,
+      "mutated_sha256": "2895cac45f5bd2e53808f3144245d894b6e6885035aee9c6e388c2fd096bd96c",
+      "mutated_exit": 101,
+      "observed": "checklist_toggle_and_markdown_export_round_trip",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.8,
+      "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
+    },
+    "calculator-precedence-and-trig": {
+      "name": "calculator-precedence-and-trig",
+      "claim": "NeoDesk Calculator enforces operator precedence and degree trigonometry",
+      "path": "crates/neodesk-calculator/src/engine.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-calculator",
+        "--locked",
+        "--bin",
+        "neodesk-calculator",
+        "engine::tests"
+      ],
+      "expected": "scientific_expression_respects_precedence_trig_and_errors",
+      "baseline_exit": 0,
+      "mutated_sha256": "483a0b8fa38548dbe8a01e52f5ed9052f5c3f8301f465ce770d3b81e4436264a",
+      "mutated_exit": 101,
+      "observed": "scientific_expression_respects_precedence_trig_and_errors",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 80.3,
+      "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
+    },
+    "calculator-programmer-word-mask": {
+      "name": "calculator-programmer-word-mask",
+      "claim": "NeoDesk Calculator Programmer mode wraps arithmetic to the active word-size mask",
+      "path": "crates/neodesk-calculator/src/engine.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-calculator",
+        "--locked",
+        "--bin",
+        "neodesk-calculator",
+        "engine::tests"
+      ],
+      "expected": "programmer_mode_masks_word_sizes_and_bitwise_ops",
+      "baseline_exit": 0,
+      "mutated_sha256": "29a0a3ae57b40e1d7374cd6cc9e62c9ec325e98f0a53bf76f717754dfacd2725",
+      "mutated_exit": 101,
+      "observed": "programmer_mode_masks_word_sizes_and_bitwise_ops",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 1.5,
+      "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
     }
   }
 }

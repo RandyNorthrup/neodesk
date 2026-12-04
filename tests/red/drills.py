@@ -3492,6 +3492,49 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::system::backends::updates::tests"),
         r"parse_updates_extracts_sorted_package_versions",
     ),
+    # Phase 4D: Native NeoDesk Notes & NeoDesk Calculator
+    Drill(
+        "notes-db-enforces-0600",
+        "NeoDesk Notes SQLite database enforces owner-only 0600 permissions on disk",
+        "crates/neodesk-notes/src/store.rs",
+        "pub const DB_FILE_MODE: u32 = 0o600;",
+        "pub const DB_FILE_MODE: u32 = 0o644;",
+        (CARGO, "test", "-p", "neodesk-notes", "--locked", "--bin", "neodesk-notes", "store::tests"),
+        r"store_enforces_0600_and_supports_folders_pin_search_and_trash",
+    ),
+    Drill(
+        "notes-checklist-toggle-and-markdown",
+        "NeoDesk Notes toggles unchecked/checked checklist prefixes and exports GFM Markdown",
+        "crates/neodesk-notes/src/store.rs",
+        (
+            "    if let Some(after) = rest.strip_prefix(CHECKBOX_UNCHECKED) {\n"
+            '        format!("{indent}{CHECKBOX_CHECKED}{after}")'
+        ),
+        (
+            "    if let Some(after) = rest.strip_prefix(CHECKBOX_UNCHECKED) {\n"
+            '        format!("{indent}{CHECKBOX_UNCHECKED}{after}")'
+        ),
+        (CARGO, "test", "-p", "neodesk-notes", "--locked", "--bin", "neodesk-notes", "store::tests"),
+        r"checklist_toggle_and_markdown_export_round_trip",
+    ),
+    Drill(
+        "calculator-precedence-and-trig",
+        "NeoDesk Calculator enforces operator precedence and degree trigonometry",
+        "crates/neodesk-calculator/src/engine.rs",
+        "        let to_rad = |v: f64| match self.angle {\n            AngleMode::Deg => v.to_radians(),",
+        "        let to_rad = |v: f64| match self.angle {\n            AngleMode::Deg => v,",
+        (CARGO, "test", "-p", "neodesk-calculator", "--locked", "--bin", "neodesk-calculator", "engine::tests"),
+        r"scientific_expression_respects_precedence_trig_and_errors",
+    ),
+    Drill(
+        "calculator-programmer-word-mask",
+        "NeoDesk Calculator Programmer mode wraps arithmetic to the active word-size mask",
+        "crates/neodesk-calculator/src/engine.rs",
+        "            Self::Byte => 0xFF,",
+        "            Self::Byte => u64::MAX,",
+        (CARGO, "test", "-p", "neodesk-calculator", "--locked", "--bin", "neodesk-calculator", "engine::tests"),
+        r"programmer_mode_masks_word_sizes_and_bitwise_ops",
+    ),
 ]
 
 

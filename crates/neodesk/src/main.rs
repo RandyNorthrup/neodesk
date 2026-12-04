@@ -66,6 +66,10 @@ const BAR: &str = "neodesk-bar";
 const EXPLORER: &str = "neodesk-explorer";
 /// The native image viewer (`neodesk view`), installed in the same folder as this command.
 const VIEW: &str = "neodesk-view";
+/// The native Notes app (`neodesk notes`), installed in the same folder as this command.
+const NOTES: &str = "neodesk-notes";
+/// The native Calculator app (`neodesk calculator`), installed in the same folder as this command.
+const CALCULATOR: &str = "neodesk-calculator";
 /// What File Explorer is asked to do: open a window on the paths (none: Home).
 const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
@@ -92,6 +96,10 @@ enum Native {
     Explorer(Vec<String>),
     /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
     View(Vec<String>),
+    /// `notes`: Apple Notes-style native GTK 4 Notes app runs in this process's place.
+    Notes,
+    /// `calculator`: Windows 11-style native GTK 4 Calculator runs in this process's place.
+    Calculator,
     /// `theme list|status|apply [NAME]|restore`: native theme CLI.
     Theme(String, Option<String>),
 }
@@ -144,6 +152,8 @@ fn parse(args: &[String]) -> Option<Native> {
             Native::Explorer(paths.iter().map(|w| (*w).to_owned()).collect())
         }
         ["view", files @ ..] => Native::View(files.iter().map(|w| (*w).to_owned()).collect()),
+        ["notes"] => Native::Notes,
+        ["calculator"] => Native::Calculator,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
         {
@@ -476,6 +486,8 @@ fn run(args: &[String]) -> u8 {
         Native::Warm => return beside(SHELL, &[]),
         Native::Bar => return beside(BAR, &[]),
         Native::View(files) => return beside(VIEW, files),
+        Native::Notes => return beside(NOTES, &[]),
+        Native::Calculator => return beside(CALCULATOR, &[]),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -486,7 +498,13 @@ fn run(args: &[String]) -> u8 {
         }
     };
     match native {
-        Native::Version | Native::Indexer(_) | Native::Warm | Native::Bar | Native::View(_) => EXIT_OK,
+        Native::Version
+        | Native::Indexer(_)
+        | Native::Warm
+        | Native::Bar
+        | Native::View(_)
+        | Native::Notes
+        | Native::Calculator => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &paths),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
@@ -542,6 +560,8 @@ mod tests {
         assert_eq!(parse(&words("explorer")), Some(Native::Explorer(Vec::new())));
         assert_eq!(parse(&words("explorer Documents /tmp")), Some(Native::Explorer(words("Documents /tmp"))));
         assert_eq!(parse(&words("view photo.png")), Some(Native::View(words("photo.png"))));
+        assert_eq!(parse(&words("notes")), Some(Native::Notes));
+        assert_eq!(parse(&words("calculator")), Some(Native::Calculator));
         assert_eq!(parse(&words("theme list")), Some(Native::Theme("list".to_owned(), None)));
         assert_eq!(parse(&words("theme status")), Some(Native::Theme("status".to_owned(), None)));
         assert_eq!(parse(&words("theme apply")), Some(Native::Theme("apply".to_owned(), None)));

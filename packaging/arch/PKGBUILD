@@ -91,6 +91,13 @@ package() {
 	install -Dm755 target/release/neodesk-view "$pkgdir/usr/bin/neodesk-view"
 	install -Dm644 data/applications/org.neodesk.ImageViewer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"
+	# Native mini-apps: Apple Notes-style Notes and Windows 11-style Calculator.
+	install -Dm755 target/release/neodesk-notes "$pkgdir/usr/bin/neodesk-notes"
+	install -Dm644 data/applications/org.neodesk.Notes.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.Notes.desktop"
+	install -Dm755 target/release/neodesk-calculator "$pkgdir/usr/bin/neodesk-calculator"
+	install -Dm644 data/applications/org.neodesk.Calculator.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.Calculator.desktop"
 	_install_licences "$pkgdir"
 }
 
