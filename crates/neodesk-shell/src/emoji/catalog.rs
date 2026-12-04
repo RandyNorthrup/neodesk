@@ -27,15 +27,8 @@ pub enum Category {
 
 impl Category {
     /// All tabs in display order.
-    pub const ALL: [Self; 7] = [
-        Self::Recent,
-        Self::Smileys,
-        Self::People,
-        Self::Nature,
-        Self::Food,
-        Self::Objects,
-        Self::Symbols,
-    ];
+    pub const ALL: [Self; 7] =
+        [Self::Recent, Self::Smileys, Self::People, Self::Nature, Self::Food, Self::Objects, Self::Symbols];
 
     /// Short user-facing label.
     #[must_use]
@@ -72,14 +65,8 @@ pub enum SkinTone {
 
 impl SkinTone {
     /// All six tone choices in order.
-    pub const ALL: [Self; 6] = [
-        Self::Default,
-        Self::Light,
-        Self::MediumLight,
-        Self::Medium,
-        Self::MediumDark,
-        Self::Dark,
-    ];
+    pub const ALL: [Self; 6] =
+        [Self::Default, Self::Light, Self::MediumLight, Self::Medium, Self::MediumDark, Self::Dark];
 
     /// Unicode modifier scalar, or `None` for default yellow.
     #[must_use]
@@ -166,10 +153,7 @@ pub fn search(query: &str, category: Category) -> Vec<&'static GlyphEntry> {
 /// Look up an entry by rendered or base glyph string (for naming recent glyphs).
 #[must_use]
 pub fn find_by_glyph(glyph: &str) -> Option<&'static GlyphEntry> {
-    let stripped: String = glyph
-        .chars()
-        .filter(|c| !matches!(*c, '\u{1F3FB}'..='\u{1F3FF}' | '\u{FE0F}'))
-        .collect();
+    let stripped: String = glyph.chars().filter(|c| !matches!(*c, '\u{1F3FB}'..='\u{1F3FF}' | '\u{FE0F}')).collect();
     CATALOG.iter().find(|entry| {
         if entry.glyph == glyph {
             return true;

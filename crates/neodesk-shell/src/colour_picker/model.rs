@@ -108,11 +108,7 @@ impl Rgb {
         let delta = max - min;
         let light = f64::midpoint(max, min);
 
-        let sat = if delta <= f64::EPSILON {
-            0.0
-        } else {
-            delta / (1.0 - (2.0 * light - 1.0).abs())
-        };
+        let sat = if delta <= f64::EPSILON { 0.0 } else { delta / (1.0 - (2.0 * light - 1.0).abs()) };
 
         let mut hue = if delta <= f64::EPSILON {
             0.0
@@ -185,13 +181,7 @@ impl SwatchHistory {
         let swatches = fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-            .map(|items| {
-                items
-                    .into_iter()
-                    .filter_map(|s| Rgb::from_hex(&s).map(Rgb::hex))
-                    .take(MAX_SWATCHES)
-                    .collect()
-            })
+            .map(|items| items.into_iter().filter_map(|s| Rgb::from_hex(&s).map(Rgb::hex)).take(MAX_SWATCHES).collect())
             .unwrap_or_default();
         Self { path, swatches }
     }

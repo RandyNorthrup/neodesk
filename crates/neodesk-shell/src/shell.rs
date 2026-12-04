@@ -779,10 +779,10 @@ impl Surfaces {
         let handler = self.timed(
             "clipboard",
             move |args| {
-                surfaces.clipboard.as_ref().map_or_else(
-                    || Err("clipboard history is not available".to_owned()),
-                    |c| c.handle_request(args),
-                )
+                surfaces
+                    .clipboard
+                    .as_ref()
+                    .map_or_else(|| Err("clipboard history is not available".to_owned()), |c| c.handle_request(args))
             },
             |s| s.clipboard.as_ref().map_or_else(gtk::Window::new, |c| c.window().clone()),
         );

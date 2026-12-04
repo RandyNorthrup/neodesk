@@ -473,11 +473,8 @@ impl Backend for Hyprland {
         if trimmed.is_empty() {
             return Err(CompositorError("workspace name cannot be empty".to_owned()));
         }
-        let selector = if trimmed.parse::<u32>().is_ok_and(|n| n > 0) {
-            trimmed.to_owned()
-        } else {
-            format!("name:{trimmed}")
-        };
+        let selector =
+            if trimmed.parse::<u32>().is_ok_and(|n| n > 0) { trimmed.to_owned() } else { format!("name:{trimmed}") };
         self.move_window(&window.address, &selector)
     }
 }

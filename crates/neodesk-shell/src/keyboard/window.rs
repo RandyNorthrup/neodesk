@@ -163,10 +163,9 @@ impl OnScreenKeyboard {
                 self.hide();
                 Ok(serde_json::json!({"open": false}))
             }
-            other => Err(format!(
-                "keyboard: unknown action {} (toggle, open, close)",
-                neodesk_core::pyrepr::string(other)
-            )),
+            other => {
+                Err(format!("keyboard: unknown action {} (toggle, open, close)", neodesk_core::pyrepr::string(other)))
+            }
         }
     }
 

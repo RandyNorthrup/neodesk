@@ -125,7 +125,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["colour-picker", "history"] => Native::Surface(Request::new("colour-picker").with("action", "history")),
         ["colour-picker", fmt] if COLOUR_FORMATS.contains(fmt) => {
             Native::Surface(Request::new("colour-picker").with("action", "toggle").with("format", *fmt))
-    }
+        }
 
         ["keyboard"] => Native::Surface(Request::new("keyboard").with("action", "toggle")),
         ["keyboard", action] => {
@@ -588,7 +588,10 @@ mod tests {
             parse(&words("switcher --view list --preview 2.5")),
             Some(Native::Surface(Request::new("switcher").with("view", "list").with("preview", 2.5)))
         );
-        assert_eq!(parse(&words("clipboard")), Some(Native::Surface(Request::new("clipboard").with("action", "toggle"))));
+        assert_eq!(
+            parse(&words("clipboard")),
+            Some(Native::Surface(Request::new("clipboard").with("action", "toggle")))
+        );
         assert_eq!(
             parse(&words("clipboard clear")),
             Some(Native::Surface(Request::new("clipboard").with("action", "clear")))

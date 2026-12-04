@@ -271,10 +271,7 @@ impl WorkspaceOverview {
             .css_classes(["neodesk-glass", "neodesk-overview-ws"])
             .build();
         let header_text = format!("Workspace {}", group.name);
-        let hdr = gtk::Button::builder()
-            .label(&header_text)
-            .css_classes(["neodesk-overview-ws-hdr"])
-            .build();
+        let hdr = gtk::Button::builder().label(&header_text).css_classes(["neodesk-overview-ws-hdr"]).build();
         hdr.update_property(&[gtk::accessible::Property::Label(&header_text)]);
         let ws_name = group.name.clone();
         let weak = Rc::downgrade(&self.inner);
@@ -314,11 +311,8 @@ impl WorkspaceOverview {
         }
         card.append(&thumb);
 
-        let footer = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(6)
-            .valign(gtk::Align::Center)
-            .build();
+        let footer =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).valign(gtk::Align::Center).build();
         let app_name = self.app_label(win);
         let title_str = if win.title.is_empty() { app_name.clone() } else { win.title.clone() };
         let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).hexpand(true).build();
@@ -381,9 +375,7 @@ impl WorkspaceOverview {
         let drag = gtk::DragSource::new();
         drag.set_actions(gtk::gdk::DragAction::MOVE);
         let addr = win.address.clone();
-        drag.connect_prepare(move |_, _, _| {
-            Some(gtk::gdk::ContentProvider::for_value(&addr.to_value()))
-        });
+        drag.connect_prepare(move |_, _, _| Some(gtk::gdk::ContentProvider::for_value(&addr.to_value())));
         card.add_controller(drag);
 
         card
@@ -495,11 +487,7 @@ impl WorkspaceOverview {
         {
             return app.name.clone();
         }
-        if win.wm_class.is_empty() {
-            win.initial_class.clone()
-        } else {
-            win.wm_class.clone()
-        }
+        if win.wm_class.is_empty() { win.initial_class.clone() } else { win.wm_class.clone() }
     }
 
     fn connect(&self, close_btn: &gtk::Button) {

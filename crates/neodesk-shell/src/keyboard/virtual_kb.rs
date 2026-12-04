@@ -9,8 +9,7 @@ use nix::sys::memfd::{MFdFlags, memfd_create};
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
-    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
-    zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1, zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
 };
 
 const XKB_KEYMAP_FORMAT_V1: u32 = 1;
@@ -47,10 +46,8 @@ impl VirtualKeyboard {
         queue.roundtrip(&mut state).map_err(|err| format!("wayland roundtrip failed: {err}"))?;
 
         let seat = state.seat.clone().ok_or_else(|| "compositor exposes no wl_seat".to_owned())?;
-        let manager = state
-            .manager
-            .clone()
-            .ok_or_else(|| "compositor exposes no zwp_virtual_keyboard_manager_v1".to_owned())?;
+        let manager =
+            state.manager.clone().ok_or_else(|| "compositor exposes no zwp_virtual_keyboard_manager_v1".to_owned())?;
 
         let keymap = compile_us_keymap()?;
         let fd = memfd_create("neodesk-osk-keymap", MFdFlags::MFD_CLOEXEC)

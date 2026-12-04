@@ -40,10 +40,8 @@ pub fn group_workspaces(windows: &[Window], query: &str) -> Vec<WorkspaceGroup> 
         }
         by_ws.entry(win.workspace.clone()).or_default().push(win.clone());
     }
-    let mut groups: Vec<WorkspaceGroup> = by_ws
-        .into_iter()
-        .map(|(name, windows)| WorkspaceGroup { name, windows })
-        .collect();
+    let mut groups: Vec<WorkspaceGroup> =
+        by_ws.into_iter().map(|(name, windows)| WorkspaceGroup { name, windows }).collect();
     groups.sort_by(|a, b| compare_workspace_names(&a.name, &b.name));
     groups
 }
@@ -100,10 +98,7 @@ mod tests {
 
     #[test]
     fn filter_matches_title_class_and_workspace() {
-        let windows = vec![
-            win("0x1", "Rust Docs", "google-chrome", "1"),
-            win("0x2", "Terminal", "kitty", "2"),
-        ];
+        let windows = vec![win("0x1", "Rust Docs", "google-chrome", "1"), win("0x2", "Terminal", "kitty", "2")];
         let by_title = group_workspaces(&windows, "rust");
         assert_eq!(by_title.len(), 1);
         assert_eq!(by_title[0].windows[0].address, "0x1");

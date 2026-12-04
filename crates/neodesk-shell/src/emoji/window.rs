@@ -362,12 +362,8 @@ impl EmojiPicker {
                         .first()
                         .and_then(|c| usize::try_from(c.index()).ok())
                         .unwrap_or(0);
-                    let picked = this
-                        .inner
-                        .displayed
-                        .borrow()
-                        .get(selected_idx)
-                        .map(|d| (d.glyph.clone(), d.name.clone()));
+                    let picked =
+                        this.inner.displayed.borrow().get(selected_idx).map(|d| (d.glyph.clone(), d.name.clone()));
                     if let Some((glyph, name)) = picked {
                         this.pick(&glyph, &name, mods.contains(gtk::gdk::ModifierType::SHIFT_MASK));
                     }
@@ -419,11 +415,8 @@ fn build_category_bar(initial: Category) -> (gtk::Box, Vec<(Category, gtk::Toggl
 }
 
 fn build_tone_picker() -> (gtk::Box, Vec<(SkinTone, gtk::ToggleButton)>) {
-    let row = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(4)
-        .valign(gtk::Align::Center)
-        .build();
+    let row =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).valign(gtk::Align::Center).build();
     let mut group_head: Option<gtk::ToggleButton> = None;
     let mut buttons = Vec::with_capacity(SkinTone::ALL.len());
     for (idx, tone) in SkinTone::ALL.into_iter().enumerate() {

@@ -201,13 +201,7 @@ impl ColourPicker {
             window.set_child(Some(&area));
 
             let init_cursor = (screen.width * 0.5, screen.height * 0.5);
-            let surf = Rc::new(SurfaceState {
-                screen,
-                pixels,
-                window,
-                area,
-                cursor: Cell::new(init_cursor),
-            });
+            let surf = Rc::new(SurfaceState { screen, pixels, window, area, cursor: Cell::new(init_cursor) });
             self.wire_surface(&surf);
             surf.window.present();
             built.push(surf);
@@ -368,7 +362,8 @@ fn draw_frozen_frame(cr: &cairo::Context, w: f64, h: f64, surf: &SurfaceState) -
     let Ok(pw) = i32::try_from(surf.pixels.width) else { return Ok(()) };
     let Ok(ph) = i32::try_from(surf.pixels.height) else { return Ok(()) };
     let stride = cairo::Format::ARgb32.stride_for_width(surf.pixels.width)?;
-    let surface = cairo::ImageSurface::create_for_data(surf.pixels.data.clone(), cairo::Format::ARgb32, pw, ph, stride)?;
+    let surface =
+        cairo::ImageSurface::create_for_data(surf.pixels.data.clone(), cairo::Format::ARgb32, pw, ph, stride)?;
     cr.save()?;
     cr.scale(w / f64::from(pw.max(1)), h / f64::from(ph.max(1)));
     cr.set_source_surface(&surface, 0.0, 0.0)?;

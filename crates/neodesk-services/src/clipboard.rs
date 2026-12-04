@@ -15,9 +15,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_channel::mpsc as async_mpsc;
+use nix::fcntl::OFlag;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::unistd::{pipe2, read as unix_read, write as unix_write};
-use nix::fcntl::OFlag;
 use rusqlite::{Connection, OptionalExtension, params};
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
@@ -315,18 +315,7 @@ impl ClipboardStore {
         let digest = sha256_hex(b"text:", text.as_bytes());
         let preview = text_preview(text);
         let byte_len = i64::try_from(text.len()).unwrap_or(i64::MAX);
-        self.upsert_entry(
-            ClipKind::Text,
-            mime,
-            Some(text),
-            &preview,
-            byte_len,
-            None,
-            None,
-            &digest,
-            now_ms,
-        )
-        .map(Some)
+        self.upsert_entry(ClipKind::Text, mime, Some(text), &preview, byte_len, None, None, &digest, now_ms).map(Some)
     }
 
     /// Record a PNG image clipboard entry; deduplicates by content hash and enforces the unpinned cap.
@@ -344,18 +333,8 @@ impl ClipboardStore {
         let digest = sha256_hex(b"image:", bytes);
         let preview = format!("Image {w}×{h}");
         let byte_len = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
-        self.upsert_entry(
-            ClipKind::Image,
-            mime,
-            None,
-            &preview,
-            byte_len,
-            Some((w, h)),
-            Some(bytes),
-            &digest,
-            now_ms,
-        )
-        .map(Some)
+        self.upsert_entry(ClipKind::Image, mime, None, &preview, byte_len, Some((w, h)), Some(bytes), &digest, now_ms)
+            .map(Some)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -427,9 +406,8 @@ impl ClipboardStore {
                      LIMIT ?1",
                 )
                 .map_err(|err| format!("prepare list clipboard: {err}"))?;
-            let rows = stmt
-                .query_map(params![limit_i64], map_entry)
-                .map_err(|err| format!("query list clipboard: {err}"))?;
+            let rows =
+                stmt.query_map(params![limit_i64], map_entry).map_err(|err| format!("query list clipboard: {err}"))?;
             for row in rows {
                 entries.push(row.map_err(|err| format!("read clipboard row: {err}"))?);
             }
@@ -462,11 +440,9 @@ impl ClipboardStore {
     pub fn get_payload(&self, id: i64, touch_ms: Option<i64>) -> Result<Option<ClipPayload>, String> {
         let row: Option<PayloadRow> = self
             .conn
-            .query_row(
-                "SELECT kind, mime, text_content, blob FROM entries WHERE id = ?1",
-                params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
+            .query_row("SELECT kind, mime, text_content, blob FROM entries WHERE id = ?1", params![id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
             .optional()
             .map_err(|err| format!("load clipboard payload: {err}"))?;
         let Some((kind, mime, text, blob)) = row else {
@@ -527,9 +503,7 @@ impl ClipboardStore {
     /// # Errors
     /// Returns an error if SQLite fails.
     pub fn clear_all(&self) -> Result<usize, String> {
-        self.conn
-            .execute("DELETE FROM entries", [])
-            .map_err(|err| format!("clear all clipboard entries: {err}"))
+        self.conn.execute("DELETE FROM entries", []).map_err(|err| format!("clear all clipboard entries: {err}"))
     }
 }
 
@@ -572,18 +546,73 @@ fn escape_like(input: &str) -> String {
 /// Pure-Rust SHA-256 (FIPS 180-4) for collision-free clipboard deduplication without extra crates.
 fn sha256_hex(prefix: &[u8], data: &[u8]) -> String {
     const K: [u32; 64] = [
-        0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4, 0xab1c_5ed5,
-        0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174,
-        0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
-        0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967,
-        0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85,
-        0xa2bf_e8a1, 0xa81a_664b, 0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
-        0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
-        0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
+        0xc671_78f2,
     ];
-    let mut state: [u32; 8] = [
-        0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
-    ];
+    let mut state: [u32; 8] =
+        [0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19];
     let total_len = prefix.len().saturating_add(data.len());
     let bit_len = (total_len as u64).wrapping_mul(8);
     let mut buf = Vec::with_capacity(total_len + 72);
@@ -670,10 +699,7 @@ impl ClipboardService {
             .spawn(move || run_wayland_monitor(worker_store, &cmd_rx, &wake_rd, changed_tx))
             .map_err(|err| format!("spawn clipboard monitor thread: {err}"))?;
 
-        Ok((
-            Self { store, cmd_tx: Some(cmd_tx), wake_wr: Some(wake_wr), thread: Some(thread) },
-            changed_rx,
-        ))
+        Ok((Self { store, cmd_tx: Some(cmd_tx), wake_wr: Some(wake_wr), thread: Some(thread) }, changed_rx))
     }
 
     /// List entries matching `query`.
@@ -975,10 +1001,7 @@ fn run_wayland_monitor(
             continue;
         };
         let wl_fd = guard.connection_fd();
-        let mut fds = [
-            PollFd::new(wl_fd, PollFlags::POLLIN),
-            PollFd::new(wake_rd.as_fd(), PollFlags::POLLIN),
-        ];
+        let mut fds = [PollFd::new(wl_fd, PollFlags::POLLIN), PollFd::new(wake_rd.as_fd(), PollFlags::POLLIN)];
         match poll(&mut fds, PollTimeout::NONE) {
             Ok(_) => {
                 let wl_ready = fds[0].revents().is_some_and(|r| r.contains(PollFlags::POLLIN));
@@ -1262,28 +1285,17 @@ mod tests {
 
     #[test]
     fn sensitive_password_manager_offers_are_ignored() {
-        assert!(is_sensitive_offer(&[
-            "text/plain;charset=utf-8".to_owned(),
-            "x-kde-passwordManagerHint".to_owned(),
-        ]));
-        assert!(pick_capture_mime(&[
-            "text/plain;charset=utf-8".to_owned(),
-            "x-kde-passwordManagerHint".to_owned(),
-        ])
-        .is_none());
-        assert!(pick_capture_mime(&[
-            "UTF8_STRING".to_owned(),
-            "application/x-keepass".to_owned(),
-        ])
-        .is_none());
+        assert!(is_sensitive_offer(&["text/plain;charset=utf-8".to_owned(), "x-kde-passwordManagerHint".to_owned(),]));
+        assert!(
+            pick_capture_mime(&["text/plain;charset=utf-8".to_owned(), "x-kde-passwordManagerHint".to_owned(),])
+                .is_none()
+        );
+        assert!(pick_capture_mime(&["UTF8_STRING".to_owned(), "application/x-keepass".to_owned(),]).is_none());
         assert_eq!(
             pick_capture_mime(&["text/html".to_owned(), "text/plain;charset=utf-8".to_owned()]),
             Some((ClipKind::Text, "text/plain;charset=utf-8".to_owned()))
         );
-        assert_eq!(
-            pick_capture_mime(&["image/png".to_owned()]),
-            Some((ClipKind::Image, "image/png".to_owned()))
-        );
+        assert_eq!(pick_capture_mime(&["image/png".to_owned()]), Some((ClipKind::Image, "image/png".to_owned())));
     }
 
     #[test]
@@ -1342,9 +1354,6 @@ mod tests {
 
     #[test]
     fn sha256_matches_standard_fips_vector() {
-        assert_eq!(
-            sha256_hex(b"", b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
+        assert_eq!(sha256_hex(b"", b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

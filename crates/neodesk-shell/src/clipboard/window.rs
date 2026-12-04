@@ -363,11 +363,7 @@ impl ClipboardOverlay {
             }
         }
 
-        let text_col = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(2)
-            .hexpand(true)
-            .build();
+        let text_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
         let preview = gtk::Label::builder()
             .label(&entry.preview)
             .use_markup(false)
@@ -561,17 +557,9 @@ fn build_header() -> (gtk::Box, gtk::Label, gtk::Button) {
         .spacing(8)
         .css_classes(["neodesk-clipboard-header"])
         .build();
-    let title_label = gtk::Label::builder()
-        .label(TITLE)
-        .xalign(0.0)
-        .css_classes(["neodesk-clipboard-title"])
-        .build();
-    let count_label = gtk::Label::builder()
-        .label("")
-        .xalign(0.0)
-        .hexpand(true)
-        .css_classes(["neodesk-clipboard-count"])
-        .build();
+    let title_label = gtk::Label::builder().label(TITLE).xalign(0.0).css_classes(["neodesk-clipboard-title"]).build();
+    let count_label =
+        gtk::Label::builder().label("").xalign(0.0).hexpand(true).css_classes(["neodesk-clipboard-count"]).build();
     let clear_btn = gtk::Button::builder()
         .label("Clear")
         .tooltip_text("Clear unpinned clipboard history (Shift+Click clears pinned too)")
@@ -623,11 +611,7 @@ fn format_meta(entry: &ClipEntry, now_ms: i64) -> String {
             None => format!("PNG · {} B", entry.byte_len),
         },
     };
-    if entry.pinned {
-        format!("Pinned · {kind_info} · {age}")
-    } else {
-        format!("{kind_info} · {age}")
-    }
+    if entry.pinned { format!("Pinned · {kind_info} · {age}") } else { format!("{kind_info} · {age}") }
 }
 
 /// Human-friendly relative timestamp for clipboard items.
