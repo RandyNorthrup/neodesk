@@ -42,8 +42,8 @@ window.osd .panel { ",
     neodesk_services::panel_glass!(),
     " }
 /* The flyout glass, but floating: all four corners rounded and a top border. */
-window.osd .panel.osd-card { border-top: 1px solid rgba(224, 191, 184, 0.32); border-radius: 20px; padding: 14px 18px;
-                             transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1); }
+window.osd .panel.osd-card { border-top: 1px solid rgba(224, 191, 184, 0.32); border-radius: 20px; padding: 14px 18px; }
+window.osd .panel.osd-card { transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1); }
 window.osd .panel.osd-card.osd-enter { opacity: 0.72; }
 window.osd .osd-icon { color: #b76e79; -gtk-icon-size: 28px; margin-right: 14px; }
 window.osd .osd-icon.off { color: rgba(224, 191, 184, 0.45); }
