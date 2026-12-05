@@ -254,10 +254,10 @@ def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None
     assert len(lua) - files[HYPR_SETTINGS].count("\n") == NATIVE_KEY_COUNT, "the native process's own keys"
     assert files == reference["files"], "the same files, byte for byte"
     tools = dict(native["tools"])  # type: ignore[call-overload]
-    assert tools["hyprctl"][:4] == [["reload"]] * 4, (
-        "at start: the dock's key, screenshot keys, Super+M, and Super+Shift+V"
+    assert tools["hyprctl"][:5] == [["reload"]] * 5, (
+        "at start: the dock's key, screenshot keys, Super+M, Super+Shift+V, and Super+Alt+S"
     )
-    tools["hyprctl"] = tools["hyprctl"][3:]
+    tools["hyprctl"] = tools["hyprctl"][4:]
     assert tools == reference["tools"], "the same tools, with the same arguments, in the same order"
     services = {path: [[method, args] for method, args in calls] for path, calls in native["services"].items()}  # type: ignore[attr-defined]
     assert services == reference["services"], "the same calls reached the services"
