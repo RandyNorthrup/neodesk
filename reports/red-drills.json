@@ -8058,14 +8058,14 @@
       ],
       "expected": "all_rows_across_every_layer_sum_to_row_units",
       "baseline_exit": 0,
-      "mutated_sha256": "2377204f0e182ea5f38e4e35059dd144370acfbd2df3a4295f1c2a7f411d38d9",
+      "mutated_sha256": "e3c123e172397d8f6f2ce8cc1c168c3cf56ba4dd7e93dc7fdfd4adf70d9b74a8",
       "mutated_exit": 101,
       "observed": "all_rows_across_every_layer_sum_to_row_units",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 54.2,
-      "source_revision": "21f6c8379aec727c5afc48db6270917fb03d47a7+uncommitted"
+      "seconds": 331.3,
+      "source_revision": "3778efcdba6892aa1641e39bb512c92cd5d6e1bc+uncommitted"
     },
     "keyboard-unicode-emoji-keymap": {
       "name": "keyboard-unicode-emoji-keymap",
@@ -8082,14 +8082,14 @@
       ],
       "expected": "unicode_keymap_encodes_skin_toned_emoji_and_deduplicates",
       "baseline_exit": 0,
-      "mutated_sha256": "f575a4d15ea34173b0dcf9e148716a1e0a4d2cf7ab1e7255717930911d57b49e",
+      "mutated_sha256": "bfd7ba86d59e266f91c6f2ea3f14f14546be2846820de23075ff3a1dc5bf0240",
       "mutated_exit": 101,
       "observed": "unicode_keymap_encodes_skin_toned_emoji_and_deduplicates",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 52.1,
-      "source_revision": "21f6c8379aec727c5afc48db6270917fb03d47a7+uncommitted"
+      "seconds": 52.5,
+      "source_revision": "3778efcdba6892aa1641e39bb512c92cd5d6e1bc+uncommitted"
     },
     "keyboard-bottom-span-and-resize": {
       "name": "keyboard-bottom-span-and-resize",
@@ -8106,14 +8106,14 @@
       ],
       "expected": "default_bottom_rect_spans_full_monitor_width_at_bottom_edge",
       "baseline_exit": 0,
-      "mutated_sha256": "8dd9a9b62c7f22346de034fe505ddc84807a3bd39e2bfcbebea4488a17c8c695",
+      "mutated_sha256": "c92a2e3b35259bdb25b13f917b40664f0561ef735cd0487bae881763cbfae441",
       "mutated_exit": 101,
       "observed": "default_bottom_rect_spans_full_monitor_width_at_bottom_edge",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 51.6,
-      "source_revision": "21f6c8379aec727c5afc48db6270917fb03d47a7+uncommitted"
+      "seconds": 51.7,
+      "source_revision": "3778efcdba6892aa1641e39bb512c92cd5d6e1bc+uncommitted"
     },
     "device-name-title-case": {
       "name": "device-name-title-case",
@@ -8138,6 +8138,54 @@
       "ok": true,
       "seconds": 84.8,
       "source_revision": "22a021eddeb6c1747536325278db165fac913b56+uncommitted"
+    },
+    "keyboard-eight-edge-resize-clamp": {
+      "name": "keyboard-eight-edge-resize-clamp",
+      "claim": "On-Screen Keyboard 8-edge resize clamps to minimum dimensions while anchoring the opposite edge",
+      "path": "crates/neodesk-shell/src/keyboard/window.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "keyboard::window::tests"
+      ],
+      "expected": "drag_and_eight_edge_resize_clamp_to_minimum_size_and_anchor_opposite_edge",
+      "baseline_exit": 0,
+      "mutated_sha256": "616d3440911d22b3da4f73c590ad2c9f4938e24907c03065c537e6e431817cd7",
+      "mutated_exit": 101,
+      "observed": "drag_and_eight_edge_resize_clamp_to_minimum_size_and_anchor_opposite_edge",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 51.2,
+      "source_revision": "3778efcdba6892aa1641e39bb512c92cd5d6e1bc+uncommitted"
+    },
+    "keyboard-physical-key-highlight": {
+      "name": "keyboard-physical-key-highlight",
+      "claim": "Hyprland physical key highlight parser decodes evdev scancode and pressed state cleanly",
+      "path": "crates/neodesk-core/src/compositor/hyprland.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-core",
+        "--locked",
+        "--lib",
+        "compositor::hyprland::tests"
+      ],
+      "expected": "osk_physical_key_highlight_hook_and_socket2_parser_work",
+      "baseline_exit": 0,
+      "mutated_sha256": "da56d4c92355d536476acbbc21a41c94a3e09d5f7ec538876344988a5c010791",
+      "mutated_exit": 101,
+      "observed": "osk_physical_key_highlight_hook_and_socket2_parser_work",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 63.3,
+      "source_revision": "3778efcdba6892aa1641e39bb512c92cd5d6e1bc+uncommitted"
     }
   }
 }

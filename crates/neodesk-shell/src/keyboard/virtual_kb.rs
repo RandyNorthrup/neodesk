@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
 use std::process::Command;
 use std::time::Instant;
@@ -33,21 +33,22 @@ struct State {
 
 /// Active `zwp_virtual_keyboard_v1` connection held while the on-screen keyboard is visible.
 ///
-/// Maintains two virtual keyboards on the seat:
-/// - `keyboard` stays permanently bound to the US layout for instant hardware scancodes and modifier combos.
-/// - `unicode_kb` dynamically loads tiny pure-Rust XKB keymaps for direct Unicode emoji/symbol typing without
-///   clobbering the user's clipboard.
+/// Keeps a single permanent US-layout virtual keyboard bound to the seat so compositors such as Hyprland never
+/// promote an empty secondary virtual keyboard to the `main` device. Direct Unicode emoji/symbol injection creates a
+/// short-lived virtual keyboard on demand and destroys it immediately after roundtripping, leaving the clipboard
+/// untouched.
 pub struct VirtualKeyboard {
     conn: Connection,
     queue: EventQueue<State>,
     state: State,
+    seat: wl_seat::WlSeat,
+    manager: ZwpVirtualKeyboardManagerV1,
     keyboard: ZwpVirtualKeyboardV1,
-    unicode_kb: ZwpVirtualKeyboardV1,
     started: Instant,
 }
 
 impl VirtualKeyboard {
-    /// Connect to the Wayland display and create both the US-layout and Unicode virtual keyboard handles.
+    /// Connect to the Wayland display and create the US-layout virtual keyboard handle.
     ///
     /// # Errors
     /// Returns an error if the display cannot be reached, the compositor lacks `zwp_virtual_keyboard_manager_v1`, or
@@ -67,25 +68,28 @@ impl VirtualKeyboard {
         let keymap = compile_us_keymap()?;
         let keyboard = manager.create_virtual_keyboard(&seat, &qh, ());
         upload_keymap(&keyboard, "neodesk-osk-keymap", &keymap)?;
-        let unicode_kb = manager.create_virtual_keyboard(&seat, &qh, ());
         queue.roundtrip(&mut state).map_err(|err| format!("virtual keyboard keymap roundtrip: {err}"))?;
 
-        Ok(Self { conn, queue, state, keyboard, unicode_kb, started: Instant::now() })
+        Ok(Self { conn, queue, state, seat, manager, keyboard, started: Instant::now() })
     }
 
     /// Tap Linux evdev `code` with XKB `modifiers` held on the permanent US virtual keyboard.
     pub fn tap(&mut self, code: u32, modifiers: u32) {
         let ts = u32::try_from(self.started.elapsed().as_millis()).unwrap_or(u32::MAX);
-        self.keyboard.modifiers(modifiers, 0, 0, 0);
+        if modifiers != 0 {
+            self.keyboard.modifiers(modifiers, 0, 0, 0);
+        }
         self.keyboard.key(ts, code, KEY_PRESSED);
         self.keyboard.key(ts.saturating_add(1), code, KEY_RELEASED);
-        self.keyboard.modifiers(0, 0, 0, 0);
+        if modifiers != 0 {
+            self.keyboard.modifiers(0, 0, 0, 0);
+        }
         let _ = self.conn.flush();
         let _ = self.queue.dispatch_pending(&mut self.state);
     }
 
     /// Type an arbitrary Unicode string (such as an emoji, skin-toned sequence, or math symbol) directly into the
-    /// focused Wayland window via XKB Unicode keysyms (`Uxxxx`), leaving the clipboard untouched.
+    /// focused Wayland window via a short-lived XKB `Uxxxx` virtual keyboard, leaving the clipboard untouched.
     ///
     /// # Errors
     /// Returns an error if the temporary memfd keymap upload or Wayland roundtrip fails.
@@ -94,14 +98,27 @@ impl VirtualKeyboard {
         if codes.is_empty() {
             return Ok(());
         }
-        upload_keymap(&self.unicode_kb, "neodesk-osk-unicode", &keymap)?;
-        self.queue.roundtrip(&mut self.state).map_err(|err| format!("unicode keymap roundtrip: {err}"))?;
+        let qh = self.queue.handle();
+        let unicode_kb = self.manager.create_virtual_keyboard(&self.seat, &qh, ());
+        let upload = upload_keymap(&unicode_kb, "neodesk-osk-unicode", &keymap);
+        if let Err(err) = upload {
+            unicode_kb.destroy();
+            let _ = self.conn.flush();
+            return Err(err);
+        }
+        let round = self.queue.roundtrip(&mut self.state);
+        if let Err(err) = round {
+            unicode_kb.destroy();
+            let _ = self.conn.flush();
+            return Err(format!("unicode keymap roundtrip: {err}"));
+        }
         for code in codes {
             let ts = u32::try_from(self.started.elapsed().as_millis()).unwrap_or(u32::MAX);
-            self.unicode_kb.modifiers(0, 0, 0, 0);
-            self.unicode_kb.key(ts, code, KEY_PRESSED);
-            self.unicode_kb.key(ts.saturating_add(1), code, KEY_RELEASED);
+            unicode_kb.key(ts, code, KEY_PRESSED);
+            unicode_kb.key(ts.saturating_add(1), code, KEY_RELEASED);
         }
+        let _ = self.queue.roundtrip(&mut self.state);
+        unicode_kb.destroy();
         let _ = self.conn.flush();
         let _ = self.queue.dispatch_pending(&mut self.state);
         Ok(())
@@ -111,7 +128,6 @@ impl VirtualKeyboard {
 impl Drop for VirtualKeyboard {
     fn drop(&mut self) {
         self.keyboard.destroy();
-        self.unicode_kb.destroy();
         let _ = self.conn.flush();
     }
 }
@@ -174,6 +190,7 @@ fn upload_keymap(keyboard: &ZwpVirtualKeyboardV1, name: &str, keymap: &[u8]) -> 
     let fd = memfd_create(name, MFdFlags::MFD_CLOEXEC).map_err(|err| format!("memfd_create failed: {err}"))?;
     let mut file = std::fs::File::from(fd);
     file.write_all(keymap).map_err(|err| format!("write keymap memfd: {err}"))?;
+    file.seek(SeekFrom::Start(0)).map_err(|err| format!("seek keymap memfd: {err}"))?;
     let size = u32::try_from(keymap.len()).unwrap_or(0);
     keyboard.keymap(XKB_KEYMAP_FORMAT_V1, file.as_fd(), size);
     Ok(())

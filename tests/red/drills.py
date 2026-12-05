@@ -3884,6 +3884,30 @@ DRILLS = [
         r"default_bottom_rect_spans_full_monitor_width_at_bottom_edge",
     ),
     Drill(
+        "keyboard-eight-edge-resize-clamp",
+        "On-Screen Keyboard 8-edge resize clamps to minimum dimensions while anchoring the opposite edge",
+        "crates/neodesk-shell/src/keyboard/window.rs",
+        "        h = (start_h - dy).max(min_h);\n        y = bottom - h;",
+        "        h = start_h - dy;\n        y = start_y + dy;",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::window::tests"),
+        r"drag_and_eight_edge_resize_clamp_to_minimum_size_and_anchor_opposite_edge",
+    ),
+    Drill(
+        "keyboard-physical-key-highlight",
+        "Hyprland physical key highlight parser decodes evdev scancode and pressed state cleanly",
+        "crates/neodesk-core/src/compositor/hyprland.rs",
+        (
+            '    let pressed = match state_str {\n'
+            '        "1" => true,\n'
+            '        "0" => false,\n'
+            '        _ => return None,\n'
+            '    };'
+        ),
+        "    let _ = state_str;\n    let pressed = false;",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "compositor::hyprland::tests"),
+        r"osk_physical_key_highlight_hook_and_socket2_parser_work",
+    ),
+    Drill(
         "device-name-title-case",
         "device name formatter applies Title Case while preserving acronyms and mixed-case model IDs",
         "crates/neodesk-core/src/text.rs",

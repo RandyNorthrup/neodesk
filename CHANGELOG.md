@@ -5,6 +5,13 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **On-Screen Keyboard** on Hyprland 0.57.1 (`crates/neodesk-shell/src/keyboard/{window,virtual_kb}.rs`, `crates/neodesk-core/src/compositor/hyprland.rs`):
+  - Fixed reliable bottom-spanned placement on first open and reopen via mapped-window retry + post-animation verification, while preserving user-dragged/resized geometry across hide/reopen (and double-click grip / **Dock** snap-back).
+  - Implemented direct Hyprland compositor drag (grip bar) and 8-edge/4-corner resize (`cursorpos` + `move`/`snap_window`, with Wayland `begin_move`/`begin_resize` fallback) so the keyboard adjusts like any normal floating window while keeping `no_focus = true` to avoid stealing focus during typing.
+  - Fixed Wayland `zwp_virtual_keyboard_v1` handling to keep a single permanent US-layout virtual keyboard (creating the Unicode emoji virtual keyboard strictly on demand and destroying it immediately after roundtrip), seek memfd keymaps back to byte 0, and avoid rebuilding key buttons on unmodified letter taps.
+  - Added live physical keyboard press visual-aide highlights (`hl.on("input.keyboard.key")` → `socket2.sock` via `glib_unix::unix_fd_add_local`, subscribed only while the keyboard is open) glowing the matching on-screen key cap in the active theme accent on press and clearing on release.
+
 ### Added
 - Enterprise-grade hardening, security remediation & Title Case UI consistency across the workspace:
   - Upgraded `filelock` (`4.2.12 → 4.3.3`) in `uv.lock`, resolving all 30 GitHub Dependabot alerts (`osv-scanner` and `pip-audit` clean).

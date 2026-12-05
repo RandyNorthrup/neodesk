@@ -459,12 +459,59 @@ impl Hyprland {
         );
         self.call(&["eval", &code]).map(|_| ())
     }
+}
 
-    /// Find the first open Hyprland client matching `title` and return `(address, floating)`.
+/// Logical geometry and state of a mapped Hyprland window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowGeometry {
+    /// Hyprland hex window address (`0x…`).
+    pub address: String,
+    /// Top-left X coordinate in logical pixels.
+    pub x: i64,
+    /// Top-left Y coordinate in logical pixels.
+    pub y: i64,
+    /// Width in logical pixels.
+    pub width: i64,
+    /// Height in logical pixels.
+    pub height: i64,
+    /// Whether the window is currently floating.
+    pub floating: bool,
+}
+
+impl Hyprland {
+    /// Move the floating window at `address` directly to exact logical coordinates `(x, y)`.
+    ///
+    /// # Errors
+    /// Invalid window address or Hyprland refused the move dispatcher.
+    pub fn move_window_by_address(&self, address: &str, x: i64, y: i64) -> Result<(), CompositorError> {
+        Self::checked(address)?;
+        let move_cmd =
+            format!("hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = \"address:{address}\" }})");
+        self.expect_ok(&["dispatch", &move_cmd], "Hyprland did not move the window")
+    }
+
+    /// Current pointer coordinates `(x, y)` in global logical pixels from `hyprctl -j cursorpos`.
     ///
     /// # Errors
     /// Hyprland did not answer or returned malformed JSON.
-    pub fn window_state_by_title(&self, title: &str) -> Result<Option<(String, bool)>, CompositorError> {
+    pub fn cursor_pos(&self) -> Result<(i64, i64), CompositorError> {
+        let value = self.query("cursorpos")?;
+        let Some(obj) = value.as_object() else {
+            return Err(CompositorError("unexpected cursorpos data from Hyprland".to_owned()));
+        };
+        let x = obj.get("x").and_then(Value::as_i64);
+        let y = obj.get("y").and_then(Value::as_i64);
+        match (x, y) {
+            (Some(x), Some(y)) => Ok((x, y)),
+            _ => Err(CompositorError("cursorpos missing integer x/y".to_owned())),
+        }
+    }
+
+    /// Find the first open Hyprland client matching `title` and return its [`WindowGeometry`].
+    ///
+    /// # Errors
+    /// Hyprland did not answer or returned malformed JSON.
+    pub fn window_geometry_by_title(&self, title: &str) -> Result<Option<WindowGeometry>, CompositorError> {
         let clients = self.query("clients")?;
         let Some(list) = clients.as_array() else { return Ok(None) };
         for client in list {
@@ -474,10 +521,24 @@ impl Hyprland {
             }
             if let Some(address) = obj.get("address").and_then(Value::as_str).filter(|a| is_address(a)) {
                 let floating = obj.get("floating").and_then(Value::as_bool).unwrap_or(false);
-                return Ok(Some((address.to_owned(), floating)));
+                let at = obj.get("at").and_then(Value::as_array);
+                let size = obj.get("size").and_then(Value::as_array);
+                let x = at.and_then(|a| a.first()).and_then(Value::as_i64).unwrap_or(0);
+                let y = at.and_then(|a| a.get(1)).and_then(Value::as_i64).unwrap_or(0);
+                let width = size.and_then(|s| s.first()).and_then(Value::as_i64).unwrap_or(0);
+                let height = size.and_then(|s| s.get(1)).and_then(Value::as_i64).unwrap_or(0);
+                return Ok(Some(WindowGeometry { address: address.to_owned(), x, y, width, height, floating }));
             }
         }
         Ok(None)
+    }
+
+    /// Find the first open Hyprland client matching `title` and return `(address, floating)`.
+    ///
+    /// # Errors
+    /// Hyprland did not answer or returned malformed JSON.
+    pub fn window_state_by_title(&self, title: &str) -> Result<Option<(String, bool)>, CompositorError> {
+        Ok(self.window_geometry_by_title(title)?.map(|g| (g.address, g.floating)))
     }
 
     /// Move and resize the Hyprland window with exact `title` to logical rect `(x, y, width, height)`.
@@ -499,6 +560,38 @@ impl Hyprland {
         };
         self.snap_window(&address, floating, x, y, width, height)?;
         Ok(true)
+    }
+
+    /// Subscribe Hyprland's Lua `input.keyboard.key` hook to forward transient physical key press/release evdev
+    /// scancodes onto `socket2.sock` (`custom>>neodesk-osk-key:<evdev>:<0|1>`) while the On-Screen Keyboard is open
+    /// as a live visual typing aide. Hyprland pushes `(xkb_keycode, time_ms, state)` where `xkb_keycode = evdev + 8`.
+    ///
+    /// # Errors
+    /// Hyprland is unavailable or rejected the Lua evaluation.
+    pub fn enable_osk_key_highlights(&self) -> Result<(), CompositorError> {
+        const LUA: &str = "\
+            if _G.__neodesk_osk_keymon then _G.__neodesk_osk_keymon:remove() end \
+            _G.__neodesk_osk_keymon = hl.on(\"input.keyboard.key\", function(xkb_code, _ts, state) \
+                if type(xkb_code) == \"number\" and xkb_code >= 8 then \
+                    local evdev = xkb_code - 8 \
+                    local down = (state ~= 0) and 1 or 0 \
+                    hl.dispatch(hl.dsp.event(\"neodesk-osk-key:\" .. tostring(evdev) .. \":\" .. tostring(down))) \
+                end \
+            end)";
+        self.call(&["eval", LUA]).map(|_| ())
+    }
+
+    /// Remove the Hyprland Lua `input.keyboard.key` highlight hook when the On-Screen Keyboard closes.
+    ///
+    /// # Errors
+    /// Hyprland is unavailable or rejected the Lua evaluation.
+    pub fn disable_osk_key_highlights(&self) -> Result<(), CompositorError> {
+        const LUA: &str = "\
+            if _G.__neodesk_osk_keymon then \
+                _G.__neodesk_osk_keymon:remove() \
+                _G.__neodesk_osk_keymon = nil \
+            end";
+        self.call(&["eval", LUA]).map(|_| ())
     }
 
     /// Toggle Hyprland's sticky `pin` state (visible across all workspaces) for the window matching `title`.
@@ -533,6 +626,21 @@ fn escape_lua_regex(text: &str) -> String {
         }
     }
     out
+}
+
+/// Parse a Hyprland `socket2.sock` line emitted by [`Hyprland::enable_osk_key_highlights`]
+/// (`custom>>neodesk-osk-key:<evdev>:<0|1>`) into `(evdev_code, pressed)`.
+#[must_use]
+pub fn parse_osk_key_event(line: &str) -> Option<(u32, bool)> {
+    let payload = line.trim().strip_prefix("custom>>neodesk-osk-key:")?;
+    let (code_str, state_str) = payload.split_once(':')?;
+    let code: u32 = code_str.parse().ok()?;
+    let pressed = match state_str {
+        "1" => true,
+        "0" => false,
+        _ => return None,
+    };
+    Some((code, pressed))
 }
 
 /// Hyprland's event when a client asks for a window to be minimised (`minimized>>ADDRESS,1`): an X11 app's own
@@ -862,5 +970,50 @@ mod tests {
         assert!(recorded[2][1].contains("x = 1280, y = 316"));
         assert!(recorded[3][1].contains("x = 0, y = 484"));
         assert!(recorded[5][1].contains("hl.dsp.window.pin"));
+    }
+
+    #[test]
+    fn window_geometry_cursor_pos_and_direct_move_work_and_validate() {
+        const CLIENTS_JSON: &str = r#"[{"address": "0x55d1c0a0", "title": "NeoDesk On-Screen Keyboard", "at": [12, 482], "size": [1256, 318], "floating": true}]"#;
+        const CURSOR_JSON: &str = r#"{"x": 640, "y": 510}"#;
+        let (hypr, calls) = recording(vec![("clients", CLIENTS_JSON), ("cursorpos", CURSOR_JSON)]);
+        let geom = hypr.window_geometry_by_title("NeoDesk On-Screen Keyboard").unwrap().unwrap();
+        assert_eq!(
+            geom,
+            WindowGeometry {
+                address: "0x55d1c0a0".to_owned(),
+                x: 12,
+                y: 482,
+                width: 1256,
+                height: 318,
+                floating: true,
+            }
+        );
+        assert_eq!(hypr.cursor_pos(), Ok((640, 510)));
+        assert!(hypr.move_window_by_address("0x55d1c0a0", 40, 460).is_ok());
+        assert!(hypr.move_window_by_address("bad", 0, 0).is_err());
+
+        let recorded = calls.lock().unwrap();
+        assert!(recorded[2][1].contains("hl.dsp.window.move"));
+        assert!(recorded[2][1].contains("x = 40, y = 460"));
+    }
+
+    #[test]
+    fn osk_physical_key_highlight_hook_and_socket2_parser_work() {
+        let (hypr, calls) = recording(vec![]);
+        assert!(hypr.enable_osk_key_highlights().is_ok());
+        assert!(hypr.disable_osk_key_highlights().is_ok());
+        let recorded = calls.lock().unwrap();
+        assert_eq!(recorded[0][0], "eval");
+        assert!(recorded[0][1].contains("input.keyboard.key"));
+        assert!(recorded[0][1].contains("xkb_code - 8"));
+        assert!(recorded[0][1].contains("neodesk-osk-key:"));
+        assert_eq!(recorded[1][0], "eval");
+        assert!(recorded[1][1].contains("__neodesk_osk_keymon:remove()"));
+
+        assert_eq!(parse_osk_key_event("custom>>neodesk-osk-key:30:1\n"), Some((30, true)));
+        assert_eq!(parse_osk_key_event("custom>>neodesk-osk-key:42:0"), Some((42, false)));
+        assert_eq!(parse_osk_key_event("custom>>neodesk-osk-key:30:2"), None);
+        assert_eq!(parse_osk_key_event("activewindow>>foo,bar"), None);
     }
 }
