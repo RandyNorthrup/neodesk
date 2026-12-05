@@ -3762,6 +3762,44 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "flyouts::battery::tests"),
         r"night_light_toggle_persists_enabled_state_and_updates_section",
     ),
+    Drill(
+        "explorer-archive-zip-slip",
+        "File Explorer archive extraction rejects zip-slip path traversal entries before extracting",
+        "crates/neodesk-explorer/src/archive.rs",
+        "            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {\n"
+        '                return Err(format!("refused unsafe path-traversal archive entry: {trimmed}"));\n'
+        "            }",
+        "            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {}",
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "archive::tests"),
+        r"zip_slip_validator_rejects_traversal_and_absolute_paths",
+    ),
+    Drill(
+        "explorer-archive-roundtrip",
+        "File Explorer archive compress & extract round-trip preserves nested files for ZIP and TAR.ZST",
+        "crates/neodesk-explorer/src/archive.rs",
+        '            cmd.args(["--zstd", "-cf"]);',
+        '            cmd.args(["-cf"]);',
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "archive::tests"),
+        r"compress_and_extract_round_trip_for_zip_and_tar_zst",
+    ),
+    Drill(
+        "explorer-quicklook-classify",
+        "File Explorer Quick Look distinguishes images, text files, directories, and binary files",
+        "crates/neodesk-explorer/src/quicklook.rs",
+        "        if IMAGE_EXTS.contains(&ext.as_str()) {\n            return PreviewKind::Image;\n        }",
+        "        if IMAGE_EXTS.contains(&ext.as_str()) {\n            return PreviewKind::Binary;\n        }",
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "quicklook::tests"),
+        r"classify_preview_distinguishes_images_text_dirs_and_binary",
+    ),
+    Drill(
+        "explorer-quicklook-text-cap",
+        "File Explorer Quick Look caps large text previews safely on a UTF-8 boundary and reports truncation",
+        "crates/neodesk-explorer/src/quicklook.rs",
+        "    let truncated = buf.len() > max_bytes;",
+        "    let truncated = false;",
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "quicklook::tests"),
+        r"read_text_preview_caps_size_cleanly_on_utf8_boundary",
+    ),
 ]
 
 

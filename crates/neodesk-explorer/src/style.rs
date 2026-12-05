@@ -74,12 +74,14 @@ const WIN11_DRIVE_BAR_CSS: &str = "\
   --win11-drive-bar-border: #535353;
   --win11-drive-bar-fill: #26A0DA;
   --win11-drive-bar-full: #DA2626;
+  --explorer-quicklook-scrim: rgba(0, 0, 0, 0.52);
 }
 .fluent-light {
   --win11-drive-bar-track: #E6E6E6;
   --win11-drive-bar-border: #BCBCBC;
   --win11-drive-bar-fill: #26A0DA;
   --win11-drive-bar-full: #DA2626;
+  --explorer-quicklook-scrim: rgba(0, 0, 0, 0.28);
 }
 ";
 
