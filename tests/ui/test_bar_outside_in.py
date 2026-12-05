@@ -485,8 +485,14 @@ def near(a: tuple[int, int, int], b: tuple[int, int, int]) -> bool:
 
 def flyout_box(drive: Drive) -> tuple[int, int, int, int] | None:
     """The open flyout's panel on the output (it hangs from the bar: a tooltip keeps a gap), or None."""
-    box = drive.shot().lit_box(FLYOUT_TOP, HEIGHT)
-    return box if box is not None and box[1] == FLYOUT_TOP else None
+    shot = drive.shot()
+    if not any(shot.pixels[FLYOUT_TOP * shot.width * 3 : (FLYOUT_TOP + 1) * shot.width * 3]):
+        return None
+    # Stop at the first blank row below the panel so bottom surfaces (e.g. the dock orb) are not unioned into box[0].
+    bottom = FLYOUT_TOP + 1
+    while bottom < HEIGHT and any(shot.pixels[bottom * shot.width * 3 : (bottom + 1) * shot.width * 3]):
+        bottom += 1
+    return shot.lit_box(FLYOUT_TOP, bottom)
 
 
 def stays_open(drive: Drive) -> bool:
