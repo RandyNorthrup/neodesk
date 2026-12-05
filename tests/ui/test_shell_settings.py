@@ -54,14 +54,16 @@ WRITTEN = (  # the files Settings writes, under the home
 )
 HYPR_SETTINGS = ".config/neodesk/generated/hyprland-settings.lua"
 # Bound by the native process only, not Settings' doing: the screenshot keys (AC-ENV-SCREENSHOT), Super+M
-# (minimise into the dock, AC-DOCK-10), Super+Shift+V (Clipboard History), and Super+Alt+S (Window Snap Zones).
+# (minimise into the dock, AC-DOCK-10), Super+Shift+V (Clipboard History), Super+Alt+S (Window Snap Zones),
+# and Super+Ctrl+K (On-Screen Keyboard).
 NATIVE_KEYS = (
     '("neodesk screenshot ',
     '("SUPER + M", hl.dsp.window.move({ workspace = "special:minimized"',
     '("neodesk clipboard")',
     '("neodesk snap toggle")',
+    '("neodesk keyboard toggle")',
 )
-NATIVE_KEY_COUNT = 7
+NATIVE_KEY_COUNT = 8
 TOOLS = ("wpctl", "pactl", "systemctl", "pkill", "hyprctl", "nmcli")
 MOCKED = (  # (bus name, object path) of the services whose calls are compared
     (NM_BUS, NM_PATH),
@@ -254,10 +256,10 @@ def test_changes_reach_the_same_files_tools_and_services(tmp_path: Path) -> None
     assert len(lua) - files[HYPR_SETTINGS].count("\n") == NATIVE_KEY_COUNT, "the native process's own keys"
     assert files == reference["files"], "the same files, byte for byte"
     tools = dict(native["tools"])  # type: ignore[call-overload]
-    assert tools["hyprctl"][:5] == [["reload"]] * 5, (
-        "at start: the dock's key, screenshot keys, Super+M, Super+Shift+V, and Super+Alt+S"
+    assert tools["hyprctl"][:6] == [["reload"]] * 6, (
+        "at start: the dock's key, screenshot keys, Super+M, Super+Shift+V, Super+Alt+S, and Super+Ctrl+K"
     )
-    tools["hyprctl"] = tools["hyprctl"][4:]
+    tools["hyprctl"] = tools["hyprctl"][5:]
     assert tools == reference["tools"], "the same tools, with the same arguments, in the same order"
     services = {path: [[method, args] for method, args in calls] for path, calls in native["services"].items()}  # type: ignore[attr-defined]
     assert services == reference["services"], "the same calls reached the services"

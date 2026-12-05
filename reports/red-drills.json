@@ -7129,14 +7129,14 @@
       ],
       "expected": "shift_one_shot_and_caps_lock_behave_cleanly",
       "baseline_exit": 0,
-      "mutated_sha256": "4ba26624efda27ec37abaa103ebb5265534fca76c9475f0888a5e8aafa66b2b7",
+      "mutated_sha256": "9442db5b46f88ad2209651c627c66400f387c02812af8c22971b9330abed3e9d",
       "mutated_exit": 101,
       "observed": "shift_one_shot_and_caps_lock_behave_cleanly",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 45.3,
-      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+      "seconds": 318.3,
+      "source_revision": "21f6c8379aec727c5afc48db6270917fb03d47a7+uncommitted"
     },
     "keyboard-sticky-ctrl-latches-and-clears": {
       "name": "keyboard-sticky-ctrl-latches-and-clears",
@@ -7153,14 +7153,14 @@
       ],
       "expected": "sticky_modifiers_latch_and_release_after_key",
       "baseline_exit": 0,
-      "mutated_sha256": "e1acf92226166064c73cf36f898a38b1f52ade8665d81b86fe04dfca79f5cd4e",
+      "mutated_sha256": "2e7cf97343b4042e68d977e0c2db448bf425743a0b450b96a4652f27e739e976",
       "mutated_exit": 101,
       "observed": "sticky_modifiers_latch_and_release_after_key",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 8.5,
-      "source_revision": "564d9333875d2beb7b8162be0c5549b5f3442808+uncommitted"
+      "seconds": 53.4,
+      "source_revision": "21f6c8379aec727c5afc48db6270917fb03d47a7+uncommitted"
     },
     "oauth-pkce-s256-challenge-valid": {
       "name": "oauth-pkce-s256-challenge-valid",
@@ -8042,6 +8042,78 @@
       "ok": true,
       "seconds": 3.2,
       "source_revision": "47b68472f11ec112c45640fc40f6dd9f3df89694+uncommitted"
+    },
+    "keyboard-row-weights": {
+      "name": "keyboard-row-weights",
+      "claim": "every On-Screen Keyboard row across Letters, Symbols, and Fn layers sums to ROW_UNITS",
+      "path": "crates/neodesk-shell/src/keyboard/layout.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "keyboard::layout::tests"
+      ],
+      "expected": "all_rows_across_every_layer_sum_to_row_units",
+      "baseline_exit": 0,
+      "mutated_sha256": "2377204f0e182ea5f38e4e35059dd144370acfbd2df3a4295f1c2a7f411d38d9",
+      "mutated_exit": 101,
+      "observed": "all_rows_across_every_layer_sum_to_row_units",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 54.2,
+      "source_revision": "21f6c8379aec727c5afc48db6270917fb03d47a7+uncommitted"
+    },
+    "keyboard-unicode-emoji-keymap": {
+      "name": "keyboard-unicode-emoji-keymap",
+      "claim": "virtual keyboard encodes multi-codepoint emojis as NUL-terminated XKB Uxxxx keysyms",
+      "path": "crates/neodesk-shell/src/keyboard/virtual_kb.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "keyboard::virtual_kb::tests"
+      ],
+      "expected": "unicode_keymap_encodes_skin_toned_emoji_and_deduplicates",
+      "baseline_exit": 0,
+      "mutated_sha256": "f575a4d15ea34173b0dcf9e148716a1e0a4d2cf7ab1e7255717930911d57b49e",
+      "mutated_exit": 101,
+      "observed": "unicode_keymap_encodes_skin_toned_emoji_and_deduplicates",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 52.1,
+      "source_revision": "21f6c8379aec727c5afc48db6270917fb03d47a7+uncommitted"
+    },
+    "keyboard-bottom-span-and-resize": {
+      "name": "keyboard-bottom-span-and-resize",
+      "claim": "On-Screen Keyboard default geometry spans the full monitor bottom edge",
+      "path": "crates/neodesk-shell/src/keyboard/window.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "keyboard::window::tests"
+      ],
+      "expected": "default_bottom_rect_spans_full_monitor_width_at_bottom_edge",
+      "baseline_exit": 0,
+      "mutated_sha256": "8dd9a9b62c7f22346de034fe505ddc84807a3bd39e2bfcbebea4488a17c8c695",
+      "mutated_exit": 101,
+      "observed": "default_bottom_rect_spans_full_monitor_width_at_bottom_edge",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 51.6,
+      "source_revision": "21f6c8379aec727c5afc48db6270917fb03d47a7+uncommitted"
     }
   }
 }

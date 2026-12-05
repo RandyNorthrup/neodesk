@@ -3855,6 +3855,34 @@ DRILLS = [
         _pytest("tests/unit/test_explorer_packaging.py", "-k", "pure_native_rust"),
         r"FAILED .*test_the_package_is_pure_native_rust_with_no_python_dependencies",
     ),
+    # Production-grade resizable On-Screen Keyboard with 3D Emoji flip card & Super+Ctrl+K.
+    Drill(
+        "keyboard-row-weights",
+        "every On-Screen Keyboard row across Letters, Symbols, and Fn layers sums to ROW_UNITS",
+        "crates/neodesk-shell/src/keyboard/layout.rs",
+        '    sp(57, "Space", "Space", 34, true),',
+        '    sp(57, "Space", "Space", 30, true),',
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::layout::tests"),
+        r"all_rows_across_every_layer_sum_to_row_units",
+    ),
+    Drill(
+        "keyboard-unicode-emoji-keymap",
+        "virtual keyboard encodes multi-codepoint emojis as NUL-terminated XKB Uxxxx keysyms",
+        "crates/neodesk-shell/src/keyboard/virtual_kb.rs",
+        "    let mut bytes = map.into_bytes();\n    bytes.push(0);",
+        "    let bytes = map.into_bytes();",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::virtual_kb::tests"),
+        r"unicode_keymap_encodes_skin_toned_emoji_and_deduplicates",
+    ),
+    Drill(
+        "keyboard-bottom-span-and-resize",
+        "On-Screen Keyboard default geometry spans the full monitor bottom edge",
+        "crates/neodesk-shell/src/keyboard/window.rs",
+        "    let y = mon_y + (mon_h - height).max(0);",
+        "    let y = mon_y;",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::window::tests"),
+        r"default_bottom_rect_spans_full_monitor_width_at_bottom_edge",
+    ),
 ]
 
 

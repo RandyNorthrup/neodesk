@@ -41,7 +41,7 @@ const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window"
 const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggle", "dismiss-all", "clear", "restore"];
 const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "clear", "clear-all", "list"];
 const COLOUR_FORMATS: &[&str] = &["hex", "rgb", "hsl"];
-const KEYBOARD_ACTIONS: &[&str] = &["toggle", "open", "close"];
+const KEYBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "flip", "emoji", "dock"];
 const SNAP_ACTIONS: &[&str] = &[
     "toggle",
     "open",

@@ -441,6 +441,98 @@ impl Hyprland {
             format!("hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = \"address:{address}\" }})");
         self.expect_ok(&["dispatch", &move_cmd], "Hyprland did not move the window")
     }
+
+    /// Register the idempotent Hyprland Lua window rule for NeoDesk's On-Screen Keyboard so it opens as a normal
+    /// floating, resizable, frosted-glass window that never steals keyboard focus from the window being typed into.
+    ///
+    /// # Errors
+    /// Hyprland is unavailable or rejected the Lua rule evaluation.
+    pub fn ensure_osk_window_rule(&self, title: &str) -> Result<(), CompositorError> {
+        let escaped_title = escape_lua_regex(title);
+        let code = format!(
+            "if not _G.__neodesk_osk_rule then \
+             _G.__neodesk_osk_rule = hl.window_rule({{ \
+             name = \"neodesk-keyboard\", \
+             match = {{ title = \"^{escaped_title}$\" }}, \
+             float = true, no_focus = true, no_blur = false, pin = true \
+             }}) end"
+        );
+        self.call(&["eval", &code]).map(|_| ())
+    }
+
+    /// Find the first open Hyprland client matching `title` and return `(address, floating)`.
+    ///
+    /// # Errors
+    /// Hyprland did not answer or returned malformed JSON.
+    pub fn window_state_by_title(&self, title: &str) -> Result<Option<(String, bool)>, CompositorError> {
+        let clients = self.query("clients")?;
+        let Some(list) = clients.as_array() else { return Ok(None) };
+        for client in list {
+            let Some(obj) = client.as_object() else { continue };
+            if obj.get("title").and_then(Value::as_str) != Some(title) {
+                continue;
+            }
+            if let Some(address) = obj.get("address").and_then(Value::as_str).filter(|a| is_address(a)) {
+                let floating = obj.get("floating").and_then(Value::as_bool).unwrap_or(false);
+                return Ok(Some((address.to_owned(), floating)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Move and resize the Hyprland window with exact `title` to logical rect `(x, y, width, height)`.
+    ///
+    /// Returns `Ok(true)` if the window was found and positioned, or `Ok(false)` if not yet mapped.
+    ///
+    /// # Errors
+    /// Invalid size or Hyprland refused the query/dispatch.
+    pub fn position_window_by_title(
+        &self,
+        title: &str,
+        x: i64,
+        y: i64,
+        width: i64,
+        height: i64,
+    ) -> Result<bool, CompositorError> {
+        let Some((address, floating)) = self.window_state_by_title(title)? else {
+            return Ok(false);
+        };
+        self.snap_window(&address, floating, x, y, width, height)?;
+        Ok(true)
+    }
+
+    /// Toggle Hyprland's sticky `pin` state (visible across all workspaces) for the window matching `title`.
+    ///
+    /// Returns `Ok(true)` if the window was found and toggled, or `Ok(false)` if not yet mapped.
+    ///
+    /// # Errors
+    /// Hyprland refused the query or dispatcher call.
+    pub fn toggle_pin_by_title(&self, title: &str) -> Result<bool, CompositorError> {
+        let Some((address, _)) = self.window_state_by_title(title)? else {
+            return Ok(false);
+        };
+        let pin_cmd = format!("hl.dsp.window.pin({{ window = \"address:{address}\" }})");
+        self.expect_ok(&["dispatch", &pin_cmd], "Hyprland did not toggle window pin")?;
+        Ok(true)
+    }
+}
+
+fn escape_lua_regex(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 4);
+    for ch in text.chars() {
+        if matches!(ch, '\\' | '"' | '^' | '$' | '.' | '|' | '?' | '*' | '+' | '(' | ')' | '[' | ']' | '{' | '}') {
+            out.push('\\');
+            if ch == '\\' || ch == '"' {
+                out.push(ch);
+            } else {
+                out.push('\\');
+                out.push(ch);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Hyprland's event when a client asks for a window to be minimised (`minimized>>ADDRESS,1`): an X11 app's own
@@ -549,7 +641,7 @@ mod tests {
         let seen = Arc::clone(&calls);
         let backend = Hyprland::new(Box::new(move |args: &[String]| {
             seen.lock().unwrap().push(args.to_vec());
-            if args.first().map(String::as_str) == Some("dispatch") {
+            if matches!(args.first().map(String::as_str), Some("dispatch" | "eval")) {
                 return Ok("ok".to_owned());
             }
             let asked = args.last().cloned().unwrap_or_default();
@@ -750,5 +842,25 @@ mod tests {
 
         assert!(hypr2.snap_window("bad", false, 0, 0, 100, 100).is_err());
         assert!(hypr2.snap_window(ADDRESS, true, 0, 0, 0, 100).is_err());
+    }
+
+    #[test]
+    fn osk_window_rule_position_and_pin_emit_expected_hyprctl_calls() {
+        const CLIENTS_JSON: &str =
+            r#"[{"address": "0x55d1c0a0", "title": "NeoDesk On-Screen Keyboard", "floating": true}]"#;
+        let (hypr, calls) = recording(vec![("clients", CLIENTS_JSON)]);
+        assert!(hypr.ensure_osk_window_rule("NeoDesk On-Screen Keyboard").is_ok());
+        assert_eq!(hypr.position_window_by_title("NeoDesk On-Screen Keyboard", 0, 484, 1280, 316), Ok(true));
+        assert_eq!(hypr.toggle_pin_by_title("NeoDesk On-Screen Keyboard"), Ok(true));
+
+        let recorded = calls.lock().unwrap();
+        assert_eq!(recorded[0][0], "eval");
+        assert!(recorded[0][1].contains("neodesk-keyboard"));
+        assert!(recorded[0][1].contains("no_focus = true"));
+        assert!(recorded[0][1].contains("float = true"));
+        assert!(recorded[0][1].contains("pin = true"));
+        assert!(recorded[2][1].contains("x = 1280, y = 316"));
+        assert!(recorded[3][1].contains("x = 0, y = 484"));
+        assert!(recorded[5][1].contains("hl.dsp.window.pin"));
     }
 }

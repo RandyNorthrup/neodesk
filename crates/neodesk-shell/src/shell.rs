@@ -110,6 +110,9 @@ pub fn bind_own_keys(hypr: &mut Store, key: &str) {
     if let Err(err) = crate::snap::keys::apply(hypr) {
         glib::g_warning!("neodesk-shell", "could not bind Super+Alt+S (window snap zones) in Hyprland: {err}");
     }
+    if let Err(err) = crate::keyboard::keys::apply(hypr) {
+        glib::g_warning!("neodesk-shell", "could not bind Super+Ctrl+K (on-screen keyboard) in Hyprland: {err}");
+    }
 }
 
 fn text_arg(args: &Map<String, Value>, key: &str) -> String {
@@ -203,6 +206,8 @@ struct Surfaces {
     keyboard: OnceCell<OnScreenKeyboard>,
     /// Visual frosted-glass Window Snap Zones overlay (`Super+Alt+S`, `neodesk snap`).
     snap: SnapZones,
+    /// Shared active monitor tracker for lazily constructed surfaces.
+    outputs: Option<Outputs>,
     /// XDG directories needed when lazily constructing surfaces.
     dirs: XdgDirs,
 }
@@ -320,7 +325,7 @@ impl Shell {
         let hyprland = neodesk_services::compositor::Hyprland::of_session("outputs and fullscreen windows are missed");
         let outputs = hyprland.as_ref().map_or_else(Outputs::follow, |h| Some(Outputs::hyprland(h)));
         let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), outputs.clone(), apps.clone());
-        let snap = SnapZones::new(outputs);
+        let snap = SnapZones::new(outputs.clone());
         set_surface_animations(&launcher, &snap, osd.as_ref(), cfg.appearance.animations == "full");
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
         let sheet = Self::all_apps(dirs, &dock_cell, &apps);
@@ -379,6 +384,7 @@ impl Shell {
             emoji: OnceCell::new(),
             keyboard: OnceCell::new(),
             snap,
+            outputs,
             dirs: dirs.clone(),
         });
         Ok(Self::finish_init(dirs, &cfg.dock.wake_key, surfaces, dock_cell))
@@ -552,6 +558,9 @@ impl Surfaces {
         }
         let full_anim = changed.appearance.animations == "full";
         self.dock.set_reduced_motion(!full_anim); // All applications reads it on opening
+        if let Some(keyboard) = self.keyboard.get() {
+            keyboard.set_reduced_motion(!full_anim);
+        }
         set_surface_animations(&self.launcher, &self.snap, self.osd.as_ref(), full_anim);
         if changed.search != previous.search {
             self.launcher.set_settings(changed.search.clone());
@@ -625,7 +634,10 @@ impl Surfaces {
     }
 
     fn keyboard(&self) -> &OnScreenKeyboard {
-        self.keyboard.get_or_init(OnScreenKeyboard::new)
+        self.keyboard.get_or_init(|| {
+            let reduced_motion = self.applied.borrow().appearance.animations != "full";
+            OnScreenKeyboard::new(&self.dirs, self.outputs.clone(), reduced_motion)
+        })
     }
 
     /// `stats`: the key-to-screen figures, and whether the orb can be seen and how many frames it has drawn.
