@@ -9,6 +9,7 @@
 //! the display and the process ends so systemd starts a fresh one.
 
 mod app;
+mod archive;
 mod boxes;
 mod card_layout;
 mod chooser;
@@ -32,6 +33,7 @@ mod model;
 mod overflow;
 mod portal;
 mod properties;
+mod quicklook;
 mod ring;
 mod selection_rectangle;
 mod services;

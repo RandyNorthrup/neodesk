@@ -935,6 +935,25 @@ impl Tab {
         found
     }
 
+    /// Step the selection by `delta` (`-1` previous, `+1` next), scroll it into view, and return the newly selected item.
+    #[must_use]
+    pub fn step_selection(&self, delta: i32) -> Option<Rc<Item>> {
+        let count = self.model.n_items();
+        if count == 0 {
+            return None;
+        }
+        let current = gtk::BitsetIter::init_first(&self.selection.selection()).map_or(0, |(_, first)| first);
+        let next = if delta < 0 {
+            current.saturating_sub(delta.unsigned_abs())
+        } else {
+            current.saturating_add(u32::try_from(delta).unwrap_or(1)).min(count - 1)
+        };
+        self.selection.unselect_all();
+        self.selection.select_item(next, true);
+        self.scroll_to(next, gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT);
+        self.model.get(next)
+    }
+
     /// Select the items at `uris` (and scroll to the first).
     pub fn select_uris(&self, uris: &[String]) {
         if let Some(first) = self.reselect(uris) {

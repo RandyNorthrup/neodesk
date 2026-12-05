@@ -2068,3 +2068,85 @@ window.explorer switch.explorer-layout-switch > image {
 .explorer-chooser-button {
   min-width: 88px;
 }
+
+/* Spacebar Quick Look frosted preview overlay. */
+.explorer-quicklook-scrim {
+  background: var(--explorer-quicklook-scrim);
+}
+
+.explorer-quicklook-card {
+  background: var(--SolidBackgroundFillColorSecondaryBrush);
+  border: 1px solid var(--SurfaceStrokeColorDefaultBrush);
+  border-radius: var(--OverlayCornerRadius);
+  padding: 16px 20px 14px 20px;
+}
+
+.explorer-quicklook-header {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--DividerStrokeColorDefaultBrush);
+}
+
+.explorer-quicklook-title {
+  color: var(--TextFillColorPrimaryBrush);
+  font-size: var(--SubtitleTextBlockFontSize-scaled);
+  font-weight: 600;
+}
+
+.explorer-quicklook-sub {
+  color: var(--TextFillColorSecondaryBrush);
+  font-size: var(--CaptionTextBlockFontSize-scaled);
+}
+
+.explorer-quicklook-body {
+  background: var(--LayerFillColorDefaultBrush);
+  border: 1px solid var(--CardStrokeColorDefaultBrush);
+  border-radius: var(--ControlCornerRadius);
+  padding: 8px;
+}
+
+.explorer-quicklook-text,
+.explorer-quicklook-text text {
+  background: transparent;
+  color: var(--TextFillColorPrimaryBrush);
+  font-size: var(--BodyTextBlockFontSize-scaled);
+}
+
+.explorer-quicklook-btn,
+.explorer-quicklook-close {
+  border-radius: var(--ControlCornerRadius);
+  min-height: 28px;
+  padding: 2px 10px;
+}
+
+.explorer-quicklook-hint {
+  color: var(--TextFillColorTertiaryBrush);
+  font-size: var(--CaptionTextBlockFontSize-scaled);
+}
+
+/* Dual-Pane Split View secondary pane header & active highlight. */
+.explorer-split-pane {
+  border-left: 1px solid var(--DividerStrokeColorDefaultBrush);
+}
+
+.explorer-split-header {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--DividerStrokeColorDefaultBrush);
+  background: var(--LayerFillColorDefaultBrush);
+}
+
+.explorer-split-pane.explorer-pane-active .explorer-split-header {
+  border-bottom: 2px solid var(--SystemAccentColor);
+}
+
+.explorer-split-path {
+  color: var(--TextFillColorPrimaryBrush);
+  font-size: var(--BodyTextBlockFontSize-scaled);
+  font-weight: 600;
+}
+
+.explorer-split-btn {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: var(--ControlCornerRadius);
+}

@@ -6114,14 +6114,14 @@
       ],
       "expected": "muted_slider_snaps_to_zero_and_keeps_prior_level",
       "baseline_exit": 0,
-      "mutated_sha256": "eac1e23729c528f8b515de50f60a66c06b0524891115c964946a3999c406a45e",
+      "mutated_sha256": "aebf25a93db64961dfa80cac021e031ae6704b3053c9eddc415cdeccdff300d1",
       "mutated_exit": 101,
       "observed": "muted_slider_snaps_to_zero_and_keeps_prior_level",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 264.2,
-      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
+      "seconds": 25.7,
+      "source_revision": "e878d50765119954b3736a6e6c2ab88e3ce829b4+uncommitted"
     },
     "bar-battery-session-actions": {
       "name": "bar-battery-session-actions",
@@ -6138,14 +6138,14 @@
       ],
       "expected": "session_footer_lists_all_four_power_actions",
       "baseline_exit": 0,
-      "mutated_sha256": "ff2c3ed383f0381cfc342d21c51aeaa97d8892f7e011d5c14558857274e56373",
+      "mutated_sha256": "7a700163046067a9bf1475b8f2abd388ed79615ceb1b4b39cca6aa1acab65159",
       "mutated_exit": 101,
       "observed": "session_footer_lists_all_four_power_actions",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 14.4,
-      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
+      "seconds": 12.5,
+      "source_revision": "b6c686543459ca05d708f16fa1a0e0c181866942+uncommitted"
     },
     "bar-wifi-monitor-detection": {
       "name": "bar-wifi-monitor-detection",
@@ -7796,6 +7796,106 @@
       "ok": true,
       "seconds": 14.8,
       "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
+    },
+    "explorer-archive-zip-slip": {
+      "name": "explorer-archive-zip-slip",
+      "claim": "File Explorer archive extraction rejects zip-slip path traversal entries before extracting",
+      "path": "crates/neodesk-explorer/src/archive.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer",
+        "--locked",
+        "--bin",
+        "neodesk-explorer",
+        "archive::tests"
+      ],
+      "expected": "zip_slip_validator_rejects_traversal_and_absolute_paths",
+      "baseline_exit": 0,
+      "mutated_sha256": "3313b17cf2e921d47d4b9fe711d9b3fe3e29527e0c6d77cfe2cbf461d4bbd3d4",
+      "mutated_exit": 101,
+      "observed": "zip_slip_validator_rejects_traversal_and_absolute_paths",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 293.1,
+      "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
+    },
+    "explorer-archive-roundtrip": {
+      "name": "explorer-archive-roundtrip",
+      "claim": "File Explorer archive compress & extract round-trip preserves nested files for ZIP and TAR.ZST",
+      "path": "crates/neodesk-explorer/src/archive.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer",
+        "--locked",
+        "--bin",
+        "neodesk-explorer",
+        "archive::tests"
+      ],
+      "expected": "compress_and_extract_round_trip_for_zip_and_tar_zst",
+      "baseline_exit": 0,
+      "mutated_sha256": "c70207db2fb55f9c6ccb2a493faa4ff624c52df290613660580e579a649070b1",
+      "mutated_exit": 101,
+      "observed": "compress_and_extract_round_trip_for_zip_and_tar_zst",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 285.9,
+      "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
+    },
+    "explorer-quicklook-classify": {
+      "name": "explorer-quicklook-classify",
+      "claim": "File Explorer Quick Look distinguishes images, text files, directories, and binary files",
+      "path": "crates/neodesk-explorer/src/quicklook.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer",
+        "--locked",
+        "--bin",
+        "neodesk-explorer",
+        "quicklook::tests"
+      ],
+      "expected": "classify_preview_distinguishes_images_text_dirs_and_binary",
+      "baseline_exit": 0,
+      "mutated_sha256": "bb714ff4cc6e8c3edd8f79fe2b83b9a917066bbcd33af7b71d244bd91f48cea4",
+      "mutated_exit": 101,
+      "observed": "classify_preview_distinguishes_images_text_dirs_and_binary",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.4,
+      "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
+    },
+    "explorer-quicklook-text-cap": {
+      "name": "explorer-quicklook-text-cap",
+      "claim": "File Explorer Quick Look caps large text previews safely on a UTF-8 boundary and reports truncation",
+      "path": "crates/neodesk-explorer/src/quicklook.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-explorer",
+        "--locked",
+        "--bin",
+        "neodesk-explorer",
+        "quicklook::tests"
+      ],
+      "expected": "read_text_preview_caps_size_cleanly_on_utf8_boundary",
+      "baseline_exit": 0,
+      "mutated_sha256": "bbf6ac4de04b8ff11cca304b1702b960025187c97bffbaed6f2a46d2d3fc4fe8",
+      "mutated_exit": 101,
+      "observed": "read_text_preview_caps_size_cleanly_on_utf8_boundary",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.4,
+      "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
     }
   }
 }

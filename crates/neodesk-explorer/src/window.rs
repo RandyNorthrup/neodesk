@@ -31,6 +31,7 @@ use neodesk_explorer_core::size;
 use neodesk_explorer_core::sorting::SortSettings;
 use neodesk_explorer_core::suggestions;
 
+use crate::archive::{self, ArchiveFormat};
 use crate::chrome::{CommandBar, NavBar, StatusBar, TabButton, TitleBar};
 use crate::dialogs;
 use crate::display;
@@ -41,6 +42,7 @@ use crate::jobs::{self, Purpose, StatusCenter};
 use crate::menu::{self, Opening};
 use crate::mica::Mica;
 use crate::properties;
+use crate::quicklook::QuickLook;
 use crate::services::{Change, Palette, Services};
 use crate::sidebar::{self, Entry, Sidebar};
 use crate::strings;
@@ -63,6 +65,14 @@ struct Open {
     tab: Rc<Tab>,
     button: TabButton,
     home: HomePage,
+}
+
+/// Optional right-hand Dual-Pane Split View pane.
+struct SecondaryPane {
+    container: gtk::Box,
+    tab: Rc<Tab>,
+    path_label: gtk::Label,
+    _home: HomePage,
 }
 
 /// What a window asks the resident process for.
@@ -95,7 +105,11 @@ pub struct Window {
     pane_open: Cell<bool>,
     pane_away: Cell<f64>,
     center: Rc<StatusCenter>,
+    split: gtk::Paned,
     pages: gtk::Stack,
+    secondary: RefCell<Option<SecondaryPane>>,
+    secondary_active: Cell<bool>,
+    quicklook: RefCell<Option<Rc<QuickLook>>>,
     tabs: RefCell<Vec<Open>>,
     current: Cell<usize>,
     /// The tabs closed, last on top (`BaseTabBar.RecentlyClosedTabs`): each entry is reopened at once, a closed tab
@@ -139,18 +153,7 @@ impl Window {
         owner: Weak<dyn Owner>,
         places: Vec<Place>,
     ) -> Rc<Self> {
-        let window = gtk::ApplicationWindow::builder()
-            .application(app)
-            .title(strings::APP_NAME)
-            .default_width(DEFAULT_WIDTH)
-            .default_height(DEFAULT_HEIGHT)
-            .build();
-        window.add_css_class("explorer");
-        window.add_css_class(services.palette.get().class());
-        // GTK draws the frame (rounded corners, resize edges); File Explorer draws the title bar itself.
-        let no_titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        no_titlebar.set_visible(false);
-        window.set_titlebar(Some(&no_titlebar));
+        let window = build_application_window(app, services);
         let titlebar = TitleBar::new();
         let nav = NavBar::new();
         let command = CommandBar::new();
@@ -158,10 +161,11 @@ impl Window {
         let pages = gtk::Stack::new();
         pages.set_vexpand(true);
         pages.set_hexpand(true);
+        let split = build_split_paned(&pages);
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.add_css_class("explorer-content");
         content.append(&command.widget);
-        content.append(&pages);
+        content.append(&split);
         content.append(&status.widget);
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
         paned.set_end_child(Some(&content));
@@ -202,7 +206,11 @@ impl Window {
             pane_open: Cell::new(false),
             pane_away: Cell::new(1.0),
             center,
+            split,
             pages,
+            secondary: RefCell::default(),
+            secondary_active: Cell::new(false),
+            quicklook: RefCell::default(),
             tabs: RefCell::default(),
             current: Cell::new(0),
             closed: RefCell::default(),
@@ -221,6 +229,8 @@ impl Window {
             me: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
+        this.install_quicklook(&overlay);
+        this.install_primary_focus_click();
         this.mica.follow(this.window.upcast_ref());
         ring_for_keys_only(&this.window);
         this.install_sidebar(Sidebar::new(services, &this));
@@ -1556,6 +1566,7 @@ impl Window {
                     (strings::PROPERTIES, "win.properties"),
                 ]);
                 menu.append_section(None, &open_section(item, &place));
+                append_item_superpower_sections(&menu, item, &tab.selected());
                 let pinned = self.services.pins.is_pinned(&item.uri).unwrap_or(false);
                 let favorite = self.services.pins.is_favorite(&item.uri).unwrap_or(false);
                 let pin = match (item.is_dir, pinned, favorite) {
@@ -1594,6 +1605,11 @@ impl Window {
                     item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
                     layout.append_item(&item);
                 }
+                let split_section = gio::Menu::new();
+                let split_item = gio::MenuItem::new(Some("Split pane"), Some("win.toggle-split"));
+                split_item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
+                split_section.append_item(&split_item);
+                layout.append_section(None, &split_section);
                 let view = gio::Menu::new();
                 view.append_item(&submenu(strings::LAYOUT, &icons::name("glyph.viewall"), &layout));
                 view.append_item(&submenu(
@@ -1837,6 +1853,21 @@ impl Window {
                 w.open_items(&tab.selected());
             }
         });
+        self.add_action("quick-look", |w| w.toggle_quicklook());
+        self.add_action("compress-zip", |w| w.compress_selection(ArchiveFormat::Zip));
+        self.add_action("compress-tar-zst", |w| w.compress_selection(ArchiveFormat::TarZst));
+        self.add_action("extract-archive", |w| w.extract_selection());
+        self.add_toggle("toggle-split", false, |w, on| w.set_split_open(on, None));
+        self.add_action("open-in-split", |w| {
+            let folder = w
+                .active_tab()
+                .and_then(|t| t.selected().into_iter().find(|i| i.is_dir))
+                .map(|i| Place::Folder(i.target_uri.as_ref().unwrap_or(&i.uri).clone()));
+            w.set_split_open(true, folder);
+            if let Some(action) = w.actions.lookup_action("toggle-split").and_downcast::<gio::SimpleAction>() {
+                action.set_state(&true.to_variant());
+            }
+        });
         self.add_action("open-new-tab", |w| {
             if let Some(tab) = w.tab() {
                 for item in tab.selected().iter().filter(|i| i.is_dir) {
@@ -2077,6 +2108,31 @@ impl Window {
         }
         self.window.add_controller(first);
         self.window.add_controller(controller);
+        // Spacebar Quick Look capture handler (only when focus is not inside text editing or a button/checkbox).
+        let ql_keys = gtk::EventControllerKey::new();
+        ql_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.me.borrow().clone();
+        ql_keys.connect_key_pressed(move |_, key, _, mods| {
+            let Some(window) = weak.upgrade() else { return glib::Propagation::Proceed };
+            if let Some(ql) = window.quicklook.borrow().as_ref()
+                && ql.is_open()
+                && ql.handle_key(key)
+            {
+                return glib::Propagation::Stop;
+            }
+            let no_mods = !mods.intersects(
+                gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK,
+            );
+            if key == gdk::Key::space
+                && no_mods
+                && !is_text_or_button_focus(&window.window)
+                && window.try_open_quicklook()
+            {
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.window.add_controller(ql_keys);
         // the mouse's back and forward buttons (NAV-03)
         let buttons = gtk::GestureClick::builder().button(0).build();
         let weak = self.me.borrow().clone();
@@ -2322,6 +2378,358 @@ impl Window {
             tab.navigate_selecting(place, select);
         }
     }
+
+    // ── Quick Look, Archives & Dual-Pane Split View ──────────────────────────────────────────────────────────
+
+    fn active_tab(&self) -> Option<Rc<Tab>> {
+        if self.secondary_active.get()
+            && let Some(pane) = self.secondary.borrow().as_ref()
+        {
+            return Some(Rc::clone(&pane.tab));
+        }
+        self.tab()
+    }
+
+    fn install_quicklook(&self, overlay: &gtk::Overlay) {
+        let weak_open = self.me.borrow().clone();
+        let on_open = Rc::new(move |path: &std::path::Path| {
+            if let Some(window) = weak_open.upgrade() {
+                let uri = gio::File::for_path(path).uri().to_string();
+                window.open_file(&uri);
+            }
+        });
+        let weak_step = self.me.borrow().clone();
+        let on_step = Rc::new(move |delta: i32| {
+            let Some(window) = weak_step.upgrade() else { return };
+            let Some(tab) = window.active_tab() else { return };
+            if let Some(item) = tab.step_selection(delta)
+                && let Some(path) = Location::from_uri(&item.uri).path()
+                && let Some(ql) = window.quicklook.borrow().as_ref()
+            {
+                ql.show(&path);
+            }
+        });
+        let ql = QuickLook::new(on_open, on_step);
+        overlay.add_overlay(&ql.root);
+        self.quicklook.replace(Some(ql));
+    }
+
+    fn try_open_quicklook(&self) -> bool {
+        let Some(tab) = self.active_tab() else { return false };
+        let selected = tab.selected();
+        let Some(first) = selected.first() else { return false };
+        let Some(path) = Location::from_uri(&first.uri).path() else { return false };
+        if let Some(ql) = self.quicklook.borrow().as_ref() {
+            ql.show(&path);
+            return true;
+        }
+        false
+    }
+
+    fn toggle_quicklook(&self) {
+        if let Some(ql) = self.quicklook.borrow().as_ref()
+            && ql.is_open()
+        {
+            ql.close();
+            return;
+        }
+        let _ = self.try_open_quicklook();
+    }
+
+    fn compress_selection(&self, format: ArchiveFormat) {
+        let Some(tab) = self.active_tab() else { return };
+        let selected = tab.selected();
+        let sources: Vec<std::path::PathBuf> =
+            selected.iter().filter_map(|i| Location::from_uri(&i.uri).path()).collect();
+        let Some(output_dir) = sources.first().and_then(|p| p.parent()).map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(archive::compress_paths(&sources, &output_dir, format));
+        });
+        let weak = self.me.borrow().clone();
+        let target_tab = Rc::downgrade(&tab);
+        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+            let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
+            if let Some(window) = weak.upgrade() {
+                match result {
+                    Ok(created) => {
+                        if let Some(tab) = target_tab.upgrade() {
+                            let uri = gio::File::for_path(&created).uri().to_string();
+                            tab.refresh();
+                            tab.select_made(&uri);
+                        }
+                        window.services.refresh_drives();
+                        window.refresh_home_drives();
+                    }
+                    Err(err) => {
+                        dialogs::tell(window.window.upcast_ref(), &format!("Compress to {}", format.label()), &err);
+                    }
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn extract_selection(&self) {
+        let Some(tab) = self.active_tab() else { return };
+        let selected = tab.selected();
+        let Some(first) = selected.first() else { return };
+        let Some(archive_path) = Location::from_uri(&first.uri).path() else { return };
+        let Some(dest_dir) = archive_path.parent().map(std::path::Path::to_path_buf) else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(archive::extract_archive(&archive_path, &dest_dir));
+        });
+        let weak = self.me.borrow().clone();
+        let target_tab = Rc::downgrade(&tab);
+        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+            let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
+            if let Some(window) = weak.upgrade() {
+                match result {
+                    Ok(extracted_dir) => {
+                        if let Some(tab) = target_tab.upgrade() {
+                            let uri = gio::File::for_path(&extracted_dir).uri().to_string();
+                            tab.refresh();
+                            tab.select_made(&uri);
+                        }
+                        window.services.refresh_drives();
+                        window.refresh_home_drives();
+                    }
+                    Err(err) => dialogs::tell(window.window.upcast_ref(), "Extract archive", &err),
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn set_split_open(&self, open: bool, place: Option<Place>) {
+        if !open {
+            self.split.set_end_child(None::<&gtk::Widget>);
+            self.secondary.replace(None);
+            self.secondary_active.set(false);
+            if let Some(tab) = self.tab() {
+                tab.focus_view();
+            }
+            return;
+        }
+        let target = place.unwrap_or_else(|| self.tab().map_or(Place::Home, |t| t.place()));
+        if let Some(existing) = self.secondary.borrow().as_ref() {
+            existing.tab.navigate(target);
+            self.set_secondary_active(true);
+            existing.tab.focus_view();
+            return;
+        }
+        let Some(me) = self.me() else { return };
+        let home = HomePage::new();
+        home.rebuild(&self.services, &me);
+        let tab = Tab::new(&self.services, home.widget.upcast_ref());
+
+        let (container, path_label) = build_split_pane(&me, &tab);
+        wire_split_events(&me, &tab);
+
+        self.split.set_end_child(Some(&container));
+        let half = (self.split.width() / 2).max(320);
+        self.split.set_position(half);
+        tab.navigate(target);
+        path_label.set_label(&tab.title());
+        self.secondary.replace(Some(SecondaryPane { container, tab: Rc::clone(&tab), path_label, _home: home }));
+        self.set_secondary_active(true);
+        tab.focus_view();
+    }
+
+    fn install_primary_focus_click(&self) {
+        let pri_click =
+            gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
+        let weak_win = self.me.borrow().clone();
+        pri_click.connect_pressed(move |_, _, _, _| {
+            if let Some(window) = weak_win.upgrade() {
+                window.set_secondary_active(false);
+            }
+        });
+        self.pages.add_controller(pri_click);
+    }
+
+    fn set_secondary_active(&self, active: bool) {
+        self.secondary_active.set(active);
+        if let Some(pane) = self.secondary.borrow().as_ref() {
+            if active {
+                pane.container.add_css_class("explorer-pane-active");
+            } else {
+                pane.container.remove_css_class("explorer-pane-active");
+            }
+        }
+    }
+}
+
+fn build_application_window(app: &gtk::Application, services: &Services) -> gtk::ApplicationWindow {
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(strings::APP_NAME)
+        .default_width(DEFAULT_WIDTH)
+        .default_height(DEFAULT_HEIGHT)
+        .build();
+    window.add_css_class("explorer");
+    window.add_css_class(services.palette.get().class());
+    // GTK draws the frame (rounded corners, resize edges); File Explorer draws the title bar itself.
+    let no_titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    no_titlebar.set_visible(false);
+    window.set_titlebar(Some(&no_titlebar));
+    window
+}
+
+fn build_split_paned(pages: &gtk::Stack) -> gtk::Paned {
+    let split = gtk::Paned::new(gtk::Orientation::Horizontal);
+    split.set_start_child(Some(pages));
+    split.set_resize_start_child(true);
+    split.set_resize_end_child(true);
+    split.set_shrink_start_child(false);
+    split.set_shrink_end_child(false);
+    split.set_vexpand(true);
+    split.set_hexpand(true);
+    split
+}
+
+fn append_item_superpower_sections(menu: &gio::Menu, item: &Item, selected_items: &[Rc<Item>]) {
+    let local_paths: Vec<std::path::PathBuf> =
+        selected_items.iter().filter_map(|i| Location::from_uri(&i.uri).path()).collect();
+    let tools = gio::Menu::new();
+    let mut has_tools = false;
+    if Location::from_uri(&item.uri).path().is_some() {
+        tools.append(Some("Quick Look"), Some("win.quick-look"));
+        has_tools = true;
+    }
+    if item.is_dir && selected_items.len() <= 1 {
+        tools.append(Some("Open in split pane"), Some("win.open-in-split"));
+        has_tools = true;
+    }
+    if local_paths.len() == 1 && archive::is_archive(&local_paths[0]) {
+        tools.append(Some("Extract Here"), Some("win.extract-archive"));
+        has_tools = true;
+    }
+    if has_tools {
+        menu.append_section(None, &tools);
+    }
+    if !local_paths.is_empty() && local_paths.len() == selected_items.len() {
+        let compress = gio::Menu::new();
+        compress.append(Some("Compress to ZIP"), Some("win.compress-zip"));
+        compress.append(Some("Compress to TAR.ZST"), Some("win.compress-tar-zst"));
+        let compress_section = gio::Menu::new();
+        compress_section.append_item(&submenu("Compress", &icons::layered("Actions.Extracting"), &compress));
+        menu.append_section(None, &compress_section);
+    }
+}
+
+fn build_split_pane(me: &Rc<Window>, tab: &Rc<Tab>) -> (gtk::Box, gtk::Label) {
+    let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    container.add_css_class("explorer-split-pane");
+    container.set_hexpand(true);
+    container.set_vexpand(true);
+
+    let header = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).build();
+    header.add_css_class("explorer-split-header");
+    let back_btn = gtk::Button::from_icon_name("go-previous-symbolic");
+    back_btn.add_css_class("explorer-split-btn");
+    back_btn.set_tooltip_text(Some("Back"));
+    let up_btn = gtk::Button::from_icon_name("go-up-symbolic");
+    up_btn.add_css_class("explorer-split-btn");
+    up_btn.set_tooltip_text(Some("Up"));
+    let path_label = gtk::Label::builder()
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(gtk::pango::EllipsizeMode::Middle)
+        .width_chars(1)
+        .build();
+    path_label.add_css_class("explorer-split-path");
+    let close_btn = gtk::Button::from_icon_name("window-close-symbolic");
+    close_btn.add_css_class("explorer-split-btn");
+    close_btn.set_tooltip_text(Some("Close split pane"));
+    close_btn.update_property(&[gtk::accessible::Property::Label("Close split pane")]);
+
+    header.append(&back_btn);
+    header.append(&up_btn);
+    header.append(&path_label);
+    header.append(&close_btn);
+    container.append(&header);
+    container.append(&tab.page);
+
+    let weak_tab = Rc::downgrade(tab);
+    back_btn.connect_clicked(move |_| {
+        if let Some(tab) = weak_tab.upgrade() {
+            tab.go_back(1);
+        }
+    });
+    let weak_tab = Rc::downgrade(tab);
+    up_btn.connect_clicked(move |_| {
+        if let Some(tab) = weak_tab.upgrade() {
+            tab.go_up();
+        }
+    });
+    let weak_win = Rc::downgrade(me);
+    close_btn.connect_clicked(move |_| {
+        if let Some(window) = weak_win.upgrade() {
+            window.set_split_open(false, None);
+            if let Some(action) = window.actions.lookup_action("toggle-split").and_downcast::<gio::SimpleAction>() {
+                action.set_state(&false.to_variant());
+            }
+        }
+    });
+
+    let sec_click = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
+    let weak_win = Rc::downgrade(me);
+    sec_click.connect_pressed(move |_, _, _, _| {
+        if let Some(window) = weak_win.upgrade() {
+            window.set_secondary_active(true);
+        }
+    });
+    container.add_controller(sec_click);
+    (container, path_label)
+}
+
+fn wire_split_events(me: &Rc<Window>, tab: &Rc<Tab>) {
+    let weak_win = Rc::downgrade(me);
+    tab.on_event(move |tab, event| {
+        let Some(window) = weak_win.upgrade() else { return };
+        match event {
+            tab::Event::Moved => {
+                if let Some(pane) = window.secondary.borrow().as_ref() {
+                    pane.path_label.set_label(&tab.title());
+                }
+            }
+            tab::Event::Activated(item) => {
+                if item.is_dir {
+                    tab.navigate(Place::Folder(item.target_uri.as_ref().unwrap_or(&item.uri).clone()));
+                } else {
+                    window.open_file(&item.uri);
+                }
+            }
+            tab::Event::Drop(drop) => window.dropped(&drop),
+            tab::Event::Menu(item, widget, x, y) => {
+                window.set_secondary_active(true);
+                window.item_menu(item.as_deref(), &widget, x, y);
+            }
+            _ => {}
+        }
+    });
+}
+
+/// Whether keyboard focus is currently in a text input, button, or toggle where `Space` has native meaning.
+fn is_text_or_button_focus(window: &gtk::ApplicationWindow) -> bool {
+    let Some(mut cur) = GtkWindowExt::focus(window) else { return false };
+    loop {
+        if cur.is::<gtk::Editable>()
+            || cur.is::<gtk::Text>()
+            || cur.is::<gtk::TextView>()
+            || cur.is::<gtk::Button>()
+            || cur.is::<gtk::CheckButton>()
+            || cur.is::<gtk::Switch>()
+        {
+            return true;
+        }
+        let Some(parent) = cur.parent() else { return false };
+        cur = parent;
+    }
 }
 
 /// A Home widget's toggle: its action, its `[explorer]` key, and whether the options show it.
@@ -2396,6 +2804,9 @@ const KEYS: &[(&str, &str)] = &[
     ("<Control>KP_Subtract", "size-down"),
     ("<Control>h", "show-hidden"),
     ("<Control>b", "toggle-sidebar"),
+    ("<Control><Shift>e", "toggle-split"),
+    ("<Alt><Shift>plus", "toggle-split"),
+    ("<Alt><Shift>equal", "toggle-split"),
     ("<Control>grave", "open-terminal"),
     ("<Control><Alt>t", "toggle-theme"),
     ("<Control>comma", "settings"),
