@@ -382,8 +382,8 @@ DRILLS = [
         "shellcheck",
         "shellcheck rejects an unchecked cd in the PKGBUILD",
         "packaging/arch/PKGBUILD",
-        '\tcd "$pkgname-$pkgver" || exit 1\n\tpython -m build',
-        '\tcd "$pkgname-$pkgver"\n\tpython -m build',
+        '\tcd "$pkgname-$pkgver" || exit 1\n\tCARGO_TARGET_DIR=target cargo build --frozen --release --workspace',
+        '\tcd "$pkgname-$pkgver"\n\tCARGO_TARGET_DIR=target cargo build --frozen --release --workspace',
         _just("lint"),
         r"SC2164",
     ),
@@ -3835,6 +3835,25 @@ DRILLS = [
         "    let half_w = (inner_w / 2).max(MIN_WINDOW_PX);",
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "snap::layout::tests"),
         r"halves_quarters_center_and_maximize_respect_gaps_and_origin",
+    ),
+    # Phase 6B: native CLI --help & pure-Rust Arch package.
+    Drill(
+        "cli-native-help",
+        "neodesk --help and subcommand --help render natively in Rust without Python",
+        "crates/neodesk/src/help.rs",
+        "        None => Some(TOP_LEVEL),",
+        "        None => None,",
+        (CARGO, "test", "-p", "neodesk", "--locked", "--bin", "neodesk", "help::tests"),
+        r"top_level_and_key_subcommands_render_cleanly",
+    ),
+    Drill(
+        "pkgbuild-pure-rust",
+        "the shipped Arch PKGBUILD carries zero Python runtime or wheel build dependencies",
+        "packaging/arch/PKGBUILD",
+        "makedepends=('rust')",
+        "makedepends=('python-build' 'rust')",
+        _pytest("tests/unit/test_explorer_packaging.py", "-k", "pure_native_rust"),
+        r"FAILED .*test_the_package_is_pure_native_rust_with_no_python_dependencies",
     ),
 ]
 

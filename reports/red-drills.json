@@ -356,13 +356,14 @@
       ],
       "expected": "SC2164",
       "baseline_exit": 0,
-      "mutated_sha256": "5fa0539467580e421245d7c83b3d29660eeec57748b7b653734bf4db2cfffc79",
+      "mutated_sha256": "47845e06f5b1ede378c8884904e224d374a95fe983f8efcc30dd76d5a9693232",
       "mutated_exit": 1,
       "observed": "SC2164",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 1.2
+      "seconds": 2.8,
+      "source_revision": "c26c5b6571a709d736c86023b1f8f4992fcc8009"
     },
     "actionlint": {
       "name": "actionlint",
@@ -7992,6 +7993,55 @@
       "ok": true,
       "seconds": 315.9,
       "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
+    },
+    "cli-native-help": {
+      "name": "cli-native-help",
+      "claim": "neodesk --help and subcommand --help render natively in Rust without Python",
+      "path": "crates/neodesk/src/help.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk",
+        "--locked",
+        "--bin",
+        "neodesk",
+        "help::tests"
+      ],
+      "expected": "top_level_and_key_subcommands_render_cleanly",
+      "baseline_exit": 0,
+      "mutated_sha256": "1ea139647b60cf33e9ebd91a249f4bb211b4bc699ec324843a01f6082f70029b",
+      "mutated_exit": 101,
+      "observed": "top_level_and_key_subcommands_render_cleanly",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 83.9,
+      "source_revision": "47b68472f11ec112c45640fc40f6dd9f3df89694+uncommitted"
+    },
+    "pkgbuild-pure-rust": {
+      "name": "pkgbuild-pure-rust",
+      "claim": "the shipped Arch PKGBUILD carries zero Python runtime or wheel build dependencies",
+      "path": "packaging/arch/PKGBUILD",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_explorer_packaging.py",
+        "-k",
+        "pure_native_rust"
+      ],
+      "expected": "FAILED .*test_the_package_is_pure_native_rust_with_no_python_dependencies",
+      "baseline_exit": 0,
+      "mutated_sha256": "d05a981290072a7742457d2631ed28f458e8e6b830c25720984d5ee830aa67e4",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_explorer_packaging.py::test_the_package_is_pure_native_rust_with_no_python_dependencies",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.2,
+      "source_revision": "47b68472f11ec112c45640fc40f6dd9f3df89694+uncommitted"
     }
   }
 }
