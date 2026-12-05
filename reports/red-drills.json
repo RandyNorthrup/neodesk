@@ -6114,14 +6114,14 @@
       ],
       "expected": "muted_slider_snaps_to_zero_and_keeps_prior_level",
       "baseline_exit": 0,
-      "mutated_sha256": "aebf25a93db64961dfa80cac021e031ae6704b3053c9eddc415cdeccdff300d1",
+      "mutated_sha256": "eac1e23729c528f8b515de50f60a66c06b0524891115c964946a3999c406a45e",
       "mutated_exit": 101,
       "observed": "muted_slider_snaps_to_zero_and_keeps_prior_level",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 25.7,
-      "source_revision": "e878d50765119954b3736a6e6c2ab88e3ce829b4+uncommitted"
+      "seconds": 264.2,
+      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
     },
     "bar-battery-session-actions": {
       "name": "bar-battery-session-actions",
@@ -6138,14 +6138,14 @@
       ],
       "expected": "session_footer_lists_all_four_power_actions",
       "baseline_exit": 0,
-      "mutated_sha256": "7a700163046067a9bf1475b8f2abd388ed79615ceb1b4b39cca6aa1acab65159",
+      "mutated_sha256": "ff2c3ed383f0381cfc342d21c51aeaa97d8892f7e011d5c14558857274e56373",
       "mutated_exit": 101,
       "observed": "session_footer_lists_all_four_power_actions",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 12.5,
-      "source_revision": "b6c686543459ca05d708f16fa1a0e0c181866942+uncommitted"
+      "seconds": 14.4,
+      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
     },
     "bar-wifi-monitor-detection": {
       "name": "bar-wifi-monitor-detection",
@@ -7699,6 +7699,102 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 2.6,
+      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
+    },
+    "bar-sound-app-mixer": {
+      "name": "bar-sound-app-mixer",
+      "claim": "the Sound flyout per-app volume mixer collects only Stream/Output/Audio playback streams",
+      "path": "crates/neodesk-bar/src/flyouts/sound.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-bar",
+        "--locked",
+        "--lib",
+        "flyouts::sound::tests"
+      ],
+      "expected": "app_volume_controls_collect_only_playback_streams_sorted_by_name",
+      "baseline_exit": 0,
+      "mutated_sha256": "811cdebd330c038c2f8061ddba6cd9284e2675a04c52eb37c53f3ccbf926bbea",
+      "mutated_exit": 101,
+      "observed": "app_volume_controls_collect_only_playback_streams_sorted_by_name",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.4,
+      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
+    },
+    "bar-sound-now-playing": {
+      "name": "bar-sound-now-playing",
+      "claim": "the Sound flyout Now Playing card marks playback active only when MPRIS2 status is Playing",
+      "path": "crates/neodesk-bar/src/flyouts/sound.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-bar",
+        "--locked",
+        "--lib",
+        "flyouts::sound::tests"
+      ],
+      "expected": "now_playing_formats_badge_title_artist_and_playing_flag",
+      "baseline_exit": 0,
+      "mutated_sha256": "4fe208df8e3d8af46ddfaabfd0703f73cb18599bcc55a7d1752fc5085d23d369",
+      "mutated_exit": 101,
+      "observed": "now_playing_formats_badge_title_artist_and_playing_flag",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.3,
+      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
+    },
+    "bar-power-brightness-sliders": {
+      "name": "bar-power-brightness-sliders",
+      "claim": "the Power flyout display brightness slider enforces a 1% minimum so the screen cannot go black",
+      "path": "crates/neodesk-bar/src/flyouts/battery.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-bar",
+        "--locked",
+        "--lib",
+        "flyouts::battery::tests"
+      ],
+      "expected": "brightness_controls_read_screen_and_keyboard_sysfs_and_skip_missing",
+      "baseline_exit": 0,
+      "mutated_sha256": "84c14e79df685178ba75ac5e26df6d235e7ca392deb158901683c06f657c925e",
+      "mutated_exit": 101,
+      "observed": "brightness_controls_read_screen_and_keyboard_sysfs_and_skip_missing",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 15.0,
+      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
+    },
+    "bar-power-night-light-toggle": {
+      "name": "bar-power-night-light-toggle",
+      "claim": "toggling Night Light in the Power flyout flips and persists night-light.toml",
+      "path": "crates/neodesk-bar/src/flyouts/battery.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-bar",
+        "--locked",
+        "--lib",
+        "flyouts::battery::tests"
+      ],
+      "expected": "night_light_toggle_persists_enabled_state_and_updates_section",
+      "baseline_exit": 0,
+      "mutated_sha256": "f0c96d8353024e12dc1c366c92861421cc05d456241ff2da01fc6f00e0773033",
+      "mutated_exit": 101,
+      "observed": "night_light_toggle_persists_enabled_state_and_updates_section",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 14.8,
       "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
     }
   }

@@ -23,17 +23,21 @@ use crate::{layer, log, theming};
 
 /// Longer names are shortened with an ellipsis.
 pub const NAME_MAX: usize = 28;
-const MAX_LIST_HEIGHT: i32 = 560;
+/// Uniform logical width shared by every bar flyout panel (Clock, Sound, Wi-Fi, Bluetooth, Power, Notifications).
+pub const FLYOUT_WIDTH: i32 = 420;
+const MAX_LIST_HEIGHT: i32 = 460;
 /// Minimum distance from the screen edges.
 const EDGE_GAP: i32 = 8;
+const ROW_SPACING: i32 = 8;
 const METER_BARS: i64 = 4;
 /// Percent per bar.
 const METER_STEP: i64 = 25;
 const METER_BAR_WIDTH: i32 = 4;
 const METER_BAR_BASE: i32 = 4;
 const METER_BAR_RISE: i32 = 3;
-const NAME_WIDTH_CHARS: i32 = 16;
 const CONTROL_VALUE_CHARS: i32 = 5;
+const CONTROL_LABEL_MAX_CHARS: i32 = 12;
+const SLIDER_MIN_WIDTH: i32 = 140;
 const METER_TEXT_CHARS: i32 = 4;
 /// The popup's own key handler (GTK adds others to every window).
 const KEYS_CONTROLLER: &str = "flyout-keys";
@@ -74,19 +78,28 @@ pub struct Column {
     pub content: Content,
     /// Minimum character width reserved so dynamic values (e.g. "Muted") never widen the flyout.
     pub min_chars: Option<i32>,
+    /// Maximum character width before ellipsizing (keeps compact columns inside [`FLYOUT_WIDTH`]).
+    pub max_chars: Option<i32>,
 }
 
 impl Column {
     /// A plain column.
     #[must_use]
     pub const fn plain(key: &'static str) -> Self {
-        Self { key, end: false, dim: false, content: Content::Text, min_chars: None }
+        Self { key, end: false, dim: false, content: Content::Text, min_chars: None, max_chars: None }
     }
 
     /// Reserve a minimum character width for this column.
     #[must_use]
     pub const fn with_min_chars(mut self, chars: i32) -> Self {
         self.min_chars = Some(chars);
+        self
+    }
+
+    /// Ellipsize text beyond `chars` characters.
+    #[must_use]
+    pub const fn with_max_chars(mut self, chars: i32) -> Self {
+        self.max_chars = Some(chars);
         self
     }
 
@@ -215,13 +228,17 @@ pub struct ControlMute {
     pub on_toggle: Rc<dyn Fn(bool)>,
 }
 
-/// A live slider above the list (a volume): its change callback gets each new 0-100 value at once.
+/// A live slider above the list (a volume or brightness): its change callback gets each new value at once.
 #[derive(Clone)]
 pub struct Control {
+    /// Stable identity across live updates (defaults to `label`).
+    pub key: String,
     /// Its name (used for accessibility, tooltips, and optional text label).
     pub label: String,
     /// Whether to display the text label next to the slider (false when an icon button represents it).
     pub show_label: bool,
+    /// Minimum slider value (0 for audio/keyboard, 1 for display brightness).
+    pub min: i64,
     /// Its displayed value (0 while muted).
     pub value: i64,
     /// Told each new value.
@@ -236,7 +253,30 @@ impl Control {
     /// A slider in percent.
     #[must_use]
     pub fn new(label: &str, value: i64, on_change: Rc<dyn Fn(i64)>) -> Self {
-        Self { label: label.to_owned(), show_label: true, value, on_change, suffix: "%".to_owned(), mute: None }
+        Self {
+            key: label.to_owned(),
+            label: label.to_owned(),
+            show_label: true,
+            min: 0,
+            value,
+            on_change,
+            suffix: "%".to_owned(),
+            mute: None,
+        }
+    }
+
+    /// Set a stable identity for dynamic slider lists (such as per-app playback streams).
+    #[must_use]
+    pub fn with_key(mut self, key: &str) -> Self {
+        key.clone_into(&mut self.key);
+        self
+    }
+
+    /// Set the minimum value allowed by the slider.
+    #[must_use]
+    pub const fn with_min(mut self, min: i64) -> Self {
+        self.min = min;
+        self
     }
 
     /// Hide the text label while preserving tooltips and accessible names.
@@ -894,6 +934,12 @@ pub struct MenuSpec {
     pub controls: Vec<Control>,
     /// The sliders' heading.
     pub controls_title: Option<String>,
+    /// Optional dynamic secondary slider group (e.g. per-app audio mixer in Sound).
+    pub extra_controls: Vec<Control>,
+    /// Heading for `extra_controls`.
+    pub extra_controls_title: Option<String>,
+    /// Optional custom widget placed immediately below the header bar (e.g. Now Playing card).
+    pub top_widget: Option<gtk4::Widget>,
     /// Facts above the table.
     pub info: Vec<(String, String)>,
     /// The facts' heading.
@@ -934,6 +980,10 @@ struct MenuInner {
     search: gtk4::SearchEntry,
     sliders: RefCell<Vec<SliderRow>>,
     controls: RefCell<Vec<Rc<RefCell<Control>>>>,
+    extra_controls_box: gtk4::Box,
+    extra_sliders: RefCell<Vec<SliderRow>>,
+    extra_controls: RefCell<Vec<Rc<RefCell<Control>>>>,
+    extra_keys: RefCell<Vec<String>>,
     header_switch: RefCell<Option<gtk4::Switch>>,
     updating_switch: Cell<bool>,
     info_grid: RefCell<Option<gtk4::Grid>>,
@@ -966,6 +1016,10 @@ impl Menu {
             search,
             sliders: RefCell::new(Vec::new()),
             controls: RefCell::new(Vec::new()),
+            extra_controls_box: gtk4::Box::new(gtk4::Orientation::Vertical, 2),
+            extra_sliders: RefCell::new(Vec::new()),
+            extra_controls: RefCell::new(Vec::new()),
+            extra_keys: RefCell::new(Vec::new()),
             header_switch: RefCell::new(None),
             updating_switch: Cell::new(false),
             info_grid: RefCell::new(None),
@@ -1071,37 +1125,39 @@ impl Menu {
 
     /// Update slider values together with their mute states (snapping to 0 when muted and back on unmute).
     pub fn update_controls(&self, states: &[(i64, Option<(bool, i64)>)]) {
-        let controls_held: Vec<Rc<RefCell<Control>>> = self.0.controls.borrow().clone();
-        let sliders = self.0.sliders.borrow().clone();
-        for (((_, slider, value_label, mute_btn), control), (value, mute_state)) in
-            sliders.iter().zip(&controls_held).zip(states)
-        {
-            let mut held_ref = control.borrow_mut();
-            let held = &mut *held_ref;
-            let mut mute_changed = false;
-            if let (Some(mute), Some((muted, restore))) = (held.mute.as_mut(), *mute_state) {
-                if mute.muted != muted {
-                    mute_changed = true;
-                }
-                mute.muted = muted;
-                if restore > 0 {
-                    mute.restore_value = restore;
-                }
-                if let Some(btn) = mute_btn {
-                    apply_mute_visual(btn, &held.label, mute);
-                }
-            }
-            #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
-            let shown = slider.value().round_ties_even() as i64;
-            let suffix = held.suffix.clone();
-            if (!slider.has_focus() || mute_changed) && shown != *value {
-                held.value = *value;
-                drop(held_ref);
-                #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
-                slider.set_value(*value as f64);
-                value_label.set_label(&format!("{value}{suffix}"));
-            }
+        apply_control_states(&self.0.sliders.borrow(), &self.0.controls.borrow(), states);
+    }
+
+    /// Synchronize the dynamic secondary slider group (rebuilding only when the set of keys changes).
+    pub fn sync_extra_controls(&self, title: Option<&str>, controls: &[Control]) {
+        let keys: Vec<String> = controls.iter().map(|c| c.key.clone()).collect();
+        if keys == *self.0.extra_keys.borrow() {
+            let states: Vec<(i64, Option<(bool, i64)>)> =
+                controls.iter().map(|c| (c.value, c.mute.as_ref().map(|m| (m.muted, m.restore_value)))).collect();
+            apply_control_states(&self.0.extra_sliders.borrow(), &self.0.extra_controls.borrow(), &states);
+            return;
         }
+        self.populate_extra_controls(title, controls);
+    }
+
+    fn populate_extra_controls(&self, title: Option<&str>, controls: &[Control]) {
+        let container = &self.0.extra_controls_box;
+        while let Some(child) = container.first_child() {
+            container.remove(&child);
+        }
+        self.0.extra_sliders.borrow_mut().clear();
+        self.0.extra_controls.borrow_mut().clear();
+        self.0.extra_keys.replace(controls.iter().map(|c| c.key.clone()).collect());
+        if controls.is_empty() {
+            container.set_visible(false);
+            return;
+        }
+        Self::section_title(container, title);
+        let (grid, sliders, held) = build_controls_grid(controls);
+        self.0.extra_sliders.replace(sliders);
+        self.0.extra_controls.replace(held);
+        container.append(&grid);
+        container.set_visible(true);
     }
 
     // Cells ---------------------------------------------------------------------------------------------------------
@@ -1116,10 +1172,16 @@ impl Menu {
         let label = gtk4::Label::builder().label(text).xalign(if column.end { 1.0 } else { 0.0 }).build();
         if column.content == Content::Name {
             label.set_ellipsize(pango::EllipsizeMode::End);
-            label.set_max_width_chars(i32::try_from(NAME_MAX).unwrap_or(i32::MAX));
-            label.set_width_chars(NAME_WIDTH_CHARS);
-        } else if let Some(min_chars) = column.min_chars {
-            label.set_width_chars(min_chars);
+            label.set_hexpand(true);
+            label.set_width_chars(1);
+        } else {
+            if let Some(min_chars) = column.min_chars {
+                label.set_width_chars(min_chars);
+            }
+            if let Some(max_chars) = column.max_chars {
+                label.set_ellipsize(pango::EllipsizeMode::End);
+                label.set_max_width_chars(max_chars);
+            }
         }
         if column.dim {
             label.add_css_class("dim");
@@ -1162,13 +1224,16 @@ impl Menu {
     }
 
     fn headers_row(&self, headers: &Cells) -> gtk4::Box {
-        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, ROW_SPACING);
         row.add_css_class("columns");
         row.append(&self.mark_cell("", &[]));
         let columns = self.0.spec.borrow().columns.clone();
         for column in &columns {
             let text = headers.get(column.key).cloned().unwrap_or_default();
             let header = gtk4::Label::builder().label(&text).xalign(if column.end { 1.0 } else { 0.0 }).build();
+            if column.content == Content::Name {
+                header.set_hexpand(true);
+            }
             self.group(column.key, &header);
             row.append(&header);
         }
@@ -1208,10 +1273,18 @@ impl Menu {
     }
 
     fn row(&self, index: usize, section: &Section, item: &Item) -> MenuRow {
-        let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        let line = gtk4::Box::new(gtk4::Orientation::Horizontal, ROW_SPACING);
         line.append(&self.mark_cell(if item.active { "✓" } else { "" }, &["mark"]));
         if let Some(text) = item.cells.get("label") {
-            line.append(&gtk4::Label::builder().label(text).xalign(0.0).build());
+            line.append(
+                &gtk4::Label::builder()
+                    .label(text)
+                    .xalign(0.0)
+                    .hexpand(true)
+                    .ellipsize(pango::EllipsizeMode::End)
+                    .width_chars(1)
+                    .build(),
+            );
         } else {
             let columns = self.0.spec.borrow().columns.clone();
             for column in &columns {
@@ -1338,7 +1411,7 @@ impl Menu {
         let scroller = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
             .propagate_natural_height(true)
-            .propagate_natural_width(true)
+            .propagate_natural_width(false)
             .max_content_height(MAX_LIST_HEIGHT)
             .build();
         scroller.set_child(Some(&self.0.listbox));
@@ -1346,6 +1419,7 @@ impl Menu {
         heading.add_css_class("title");
         let panel = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
         panel.add_css_class("panel");
+        panel.set_width_request(FLYOUT_WIDTH);
         if spec.header_toggle.is_some() || spec.settings_page.is_some() {
             let bar = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).build();
             bar.add_css_class("header-bar");
@@ -1380,12 +1454,17 @@ impl Menu {
         } else {
             panel.append(&heading);
         }
+        if let Some(top) = &spec.top_widget {
+            panel.append(top);
+        }
         if !spec.info.is_empty() {
             self.info(&panel, spec.info_title.as_deref());
         }
         if !spec.controls.is_empty() {
             self.controls(&panel, &spec);
         }
+        self.populate_extra_controls(spec.extra_controls_title.as_deref(), &spec.extra_controls);
+        panel.append(&self.0.extra_controls_box);
         if spec.searchable {
             panel.append(&self.0.search);
         }
@@ -1448,7 +1527,7 @@ impl Menu {
 
     fn info(&self, panel: &gtk4::Box, title: Option<&str>) {
         Self::section_title(panel, title);
-        let grid = gtk4::Grid::builder().column_spacing(24).row_spacing(4).build();
+        let grid = gtk4::Grid::builder().column_spacing(16).row_spacing(4).build();
         grid.add_css_class("info");
         self.fill_info(&grid);
         grid.set_margin_bottom(4);
@@ -1465,7 +1544,14 @@ impl Menu {
             let row = i32::try_from(index).unwrap_or(i32::MAX);
             let key_label = gtk4::Label::builder().label(key).xalign(0.0).build();
             key_label.add_css_class("info-label");
-            let value_label = gtk4::Label::builder().label(value).xalign(0.0).build();
+            let value_label = gtk4::Label::builder()
+                .label(value)
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(pango::EllipsizeMode::End)
+                .width_chars(1)
+                .max_width_chars(34)
+                .build();
             value_label.add_css_class("info-value");
             grid.attach(&key_label, 0, row, 1, 1);
             grid.attach(&value_label, 1, row, 1, 1);
@@ -1474,90 +1560,141 @@ impl Menu {
 
     fn controls(&self, panel: &gtk4::Box, spec: &MenuSpec) {
         Self::section_title(panel, spec.controls_title.as_deref());
-        let grid = gtk4::Grid::builder().column_spacing(10).row_spacing(2).build();
-        let has_mute = spec.controls.iter().any(|c| c.mute.is_some());
-        let has_labels = spec.controls.iter().any(|c| c.show_label);
-        for (index, control) in spec.controls.iter().enumerate() {
-            let row = i32::try_from(index).unwrap_or(i32::MAX);
-            let name_label = control.show_label.then(|| {
-                let lbl = gtk4::Label::builder().label(&control.label).xalign(0.0).build();
-                lbl.add_css_class("control-label");
-                lbl
-            });
-            let value_label = gtk4::Label::builder()
-                .label(format!("{}{}", control.value, control.suffix))
-                .xalign(1.0)
-                .width_chars(CONTROL_VALUE_CHARS)
-                .max_width_chars(CONTROL_VALUE_CHARS)
-                .build();
-            value_label.add_css_class("control-value");
-            let slider = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
-            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
-            slider.set_value(control.value as f64);
-            slider.set_draw_value(false);
-            slider.set_hexpand(true);
-            slider.set_size_request(180, -1);
-            slider.set_tooltip_text(Some(&control.label));
-            slider.add_css_class("control");
-            slider.update_property(&[gtk4::accessible::Property::Label(&control.label)]);
-            let held = Rc::new(RefCell::new(control.clone()));
-            let mute_button =
-                control.mute.as_ref().map(|mute| build_mute_button(&control.label, mute, &held, &slider, &value_label));
-            let (moved, shown, mbtn) = (Rc::clone(&held), value_label.clone(), mute_button.clone());
-            slider.connect_value_changed(move |slider| {
-                #[allow(clippy::cast_possible_truncation)]
-                // rounded on purpose, as the Python did
-                let value = slider.value().round_ties_even() as i64;
-                let (on_change, suffix, unmute) = {
-                    let mut ctrl_ref = moved.borrow_mut();
-                    let ctrl = &mut *ctrl_ref;
-                    if value == ctrl.value {
-                        return; // set by update() or mute snap, not by the person dragging
-                    }
-                    ctrl.value = value;
-                    let mut unmute = None;
-                    if let Some(m) = ctrl.mute.as_mut() {
-                        if value > 0 {
-                            m.restore_value = value;
-                        }
-                        if m.muted && value > 0 {
-                            m.muted = false;
-                            if let Some(btn) = &mbtn {
-                                apply_mute_visual(btn, &ctrl.label, m);
-                            }
-                            unmute = Some(Rc::clone(&m.on_toggle));
-                        }
-                    }
-                    (Rc::clone(&ctrl.on_change), ctrl.suffix.clone(), unmute)
-                };
-                shown.set_label(&format!("{value}{suffix}"));
-                if let Some(unmute) = unmute {
-                    unmute(false);
-                }
-                on_change(value);
-            });
-            let mut col = 0;
-            if has_labels {
-                if let Some(lbl) = &name_label {
-                    grid.attach(lbl, col, row, 1, 1);
-                }
-                col += 1;
-            }
-            if has_mute {
-                if let Some(btn) = &mute_button {
-                    grid.attach(btn, col, row, 1, 1);
-                }
-                col += 1;
-            }
-            grid.attach(&slider, col, row, 1, 1);
-            grid.attach(&value_label, col + 1, row, 1, 1);
-            self.0.sliders.borrow_mut().push((control.clone(), slider, value_label, mute_button));
-            self.0.controls.borrow_mut().push(held);
-        }
-        grid.add_css_class("control");
-        grid.set_margin_bottom(8);
+        let (grid, sliders, held) = build_controls_grid(&spec.controls);
+        self.0.sliders.replace(sliders);
+        self.0.controls.replace(held);
         panel.append(&grid);
     }
+}
+
+fn apply_control_states(
+    sliders: &[SliderRow],
+    controls_held: &[Rc<RefCell<Control>>],
+    states: &[(i64, Option<(bool, i64)>)],
+) {
+    for (((_, slider, value_label, mute_btn), control), (value, mute_state)) in
+        sliders.iter().zip(controls_held).zip(states)
+    {
+        let mut held_ref = control.borrow_mut();
+        let held = &mut *held_ref;
+        let mut mute_changed = false;
+        if let (Some(mute), Some((muted, restore))) = (held.mute.as_mut(), *mute_state) {
+            if mute.muted != muted {
+                mute_changed = true;
+            }
+            mute.muted = muted;
+            if restore > 0 {
+                mute.restore_value = restore;
+            }
+            if let Some(btn) = mute_btn {
+                apply_mute_visual(btn, &held.label, mute);
+            }
+        }
+        #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
+        let shown = slider.value().round_ties_even() as i64;
+        let suffix = held.suffix.clone();
+        if (!slider.has_focus() || mute_changed) && shown != *value {
+            held.value = *value;
+            drop(held_ref);
+            #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
+            slider.set_value(*value as f64);
+            value_label.set_label(&format!("{value}{suffix}"));
+        }
+    }
+}
+
+fn build_controls_grid(controls: &[Control]) -> (gtk4::Grid, Vec<SliderRow>, Vec<Rc<RefCell<Control>>>) {
+    let grid = gtk4::Grid::builder().column_spacing(8).row_spacing(2).build();
+    let has_mute = controls.iter().any(|c| c.mute.is_some());
+    let has_labels = controls.iter().any(|c| c.show_label);
+    let mut sliders = Vec::new();
+    let mut held_list = Vec::new();
+    for (index, control) in controls.iter().enumerate() {
+        let row = i32::try_from(index).unwrap_or(i32::MAX);
+        let name_label = control.show_label.then(|| {
+            let lbl = gtk4::Label::builder()
+                .label(&control.label)
+                .xalign(0.0)
+                .ellipsize(pango::EllipsizeMode::End)
+                .max_width_chars(CONTROL_LABEL_MAX_CHARS)
+                .build();
+            lbl.add_css_class("control-label");
+            lbl
+        });
+        let value_label = gtk4::Label::builder()
+            .label(format!("{}{}", control.value, control.suffix))
+            .xalign(1.0)
+            .width_chars(CONTROL_VALUE_CHARS)
+            .max_width_chars(CONTROL_VALUE_CHARS)
+            .build();
+        value_label.add_css_class("control-value");
+        #[allow(clippy::cast_precision_loss)] // 0..=100 is exact in f64
+        let slider = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, control.min as f64, 100.0, 1.0);
+        #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
+        slider.set_value(control.value as f64);
+        slider.set_draw_value(false);
+        slider.set_hexpand(true);
+        slider.set_size_request(SLIDER_MIN_WIDTH, -1);
+        slider.set_tooltip_text(Some(&control.label));
+        slider.add_css_class("control");
+        slider.update_property(&[gtk4::accessible::Property::Label(&control.label)]);
+        let held = Rc::new(RefCell::new(control.clone()));
+        let mute_button =
+            control.mute.as_ref().map(|mute| build_mute_button(&control.label, mute, &held, &slider, &value_label));
+        let (moved, shown, mbtn) = (Rc::clone(&held), value_label.clone(), mute_button.clone());
+        slider.connect_value_changed(move |slider| {
+            #[allow(clippy::cast_possible_truncation)]
+            // rounded on purpose, as the Python did
+            let value = slider.value().round_ties_even() as i64;
+            let (on_change, suffix, unmute) = {
+                let mut ctrl_ref = moved.borrow_mut();
+                let ctrl = &mut *ctrl_ref;
+                if value == ctrl.value {
+                    return; // set by update() or mute snap, not by the person dragging
+                }
+                ctrl.value = value;
+                let mut unmute = None;
+                if let Some(m) = ctrl.mute.as_mut() {
+                    if value > 0 {
+                        m.restore_value = value;
+                    }
+                    if m.muted && value > 0 {
+                        m.muted = false;
+                        if let Some(btn) = &mbtn {
+                            apply_mute_visual(btn, &ctrl.label, m);
+                        }
+                        unmute = Some(Rc::clone(&m.on_toggle));
+                    }
+                }
+                (Rc::clone(&ctrl.on_change), ctrl.suffix.clone(), unmute)
+            };
+            shown.set_label(&format!("{value}{suffix}"));
+            if let Some(unmute) = unmute {
+                unmute(false);
+            }
+            on_change(value);
+        });
+        let mut col = 0;
+        if has_labels {
+            if let Some(lbl) = &name_label {
+                grid.attach(lbl, col, row, 1, 1);
+            }
+            col += 1;
+        }
+        if has_mute {
+            if let Some(btn) = &mute_button {
+                grid.attach(btn, col, row, 1, 1);
+            }
+            col += 1;
+        }
+        grid.attach(&slider, col, row, 1, 1);
+        grid.attach(&value_label, col + 1, row, 1, 1);
+        sliders.push((control.clone(), slider, value_label, mute_button));
+        held_list.push(held);
+    }
+    grid.add_css_class("control");
+    grid.set_margin_bottom(8);
+    (grid, sliders, held_list)
 }
 
 fn build_mute_button(

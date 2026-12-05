@@ -17,8 +17,9 @@ pub const NAME: &str = "notifications-menu";
 const TITLE: &str = "Notifications";
 const PLACEHOLDER: &str = "Filter notifications…";
 /// Table columns: app name, summary/detail, relative age.
-pub const COLUMNS: [Column; 3] = [Column::name("app"), Column::dim("summary"), Column::dim_end("age")];
-const DETAIL_MAX: usize = 54;
+pub const COLUMNS: [Column; 3] =
+    [Column::name("app"), Column::dim("summary").with_max_chars(24), Column::dim_end("age")];
+const DETAIL_MAX: usize = 34;
 
 fn now_unix_s() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)

@@ -82,27 +82,26 @@ ZONES = ("Africa/Nairobi", "Asia/Kathmandu", "Asia/Kolkata", "Asia/Tokyo", "Etc/
 CLOCK_ITEM = (560, 150)
 
 
-def _out(device: tuple[str, str, str], volume: int, status: str = "", *, active: bool = False) -> Row:
-    kind, name, detail = device
+def _out(name: str, detail: str, volume: int, *, active: bool = False) -> Row:
     return Row(
-        {"type": kind, "name": name, "detail": detail, "volume": f"{volume}%", "status": status},
+        {"name": name, "detail": detail, "volume": f"{volume}%"},
         active=active,
         meters={"volume": volume},
     )
 
 
-def _wifi(name: str, security: str, band: str, signal: int, *, active: bool = False) -> Row:
-    cells = {"type": "Wi-Fi", "name": name, "detail": security, "band": band, "signal": f"{signal}%"}
+def _wifi(name: str, detail: str, signal: int, *, active: bool = False) -> Row:
+    cells = {"name": name, "detail": detail, "signal": f"{signal}%"}
     return Row(cells, active=active, meters={"signal": signal})
 
 
-def _profile(kind: str, name: str, detail: str, *, connected: bool = False) -> Row:
-    cells = {"type": kind, "name": name, "detail": detail, "band": "", "signal": "Connected" if connected else ""}
+def _profile(name: str, detail: str, *, connected: bool = False) -> Row:
+    cells = {"name": name, "detail": detail, "signal": "Connected" if connected else ""}
     return Row(cells, active=connected)
 
 
-def _device(kind: str, name: str, battery: int | None, status: str, *, active: bool = False) -> Row:
-    cells = {"type": kind, "name": name, "battery": f"{battery}%" if battery is not None else "", "status": status}
+def _device(name: str, battery: int | None, status: str, *, active: bool = False) -> Row:
+    cells = {"name": name, "battery": f"{battery}%" if battery is not None else "", "status": status}
     return Row(cells, active=active, meters={"battery": battery})
 
 
@@ -114,14 +113,6 @@ def _choice(name: str, detail: str, status: str = "", *, active: bool = False) -
     return Row({"name": name, "detail": detail, "status": status}, active=active)
 
 
-OUT_HEADERS = {"type": "Type", "name": "Output", "detail": "Detail", "volume": "Volume", "status": ""}
-IN_HEADERS = {"type": "Type", "name": "Input", "detail": "Detail", "volume": "Level", "status": ""}
-NETWORK_HEADERS = {"type": "Type", "name": "Network", "detail": "Security", "band": "Band", "signal": "Signal"}
-VPN_HEADERS = {"type": "Type", "name": "Profile", "detail": "Protocol", "band": "", "signal": "Status"}
-WIRED_HEADERS = {"type": "Type", "name": "Profile", "detail": "", "band": "", "signal": "Status"}
-BT_HEADERS = {"type": "Type", "name": "Device", "battery": "Battery", "status": "Status"}
-BT_PLAIN = {"type": "Type", "name": "Device", "battery": "", "status": ""}
-
 SOUND = MenuState(
     "sound",
     "sound",
@@ -130,15 +121,14 @@ SOUND = MenuState(
     (
         Part(
             "OUTPUT",
-            OUT_HEADERS,
+            None,
             (
-                _out(("Speakers", "MacBook speakers", ""), 40, active=True),
-                _out(("Bluetooth", "Randy's WH-1000XM5 Wireless Noise Cancelling Headphones", "AAC"), 65),
-                _out(("Headphone jack", "MacBook headphone jack", ""), 100),
+                _out("MacBook speakers", "Speakers", 40, active=True),
+                _out("Randy's WH-1000XM5 Wireless Noise Cancelling Headphones", "AAC", 65),
+                _out("MacBook headphone jack", "Headphone jack", 100),
             ),
         ),
-        Part("INPUT", IN_HEADERS, (_out(("Microphone", "MacBook microphone", ""), 75, active=True),)),
-        Part("ACTIONS", None, (_label("Mute output"), _label("Mute microphone"))),
+        Part("INPUT", None, (_out("MacBook microphone", "Microphone", 75, active=True),)),
     ),
     item=(1010, 70),
     controls=(("Output", 40), ("Microphone", 75)),
@@ -152,14 +142,13 @@ SOUND_MUTED = MenuState(
     (
         Part(
             "OUTPUT",
-            OUT_HEADERS,
+            None,
             (
-                _out(("Speakers", "MacBook speakers", ""), 0, "Muted", active=True),
-                _out(("USB", "Scarlett 2i2", ""), 55),
+                _out("MacBook speakers", "Muted", 0, active=True),
+                _out("Scarlett 2i2", "USB", 55),
             ),
         ),
         Part("INPUT", None, (_label("No microphones found", chooses=False),)),
-        Part("ACTIONS", None, (_label("Unmute output"),)),
     ),
     item=(1010, 70),
     controls=(("Output", 0),),
@@ -173,30 +162,27 @@ NETWORK = MenuState(
     (
         Part(
             "WI-FI NETWORKS",
-            NETWORK_HEADERS,
+            None,
             (
-                _wifi("Northrup Home", "WPA2", "5 GHz", 92, active=True),
-                _wifi("Northrup Home 2.4", "WPA2", "2.4 GHz", 70),
-                _wifi("Harbour Coffee Free Guest Wi-Fi Extended", "Open", "2.4 GHz", 38),
-                _wifi("(hidden network)", "WPA3", "6 GHz", 12),
+                _wifi("Northrup Home", "5 GHz \u00b7 WPA2", 92, active=True),
+                _wifi("Northrup Home 2.4", "2.4 GHz \u00b7 WPA2", 70),
+                _wifi("Harbour Coffee Free Guest Wi-Fi Extended", "2.4 GHz \u00b7 Open", 38),
+                _wifi("(hidden network)", "6 GHz \u00b7 WPA3", 12),
             ),
         ),
         Part(
             "VPN",
-            VPN_HEADERS,
-            (_profile("VPN", "Work VPN", "L2TP", connected=True), _profile("WireGuard", "Home tunnel", "WireGuard")),
+            None,
+            (_profile("Work VPN", "L2TP", connected=True), _profile("Home tunnel", "WireGuard")),
         ),
         Part(
             "ACTIONS",
             None,
             (
                 _label("Rescan Wi-Fi networks"),
-                _label("Open Wi-Fi login page (hotel, airport, café)"),
+                _label("Connect to hidden network\u2026"),
+                _label("Open Wi-Fi login page (hotel, airport, caf\u00e9)"),
                 _label("Show current Wi-Fi password"),
-                _label("Saved connections…"),
-                _label("Network settings: edit, add or import VPN…"),
-                _label("Forget a saved connection…"),
-                _label("Turn Wi-Fi off"),
             ),
         ),
     ),
@@ -209,22 +195,16 @@ NETWORK_OFF = MenuState(
     "Search Wi-Fi & VPN",
     (
         Part("WI-FI NETWORKS", None, (_label("No networks found (Wi-Fi off or out of range)", chooses=False),)),
-        Part("VPN", None, (_label("No VPN profiles yet: add or import one…"),)),
-        Part("WIRED", WIRED_HEADERS, (_profile("Ethernet", "Wired connection 1", "", connected=True),)),
+        Part("VPN", None, (_label("No VPN profiles yet: add or import one\u2026"),)),
+        Part("WIRED", None, (_profile("Wired connection 1", "Ethernet", connected=True),)),
         Part(
             "ACTIONS",
             None,
-            (
-                _label("Turn Wi-Fi on"),
-                _label("Open Wi-Fi login page (hotel, airport, café)"),
-                _label("Saved connections…"),
-                _label("Network settings: edit, add or import VPN…"),
-                _label("Forget a saved connection…"),
-            ),
+            (_label("Open Wi-Fi login page (hotel, airport, caf\u00e9)"),),
         ),
     ),
     item=(900, 110),
-    focus_row=4,
+    focus_row=2,
 )
 BLUETOOTH = MenuState(
     "bluetooth",
@@ -234,24 +214,19 @@ BLUETOOTH = MenuState(
     (
         Part(
             "MY DEVICES",
-            BT_HEADERS,
+            None,
             (
-                _device("Headphones", "Randy's Headphones", 80, "Connected", active=True),
-                _device("Mouse", "MX Master 3", None, "Not connected"),
+                _device("Randy's Headphones", 80, "Connected", active=True),
+                _device("MX Master 3", None, "Not connected"),
             ),
         ),
         Part(
             "AVAILABLE DEVICES",
-            BT_PLAIN,
-            (
-                _device("Speaker", "Desk Speaker", None, "Pair"),
-                _device("Device", "JBL Flip 6 Portable Waterproof Speaker Two", None, "Pair"),
-            ),
-        ),
-        Part(
-            "ACTIONS",
             None,
-            (_label("Turn Bluetooth off"), _label("Forget a device…"), _label("Bluetooth settings (bluetui)…")),
+            (
+                _device("Desk Speaker", None, "Pair"),
+                _device("JBL Flip 6 Portable Waterproof Speaker Two", None, "Pair"),
+            ),
         ),
     ),
     item=(820, 70),
@@ -265,7 +240,6 @@ BLUETOOTH_OFF = MenuState(
     (
         Part("MY DEVICES", None, (_label("No paired devices yet", chooses=False),)),
         Part("AVAILABLE DEVICES", None, (_label("Bluetooth is off", chooses=False),)),
-        Part("ACTIONS", None, (_label("Turn Bluetooth on"), _label("Bluetooth settings (bluetui)…"))),
     ),
     item=(820, 70),
 )
@@ -277,10 +251,10 @@ BLUETOOTH_FORGET = MenuState(
     (
         Part(
             "PAIRED DEVICES",
-            BT_PLAIN,
+            None,
             (
-                _device("Mouse", "MX Master 3", None, "Forget"),
-                _device("Headphones", "Randy's Headphones", None, "Forget"),
+                _device("MX Master 3", None, "Forget"),
+                _device("Randy's Headphones", None, "Forget"),
             ),
         ),
     ),
@@ -296,9 +270,9 @@ BATTERY = MenuState(
             "POWER MODE",
             None,
             (
-                _choice("Power saver", "Longer battery life, slower"),
+                _choice("Power saver", "Longer battery life"),
                 _choice("Balanced", "Everyday use", active=True),
-                _choice("Performance", "Fastest, uses more power"),
+                _choice("Performance", "Maximum speed"),
             ),
         ),
         Part(
@@ -306,14 +280,21 @@ BATTERY = MenuState(
             None,
             (
                 _choice("Off", "Sleeps as usual", active=True),
-                _choice("For 1 hour", "No sleep or idle lock"),
-                _choice("For 2 hours", "No sleep or idle lock"),
-                _choice("Until I turn it off", "No sleep or idle lock"),
-                _choice("Also with the lid closed", "Runs warm: not in a bag", "off"),
+                _choice("For 1 hour", "No sleep or lock"),
+                _choice("For 2 hours", "No sleep or lock"),
+                _choice("Until I turn it off", "No sleep or lock"),
+                _choice("Also with the lid closed", "Runs warm", "off"),
             ),
+        ),
+        Part(
+            "DISPLAY",
+            None,
+            (_choice("Night light", "Standard colour", "off"),),
         ),
     ),
     item=(1180, 100),
+    controls=(("Display", 70), ("Keyboard", 40)),
+    controls_title="BRIGHTNESS",
     info=(
         ("Charge", "80%"),
         ("Status", "On battery, 3 h 12 min left"),
@@ -339,11 +320,16 @@ BATTERY_AWAKE = MenuState(
             None,
             (
                 _choice("Off", "Sleeps as usual"),
-                _choice("For 1 hour", "No sleep or idle lock"),
-                _choice("For 2 hours", "No sleep or idle lock", "until 1:15 PM", active=True),
-                _choice("Until I turn it off", "No sleep or idle lock"),
-                _choice("Also with the lid closed", "Runs warm: not in a bag", "on", active=True),
+                _choice("For 1 hour", "No sleep or lock"),
+                _choice("For 2 hours", "No sleep or lock", "until 1:15 PM", active=True),
+                _choice("Until I turn it off", "No sleep or lock"),
+                _choice("Also with the lid closed", "Runs warm", "on", active=True),
             ),
+        ),
+        Part(
+            "DISPLAY",
+            None,
+            (_choice("Night light", "Warm 4000 K", "on", active=True),),
         ),
     ),
     item=(1180, 100),

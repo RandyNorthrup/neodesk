@@ -12,14 +12,19 @@
 
 use std::cell::Cell;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use zbus::zvariant::{OwnedValue, Value};
 
-use super::frame::{Action, Anchor, Column, FooterAction, FooterIcon, Item, Menu, MenuSpec, Section, cells, label};
+use super::frame::{
+    Action, Anchor, Column, Control, FooterAction, FooterIcon, Item, Menu, MenuSpec, Section, cells, label,
+};
 use crate::dbus::{self, Props};
+use crate::log;
+use neodesk_services::backlight::{Backlight, KEYBOARD_LIGHT, LEDS, SCREENS, SystemBus};
 use neodesk_services::keep_awake::{self, KeepAwake};
+use neodesk_services::night_light::{CONFIG_FILE as NIGHT_LIGHT_FILE, NightLightConfig};
 use neodesk_services::power_actions::{self, Action as SessionAction};
 
 use crate::power::Power;
@@ -30,14 +35,15 @@ const TITLE: &str = "Power";
 const SUPPLIES: &str = "/sys/class/power_supply";
 const BATTERY: &str = "/sys/class/power_supply/BAT0";
 const PROFILES: [(&str, &str, &str); 3] = [
-    ("power-saver", "Power saver", "Longer battery life, slower"),
+    ("power-saver", "Power saver", "Longer battery life"),
     ("balanced", "Balanced", "Everyday use"),
-    ("performance", "Performance", "Fastest, uses more power"),
+    ("performance", "Performance", "Maximum speed"),
 ];
 const DURATIONS: [(Option<i64>, &str); 3] =
     [(Some(3600), "For 1 hour"), (Some(7200), "For 2 hours"), (None, "Until I turn it off")];
-/// The table's columns.
-pub const COLUMNS: [Column; 3] = [Column::name("name"), Column::dim("detail"), Column::dim("status")];
+/// The table's columns (compact 3-column layout matching the 400 px uniform flyout width).
+pub const COLUMNS: [Column; 3] =
+    [Column::name("name"), Column::dim("detail").with_max_chars(20), Column::dim_end("status")];
 const UPOWER_CHARGING: i64 = 1;
 const UPOWER_DISCHARGING: i64 = 2;
 const UPOWER_FULL: i64 = 4;
@@ -220,7 +226,7 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         });
         let key = format!("awake-{}", seconds.map_or_else(|| "None".to_owned(), |s| s.to_string()));
         keep.items.push(
-            Item::new(cells(&[("name", name), ("detail", "No sleep or idle lock"), ("status", &status)]), Some(action))
+            Item::new(cells(&[("name", name), ("detail", "No sleep or lock"), ("status", &status)]), Some(action))
                 .active(active)
                 .key(&key),
         );
@@ -231,7 +237,7 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         Item::new(
             cells(&[
                 ("name", "Also with the lid closed"),
-                ("detail", "Runs warm: not in a bag"),
+                ("detail", "Runs warm"),
                 ("status", if lid { "on" } else { "off" }),
             ]),
             Some(Rc::new(move || toggler.toggle_lid())),
@@ -239,7 +245,86 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         .active(lid)
         .key("lid"),
     );
-    vec![modes, keep]
+    let display = night_light_section(night_light_path().as_deref());
+    vec![modes, keep, display]
+}
+
+fn night_light_path() -> Option<PathBuf> {
+    neodesk_core::paths::resolve()
+        .ok()
+        .map(|dirs| dirs.config_home.join(neodesk_core::paths::APP_NAME).join(NIGHT_LIGHT_FILE))
+}
+
+/// Toggle Night Light in `path` (`night-light.toml`) and return its new enabled state.
+///
+/// # Errors
+/// Reading or atomically writing `night-light.toml` failed.
+pub fn toggle_night_light_at(path: &Path) -> Result<bool, String> {
+    let mut cfg = NightLightConfig::read_file(path)?;
+    cfg.enabled = !cfg.enabled;
+    NightLightConfig::write_file(path, &cfg)?;
+    Ok(cfg.enabled)
+}
+
+/// The `DISPLAY` section containing the quick Night Light toggle row.
+#[must_use]
+pub fn night_light_section(path: Option<&Path>) -> Section {
+    let cfg = path.and_then(|p| NightLightConfig::read_file(p).ok()).unwrap_or_default();
+    let detail = if cfg.enabled { format!("Warm {} K", cfg.temperature) } else { "Standard colour".to_owned() };
+    let status = if cfg.enabled { "on" } else { "off" };
+    let action: Option<Action> = path.map(|p| {
+        let p = p.to_path_buf();
+        Rc::new(move || {
+            if let Err(err) = toggle_night_light_at(&p) {
+                log::warn(&format!("could not toggle Night Light: {err}"));
+            }
+        }) as Action
+    });
+    let mut section = Section::new("DISPLAY", None);
+    section.items.push(
+        Item::new(cells(&[("name", "Night light"), ("detail", &detail), ("status", status)]), action)
+            .active(cfg.enabled)
+            .key("night-light"),
+    );
+    section
+}
+
+/// Live Display Brightness and Keyboard Backlight sliders from sysfs (omitted when hardware is absent).
+#[must_use]
+pub fn build_brightness_controls(screens: &Path, leds: &Path) -> Vec<Control> {
+    let mut controls = Vec::new();
+    let screen = Rc::new(Backlight::new("backlight", screens, "", SystemBus, 1));
+    if let Some(pct) = screen.percent() {
+        let setter = Rc::clone(&screen);
+        controls.push(
+            Control::new(
+                "Display",
+                pct.clamp(1, 100),
+                Rc::new(move |value| {
+                    #[allow(clippy::cast_precision_loss)] // 1..=100 is exact in f64
+                    if let Err(err) = setter.set_percent(value as f64) {
+                        log::warn(&format!("could not set display brightness: {err}"));
+                    }
+                }),
+            )
+            .with_min(1),
+        );
+    }
+    let keyboard = Rc::new(Backlight::new("leds", leds, KEYBOARD_LIGHT, SystemBus, 0));
+    if let Some(pct) = keyboard.percent() {
+        let setter = Rc::clone(&keyboard);
+        controls.push(Control::new(
+            "Keyboard",
+            pct.clamp(0, 100),
+            Rc::new(move |value| {
+                #[allow(clippy::cast_precision_loss)] // 0..=100 is exact in f64
+                if let Err(err) = setter.set_percent(value as f64) {
+                    log::warn(&format!("could not set keyboard backlight: {err}"));
+                }
+            }),
+        ));
+    }
+    controls
 }
 
 /// The Power flyout's bottom Fluent UI icon row (Lock, Log out, Restart, Shut down).
@@ -290,6 +375,11 @@ impl BatteryFlyout {
         let mut spec = MenuSpec::new(TITLE, "", &COLUMNS, build(&source, &awake));
         spec.info = info_of(&source);
         spec.info_title = Some("BATTERY".to_owned());
+        let brightness = build_brightness_controls(Path::new(SCREENS), Path::new(LEDS));
+        if !brightness.is_empty() {
+            spec.controls = brightness;
+            spec.controls_title = Some("BRIGHTNESS".to_owned());
+        }
         spec.searchable = false;
         spec.settings_page = Some("power");
         spec.footer_actions = session_footer_actions();
@@ -402,5 +492,52 @@ mod tests {
         assert_eq!(names, ["Lock", "Log out", "Restart", "Shut down"]);
         let icons: Vec<FooterIcon> = actions.iter().map(|a| a.icon).collect();
         assert_eq!(icons, [FooterIcon::Lock, FooterIcon::LogOut, FooterIcon::Restart, FooterIcon::ShutDown]);
+    }
+
+    #[test]
+    fn brightness_controls_read_screen_and_keyboard_sysfs_and_skip_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let screens = root.path().join("backlight");
+        let leds = root.path().join("leds");
+        assert!(build_brightness_controls(&screens, &leds).is_empty());
+
+        fs::create_dir_all(screens.join("intel_backlight")).unwrap();
+        fs::write(screens.join("intel_backlight/brightness"), "500\n").unwrap();
+        fs::write(screens.join("intel_backlight/max_brightness"), "1000\n").unwrap();
+        fs::create_dir_all(leds.join("apple::kbd_backlight")).unwrap();
+        fs::write(leds.join("apple::kbd_backlight/brightness"), "64\n").unwrap();
+        fs::write(leds.join("apple::kbd_backlight/max_brightness"), "255\n").unwrap();
+
+        let controls = build_brightness_controls(&screens, &leds);
+        assert_eq!(controls.len(), 2);
+        assert_eq!(controls[0].label, "Display");
+        assert_eq!(controls[0].value, 50);
+        assert_eq!(controls[0].min, 1);
+        assert_eq!(controls[1].label, "Keyboard");
+        assert_eq!(controls[1].value, 25);
+        assert_eq!(controls[1].min, 0);
+    }
+
+    #[test]
+    fn night_light_toggle_persists_enabled_state_and_updates_section() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(NIGHT_LIGHT_FILE);
+
+        let before = night_light_section(Some(&path));
+        assert_eq!(before.title, "DISPLAY");
+        assert_eq!(before.items.len(), 1);
+        assert!(!before.items[0].active);
+        assert_eq!(before.items[0].cells.get("status").map(String::as_str), Some("off"));
+
+        assert_eq!(toggle_night_light_at(&path), Ok(true));
+        let on = night_light_section(Some(&path));
+        assert!(on.items[0].active);
+        assert_eq!(on.items[0].cells.get("status").map(String::as_str), Some("on"));
+        assert_eq!(on.items[0].cells.get("detail").map(String::as_str), Some("Warm 4000 K"));
+
+        assert_eq!(toggle_night_light_at(&path), Ok(false));
+        let off = night_light_section(Some(&path));
+        assert!(!off.items[0].active);
+        assert_eq!(off.items[0].cells.get("status").map(String::as_str), Some("off"));
     }
 }

@@ -3724,6 +3724,44 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-store", "--locked", "--bin", "neodesk-store", "catalog::tests"),
         r"install_and_remove_enforce_validation_and_protected_guards",
     ),
+    # Milestone 1: Uniform 420 px bar flyouts, Now Playing, Per-App Volume Mixer, Brightness & Night Light.
+    Drill(
+        "bar-sound-app-mixer",
+        "the Sound flyout per-app volume mixer collects only Stream/Output/Audio playback streams",
+        "crates/neodesk-bar/src/flyouts/sound.rs",
+        "    let mut streams: Vec<&Device> = "
+        "devices.iter().filter(|d| d.media_class == audio::STREAM_OUTPUT).collect();",
+        "    let mut streams: Vec<&Device> = devices.iter().filter(|d| d.media_class == audio::SINK).collect();",
+        (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "flyouts::sound::tests"),
+        r"app_volume_controls_collect_only_playback_streams_sorted_by_name",
+    ),
+    Drill(
+        "bar-sound-now-playing",
+        "the Sound flyout Now Playing card marks playback active only when MPRIS2 status is Playing",
+        "crates/neodesk-bar/src/flyouts/sound.rs",
+        "    (badge, title, state.artist.clone(), state.status == PLAYING)",
+        "    (badge, title, state.artist.clone(), false)",
+        (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "flyouts::sound::tests"),
+        r"now_playing_formats_badge_title_artist_and_playing_flag",
+    ),
+    Drill(
+        "bar-power-brightness-sliders",
+        "the Power flyout display brightness slider enforces a 1% minimum so the screen cannot go black",
+        "crates/neodesk-bar/src/flyouts/battery.rs",
+        "            .with_min(1),",
+        "            .with_min(0),",
+        (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "flyouts::battery::tests"),
+        r"brightness_controls_read_screen_and_keyboard_sysfs_and_skip_missing",
+    ),
+    Drill(
+        "bar-power-night-light-toggle",
+        "toggling Night Light in the Power flyout flips and persists night-light.toml",
+        "crates/neodesk-bar/src/flyouts/battery.rs",
+        "    cfg.enabled = !cfg.enabled;",
+        "    cfg.enabled = false;",
+        (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "flyouts::battery::tests"),
+        r"night_light_toggle_persists_enabled_state_and_updates_section",
+    ),
 ]
 
 

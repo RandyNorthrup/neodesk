@@ -533,7 +533,7 @@ fn build_timers_page() -> (gtk4::Box, gtk4::Box, Vec<(u64, gtk4::Button)>, gtk4:
     mins.set_value(5.0);
     mins.set_width_chars(3);
     mins.set_tooltip_text(Some("Minutes"));
-    let label_entry = gtk4::Entry::builder().placeholder_text("Timer label…").hexpand(true).build();
+    let label_entry = gtk4::Entry::builder().placeholder_text("Timer label…").width_chars(8).hexpand(true).build();
     let add_btn = gtk4::Button::builder().label("Start").css_classes(["clock-preset-btn"]).build();
     add_btn.update_property(&[gtk4::accessible::Property::Label("Start custom timer")]);
     custom_row.append(&mins);
@@ -554,7 +554,8 @@ fn build_alarms_page()
         .spacing(8)
         .css_classes(["clock-tools-box"])
         .build();
-    let add_row = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(6).build();
+    let time_row =
+        gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(6).halign(gtk4::Align::Center).build();
     let hour_spin = gtk4::SpinButton::with_range(0.0, 23.0, 1.0);
     hour_spin.set_value(7.0);
     hour_spin.set_width_chars(2);
@@ -565,12 +566,15 @@ fn build_alarms_page()
     min_spin.set_width_chars(2);
     min_spin.set_wrap(true);
     min_spin.set_tooltip_text(Some("Minute (0-59)"));
-    let label_entry = gtk4::Entry::builder().placeholder_text("Alarm label…").hexpand(true).build();
+    time_row.append(&hour_spin);
+    time_row.append(&gtk4::Label::new(Some(":")));
+    time_row.append(&min_spin);
+    page.append(&time_row);
+
+    let add_row = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(6).build();
+    let label_entry = gtk4::Entry::builder().placeholder_text("Alarm label…").width_chars(8).hexpand(true).build();
     let add_btn = gtk4::Button::builder().label("Add").css_classes(["clock-preset-btn"]).build();
     add_btn.update_property(&[gtk4::accessible::Property::Label("Add alarm")]);
-    add_row.append(&hour_spin);
-    add_row.append(&gtk4::Label::new(Some(":")));
-    add_row.append(&min_spin);
     add_row.append(&label_entry);
     add_row.append(&add_btn);
     page.append(&add_row);

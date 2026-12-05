@@ -33,6 +33,8 @@ const MIXER: &str = "mixer-api";
 pub const SINK: &str = "Audio/Sink";
 /// Inputs.
 pub const SOURCE: &str = "Audio/Source";
+/// Running application playback streams (for per-app volume mixing).
+pub const STREAM_OUTPUT: &str = "Stream/Output/Audio";
 /// The mixer's "scale" property: 0 linear, 1 cubic (what wpctl and pulseaudio show).
 const CUBIC: i32 = 1;
 /// `SPA_ID_INVALID`: there is no such default.
@@ -232,6 +234,14 @@ impl Audio {
             Some(&"Audio/S*".to_variant()),
         );
         nodes.add_interest_full(interest);
+        let stream_interest = wp::ObjectInterest::new_type(wp::Node::static_type());
+        stream_interest.add_constraint(
+            wp::ConstraintType::PwGlobalProperty,
+            "media.class",
+            wp::ConstraintVerb::Equals,
+            Some(&STREAM_OUTPUT.to_variant()),
+        );
+        nodes.add_interest_full(stream_interest);
         nodes.request_object_features(
             wp::Node::static_type(),
             (wp::ProxyFeatures::PROXY_FEATURE_BOUND | wp::ProxyFeatures::PIPEWIRE_OBJECT_FEATURE_INFO).bits(),
@@ -373,16 +383,27 @@ impl Audio {
         let props = node.properties()?;
         let get = |key: &str| props.get(key).map_or_default(|v| v.to_string());
         let media_class = get("media.class");
-        if media_class != SINK && media_class != SOURCE {
+        if media_class != SINK && media_class != SOURCE && media_class != STREAM_OUTPUT {
             return None; // Audio/Sink/Internal and the like are not devices to choose
         }
         let id = node.bound_id();
         let state: wp::NodeState = ObjectExt::property(node, "state"); // wp_node_get_state, without its error text (NULL here)
+        let description = if media_class == STREAM_OUTPUT {
+            let app = get("application.name");
+            if app.is_empty() {
+                let desc = get("node.description");
+                if desc.is_empty() { get("node.name") } else { desc }
+            } else {
+                app
+            }
+        } else {
+            get("node.description")
+        };
         Some(Device {
             id,
             media_class,
             name: get("node.name"),
-            description: get("node.description"),
+            description,
             nick: get("node.nick"),
             bus: get("device.bus"),
             codec: get("api.bluez5.codec"),
